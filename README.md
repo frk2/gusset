@@ -13,18 +13,25 @@ Native desktop app for Ubuntu and Windows with hardware-accelerated graphics.
 The agent is your own Claude Code subscription: Gusset drives the signed-in
 `claude` CLI with its own MCP tools.
 
-Status: milestone M2. M1 brought the app shell, OCCT viewer with selection,
+Status: milestone M3. M1 brought the app shell, OCCT viewer with selection,
 kernel worker, project format with provenance, agent loop and `gusset-verify`.
 M2 makes the process first class: every made part is built with its process's
 builder (sheet metal with a flat pattern, tube with LRA bends and laser cuts,
 machined setups, turned profiles, printed orientation), its DFM rules run on every
 regeneration, and the DFM panel highlights the faces each finding is about. Sheet
 and tube stock starts with everything OSH Cut offers; a project can define any
-other material, thickness or profile in its own `materials.toml`. See `docs/design.md` for the design
-and milestones and `AGENTS.md` to build and run.
+other material, thickness or profile in its own `materials.toml`. M3 makes the project an
+assembly: `assembly.py` places instances of parts and bought components and connects them with
+build123d's five joints (rigid, revolute, linear, cylindrical, ball) and a `fasten` helper for
+screws, with joint frames inferred from selected faces. Gusset counts degrees of freedom, flags
+floating components, checks loops and interference (also over each joint's range of motion),
+poses the assembly with sliders and exports a BOM with provenance. See `docs/design.md` for the
+design and milestones and `AGENTS.md` to build and run.
 
 ```bash
 uv sync
-uv run gusset examples/demo_bracket      # every part DFM clean
+uv run gusset examples/demo_bracket      # an assembly; every part DFM clean, 1 DOF
+uv run gusset examples/joints_zoo        # all five joint types
+uv run gusset examples/assembly_problems # every assembly check fires
 uv run gusset examples/dfm_violations    # every DFM rule fires
 ```

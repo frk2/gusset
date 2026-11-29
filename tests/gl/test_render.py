@@ -84,3 +84,23 @@ def test_hardware_renderer(hidden_viewer):
     assert not any(s in device for s in ("llvmpipe", "softpipe", "swrast", "gdi generic", "microsoft basic")), device
     major = int(info["GLversion"].split(".")[0])
     assert major >= 4, info["GLversion"]
+
+
+def test_assembly_renders_posed(evidence_dir, qtbot, tmp_path):
+    """The renderer places instances by their joints and honours joint values (render_view(joints=...))."""
+    import shutil
+
+    from gusset.render import render_project
+    from tests.conftest import EXAMPLE, REPO
+
+    demo = tmp_path / "demo"
+    shutil.copytree(EXAMPLE, demo, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    info = render_project(demo, evidence_dir / "render-assembly-iso.png", "iso", 800, 600)
+    assert _coverage(evidence_dir / "render-assembly-iso.png") > 0.03 and "screw_m5x12" in info["items"]
+    zoo = tmp_path / "zoo"
+    shutil.copytree(REPO / "examples" / "joints_zoo", zoo, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    a = render_project(zoo, evidence_dir / "render-zoo-arm-0.png", "top", 640, 480, joints={"arm_hinge": 0})["out"]
+    b = render_project(zoo, evidence_dir / "render-zoo-arm-90.png", "top", 640, 480, joints={"arm_hinge": 90})["out"]
+    ia, ib = QImage(a), QImage(b)
+    diff = sum(1 for y in range(0, 480, 4) for x in range(0, 640, 4) if ia.pixelColor(x, y) != ib.pixelColor(x, y))
+    assert diff > 200, diff  # the arm moved

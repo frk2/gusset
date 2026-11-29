@@ -98,6 +98,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return (not result.is_error), (data if isinstance(data, dict) else text)
 
         low = prompt.lower()
+        if "bearing" in low and "shaft" in low:
+            return await mount_bearing_and_shaft(call)
         if "bad part" in low:
             ok, out = await call("new_part", {"name": "bad", "code": BAD_CODE})
             return "The part was rejected: " + (str(out)[:200] if not ok else "unexpectedly accepted")
@@ -134,6 +136,33 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
         return "The project is loaded."
 
 
+async def mount_bearing_and_shaft(call) -> str:
+    """The M3 scenario: bearing rigid in the base plate's bore, shaft revolute in the bearing."""
+    await call("list_assembly", {})
+    await call("add_component", {"source": "base_plate", "ground": True})
+    await call("add_component", {"source": "bearing_6000", "name": "bearing"})
+    ok, plate = await call("joint_frames", {"component": "base_plate"})
+    bore = max((f for f in plate["faces"] if f["type"] == "cylinder"), key=lambda f: f.get("radius", 0))
+    ok, out = await call("add_joint", {"type": "rigid", "a": bore["ref"], "b": "bearing/frame/outer",
+                                       "name": "bearing_in_bore"})
+    if not ok:
+        return f"add_joint failed: {out}"
+    await call("add_component", {"source": "shaft"})
+    ok, shaft = await call("joint_frames", {"component": "shaft"})
+    journal = max((f for f in shaft["faces"] if f["type"] == "cylinder" and f.get("radius") == 5),
+                  key=lambda f: -f["frame"]["origin"][2])
+    ok, out = await call("add_joint", {"type": "revolute", "a": "bearing/frame/bore", "b": journal["ref"] + "@start",
+                                       "name": "shaft_spin", "limits": [0, 360], "offset": -2})
+    if not ok:
+        return f"add_joint failed: {out}"
+    ok, check = await call("check_assembly", {})
+    await call("render_view", {"view": "iso", "width": 400, "height": 300, "joints": {"shaft_spin": 45}})
+    inter = len(check["interference"]) + len(check["motion_interference"])
+    samples = sum(m["samples"] for m in check["motion"])
+    return (f"Mounted the bearing rigid in base_plate's Ø26 bore and the shaft on a revolute joint in it "
+            f"(shaft_spin, 0..360°). {check['dof']} DOF; {inter} interference over {samples} sampled poses.")
+
+
 def main() -> int:
     argv = sys.argv[1:]
     if argv[:2] == ["auth", "status"]:
@@ -155,7 +184,10 @@ def main() -> int:
     emit({"type": "system", "subtype": "init", "session_id": session, "model": "fake-claude",
           "mcp_servers": [{"name": "gusset", "status": "connected"}],
           "tools": [f"mcp__gusset__{t}" for t in ("list_project", "get_selection", "read_part", "new_part", "edit_part", "regen", "dfm",
-                                                    "export", "materials", "define_material", "render_view")]})
+                                                    "export", "materials", "define_material", "render_view", "list_assembly",
+                                                    "joint_frames", "add_component", "add_joint", "edit_joint",
+                                                    "set_joint_value", "remove", "fasten", "check_assembly",
+                                                    "export_bom")]})
     try:
         reply = asyncio.run(run_turn(argv, prompt, record))
         say(reply)

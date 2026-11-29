@@ -12,6 +12,9 @@ Steps (each one a pytest group or a direct check):
   provenance  validates every example project (static + kernel build) and the negative fixture
   dfm         every DFM rule's passing and firing fixture, flat pattern vs hand-computed bend
               allowance, export files, builder enforcement, the example projects' DFM results
+  assembly    pose math for every joint type vs hand-computed transforms and build123d's connect_to,
+              frames from faces/edges and re-finding them, DOF counts, a passing and a firing
+              fixture for every assembly check, the example assemblies, assembly tools, the BOM
   render      offscreen OCCT render snapshots (GL; --gpu adds the hardware-GPU check)
   ui          pytest-qt smoke tests of the main window, selection and chips (GL)
   agent       scripted agent scenarios with the mock CLI, and the standalone MCP server
@@ -39,12 +42,13 @@ PYTEST_STEPS = {
     "unit": ["tests/unit"],
     "geometry": ["tests/geometry"],
     "dfm": ["tests/dfm"],
+    "assembly": ["tests/assembly"],
     "render": ["tests/gl"],
     "ui": ["tests/ui"],
     "agent": ["tests/agent"],
     "live": ["tests/live"],
 }
-ORDER = ["unit", "geometry", "provenance", "dfm", "render", "ui", "agent", "live"]
+ORDER = ["unit", "geometry", "provenance", "dfm", "assembly", "render", "ui", "agent", "live"]
 GL_STEPS = {"render", "ui", "agent", "live"}
 
 
@@ -133,6 +137,10 @@ def run_provenance(root: Path, out: Path, env: dict[str, str]) -> dict[str, Any]
         for e in rep["items"]:
             dfm = e.get("dfm")
             note = f" DFM {dfm['errors']}E/{dfm['warnings']}W/{dfm['info']}I" if dfm else ""
+            if e.get("checks"):
+                c = e["checks"]
+                note = (f" {e['instances']} components, {e['joints']} joints, {e['dof']} DOF, checks "
+                        f"{c['errors']}E/{c['warnings']}W")
             cases.append({"name": f"{Path(rep['project']).name}::{e['name']}", "status": "passed" if e["ok"] else "failed",
                           "seconds": 0, "message": f"{e.get('tag', '')} {e.get('error', '')}{note}".strip()})
     cases.append({"name": "bad_project::every item rejected", "status": "passed" if neg_errors == neg_total and neg.returncode == 1 else "failed",

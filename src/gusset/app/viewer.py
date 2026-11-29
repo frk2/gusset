@@ -66,6 +66,58 @@ MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
 CLICK_SLOP = 4
 HIGHLIGHT = {"error": (0.86, 0.16, 0.12), "warning": (0.96, 0.55, 0.10), "info": (0.18, 0.44, 0.87)}
 BEND_LINE = (0.80, 0.20, 0.15)
+GLYPH_COLORS = {
+    "rigid": (0.42, 0.41, 0.38),
+    "revolute": (0.18, 0.44, 0.87),
+    "linear": (0.16, 0.55, 0.30),
+    "cylindrical": (0.10, 0.52, 0.56),
+    "ball": (0.55, 0.30, 0.70),
+}
+
+
+def glyph_shape(joint_type: str, size: float):
+    """Wire glyph of a joint in its frame's coordinates (z = the joint axis)."""
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+    from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
+    from OCP.TopoDS import TopoDS_Compound
+
+    comp = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(comp)
+
+    def line(a, b) -> None:
+        builder.Add(comp, BRepBuilderAPI_MakeEdge(gp_Pnt(*a), gp_Pnt(*b)).Edge())
+
+    def circle(r: float, z: float = 0.0, normal=(0, 0, 1)) -> None:
+        ax = gp_Ax2(gp_Pnt(0, 0, z), gp_Dir(*normal))
+        builder.Add(comp, BRepBuilderAPI_MakeEdge(gp_Circ(ax, r)).Edge())
+
+    s = size
+    if joint_type == "rigid":
+        line((0, 0, 0), (0.6 * s, 0, 0))
+        line((0, 0, 0), (0, 0.6 * s, 0))
+        line((0, 0, 0), (0, 0, 0.6 * s))
+    elif joint_type == "revolute":
+        line((0, 0, -0.4 * s), (0, 0, 1.2 * s))
+        circle(0.3 * s)
+        line((0.3 * s, 0, 0), (0.3 * s, 0.12 * s, 0.08 * s))  # turning arrow
+    elif joint_type == "linear":
+        line((0, 0, -0.8 * s), (0, 0, 0.8 * s))
+        for z in (-0.8 * s, 0.8 * s):
+            sign = 1 if z > 0 else -1
+            line((0, 0, z), (0.12 * s, 0, z - sign * 0.2 * s))
+            line((0, 0, z), (-0.12 * s, 0, z - sign * 0.2 * s))
+    elif joint_type == "cylindrical":
+        line((0, 0, -0.8 * s), (0, 0, 1.0 * s))
+        circle(0.3 * s)
+        line((0, 0, 1.0 * s), (0.12 * s, 0, 0.8 * s))
+        line((0, 0, 1.0 * s), (-0.12 * s, 0, 0.8 * s))
+    elif joint_type == "ball":
+        circle(0.35 * s)
+        circle(0.35 * s, normal=(1, 0, 0))
+        circle(0.35 * s, normal=(0, 1, 0))
+    return comp
 
 
 def _color(rgb) -> Quantity_Color:
@@ -136,6 +188,9 @@ class ViewerCore:
         self.ais: dict[str, AIS_Shape] = {}
         self.overlays: list[AIS_Shape] = []
         self.highlights: list[tuple[str, AIS_Shape]] = []  # (reference id, presentation)
+        self.glyphs: dict[str, AIS_Shape] = {}  # joint name -> glyph
+        self.glyph_joints: list[dict[str, Any]] = []
+        self.show_glyphs = True
         self.filters = {"body": True, "face": True, "edge": False}
 
     def _scale_cube(self, scale: float) -> None:
@@ -150,11 +205,18 @@ class ViewerCore:
         )
 
     # ------------------------------------------------------------------ scene
+    def items_for(self, name: str) -> list[SceneItem]:
+        """The scene items a name means: the instance of that name, else every instance of the
+        part or component of that name (references from DFM findings name the part)."""
+        if name in self.items:
+            return [self.items[name]]
+        return [i for i in self.items.values() if i.source == name]
+
     def set_items(self, items: list[SceneItem], fit: bool = False) -> None:
         self.clear_highlight(redraw=False)
-        for ais in list(self.ais.values()) + self.overlays:
+        for ais in list(self.ais.values()) + self.overlays + list(self.glyphs.values()):
             self.context.Remove(ais, False)
-        self.items, self.ais, self.overlays = {}, {}, []
+        self.items, self.ais, self.overlays, self.glyphs = {}, {}, [], {}
         arrange(items)
         for item in items:
             ais = AIS_Shape(item.shape)
@@ -179,8 +241,87 @@ class ViewerCore:
                 self.context.Display(lines, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
                 self.overlays.append(lines)
         self.apply_filters()
+        self._draw_glyphs()
         if fit:
             self.fit()
+        self.view.Redraw()
+
+    # ------------------------------------------------------------- assembly
+    def set_placements(self, placements: dict[str, Any], redraw: bool = True) -> None:
+        """Move instances to new placements (slider preview, animation) without rebuilding."""
+        from OCP.TopLoc import TopLoc_Location
+
+        moved = False
+        for name, trsf in placements.items():
+            item = self.items.get(name)
+            if item is None or item.placement is None:
+                continue
+            item.placement = trsf
+            self.context.SetLocation(self.ais[name], TopLoc_Location(trsf))
+            moved = True
+        for ref_id, ais in self.highlights:
+            name = ref_id.split("/")[0]
+            if name in self.items and self.items[name].placement is not None:
+                self.context.SetLocation(ais, TopLoc_Location(self.items[name].trsf()))
+        if moved:
+            self._place_glyphs()
+        if redraw:
+            self.view.Redraw()
+
+    def set_joints(self, joints: list[dict[str, Any]]) -> None:
+        """Joints whose axes and frames are drawn as glyphs (the kernel's solved joints)."""
+        self.glyph_joints = [j for j in joints if j.get("frame_a") and j.get("status") in ("ok", "loop_ok", "loop")]
+        self._draw_glyphs()
+        self.view.Redraw()
+
+    def _glyph_size(self) -> float:
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.TopLoc import TopLoc_Location
+
+        box = Bnd_Box()
+        for item in self.items.values():
+            if item.placement is not None:
+                BRepBndLib.Add_s(item.shape.Moved(TopLoc_Location(item.trsf())), box)
+        if box.IsVoid():
+            return 10.0
+        return max(6.0, min(60.0, box.CornerMin().Distance(box.CornerMax()) / 6))
+
+    def _draw_glyphs(self) -> None:
+        for ais in self.glyphs.values():
+            self.context.Remove(ais, False)
+        self.glyphs = {}
+        if not self.show_glyphs:
+            return
+        size = self._glyph_size()
+        for j in self.glyph_joints:
+            a = j["a"].get("instance")
+            if a not in self.items or self.items[a].placement is None:
+                continue
+            ais = AIS_Shape(glyph_shape(j["type"], size))
+            color = _color(GLYPH_COLORS.get(j["type"], GLYPH_COLORS["rigid"]))
+            ais.SetColor(color)
+            ais.SetWidth(3.5)
+            ais.Attributes().SetWireAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, 3.5))
+            ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
+            self.context.Display(ais, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
+            self.glyphs[j["name"]] = ais
+        self._place_glyphs()
+
+    def _place_glyphs(self) -> None:
+        from OCP.TopLoc import TopLoc_Location
+
+        from ..assembly.pose import joint_parts, mul
+
+        joints = {j["name"]: j for j in self.glyph_joints}
+        for name, ais in self.glyphs.items():
+            j = joints[name]
+            la, _lb = joint_parts(j)
+            self.context.SetLocation(ais, TopLoc_Location(mul(self.items[j["a"]["instance"]].trsf(), la)))
+
+    def set_glyphs_visible(self, on: bool) -> None:
+        self.show_glyphs = on
+        self._draw_glyphs()
         self.view.Redraw()
 
     def apply_filters(self) -> None:
@@ -210,33 +351,53 @@ class ViewerCore:
         self.clear_highlight(redraw=False)
         color = _color(HIGHLIGHT.get(severity, HIGHLIGHT["error"]))
         for ref in refs:
-            item = self.items.get(ref.get("component", ""))
-            if item is None or item.flat or ref.get("topology") not in ("face", "edge"):
-                continue
-            kind = TopAbs_FACE if ref["topology"] == "face" else TopAbs_EDGE
-            m = indexed_map(item.shape, kind)
-            index = int(ref.get("index") or 0)
-            if not 1 <= index <= m.Extent():
-                continue
-            ais = AIS_Shape(m.FindKey(index))
-            ais.SetLocalTransformation(item.trsf())
-            ais.SetColor(color)
-            if kind == TopAbs_EDGE:
-                ais.SetWidth(5.0)
-                mode = AIS_DisplayMode.AIS_WireFrame.value
-            else:
-                material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
-                material.SetColor(color)
-                ais.SetMaterial(material)
-                ais.SetTransparency(0.2)
-                ais.Attributes().SetFaceBoundaryDraw(True)
-                ais.Attributes().SetFaceBoundaryAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5))
-                mode = AIS_DisplayMode.AIS_Shaded.value
-            ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
-            self.context.Display(ais, mode, -1, False)
-            self.highlights.append((ref.get("id", ""), ais))
+            for item in self.items_for(ref.get("component", "")):
+                self._highlight_one(item, ref, color)
         self.view.Redraw()
         return len(self.highlights)
+
+    def _highlight_one(self, item: SceneItem, ref: dict[str, Any], color) -> None:
+        if item.flat:
+            return
+        if ref.get("topology") == "body":
+            ais = AIS_Shape(item.shape)
+            ais.SetLocalTransformation(item.trsf())
+            material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
+            material.SetColor(color)
+            ais.SetMaterial(material)
+            ais.SetColor(color)
+            ais.SetTransparency(0.35)
+            ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
+            self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
+            self.highlights.append((f"{item.name}/body", ais))
+            return
+        if ref.get("topology") not in ("face", "edge"):
+            return
+        kind = TopAbs_FACE if ref["topology"] == "face" else TopAbs_EDGE
+        m = indexed_map(item.shape, kind)
+        index = int(ref.get("index") or 0)
+        if not 1 <= index <= m.Extent():
+            return
+        ais = AIS_Shape(m.FindKey(index))
+        ais.SetLocalTransformation(item.trsf())
+        ais.SetColor(color)
+        if kind == TopAbs_EDGE:
+            ais.SetWidth(5.0)
+            mode = AIS_DisplayMode.AIS_WireFrame.value
+        else:
+            material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
+            material.SetColor(color)
+            ais.SetMaterial(material)
+            ais.SetTransparency(0.2)
+            ais.Attributes().SetFaceBoundaryDraw(True)
+            ais.Attributes().SetFaceBoundaryAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5))
+            mode = AIS_DisplayMode.AIS_Shaded.value
+        ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
+        self.context.Display(ais, mode, -1, False)
+        ref_id = ref.get("id", "")
+        if item.name != ref.get("component"):  # a part's finding shown on one of its instances
+            ref_id = f"{item.name}/{ref['topology']}/{index}"
+        self.highlights.append((ref_id, ais))
 
     def clear_highlight(self, redraw: bool = True) -> None:
         for _ref, ais in self.highlights:
@@ -253,8 +414,7 @@ class ViewerCore:
 
         box = Bnd_Box()
         for name in names:
-            item = self.items.get(name)
-            if item is not None:
+            for item in self.items_for(name):
                 BRepBndLib.Add_s(item.shape.Moved(TopLoc_Location(item.trsf())), box)
         if box.IsVoid():
             self.fit()
@@ -291,6 +451,10 @@ class ViewerCore:
                     refs.append(topology.reference(name, item.kind, "edge", item.shape, sub, item.trsf()))
                 else:
                     refs.append(topology.reference(name, item.kind, "body", item.shape))
+                if item.source != name:
+                    refs[-1]["source"] = item.source
+                if item.instance:
+                    refs[-1]["instance"] = True
             self.context.NextSelected()
         return refs
 
@@ -299,12 +463,13 @@ class ViewerCore:
         self.view.Redraw()
 
     def select_body(self, name: str, add: bool = False) -> None:
-        ais = self.ais.get(name)
-        if ais is None:
+        items = self.items_for(name)
+        if not items:
             return
         if not add:
             self.context.ClearSelected(False)
-        self.context.AddOrRemoveSelected(ais, False)
+        for item in items:
+            self.context.AddOrRemoveSelected(self.ais[item.name], False)
         self.context.UpdateCurrentViewer()
 
     def hover(self, x: int, y: int) -> None:
@@ -363,8 +528,11 @@ class ViewerCore:
 
     def project(self, name: str, xyz) -> tuple[int, int]:
         """Pixel position (physical pixels) of a point given in a component's own coordinates."""
-        ox, oy, oz = self.items[name].offset
-        return self.view.Convert(xyz[0] + ox, xyz[1] + oy, xyz[2] + oz)
+        from OCP.gp import gp_Pnt
+
+        item = self.items_for(name)[0]
+        p = gp_Pnt(*xyz).Transformed(item.trsf())
+        return self.view.Convert(p.X(), p.Y(), p.Z())
 
     def gl_info(self) -> dict[str, str]:
         from OCP.collections import IndexedDataMap_TCollection_AsciiString_TCollection_AsciiString as Info
@@ -413,6 +581,9 @@ class OCCViewerWidget(QWidget):
                 items, fit = self._pending
                 self._pending = None
                 self.core.set_items(items, fit=fit)
+            if getattr(self, "_pending_joints", None) is not None:
+                self.core.set_joints(self._pending_joints)
+                self._pending_joints = None
             self.ready.emit()
         return self.core
 
@@ -448,6 +619,16 @@ class OCCViewerWidget(QWidget):
 
     def highlight(self, refs: list[dict[str, Any]], severity: str = "error") -> int:
         return self.ensure_core().highlight(refs, severity)
+
+    def set_placements(self, placements: dict[str, Any]) -> None:
+        if self.core is not None:
+            self.core.set_placements(placements)
+
+    def set_joints(self, joints: list[dict[str, Any]]) -> None:
+        if self.core is not None:
+            self.core.set_joints(joints)
+        else:
+            self._pending_joints = joints
 
     def clear_highlight(self) -> None:
         if self.core:

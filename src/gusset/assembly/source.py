@@ -1,0 +1,322 @@
+"""Edit ``assembly.py`` statement by statement, keeping everything else as written.
+
+Each instance and joint is one ``ASSEMBLY.<method>("name", ...)`` statement. Tools find a
+statement by its name with ``ast`` and replace, change or remove just its text, so comments,
+blank lines and hand-written code around it survive. Pure Python; the UI process uses it.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import math
+from dataclasses import dataclass
+from typing import Any
+
+from .model import JOINT_TYPES
+
+VAR = "ASSEMBLY"
+JOINT_METHODS = (*JOINT_TYPES, "fasten")
+REF_FUNCS = ("face", "edge", "frame", "origin")
+
+TEMPLATE = '''"""{title} assembly: component instances and the joints between them."""
+
+from gusset.assembly import *
+
+ASSEMBLY = Assembly({name})
+
+# components: instances of parts/ and components/ (provenance comes from the source)
+
+# joints: side a (nearer the ground) <-> side b
+'''
+
+
+class SourceError(ValueError):
+    pass
+
+
+def new_file(project_name: str) -> str:
+    return TEMPLATE.format(title=project_name, name=q(project_name))
+
+
+@dataclass
+class Statement:
+    kind: str  # "add" or "joint"
+    method: str
+    name: str
+    start: int  # character offsets of the whole statement
+    end: int
+    call: ast.Call
+    node: ast.stmt
+
+
+def _offsets(source: str) -> list[int]:
+    starts, pos = [0], 0
+    for line in source.splitlines(keepends=True):
+        pos += len(line)
+        starts.append(pos)
+    return starts
+
+
+def _abs(starts: list[int], line: int, col: int, source: str) -> int:
+    # ast columns are UTF-8 byte offsets
+    base = starts[line - 1]
+    text = source[base:starts[line] if line < len(starts) else len(source)]
+    return base + len(text.encode("utf-8")[:col].decode("utf-8", errors="ignore"))
+
+
+def _call_of(node: ast.stmt) -> ast.Call | None:
+    value = node.value if isinstance(node, (ast.Expr, ast.Assign)) else None
+    if (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
+            and isinstance(value.func.value, ast.Name) and value.func.value.id == VAR):
+        return value
+    return None
+
+
+def _const(node: ast.AST | None) -> Any:
+    return node.value if isinstance(node, ast.Constant) else None
+
+
+def statements(source: str) -> list[Statement]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        raise SourceError(f"assembly.py: syntax error at line {exc.lineno}: {exc.msg}") from exc
+    starts = _offsets(source)
+    out = []
+    for node in tree.body:
+        call = _call_of(node)
+        if call is None:
+            continue
+        method = call.func.attr
+        if method == "add":
+            name = _const(call.args[0]) if call.args else None
+            kind = "add"
+        elif method in JOINT_METHODS:
+            kind = "joint"
+            if method == "fasten":
+                kw = {k.arg: k.value for k in call.keywords}
+                name = _const(kw.get("name"))
+                if name is None:
+                    screw = _const(call.args[0]) if call.args else _const(kw.get("screw"))
+                    name = f"fasten_{screw}" if screw else None
+            else:
+                name = _const(call.args[0]) if call.args else None
+        else:
+            continue
+        if not isinstance(name, str):
+            continue
+        start = _abs(starts, node.lineno, node.col_offset, source)
+        end = _abs(starts, node.end_lineno, node.end_col_offset, source)
+        out.append(Statement(kind, method, name, start, end, call, node))
+    return out
+
+
+def find(source: str, name: str) -> Statement | None:
+    return next((s for s in statements(source) if s.name == name), None)
+
+
+def _line_bounds(source: str, start: int, end: int) -> tuple[int, int]:
+    """Extend [start, end) to whole lines (with the trailing newline)."""
+    ls = source.rfind("\n", 0, start) + 1
+    le = source.find("\n", end)
+    return ls, (len(source) if le < 0 else le + 1)
+
+
+def insert(source: str, code: str, kind: str) -> str:
+    """Add a statement after the last one of its kind (instances before joints)."""
+    stmts = statements(source)
+    same = [s for s in stmts if s.kind == kind]
+    code = code.rstrip("\n") + "\n"
+    if same:
+        _ls, le = _line_bounds(source, same[-1].start, same[-1].end)
+        return source[:le] + code + source[le:]
+    marker = "# components" if kind == "add" else "# joints"
+    idx = source.find(marker)
+    if idx >= 0:
+        _ls, le = _line_bounds(source, idx, idx)
+        return source[:le] + code + source[le:]
+    if kind == "add":
+        joints = [s for s in stmts if s.kind == "joint"]
+        if joints:
+            ls, _le = _line_bounds(source, joints[0].start, joints[0].end)
+            return source[:ls] + code + source[ls:]
+    if not source.endswith("\n"):
+        source += "\n"
+    return source + code
+
+
+def replace(source: str, name: str, code: str) -> str:
+    s = find(source, name)
+    if s is None:
+        raise SourceError(f"assembly.py has no instance or joint named {name!r}")
+    return source[:s.start] + code.rstrip("\n") + source[s.end:]
+
+
+def remove(source: str, name: str) -> str:
+    s = find(source, name)
+    if s is None:
+        raise SourceError(f"assembly.py has no instance or joint named {name!r}")
+    ls, le = _line_bounds(source, s.start, s.end)
+    return source[:ls] + source[le:]
+
+
+def references(stmt: Statement, instance: str) -> bool:
+    """Does a joint statement reference the instance (through face/edge/frame/origin or fasten's screw)?"""
+    if stmt.method == "fasten" and stmt.call.args and _const(stmt.call.args[0]) == instance:
+        return True
+    for node in ast.walk(stmt.call):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in REF_FUNCS
+                and node.args and _const(node.args[0]) == instance):
+            return True
+    return False
+
+
+def set_kwargs(source: str, name: str, values: dict[str, str | None]) -> str:
+    """Set (or with None, remove) keyword arguments of a statement's call; values are code."""
+    s = find(source, name)
+    if s is None:
+        raise SourceError(f"assembly.py has no instance or joint named {name!r}")
+    starts = _offsets(source)
+    edits: list[tuple[int, int, str]] = []
+    existing = {k.arg: k for k in s.call.keywords if k.arg}
+    for key, code in values.items():
+        kw = existing.get(key)
+        if kw is not None:
+            k0 = _abs(starts, kw.lineno, kw.col_offset, source)
+            k1 = _abs(starts, kw.value.end_lineno, kw.value.end_col_offset, source)
+            if code is None:  # remove ", key=value" (or "key=value, ")
+                before = source.rfind(",", s.start, k0)
+                edits.append((before if before >= 0 else k0, k1, ""))
+            else:
+                v0 = _abs(starts, kw.value.lineno, kw.value.col_offset, source)
+                edits.append((v0, k1, code))
+        elif code is not None:
+            close = _abs(starts, s.call.end_lineno, s.call.end_col_offset, source) - 1
+            inner = source[s.start:close].rstrip()
+            sep = "" if inner.endswith("(") else ", "
+            edits.append((close, close, f"{sep}{key}={code}"))
+    for a, b, text in sorted(edits, key=lambda e: e[0], reverse=True):
+        source = source[:a] + text + source[b:]
+    return source
+
+
+# ---------------------------------------------------------------------------- formatting
+
+
+def q(text: str) -> str:
+    """A string literal in double quotes, like the hand-written files."""
+    return json.dumps(text, ensure_ascii=False)
+
+
+def num(v: float) -> str:
+    v = float(v)
+    if math.isinf(v):
+        return "math.inf" if v > 0 else "-math.inf"
+    r = round(v, 4)
+    if r == int(r) and abs(r) < 1e12:
+        return str(int(r))
+    return f"{r:g}" if len(f"{r:g}") <= 12 else repr(r)
+
+
+def vec(v) -> str:
+    return "(" + ", ".join(num(x) for x in v) + ")"
+
+
+def py(v: Any) -> str:
+    if isinstance(v, bool) or v is None:
+        return repr(v)
+    if isinstance(v, (int, float)):
+        return num(v)
+    if isinstance(v, (list, tuple)):
+        if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v):
+            return vec(v)
+        return "(" + ", ".join(py(x) for x in v) + ")"
+    return q(v) if isinstance(v, str) else repr(v)
+
+
+def ref_code(ref: dict[str, Any]) -> str:
+    inst = q(ref["instance"])
+    kind = ref.get("kind", "origin")
+    if kind == "origin":
+        return f"origin({inst})"
+    if kind == "frame":
+        return f"frame({inst}, {q(ref['name'])})"
+    parts = [inst, str(int(ref["index"]))]
+    sig = ref.get("signature") or {}
+    order = ("type", "radius", "center", "normal", "axis") if kind == "face" else ("type", "radius", "center", "axis")
+    for key in order:
+        if key in sig:
+            parts.append(f"{key}={py(sig[key])}")
+    at = ref.get("at")
+    if at is not None:
+        parts.append(f"at={py(at)}")
+    return f"{kind}({', '.join(parts)})"
+
+
+def add_code(name: str, source: str | None = None, ground: bool = False, at=None, rotate=None) -> str:
+    args = [q(name)]
+    if source and source != name:
+        args.append(q(source))
+    if ground:
+        args.append("ground=True")
+    if at is not None and any(float(x) for x in at):
+        args.append(f"at={vec(at)}")
+    if rotate is not None and any(float(x) for x in rotate):
+        args.append(f"rotate={vec(rotate)}")
+    return f"{VAR}.add({', '.join(args)})"
+
+
+VALUE_KW = {"revolute": ("angle",), "linear": ("position",), "cylindrical": ("angle", "position"),
+            "ball": ("angles",), "rigid": ()}
+LIMIT_KW = {"revolute": {"angle": "limits"}, "linear": {"position": "limits"},
+            "cylindrical": {"angle": "angle_limits", "position": "position_limits"}, "ball": {}, "rigid": {}}
+
+
+def joint_kwargs(joint_type: str, values: dict[str, Any] | None = None, limits: dict[str, Any] | None = None,
+                 offset=None, offset_rotate=None, flip=None) -> dict[str, str]:
+    """Keyword arguments (as code) for a joint call."""
+    values, limits = values or {}, limits or {}
+    out: dict[str, str] = {}
+    if joint_type == "ball":
+        if any(k in values for k in ("rx", "ry", "rz")):
+            out["angles"] = vec([values.get(k, 0.0) for k in ("rx", "ry", "rz")])
+        elif "angles" in values:
+            out["angles"] = vec(values["angles"])
+        if limits:
+            lim = limits.get("angles") or [limits.get(k, (-45, 45)) for k in ("rx", "ry", "rz")]
+            out["limits"] = "(" + ", ".join(vec(p) for p in lim) + ")"
+    else:
+        for key in VALUE_KW[joint_type]:
+            if key in values:
+                out[key] = num(values[key])
+        for key, kw in LIMIT_KW[joint_type].items():
+            if key in limits and limits[key] is not None:
+                out[kw] = vec(limits[key])
+    if offset is not None:
+        out["offset"] = num(offset) if isinstance(offset, (int, float)) else vec(offset)
+    if offset_rotate is not None:
+        out["offset_rotate"] = vec(offset_rotate)
+    if flip is not None:
+        out["flip"] = repr(bool(flip))
+    return out
+
+
+def joint_code(joint_type: str, name: str, a: dict[str, Any], b: dict[str, Any], **kw: Any) -> str:
+    if joint_type not in JOINT_TYPES:
+        raise SourceError(f"joint type must be one of {', '.join(JOINT_TYPES)}, got {joint_type!r}")
+    kwargs = joint_kwargs(joint_type, **kw)
+    args = [q(name), ref_code(a), ref_code(b)] + [f"{k}={v}" for k, v in kwargs.items()]
+    return f"{VAR}.{joint_type}({', '.join(args)})"
+
+
+def fasten_code(screw: str, hole: dict[str, Any], seat: dict[str, Any] | None = None, name: str | None = None,
+                depth: float = 0.0) -> str:
+    args = [q(screw), f"hole={ref_code(hole)}"]
+    if seat is not None:
+        args.append(f"seat={ref_code(seat)}")
+    if name and name != f"fasten_{screw}":
+        args.append(f"name={q(name)}")
+    if depth:
+        args.append(f"depth={num(depth)}")
+    return f"{VAR}.fasten({', '.join(args)})"

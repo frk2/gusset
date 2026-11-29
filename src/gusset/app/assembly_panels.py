@@ -1,0 +1,435 @@
+"""Assembly UI: the checks panel (DOF, floating, loops, interference), the joints panel with a
+slider per joint value and an animate action, and the Mate bar."""
+
+from __future__ import annotations
+
+import html
+from typing import Any
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..assembly.suggest import JOINT_CHOICES
+from .panels import ERROR_COLOR, MUTE, SEVERITY_STYLE, joint_sides_text, joint_value_text
+
+CHECK_RULES = [
+    ("assembly.joint_target", "Joints connect components"),
+    ("assembly.frame_lost", "Joint frames found"),
+    ("assembly.limits", "Joint values within limits"),
+    ("assembly.floating", "Connected to ground"),
+    ("assembly.loop", "Loops close"),
+    ("assembly.interference", "No interference at the current pose"),
+    ("assembly.motion_interference", "No interference over the range of motion"),
+]
+
+
+class AssemblyPanel(QWidget):
+    """DOF and the assembly checks' results; clicking one emits ``findingActivated``."""
+
+    findingActivated = Signal(object)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("assemblyPanel")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 6, 10, 4)
+        layout.setSpacing(4)
+        self.header = QLabel()
+        self.header.setTextFormat(Qt.TextFormat.RichText)
+        self.header.setWordWrap(True)
+        layout.addWidget(self.header)
+        self.findings = QTreeWidget()
+        self.findings.setObjectName("assemblyFindings")
+        self.findings.setColumnCount(3)
+        self.findings.setHeaderLabels(["Check", "Result", "Measured"])
+        self.findings.setRootIsDecorated(False)
+        self.findings.setUniformRowHeights(True)
+        self.findings.setColumnWidth(0, 230)
+        self.findings.header().setStretchLastSection(False)
+        self.findings.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.findings.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.findings.itemClicked.connect(self._on_clicked)
+        self.findings.itemActivated.connect(self._on_clicked)
+        layout.addWidget(self.findings, 1)
+        self.rows: list[dict[str, Any]] = []
+        self.assembly: dict[str, Any] | None = None
+        self.set_assembly(None)
+
+    def set_assembly(self, asm: dict[str, Any] | None) -> None:
+        self.assembly = asm
+        self.findings.clear()
+        self.rows = []
+        if asm is None:
+            self.header.setText(f'<span style="color:{MUTE}">No assembly.py yet: add components and joints (the '
+                                "agent's add_component and add_joint, or select two faces and Mate).</span>")
+            self.findings.hide()
+            return
+        if not asm.get("ok"):
+            err = html.escape(asm.get("error") or "assembly.py failed").replace("\n", "<br>")
+            tb = html.escape(asm.get("traceback") or "").replace("\n", "<br>")
+            self.header.setText(f'<span style="color:{ERROR_COLOR}">✗ {err}</span>'
+                                + (f'<br><span style="color:{ERROR_COLOR}; font-family:monospace">{tb}</span>' if tb else ""))
+            self.findings.hide()
+            return
+        self.findings.show()
+        s = asm["summary"]
+        dof = asm["dof"]
+        moving = [f"{n} {d}" for n, d in dof["joints"].items() if d]
+        inter = [f for f in asm["findings"] if f["rule"] in ("assembly.interference", "assembly.motion_interference")]
+        lead = (f'<b style="color:{ERROR_COLOR}">{s["errors"]} error(s)</b>' if s["errors"] else
+                '<b style="color:#c96f1c">no errors</b>' if s["warnings"] else '<b style="color:#3d7a3a">all checks pass</b>')
+        self.header.setText(
+            f'<b style="font-size:13px">Assembly</b>&nbsp;&nbsp;{len(asm["instances"])} components · '
+            f'{len(asm["joints"])} joints · <b>{dof["total"]} DOF</b>'
+            + (f' <span style="color:{MUTE}">({", ".join(moving)})</span>' if moving else "")
+            + f'<br>{lead}<span style="color:{MUTE}"> · {s["warnings"]} warning(s) · '
+            f'{"interference found" if inter else "no interference"}'
+            f'{", sampled over " + str(sum(m["samples"] for m in asm.get("motion", []))) + " poses" if asm.get("motion") else ""}'
+            f' · {len(asm["floating"])} floating</span>')
+        for f in asm["findings"]:
+            mark, color = SEVERITY_STYLE[f["severity"]]
+            row = QTreeWidgetItem([f"{mark}  {f['rule']}", f["message"], self._measure(f)])
+            row.setForeground(0, QBrush(QColor(color)))
+            row.setToolTip(1, f["message"])
+            row.setData(0, Qt.ItemDataRole.UserRole, len(self.rows))
+            self.findings.addTopLevelItem(row)
+            self.rows.append(f)
+        fired = {f["rule"] for f in asm["findings"] if f["severity"] in ("error", "warning")}
+        passed = [title for rule, title in CHECK_RULES if rule not in fired]
+        if passed:
+            row = QTreeWidgetItem([f"✓  {len(passed)} checks pass", ", ".join(passed), ""])
+            row.setForeground(0, QBrush(QColor("#3d7a3a")))
+            row.setForeground(1, QBrush(QColor(MUTE)))
+            row.setToolTip(1, "\n".join(passed))
+            self.findings.addTopLevelItem(row)
+
+    @staticmethod
+    def _measure(f: dict[str, Any]) -> str:
+        if "measured" not in f:
+            return ""
+        v = f["measured"]
+        text = f"{v:g}" if isinstance(v, (int, float)) else str(v)
+        return f"{text} {f.get('unit', '')}".strip()
+
+    def _on_clicked(self, row: QTreeWidgetItem, _col: int = 0) -> None:
+        index = row.data(0, Qt.ItemDataRole.UserRole)
+        if index is not None:
+            self.findingActivated.emit(self.rows[int(index)])
+
+    def activate(self, index: int) -> None:
+        self._on_clicked(self.findings.topLevelItem(index))
+
+    def index_of(self, rule: str) -> int:
+        return next(i for i, f in enumerate(self.rows) if f["rule"] == rule)
+
+    def toPlainText(self) -> str:  # noqa: N802
+        from PySide6.QtGui import QTextDocument
+
+        doc = QTextDocument()
+        doc.setHtml(self.header.text())
+        rows = [" | ".join(self.findings.topLevelItem(i).text(c) for c in range(3))
+                for i in range(self.findings.topLevelItemCount())]
+        return doc.toPlainText() + "\n" + "\n".join(rows)
+
+
+# ------------------------------------------------------------------------------ joints
+
+SCALE = {"angle": 2, "position": 10, "rx": 2, "ry": 2, "rz": 2}  # slider steps per degree / mm
+UNIT = {"angle": "°", "position": " mm", "rx": "°", "ry": "°", "rz": "°"}
+
+
+class JointSlider(QWidget):
+    """One joint value: a slider over its limits and the value as text."""
+
+    moved = Signal(str, float)  # key, value
+    released = Signal(str, float)
+
+    def __init__(self, key: str, lo: float, hi: float, value: float, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.key, self.lo, self.hi = key, lo, hi
+        self.scale = SCALE.get(key, 10)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        name = QLabel(key)
+        name.setFixedWidth(56)
+        name.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        layout.addWidget(name)
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setObjectName(f"slider_{key}")
+        self.slider.setRange(0, max(1, round((hi - lo) * self.scale)))
+        self.slider.setTracking(True)
+        layout.addWidget(self.slider, 1)
+        self.label = QLabel()
+        self.label.setFixedWidth(86)
+        self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.label)
+        limits = QLabel(f"{lo:g}..{hi:g}{UNIT.get(key, '')}")
+        limits.setStyleSheet(f"color:{MUTE}; font-size:10px")
+        layout.addWidget(limits)
+        self.set_value(value)
+        self.slider.valueChanged.connect(lambda _v: self.moved.emit(self.key, self.value()))
+        self.slider.sliderReleased.connect(lambda: self.released.emit(self.key, self.value()))
+
+    def value(self) -> float:
+        return round(self.lo + self.slider.value() / self.scale, 4)
+
+    def set_value(self, v: float, emit: bool = False) -> None:
+        self.slider.blockSignals(not emit)
+        self.slider.setValue(round((min(max(v, self.lo), self.hi) - self.lo) * self.scale))
+        self.slider.blockSignals(False)
+        self.label.setText(f"{self.value():g}{UNIT.get(self.key, '')}")
+
+    def _refresh(self) -> None:
+        self.label.setText(f"{self.value():g}{UNIT.get(self.key, '')}")
+
+
+class JointsPanel(QWidget):
+    """A row per movable joint: a slider for each value and an Animate toggle.
+
+    ``previewChanged`` fires while a slider moves (the window re-poses the viewport at once);
+    ``committed`` fires on release (the window writes the value into assembly.py)."""
+
+    previewChanged = Signal(str, dict)
+    committed = Signal(str, dict)
+    animateToggled = Signal(str, bool)
+    jointSelected = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("jointsPanel")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 6, 10, 4)
+        self.header = QLabel()
+        self.header.setTextFormat(Qt.TextFormat.RichText)
+        outer.addWidget(self.header)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer.addWidget(self.scroll, 1)
+        self.body = QWidget()
+        self.grid = QVBoxLayout(self.body)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(6)
+        self.scroll.setWidget(self.body)
+        self.sliders: dict[str, dict[str, JointSlider]] = {}
+        self.animate_buttons: dict[str, QToolButton] = {}
+        self.frames: dict[str, QFrame] = {}
+        self.values: dict[str, dict[str, float]] = {}
+        self.set_assembly(None)
+
+    def set_assembly(self, asm: dict[str, Any] | None) -> None:
+        while self.grid.count():
+            w = self.grid.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        self.sliders, self.animate_buttons, self.frames, self.values = {}, {}, {}, {}
+        if not asm or not asm.get("ok"):
+            self.header.setText(f'<span style="color:{MUTE}">No joints yet.</span>')
+            return
+        movable = [j for j in asm["joints"] if j.get("dof")]
+        tree = {s["joint"] for s in asm.get("tree", [])}
+        self.header.setText(f"<b>Joints</b> <span style=\"color:{MUTE}\">· {len(movable)} movable of "
+                            f"{len(asm['joints'])} · drag a slider to pose the assembly; release to keep the "
+                            "value</span>")
+        for j in movable:
+            box = QFrame()
+            box.setObjectName(f"joint_{j['name']}")
+            box.setStyleSheet("QFrame { background:#faf9f6; border:1px solid #e6e3dc; border-radius:6px; }"
+                              " QLabel { border:0; background:transparent; }")
+            lay = QGridLayout(box)
+            lay.setContentsMargins(8, 4, 8, 4)
+            title = QLabel(f"<b>{html.escape(j['name'])}</b>&nbsp; <span style=\"color:#2f6fde; font-size:10px; "
+                           f"font-weight:700\">{j['type'].upper()}</span>&nbsp; <span style=\"color:{MUTE}\">"
+                           f"{html.escape(joint_sides_text(j))} · {j['dof']} DOF</span>")
+            title.setTextFormat(Qt.TextFormat.RichText)
+            lay.addWidget(title, 0, 0)
+            anim = QToolButton(text="▶ Animate", checkable=True)
+            anim.setObjectName(f"animate_{j['name']}")
+            lay.addWidget(anim, 0, 1, alignment=Qt.AlignmentFlag.AlignRight)
+            usable = j["name"] in tree and j.get("status") == "ok"
+            self.sliders[j["name"]] = {}
+            self.values[j["name"]] = dict(j["values"])
+            for row, (key, (lo, hi)) in enumerate(j["limits"].items(), start=1):
+                s = JointSlider(key, lo, hi, j["values"].get(key, lo))
+                s.setEnabled(usable)
+                s.moved.connect(lambda k, v, n=j["name"]: self._moved(n, k, v))
+                s.released.connect(lambda k, v, n=j["name"]: self._released(n, k, v))
+                lay.addWidget(s, row, 0, 1, 2)
+                self.sliders[j["name"]][key] = s
+            if not usable:
+                why = {"loop_ok": "closes a loop: follows the other joints", "loop": "closes a loop that does not fit",
+                       "unreached": "not connected to ground"}.get(j.get("status"), j.get("error") or "not solved")
+                note = QLabel(f'<span style="color:{MUTE}">{html.escape(why)}</span>')
+                lay.addWidget(note, len(j["limits"]) + 1, 0, 1, 2)
+                anim.setEnabled(False)
+            anim.toggled.connect(lambda on, n=j["name"]: self.animateToggled.emit(n, on))
+            self.animate_buttons[j["name"]] = anim
+            self.frames[j["name"]] = box
+            self.grid.addWidget(box)
+        self.grid.addStretch(1)
+
+    def _moved(self, name: str, key: str, value: float) -> None:
+        self.sliders[name][key]._refresh()
+        self.values[name][key] = value
+        self.previewChanged.emit(name, dict(self.values[name]))
+
+    def _released(self, name: str, key: str, value: float) -> None:
+        self.values[name][key] = value
+        self.committed.emit(name, dict(self.values[name]))
+
+    def set_values(self, name: str, values: dict[str, float]) -> None:
+        """Show values without emitting (animation, results)."""
+        for key, v in values.items():
+            if key in self.sliders.get(name, {}):
+                self.sliders[name][key].set_value(v)
+                self.values[name][key] = v
+
+    def drag(self, name: str, key: str, value: float, release: bool = True) -> None:
+        """Programmatic slider drag (tests and scripted evidence)."""
+        s = self.sliders[name][key]
+        s.set_value(value, emit=True)
+        if release:
+            self._released(name, key, s.value())
+
+    def stop_animations(self) -> None:
+        for b in self.animate_buttons.values():
+            if b.isChecked():
+                b.setChecked(False)
+
+    def text(self) -> str:
+        return "\n".join(f"{n}: " + ", ".join(f"{k}={s.value():g}" for k, s in sl.items())
+                         for n, sl in self.sliders.items())
+
+
+class Animator:
+    """Sweeps one joint through its limits and back (or round, for a full turn) on a timer."""
+
+    def __init__(self, on_step, period_ms: int = 33, seconds: float = 4.0):
+        self.on_step = on_step
+        self.timer = QTimer()
+        self.timer.setInterval(period_ms)
+        self.timer.timeout.connect(self._tick)
+        self.joint: dict[str, Any] | None = None
+        self.t = 0.0
+        self.steps = max(2, int(seconds * 1000 / period_ms))
+        self.ticks = 0
+
+    def start(self, joint: dict[str, Any]) -> None:
+        self.joint = joint
+        self.t = 0.0
+        self.ticks = 0
+        self.timer.start()
+
+    def stop(self) -> None:
+        self.timer.stop()
+        self.joint = None
+
+    @property
+    def running(self) -> bool:
+        return self.timer.isActive()
+
+    def values_at(self, t: float) -> dict[str, float]:
+        j = self.joint or {}
+        out = dict(j.get("values", {}))
+        for key, (lo, hi) in j.get("limits", {}).items():
+            span = hi - lo
+            if key in ("angle",) and span >= 360 - 1e-9:
+                out[key] = lo + (t % 1.0) * span
+            else:
+                phase = t % 2.0
+                out[key] = lo + span * (phase if phase <= 1 else 2 - phase)
+        return out
+
+    def _tick(self) -> None:
+        if self.joint is None:
+            return
+        self.ticks += 1
+        self.t += 1.0 / self.steps
+        self.on_step(self.joint["name"], self.values_at(self.t))
+
+
+# --------------------------------------------------------------------------------- mate
+
+
+class MateBar(QFrame):
+    """Shown when faces or edges on two components are selected: suggests a joint type and
+    adds the joint."""
+
+    mateRequested = Signal(str)  # joint type
+    dismissed = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("mateBar")
+        self.setStyleSheet("QFrame#mateBar { background:#eef3fd; border-bottom:1px solid #2f6fde; }"
+                           " QLabel { background:transparent; }")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 4, 10, 4)
+        self.label = QLabel()
+        self.label.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(self.label, 1)
+        self.combo = QComboBox()
+        self.combo.setObjectName("mateType")
+        for t in JOINT_CHOICES:
+            self.combo.addItem(t.capitalize(), t)
+        layout.addWidget(self.combo)
+        self.button = QPushButton("Mate")
+        self.button.setObjectName("mateButton")
+        self.button.setStyleSheet("QPushButton { border:1px solid #2f6fde; color:#fff; background:#2f6fde; "
+                                  "border-radius:5px; padding:3px 14px; font-weight:600; }")
+        self.button.clicked.connect(lambda: self.mateRequested.emit(self.combo.currentData()))
+        layout.addWidget(self.button)
+        close = QToolButton(text="✕")
+        close.clicked.connect(self.dismiss)
+        layout.addWidget(close)
+        self.suggested: str | None = None
+        self.refs: list[dict[str, Any]] = []
+        self.hide()
+
+    def show_for(self, refs: list[dict[str, Any]], suggestion: str, why: str) -> None:
+        from .. import topology
+
+        self.refs = list(refs)
+        self.suggested = suggestion
+        idx = self.combo.findData(suggestion)
+        self.combo.setCurrentIndex(max(0, idx))
+        for i in range(self.combo.count()):
+            t = self.combo.itemData(i)
+            self.combo.setItemText(i, t.capitalize() + ("  (suggested)" if t == suggestion else ""))
+        a, b = (html.escape(topology.label(r)) for r in refs[:2])
+        self.label.setText(f"<b>Mate</b>&nbsp; {a} ↔ {b}<br><span style=\"color:{MUTE}; font-size:11px\">"
+                           f"Suggested: <b>{suggestion}</b> — {html.escape(why)}</span>")
+        self.show()
+
+    def dismiss(self) -> None:
+        self.hide()
+        self.dismissed.emit()
+
+    def choose(self, joint_type: str) -> None:
+        self.combo.setCurrentIndex(self.combo.findData(joint_type))
+
+    def text(self) -> str:
+        from PySide6.QtGui import QTextDocument
+
+        doc = QTextDocument()
+        doc.setHtml(self.label.text())
+        return doc.toPlainText() + " | " + self.combo.currentText()
+
+
+__all__ = ["AssemblyPanel", "JointsPanel", "MateBar", "Animator", "joint_value_text", "ERROR_COLOR"]

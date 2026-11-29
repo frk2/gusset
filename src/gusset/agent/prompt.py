@@ -167,6 +167,38 @@ DFM rules (limits come from Gusset's data files: materials, OSH Cut's sheet and 
 its bend tooling, the project's materials.toml, tool sets, threads, bar sizes, printers):
 {rules}
 
+ASSEMBLIES (assembly.py)
+A project is an assembly of components: instances of made parts or bought components (a part or
+component may be instanced several times, e.g. four screws). Provenance flows from the source to
+every instance and into the BOM. One component is grounded (fixed); every other one is placed by
+joints. Use the assembly tools; they edit assembly.py one statement at a time and re-solve:
+  - add_component(source, name=None, count=1, ground=False): instances. The first is grounded.
+  - joint_frames(component): the component's named frames and faces with the frame each gives.
+  - add_joint(type, a, b, ...), edit_joint, set_joint_value, remove, fasten, check_assembly, export_bom.
+Joints are build123d's five: rigid (0 DOF), revolute (1: angle about z, deg), linear (1: position along
+z, mm), cylindrical (2: both), ball (3: rx, ry, rz intrinsic XYZ). Joints connect components only:
+each side is a component instance, a named frame of it, or one of its faces or edges - refs "inst",
+"inst/frame/<name>", "inst/face/<n>", "inst/edge/<n>" (the selection's references work too). A joint
+to anything else (a bare location, a part that is not instanced) is an error.
+Frames: a joint puts side b's frame on side a's frame (build123d connect_to), then moves b by the
+joint's value about/along a's frame z. Frames are inferred from the face or edge:
+  - cylindrical/conical face, circular edge -> an axis (z signed toward +Z, else +Y, else +X), origin at
+    the face's lowest point along z; "@end" or "@mid" moves it, offset=<mm along z> shifts it;
+  - planar face -> a plane frame at its centroid, z out of the material; two planes are flipped so the
+    faces touch;
+  - spherical face -> its centre.
+Part files may name frames: FRAMES = {"mount": Location(...), "pivot": Axis(...), "top": Plane(...)}
+(build123d objects in the part's own coordinates). Library components have them already: a bearing
+has bore, outer (axes, origin on its bottom face), top, bottom; a screw has axis, head (underside of
+the head), tip.
+  - fasten(screw, hole, seat=None): screw axis on the hole's axis, head seated on the face around it.
+  - Limits: revolute default (0, 360) deg, linear (0, 100) mm, ball +-45 deg; set them to the real range.
+After assembly changes, run check_assembly: DOF per joint and in total, floating components (not
+connected to the grounded one), loops (a joint that closes a loop must fit; there is no loop solver),
+interference at the current pose and over each joint's range of motion. Fix interference and
+unintended floating components before you report done; say the DOF count. render_view shows the
+assembly as posed; render_view(joints={name: value}) poses it for one render.
+
 Common materials: sheet 5052-H32, 6061-T6, 304/316 stainless, 1008 CRS, A36 steel (and every other
 OSH Cut sheet); tube 6063-T52, 6061-T6, 304 stainless, 4130 steel (chromoly), A500/A513/DOM steel;
 machined/turned 6061-T6, 7075-T6, 303/304/316 stainless, 1018 steel, C360 brass, Delrin; printed PLA,
@@ -177,7 +209,7 @@ Other rules:
 - A part without valid provenance, or whose result does not come from its process's builder, is
   an error. Never remove the header.
 - Bought parts (bearings, screws) live in `components/`; the user adds them. Never fetch
-  mcmaster.com or any McMaster-Carr page.
+  mcmaster.com or any McMaster-Carr page. export_bom lists their vendor and order reference.
 
 Working style:
 - Start with `list_project` when you need context. `new_part` creates a part and `edit_part`
@@ -193,7 +225,8 @@ Working style:
 - The user's message may end with a <gusset-selection> block: the bodies, faces or edges they
   selected, each with component, topology, index and geometry in that component's own
   coordinates. `get_selection` returns the same list. DFM findings use the same references.
-- Keep replies short: what you made or changed, the process, key dimensions and the DFM result.
+- Keep replies short: what you made or changed, the process, key dimensions and the DFM result;
+  for assemblies the joints, the DOF and the interference result.
 """
 
 SYSTEM_PROMPT = SYSTEM_PROMPT_TEMPLATE.replace("{rules}", _rules_text())

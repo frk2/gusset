@@ -103,3 +103,29 @@ def test_sheet_bracket_fixes_dfm_and_exports_dxf(qtbot, demo_project, fake_cli, 
     assert "DFM clean" in w.agent.transcript_text()
     w.tree.setCurrentItem(w.tree.rows["l_bracket"])
     capture_window(w, w.viewer, evidence_dir / "agent-mock-bracket.png")
+
+
+def test_mount_bearing_and_shaft(qtbot, demo_project, fake_cli, evidence_dir):
+    """M3: the agent builds the assembly with the assembly tools: rigid bearing, revolute shaft, 1 DOF."""
+    (demo_project / "assembly.py").unlink()
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    assert w.assembly is None
+    run_turn(qtbot, w, "mount the bearing in the base plate's bore and put the shaft through it so it can spin")
+    log = read_log(fake_cli)[-1]
+    calls = [c["tool"] for c in log["tool_calls"]]
+    assert calls == ["list_assembly", "add_component", "add_component", "joint_frames", "add_joint", "add_component",
+                     "joint_frames", "add_joint", "check_assembly", "render_view"], calls
+    assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
+    assert {"add_joint", "check_assembly", "export_bom", "fasten"} <= set(log["tools"])
+    check = log["tool_calls"][8]["result"]
+    assert check["dof"] == 1 and check["interference"] == [] and check["motion_interference"] == []
+    assert check["dof_per_joint"]["shaft_spin"] == {"type": "revolute", "dof": 1, "status": "ok"}
+    qtbot.waitUntil(lambda: bool(w.assembly) and "shaft_spin" in w.tree.joint_rows, timeout=30000)
+    assert set(w.tree.instance_rows) == {"base_plate", "bearing", "shaft"}
+    assert "REVOLUTE" in w.tree.joint_text("shaft_spin")
+    text = (demo_project / "assembly.py").read_text(encoding="utf-8")
+    assert 'ASSEMBLY.revolute("shaft_spin", frame("bearing", "bore"), face("shaft", 8' in text
+    assert "1 DOF; 0 interference" in w.agent.transcript_text()
+    w.viewer.core.fit_to(["base_plate", "bearing", "shaft"])
+    capture_window(w, w.viewer, evidence_dir / "agent-mock-assembly.png")

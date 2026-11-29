@@ -18,7 +18,8 @@ from ..service import ProjectService, ServiceError
 from .scene import items_from_results
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
-               "define_material")
+               "define_material", "list_assembly", "joint_frames", "add_component", "add_joint", "edit_joint",
+               "set_joint_value", "remove", "fasten", "check_assembly", "export_bom")
 
 
 class _Job(QRunnable):
@@ -92,11 +93,25 @@ class AppController(QObject):
     def _on_results(self, event: dict[str, Any]) -> None:
         # Runs on whichever thread rebuilt; BREP reading is thread-safe.
         try:
-            event = dict(event, scene=items_from_results(event["items"]))
+            event = dict(event, scene=items_from_results(event["items"], event.get("assembly")))
         except Exception as exc:
             self.errorRaised.emit(f"could not load shapes: {exc}")
             return
         self.resultsReady.emit(event)
+
+    def run_async(self, fn: Callable[..., Any], *args: Any, busy: str = "Solving…", **kwargs: Any) -> None:
+        """Run a service call on the thread pool; errors go to ``errorRaised``."""
+        self.busyChanged.emit(True, busy)
+
+        def job() -> None:
+            try:
+                fn(*args, **kwargs)
+            except Exception as exc:  # report every failure in the UI
+                self.errorRaised.emit(str(exc) or type(exc).__name__)
+            finally:
+                self.busyChanged.emit(False, "")
+
+        QThreadPool.globalInstance().start(_Job(job))
 
     # ------------------------------------------------------------- selection
     def set_selection(self, refs: list[dict[str, Any]]) -> None:
@@ -129,7 +144,10 @@ class AppController(QObject):
             return getattr(service, tool)(**clean)
         raise ServiceError(f"unknown tool {tool!r}")
 
-    def render_view(self, view: str = "current", width: int = 800, height: int = 600) -> dict[str, Any]:
+    def render_view(self, view: str = "current", width: int = 800, height: int = 600,
+                    joints: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Render the viewport as it is posed (joint values in assembly.py plus any slider
+        preview); ``joints`` poses some joints at other values for this render only."""
         if self.viewer is None or self.viewer.core is None:
             raise ServiceError("the viewport is not ready")
         core = self.viewer.core
@@ -137,6 +155,9 @@ class AppController(QObject):
 
         saved = Graphic3d_Camera()
         saved.Copy(core.view.Camera())
+        restore = None
+        if joints:
+            restore = self.pose_for_render(joints)
         try:
             if view != "current":
                 core.set_view(view)
@@ -144,9 +165,29 @@ class AppController(QObject):
                 path = core.render_png(Path(tmp) / "view.png", int(width), int(height))
                 data = path.read_bytes()
         finally:
+            if restore is not None:
+                core.set_placements(restore, redraw=False)
             core.view.Camera().Copy(saved)
             core.view.Redraw()
-        return {"png_base64": base64.b64encode(data).decode(), "view": view}
+        return {"png_base64": base64.b64encode(data).decode(), "view": view, "joints": joints or {}}
+
+    def pose_for_render(self, joints: dict[str, Any]) -> dict[str, Any]:
+        """Pose the viewport at some joint values; returns the placements to restore."""
+        from ..assembly import pose
+
+        asm = self.service.assembly if self.service else None
+        if not asm or not asm.get("ok"):
+            raise ServiceError("render_view(joints=...) needs an assembly")
+        core = self.viewer.core
+        by_name = {j["name"]: j for j in asm["joints"]}
+        overrides = dict(getattr(self, "preview_overrides", {}) or {})
+        for name, value in joints.items():
+            if name not in by_name:
+                raise ServiceError(f"no joint named {name!r}")
+            overrides[name] = pose.values_for(by_name[name], value)
+        saved = {n: i.trsf() for n, i in core.items.items() if i.placement is not None}
+        core.set_placements(pose.repose(asm, overrides), redraw=False)
+        return saved
 
     def shutdown(self) -> None:
         self.control.close()

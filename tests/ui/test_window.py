@@ -16,9 +16,11 @@ def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
     agent_area = w.dockWidgetArea(w.agent_dock)
     assert tree_area == Qt.DockWidgetArea.LeftDockWidgetArea
     assert agent_area == Qt.DockWidgetArea.RightDockWidgetArea
-    # viewport above the process panel in the centre splitter
+    # viewport above the process panel in the centre splitter; assembly checks and joints share its area
     assert w.center.widget(0).isAncestorOf(w.viewer)
-    assert w.center.widget(1) is w.process_panel
+    assert w.center.widget(1) is w.bottom_tabs
+    assert w.bottom_tabs.indexOf(w.process_panel) == 0
+    assert {w.bottom_tabs.tabText(i) for i in range(3)} == {"Process / DFM", "Assembly checks", "Joints"}
     assert w.viewer.geometry().width() > 300 and w.process_panel.height() > 60
     assert {d.windowTitle() for d in w.findChildren(QDockWidget)} == {"Model", "Agent"}
     capture_window(w, w.viewer, evidence_dir / "ui-layout.png")
@@ -74,7 +76,7 @@ def test_body_and_edge_filters(qtbot, demo_project, fake_cli):
     w.filter_buttons["body"].setChecked(False)
     w.filter_buttons["edge"].setChecked(True)
     w.viewer.clear_selection()
-    click_point(w, "base_plate", (0, -30, 8))  # middle of the top front edge
+    click_point(w, "base_plate", (0, -29.5, 8))  # middle of the top front edge (top of the 0.5 mm chamfer)
     sel = w.controller.selection
     assert len(sel) == 1 and sel[0]["topology"] == "edge" and sel[0]["geometry"]["type"] == "line"
 

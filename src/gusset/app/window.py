@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QSplitter,
+    QTabWidget,
     QToolBar,
     QToolButton,
     QVBoxLayout,
@@ -25,9 +26,12 @@ from PySide6.QtWidgets import (
 )
 
 from ..agent.prompt import compose_message
+from ..assembly import pose
+from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
+from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar
 from .controller import AppController
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant
@@ -63,6 +67,13 @@ QWidget#viewBar QToolButton { font-size: 11px; padding: 1px 7px; border: 1px sol
 QWidget#viewBar QToolButton:checked { border-color: #2f6fde; color: #2f6fde; }
 QStatusBar { background: #efede8; color: #6b6860; }
 QSplitter::handle { background: #d8d5cd; }
+QTabWidget#bottomTabs::pane { border: 0; border-top: 1px solid #d8d5cd; background: #ffffff; }
+QTabBar::tab { background: #efede8; border: 1px solid #d8d5cd; border-bottom: 0; padding: 3px 12px; font-size: 11px;
+               color: #6b6860; margin-right: 2px; border-top-left-radius: 5px; border-top-right-radius: 5px; }
+QTabBar::tab:selected { background: #ffffff; color: #1d1f24; }
+QWidget#assemblyPanel, QWidget#jointsPanel { background: #ffffff; }
+QTreeWidget#assemblyFindings { background: #ffffff; border: 1px solid #e6e3dc; font-size: 12px; }
+QTreeWidget#assemblyFindings::item:selected { background: #e6eefc; color: #1d1f24; }
 """
 
 
@@ -79,22 +90,35 @@ class MainWindow(QMainWindow):
         self.flat_view: set[str] = set()
         self.last_highlight: dict[str, Any] | None = None
         self._first_load = True
+        self.assembly: dict[str, Any] | None = None
+        self.preview: dict[str, dict[str, float]] = {}  # joint values shown but not yet in assembly.py
+        self.controller.preview_overrides = self.preview
+        self.animator = Animator(self._animate_step)
 
         # viewport + view bar
         self.viewer = OCCViewerWidget()
         self.controller.viewer = self.viewer
         self.view_bar = self._build_view_bar()
+        self.mate_bar = MateBar()
         viewport = QWidget()
         vlayout = QVBoxLayout(viewport)
         vlayout.setContentsMargins(0, 0, 0, 0)
         vlayout.setSpacing(0)
         vlayout.addWidget(self.view_bar)
+        vlayout.addWidget(self.mate_bar)
         vlayout.addWidget(self.viewer, 1)
 
         self.process_panel = DfmPanel()
+        self.assembly_panel = AssemblyPanel()
+        self.joints_panel = JointsPanel()
+        self.bottom_tabs = QTabWidget()
+        self.bottom_tabs.setObjectName("bottomTabs")
+        self.bottom_tabs.addTab(self.process_panel, "Process / DFM")
+        self.bottom_tabs.addTab(self.assembly_panel, "Assembly checks")
+        self.bottom_tabs.addTab(self.joints_panel, "Joints")
         self.center = QSplitter(Qt.Orientation.Vertical)
         self.center.addWidget(viewport)
-        self.center.addWidget(self.process_panel)
+        self.center.addWidget(self.bottom_tabs)
         self.center.setStretchFactor(0, 5)
         self.center.setStretchFactor(1, 2)
         self.center.setSizes([620, 250])
@@ -124,7 +148,14 @@ class MainWindow(QMainWindow):
         self.viewer.selectionChanged.connect(c.set_selection)
         self.viewer.ready.connect(self._on_viewer_ready)
         self.tree.itemActivated_.connect(self._on_tree_activated)
+        self.tree.instanceActivated.connect(self._on_instance_activated)
+        self.tree.jointActivated.connect(self._on_joint_activated)
         self.process_panel.findingActivated.connect(self.show_finding)
+        self.assembly_panel.findingActivated.connect(self.show_assembly_finding)
+        self.joints_panel.previewChanged.connect(self.preview_joint)
+        self.joints_panel.committed.connect(self.commit_joint)
+        self.joints_panel.animateToggled.connect(self.animate_joint)
+        self.mate_bar.mateRequested.connect(self.mate)
         self.agent.sendRequested.connect(self.send_message)
         self.agent.stopRequested.connect(self.session.stop)
         self.agent.newChatRequested.connect(self.session.reset)
@@ -196,6 +227,12 @@ class MainWindow(QMainWindow):
         self.flat_button.setEnabled(False)
         self.flat_button.toggled.connect(self.set_flat_view)
         layout.addWidget(self.flat_button)
+        self.glyph_button = QToolButton(text="Joint axes", checkable=True)
+        self.glyph_button.setObjectName("glyph_toggle")
+        self.glyph_button.setToolTip("Draw each joint's axis and frame")
+        self.glyph_button.setChecked(True)
+        self.glyph_button.toggled.connect(lambda on: self.viewer.core and self.viewer.core.set_glyphs_visible(on))
+        layout.addWidget(self.glyph_button)
         layout.addStretch(1)
         group = QActionGroup(self)
         for name in ("fit", "iso", "front", "top", "right"):
@@ -248,27 +285,48 @@ class MainWindow(QMainWindow):
         self.session.project_root = service.root
         self.session.reset()
         self.tree.set_items([])
+        self.tree.set_assembly(None)
         self.flat_view.clear()
         self.process_panel.show_item(None)
+        self.assembly_panel.set_assembly(None)
+        self.joints_panel.set_assembly(None)
+        self.mate_bar.hide()
 
     def _on_results(self, event: dict[str, Any]) -> None:
         old = set(self.items)
         self.items = {i["name"]: i for i in event["items"]}
         self.tree.set_items(event["items"])
-        new = set(self.items)
+        self.animator.stop()
+        self.joints_panel.stop_animations()
+        self.assembly = event.get("assembly")
+        self.preview.clear()
+        self.tree.set_assembly(self.assembly)
+        self.assembly_panel.set_assembly(self.assembly)
+        self.joints_panel.set_assembly(self.assembly)
+        new = set(self.items) | {i.name for i in event["scene"]}
+        old |= {i.name for i in self.scene_items}
         self.scene_items = event["scene"]
         self.flat_view &= {n for n, i in self.items.items() if i.get("flat")}
-        self._display(fit=self._first_load or bool(new - old))
+        first = self._first_load
+        self._display(fit=first or bool(new - old))
+        if first and self.viewer.core is not None and self.assembly and self.assembly.get("ok"):
+            self.viewer.core.fit_to([i["name"] for i in self.assembly["instances"]])  # the assembly, not loose parts
         self._first_load = False
         errors = [i for i in event["items"] if not i.get("ok")]
         changed = event.get("changed") or []
         current = self.process_panel.property("item")
         focus = changed[0] if len(changed) == 1 else current
         if focus in self.items:
-            self._show_item(focus)
+            self._show_item(focus, switch=len(changed) == 1)
         msg = f"Built {len(changed)} item(s) in {event.get('seconds', 0):.1f} s"
         if errors:
             msg += f" · {len(errors)} with errors"
+        asm = self.assembly
+        if asm and asm.get("ok"):
+            msg += (f" · assembly {len(asm['instances'])} components, {asm['dof']['total']} DOF, "
+                    f"{asm['summary']['errors']} error(s)")
+        elif asm:
+            msg += " · assembly.py failed"
         self.statusBar().showMessage(msg, 8000)
 
     def _on_busy(self, busy: bool, message: str) -> None:
@@ -292,10 +350,145 @@ class MainWindow(QMainWindow):
         self.selection_label.setText(f"{n} selected" if n else "")
         if refs:
             name = refs[-1]["component"]
-            self._show_item(name)
+            self._show_item(refs[-1].get("source", name))
             self.tree.select_name(name)
+        self._update_mate(refs)
 
-    def _show_item(self, name: str) -> None:
+    def _on_instance_activated(self, name: str) -> None:
+        item = next((i for i in self.scene_items if i.name == name), None)
+        if item is not None:
+            self._show_item(item.source)
+        self.viewer.select_body(name)
+
+    def _on_joint_activated(self, name: str) -> None:
+        j = self._joint(name)
+        if j is None:
+            return
+        if j.get("dof"):
+            self.bottom_tabs.setCurrentWidget(self.joints_panel)
+            frame = self.joints_panel.frames.get(name)
+            if frame is not None:
+                self.joints_panel.scroll.ensureWidgetVisible(frame)
+        refs = [{"component": j[s]["instance"], "topology": "body", "id": f"{j[s]['instance']}/body"}
+                for s in ("a", "b") if j[s].get("instance")]
+        self.viewer.clear_selection()
+        self.viewer.highlight(refs, "info")
+        self.statusBar().showMessage(f"{name}: {j['type']} {j['a'].get('label')} ↔ {j['b'].get('label')}", 8000)
+
+    # --------------------------------------------------------------- assembly
+    def _joint(self, name: str) -> dict[str, Any] | None:
+        return next((j for j in (self.assembly or {}).get("joints", []) if j["name"] == name), None)
+
+    def _instance_info(self, name: str) -> dict[str, Any] | None:
+        return next((i for i in (self.assembly or {}).get("instances", []) if i["name"] == name), None)
+
+    def _update_mate(self, refs: list[dict[str, Any]]) -> None:
+        """Show the Mate bar when faces or edges on two different components are selected."""
+        picks = [r for r in refs if r.get("topology") in ("face", "edge", "body")]
+        if not (self.assembly and self.assembly.get("ok") and len(picks) == 2
+                and picks[0]["component"] != picks[1]["component"]
+                and all(self._instance_info(r["component"]) for r in picks)):
+            self.mate_bar.hide()
+            return
+        a, b = picks
+        ia, ib = self._instance_info(a["component"]), self._instance_info(b["component"])
+        joint_type, why = suggest(a, b, ia.get("provenance"), ib.get("provenance"))
+        self.mate_bar.show_for(picks, joint_type, why)
+
+    def mate(self, joint_type: str) -> None:
+        """Add the joint the Mate bar offers between the two selected faces or edges."""
+        service = self.controller.service
+        refs = list(self.mate_bar.refs)
+        if service is None or len(refs) != 2:
+            return
+        a, b = refs
+        ia, ib = self._instance_info(a["component"]), self._instance_info(b["component"])
+        # the side already connected to ground stays put; the other one moves onto it
+        if ia and ib and (ia.get("floating") and not ib.get("floating") or ib.get("ground")):
+            a, b, ia, ib = b, a, ib, ia
+        self.mate_bar.hide()
+        self.viewer.clear_selection()
+
+        def side(r: dict[str, Any]) -> Any:
+            return {"component": r["component"], "topology": r["topology"], "index": r.get("index")}
+
+        if joint_type == "fasten":
+            from ..assembly.suggest import is_fastener
+
+            screw, hole = (a, b) if is_fastener((ia or {}).get("provenance")) else (b, a)
+            self.controller.run_async(service.fasten, screw["component"], side(hole), busy="Fastening…")
+            self.statusBar().showMessage(f"fastening {screw['component']} into {hole['component']}", 6000)
+            return
+        self.controller.run_async(service.add_joint, joint_type, side(a), side(b), busy="Adding joint…")
+        self.statusBar().showMessage(f"adding a {joint_type} joint {a['component']} ↔ {b['component']}", 6000)
+
+    def preview_joint(self, name: str, values: dict[str, float]) -> None:
+        """Pose the viewport at new joint values at once (pose math in this process)."""
+        if not self.assembly or not self.assembly.get("ok"):
+            return
+        self.preview[name] = dict(values)
+        self.viewer.set_placements(pose.repose(self.assembly, self.preview))
+
+    def commit_joint(self, name: str, values: dict[str, float]) -> None:
+        """Write a slider's value into assembly.py and re-solve (checks run again)."""
+        service = self.controller.service
+        j = self._joint(name)
+        if service is None or j is None or self.animator.running:
+            return
+        self.preview_joint(name, values)
+        kw = {"angle": values.get("angle"), "position": values.get("position")}
+        if j["type"] == "ball":
+            kw = {"angles": [values.get(k, 0.0) for k in ("rx", "ry", "rz")]}
+        self.controller.run_async(service.set_joint_value, name, **{k: v for k, v in kw.items() if v is not None})
+
+    def animate_joint(self, name: str, on: bool) -> None:
+        j = self._joint(name)
+        if not on or j is None:
+            if self.animator.joint and self.animator.joint["name"] == name:
+                self.animator.stop()
+                self.preview.pop(name, None)
+                self.viewer.set_placements(pose.repose(self.assembly or {}, self.preview))
+                self.joints_panel.set_values(name, j["values"] if j else {})
+            return
+        for other, button in self.joints_panel.animate_buttons.items():
+            if other != name and button.isChecked():
+                button.blockSignals(True)
+                button.setChecked(False)
+                button.blockSignals(False)
+        self.animator.start(j)
+        self.statusBar().showMessage(f"animating {name} over its limits", 4000)
+
+    def _animate_step(self, name: str, values: dict[str, float]) -> None:
+        self.joints_panel.set_values(name, values)
+        self.preview_joint(name, values)
+
+    def show_assembly_finding(self, finding: dict[str, Any]) -> int:
+        """Highlight an assembly check's faces and components (and pose a motion collision)."""
+        refs = list(finding.get("refs") or [])
+        if finding.get("value") and finding.get("joint"):
+            self.preview_joint(finding["joint"], finding["value"])
+            self.joints_panel.set_values(finding["joint"], finding["value"])
+        elif self.preview:
+            self.preview.clear()
+            self.viewer.set_placements(pose.repose(self.assembly or {}, {}))
+        if not refs and finding.get("joint"):
+            j = self._joint(finding["joint"]) or {}
+            refs = [{"component": j[s]["instance"], "topology": "body", "id": f"{j[s]['instance']}/body"}
+                    for s in ("a", "b") if (j.get(s) or {}).get("instance")]
+        if not refs and finding.get("rule") == "assembly.dof":
+            moving = {s["child"] for s in (self.assembly or {}).get("tree", [])
+                      if (self._joint(s["joint"]) or {}).get("dof")}
+            refs = [{"component": n, "topology": "body", "id": f"{n}/body"} for n in sorted(moving)]
+        self.viewer.clear_selection()
+        shown = self.viewer.highlight(refs, finding.get("severity", "error"))
+        self.last_highlight = finding
+        self.statusBar().showMessage(f"{finding.get('rule', '')}: {shown} face(s)/component(s) highlighted", 8000)
+        return shown
+
+    def _show_item(self, name: str, switch: bool = True) -> None:
+        if switch and name in self.items and self.bottom_tabs.currentWidget() is not self.process_panel:
+            if not (self.bottom_tabs.currentWidget() is self.joints_panel and self.animator.running):
+                self.bottom_tabs.setCurrentWidget(self.process_panel)
         self.process_panel.setProperty("item", name)
         item = self.items.get(name)
         self.process_panel.show_item(item)
@@ -307,8 +500,9 @@ class MainWindow(QMainWindow):
 
     # ----------------------------------------------------------- DFM / views
     def _display(self, fit: bool = False) -> None:
-        items = [flat_variant(i, self.items[i.name]) if i.name in self.flat_view else i for i in self.scene_items]
+        items = [flat_variant(i, self.items[i.source]) if i.source in self.flat_view else i for i in self.scene_items]
         self.viewer.set_items(items, fit=fit)
+        self.viewer.set_joints((self.assembly or {}).get("joints", []) if (self.assembly or {}).get("ok") else [])
         self.last_highlight = None
 
     def set_flat_view(self, on: bool, name: str | None = None) -> None:
@@ -358,6 +552,7 @@ class MainWindow(QMainWindow):
         self.session.send(compose_message(text, refs))
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self.animator.stop()
         self.session.stop()
         self.viewer.release()
         self.controller.shutdown()

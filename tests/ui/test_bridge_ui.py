@@ -87,8 +87,7 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     assert "Sheet metal Z-bracket" in text and "Machined" in text and "Printed" in text and "flexes" in text
     for card in cards.values():
         assert card.apply.isEnabled() and " g" in card.mass.text()
-    cards["A"].desc.setText('1/8" 5052'.replace('"', "&quot;"))  # escaped text shows as the quote, not the entity
-    assert cards["A"].desc.textFormat() == cards["A"].desc.textFormat().RichText
+    assert all(c.desc.textFormat() == c.desc.textFormat().RichText for c in cards.values())  # escaped, so rich text
     capture_window(w, w.viewer, evidence_dir / "ui-bridge-cards.png")
 
     # hovering a card shows its ghost: the part, its screws and the plate's new PEM holes

@@ -54,6 +54,7 @@ class AppController(QObject):
     resultsReady = Signal(object)  # {"items": [...], "scene": [SceneItem], "changed": [...]}
     bridgeProposed = Signal(object)  # the proposal (variants with their ghosts)
     bridgeApplied = Signal(object)  # the apply report
+    bridgeState = Signal(object)  # {proposal id: applied letter or None} after undo or redo
     busyChanged = Signal(bool, str)
     errorRaised = Signal(str)
     selectionChanged = Signal(list)
@@ -106,7 +107,7 @@ class AppController(QObject):
         self.resultsReady.emit(event)
 
     def _on_bridge(self, kind: str, payload: dict[str, Any]) -> None:
-        (self.bridgeProposed if kind == "proposed" else self.bridgeApplied).emit(payload)
+        {"proposed": self.bridgeProposed, "applied": self.bridgeApplied, "state": self.bridgeState}[kind].emit(payload)
 
     def run_async(self, fn: Callable[..., Any], *args: Any, busy: str = "Solving…", **kwargs: Any) -> None:
         """Run a service call on the thread pool; errors go to ``errorRaised``."""

@@ -168,3 +168,68 @@ def test_assembly_checks_highlight(qtbot, tmp_path, fake_cli, evidence_dir):
     assert [r for r, _ in w.viewer.core.highlights] == ["arm/body"]
     w.viewer.core.fit()
     capture_window(w, w.viewer, evidence_dir / "ui-assembly-checks.png")
+
+
+def test_undo_redo_refreshes_every_panel(qtbot, demo_project, fake_cli, evidence_dir):
+    """Undo and redo of a Mate, a part edit and an assembly edit: the tree, the DFM panel, the
+    checks, the joint sliders and the selection all follow the project's files."""
+    text = (demo_project / "assembly.py").read_text(encoding="utf-8")
+    start = text.index('ASSEMBLY.rigid("knob_on_shaft"')
+    end = text.index('ASSEMBLY.rigid("bracket_on_plate"')
+    text = text[:start] + text[end:]
+    text = text.replace('ASSEMBLY.add("knob")', 'ASSEMBLY.add("knob", at=(70, 0, 0))')
+    (demo_project / "assembly.py").write_text(text, encoding="utf-8")
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: bool(w.assembly) and "knob" in w.assembly["floating"], timeout=30000)
+    floating_checks = w.assembly_panel.toPlainText()
+
+    # Mate: the knob onto the shaft, then undo and redo it
+    w.controller.set_selection([_face_ref(w, "shaft", 2), _face_ref(w, "knob", 28)])
+    w.mate_bar.choose("rigid")
+    w.mate_bar.button.click()
+    qtbot.waitUntil(lambda: "knob_rigid" in w.tree.joint_rows, timeout=30000)
+    assert "knob" not in w.assembly["floating"]
+    w.act_undo.trigger()
+    qtbot.waitUntil(lambda: "knob_rigid" not in w.tree.joint_rows, timeout=30000)
+    assert "knob" in w.assembly["floating"] and "floating" in w.tree.instance_text("knob")
+    assert w.assembly_panel.toPlainText() == floating_checks
+    w.act_redo.trigger()
+    qtbot.waitUntil(lambda: "knob_rigid" in w.tree.joint_rows, timeout=30000)
+    assert "knob" not in w.assembly["floating"]
+
+    # a part edit: the DFM panel shows the part as it is after each step
+    w.tree.setCurrentItem(w.tree.rows["bracket"])
+    assert w.process_panel.property("item") == "bracket"
+    vol = w.items["bracket"]["metrics"]["volume"]
+    w.controller.run_async(w.controller.service.edit_part, "bracket", find="sm.hole(8.5, at=(0, 18), on=wall)",
+                           replace="sm.hole(4.5, at=(0, 18), on=wall)")
+    qtbot.waitUntil(lambda: w.items["bracket"]["metrics"]["volume"] > vol, timeout=60000)
+    edited = w.process_panel.toPlainText()
+    w.act_undo.trigger()
+    qtbot.waitUntil(lambda: w.items["bracket"]["metrics"]["volume"] == vol, timeout=60000)
+    assert w.process_panel.property("item") == "bracket" and w.process_panel.toPlainText() != edited
+    w.act_redo.trigger()
+    qtbot.waitUntil(lambda: w.items["bracket"]["metrics"]["volume"] > vol, timeout=60000)
+    assert w.process_panel.toPlainText() == edited
+
+    # an assembly edit from the joint slider: undo puts the slider back
+    w.joints_panel.drag("shaft_spin", "angle", 90, release=True)
+    qtbot.waitUntil(lambda: "90°" in w.tree.joint_text("shaft_spin"), timeout=30000)
+    w.act_undo.trigger()
+    qtbot.waitUntil(lambda: "0°" in w.tree.joint_text("shaft_spin") and "90°" not in w.tree.joint_text("shaft_spin"),
+                    timeout=30000)
+    assert w.joints_panel.sliders["shaft_spin"]["angle"].value() == 0
+
+    # a new part shown in the DFM panel and selected, then undone: the panel clears and the
+    # selection forgets it
+    code = (demo_project / "parts" / "knob.py").read_text(encoding="utf-8")
+    w.controller.run_async(w.controller.service.new_part, "spare_knob", code)
+    qtbot.waitUntil(lambda: "spare_knob" in w.items and w.process_panel.property("item") == "spare_knob",
+                    timeout=60000)
+    w.viewer.select_body("spare_knob")
+    assert any(r["component"] == "spare_knob" for r in w.controller.selection)
+    w.act_undo.trigger()
+    qtbot.waitUntil(lambda: "spare_knob" not in w.items, timeout=60000)
+    assert w.process_panel.property("item") is None and "spare_knob" not in w.process_panel.toPlainText()
+    assert not any(r["component"] == "spare_knob" for r in w.controller.selection)
+    capture_window(w, w.viewer, evidence_dir / "ui-undo-refresh.png")

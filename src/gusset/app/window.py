@@ -176,6 +176,7 @@ class MainWindow(QMainWindow):
         self.selection_bar.askRequested.connect(lambda: self.agent.input.setFocus())
         c.bridgeProposed.connect(self._on_bridge_proposed)
         c.bridgeApplied.connect(self._on_bridge_applied)
+        c.bridgeState.connect(self._on_bridge_state)
         self.agent.variants.previewChanged.connect(self.preview_variant)
         self.agent.variants.applyRequested.connect(self.apply_variant)
         self.agent.sendRequested.connect(self.send_message)
@@ -362,6 +363,11 @@ class MainWindow(QMainWindow):
         focus = changed[0] if len(changed) == 1 else current
         if focus in self.items:
             self._show_item(focus, switch=len(changed) == 1)
+        elif current and current not in self.items:
+            self._show_item(None, switch=False)  # the part is gone (an undo removed it): clear the panel
+        elif current in self.items:
+            self._show_item(current, switch=False)  # rebuilt: show its new DFM results
+        self._drop_stale_selection()
         msg = f"Built {len(changed)} item(s) in {event.get('seconds', 0):.1f} s"
         if errors:
             msg += f" · {len(errors)} with errors"
@@ -372,6 +378,17 @@ class MainWindow(QMainWindow):
         elif asm:
             msg += " · assembly.py failed"
         self.statusBar().showMessage(msg, 8000)
+
+    def _drop_stale_selection(self) -> None:
+        """After a rebuild (an undo or redo, an edit), forget selected faces and bodies of
+        components that no longer exist, and the Mate bar's."""
+        names = set(self.items) | {i.name for i in self.scene_items}
+        sel = self.controller.selection
+        keep = [r for r in sel if r.get("component") in names]
+        if len(keep) != len(sel):
+            self.controller.set_selection(keep)
+        if self.mate_bar.isVisible() and any(r.get("component") not in names for r in self.mate_bar.refs):
+            self.mate_bar.hide()
 
     def _update_checks_tab(self) -> None:
         asm = self.assembly
@@ -569,7 +586,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{finding.get('rule', '')}: {shown} face(s)/component(s) highlighted", 8000)
         return shown
 
-    def _show_item(self, name: str, switch: bool = True) -> None:
+    def _show_item(self, name: str | None, switch: bool = True) -> None:
         if switch and name in self.items and self.bottom_tabs.currentWidget() is not self.process_panel:
             if not (self.bottom_tabs.currentWidget() is self.joints_panel and self.animator.running):
                 self.bottom_tabs.setCurrentWidget(self.process_panel)
@@ -637,6 +654,18 @@ class MainWindow(QMainWindow):
                f"{'nothing floating' if not c['floating'] else 'floating: ' + ', '.join(c['floating'])} · Ctrl+Z undoes it")
         self.agent.add_entry("info", msg)
         self.statusBar().showMessage(msg, 15000)
+
+    def _on_bridge_state(self, state: dict[str, Any]) -> None:
+        """After undo or redo: the cards show which variant is applied now; an undone apply makes
+        every card appliable again (the proposal is still valid)."""
+        prop = self.agent.variants.proposal
+        if not prop or prop["id"] not in state:
+            return
+        before = self.agent.variants.applied()
+        letter = state[prop["id"]]
+        self.agent.variants.set_applied(letter)
+        if before and not letter:
+            self.statusBar().showMessage(f"bridge {before} undone: its variants can be applied again", 8000)
 
     # ----------------------------------------------------------------- history
     def _refresh_history(self) -> None:

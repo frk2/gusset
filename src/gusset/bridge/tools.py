@@ -23,6 +23,7 @@ import re
 import shutil
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -214,7 +215,7 @@ class BridgeToolsMixin:
                     v = {"letter": letter, "ok": False, "error": str(exc), "spec": spec}
                 v["seconds"] = round(time.perf_counter() - t1, 2)
                 out_variants.append(v)
-            proposal = {"id": pid, "context": {"support": ctx["support"], "supported": ctx["supported"],
+            proposal = {"id": pid, "uid": uuid.uuid4().hex[:12], "context": {"support": ctx["support"], "supported": ctx["supported"],
                                                "pairs": [{k: p.get(k) for k in ("from", "to", "gap", "span")}
                                                          for p in ctx["pairs"]],
                                                "process": ctx["process"], "load": ctx["load"]},
@@ -648,7 +649,8 @@ class BridgeToolsMixin:
                     raise self._error(f"{rel} changed since the proposal was made; propose the bridge again")
             title = (f"bridge {v['supported']} → {v['support']}: {letter} {v.get('description') or v['template']}")
             tx = self.history.transaction(title, kind="bridge",
-                                          info={"bridge": prop["id"], "variant": letter, "part": v["name"]})
+                                          info={"bridge": prop["id"], "uid": prop.get("uid"), "variant": letter,
+                                                "part": v["name"]})
             for rel, text in v["file_text"].items():
                 tx.write(rel, text)
             parts = sorted(Path(rel).stem for rel in v["file_text"] if rel.startswith("parts/"))
@@ -671,6 +673,25 @@ class BridgeToolsMixin:
             report = self._bridge_report(v, step)
         self._emit_bridge("applied", report)
         return report
+
+    def sync_bridge_applied(self) -> dict[str, str | None]:
+        """Which variant of each proposal is applied now, read from the history (an undone apply
+        is not applied; redo applies it again). Updates the proposals and tells the listeners."""
+        try:
+            steps = self.history.steps()
+        except Exception:  # noqa: BLE001 - an unreadable log: nothing is applied
+            steps = []
+        live = {(s["info"].get("uid"), s["info"].get("variant")) for s in steps
+                if s.get("applied") and s.get("kind") == "bridge" and (s.get("info") or {}).get("uid")}
+        state: dict[str, str | None] = {}
+        for pid, prop in self._bridge["proposals"].items():
+            state[pid] = None
+            for v in prop["variants"]:
+                v["applied"] = (prop.get("uid"), v["letter"]) in live
+                if v["applied"]:
+                    state[pid] = v["letter"]
+        self._emit_bridge("state", state)
+        return state
 
     def _bridge_report(self, v: dict[str, Any], step: dict[str, Any] | None) -> dict[str, Any]:
         check = self.check_assembly(motion=True)

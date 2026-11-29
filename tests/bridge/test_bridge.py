@@ -131,9 +131,22 @@ def test_apply_then_undo_restores_every_file(proposed, evidence_dir):
     assert "bearing_bracket" not in service.results and service.assembly["floating"] == ["bearing"]
     _save(evidence_dir, "bridge-undo.json", {"undone": out["undone"], "files_restored": changed,
                                              "byte_for_byte": snapshot(root) == before})
-    # redo puts the bridge back
+    # the proposal is still valid after its apply is undone: no variant is applied, and it applies again
+    variants = {v["letter"]: v for v in service.bridge_proposal()["variants"]}
+    assert not any(v.get("applied") for v in variants.values())
+    # redo puts the bridge back (and the proposal says A is applied again)
     service.redo()
     assert snapshot(root) == after and service.assembly["floating"] == []
+    assert variants["A"]["applied"] and not variants["B"]["applied"]
+    with pytest.raises(ServiceError, match="already applied"):
+        service.apply_bridge("A")
+    # undo, then apply B instead: the undone proposal is appliable
+    service.undo()
+    report_b = service.apply_bridge("B")
+    assert report_b["applied"] == "B" and "bearing_block" in service.results
+    assert variants["B"]["applied"] and not variants["A"]["applied"]
+    service.undo()
+    assert snapshot(root) == before
 
 
 def test_selection_must_be_components(bridge_project, kernel):

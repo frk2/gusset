@@ -326,6 +326,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin):
                 if not done:
                     raise ServiceError(str(exc)) from exc
             out = self._rebuild_paths(paths)
+            self.sync_bridge_applied()
         key = "undone" if which == "undo" else "redone"
         return {key: done, "history": self.history.summary(10), **out}
 

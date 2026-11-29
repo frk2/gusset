@@ -188,9 +188,14 @@ class VariantCard(QFrame):
         self.style().polish(self)
 
     def mark_applied(self) -> None:
-        self.variant["applied"] = True
-        self.apply.setText("Applied")
-        self.apply.setEnabled(False)
+        self.set_applied(True)
+
+    def set_applied(self, on: bool, others_applied: bool = False) -> None:
+        """This variant is applied (button "Applied", off), or not: then Apply is on unless another
+        variant of the proposal is applied (undoing that apply makes every card appliable again)."""
+        self.variant["applied"] = on
+        self.apply.setText("Applied" if on else "Apply")
+        self.apply.setEnabled(not on and not others_applied and bool(self.variant.get("files")))
         self._render_status()
 
     def enterEvent(self, event) -> None:  # noqa: N802
@@ -280,14 +285,18 @@ class VariantCards(QFrame):
         self.previewChanged.emit(self.pinned)
 
     def mark_applied(self, letter: str) -> None:
-        for k, c in self.cards.items():
-            if k == letter:
-                c.mark_applied()
-            else:
-                c.apply.setEnabled(False)
+        self.set_applied(letter)
         self.pinned = None
         for c in self.cards.values():
             c.set_selected(False)
+
+    def set_applied(self, letter: str | None) -> None:
+        """Show which variant is applied now (None after its apply was undone)."""
+        for k, c in self.cards.items():
+            c.set_applied(k == letter, others_applied=letter is not None and k != letter)
+
+    def applied(self) -> str | None:
+        return next((k for k, c in self.cards.items() if c.variant.get("applied")), None)
 
     def clear(self) -> None:
         self.set_proposal(None)

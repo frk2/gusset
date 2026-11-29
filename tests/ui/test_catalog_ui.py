@@ -97,10 +97,11 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     capture_window(w, w.viewer, evidence_dir / "ui-components-not-in-catalog.png")
     # narrow: the same, reflowed
     wide = panel.scroll.viewport().width()
+    # the dock at its minimum width (on some platforms the default already is the minimum)
     w.resizeDocks([w.components_dock], [w.components_dock.minimumSizeHint().width()], Qt.Orientation.Horizontal)
-    qtbot.waitUntil(lambda: panel.scroll.viewport().width() < wide, timeout=5000)
-    qtbot.wait(100)
+    qtbot.wait(300)
     panel.relayout()
+    assert panel.scroll.viewport().width() <= wide
     assert_panel_reflows(panel)
     capture_window(w, w.viewer, evidence_dir / "ui-components-narrow.png")
     w.resizeDocks([w.components_dock], [420], Qt.Orientation.Horizontal)

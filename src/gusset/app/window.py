@@ -1049,6 +1049,8 @@ class MainWindow(QMainWindow):
         self.session.send(compose_message(text, refs))
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        for browser in self.vendor_browsers.values():
+            browser.shutdown()
         self.animator.stop()
         self.session.stop()
         self.viewer.release()

@@ -20,12 +20,21 @@ Steps (each one a pytest group or a direct check):
               then undo restores every file byte-for-byte; apply leaves nothing floating and no
               interference; a failed apply rolls back; a bridge on a non-component is rejected; a
               variant never modifies a bought component
-  catalog     every catalog generator builds at representative sizes with provenance and frames; search
-              ranks the expected entries; drop in adds the component, instance and suggested joint as one
-              step; STEP import in mm and inches, several solids, frames and spec; My library refuses a
-              McMaster download; no code path requests mcmaster.com (a network guard and a source grep)
+  catalog     every catalog generator builds at representative sizes with provenance and frames; every
+              ISO 15 deep groove bearing builds with the standard's dimensions; search ranks the expected
+              entries (a designation names its bearing type); drop in adds the component, instance and
+              suggested joint as one step; STEP import in mm and inches, several solids, frames and spec;
+              My library refuses a McMaster download; McMaster network code only in the API client and
+              the in-app browser, which never scripts the page (a network guard and a source grep)
+  vendors     the vendor addon interface: a second vendor registers through the gusset.vendors entry
+              point and searches, looks up and fetches CAD end to end; its policy drives My library and
+              .gitignore; a git-ignored model is re-fetched; McMaster's API client against a mock with
+              client-certificate TLS (login, token reuse, subscriptions reused and released, lookup,
+              price, CAD into the project as one step, backoff after a rate limit, one re-login after a
+              401, refusal without credentials)
   render      offscreen OCCT render snapshots (GL; --gpu adds the hardware-GPU check)
-  ui          pytest-qt smoke tests of the main window, selection and chips (GL)
+  ui          pytest-qt smoke tests of the main window, selection and chips, the Components panel and
+              the in-app vendor browser on a local stand-in site (GL, Qt WebEngine)
   agent       scripted agent scenarios with the mock CLI, and the standalone MCP server
   live        one real turn over the Claude Code subscription (only with --live)
 
@@ -54,12 +63,14 @@ PYTEST_STEPS = {
     "assembly": ["tests/assembly"],
     "bridge": ["tests/bridge"],
     "catalog": ["tests/catalog"],
+    "vendors": ["tests/vendors"],
     "render": ["tests/gl"],
     "ui": ["tests/ui"],
     "agent": ["tests/agent"],
     "live": ["tests/live"],
 }
-ORDER = ["unit", "geometry", "provenance", "dfm", "assembly", "bridge", "catalog", "render", "ui", "agent", "live"]
+ORDER = ["unit", "geometry", "provenance", "dfm", "assembly", "bridge", "catalog", "vendors", "render", "ui", "agent",
+         "live"]
 GL_STEPS = {"render", "ui", "agent", "live"}
 
 

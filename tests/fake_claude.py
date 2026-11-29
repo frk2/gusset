@@ -102,8 +102,12 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return await stepper_and_coupler(call)
         if "bearing in this bore" in low:
             return await bearing_into_bore(call, low)
-        if "6205" in low:
+        if "6215" in low:
             return await not_in_catalog(call, low)
+        if "open mcmaster" in low:
+            ok, out = await call("vendor_browse", {"vendor": "mcmaster", "query": "6215-2RS bearing"})
+            return ("Opened McMaster in Gusset's browser at the search. Download the STEP there and I'll mount it."
+                    if ok else f"vendor_browse failed: {out}")
         if low.startswith("bridge:") or "hold this bearing" in low:
             return await bridge(call, low)
         if low.startswith("apply variant"):
@@ -228,14 +232,16 @@ async def stepper_and_coupler(call) -> str:
 
 
 async def not_in_catalog(call, low: str) -> str:
-    """M5: a part the built-in catalog lacks: give the McMaster search term, ask for the STEP."""
-    ok, found = await call("catalog_search", {"query": "6205-2RS bearing 25 mm bore"})
+    """A part the built-in catalog lacks (round 2): give the search term and offer McMaster in Gusset's
+    browser; with no API configured, fetch nothing."""
+    ok, found = await call("catalog_search", {"query": "6215-2RS bearing 75 mm bore"})
     if ok and found.get("exact"):
         return "unexpected: the catalog has it"
-    term = found["mcmaster"]["search_term"]
-    return (f"The built-in catalog has no 6205-2RS (it goes to 10 mm bores). Search McMaster for \"{term}\" "
-            "(the Components panel's Search McMaster button opens it in your browser), download the STEP and drop "
-            "it on Gusset; I'll import it with its part number and mount it.")
+    mc = {v["vendor"]: v for v in found["vendors"]}["mcmaster"]
+    if "cad" in mc["available"]:
+        return "unexpected: McMaster's API is configured"
+    return (f"The built-in catalog stops at 50 mm bores, so no 6215-2RS. Search McMaster for \"{mc['search_term']}\": "
+            "shall I open McMaster in Gusset's browser? Download the STEP there and I'll mount it.")
 
 
 async def mount_bearing_and_shaft(call) -> str:

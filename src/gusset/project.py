@@ -161,6 +161,17 @@ def load_project(root: str | Path, overlay: str | Path | None = None) -> Project
     return project
 
 
+def _vendor_hint(source) -> str:
+    """Why a vendor's model can be missing (git-ignored, not redistributable) and how to get it back."""
+    from . import vendors
+
+    v = vendors.get(source.vendor)
+    if v is None or v.policy.cad_redistributable or not source.part_number:
+        return ""
+    return (f" ({v.name} CAD is git-ignored: re-fetch {source.part_number} from the Components panel, or "
+            f"vendor_fetch_cad)")
+
+
 def load_component(path: Path) -> ComponentDir:
     comp = ComponentDir(name=path.name, path=path)
     toml_path = path / "component.toml"
@@ -175,7 +186,7 @@ def load_component(path: Path) -> ComponentDir:
             raise ProvenanceError(f"components/{path.name}/component.toml: {exc}") from exc
         comp.source = parse_bought(data, where=f"components/{path.name}/component.toml")
         if comp.source.library is None and not comp.model_path.is_file():
-            raise ProvenanceError(f"components/{path.name}: missing model.step")
+            raise ProvenanceError(f"components/{path.name}: missing model.step{_vendor_hint(comp.source)}")
     except ProvenanceError as exc:
         comp.error = str(exc)
     return comp

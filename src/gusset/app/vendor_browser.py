@@ -53,6 +53,10 @@ def _rewrites() -> list[tuple[str, str]]:
     return out
 
 
+def _encoded(url: QUrl) -> str:
+    return bytes(url.toEncoded()).decode("ascii", "replace")
+
+
 def to_browser(url: str) -> str:
     for real, local in _rewrites():
         if url.startswith(real):
@@ -169,13 +173,26 @@ class VendorBrowser(QWidget):
         self.view.urlChanged.connect(self._url_changed)
         self.profile.downloadRequested.connect(self._download)
 
+    def shutdown(self) -> None:
+        """Delete the page before its profile goes (Qt WebEngine warns otherwise)."""
+        try:
+            self.profile.downloadRequested.disconnect(self._download)
+        except (RuntimeError, TypeError):
+            pass
+        import shiboken6
+
+        self.view.stop()
+        self.view.setPage(QWebEnginePage(self.view))  # a throwaway default-profile page, so ours can go now
+        if shiboken6.isValid(self.page):
+            shiboken6.delete(self.page)
+
     # ------------------------------------------------------------ navigation (the user's request only)
     def open(self, url: str) -> None:
         self.opened.append(url)
         self.view.setUrl(QUrl(to_browser(url)))
 
     def current_url(self) -> str:
-        return from_browser(self.view.url().toString())
+        return from_browser(_encoded(self.view.url()))
 
     def _url_changed(self, url: QUrl) -> None:
         self.address.setText(html.escape(from_browser(url.toString())))
@@ -209,7 +226,7 @@ class VendorBrowser(QWidget):
         while target.exists():
             n += 1
             target = folder / f"{Path(safe).stem}_{n}{Path(safe).suffix}"
-        page_url = from_browser((req.page().url() if req.page() is not None else self.view.url()).toString())
+        page_url = from_browser(_encoded(req.page().url() if req.page() is not None else self.view.url()))
         req.setDownloadDirectory(str(folder))
         req.setDownloadFileName(target.name)
         req.isFinishedChanged.connect(lambda r=req, u=page_url, original=name: self._finished(r, u, original))

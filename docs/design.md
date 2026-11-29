@@ -19,7 +19,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Layout | Layout A: model tree left, viewport center, process/DFM panel under the viewport, agent panel docked right with selection chips. |
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
-| Catalog | Built-in parametric library (bd_warehouse, Apache-2.0) plus McMaster parts the user downloads themselves. The agent never fetches McMaster pages. See "McMaster-Carr rules". |
+| Catalog | Built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators) and vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. The agent never browses a vendor's site. See "Vendors" and "McMaster-Carr rules". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
 
 ## Project folder
@@ -384,13 +384,15 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   screws (socket head, button, countersunk, hex, pan, set, shoulder), nuts, washers, heat-set
   inserts, O-rings, retaining rings, shaft keys, spur gears, sprockets, OpenBuilds couplings, collars,
   eccentric bushings and V-slot, pipe, flanges and ISO threads; and Gusset's own generators
-  (`catalog/generators.py`) for NEMA 17/23 steppers, round and D-profile shafts, rigid couplings,
+  (`catalog/generators.py`) for ISO 15 deep groove bearings (6xx, 60xx, 62xx, 63xx, 68xx, 69xx to a 50 mm
+  bore; open, 2Z, 2RS; the table `[bearing_iso15]` replaces bd_warehouse's same designations in search,
+  which stay resolvable for existing components), NEMA 17/23 steppers, round and D-profile shafts, rigid couplings,
   PEM-style hardware (from `data/pem.toml`) and T-slot 2020–4040. bd_warehouse's sizes and specs come
   from its own tables (`scripts/catalog_index.py` → `catalog_index.json`); Gusset's dimension tables
   are in `catalog.toml`. Each entry has a family, size, choices (a screw's length, a bearing's seals),
   a description, keywords, specs (bore, OD, width, thread, length, load ratings, torque) and an
-  `order_as` McMaster search term written by us from the designation. bd_warehouse ships deep groove
-  bearings up to 10 mm bore; bigger ones are a McMaster download.
+  `order_as` McMaster search term written by us from the designation. A bearing designation names its
+  type in search (`[ranking] designations`): "6205" is a deep groove bearing, "7201" an angular contact one.
 - **Components.** A catalog component is `component.toml` with `vendor = "library"`, `cad_origin =
   "parametric"` and `[library]` (generator, size, params, family, options, order_as) plus a `[spec]`
   table. The kernel builds it (`catalog/build.py`, the family's call convention) and caches the BREP
@@ -419,10 +421,13 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
 - **STEP import** (`import_step`, kernel op `inspect_step`): a local file the user downloaded, dropped
   on the window or the panel, or picked up from Downloads (opt-in, off by default; only files that
   appear after it is switched on are offered, and only after asking). Gusset asks for the vendor, part
-  number and description (prefilled from a McMaster file name `<part number>_<description>.STEP`) and
-  stores `components/<name>/model.step` and `component.toml` (`vendor = "mcmaster"`, `cad_origin =
-  "user_download"`, the part number, the product page URL as text and the retrieved date; another
-  vendor's download is `user_download`, an own part `vendor = "own"`, `user_step`). Reading converts
+  number and description (prefilled from the file name `<part number>_<description>.STEP` and, for an
+  in-app download, the page it came from) and stores `components/<name>/model.step` and
+  `component.toml` (`vendor = "mcmaster"`, `cad_origin` = `user_download` for a dropped file,
+  `in_app_download` from the in-app browser or `vendor_api` from the vendor's API, the part number, the
+  product page URL as text and the retrieved date; an own part `vendor = "own"`, `user_step`). Import and
+  drop in are one history step. A vendor whose CAD may not be redistributed gets
+  `/components/<name>/model.step` in the project's `.gitignore` in the same step. Reading converts
   the file's unit to mm, makes several solids one component, heals it (`ShapeFix_Shape`) and caches
   the BREP with its triangulation under `.gusset/cache/step/`. Gusset proposes frames from the
   geometry (`catalog/stepfile.py`: the main axis's smallest bore and largest outer cylinder, the flat
@@ -432,43 +437,112 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   a frame by numbers, spec keys) and they survive rebuilds. The file stays in the project.
 - **My library** (`catalog/library.py`): Linux `$XDG_DATA_HOME/gusset/library`, Windows
   `%APPDATA%\Gusset\library` (`GUSSET_LIBRARY` overrides). An entry is a component folder with
-  `vendor` = the vendor or "own" and `cad_origin = "user_step"`. Adding a McMaster component is refused
-  with the reason (their terms); a catalog component needs no entry. Drop in copies the entry into the
+  `vendor` = the vendor or "own" and `cad_origin = "user_step"`. Adding a component whose vendor's policy
+  says `may_add_to_library = false` (McMaster) is refused with the vendor's reason; a catalog component
+  needs no entry. Drop in copies the entry into the
   project.
 - **Components panel** (Ctrl+Shift+K, Insert ▸ Components; docked with the agent panel): the search
   box, BUILT-IN · PARAMETRIC · OFFLINE (rows with specs, a choice and Drop in, the top result's order
-  term), MCMASTER-CARR · YOU DOWNLOAD ("Search McMaster for this ↗" opens the user's browser with
-  `QDesktopServices`; the drop zone, Choose STEP file…, the Downloads opt-in), IN THIS PROJECT (imported
+  term), a section per registered vendor (MCMASTER-CARR · IN-APP BROWSER [· API]: "Search in Gusset ↗",
+  the API status with Settings…, Get STEP by part number when the API is configured, a vendor's own
+  search results when its API searches; notices to re-fetch a missing vendor model or release an API
+  subscription), STEP FILES (the drop zone, Choose STEP file…, the Downloads opt-in), IN THIS PROJECT (imported
   STEP components: Drop in, Add to library) and MY LIBRARY. Drop in mates with the selected face. The
   tree shows each component's source ("catalog · 6000-2RS · order: McMaster …", "McMaster 91290A115 ·
   your download, this project only", "own part · STEP"); the BOM lists the generator, vendor and part
   number and the order reference.
-- **Agent**: `catalog_search`, `place`, `import_step`, `component_frames`, `my_library`. The prompt
-  says bought parts come from the catalog (never model one), how drop in mates, and the McMaster rules:
-  never fetch; give the user the search term and ask them to download and drop the STEP. The CLI runs
-  with no built-in tools (`--tools ""`), so it cannot fetch a page at all. The agent's replies about
+- **Agent**: `catalog_search` (with each vendor's search term, what it can do now, and an API search's
+  results), `place`, `import_step`, `component_frames`, `my_library`, `vendor_lookup`,
+  `vendor_fetch_cad`, `vendor_browse`. The prompt says bought parts come from the catalog (never model
+  one), how drop in mates, and the vendor rules: never browse or fetch a vendor's site; with a part
+  number and a configured API use vendor_lookup/vendor_fetch_cad; otherwise give the search term and
+  offer the in-app browser (vendor_browse only once the user agrees). The CLI runs with no built-in tools
+  (`--tools ""`), so it cannot fetch a page at all. The agent's replies about
   bridge variants give the recommendation and reasons (the cards are the comparison), and the agent
   panel renders a Markdown table as a no-wrap table when it fits, or a list when the panel is narrow.
 
+## Vendors
+
+Code: `src/gusset/vendors/` (`base.py` the interface, `registry.py`, `settings.py`, `mcmaster.py`,
+`mcmaster_api.py`, `tools.py` the service operations), data `data/vendors.toml`, UI
+`app/vendor_browser.py`, `app/vendor_settings.py` and the Components panel.
+
+- **Interface.** A vendor is a `Vendor` subclass: `id`, `name`, `homepage`; `capabilities` (browse,
+  search, lookup, cad, price) and `needs_settings` (the ones that need its settings); a `policy`
+  (`cad_redistributable`, `may_add_to_library`, `may_cache_globally`, `agent_may_fetch`, and a line on
+  its terms); `settings_schema()` for Settings → Vendors (secret fields go to the OS keyring through
+  `keyring`, never into a project, a log or the settings file); `browse_url(query)`,
+  `product_url(pn)` and `part_number_from(url, filename)` for the in-app browser and downloads;
+  `search(query, limit)`, `lookup(pn)`, `price(pn)`, `fetch_cad(pn, dest)` (a file in the project's
+  staging, then the shared import path) and `forget(pn)` (release what the vendor keeps for a part).
+  The built-ins plus every `gusset.vendors` entry point are registered; a broken addon is skipped
+  and listed. Provenance: `vendor = <id>`, `cad_origin` (`user_download`, `in_app_download`,
+  `vendor_api`), part number, product URL, retrieved date. `tests/fixtures/fake_vendor` is a second
+  vendor installed only through its entry point; it searches, looks up and fetches CAD end to end
+  with no change to Gusset's core.
+- **Policy, applied by Gusset's core.** `may_add_to_library = false`: My library refuses the component
+  with the vendor's reason. `cad_redistributable = false`: the model is git-ignored
+  (`/components/<name>/model.step`; `component.toml` stays committed), and a project opened without it
+  (a clone) offers a re-fetch by part number, through the API when configured, else in the in-app
+  browser at the product page (the download goes back into the same component, frames and spec
+  unchanged). `may_cache_globally = false`: nothing outside the project (API data in
+  `.gusset/vendors/<id>/`, the STEP cache in `.gusset/cache/`). `agent_may_fetch = false`: the agent's
+  vendor_lookup/vendor_fetch_cad are refused (the user's own Get STEP is not).
+- **In-app browser** (`app/vendor_browser.py`, Qt WebEngine): a dock with back, forward, reload, the
+  address and "Open in my browser ↗". Gusset opens it at the page the user (or the agent, once the user
+  agrees) asked for and does nothing else to it: no injected JavaScript, no reading of the page or
+  its DOM, no automated clicks or navigation (`gusset-verify` greps for any). A persistent profile per
+  vendor (`<config>/browser/<id>`) keeps the user's login. Downloads are intercepted
+  (`QWebEngineProfile.downloadRequested`): a STEP goes to `.gusset/staging/downloads/` (never the
+  Downloads folder) and into the import dialog, prefilled with the part number from the page URL and
+  the file name; other files are cancelled with a note. Import and drop in are one undoable step; the
+  staged copy is removed. Qt WebEngine adds about 440 MB installed on Linux (PySide6-WebEngine 278 MB
+  and the PySide6-Addons it requires 160 MB; most of Addons is unused and M6 can trim it) and ships the
+  `QtWebEngineProcess` helper executable; it needs `AA_ShareOpenGLContexts` before the
+  QApplication (`qtenv.prepare_qt_platform`) and runs next to the OCCT viewer on a hardware GPU and on
+  CI's software GL (`--disable-gpu`, no sandbox there).
+
 ## McMaster-Carr rules
 
-Researched 2026-11-28 (https://www.mcmaster.com/termsandconditions,
-https://www.mcmaster.com/help/api/):
+Researched 2026-11-29 (https://www.mcmaster.com/help/api/, updated 11/13/25, and the terms):
 
-- No scraping, mirroring, retaining copies or redistributing site content.
-  `robots.txt` disallows ClaudeBot and other AI agents.
-- CAD models are for deciding whether to purchase; no redistributing or making
-  them available to third parties; no AI training on them.
-- The official API is for approved customers with a client certificate; data is
-  for use within the customer's company only; sharing needs written consent.
+- The terms bar scrapers, robots and "automatic devices" (except a bot that identifies itself and
+  is not building a competing database), and `robots.txt` disallows ClaudeBot and other AI agents.
+- CAD models are for deciding whether to purchase: they may not be redistributed or made available
+  to third parties.
+- The official Product Information API (`api.mcmaster.com`) is for approved customers: a client
+  certificate and password from McMaster; `POST /v1/login` (UserName, Password → AuthToken, 24 h);
+  `PUT /v1/products {"URL": "https://mcmaster.com/<pn>"}` subscribes to a product, `DELETE
+  /v1/products` unsubscribes; `GET /v1/products/<pn>` (specs, Links including "3-D STEP"),
+  `GET /v1/products/<pn>/price`, `GET /v1/cad/<path>`, `POST /v1/logout`. There is no search
+  endpoint: lookup is by part number only. Subscriptions and CAD downloads are rate-limited, with
+  daily add caps per user. API data is for use within the customer's company only.
 
-Therefore: Gusset ships no McMaster data or CAD and keeps no shared cache. The
-user opens McMaster in their own browser and downloads a STEP; Gusset imports it
-into that one project's `components/` with provenance `vendor = "mcmaster"`.
-The agent never fetches McMaster pages. Gusset builds McMaster URLs only as text (the search page the
-user's browser opens, the product page stored in provenance) from the two templates in
-`data/catalog.toml`; `gusset-verify` fails if any code path looks up mcmaster.com. Library parts may carry a McMaster
-search term or part number as plain text for ordering.
+Therefore McMaster is a built-in vendor reached two ways, and the agent never scrapes:
+
+1. **In-app browser (the user searches).** "Search in Gusset ↗" in the Components panel, or the agent's
+   `vendor_browse` once the user agrees, opens mcmaster.com in Gusset's browser at the search for the
+   query or a part's page. The user browses (logged in, if they like) and downloads; the STEP is
+   imported into the project with `cad_origin = "in_app_download"`. A STEP downloaded with their own
+   browser and dropped is `user_download`.
+2. **Product Information API (optional, an approved account).** Settings → Vendors → McMaster-Carr:
+   the certificate (.pfx; its path in Gusset's settings), its password, the user name and password
+   (the OS keyring). Then Gusset and the agent can look up a known part number (`vendor_lookup`:
+   specs, price) and fetch its STEP (`vendor_fetch_cad`, or Get STEP in the panel) straight into the
+   project (`vendor_api`). Limits: the token is reused until shortly before it expires (shared through
+   the keyring by the app and the MCP server); a subscription Gusset or the account already has is
+   reused (Gusset asks for the product before it subscribes); when a McMaster part leaves the project
+   Gusset offers to unsubscribe it (`DELETE /v1/products`; subscriptions count against the account's
+   cap); after a 429 or a limit message no request at all until the backoff has passed (Retry-After,
+   else a base that doubles, `data/vendors.toml`); one re-login after a 401 is the only retry. Without
+   credentials the agent gives the search term and offers the in-app browser.
+
+McMaster's CAD stays in its project: git-ignored, never in My library or a cache outside the project;
+the API data stays in the project too. McMaster's URLs are data (`data/vendors.toml`), and only two
+modules reach McMaster: `vendors/mcmaster_api.py` (the API) and `app/vendor_browser.py` (the user's
+browsing). Tests use a mock API with client-certificate TLS and a local stand-in site, a guard fails
+any lookup of mcmaster.com, and the browser blocks McMaster's hosts in tests. Library parts may carry
+a McMaster search term or part number as plain text for ordering.
 
 ## Architecture
 
@@ -492,5 +566,6 @@ Each is its own task and pull request.
    and the OSH Cut stock catalog (see "Process builders and DFM").
 3. **M3** Components and joints, kinematic preview (see "Assemblies and joints").
 4. **M4** Bridge.
-5. **M5** Catalog: bd_warehouse library, McMaster user-download import, own STEP library.
+5. **M5** Catalog: bd_warehouse library and Gusset's generators (ISO 15 bearings), vendor addons
+   (McMaster-Carr in-app browser and API), STEP import, own STEP library.
 6. **M6** Windows packaging and installers; release CI.

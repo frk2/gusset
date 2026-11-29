@@ -274,3 +274,15 @@ def no_mcmaster(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", guard_getaddrinfo)
     monkeypatch.setattr(socket.socket, "connect", guard_connect)
     return calls
+
+
+@pytest.fixture
+def standin_mcmaster(monkeypatch, step_files):
+    """McMaster's pages in the in-app browser come from a local stand-in (tests/fixtures/
+    standin_site.py); requests to McMaster itself are blocked by the browser's test guard."""
+    from tests.fixtures.standin_site import StandinSite
+
+    site = StandinSite(step_files["bushing_mm"].read_bytes())
+    monkeypatch.setenv("GUSSET_BROWSER_REWRITE", f"https://www.mcmaster.com={site.url}")
+    yield site
+    site.close()

@@ -1,5 +1,5 @@
 """The Components panel (Ctrl+Shift+K): search, Drop in onto the selected face with the suggested
-joint, "Search McMaster for this" (the user's browser; Gusset requests nothing), the STEP import
+joint, McMaster's "Search in Gusset" (the in-app browser, on a local stand-in), the STEP import
 dialog, My library (a McMaster download is refused) and the opt-in Downloads offer."""
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ from PySide6.QtWidgets import QDialog
 from gusset import topology
 from gusset.app.capture import capture_window
 from gusset.app.components_panel import DropZone, ImportDialog
-from gusset.catalog import mcmaster
 from gusset.geometry import indexed_map
+from gusset.vendors import mcmaster
 from tests.ui.helpers import open_window
 
 pytestmark = pytest.mark.gl
@@ -42,12 +42,12 @@ def face_ref(w, instance, kind, radius=None, normal=None):
 @pytest.fixture
 def opened(monkeypatch):
     urls = []
-    monkeypatch.setattr("gusset.app.components_panel.QDesktopServices.openUrl", lambda url: urls.append(bytes(url.toEncoded()).decode()))
+    monkeypatch.setattr("gusset.app.vendor_browser.QDesktopServices.openUrl", lambda url: urls.append(bytes(url.toEncoded()).decode()))
     return urls
 
 
 def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project, my_library, fake_cli, opened,
-                                                            no_mcmaster, evidence_dir):
+                                                            no_mcmaster, standin_mcmaster, evidence_dir):
     w = open_window(qtbot, plate_project, count=1)
     qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
     panel = w.components
@@ -81,15 +81,21 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     w.act_undo.trigger()
     qtbot.waitUntil(lambda: "bearing" not in w.tree.instance_rows, timeout=60000)
     assert not (plate_project / "components" / "bearing_6000_2rs").exists()
-    # the McMaster link opens the user's browser at a search URL; Gusset requests nothing
-    panel.search_box.setText("6205-2RS bearing 25 mm bore")
+    # not in the catalog: McMaster opens in Gusset's browser at the search (a local stand-in here)
+    from gusset.app import vendor_browser as vb
+
+    panel.search_box.setText("6215-2RS bearing 75 mm bore")
     panel.run_search()
     assert "No exact match" in panel.empty.text()
     panel.mcmaster_button.click()
-    assert opened == [mcmaster.search_url("6205-2RS bearing 25 mm bore")]
-    assert opened[0].startswith("https://www.mcmaster.com/")
+    want = mcmaster.search_url("6215-2RS bearing 75 mm bore")
+    assert panel.opened_urls == [want] and want.startswith("https://www.mcmaster.com/")
+    browser = w.vendor_browsers["mcmaster"]
+    qtbot.waitUntil(lambda: browser.current_url() == want and not browser.view.page().isLoading(), timeout=30000)
+    assert opened == [] and vb.BLOCKED == []  # not the user's own browser; McMaster itself never asked
     hosts = {c[1] for c in no_mcmaster if c[0] == "getaddrinfo"}
     assert not any("mcmaster" in str(h) for h in hosts)
+    w.components_dock.raise_()
     capture_window(w, w.viewer, evidence_dir / "ui-components-mcmaster.png")
     # a NEMA 17 onto the plate's underside: its pilot on the 22.5 mm hole; a coupling on its shaft
     panel.search_box.setText("nema 17")

@@ -10,8 +10,9 @@ is `docs/design.md`; read it before changing behaviour.
 - Python 3.12 (pinned in `.python-version`), managed with [uv](https://docs.astral.sh/uv/).
   The lock file is `uv.lock`; use `uv sync --locked`.
 - `uv sync` installs build123d 0.13 (OCP 8 / OCCT 8 with AIS, V3d, OpenGl), PySide6 Essentials,
-  bd_warehouse, the MCP SDK (2.x), gmsh and scikit-fem (bridge stiffness). On Linux gmsh needs
-  libGLU, libXcursor, libXft and libXinerama.
+  bd_warehouse, the MCP SDK (2.x), gmsh and scikit-fem (bridge stiffness), PySide6-WebEngine (the in-app
+  vendor browser), keyring and cryptography (vendor credentials). On Linux gmsh needs libGLU, libXcursor,
+  libXft and libXinerama; Qt WebEngine needs libnss3 and the X11 libraries in `.github/workflows/ci.yml`.
 
 ## Run
 
@@ -53,8 +54,10 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   bridge/           bridge context (context.py), part templates (templates.py), FE stiffness (stiffness.py,
                     kernel only, load cases from data/bridge.toml), propose/apply tools (tools.py)
   catalog/          the catalog: index (index.py, data/catalog.toml + catalog_index.json), search, Gusset's
-                    generators and the kernel build (generators.py, build.py), STEP import (stepfile.py),
-                    My library (library.py), McMaster text helpers (mcmaster.py), service tools (tools.py)
+                    generators incl. ISO 15 bearings and the kernel build (generators.py, build.py), STEP
+                    import (stepfile.py), My library (library.py), service tools (tools.py)
+  vendors/          vendor addons: the Vendor interface (base.py), registry (built-ins + entry points),
+                    settings (keyring), McMaster-Carr (mcmaster.py, API client mcmaster_api.py), tools.py
   assembly/         assembly.py model (model.py), joint frames (frames.py, library.py), pose math (pose.py),
                     solver and checks (solve.py, kernel only), file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
@@ -63,8 +66,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   service.py        project operations shared by the app and the MCP tools
   agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel
   app/              Qt window (layout A), OCCT viewer (ghosts), panels, assembly panels (checks, joints, Mate),
-                    bridge panels (selection bar, variant cards), components panel (Ctrl+Shift+K), agent
-                    panel, controller
+                    bridge panels (selection bar, variant cards), components panel (Ctrl+Shift+K), in-app
+                    vendor browser (Qt WebEngine) and Settings → Vendors, agent panel, controller
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
   verify/run.py     gusset-verify
@@ -74,8 +77,8 @@ examples/joints_zoo/     all five joint types
 examples/assembly_problems/ every assembly check fires
 examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a swinging lever: bridge it
 examples/catalog_demo/   a NEMA 17 on a sheet bracket, coupling, shaft in two 608s, 2020 rail, an imported STEP
-tests/              unit, geometry, dfm, assembly, bridge, catalog, gl (render), ui (pytest-qt), agent (mock CLI),
-                    live
+tests/              unit, geometry, dfm, assembly, bridge, catalog, vendors (mock McMaster API, fake addon), gl
+                    (render), ui (pytest-qt), agent (mock CLI), live
 ```
 
 ## Rules
@@ -86,9 +89,15 @@ tests/              unit, geometry, dfm, assembly, bridge, catalog, gl (render),
   error, never a warning.
 - The agent is the user's Claude Code subscription through the installed `claude` CLI. Never set,
   read or ask for `ANTHROPIC_API_KEY`; Gusset strips it from the CLI's environment.
-- Never fetch mcmaster.com (code, tests, fixtures or agent tools). McMaster parts enter a project
-  only as STEP files the user downloaded (`import_step`); they stay in that project and never go into
-  My library. McMaster URLs exist only as the two text templates in `data/catalog.toml`.
+- Vendors are addons (`src/gusset/vendors/`, the `gusset.vendors` entry point group); Gusset's core
+  talks only to the `Vendor` interface and applies the vendor's policy. McMaster-Carr is reached only
+  through the in-app browser the user drives (`app/vendor_browser.py`: never inject JavaScript, read
+  the page or navigate for the user) and the Product Information API for approved accounts
+  (`vendors/mcmaster_api.py`); no other code may reach McMaster, and the agent never browses a
+  vendor's site. Tests and CI never contact mcmaster.com or api.mcmaster.com (mock API, local stand-in
+  pages). McMaster's CAD stays in its project (git-ignored, never in My library or a global cache);
+  never commit McMaster CAD. Vendor secrets live only in the OS keyring. McMaster URLs are data in
+  `data/vendors.toml`.
 - Bought parts come from the catalog. A catalog family and its dimensions live in `data/catalog.toml`
   (bd_warehouse sizes in the generated `catalog_index.json`), never in code; a new family needs a
   representative size in `tests/catalog/test_catalog.py`.

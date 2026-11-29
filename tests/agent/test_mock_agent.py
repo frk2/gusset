@@ -169,12 +169,20 @@ def test_stepper_and_coupler_from_the_catalog(qtbot, plate_project, my_library, 
     capture_window(w, w.viewer, evidence_dir / "agent-mock-catalog-stepper.png")
 
 
-def test_part_not_in_the_catalog_goes_to_the_user(qtbot, plate_project, my_library, fake_cli):
+def test_part_not_in_the_catalog_goes_to_the_user(qtbot, plate_project, my_library, fake_cli, standin_mcmaster):
     w = open_window(qtbot, plate_project, count=1)
     qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=60000)
-    run_turn(qtbot, w, "I need a 6205-2RS bearing here")
+    run_turn(qtbot, w, "I need a 6215-2RS bearing here")
     log = read_log(fake_cli)[-1]
     assert [c["tool"] for c in log["tool_calls"]] == ["catalog_search"]
     result = log["tool_calls"][0]["result"]
-    assert result["exact"] is False and "never fetches McMaster" in result["note"]
-    assert "download the STEP" in w.agent.transcript_text()
+    assert result["exact"] is False and "Never browse or fetch a vendor's website yourself" in result["note"]
+    assert "open McMaster in Gusset's browser" in w.agent.transcript_text()
+    assert "mcmaster" not in w.vendor_browsers  # offered, not opened
+    run_turn(qtbot, w, "yes, open McMaster")
+    log = read_log(fake_cli)[-1]
+    assert [c["tool"] for c in log["tool_calls"]] == ["vendor_browse"]
+    assert log["tool_calls"][0]["result"]["opened"] is True
+    browser = w.vendor_browsers["mcmaster"]
+    qtbot.waitUntil(lambda: "6215" in browser.current_url(), timeout=30000)
+    assert browser.current_url() == "https://www.mcmaster.com/6215-2RS%20bearing/"

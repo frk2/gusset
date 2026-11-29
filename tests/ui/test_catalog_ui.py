@@ -95,14 +95,16 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     panel.search_box.setText("nema 17")
     panel.run_search()
     w.controller.set_selection([face_ref(w, "plate", "plane", normal=[0.0, 0.0, -1.0])])
+    w.last_placed = None
     panel.rows[0].drop.click()
-    qtbot.waitUntil(lambda: "stepper" in w.tree.instance_rows, timeout=60000)
+    qtbot.waitUntil(lambda: "stepper" in w.tree.instance_rows and w.last_placed is not None, timeout=60000)
     assert "pilot is centred" in w.last_placed["joint"]["why"]
     panel.search_box.setText("5 mm shaft coupler")
     panel.run_search()
     w.controller.set_selection([face_ref(w, "stepper", "cylinder", radius=2.5)])
+    w.last_placed = None
     panel.rows[0].drop.click()
-    qtbot.waitUntil(lambda: "coupler" in w.tree.instance_rows, timeout=60000)
+    qtbot.waitUntil(lambda: "coupler" in w.tree.instance_rows and w.last_placed is not None, timeout=60000)
     assert "shaft_tip" in w.last_placed["joint"]["a"] and w.assembly["floating"] == []
     assert w.last_placed["entry"]["title"] == "5 mm x 8 mm"
     w.viewer.core.set_view("iso")

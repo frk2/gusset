@@ -131,3 +131,53 @@ def test_live_tube_handle_is_dfm_clean_with_bend_table(qtbot, demo_project, evid
     import shutil
 
     shutil.copy(demo_project / "exports" / f"{name}-bends.md", evidence_dir / "agent-live-tube-bends.md")
+
+
+ASSEMBLY_PROMPT = "mount the bearing in the base plate's bore and put the shaft through it so it can spin"
+
+
+def test_live_bearing_and_shaft_assembly(qtbot, demo_project, evidence_dir, monkeypatch):
+    """M3's live scenario: the real agent builds the assembly with the assembly tools. It must come
+    out with a revolute joint, 1 DOF and no interference over the full turn."""
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
+    (demo_project / "assembly.py").unlink()  # start from the parts and components only
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None, timeout=60000)
+    assert w.session.status.ok, w.session.status.message
+    w.agent.input.setPlainText(ASSEMBLY_PROMPT)
+    w.agent._on_send()
+    qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=900000)
+    qtbot.wait(1500)
+    transcript = w.agent.transcript_text()
+    (evidence_dir / "agent-live-assembly-transcript.txt").write_text(transcript, encoding="utf-8")
+    path = demo_project / "assembly.py"
+    assert path.is_file(), transcript
+    (evidence_dir / "agent-live-assembly.py").write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    service = w.controller.service
+    check = service.check_assembly()  # the full checks, sampled over every joint's range
+    asm = service.assembly
+    (evidence_dir / "agent-live-assembly.json").write_text(json.dumps(check, indent=1, default=str), encoding="utf-8")
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=30000)
+    if w.viewer.core is not None:
+        w.viewer.core.fit_to([i["name"] for i in asm["instances"]])
+    capture_window(w, w.viewer, evidence_dir / "agent-live-assembly.png")
+    sources = {i["name"]: i["source"] for i in asm["instances"]}
+    bearing = [n for n, s in sources.items() if s == "bearing_6000"]
+    shaft = [n for n, s in sources.items() if s == "shaft"]
+    assert len(bearing) == 1 and len(shaft) == 1 and "base_plate" in sources.values(), sources
+    revolute = [j for j in asm["joints"] if j["type"] == "revolute"]
+    assert len(revolute) == 1, asm["joints"]
+    spin = revolute[0]
+    assert {spin["a"]["instance"], spin["b"]["instance"]} == {bearing[0], shaft[0]}
+    lo, hi = spin["limits"]["angle"]
+    assert hi - lo >= 360 - 1e-6, spin["limits"]  # the full turn
+    assert check["dof"] == 1, check
+    assert check["floating"] == [] and check["errors"] == [], check
+    assert check["interference"] == [] and check["motion_interference"] == [], check
+    motion = {m["joint"]: m for m in check["motion"]}
+    assert motion[spin["name"]]["samples"] >= 12 and motion[spin["name"]]["collisions"] == 0
+    # the bearing sits in the plate's bore (its outer ring on the pocket's axis, inside the plate)
+    pose = {i["name"]: i["pose"]["position"] for i in asm["instances"]}
+    assert pose[bearing[0]][0] == pytest.approx(0, abs=0.01) and pose[bearing[0]][1] == pytest.approx(0, abs=0.01)
+    assert 0 <= pose[bearing[0]][2] <= 8

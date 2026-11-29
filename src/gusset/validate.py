@@ -46,8 +46,20 @@ def validate_project(root: str | Path, build: bool = False) -> dict[str, Any]:
         from .kernel.client import KernelClient
 
         with KernelClient() as kernel:
-            built = {i["name"]: i for i in kernel.build(project.root)["items"]}
+            result = kernel.build(project.root)
+        built = {i["name"]: i for i in result["items"]}
+        asm = result.get("assembly")
+        if asm is not None:
+            entry = {"name": "assembly.py", "kind": "assembly", "ok": bool(asm.get("ok"))}
+            if asm.get("ok"):
+                entry.update(tag="ASSEMBLY", dof=asm["dof"]["total"], instances=len(asm["instances"]),
+                             joints=len(asm["joints"]), checks=asm["summary"])
+            else:
+                entry["error"] = asm.get("error")
+            report["items"].append(entry)
         for entry in report["items"]:
+            if entry["kind"] == "assembly":
+                continue
             item = built.get(entry["name"], {})
             entry["tag"] = (item.get("provenance") or {}).get("tag", entry.get("tag"))
             if item.get("dfm_summary") is not None:
@@ -74,6 +86,10 @@ def main(argv: list[str] | None = None) -> int:
                 mark = "ok " if e["ok"] else "ERR"
                 dfm = e.get("dfm")
                 note = f"DFM {dfm['errors']} error(s), {dfm['warnings']} warning(s)" if dfm else ""
+                if e.get("checks"):
+                    c = e["checks"]
+                    note = (f"{e['instances']} components, {e['joints']} joints, {e['dof']} DOF; checks "
+                            f"{c['errors']} error(s), {c['warnings']} warning(s)")
                 print(f"  {mark} {e['kind']:9} {e['name']:16} {e.get('tag', ''):9} {note}  {e.get('error', '')}")
     return 0 if all(r["ok"] for r in reports) else 1
 

@@ -189,6 +189,103 @@ All five build123d joints: `RigidJoint`, `RevoluteJoint`, `LinearJoint`,
 bodies. The agent infers joint locations from selected faces/edges (an axis from
 a cylindrical face, a plane from a planar face).
 
+## Assemblies and joints (M3)
+
+A project is an assembly of **components**: instances of made parts and bought
+components. `assembly.py` declares them, one statement each, so it diffs well and
+tools can find, change and remove a statement by its name (`gusset.assembly.source`
+edits the text with `ast` and keeps everything else as written). It runs in the
+kernel worker like the part files. Code: `src/gusset/assembly/`.
+
+```python
+from gusset.assembly import *
+
+ASSEMBLY = Assembly("Demo bracket")
+ASSEMBLY.add("base_plate", ground=True)          # instance name = source name
+ASSEMBLY.add("bearing", "bearing_6000")          # instance "bearing" of components/bearing_6000
+ASSEMBLY.add("screw_1", "screw_m5x12")           # a source may be instanced any number of times
+
+ASSEMBLY.rigid("bearing_in_bore", face("base_plate", 13, type="cylinder", radius=13, center=(0, 0, 5)),
+               frame("bearing", "outer"))
+ASSEMBLY.revolute("shaft_spin", frame("bearing", "bore"),
+                  face("shaft", 8, type="cylinder", radius=5, center=(0, 0, 17.2495), at=(0, 0, 0)),
+                  angle=0, limits=(0, 360), offset=-2)
+ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75, center=(10, -20, 0.8)))
+```
+
+- **Instances.** One component is grounded (`ground=True`; none = the first is held fixed with
+  a warning; more than one is an error). `at`/`rotate` place a grounded or floating instance;
+  every other instance takes its placement from its joint. Provenance flows from the source
+  to each instance, the tree and the BOM.
+- **Joint sides** are refs on component instances only: `origin(inst)`, `frame(inst, name)`,
+  `face(inst, index, signature...)`, `edge(inst, index, signature...)`. Anything else (a
+  bare location, a part that is not instanced, both sides on one component) is an
+  `assembly.joint_target` error; the tools refuse it up front.
+- **Frames** (origin, z, x in the component's own coordinates) are inferred: a planar face
+  gives a plane frame at its centroid with z out of the material; a cylindrical or conical
+  face, circular edge or line edge gives an axis (z signed toward +Z, else +Y, else +X) with
+  its origin at the face's `start` (default), `mid`, `end` or the projection of a point `at`;
+  a spherical face gives its centre. x is build123d's default x for that z (`Plane(z_dir=z)`).
+  Part files may name frames with `FRAMES = {"hinge": Axis(...), "seat": Location(...), ...}`;
+  library components get them from their generator (bearing: `bore`, `outer`, `top`,
+  `bottom`; screws: `axis`, `head`, `tip`; plus their build123d joints `a`, `b`).
+- **Re-finding.** A face or edge ref keeps the index and the geometric signature from
+  `topology.py`. After a rebuild the index is checked against the signature; a face whose
+  index changed is re-found by its signature (info), the only face of the same type and size
+  somewhere else is re-found with a warning (`assembly.frame_moved`), and otherwise the joint
+  is reported with the nearest candidates (`assembly.frame_lost`).
+- **Pose** (`assembly/pose.py`, OCP only, so the UI poses the viewport for sliders without the
+  kernel): side b's frame is put on side a's, then moved by the joint:
+  `P_b L_b F = P_a L_a O M(value)`, with offset `O`, flip `F` (half turn about x; automatic
+  when both frames are planes, so the faces touch) and motion `M`: rigid none, revolute
+  rotation about z, linear translation along z, cylindrical both, ball intrinsic XYZ
+  rotation. This is build123d's `connect_to` (tests compare against it); build123d's
+  `LinearJoint` keeps the moving part's orientation, here the frames also align.
+- **Solving.** A breadth-first walk from the grounded component places every component
+  reached through valid joints (a joint is traversed from either side). Values outside
+  their limits are errors and are clamped. Defaults: revolute 0..360°, linear 0..100 mm,
+  cylindrical both, ball ±45° per axis.
+- **Loops.** No general loop solver in M3: a joint whose two components are already placed
+  closes a loop; the motion it would need is compared with what the joint allows, and a
+  mismatch is an `assembly.loop` error with its size in mm and degrees (consistent loops are
+  info, with the joint value that closes them).
+- **DOF.** Rigid 0, revolute 1, linear 1, cylindrical 2, ball 3 per joint; the total is the
+  tree's sum minus `6 - f` per consistent loop. A component not connected to the grounded
+  one is `assembly.floating` (6 free DOF, reported apart).
+- **Interference** at the current pose: every pair of placed components whose boxes
+  overlap is intersected (`BRepAlgoAPI_Common`); more than 0.01 mm³ is an error with the
+  faces of both (exact fits such as a shaft in a bearing bore give zero). **Over motion**:
+  for each moving joint, its subtree is posed at samples over its limits (revolute 12 per
+  full turn or 13 over a partial range, linear 9, cylindrical 5 × 8, ball 5 per axis) and
+  checked against the rest; each colliding pair is one `assembly.motion_interference`
+  finding with the joint values where it hits and the worst pose.
+- **fasten(screw, hole, seat=None, depth=0)**: a rigid joint from the hole's axis where it
+  pierces the seat face (default: the planar face around the hole at its +z end) to the
+  screw's `head` frame (underside of the head), so the screw's axis lies on the hole's and
+  the head sits on the face.
+- **BOM** (`assembly/bom.py`): one line per source, quantity = instances; made parts with
+  process, material and stock; bought parts with vendor, part number or library generator
+  and size, and the order reference (`order_as`, e.g. a McMaster part number as text).
+  `exports/bom.csv` and `exports/bom.md`.
+
+The UI's tree lists the instances (tag, source, grounded/floating) and a Joints section
+(type, component A ↔ B, value). Selecting faces or edges on two components shows a **Mate**
+bar that suggests the joint type (two round faces: revolute; two planes: rigid; two spheres:
+ball; two lines: linear; a library screw and a hole: fasten) and adds it. The bottom area
+has tabs: Process / DFM, **Assembly checks** (DOF and every check's findings; clicking one
+highlights its faces or components, and a motion collision poses the joint where it hits)
+and **Joints** (a slider per joint value that poses the viewport at once and writes the
+value into `assembly.py` on release, and an Animate toggle that sweeps the joint over its
+limits). The viewer draws each joint's axis or frame as a glyph.
+
+Agent tools: `list_assembly`, `joint_frames(component)`, `add_component`, `add_joint`,
+`edit_joint`, `set_joint_value`, `remove`, `fasten`, `check_assembly` and `export_bom`;
+`render_view` renders the assembly as posed and takes `joints={name: value}`. Each edit
+keeps the previous file in `.gusset/history`, and an edit that makes `assembly.py` fail to
+run is undone. `examples/demo_bracket` is an assembly (1 DOF, no interference over the full
+turn), `examples/joints_zoo` uses all five joints (7 DOF) and `examples/assembly_problems`
+fires every check.
+
 ## Bridge
 
 Select two or more bodies/faces, choose Bridge. The agent proposes 2–3 variants
@@ -235,7 +332,7 @@ Each is its own task and pull request.
    subscription, `gusset-verify` v1, CI on Ubuntu and Windows.
 2. **M2** The process builders (sheet metal, tube, machined, turned, printed), their DFM rules
    and the OSH Cut stock catalog (see "Process builders and DFM").
-3. **M3** Components and joints, kinematic preview.
+3. **M3** Components and joints, kinematic preview (see "Assemblies and joints").
 4. **M4** Bridge.
 5. **M5** Catalog: bd_warehouse library, McMaster user-download import, own STEP library.
 6. **M6** Windows packaging and installers; release CI.

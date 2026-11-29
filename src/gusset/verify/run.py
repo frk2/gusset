@@ -15,6 +15,11 @@ Steps (each one a pytest group or a direct check):
   assembly    pose math for every joint type vs hand-computed transforms and build123d's connect_to,
               frames from faces/edges and re-finding them, DOF counts, a passing and a firing
               fixture for every assembly check, the example assemblies, assembly tools, the BOM
+  bridge      bridge context for examples/bridge_demo; every template builds in staging and is DFM
+              clean; the FE stiffness estimate against hand-computed cantilevers (within 10 %); apply
+              then undo restores every file byte-for-byte; apply leaves nothing floating and no
+              interference; a failed apply rolls back; a bridge on a non-component is rejected; a
+              variant never modifies a bought component
   render      offscreen OCCT render snapshots (GL; --gpu adds the hardware-GPU check)
   ui          pytest-qt smoke tests of the main window, selection and chips (GL)
   agent       scripted agent scenarios with the mock CLI, and the standalone MCP server
@@ -43,12 +48,13 @@ PYTEST_STEPS = {
     "geometry": ["tests/geometry"],
     "dfm": ["tests/dfm"],
     "assembly": ["tests/assembly"],
+    "bridge": ["tests/bridge"],
     "render": ["tests/gl"],
     "ui": ["tests/ui"],
     "agent": ["tests/agent"],
     "live": ["tests/live"],
 }
-ORDER = ["unit", "geometry", "provenance", "dfm", "assembly", "render", "ui", "agent", "live"]
+ORDER = ["unit", "geometry", "provenance", "dfm", "assembly", "bridge", "render", "ui", "agent", "live"]
 GL_STEPS = {"render", "ui", "agent", "live"}
 
 

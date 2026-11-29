@@ -23,7 +23,7 @@ _BUILT: dict[str, dict[str, tuple[dict[str, Any], Any, dict[str, Any]]]] = {}
 
 
 def _remember(project: Project, item: dict[str, Any], shape, frames: dict[str, Any] | None) -> None:
-    cache = _BUILT.setdefault(str(project.root), {})
+    cache = _BUILT.setdefault(project.cache_key, {})
     if item.get("ok"):
         cache[item["name"]] = (item, shape, frames or {})
     else:
@@ -253,7 +253,7 @@ def build_assembly(project: Project, *, motion: bool = True,
     from ..assembly.model import Assembly
     from ..assembly.solve import solve, sources_from
 
-    path = project.root / ASSEMBLY_FILE
+    path = project.assembly_path
     if not path.is_file():
         return None
     t0 = time.perf_counter()
@@ -268,7 +268,7 @@ def build_assembly(project: Project, *, motion: bool = True,
         asm = namespace.get("ASSEMBLY")
         if not isinstance(asm, Assembly):
             raise ValueError(f"{ASSEMBLY_FILE}: assign the assembly to ASSEMBLY (`ASSEMBLY = Assembly()`)")
-        cache = _BUILT.setdefault(str(project.root), {})
+        cache = _BUILT.setdefault(project.cache_key, {})
         parts = {p.name: p for p in project.parts}
         comps = {c.name: c for c in project.components}
         for inst in asm.instances.values():
@@ -291,11 +291,28 @@ def build_assembly(project: Project, *, motion: bool = True,
     return out
 
 
+def _seed_overlay(project: Project) -> None:
+    """A staging overlay starts from the project's last builds of every source it does not
+    replace, so a variant only builds its own parts."""
+    base = _BUILT.get(str(project.root), {})
+    mine = _BUILT.setdefault(project.cache_key, {})
+    overlay = project.overlay
+    replaced = ({p.stem for p in (overlay / "parts").glob("*.py")} if (overlay / "parts").is_dir() else set())
+    replaced |= ({p.name for p in (overlay / "components").iterdir()} if (overlay / "components").is_dir() else set())
+    for name, entry in base.items():
+        if name not in replaced and name not in mine:
+            mine[name] = entry
+
+
 def build_project(root: str, parts: list[str] | None = None, components: bool = True, assembly: bool = True,
-                  motion: bool = True, overrides: dict[str, dict[str, float]] | None = None) -> dict[str, Any]:
-    """Build the named parts (or all) and, optionally, all components, then solve the assembly."""
-    project = load_project(root)
+                  motion: bool = True, overrides: dict[str, dict[str, float]] | None = None,
+                  overlay: str | None = None) -> dict[str, Any]:
+    """Build the named parts (or all) and, optionally, all components, then solve the assembly.
+    With ``overlay`` (a bridge variant's staging folder) its files stand in for the project's."""
+    project = load_project(root, overlay)
     _prepare(project)
+    if project.overlay is not None:
+        _seed_overlay(project)
     wanted = None if parts is None else set(parts)
     items = []
     known = {p.name for p in project.parts}
@@ -314,3 +331,9 @@ def build_project(root: str, parts: list[str] | None = None, components: bool = 
         "items": items,
         "assembly": build_assembly(project, motion=motion, overrides=overrides) if assembly else None,
     }
+
+
+def drop_overlay(overlay: str) -> dict[str, Any]:
+    """Forget a staging overlay's builds (after a bridge is applied or discarded)."""
+    key = str(Path(overlay).resolve())
+    return {"dropped": _BUILT.pop(key, None) is not None}

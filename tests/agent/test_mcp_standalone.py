@@ -59,3 +59,47 @@ def test_standalone_server_tools(demo_project):
 
     asyncio.run(scenario())
     assert (demo_project / "parts" / "plate.py").is_file()
+
+
+def test_standalone_bridge_tools(bridge_project, evidence_dir):
+    """bridge_context, propose_bridge, apply_bridge, undo and render_view(ghost=...) without the app."""
+    import base64
+    import json
+
+    from mcp.client import Client
+    from mcp.client.stdio import StdioServerParameters
+
+    sel = ["bearing", "base_plate/face/11"]
+
+    async def scenario():
+        import os
+
+        params = StdioServerParameters(command=sys.executable, args=["-m", "gusset.agent.mcp_server"],
+                                       env={**os.environ, "GUSSET_PROJECT": str(bridge_project)})
+        async with Client(params) as client:
+            names = {t.name for t in (await client.list_tools()).tools}
+            assert {"bridge_context", "propose_bridge", "apply_bridge", "undo", "redo", "history"} <= names
+            missing = await client.call_tool("bridge_context", {})
+            assert missing.is_error and "nothing is selected" in missing.content[0].text
+            ctx = (await client.call_tool("bridge_context", {"selection": sel})).structured_content
+            assert ctx["process"]["default"] == "sheet_metal" and ctx["pairs"][0]["gap"] == 58
+            prop = (await client.call_tool("propose_bridge", {"selection": sel, "variants": [
+                {"template": "sheet_z_bracket"}, {"template": "printed_tower"}]})).structured_content
+            assert [v["process"] for v in prop["variants"]] == ["sheet_metal", "printed"]
+            assert all(v["ok"] for v in prop["variants"]), prop["variants"]
+            img = await client.call_tool("render_view", {"view": "iso", "width": 480, "height": 360, "ghost": "A"})
+            assert not img.is_error, img.content
+            (evidence_dir / "agent-mcp-bridge-ghost.png").write_bytes(base64.b64decode(img.content[0].data))
+            before = (bridge_project / "assembly.py").read_bytes()
+            rep = (await client.call_tool("apply_bridge", {"variant": "B"})).structured_content
+            assert rep["part"] == "bearing_tower" and rep["checks"]["floating"] == []
+            hist = (await client.call_tool("history", {})).structured_content
+            assert hist["steps"][0]["title"].startswith("bridge bearing")
+            undone = (await client.call_tool("undo", {})).structured_content
+            assert undone["undone"][0]["title"] == hist["steps"][0]["title"]
+            assert (bridge_project / "assembly.py").read_bytes() == before
+            assert not (bridge_project / "parts" / "bearing_tower.py").exists()
+            (evidence_dir / "agent-mcp-bridge.json").write_text(json.dumps({"apply": rep, "undo": undone}, indent=1,
+                                                                           default=str))
+
+    asyncio.run(scenario())

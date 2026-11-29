@@ -13,7 +13,7 @@ Native desktop app for Ubuntu and Windows with hardware-accelerated graphics.
 The agent is your own Claude Code subscription: Gusset drives the signed-in
 `claude` CLI with its own MCP tools.
 
-Status: milestone M3. M1 brought the app shell, OCCT viewer with selection,
+Status: milestone M4. M1 brought the app shell, OCCT viewer with selection,
 kernel worker, project format with provenance, agent loop and `gusset-verify`.
 M2 makes the process first class: every made part is built with its process's
 builder (sheet metal with a flat pattern, tube with LRA bends and laser cuts,
@@ -25,7 +25,11 @@ assembly: `assembly.py` places instances of parts and bought components and conn
 build123d's five joints (rigid, revolute, linear, cylindrical, ball) and a `fasten` helper for
 screws, with joint frames inferred from selected faces. Gusset counts degrees of freedom, flags
 floating components, checks loops and interference (also over each joint's range of motion),
-poses the assembly with sliders and exports a BOM with provenance. See `docs/design.md` for the
+poses the assembly with sliders and exports a BOM with provenance. M4 adds Bridge: select two
+components (or faces of them) and the agent proposes 2–3 new parts on different processes, each
+previewed as a ghost with its mass and an FE stiffness estimate; applying one adds the part, its
+rigid joints, library screws and PEM nuts as one step, and every change can be undone
+byte-for-byte (Ctrl+Z). See `docs/design.md` for the
 design and milestones and `AGENTS.md` to build and run.
 
 ```bash
@@ -33,5 +37,6 @@ uv sync
 uv run gusset examples/demo_bracket      # an assembly; every part DFM clean, 1 DOF
 uv run gusset examples/joints_zoo        # all five joint types
 uv run gusset examples/assembly_problems # every assembly check fires
+uv run gusset examples/bridge_demo       # a floating bearing to bridge to the plate
 uv run gusset examples/dfm_violations    # every DFM rule fires
 ```

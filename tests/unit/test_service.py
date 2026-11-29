@@ -42,7 +42,15 @@ def test_edit_part_find_replace_and_history(service, demo_project):
     service.new_part("plate", PLATE_CODE)
     out = service.edit_part("plate", find="stock=(60, 40, 5)", replace="stock=(80, 40, 5)")
     assert out["part"]["metrics"]["bbox"]["size"] == [80.0, 40.0, 5.0]
-    assert list((demo_project / ".gusset" / "history").glob("plate.*.py"))
+    hist = service.history_summary()
+    assert [st["title"] for st in hist["steps"][:2]] == ["edit part plate", "new part plate"]
+    assert hist["steps"][0]["files"] == ["parts/plate.py"]
+    # undo restores the earlier bytes; redo the edit again
+    service.undo()
+    assert "stock=(60, 40, 5)" in (demo_project / "parts" / "plate.py").read_text(encoding="utf-8")
+    assert service.results["plate"]["metrics"]["bbox"]["size"] == [60.0, 40.0, 5.0]
+    service.redo()
+    assert service.results["plate"]["metrics"]["bbox"]["size"] == [80.0, 40.0, 5.0]
     with pytest.raises(ServiceError, match="matched 0 times"):
         service.edit_part("plate", find="nope", replace="x")
     with pytest.raises(ServiceError, match="no part named"):

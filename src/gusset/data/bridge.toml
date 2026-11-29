@@ -1,0 +1,112 @@
+# Bridge (M4): the defaults Gusset uses when it bridges components with a new made part.
+
+[load]
+# Stiffness is reported as the deflection at the supported attachment under a stated load.
+# Default load: the supported side's weight times `factor` (shock, vibration and handling
+# while the mechanism is assembled), but at least `min_force` newtons, along gravity -Z.
+factor = 20.0
+min_force = 5.0
+gravity = 9.81
+direction = [0.0, 0.0, -1.0]
+
+[stiffness]
+# Linear-elastic FE on a tetrahedral mesh (gmsh, quadratic P2 elements, scikit-fem). The faces
+# that touch the supporting component are fixed; the load is spread over the faces that touch
+# the supported one. Mesh size: the part's thinnest section (sheet thickness, or its bounding
+# box) times `size_factor`, between `min_size` and `max_size` mm, coarsened until the mesh has
+# at most `max_nodes` nodes. `contact` is the distance (mm) at which faces count as touching.
+size_factor = 1.5
+min_size = 1.2
+max_size = 8.0
+max_nodes = 30000
+contact = 0.05
+
+[clearance]
+# Gaps the templates keep: to other components' keep-out envelopes, around a seated round
+# component (diametral), and from a screw to an edge (times its diameter).
+keepout = 2.0
+seat_fit = 0.0
+edge_factor = 2.0
+
+# The default process for the new part comes from the made parts it joins (the grounded side
+# first), then the others that make sense, in order.
+[process.sheet_metal]
+default = "sheet_metal"
+others = ["machined", "printed"]
+why = "the plate is sheet metal: a bent bracket, fastened with screws into PEM nuts pressed into the plate"
+
+[process.tube]
+default = "tube"
+others = ["printed", "machined"]
+why = "a tube frame: a tube strut welded to it, or a clamp"
+
+[process.machined]
+default = "machined"
+others = ["sheet_metal", "printed"]
+why = "a machined part: a machined block fastened with screws into tapped holes"
+
+[process.turned]
+default = "machined"
+others = ["printed", "sheet_metal"]
+why = "a turned part: a machined block that clamps or seats it"
+
+[process.printed]
+default = "printed"
+others = ["machined", "sheet_metal"]
+why = "a printed part: a printed bracket, screwed on"
+
+[process.bought]
+default = "machined"
+others = ["printed", "sheet_metal"]
+why = "only bought components: a machined block that seats them on their own frames and holes"
+
+# The materials a template uses for each process unless told otherwise (the project's
+# [defaults] in gusset.toml come first).
+[materials]
+sheet_metal = "5052-H32"
+machined = "6061-T6"
+printed = "PETG"
+tube = "6061-T6"
+turned = "6061-T6"
+
+# Screws from the built-in library (bd_warehouse). A bridge that needs one adds
+# components/<name>/ with this generator if the project does not have it yet.
+[screws]
+generator = "bd_warehouse.fastener.SocketHeadCapScrew"
+fastener_type = "iso4762"
+lengths = [6, 8, 10, 12, 16, 20, 25, 30]
+order_as = "mcmaster"
+
+[screws.size.M3]
+size = "M3-0.5"
+clearance = 3.4
+head_diameter = 5.5
+head_height = 3.0
+pem = "CLS-M3"
+
+[screws.size.M4]
+size = "M4-0.7"
+clearance = 4.5
+head_diameter = 7.0
+head_height = 4.0
+pem = "CLS-M4"
+
+[screws.size.M5]
+size = "M5-0.8"
+clearance = 5.5
+head_diameter = 8.5
+head_height = 5.0
+pem = "CLS-M5"
+
+[screws.size.M6]
+size = "M6-1"
+clearance = 6.6
+head_diameter = 10.0
+head_height = 6.0
+pem = "CLS-M6"
+
+[engagement]
+# Thread a screw needs past the joint: into a PEM nut (the nut's thread plus a little), into
+# a tapped hole (times the diameter), through a nut.
+pem = 2.0
+tapped_factor = 1.5

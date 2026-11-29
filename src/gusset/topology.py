@@ -108,9 +108,18 @@ def local_subshape(root_shape, sub_shape, shape_type, located=None):
 
     m = indexed_map(root_shape, shape_type)
     partners = [i for i in range(1, m.Extent() + 1) if m.FindKey(i).IsPartner(sub_shape)]
-    if len(partners) > 1 and located is not None:
-        loc = TopLoc_Location(located)
-        same = [i for i in partners if m.FindKey(i).Moved(loc).IsSame(sub_shape)]
+    if len(partners) > 1:
+        # Faces that share a TShape (a sheet metal flat's top and bottom are one face moved by the
+        # thickness) differ only in location. Compare where each one is with where the picked one
+        # is, by value: separately built locations are never IsSame even when they are equal.
+        loc = TopLoc_Location(located) if located is not None else TopLoc_Location()
+        want = sub_shape.Location().Transformation()
+
+        def same_place(shape) -> bool:
+            have = shape.Moved(loc).Location().Transformation()
+            return all(abs(have.Value(r, c) - want.Value(r, c)) < 1e-7 for r in (1, 2, 3) for c in (1, 2, 3, 4))
+
+        same = [i for i in partners if same_place(m.FindKey(i))]
         partners = same or partners
     if not partners:
         return 0, None

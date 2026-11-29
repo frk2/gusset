@@ -181,3 +181,70 @@ def test_live_bearing_and_shaft_assembly(qtbot, demo_project, evidence_dir, monk
     pose = {i["name"]: i["pose"]["position"] for i in asm["instances"]}
     assert pose[bearing[0]][0] == pytest.approx(0, abs=0.01) and pose[bearing[0]][1] == pytest.approx(0, abs=0.01)
     assert 0 <= pose[bearing[0]][2] <= 8
+
+
+BRIDGE_PROMPT = "hold this bearing 58 mm above the plate; it has to be stiff"
+
+
+def test_live_bridge_bearing_above_plate(qtbot, bridge_project, evidence_dir, monkeypatch):
+    """M4's live scenario: the bearing (body) and the plate's top face selected, Bridge pressed with
+    the requirement. The real agent must offer at least 2 variants on different processes, each
+    with mass and flex; applying one adds a made part with provenance, rigid joints to both
+    components and fasteners in the BOM, with nothing floating and no interference."""
+    from tests.ui.helpers import click_point
+
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
+    w = open_window(qtbot, bridge_project, count=3)
+    qtbot.waitUntil(lambda: w.session.status is not None and bool(w.assembly), timeout=60000)
+    assert w.session.status.ok, w.session.status.message
+    w.filter_buttons["face"].setChecked(False)
+    click_point(w, "bearing", (11.8, 0, 8))
+    w.filter_buttons["face"].setChecked(True)
+    click_point(w, "base_plate", (60, 45, 2.032), toggle=True)
+    assert [r["id"] for r in w.controller.selection] == ["bearing/body", "base_plate/face/11"]
+    assert w.selection_bar.bridge.isEnabled()
+    w.agent.input.setPlainText(BRIDGE_PROMPT)
+    w.selection_bar.bridge.click()
+    qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=1500000)
+    qtbot.wait(1500)
+    transcript = w.agent.transcript_text()
+    (evidence_dir / "agent-live-bridge-transcript.txt").write_text(transcript, encoding="utf-8")
+    prop = w.agent.variants.proposal
+    assert prop, transcript
+    variants = [v for v in prop["variants"] if v.get("mass_g") is not None]
+    (evidence_dir / "agent-live-bridge-variants.json").write_text(json.dumps(
+        [{k: v.get(k) for k in ("letter", "name", "template", "process", "material", "description", "mass_g",
+                                "flex_mm", "dfm", "interference", "checks", "fasteners", "changes", "problems",
+                                "params")} for v in prop["variants"]], indent=1, default=str), encoding="utf-8")
+    assert len(variants) >= 2 and len({v["process"] for v in variants}) >= 2, prop["variants"]
+    assert all(v["flex_mm"] is not None and v["mass_g"] > 0 for v in variants)
+    w.viewer.clear_selection()
+    w.viewer.core.fit_to(["bearing", "lever"])
+    capture_window(w, w.viewer, evidence_dir / "agent-live-bridge-cards.png")
+    # apply the stiffest variant that has no problems, from its card
+    good = [v for v in variants if v.get("ok")]
+    assert good, [v.get("problems") for v in variants]
+    pick = min(good, key=lambda v: v["flex_mm"])
+    w.agent.variants.cards[pick["letter"]].hovered.emit(pick["letter"])
+    capture_window(w, w.viewer, evidence_dir / "agent-live-bridge-ghost.png")
+    w.agent.variants.cards[pick["letter"]].apply.click()
+    qtbot.waitUntil(lambda: w.agent.variants.cards[pick["letter"]].apply.text() == "Applied", timeout=300000)
+    service = w.controller.service
+    part = pick["name"]
+    item = service.results[part]
+    assert item["ok"] and item["provenance"]["kind"] == "made" and item["provenance"]["process"] == pick["process"]
+    check = service.check_assembly()
+    asm = service.assembly
+    rigid = [j for j in asm["joints"] if j["type"] == "rigid" and part in (j["a"]["instance"], j["b"]["instance"])]
+    others = {j["a"]["instance"] if j["b"]["instance"] == part else j["b"]["instance"] for j in rigid}
+    assert {"base_plate", "bearing"} <= others, asm["joints"]
+    bom = service.export_bom()
+    (evidence_dir / "agent-live-bridge-bom.json").write_text(json.dumps(bom["rows"], indent=1), encoding="utf-8")
+    assert any(r["name"].startswith("screw_") and int(r["qty"]) >= 1 for r in bom["rows"]), bom["rows"]
+    assert check["floating"] == [] and check["interference"] == [] and check["motion_interference"] == [], check
+    assert check["dof"] == 1  # the lever's; the bridge adds none
+    (evidence_dir / "agent-live-bridge-check.json").write_text(json.dumps(check, indent=1, default=str),
+                                                                encoding="utf-8")
+    w.viewer.core.fit_to(["bearing", "lever"])
+    capture_window(w, w.viewer, evidence_dir / "agent-live-bridge-applied.png")

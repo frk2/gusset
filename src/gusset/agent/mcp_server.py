@@ -31,8 +31,12 @@ INSTRUCTIONS = (
     "(PART = made(process=...)) built with their process's builder (PART.builder()); every build runs "
     "the process's DFM rules. assembly.py places component instances and connects them with joints "
     "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only. "
+    "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Every change "
+    "is one history step; undo restores the files byte-for-byte. "
     "Call list_project first for the file format and the current parts, list_assembly for the assembly."
 )
+
+ALIASES = {"history": "history_summary"}
 
 
 class AppBackend:
@@ -56,18 +60,23 @@ class StandaloneBackend:
         if tool == "get_selection":
             return {"selection": [], "note": "no Gusset window is attached; selection is empty"}
         if tool == "render_view":
+            ghost = s.ghost(args["ghost"]) if args.get("ghost") else None
             return render_offscreen(s.root, args.get("view") or "iso", args.get("width", 800), args.get("height", 600),
-                                    args.get("joints"))
-        return getattr(s, tool)(**{k: v for k, v in args.items() if v is not None})
+                                    args.get("joints"), ghost)
+        return getattr(s, ALIASES.get(tool, tool))(**{k: v for k, v in args.items() if v is not None})
 
 
 def render_offscreen(root: Path, view: str, width: int, height: int,
-                     joints: dict[str, Any] | None = None) -> dict[str, Any]:
+                     joints: dict[str, Any] | None = None, ghost: dict[str, Any] | None = None) -> dict[str, Any]:
     import json
 
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "view.png"
         extra = ["--joints", json.dumps(joints)] if joints else []
+        if ghost:
+            spec = Path(tmp) / "ghost.json"
+            spec.write_text(json.dumps(ghost), encoding="utf-8")
+            extra += ["--ghost", str(spec)]
         proc = subprocess.run(
             [sys.executable, "-m", "gusset.render", str(root), "--out", str(out), "--view",
              "iso" if view == "current" else view, "--width", str(width), "--height", str(height), *extra],
@@ -178,12 +187,13 @@ def build_server(backend=None) -> MCPServer:
 
     @server.tool(structured_output=False)
     def render_view(view: str = "current", width: int = 800, height: int = 600,
-                    joints: dict[str, Any] | None = None) -> Image:
+                    joints: dict[str, Any] | None = None, ghost: str | None = None) -> Image:
         """Render the viewport offscreen to a PNG and return it, posed at the assembly's joint values
         (and the user's slider preview). view: current, iso, front, back, top, bottom, left or right.
         joints: {joint name: value} poses joints for this render only (angle in degrees, position in mm,
-        [angle, position] for cylindrical, [rx, ry, rz] for ball)."""
-        result = call("render_view", view=view, width=width, height=height, joints=joints)
+        [angle, position] for cylindrical, [rx, ry, rz] for ball). ghost: a bridge variant's letter ("A")
+        draws that proposed part, its screws and the changed features as a translucent ghost."""
+        result = call("render_view", view=view, width=width, height=height, joints=joints, ghost=ghost)
         return Image(data=base64.b64decode(result["png_base64"]), format="png")
 
     # ----------------------------------------------------------------- assembly
@@ -274,6 +284,59 @@ def build_server(backend=None) -> MCPServer:
         one line per part or component with its quantity (instances); made parts with process and
         material, bought parts with vendor, part number or library generator and order reference."""
         return call("export_bom", kind=kind)
+
+    # ------------------------------------------------------------------ bridge
+    @server.tool(structured_output=True)
+    def bridge_context(selection: list[Any] | None = None, load: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Everything a bridge between components needs, computed from the selection (default: the user's
+        current selection; or refs like "bearing", "base_plate/face/11"): each component's role (support:
+        connected to ground; supported: floating), its attachment (a face's frame, or for a body its natural
+        mounting faces and frames: a bearing's outer ring and axis, a plate's face toward the other part), the
+        gap and straight-line span, the bridge frame, keep-out boxes of every other component swept over its
+        joints' motion, the default process from the parts being joined and the alternatives, fasteners that
+        fit (library screws, PEM nuts for the sheet thickness, tapped holes), the default load for the
+        stiffness estimate, and the templates that apply with their default parameters. Selections must be
+        components or faces/edges of components. load: {force: N} or {mass_kg}, optional direction."""
+        return call("bridge_context", selection=selection, load=load)
+
+    @server.tool(structured_output=True)
+    def propose_bridge(variants: list[dict[str, Any]] | None = None, selection: list[Any] | None = None,
+                       load: dict[str, Any] | None = None, supported: str | None = None) -> dict[str, Any]:
+        """Build and evaluate 2-3 bridge variants (on different processes) in a staging area, never in parts/,
+        and show them to the user as cards and ghosts. Each variant: {"template": "sheet_z_bracket" |
+        "machined_block" | "printed_tower" | "tube_strut", "params": {...}, "name"?, "description"?} or your own
+        {"code": part file in bridge coordinates, "holes": [{"at": [x, y], "size": "M4"}], "edits": [{"part",
+        "find", "replace"}]}. Gusset adds the rigid joints (exact frames, so the supported component stays put),
+        the support's mounting features for each hole (PEM nuts in sheet metal, tapped holes in machined parts)
+        and library screws. Returns per variant: process, material, mass_g, flex_mm (FE deflection under the
+        stated load, an estimate), DFM, interference with the keep-out (now and over motion), fasteners,
+        changes to bridged parts, checks (DOF before/after, floating) and the part code. Omit variants for the
+        applicable templates' defaults."""
+        return call("propose_bridge", variants=variants, selection=selection, load=load, supported=supported)
+
+    @server.tool(structured_output=True)
+    def apply_bridge(variant: str, bridge: str | None = None) -> dict[str, Any]:
+        """Apply a proposed variant (its letter) as one undoable history step: the new part, its rigid joints,
+        the screws, the bridged parts' new features. Rebuilds, then reports DFM of the new and changed parts and
+        the assembly checks (interference now and over motion, DOF, floating) and the BOM. Rolls everything
+        back if any file fails to run."""
+        return call("apply_bridge", variant=variant, bridge=bridge)
+
+    @server.tool(structured_output=True)
+    def undo(steps: int = 1, force: bool = False) -> dict[str, Any]:
+        """Undo the last history step(s): a part edit, an assembly edit or a whole bridge. Every file the step
+        changed is restored byte-for-byte and the project rebuilds."""
+        return call("undo", steps=steps, force=force)
+
+    @server.tool(structured_output=True)
+    def redo(steps: int = 1, force: bool = False) -> dict[str, Any]:
+        """Redo undone history step(s)."""
+        return call("redo", steps=steps, force=force)
+
+    @server.tool(structured_output=True)
+    def history(limit: int = 20) -> dict[str, Any]:
+        """The project's history steps, newest first, with what undo and redo would do."""
+        return call("history", limit=limit)
 
     return server
 

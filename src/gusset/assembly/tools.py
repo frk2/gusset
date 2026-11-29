@@ -1,15 +1,13 @@
 """Assembly operations of the project service (the agent's assembly tools and the UI's Mate,
 sliders and BOM). Mixed into ``gusset.service.ProjectService``.
 
-Each change edits one statement of ``assembly.py`` (``source``), keeps the previous file in
-``.gusset/history`` and re-solves the assembly in the kernel. A change that makes the file
-fail to run is undone and reported.
+Each change edits one statement of ``assembly.py`` (``source``), is one step of the project
+history (``gusset.history``: undo restores the file byte-for-byte) and re-solves the assembly in
+the kernel. A change that makes the file fail to run is rolled back and reported.
 """
 
 from __future__ import annotations
 
-import shutil
-import time
 from pathlib import Path
 from typing import Any
 
@@ -153,27 +151,22 @@ class AssemblyToolsMixin:
         return out
 
     # ------------------------------------------------------------------ edits
-    def _write(self, new: str) -> dict[str, Any]:
-        path = self.assembly_path
-        old = path.read_text(encoding="utf-8") if path.is_file() else None
+    def _write(self, new: str, title: str = "edit assembly") -> dict[str, Any]:
+        """Write assembly.py as one history step and re-solve; a file that fails to run is
+        rolled back (no step)."""
         try:
             src.statements(new)
         except src.SourceError as exc:
             raise self._error(str(exc)) from exc
-        if old is not None:
-            history = self.root / ".gusset" / "history"
-            history.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, history / f"assembly.{time.strftime('%Y%m%d-%H%M%S')}.py")
-        path.write_text(new, encoding="utf-8")
+        tx = self.history.transaction(title, kind="assembly")
+        tx.write(ASSEMBLY_FILE, new)
         out = self.solve()
         asm = self.assembly or {}
         if not asm.get("ok"):
-            if old is None:
-                path.unlink()
-            else:
-                path.write_text(old, encoding="utf-8")
+            tx.rollback()
             self.solve()
             raise self._error(f"the change was undone: {asm.get('error', 'assembly.py failed')}")
+        tx.commit()
         return out
 
     def _source_text(self) -> str:
@@ -304,7 +297,7 @@ class AssemblyToolsMixin:
                 text = src.insert(text, line, "add")
                 names.append(n)
                 code.append(line)
-            self._write(text)
+            self._write(text, f"add {', '.join(names)}")
             return self._result(names, code)
 
     def add_joint(self, type: str, a: Any, b: Any, name: str | None = None, angle: float | None = None,  # noqa: A002
@@ -326,7 +319,7 @@ class AssemblyToolsMixin:
                                                                                     position_limits)
             line = src.joint_code(type, name, ra, rb, values=values, limits=lims, offset=offset,
                                   offset_rotate=offset_rotate, flip=flip)
-            self._write(src.insert(self._source_text(), line, "joint"))
+            self._write(src.insert(self._source_text(), line, "joint"), f"add {type} joint {name}")
             out = self._result([name], [line])
             out["joint"] = next((j for j in out.get("joints", []) if j["name"] == name), None)
             return out
@@ -400,7 +393,7 @@ class AssemblyToolsMixin:
                 if not kw:
                     raise self._error("edit_joint: nothing to change")
                 text = src.set_kwargs(text, name, kw)
-            self._write(text)
+            self._write(text, f"edit joint {name}")
             new = src.find(text, name)
             return self._result([name], [text[new.start:new.end]] if new else [])
 
@@ -452,7 +445,7 @@ class AssemblyToolsMixin:
                         removed.append(s.name)
             for n in removed:
                 text = src.remove(text, n)
-            self._write(text)
+            self._write(text, f"remove {', '.join(removed)}")
             return self._result(removed, [])
 
     def fasten(self, screw: str, hole: Any, seat: Any = None, name: str | None = None,
@@ -463,6 +456,7 @@ class AssemblyToolsMixin:
             asm = self._solved()
             names = {i["name"] for i in asm["instances"]}
             added = []
+            text = self._source_text()
             if screw not in names:
                 if screw not in self.results:
                     raise self._error(f"no screw instance or component named {screw!r}")
@@ -470,11 +464,11 @@ class AssemblyToolsMixin:
                 while f"{screw}_{n}" in self._names():
                     n += 1
                 inst_name = f"{screw}_{n}"
-                text = src.insert(self._source_text(), src.add_code(inst_name, screw), "add")
-                self._write(text)
+                text = src.insert(text, src.add_code(inst_name, screw), "add")
                 added.append(inst_name)
-                screw = inst_name
-            source = next((i["source"] for i in (self.assembly or {}).get("instances", []) if i["name"] == screw), screw)
+                source, screw = screw, inst_name
+            else:
+                source = next(i["source"] for i in asm["instances"] if i["name"] == screw)
             frames = (self.results.get(source) or {}).get("frames") or {}
             if "head" not in frames:
                 raise self._error(f"{screw} has no 'head' frame; fasten works with library screws and bolts "
@@ -484,10 +478,10 @@ class AssemblyToolsMixin:
                 raise self._error("hole must be a cylindrical face or circular edge")
             rs = self._ref(seat, what="seat") if seat is not None else None
             jname = name or f"fasten_{screw}"
-            if jname in self._names():
+            if jname in {s.name for s in src.statements(text)}:
                 raise self._error(f"the name {jname!r} is already used in assembly.py")
             line = src.fasten_code(screw, rh, rs, jname, depth)
-            self._write(src.insert(self._source_text(), line, "joint"))
+            self._write(src.insert(text, line, "joint"), f"fasten {screw} in {rh['instance']}")
             return self._result(added + [jname], [line])
 
     def check_assembly(self, motion: bool = True) -> dict[str, Any]:
@@ -522,7 +516,7 @@ class AssemblyToolsMixin:
         if kind not in ("all", "csv", "md", "markdown"):
             raise self._error("kind must be all, csv or md")
         asm = self._solved()
-        table = bom.rows(asm)
+        table = bom.rows(asm, self._hardware())
         files = bom.write(table, self.root / "exports", "bom", f"{self.project.name}: bill of materials", kind)
         return {"rows": table, "files": [{"path": p.relative_to(self.root).as_posix(), "bytes": p.stat().st_size}
                                          for p in files],

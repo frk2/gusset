@@ -130,9 +130,18 @@ class KernelClient:
             return msg.get("result")
 
     def build(self, project_root: str | Path, parts: list[str] | None = None, components: bool = True,
-              assembly: bool = True, motion: bool = True, overrides: dict | None = None) -> dict:
+              assembly: bool = True, motion: bool = True, overrides: dict | None = None,
+              overlay: str | Path | None = None) -> dict:
         return self.request("build", project=str(project_root), parts=parts, components=components,
-                            assembly=assembly, motion=motion, overrides=overrides)
+                            assembly=assembly, motion=motion, overrides=overrides,
+                            overlay=str(overlay) if overlay else None)
+
+    def stiffness(self, **params: Any) -> dict:
+        """Linear-elastic FE deflection of a part under a load (``gusset.bridge.stiffness``)."""
+        return self.request("stiffness", timeout=max(self.timeout, 300.0), **params)
+
+    def drop_overlay(self, overlay: str | Path) -> dict:
+        return self.request("drop_overlay", overlay=str(overlay))
 
     def export(self, project_root: str | Path, part: str, kind: str = "all", out: str | Path | None = None) -> dict:
         return self.request("export", project=str(project_root), part=part, kind=kind,

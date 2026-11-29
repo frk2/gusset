@@ -19,7 +19,8 @@ from typing import Any
 
 from ..provenance import ProvenanceError
 
-FILES = ("materials", "sheet_metal", "tube", "pem", "machining", "threads", "turning", "printing")
+FILES = ("materials", "sheet_metal", "tube", "pem", "machining", "threads", "turning", "printing", "mechanics",
+         "bridge")
 STOCK_FILES = ("stock_oshcut",)
 PROJECT_FILE = "materials.toml"
 PROCESS_KINDS = ("sheet_metal", "tube", "machined", "turned", "printed")
@@ -430,6 +431,55 @@ def pem(part_number: str) -> tuple[str, dict[str, Any]] | None:
             if best is None or len(key) > len(best):
                 best = key
     return (best, dict(table[best])) if best else None
+
+
+def pem_nut(thread: str, sheet: float) -> tuple[str, dict[str, Any]] | None:
+    """The CLS nut for ``thread`` ("M4") that suits a sheet of ``sheet`` mm: the longest-shank
+    one whose minimum sheet thickness the sheet meets."""
+    table = load("pem")
+    fits = [(k, dict(v)) for k, v in table.items()
+            if v.get("kind") == "nut" and v.get("thread") == thread and float(v["min_sheet"]) <= sheet + 1e-9]
+    return max(fits, key=lambda kv: kv[1]["min_sheet"]) if fits else None
+
+
+# ------------------------------------------------------------------- mechanics
+
+
+def mechanics(material_name: str | None, process: str | None = None, infill: float | None = None) -> dict[str, Any]:
+    """Density (g/cm3), Young's modulus E (GPa) and Poisson's ratio of a material, from
+    mechanics.toml: by canonical name, else family, else the default. A printed part's
+    density and E are scaled by its infill (``[printed] shell``); ``factor`` says by how much."""
+    table = load("mechanics")
+    out = dict(table["default"])
+    source = "default"
+    canonical, info = material(material_name) if material_name else (None, {})
+    fam = info.get("family")
+    if fam and fam in table.get("family", {}):
+        out.update(table["family"][fam])
+        source = f"family {fam}"
+    for name in (canonical, material_name):
+        if name and name in table.get("material", {}):
+            out.update(table["material"][name])
+            source = f"material {name}"
+            break
+    if source != "default":
+        out.pop("note", None)
+    factor = 1.0
+    if process == "printed":
+        shell = float(table["printed"]["shell"])
+        fill = 1.0 if infill is None else max(0.0, min(1.0, float(infill)))
+        factor = shell + (1 - shell) * fill
+    return {"density": float(out["density"]) * factor, "E": float(out["E"]) * factor, "nu": float(out["nu"]),
+            "factor": round(factor, 4), "source": source, "material": canonical or material_name,
+            **({"note": out["note"]} if out.get("note") else {})}
+
+
+def bought_density() -> float:
+    return float(load("mechanics")["bought"]["density"])
+
+
+def bridge_data() -> dict[str, Any]:
+    return load("bridge")
 
 
 # ------------------------------------------------------------------- machining

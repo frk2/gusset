@@ -15,9 +15,12 @@ from .qtenv import prepare_qt_platform
 
 
 def render_project(root: str | Path, out: str | Path, view: str = "iso", width: int = 800, height: int = 600,
-                   select: list[str] | None = None, joints: dict | None = None, glyphs: bool = True) -> dict:
+                   select: list[str] | None = None, joints: dict | None = None, glyphs: bool = True,
+                   ghost: dict | None = None, loose: bool = False) -> dict:
     """Render ``root`` to ``out`` with the assembly posed at its joint values (``joints`` poses
-    some at other values: {name: value}); must run where a QApplication exists or can be created."""
+    some at other values: {name: value}), optionally with a bridge variant's ``ghost``. Parts that
+    are not in the assembly are left out unless ``loose``. Must run where a QApplication exists
+    or can be created."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
@@ -44,9 +47,11 @@ def render_project(root: str | Path, out: str | Path, view: str = "iso", width: 
     widget.show()
     app.processEvents()
     core = widget.ensure_core()
-    widget.set_items(items_from_results(result["items"], asm))
+    widget.set_items(items_from_results(result["items"], asm, loose=loose or None))
     if asm and asm.get("ok") and glyphs:
         core.set_joints(asm["joints"])
+    if ghost:
+        core.set_ghost(ghost)
     core.set_view(view)
     for name in select or []:
         widget.select_body(name, add=True)
@@ -72,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
                    "comma-separated for cylindrical/ball)")
     p.add_argument("--joints", help="JSON object of joint name -> value")
     p.add_argument("--no-glyphs", action="store_true", help="do not draw joint axes")
+    p.add_argument("--ghost", help="JSON file with a bridge variant's ghost (propose_bridge)")
+    p.add_argument("--loose", action="store_true", help="also show parts that are not in the assembly")
     args = p.parse_args(argv)
     joints = json.loads(args.joints) if args.joints else {}
     for spec in args.joint:
@@ -79,8 +86,9 @@ def main(argv: list[str] | None = None) -> int:
         nums = [float(v) for v in value.split(",")]
         joints[name] = nums[0] if len(nums) == 1 else nums
     prepare_qt_platform()
+    ghost = json.loads(Path(args.ghost).read_text(encoding="utf-8")) if args.ghost else None
     info = render_project(args.project, args.out, args.view, args.width, args.height, args.select, joints or None,
-                          not args.no_glyphs)
+                          not args.no_glyphs, ghost, args.loose)
     print(json.dumps({k: v for k, v in info.items() if k != "gl"} | {"renderer": info["gl"].get("GLdevice")}))
     return 0
 

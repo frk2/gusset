@@ -89,6 +89,7 @@ class ModelTree(QTreeWidget):
     itemActivated_ = Signal(str)  # part or component name
     instanceActivated = Signal(str)  # instance name
     jointActivated = Signal(str)  # joint name
+    historyActivated = Signal(int)  # history step id
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -101,12 +102,20 @@ class ModelTree(QTreeWidget):
         self.joints_root = QTreeWidgetItem(["JOINTS"])
         self.parts_root = QTreeWidgetItem(["PARTS"])
         self.components_root = QTreeWidgetItem(["COMPONENTS"])
-        for root in (self.assembly_root, self.joints_root, self.parts_root, self.components_root):
+        self.loose_root = QTreeWidgetItem(["NOT IN ASSEMBLY"])
+        self.history_root = QTreeWidgetItem(["HISTORY"])
+        for root in (self.assembly_root, self.joints_root, self.parts_root, self.components_root, self.loose_root,
+                     self.history_root):
             root.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.addTopLevelItem(root)
             root.setExpanded(True)
         self.assembly_root.setHidden(True)
         self.joints_root.setHidden(True)
+        self.loose_root.setHidden(True)
+        self.history_root.setHidden(True)
+        self.loose: set[str] = set()
+        self.history_rows: dict[int, QTreeWidgetItem] = {}
+        self.history_labels: dict[int, QLabel] = {}
         self.rows: dict[str, QTreeWidgetItem] = {}
         self.labels: dict[str, QLabel] = {}
         self.instance_rows: dict[str, QTreeWidgetItem] = {}
@@ -196,13 +205,18 @@ class ModelTree(QTreeWidget):
         label = getattr(self, "joint_labels", {}).get(name)
         return label.text() if label else ""
 
-    def set_items(self, items: list[dict[str, Any]]) -> None:
-        for root in (self.parts_root, self.components_root):
+    def set_items(self, items: list[dict[str, Any]], loose: set[str] | None = None) -> None:
+        """The parts and components; ``loose`` ones (not instanced in the assembly) go in the
+        "Not in assembly" group, so they stay one click away without cluttering the assembly."""
+        self.loose = set(loose or ())
+        for root in (self.parts_root, self.components_root, self.loose_root):
             root.takeChildren()
         self.rows.clear()
         self.labels.clear()
         for item in items:
             parent = self.parts_root if item["kind"] == "part" else self.components_root
+            if item["name"] in self.loose:
+                parent = self.loose_root
             error = item.get("error")
             row = self._add_row(parent, item["name"], "part", self._row_html(item),
                                 error or provenance_detail(item.get("provenance") or {}))
@@ -210,6 +224,39 @@ class ModelTree(QTreeWidget):
             self.labels[item["name"]] = self.itemWidget(row, 0)
         self.parts_root.setText(0, f"PARTS  ({self.parts_root.childCount()})")
         self.components_root.setText(0, f"COMPONENTS  ({self.components_root.childCount()})")
+        self.loose_root.setText(0, f"NOT IN ASSEMBLY  ({self.loose_root.childCount()})")
+        self.loose_root.setHidden(not self.loose_root.childCount())
+
+    def set_history(self, summary: dict[str, Any] | None) -> None:
+        """History steps, newest first; undone ones (redo-able) are greyed."""
+        self.history_root.takeChildren()
+        self.history_rows.clear()
+        self.history_labels.clear()
+        steps = (summary or {}).get("steps") or []
+        self.history_root.setHidden(not steps)
+        for st in steps[:12]:
+            mark = "⎌" if st["applied"] else "↷"
+            color = "#1d1f24" if st["applied"] else "#b8b5ad"
+            files = ", ".join(st["files"][:3]) + (" …" if len(st["files"]) > 3 else "")
+            text = (f'<span style="color:{color}">{mark} <b>{st["id"]}</b> · {html.escape(st["title"])}</span><br>'
+                    f'<span style="color:{MUTE}; font-size:10px">{html.escape(files)}'
+                    f'{"" if st["applied"] else " · undone (Ctrl+Shift+Z redoes)"}</span>')
+            row = self._add_row(self.history_root, str(st["id"]), "history", text,
+                                f"{st['title']}\n{st.get('when', '')}\n" + "\n".join(st["files"]))
+            self.history_rows[st["id"]] = row
+            self.history_labels[st["id"]] = self.itemWidget(row, 0)
+        n = (summary or {}).get("count", 0)
+        self.history_root.setText(0, f"HISTORY  ({n} step{'s' if n != 1 else ''})")
+
+    def history_text(self) -> str:
+        from PySide6.QtGui import QTextDocument
+
+        out = []
+        for _id, label in self.history_labels.items():
+            d = QTextDocument()
+            d.setHtml(label.text())
+            out.append(d.toPlainText())
+        return "\n".join(out)
 
     @staticmethod
     def _row_html(item: dict[str, Any]) -> str:
@@ -249,6 +296,8 @@ class ModelTree(QTreeWidget):
             self.instanceActivated.emit(name)
         elif kind == "joint":
             self.jointActivated.emit(name)
+        elif kind == "history":
+            self.historyActivated.emit(int(name))
         else:
             self.itemActivated_.emit(name)
 

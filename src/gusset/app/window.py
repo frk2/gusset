@@ -32,9 +32,10 @@ from ..project import PROJECT_FILE
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar
+from .bridge_panels import SelectionBar
 from .controller import AppController
 from .panels import DfmPanel, ModelTree
-from .scene import flat_variant
+from .scene import flat_variant, loose_names
 from .viewer import OCCViewerWidget
 
 STYLE = """
@@ -92,6 +93,9 @@ class MainWindow(QMainWindow):
         self._first_load = True
         self.assembly: dict[str, Any] | None = None
         self.preview: dict[str, dict[str, float]] = {}  # joint values shown but not yet in assembly.py
+        self.loose: set[str] = set()  # parts and components not instanced in the assembly
+        self.loose_shown: set[str] = set()  # the ones shown beside the assembly (the one being worked on)
+        self.last_bridge: dict[str, Any] | None = None
         self.controller.preview_overrides = self.preview
         self.animator = Animator(self._animate_step)
 
@@ -100,11 +104,22 @@ class MainWindow(QMainWindow):
         self.controller.viewer = self.viewer
         self.view_bar = self._build_view_bar()
         self.mate_bar = MateBar()
+        self.selection_bar = SelectionBar()
+        sel_row = QWidget()
+        sel_row.setObjectName("selectionRow")
+        sel_layout = QHBoxLayout(sel_row)
+        sel_layout.setContentsMargins(10, 4, 10, 4)
+        sel_layout.addStretch(1)
+        sel_layout.addWidget(self.selection_bar)
+        sel_layout.addStretch(1)
+        self.selection_row = sel_row
+        sel_row.hide()
         viewport = QWidget()
         vlayout = QVBoxLayout(viewport)
         vlayout.setContentsMargins(0, 0, 0, 0)
         vlayout.setSpacing(0)
         vlayout.addWidget(self.view_bar)
+        vlayout.addWidget(sel_row)
         vlayout.addWidget(self.mate_bar)
         vlayout.addWidget(self.viewer, 1)
 
@@ -156,6 +171,13 @@ class MainWindow(QMainWindow):
         self.joints_panel.committed.connect(self.commit_joint)
         self.joints_panel.animateToggled.connect(self.animate_joint)
         self.mate_bar.mateRequested.connect(self.mate)
+        self.selection_bar.bridgeRequested.connect(self.request_bridge)
+        self.selection_bar.mateRequested.connect(lambda: self.mate(self.mate_bar.combo.currentData()))
+        self.selection_bar.askRequested.connect(lambda: self.agent.input.setFocus())
+        c.bridgeProposed.connect(self._on_bridge_proposed)
+        c.bridgeApplied.connect(self._on_bridge_applied)
+        self.agent.variants.previewChanged.connect(self.preview_variant)
+        self.agent.variants.applyRequested.connect(self.apply_variant)
         self.agent.sendRequested.connect(self.send_message)
         self.agent.stopRequested.connect(self.session.stop)
         self.agent.newChatRequested.connect(self.session.reset)
@@ -197,6 +219,16 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_regen)
         file_menu.addSeparator()
         file_menu.addAction(QAction("Quit", self, shortcut=QKeySequence.StandardKey.Quit, triggered=self.close))
+        self.act_undo = QAction("Undo", self, shortcut=QKeySequence("Ctrl+Z"), triggered=self.undo)
+        self.act_redo = QAction("Redo", self, shortcut=QKeySequence("Ctrl+Shift+Z"), triggered=self.redo)
+        self.act_undo.setEnabled(False)
+        self.act_redo.setEnabled(False)
+        edit_menu = self.menuBar().addMenu("&Edit")
+        edit_menu.addAction(self.act_undo)
+        edit_menu.addAction(self.act_redo)
+        bar.addSeparator()
+        bar.addAction(self.act_undo)
+        bar.addAction(self.act_redo)
 
     def _build_view_bar(self) -> QWidget:
         bar = QWidget()
@@ -291,11 +323,22 @@ class MainWindow(QMainWindow):
         self.assembly_panel.set_assembly(None)
         self.joints_panel.set_assembly(None)
         self.mate_bar.hide()
+        self.selection_row.hide()
+        self.loose_shown.clear()
+        self.agent.variants.clear()
+        self.viewer.set_ghost(None)
+        self._refresh_history()
 
     def _on_results(self, event: dict[str, Any]) -> None:
         old = set(self.items)
         self.items = {i["name"]: i for i in event["items"]}
-        self.tree.set_items(event["items"])
+        self.loose = set(loose_names(event["items"], event.get("assembly")))
+        changed = event.get("changed") or []
+        if len(changed) == 1 and changed[0] in self.loose:
+            self.loose_shown = {changed[0]}  # the part being worked on shows beside the assembly
+        self.loose_shown &= self.loose
+        self.tree.set_items(event["items"], self.loose)
+        self._refresh_history()
         self.animator.stop()
         self.joints_panel.stop_animations()
         self.assembly = event.get("assembly")
@@ -303,7 +346,8 @@ class MainWindow(QMainWindow):
         self.tree.set_assembly(self.assembly)
         self.assembly_panel.set_assembly(self.assembly)
         self.joints_panel.set_assembly(self.assembly)
-        new = set(self.items) | {i.name for i in event["scene"]}
+        hidden = self.loose - self.loose_shown
+        new = (set(self.items) | {i.name for i in event["scene"]}) - hidden
         old |= {i.name for i in self.scene_items}
         self.scene_items = event["scene"]
         self.flat_view &= {n for n, i in self.items.items() if i.get("flat")}
@@ -312,8 +356,8 @@ class MainWindow(QMainWindow):
         if first and self.viewer.core is not None and self.assembly and self.assembly.get("ok"):
             self.viewer.core.fit_to([i["name"] for i in self.assembly["instances"]])  # the assembly, not loose parts
         self._first_load = False
+        self._update_checks_tab()
         errors = [i for i in event["items"] if not i.get("ok")]
-        changed = event.get("changed") or []
         current = self.process_panel.property("item")
         focus = changed[0] if len(changed) == 1 else current
         if focus in self.items:
@@ -329,6 +373,16 @@ class MainWindow(QMainWindow):
             msg += " · assembly.py failed"
         self.statusBar().showMessage(msg, 8000)
 
+    def _update_checks_tab(self) -> None:
+        asm = self.assembly
+        idx = self.bottom_tabs.indexOf(self.assembly_panel)
+        if not asm or not asm.get("ok"):
+            self.bottom_tabs.setTabText(idx, "Assembly checks")
+            return
+        e, w = asm["summary"]["errors"], asm["summary"]["warnings"]
+        mark = f"✗ {e}" if e else (f"⚠ {w}" if w else "✓")
+        self.bottom_tabs.setTabText(idx, f"Assembly checks {mark}")
+
     def _on_busy(self, busy: bool, message: str) -> None:
         self.kernel_label.setText(message if busy else "kernel ready")
 
@@ -342,6 +396,12 @@ class MainWindow(QMainWindow):
         self.gl_info = info
 
     def _on_tree_activated(self, name: str) -> None:
+        if name in self.loose and name not in self.loose_shown:
+            self.loose_shown = {name}  # open it beside the assembly
+            self._display()
+            if self.viewer.core is not None:
+                self.viewer.core.fit_to([name])
+            self.statusBar().showMessage(f"{name} is not in the assembly; shown beside it", 6000)
         self._show_item(name)
         self.viewer.select_body(name)
 
@@ -353,6 +413,30 @@ class MainWindow(QMainWindow):
             self._show_item(refs[-1].get("source", name))
             self.tree.select_name(name)
         self._update_mate(refs)
+        self._update_selection_bar(refs)
+
+    def _update_selection_bar(self, refs: list[dict[str, Any]]) -> None:
+        """'N selected · Bridge · Mate · Ask…' while something is selected; Bridge needs two or more
+        components of the assembly (bodies, or faces or edges of them)."""
+        if not refs:
+            self.selection_row.hide()
+            self.selection_bar.hide()
+            return
+        comps = {r["component"] for r in refs}
+        asm_ok = bool(self.assembly and self.assembly.get("ok"))
+        instanced = asm_ok and all(self._instance_info(c) for c in comps)
+        can = asm_ok and instanced and len(comps) >= 2 and all(r.get("view") != "flat pattern" for r in refs)
+        if not asm_ok:
+            why = "Bridge needs an assembly"
+        elif not instanced:
+            bad = sorted(c for c in comps if not self._instance_info(c))
+            why = f"{', '.join(bad)} not in the assembly: bridge connects components only"
+        elif len(comps) < 2:
+            why = "select a second component to bridge"
+        else:
+            why = f"{len(comps)} components"
+        self.selection_bar.show_for(refs, can, why, self.mate_bar.isVisible())
+        self.selection_row.show()
 
     def _on_instance_activated(self, name: str) -> None:
         item = next((i for i in self.scene_items if i.name == name), None)
@@ -498,9 +582,87 @@ class MainWindow(QMainWindow):
         self.flat_button.setChecked(name in self.flat_view)
         self.flat_button.blockSignals(False)
 
+    # ------------------------------------------------------------------ bridge
+    def request_bridge(self) -> None:
+        """Bridge from the selection bar: send the selection to the agent as a bridge request, with
+        what the user typed (if anything) as the requirement."""
+        refs = list(self.controller.selection)
+        text = self.agent.input.toPlainText().strip()
+        self.agent.input.clear()
+        shown = "Bridge: " + (text or "bridge the selected components with a new part")
+        self.agent.add_entry("user", shown, refs=refs)
+        self.session.send(compose_message(text, refs, bridge=True))
+        self.statusBar().showMessage("asked the agent to bridge the selection", 6000)
+
+    def _on_bridge_proposed(self, proposal: dict[str, Any]) -> None:
+        self.last_bridge = proposal
+        self.viewer.set_ghost(None)
+        self.agent.variants.set_proposal(proposal)
+        ok = sum(1 for v in proposal["variants"] if v.get("ok"))
+        self.statusBar().showMessage(f"bridge {proposal['id']}: {len(proposal['variants'])} variant(s), {ok} without "
+                                     "problems; hover a card to see its ghost", 10000)
+
+    def _variant(self, letter: str | None) -> dict[str, Any] | None:
+        prop = self.agent.variants.proposal or {}
+        return next((v for v in prop.get("variants", []) if v["letter"] == letter), None)
+
+    def preview_variant(self, letter: str | None) -> None:
+        """Show a variant's ghost (the new part, its screws, the bridged parts' new holes)."""
+        v = self._variant(letter)
+        self.viewer.set_ghost(v.get("ghost") if v else None)
+        if v and v.get("ghost"):
+            self.statusBar().showMessage(f"{letter}: {v.get('description')} · {v.get('mass_g')} g · flexes "
+                                         f"{v.get('flex_mm')} mm under {self.agent.variants.proposal['context']['load']['force']} N",
+                                         6000)
+
+    def apply_variant(self, bridge: str, letter: str) -> None:
+        service = self.controller.service
+        if service is None:
+            return
+        self.controller.run_async(service.apply_bridge, letter, bridge, busy=f"Applying bridge {letter}…")
+        self.statusBar().showMessage(f"applying bridge variant {letter}…", 6000)
+
+    def _on_bridge_applied(self, report: dict[str, Any]) -> None:
+        self.agent.variants.mark_applied(report["applied"])
+        self.viewer.set_ghost(None)
+        self.loose_shown.discard(report["part"])
+        if report["part"] in self.items:
+            self._show_item(report["part"])
+            self.bottom_tabs.setCurrentWidget(self.process_panel)
+        c = report["checks"]
+        inter = len(c["interference"]) + len(c["motion_interference"])
+        dfm = report["dfm"].get(report["part"], {})
+        msg = (f"Applied {report['applied']}: {report['part']} ({report.get('tag')}) · DFM {dfm.get('errors', 0)} error(s), "
+               f"{dfm.get('warnings', 0)} warning(s) · {inter} interference · {c['dof']} DOF · "
+               f"{'nothing floating' if not c['floating'] else 'floating: ' + ', '.join(c['floating'])} · Ctrl+Z undoes it")
+        self.agent.add_entry("info", msg)
+        self.statusBar().showMessage(msg, 15000)
+
+    # ----------------------------------------------------------------- history
+    def _refresh_history(self) -> None:
+        service = self.controller.service
+        summary = service.history_summary() if service else None
+        self.tree.set_history(summary)
+        self.act_undo.setEnabled(bool(summary and summary["can_undo"]))
+        self.act_redo.setEnabled(bool(summary and summary["can_redo"]))
+        self.act_undo.setText(f"Undo {summary['undo']}" if summary and summary["undo"] else "Undo")
+        self.act_redo.setText(f"Redo {summary['redo']}" if summary and summary["redo"] else "Redo")
+
+    def undo(self) -> None:
+        service = self.controller.service
+        if service is not None:
+            self.controller.run_async(service.undo, busy="Undoing…")
+
+    def redo(self) -> None:
+        service = self.controller.service
+        if service is not None:
+            self.controller.run_async(service.redo, busy="Redoing…")
+
     # ----------------------------------------------------------- DFM / views
     def _display(self, fit: bool = False) -> None:
-        items = [flat_variant(i, self.items[i.source]) if i.source in self.flat_view else i for i in self.scene_items]
+        hidden = self.loose - self.loose_shown
+        items = [flat_variant(i, self.items[i.source]) if i.source in self.flat_view else i for i in self.scene_items
+                 if not (i.placement is None and i.name in hidden)]
         self.viewer.set_items(items, fit=fit)
         self.viewer.set_joints((self.assembly or {}).get("joints", []) if (self.assembly or {}).get("ok") else [])
         self.last_highlight = None

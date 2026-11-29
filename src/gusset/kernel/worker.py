@@ -34,7 +34,16 @@ def handle(request: dict) -> dict:
             assembly=request.get("assembly", True),
             motion=request.get("motion", True),
             overrides=request.get("overrides"),
+            overlay=request.get("overlay"),
         )
+    if op == "stiffness":
+        from ..bridge.stiffness import solve_request
+
+        return solve_request(request)
+    if op == "drop_overlay":
+        from .runner import drop_overlay
+
+        return drop_overlay(request["overlay"])
     if op == "export":
         from .runner import export_part
 

@@ -20,7 +20,7 @@ def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
     assert w.center.widget(0).isAncestorOf(w.viewer)
     assert w.center.widget(1) is w.bottom_tabs
     assert w.bottom_tabs.indexOf(w.process_panel) == 0
-    assert {w.bottom_tabs.tabText(i) for i in range(3)} == {"Process / DFM", "Assembly checks", "Joints"}
+    assert [w.bottom_tabs.tabText(i).split(" ✓")[0] for i in range(3)] == ["Process / DFM", "Assembly checks", "Joints"]
     assert w.viewer.geometry().width() > 300 and w.process_panel.height() > 60
     assert {d.windowTitle() for d in w.findChildren(QDockWidget)} == {"Model", "Agent"}
     capture_window(w, w.viewer, evidence_dir / "ui-layout.png")
@@ -33,7 +33,10 @@ def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli):
     for name, tag in expect.items():
         assert tag in w.tree.tag_of(name), name
     assert "order mcmaster 6000-2RS" in w.tree.tag_of("bearing_6000")
-    assert w.tree.parts_root.childCount() == 5 and w.tree.components_root.childCount() == 2
+    # parts that are not instanced (handle) sit in their own group and stay out of the assembly view
+    assert w.tree.parts_root.childCount() == 4 and w.tree.components_root.childCount() == 2
+    assert w.tree.loose_root.childCount() == 1 and "handle" in w.tree.loose and not w.tree.loose_root.isHidden()
+    assert "handle" not in w.viewer.core.items
 
 
 def test_face_selection_becomes_chips(qtbot, demo_project, evidence_dir, fake_cli):

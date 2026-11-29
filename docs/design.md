@@ -280,9 +280,8 @@ limits). The viewer draws each joint's axis or frame as a glyph.
 
 Agent tools: `list_assembly`, `joint_frames(component)`, `add_component`, `add_joint`,
 `edit_joint`, `set_joint_value`, `remove`, `fasten`, `check_assembly` and `export_bom`;
-`render_view` renders the assembly as posed and takes `joints={name: value}`. Each edit
-keeps the previous file in `.gusset/history`, and an edit that makes `assembly.py` fail to
-run is undone. `examples/demo_bracket` is an assembly (1 DOF, no interference over the full
+`render_view` renders the assembly as posed and takes `joints={name: value}`. Each edit is
+a history step (M4), and an edit that makes `assembly.py` fail to run is rolled back. `examples/demo_bracket` is an assembly (1 DOF, no interference over the full
 turn), `examples/joints_zoo` uses all five joints (7 DOF) and `examples/assembly_problems`
 fires every check.
 
@@ -293,6 +292,76 @@ on different processes (default process from the parts being joined), previews
 each as a ghost with mass and stiffness, and on apply adds the new made part,
 rigid joints, fasteners from the catalog, then runs DFM, interference and DOF
 checks. One undoable history step.
+
+## Bridge and history (M4)
+
+Code: `src/gusset/bridge/` (context, templates, stiffness, the service's tools) and
+`src/gusset/history.py`. `examples/bridge_demo` is a grounded 5052 sheet plate, a 6000 bearing
+floating 58 mm above it and a printed lever that swings ±40° beside it.
+
+- **Selection.** Two or more components, or faces/edges/frames of components. Anything else (a
+  part that is not instanced, a flat-pattern view, one component) is refused, as with joints.
+  The selection bar over the viewport ("2 selected · Bridge · Mate · Ask…") enables Bridge for
+  such a selection; it sends the selection chips and what the user typed as `Bridge: …`.
+- **Context** (`bridge_context`, computed by Gusset, not by the agent): each component's role
+  (the *support* is connected to ground; the *supported* one is floating, or selected second),
+  its attachment (a selected face's frame; for a body its natural mounting: a bearing is seated
+  on its outer ring with frame `outer`, the inner ring kept clear; other bodies give their
+  largest planar face toward the other component), the gap along the support face's normal,
+  the straight-line span and clear distance, the *bridge frame* (origin on the support face under
+  the supported attachment, z out of the face), keep-out boxes of every other component swept
+  over each joint's range of motion (the motion check's samples), the default process from the
+  parts joined (`data/bridge.toml`: sheet metal → sheet metal into PEM nuts; tube → tube or
+  clamp; machined → machined into tapped holes; bought only → machined), fasteners that fit
+  (library screws; PEM CLS nuts whose minimum sheet the support meets; tapped holes), the default
+  load and the templates that apply.
+- **Templates** (`bridge/templates.py`) write ordinary part files in bridge coordinates through
+  the normal builders: `sheet_z_bracket` (foot, web, top flange the bearing sits on over a hole
+  that clears its inner ring), `machined_block` (column on a foot, bored seat, foot holes drilled
+  from a −Z setup), `printed_tower` (round tower on a foot, seat pocket, printed upright without
+  supports), `tube_strut` (round tube welded square between two made metal faces). Footprints
+  turn away from keep-out volumes (the Z's web side, the foot's axis).
+- **Variants** (`propose_bridge`): each is staged in `.gusset/staging/<id>/<letter>/`, an
+  overlay of the project (`load_project(root, overlay)`: its `parts/`, `components/` and
+  `assembly.py` stand in for the project's) and built and solved in the kernel against its own
+  build cache, never in `parts/`. Gusset adds: the support's mounting features before the
+  part's `result` (`sm.pem("CLS-M4-2", at=…)` in sheet metal, a `tap` setup in a machined part);
+  `FRAMES` `mount` and `seat` computed from the solved poses so the two rigid joints keep the
+  supported component exactly where it is (`flip=False`); a library screw component per hole
+  size and length (`components/screw_m4x8/`, grip + engagement rounded up to a stock length) and
+  `fasten` per hole; the supported instance loses its floating `at=`. Each variant reports
+  process and material, mass (volume × density from `data/mechanics.toml`; printed parts scaled
+  by infill), stiffness, DFM, interference with the keep-out (current pose and over motion),
+  DOF before and after, floating, fasteners, changes to bridged parts and its ghost. A variant
+  never changes a bought component (edits to one are refused).
+- **Stiffness** (`bridge/stiffness.py`, kernel op `stiffness`): linear-elastic FE, gmsh P2
+  tetrahedra and scikit-fem. Facets that touch the support are fixed; the load is spread over
+  the facets that push against the supported component. Default load: the supported side's
+  weight (it and everything floating with it) × 20, at least 5 N, along −Z (`data/bridge.toml`);
+  the user or agent can state a load. Reported as the mean deflection of the loaded facets, an
+  estimate. Checked against PL³/3EI cantilevers (bar, sheet strip, PETG beam) within 10 %
+  (measured 0.3–2.5 %).
+- **Ghosts**: hovering a variant card draws its part translucent in its process colour, its
+  screws grey and the bridged parts' new holes orange; clicking pins it; `render_view(ghost="A")`
+  renders it.
+- **Apply** (`apply_bridge`): checks that the touched files did not change since the proposal,
+  writes the new part, the bridged parts' changes, new screw components and `assembly.py` in one
+  history transaction, rebuilds, and rolls everything back if any file fails to run. Then it
+  reports DFM of the new and changed parts, the assembly checks (interference now and over
+  motion, DOF, floating) and the BOM; the process panel shows the new part and the Assembly
+  checks tab its result. The BOM lists PEM hardware pressed into made parts as its own lines.
+- **Thread engagement**: a fastened library screw whose overlap with another component is a ring
+  inside its major diameter (a tapped hole) is reported as info, not interference.
+- **History** (`history.py`): every change is one step of `.gusset/history/log.json` with each
+  file's bytes before and after (`blobs/<sha256>`); a step can span several files (a bridge
+  touches four). Undo restores every file byte-for-byte (removing files and folders the step
+  created) and rebuilds; redo replays; a new step after undo drops the redo steps; undo refuses
+  when a file changed since the step (unless forced). Part edits, assembly edits and material
+  definitions are steps too. UI: the tree's History section, Edit ▸ Undo/Redo, Ctrl+Z /
+  Ctrl+Shift+Z; agent tools `undo`, `redo`, `history`.
+- **Not in assembly**: with a solved assembly, parts and components that are not instanced are
+  hidden from the assembly view and listed in the tree's "Not in assembly" group. Opening one
+  there (or the part the agent just built) shows it beside the assembly.
 
 ## McMaster-Carr rules
 

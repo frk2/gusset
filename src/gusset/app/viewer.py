@@ -66,6 +66,8 @@ MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
 CLICK_SLOP = 4
 HIGHLIGHT = {"error": (0.86, 0.16, 0.12), "warning": (0.96, 0.55, 0.10), "info": (0.18, 0.44, 0.87)}
 BEND_LINE = (0.80, 0.20, 0.15)
+GHOST_FASTENER = (0.42, 0.41, 0.38)
+GHOST_CHANGED = (0.95, 0.50, 0.08)  # new holes in a bridged part
 GLYPH_COLORS = {
     "rigid": (0.42, 0.41, 0.38),
     "revolute": (0.18, 0.44, 0.87),
@@ -192,6 +194,9 @@ class ViewerCore:
         self.glyph_joints: list[dict[str, Any]] = []
         self.show_glyphs = True
         self.filters = {"body": True, "face": True, "edge": False}
+        self.ghosts: list[AIS_Shape] = []  # a bridge variant's preview (not pickable)
+        self.ghost_spec: dict[str, Any] | None = None
+        self._ghost_shapes: dict[str, Any] = {}
 
     def _scale_cube(self, scale: float) -> None:
         self.cube.SetSize(55 * scale)
@@ -245,6 +250,66 @@ class ViewerCore:
         if fit:
             self.fit()
         self.view.Redraw()
+
+    # ---------------------------------------------------------------- ghosts
+    def _ghost_shape(self, path: str):
+        from ..geometry import read_brep
+
+        key = str(path)
+        if key not in self._ghost_shapes:
+            if len(self._ghost_shapes) > 32:
+                self._ghost_shapes.clear()
+            self._ghost_shapes[key] = read_brep(path)
+        return self._ghost_shapes[key]
+
+    def set_ghost(self, spec: dict[str, Any] | None, redraw: bool = True) -> None:
+        """Show a bridge variant's ghost: the new part translucent in its process colour, its
+        screws, and the bridged parts' new features (holes) on top in orange. None clears it."""
+        from ..assembly.pose import from_list
+
+        for ais in self.ghosts:
+            self.context.Remove(ais, False)
+        self.ghosts = []
+        self.ghost_spec = spec
+        if spec:
+            part = spec.get("part") or {}
+            if part.get("brep"):
+                color = _color(BODY_COLORS[tag_group(part.get("tag", "BOUGHT"))])
+                ais = AIS_Shape(self._ghost_shape(part["brep"]))
+                ais.SetLocalTransformation(from_list(part["placement"]))
+                material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
+                material.SetColor(color)
+                ais.SetMaterial(material)
+                ais.SetColor(color)
+                ais.SetTransparency(0.45)
+                ais.Attributes().SetFaceBoundaryDraw(True)
+                ais.Attributes().SetFaceBoundaryAspect(Prs3d_LineAspect(_color(GHOST_CHANGED), Aspect_TOL_DASH, 1.5))
+                self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
+                self.ghosts.append(ais)
+            for f in spec.get("fasteners") or []:
+                if not f.get("brep") or not f.get("placement"):
+                    continue
+                ais = AIS_Shape(self._ghost_shape(f["brep"]))
+                ais.SetLocalTransformation(from_list(f["placement"]))
+                ais.SetColor(_color(GHOST_FASTENER))
+                ais.SetTransparency(0.3)
+                self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
+                self.ghosts.append(ais)
+            for c in spec.get("changed") or []:
+                shape = self._ghost_shape(c["brep"])
+                m = indexed_map(shape, TopAbs_FACE)
+                for index in c.get("faces") or []:
+                    if not 1 <= index <= m.Extent():
+                        continue
+                    ais = AIS_Shape(m.FindKey(index))
+                    ais.SetLocalTransformation(from_list(c["placement"]))
+                    ais.SetColor(_color(GHOST_CHANGED))
+                    ais.SetWidth(3.0)
+                    ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
+                    self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
+                    self.ghosts.append(ais)
+        if redraw:
+            self.view.Redraw()
 
     # ------------------------------------------------------------- assembly
     def set_placements(self, placements: dict[str, Any], redraw: bool = True) -> None:
@@ -633,6 +698,10 @@ class OCCViewerWidget(QWidget):
     def clear_highlight(self) -> None:
         if self.core:
             self.core.clear_highlight()
+
+    def set_ghost(self, spec: dict[str, Any] | None) -> None:
+        if self.core is not None:
+            self.core.set_ghost(spec)
 
     def set_filter(self, kind: str, on: bool) -> None:
         core = self.ensure_core()

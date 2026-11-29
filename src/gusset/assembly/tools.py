@@ -151,14 +151,17 @@ class AssemblyToolsMixin:
         return out
 
     # ------------------------------------------------------------------ edits
-    def _write(self, new: str, title: str = "edit assembly") -> dict[str, Any]:
+    def _write(self, new: str, title: str = "edit assembly", tx=None) -> dict[str, Any]:
         """Write assembly.py as one history step and re-solve; a file that fails to run is
-        rolled back (no step)."""
+        rolled back (no step). With ``tx`` (a transaction that already wrote other files, such as
+        a dropped-in component) the step is that transaction, rolled back whole on failure."""
         try:
             src.statements(new)
         except src.SourceError as exc:
+            if tx is not None:
+                tx.rollback()
             raise self._error(str(exc)) from exc
-        tx = self.history.transaction(title, kind="assembly")
+        tx = tx or self.history.transaction(title, kind="assembly")
         tx.write(ASSEMBLY_FILE, new)
         out = self.solve()
         asm = self.assembly or {}

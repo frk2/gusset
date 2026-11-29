@@ -1,0 +1,23 @@
+[source]
+kind = "bought"
+vendor = "library"
+description = "NEMA 17 stepper motor, 42.3 mm flange, 48 mm body, 5 mm shaft, 0.55 N·m holding torque"
+cad_origin = "parametric"
+retrieved = "2026-11-29"
+
+[library]
+generator = "gusset.catalog.generators.NemaStepper"
+size = "17-48"
+family = "nema_stepper"
+order_as = { vendor = "mcmaster", search = "NEMA 17 stepper motor 48 mm body 5 mm shaft" }
+
+[spec]
+frame = 17
+flange = 42.3
+length = 48
+shaft = 5.0
+shaft_length = 24.0
+pilot = 22.0
+hole_pitch = 31.0
+mounting_thread = "M3"
+torque_nm = 0.55

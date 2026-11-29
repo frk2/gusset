@@ -23,10 +23,27 @@ def provenance_detail(prov: dict[str, Any]) -> str:
         if lib:
             order = lib.get("order_as") or {}
             hint = order.get("part_number") or order.get("search")
-            text = f"library · {lib.get('size')}"
-            return f"{text} · order {order.get('vendor', '')} {hint}".strip() if hint else text
+            title = lib.get("size")
+            try:
+                from ..catalog.index import entry_for_library
+
+                e = entry_for_library(lib)
+                if e is not None:
+                    choice = dict(lib.get("options") or {})
+                    if "length" in (lib.get("params") or {}):
+                        choice["length"] = lib["params"]["length"]
+                    title = e.title({k: v for k, v in choice.items() if k in e.variable or k in e.defaults})
+            except Exception:  # noqa: BLE001 - an old or unknown generator: show its size
+                pass
+            text = f"catalog · {title}"
+            vendor = {"mcmaster": "McMaster"}.get(order.get("vendor", ""), order.get("vendor", ""))
+            return f"{text} · order: {vendor} \"{hint}\"" if hint else text
         pn = prov.get("part_number")
-        return f"{prov.get('vendor')} {pn}" if pn else str(prov.get("vendor"))
+        if prov.get("vendor") == "mcmaster":
+            return f"McMaster {pn} · your download, this project only"
+        if prov.get("vendor") == "own":
+            return "own part · STEP"
+        return f"{prov.get('vendor')} {pn} · STEP" if pn else f"{prov.get('vendor')} · STEP"
     process = prov.get("process")
     mat = prov.get("material", "")
     if process == "sheet_metal":

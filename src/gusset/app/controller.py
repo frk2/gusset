@@ -20,7 +20,8 @@ from .scene import items_from_results
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
                "define_material", "list_assembly", "joint_frames", "add_component", "add_joint", "edit_joint",
                "set_joint_value", "remove", "fasten", "check_assembly", "export_bom", "bridge_context",
-               "propose_bridge", "apply_bridge", "undo", "redo", "history")
+               "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
+               "component_frames", "my_library")
 ALIASES = {"history": "history_summary"}
 
 
@@ -59,6 +60,7 @@ class AppController(QObject):
     errorRaised = Signal(str)
     selectionChanged = Signal(list)
     toolCalled = Signal(str)
+    jobDone = Signal(object, object)  # callback, result: run on the main thread
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -69,6 +71,7 @@ class AppController(QObject):
         self._invoker = _MainThreadInvoker()
         self._main_thread = threading.current_thread()
         self.control = ControlServer(self.call_tool).start()
+        self.jobDone.connect(lambda fn, result: fn(result))
 
     # --------------------------------------------------------------- project
     def open_project(self, root: str | Path) -> None:
@@ -109,13 +112,17 @@ class AppController(QObject):
     def _on_bridge(self, kind: str, payload: dict[str, Any]) -> None:
         {"proposed": self.bridgeProposed, "applied": self.bridgeApplied, "state": self.bridgeState}[kind].emit(payload)
 
-    def run_async(self, fn: Callable[..., Any], *args: Any, busy: str = "Solving…", **kwargs: Any) -> None:
-        """Run a service call on the thread pool; errors go to ``errorRaised``."""
+    def run_async(self, fn: Callable[..., Any], *args: Any, busy: str = "Solving…",
+                  on_done: Callable[[Any], None] | None = None, **kwargs: Any) -> None:
+        """Run a service call on the thread pool; errors go to ``errorRaised``; ``on_done`` gets
+        the result on the main thread."""
         self.busyChanged.emit(True, busy)
 
         def job() -> None:
             try:
-                fn(*args, **kwargs)
+                result = fn(*args, **kwargs)
+                if on_done is not None:
+                    self.jobDone.emit(on_done, result)
             except Exception as exc:  # report every failure in the UI
                 self.errorRaised.emit(str(exc) or type(exc).__name__)
             finally:

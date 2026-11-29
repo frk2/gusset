@@ -1,0 +1,6 @@
+[project]
+name = "Catalog demo"
+units = "mm"
+
+[defaults]
+sheet_material = "5052-H32"

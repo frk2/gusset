@@ -1,0 +1,804 @@
+# Catalog (M5): the built-in parametric library of bought components.
+#
+# Each [[family]] is one generator: bd_warehouse's (Apache-2.0, sizes and dimensions from its own
+# data tables, see scripts/catalog_index.py) or Gusset's own (gusset.catalog.generators, with the
+# dimension tables below). A family gives the search keywords, the description and the McMaster
+# order term (written by us from the standard designation, never taken from McMaster's site), how
+# a dropped-in component mounts on a selected face (`mount`), and how its generator is called
+# (`call`): "size" = cls(size=<size>, **params), "size_as:<arg>" = cls(<arg>=<size>, **params)
+# (":float" passes the size as a number),
+# "kwargs" = cls(**params), "pipe" = bd_warehouse's Pipe along a straight path of `length`.
+#
+# Templates use the entry's fields: {label}, {size}, {thread}, {length} and every spec.
+# `rank` lifts a family above others of its category in search (a hex nut before a cap nut).
+# `mount` (what Drop in does with a selected face of another component):
+#   bore_seat   a round face: rigid, the component's `outer` frame on the bore's axis (bearings, bushings)
+#   fasten      a round face: fasten (screw axis on the hole axis, head on the face around it)
+#   face_mount  a flat face: the `face` frame against it, the pilot on a pilot hole in it (motors)
+#   on_shaft    a round face or a shaft frame: rigid, the `bore_a` frame on the shaft (couplers, collars, gears)
+#   end_mount   a flat face: rigid, the `end_a` frame against it (extrusions, shafts standing on a face)
+#   axis        a round face: rigid on its axis (nuts, washers, rings, inserts); a flat face: `bottom` against it
+
+[mcmaster]
+# The user's own browser opens these (QDesktopServices); Gusset never requests them.
+search_url = "https://www.mcmaster.com/{query}/"
+product_url = "https://www.mcmaster.com/{part_number}/"
+# A McMaster part number as it appears in a downloaded file's name, e.g. 91290A115.
+part_number = '^[0-9]{3,5}[A-Z][0-9]{1,4}$'
+
+[ranking]
+# Among bearings of the same bore, the common series come first (6000 before 6200 before 6300 ...).
+bearing_series = ["60", "62", "6", "63", "69", "618", "619", "160", "64", "7", "NU", "3"]
+# How many results catalog_search returns by default.
+limit = 10
+
+[library]
+# My library: the user's own STEP parts and other vendors' parts (never McMaster's).
+# Linux: $XDG_DATA_HOME/gusset/library (~/.local/share/gusset/library); Windows: %APPDATA%\Gusset\library;
+# macOS: ~/Library/Application Support/Gusset/library. GUSSET_LIBRARY overrides it.
+folder = "library"
+
+# --------------------------------------------------------------------------- bearings
+
+[[family]]
+id = "bearing_deep_groove"
+rank = 1.0  # preferred within its category
+category = "bearing"
+title = "Deep groove ball bearing"
+source = "bd_warehouse"
+generator = "bd_warehouse.bearing.SingleRowDeepGrooveBallBearing"
+type = "SKT"
+params = { bearing_type = "SKT" }
+# sealed (2RS, rubber seals), shielded (2Z, metal shields) or open: the same envelope
+options = { seal = ["2RS", "2Z", "open"] }
+keywords = ["bearing", "ball bearing", "deep groove", "radial", "sealed", "shielded", "open", "2rs", "2z", "zz",
+            "rs", "skate", "608"]
+label = "{base}{seal_suffix}"
+description = "Deep groove ball bearing {base}{seal_suffix}, {bore:g} mm bore, {od:g} mm OD, {width:g} mm wide, {seal_text}"
+order = "{base}{seal_suffix} bearing"
+mount = "bore_seat"
+note = "seals and shields do not change the envelope; the model is the open bearing's"
+
+[[family]]
+id = "bearing_angular"
+category = "bearing"
+title = "Angular contact ball bearing"
+source = "bd_warehouse"
+generator = "bd_warehouse.bearing.SingleRowAngularContactBallBearing"
+type = "SKT"
+params = { bearing_type = "SKT" }
+keywords = ["bearing", "angular contact", "ball bearing", "thrust", "axial"]
+label = "{base}"
+description = "Angular contact ball bearing {base}, {bore:g} mm bore, {od:g} mm OD, {width:g} mm wide"
+order = "{base} angular contact bearing"
+mount = "bore_seat"
+
+[[family]]
+id = "bearing_roller"
+category = "bearing"
+title = "Cylindrical roller bearing"
+source = "bd_warehouse"
+generator = "bd_warehouse.bearing.SingleRowCylindricalRollerBearing"
+type = "SKT"
+params = { bearing_type = "SKT" }
+keywords = ["bearing", "roller bearing", "cylindrical roller", "radial", "heavy load"]
+label = "{base}"
+description = "Cylindrical roller bearing {base}, {bore:g} mm bore, {od:g} mm OD, {width:g} mm wide"
+order = "{base} cylindrical roller bearing"
+mount = "bore_seat"
+
+[[family]]
+id = "bearing_tapered"
+category = "bearing"
+title = "Tapered roller bearing"
+source = "bd_warehouse"
+generator = "bd_warehouse.bearing.SingleRowTaperedRollerBearing"
+type = "SKT"
+params = { bearing_type = "SKT" }
+keywords = ["bearing", "tapered roller", "roller bearing", "axial", "thrust", "wheel"]
+label = "{base}"
+description = "Tapered roller bearing {base}, {bore:g} mm bore, {od:g} mm OD, {width:g} mm wide"
+order = "{base} tapered roller bearing"
+mount = "bore_seat"
+
+# --------------------------------------------------------------------------- screws
+
+[[family]]
+id = "shcs"
+rank = 1.0  # preferred within its category
+category = "screw"
+title = "Socket head cap screw"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.SocketHeadCapScrew"
+type = "iso4762"
+params = { fastener_type = "iso4762" }
+keywords = ["screw", "bolt", "cap screw", "socket head", "shcs", "allen", "hex socket", "iso 4762", "din 912"]
+label = "{thread} x {length}"
+description = "Socket head cap screw {thread} x {length}, ISO 4762"
+order = "{thread} x {length} mm socket head cap screw"
+mount = "fasten"
+default_length = 12
+
+[[family]]
+id = "button_head"
+category = "screw"
+title = "Button head screw"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.ButtonHeadScrew"
+type = "iso7380_1"
+params = { fastener_type = "iso7380_1" }
+keywords = ["screw", "button head", "bhcs", "socket button", "iso 7380"]
+label = "{thread} x {length}"
+description = "Button head socket screw {thread} x {length}, ISO 7380-1"
+order = "{thread} x {length} mm button head socket screw"
+mount = "fasten"
+default_length = 10
+
+[[family]]
+id = "countersunk"
+category = "screw"
+title = "Countersunk (flat head) socket screw"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.CounterSunkScrew"
+type = "iso10642"
+params = { fastener_type = "iso10642" }
+keywords = ["screw", "countersunk", "flat head", "fhcs", "csk", "flush", "iso 10642", "din 7991"]
+label = "{thread} x {length}"
+description = "Countersunk socket screw {thread} x {length}, ISO 10642"
+order = "{thread} x {length} mm flat head socket screw"
+mount = "fasten"
+default_length = 10
+
+[[family]]
+id = "hex_bolt"
+category = "screw"
+title = "Hex head screw (fully threaded)"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.HexHeadScrew"
+type = "iso4017"
+params = { fastener_type = "iso4017" }
+keywords = ["screw", "bolt", "hex head", "hex bolt", "tap bolt", "iso 4017", "din 933"]
+label = "{thread} x {length}"
+description = "Hex head screw {thread} x {length}, fully threaded, ISO 4017"
+order = "{thread} x {length} mm hex head screw"
+mount = "fasten"
+default_length = 16
+
+[[family]]
+id = "pan_head"
+category = "screw"
+title = "Pan head screw"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.PanHeadScrew"
+type = "iso14583"
+params = { fastener_type = "iso14583" }
+keywords = ["screw", "pan head", "machine screw", "torx", "iso 14583"]
+label = "{thread} x {length}"
+description = "Pan head screw {thread} x {length}, hexalobular, ISO 14583"
+order = "{thread} x {length} mm pan head screw"
+mount = "fasten"
+default_length = 8
+
+[[family]]
+id = "set_screw"
+category = "set_screw"
+title = "Set screw (cup point)"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.SetScrew"
+type = "iso4026"
+params = { fastener_type = "iso4026" }
+keywords = ["set screw", "grub screw", "headless", "iso 4026", "cup point"]
+label = "{thread} x {length}"
+description = "Set screw {thread} x {length}, ISO 4026"
+order = "{thread} x {length} mm set screw"
+mount = "axis"
+default_length = 4
+
+[[family]]
+id = "shoulder_screw"
+category = "screw"
+title = "Shoulder screw"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.ShoulderScrew"
+type = "iso7379"
+params = { fastener_type = "iso7379" }
+keywords = ["screw", "shoulder screw", "shoulder bolt", "stripper bolt", "pivot", "iso 7379"]
+label = "{thread} x {length}"
+description = "Shoulder screw {thread}, {length} mm shoulder, ISO 7379"
+order = "{thread} thread {length} mm shoulder screw"
+mount = "fasten"
+default_length = 16
+
+# --------------------------------------------------------------------------- nuts, washers, inserts
+
+[[family]]
+id = "hex_nut"
+rank = 1.5  # preferred within its category
+category = "nut"
+title = "Hex nut"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.HexNut"
+type = "iso4032"
+params = { fastener_type = "iso4032" }
+keywords = ["nut", "hex nut", "iso 4032", "din 934"]
+label = "{thread}"
+description = "Hex nut {thread}, ISO 4032"
+order = "{thread} hex nut"
+mount = "axis"
+
+[[family]]
+id = "flange_nut"
+category = "nut"
+title = "Hex flange nut"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.HexNutWithFlange"
+type = "din1665"
+params = { fastener_type = "din1665" }
+keywords = ["nut", "flange nut", "serrated", "din 6923"]
+label = "{thread}"
+description = "Hex flange nut {thread}"
+order = "{thread} flange nut"
+mount = "axis"
+
+[[family]]
+id = "square_nut"
+category = "nut"
+title = "Square nut"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.SquareNut"
+type = "din557"
+params = { fastener_type = "din557" }
+keywords = ["nut", "square nut", "din 557", "captive"]
+label = "{thread}"
+description = "Square nut {thread}, DIN 557"
+order = "{thread} square nut"
+mount = "axis"
+
+[[family]]
+id = "cap_nut"
+category = "nut"
+title = "Domed cap nut"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.DomedCapNut"
+type = "din1587"
+params = { fastener_type = "din1587" }
+keywords = ["nut", "cap nut", "acorn nut", "domed", "din 1587"]
+label = "{thread}"
+description = "Domed cap nut {thread}, DIN 1587"
+order = "{thread} acorn nut"
+mount = "axis"
+
+[[family]]
+id = "washer"
+rank = 1.5  # preferred within its category
+category = "washer"
+title = "Flat washer"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.PlainWasher"
+type = "iso7089"
+params = { fastener_type = "iso7089" }
+keywords = ["washer", "flat washer", "plain washer", "iso 7089", "din 125"]
+label = "{thread}"
+description = "Flat washer {thread}, ISO 7089"
+order = "{thread} flat washer"
+mount = "axis"
+
+[[family]]
+id = "lock_washer"
+category = "washer"
+title = "Internal tooth lock washer"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.InternalToothLockWasher"
+type = "din6797"
+params = { fastener_type = "din6797" }
+keywords = ["washer", "lock washer", "tooth washer", "star washer", "din 6797"]
+label = "{thread}"
+description = "Internal tooth lock washer {thread}, DIN 6797"
+order = "{thread} internal tooth lock washer"
+mount = "axis"
+
+[[family]]
+id = "heat_set"
+rank = 0.0  # preferred within its category
+category = "insert"
+title = "Heat-set threaded insert"
+source = "bd_warehouse"
+generator = "bd_warehouse.fastener.HeatSetNut"
+type = "CNCKitchen"
+params = { fastener_type = "CNCKitchen" }
+keywords = ["insert", "heat set", "heat-set", "threaded insert", "brass insert", "3d print", "printed", "melt"]
+label = "{thread} x {length}"
+description = "Heat-set threaded insert {thread}, {length:g} mm long, {od:g} mm OD, for a {hole:g} mm hole in a printed part"
+order = "{thread} heat-set insert {length:g} mm long"
+mount = "axis"
+
+# --------------------------------------------------------------------------- rings, keys, seals
+
+[[family]]
+id = "o_ring"
+category = "o_ring"
+title = "O-ring"
+source = "bd_warehouse"
+generator = "bd_warehouse.o_rings.ORing"
+type = "iso3601"
+params = { o_ring_type = "iso3601" }
+keywords = ["o-ring", "oring", "o ring", "seal", "gasket", "iso 3601", "as568"]
+label = "-{size}"
+description = "O-ring -{size} (ISO 3601), {id:g} mm ID x {cross_section:g} mm cross-section"
+order = "-{size} O-ring {id:g} mm ID"
+mount = "axis"
+
+[[family]]
+id = "external_snap_ring"
+category = "retaining_ring"
+title = "External retaining ring (shaft)"
+source = "bd_warehouse"
+generator = "bd_warehouse.retaining_ring.ExternalSnapRing"
+type = "din471"
+keywords = ["retaining ring", "snap ring", "circlip", "e-clip", "external", "shaft", "din 471"]
+label = "{size} mm shaft"
+description = "External retaining ring for a {shaft:g} mm shaft, DIN 471"
+order = "{shaft:g} mm external retaining ring DIN 471"
+mount = "axis"
+
+[[family]]
+id = "internal_snap_ring"
+category = "retaining_ring"
+title = "Internal retaining ring (bore)"
+source = "bd_warehouse"
+generator = "bd_warehouse.retaining_ring.InternalSnapRing"
+type = "din472"
+keywords = ["retaining ring", "snap ring", "circlip", "internal", "bore", "housing", "din 472"]
+label = "{size} mm bore"
+description = "Internal retaining ring for a {bore:g} mm bore, DIN 472"
+order = "{bore:g} mm internal retaining ring DIN 472"
+mount = "axis"
+
+[[family]]
+id = "shaft_key"
+category = "shaft_key"
+title = "Parallel shaft key"
+source = "bd_warehouse"
+generator = "bd_warehouse.shaft_key.ShaftKey"
+type = "din6885"
+call = "size_as:shaft_diameter:float"
+keywords = ["key", "shaft key", "parallel key", "keyway", "din 6885"]
+label = "{key_width:g} x {key_height:g} x {length}"
+description = "Parallel key {key_width:g} x {key_height:g} x {length} mm for a {shaft:g} mm shaft, DIN 6885 A"
+order = "{key_width:g} x {key_height:g} x {length} mm parallel key"
+mount = "axis"
+default_length = 20
+
+# --------------------------------------------------------------------------- power transmission
+
+[[family]]
+id = "spur_gear"
+category = "gear"
+title = "Spur gear"
+source = "bd_warehouse"
+generator = "bd_warehouse.gear.SpurGear"
+call = "kwargs"
+keywords = ["gear", "spur gear", "pinion", "involute", "module"]
+label = "m{module:g} {teeth}T"
+description = "Spur gear module {module:g}, {teeth} teeth, 20° pressure angle, {width:g} mm face, {od:g} mm OD"
+order = "module {module:g} spur gear {teeth} teeth"
+mount = "on_shaft"
+sizes = [
+  { size = "m0.5-z20", module = 0.5, teeth = 20, width = 5 },
+  { size = "m0.5-z40", module = 0.5, teeth = 40, width = 5 },
+  { size = "m1-z12", module = 1, teeth = 12, width = 8 },
+  { size = "m1-z16", module = 1, teeth = 16, width = 8 },
+  { size = "m1-z20", module = 1, teeth = 20, width = 8 },
+  { size = "m1-z30", module = 1, teeth = 30, width = 8 },
+  { size = "m1-z40", module = 1, teeth = 40, width = 8 },
+  { size = "m1-z60", module = 1, teeth = 60, width = 8 },
+  { size = "m1.5-z20", module = 1.5, teeth = 20, width = 12 },
+  { size = "m2-z20", module = 2, teeth = 20, width = 16 },
+  { size = "m2-z40", module = 2, teeth = 40, width = 16 },
+]
+
+[[family]]
+id = "sprocket"
+category = "sprocket"
+title = "Roller chain sprocket"
+source = "bd_warehouse"
+generator = "bd_warehouse.sprocket.Sprocket"
+call = "kwargs"
+keywords = ["sprocket", "chain", "roller chain", "ansi 25", "ansi 35", "#25", "#35"]
+label = "#{chain} {teeth}T"
+description = "Sprocket for #{chain} roller chain, {teeth} teeth, {bore:g} mm bore"
+order = "#{chain} sprocket {teeth} teeth {bore:g} mm bore"
+mount = "on_shaft"
+sizes = [
+  { size = "25-10", chain = "25", teeth = 10, pitch = 6.35, roller = 3.30, thickness = 2.79, bore = 6 },
+  { size = "25-15", chain = "25", teeth = 15, pitch = 6.35, roller = 3.30, thickness = 2.79, bore = 8 },
+  { size = "25-20", chain = "25", teeth = 20, pitch = 6.35, roller = 3.30, thickness = 2.79, bore = 8 },
+  { size = "35-12", chain = "35", teeth = 12, pitch = 9.525, roller = 5.08, thickness = 4.32, bore = 8 },
+  { size = "35-16", chain = "35", teeth = 16, pitch = 9.525, roller = 5.08, thickness = 4.32, bore = 10 },
+  { size = "35-24", chain = "35", teeth = 24, pitch = 9.525, roller = 5.08, thickness = 4.32, bore = 12 },
+]
+
+[[family]]
+id = "flexible_coupler"
+rank = 1.0  # preferred within its category
+category = "coupler"
+title = "Flexible shaft coupling (5 mm motor side)"
+source = "bd_warehouse"
+generator = "bd_warehouse.open_builds.FlexibleCoupler"
+call = "size_as:shaft_diameter"
+keywords = ["coupler", "coupling", "shaft coupler", "flexible coupler", "helical", "motor coupler", "nema 17",
+            "stepper", "lead screw", "openbuilds"]
+label = "5 mm x {bore_b_text}"
+description = "Flexible shaft coupling, 5 mm to {bore_b_text} bores, 20 mm OD, 25 mm long (OpenBuilds)"
+order = "flexible shaft coupling 5 mm to {bore_b_text} bore"
+mount = "on_shaft"
+sizes = [
+  { size = "8mm", bore_a = 5, bore_b = 8, bore_b_text = "8 mm", od = 20, length = 25, depth_a = 12.5 },
+  { size = "1/4in", bore_a = 5, bore_b = 6.35, bore_b_text = "1/4 in", od = 20, length = 25, depth_a = 12.5 },
+]
+
+[[family]]
+id = "lock_collar"
+category = "collar"
+title = "Shaft lock collar"
+source = "bd_warehouse"
+generator = "bd_warehouse.open_builds.LockCollar"
+call = "size_as:inside_diameter"
+keywords = ["collar", "shaft collar", "lock collar", "set screw collar", "stop", "openbuilds"]
+label = "{size}"
+description = "Shaft lock collar, {bore:g} mm bore, {od:g} mm OD, 7 mm wide, M5 set screw (OpenBuilds)"
+order = "{bore:g} mm set screw shaft collar"
+mount = "on_shaft"
+sizes = [
+  { size = "5mm", bore = 5, od = 12.7, width = 7, depth_a = 7 },
+  { size = "8mm", bore = 8, od = 14, width = 7, depth_a = 7 },
+  { size = "1/4in", bore = 6.35, od = 12.7, width = 7, depth_a = 7 },
+]
+
+[[family]]
+id = "eccentric_bushing"
+category = "bushing"
+title = "Hex flanged eccentric bushing"
+source = "bd_warehouse"
+generator = "bd_warehouse.bushing.HexFlangedEccentricBushing"
+call = "kwargs"
+keywords = ["bushing", "eccentric", "spacer", "eccentric spacer", "v wheel", "openbuilds", "adjustable"]
+label = "{bore:g} mm bore, {length:g} mm"
+description = "Hex flanged eccentric bushing, {bore:g} mm bore, {length:g} mm body, {eccentricity:g} mm offset"
+order = "{bore:g} mm eccentric spacer {length:g} mm"
+mount = "bore_seat"
+sizes = [
+  { size = "5-6", bore = 5, body = 7.12, length = 6, flange = 1.5, hex = 10, eccentricity = 0.79 },
+  { size = "5-9", bore = 5, body = 7.12, length = 9, flange = 1.5, hex = 10, eccentricity = 0.79 },
+]
+
+# --------------------------------------------------------------------------- pipe and flanges
+
+[[family]]
+id = "pipe"
+category = "pipe"
+title = "Steel pipe, schedule 40"
+source = "bd_warehouse"
+generator = "bd_warehouse.pipe.Pipe"
+call = "pipe"
+params = { material = "steel", identifier = "40" }
+keywords = ["pipe", "nps", "schedule 40", "sch 40", "steel pipe", "tube"]
+label = "NPS {size} x {length}"
+description = "Steel pipe NPS {size} schedule 40, {od:g} mm OD, {length} mm long"
+order = "NPS {size} schedule 40 steel pipe"
+mount = "end_mount"
+default_length = 200
+sizes = [
+  { size = "1/4", od = 13.7 }, { size = "1/2", od = 21.3 }, { size = "3/4", od = 26.7 }, { size = "1", od = 33.4 },
+  { size = "1 1/2", od = 48.3 }, { size = "2", od = 60.3 },
+]
+
+[[family]]
+id = "slip_on_flange"
+category = "flange"
+title = "Slip-on pipe flange, class 150"
+source = "bd_warehouse"
+generator = "bd_warehouse.flange.SlipOnFlange"
+call = "size_as:nps"
+params = { flange_class = 150 }
+keywords = ["flange", "pipe flange", "slip on", "class 150", "asme b16.5"]
+label = "NPS {size} class 150"
+description = "Slip-on flange NPS {size}, class 150, raised face (ASME B16.5)"
+order = "NPS {size} class 150 slip-on flange"
+mount = "end_mount"
+sizes = [{ size = "1/2" }, { size = "1" }, { size = "2" }, { size = "3" }]
+
+# --------------------------------------------------------------------------- threads
+
+[[family]]
+id = "iso_thread"
+category = "thread"
+title = "ISO metric thread (helical solid)"
+source = "bd_warehouse"
+generator = "bd_warehouse.thread.IsoThread"
+call = "kwargs"
+keywords = ["thread", "iso thread", "metric thread", "helix", "threaded rod", "external thread"]
+label = "{thread} x {length}"
+description = "ISO metric external thread {thread}, {length} mm long (the thread solid only)"
+order = "{thread} threaded rod"
+mount = "axis"
+default_length = 20
+sizes = [
+  { size = "M3", thread = "M3", major = 3, pitch = 0.5 }, { size = "M4", thread = "M4", major = 4, pitch = 0.7 },
+  { size = "M5", thread = "M5", major = 5, pitch = 0.8 }, { size = "M6", thread = "M6", major = 6, pitch = 1.0 },
+  { size = "M8", thread = "M8", major = 8, pitch = 1.25 }, { size = "M10", thread = "M10", major = 10, pitch = 1.5 },
+  { size = "M12", thread = "M12", major = 12, pitch = 1.75 },
+]
+
+# --------------------------------------------------------------------------- extrusions
+
+[[family]]
+id = "v_slot"
+category = "extrusion"
+title = "OpenBuilds V-slot extrusion"
+source = "bd_warehouse"
+generator = "bd_warehouse.open_builds.VSlotLinearRail"
+call = "size_as:rail_size"
+keywords = ["extrusion", "v-slot", "vslot", "v slot", "openbuilds", "linear rail", "aluminum profile", "rail",
+            "frame"]
+label = "{size} x {length}"
+description = "V-slot aluminium extrusion {size} mm, {length} mm long (OpenBuilds)"
+order = "V-slot {size} extrusion {length} mm"
+mount = "end_mount"
+default_length = 250
+sizes = [
+  { size = "20x20", width = 20, height = 20 }, { size = "20x40", width = 20, height = 40 },
+  { size = "20x60", width = 20, height = 60 }, { size = "20x80", width = 20, height = 80 },
+  { size = "40x40", width = 40, height = 40 },
+]
+
+[[family]]
+id = "t_slot"
+rank = 0.5  # preferred within its category
+category = "extrusion"
+title = "T-slot aluminium extrusion"
+source = "gusset"
+generator = "gusset.catalog.generators.TSlotExtrusion"
+keywords = ["extrusion", "t-slot", "tslot", "t slot", "aluminum profile", "aluminium profile", "frame", "rail",
+            "2020", "2040", "3030", "4040", "80/20", "item", "misumi"]
+label = "{size} x {length}"
+description = "T-slot aluminium extrusion {size_text}, {slot:g} mm slot, {length} mm long"
+order = "{size_text} T-slot aluminum extrusion {slot:g} mm slot {length} mm"
+mount = "end_mount"
+default_length = 250
+table = "tslot"
+
+# --------------------------------------------------------------------------- Gusset's own generators
+
+[[family]]
+id = "nema_stepper"
+category = "motor"
+title = "NEMA stepper motor"
+source = "gusset"
+generator = "gusset.catalog.generators.NemaStepper"
+keywords = ["stepper", "stepper motor", "motor", "nema", "nema 17", "nema17", "nema 23", "nema23", "hybrid stepper",
+            "bipolar"]
+label = "NEMA {frame} x {length:g}"
+description = "NEMA {frame} stepper motor, {flange:g} mm flange, {length:g} mm body, {shaft:g} mm shaft, {torque_nm:g} N·m holding torque"
+order = "NEMA {frame} stepper motor {length:g} mm body {shaft:g} mm shaft"
+mount = "face_mount"
+table = "nema"
+
+[[family]]
+id = "shaft_round"
+rank = 1.0  # preferred within its category
+category = "shaft"
+title = "Precision round shaft (h6)"
+source = "gusset"
+generator = "gusset.catalog.generators.Shaft"
+keywords = ["shaft", "rod", "linear shaft", "precision shaft", "ground shaft", "round", "h6", "axle", "pin"]
+label = "{size} mm x {length}"
+description = "Precision shaft {size} mm h6, {length} mm long"
+order = "{size} mm precision shaft h6 {length} mm long"
+mount = "end_mount"
+default_length = 100
+table = "shaft"
+
+[[family]]
+id = "shaft_dcut"
+category = "shaft"
+title = "D-profile shaft"
+source = "gusset"
+generator = "gusset.catalog.generators.Shaft"
+params = { dcut = true }
+keywords = ["shaft", "d shaft", "d-cut", "d-profile", "flatted shaft", "d shaft", "set screw flat"]
+label = "{size} mm D x {length}"
+description = "D-profile shaft {size} mm, {flat:g} mm flat, {length} mm long"
+order = "{size} mm D-profile shaft {length} mm long"
+mount = "end_mount"
+default_length = 100
+table = "shaft_dcut"
+
+[[family]]
+id = "rigid_coupler"
+category = "coupler"
+title = "Rigid set screw shaft coupling"
+source = "gusset"
+generator = "gusset.catalog.generators.ShaftCoupler"
+keywords = ["coupler", "coupling", "shaft coupler", "rigid coupler", "set screw coupler", "motor coupler",
+            "stepper"]
+label = "{bore_a:g} mm x {bore_b:g} mm"
+description = "Rigid shaft coupling, {bore_a:g} mm to {bore_b:g} mm bores, {od:g} mm OD, {length:g} mm long, M3 set screws"
+order = "rigid shaft coupling {bore_a:g} mm to {bore_b:g} mm bore"
+mount = "on_shaft"
+table = "coupler"
+
+[[family]]
+id = "pem"
+category = "pem"
+title = "Self-clinching hardware (PEM style)"
+source = "gusset"
+generator = "gusset.catalog.generators.PemHardware"
+keywords = ["pem", "self-clinching", "clinch", "press nut", "press-in", "sheet metal", "nut", "stud", "standoff",
+            "cls", "fh", "so"]
+label = "{size}"
+description = "{kind_text} {size}, {thread} thread, for a {hole:g} mm hole in sheet {min_sheet:g} mm or thicker (approximate geometry)"
+order = "{size} self-clinching {kind}"
+mount = "axis"
+table = "pem"
+
+# --------------------------------------------------------------------------- Gusset's dimension tables
+
+# NEMA ICS 16 frame sizes (mm). Body lengths and holding torques are typical catalogue values.
+# holes: "tapped" (M3 in the motor face, depth hole_depth) or "through" (clearance holes in the flange).
+[nema.17]
+flange = 42.3
+corner = 4.5
+hole_pitch = 31.0
+hole = 2.5            # M3 tap drill
+hole_thread = "M3"
+holes = "tapped"
+hole_depth = 4.5
+pilot = 22.0
+pilot_height = 2.0
+shaft = 5.0
+shaft_length = 24.0
+flat_depth = 0.5
+flat_length = 15.0
+lengths = [34, 40, 48, 60]
+torque_nm = [0.28, 0.42, 0.55, 0.65]
+default = 48
+
+[nema.23]
+flange = 56.4
+corner = 6.0
+hole_pitch = 47.14
+hole = 5.1
+hole_thread = "M5"
+holes = "through"
+flange_thickness = 5.0
+pilot = 38.1
+pilot_height = 1.6
+shaft = 6.35
+shaft_length = 21.0
+flat_depth = 0.6
+flat_length = 15.0
+lengths = [56, 76]
+torque_nm = [1.26, 1.89]
+default = 56
+
+# Round shafts: diameters (mm) and the h6 tolerance (upper, lower in µm).
+[shaft]
+diameters = [3, 4, 5, 6, 8, 10, 12, 15, 16, 20, 25]
+
+# D-profile shafts: the flat depth per diameter.
+[shaft_dcut]
+diameters = [5, 6, 8, 10, 12]
+flat = [0.5, 0.5, 0.7, 1.0, 1.0]
+
+# Rigid couplings: bores (mm), OD, length; two M3 set screws per bore.
+[[coupler]]
+size = "5-5"
+bore_a = 5.0
+bore_b = 5.0
+od = 18.0
+length = 25.0
+
+[[coupler]]
+size = "5-6.35"
+bore_a = 5.0
+bore_b = 6.35
+od = 18.0
+length = 25.0
+
+[[coupler]]
+size = "5-8"
+bore_a = 5.0
+bore_b = 8.0
+od = 20.0
+length = 25.0
+
+[[coupler]]
+size = "6.35-8"
+bore_a = 6.35
+bore_b = 8.0
+od = 20.0
+length = 25.0
+
+[[coupler]]
+size = "8-8"
+bore_a = 8.0
+bore_b = 8.0
+od = 20.0
+length = 25.0
+
+[[coupler]]
+size = "8-10"
+bore_a = 8.0
+bore_b = 10.0
+od = 25.0
+length = 30.0
+
+# T-slot profiles (simplified for clearance and mating, not for stress): outside size, slot
+# opening, lip thickness, slot cavity width and depth (from the face), centre bore (tap drill).
+[[tslot]]
+size = "2020"
+size_text = "20x20"
+width = 20.0
+height = 20.0
+pitch = 20.0
+slot = 6.2
+lip = 1.8
+cavity = 11.0
+depth = 6.1
+bore = 4.2
+
+[[tslot]]
+size = "2040"
+size_text = "20x40"
+width = 20.0
+height = 40.0
+pitch = 20.0
+slot = 6.2
+lip = 1.8
+cavity = 11.0
+depth = 6.1
+bore = 4.2
+
+[[tslot]]
+size = "3030"
+size_text = "30x30"
+width = 30.0
+height = 30.0
+pitch = 30.0
+slot = 8.2
+lip = 2.2
+cavity = 16.5
+depth = 9.0
+bore = 6.8
+
+[[tslot]]
+size = "4040"
+size_text = "40x40"
+width = 40.0
+height = 40.0
+pitch = 40.0
+slot = 8.2
+lip = 4.3
+cavity = 20.0
+depth = 12.2
+bore = 6.8
+
+# PEM-style hardware geometry (approximate, after PennEngineering's metric drawings): the part
+# numbers and holes come from pem.toml. head = the collar's OD and height above the sheet;
+# studs and standoffs take their length from the part number (FH-M4-12: 12 mm), else `length`.
+[pem_geometry.nut]
+M3 = { head = 6.35, height = 1.5 }
+M4 = { head = 7.87, height = 2.0 }
+M5 = { head = 8.74, height = 2.0 }
+M6 = { head = 11.05, height = 4.08 }
+
+[pem_geometry.stud]
+M3 = { head = 4.6, height = 1.1, length = 10 }
+M4 = { head = 5.6, height = 1.5, length = 12 }
+M5 = { head = 6.6, height = 1.5, length = 12 }
+M6 = { head = 8.3, height = 1.8, length = 16 }
+
+[pem_geometry.standoff]
+M3 = { head = 6.35, height = 1.0, length = 6, body = 5.36 }
+M4 = { head = 8.0, height = 1.3, length = 8, body = 7.12 }

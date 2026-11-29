@@ -57,3 +57,50 @@ def suggest(a: dict[str, Any], b: dict[str, Any], prov_a: dict[str, Any] | None 
 
 
 JOINT_CHOICES = ("rigid", "revolute", "linear", "cylindrical", "ball", "fasten")
+
+
+# Drop in (catalog): how a dropped-in component mounts on the selected face or frame of another
+# component, by its family's `mount` rule (data/catalog.toml) and what the target is.
+DROP = {
+    ("bore_seat", "axis"): ("rigid", "outer", "a bearing in a bore: rigid on the bore's axis, outer ring in the bore"),
+    ("bore_seat", "plane"): ("rigid", "bottom", "a bearing on a flat face: its side face on it (pick the bore to "
+                                                "seat it)"),
+    ("fasten", "axis"): ("fasten", "head", "a screw in a hole: fasten puts the screw on the hole's axis, head on "
+                                         "the face"),
+    ("fasten", "plane"): ("rigid", "head", "a screw on a flat face: the underside of its head on it (pick the hole "
+                                          "to fasten it)"),
+    ("face_mount", "plane"): ("rigid", "face", "a motor on a flat face: its mounting face against it"),
+    ("face_mount", "axis"): ("rigid", "pilot", "a motor on a round face: its pilot on that axis"),
+    ("on_shaft", "axis"): ("rigid", "bore_a", "a bored part on a shaft: rigid, its bore on the shaft's axis"),
+    ("on_shaft", "plane"): ("rigid", "bottom", "a bored part on a flat face: its side face on it"),
+    ("end_mount", "plane"): ("rigid", "end_a", "standing on a flat face: its end against it"),
+    ("end_mount", "axis"): ("rigid", "axis", "in a bore: its axis on the bore's"),
+    ("axis", "axis"): ("rigid", "axis", "on the round face's axis"),
+    ("axis", "plane"): ("rigid", "bottom", "flat on the face"),
+}
+
+
+def suggest_drop(mount: str, target: str, frames: dict[str, Any]) -> dict[str, str]:
+    """The joint type, the dropped-in component's frame and why, for its ``mount`` rule and the
+    kind of the target (``axis``, ``plane`` ...: ``_kind`` of a selection). Falls back on the
+    Mate suggestion's logic: an axis to an axis, a face to a face."""
+    jtype, frame, why = DROP.get((mount, target), (None, None, None))
+    if frame is not None and frame not in frames and jtype != "fasten":
+        alts = {"outer": ("bore", "axis"), "bottom": ("seat", "end_a", "face"), "bore_a": ("bore", "axis"),
+                "end_a": ("bottom", "seat"), "axis": ("bore", "bore_a", "outer"), "face": ("bottom",),
+                "pilot": ("shaft", "axis")}.get(frame, ())
+        frame = next((f for f in alts if f in frames), None)
+    if jtype is None or frame is None and jtype != "fasten":
+        planes = [k for k, v in frames.items() if v.get("kind") == "plane"]
+        axes = [k for k, v in frames.items() if v.get("kind") == "axis"]
+        if target == "plane" and planes:
+            return {"type": "rigid", "frame": "bottom" if "bottom" in planes else planes[0],
+                    "why": "two flat faces: rigid, face to face"}
+        if target == "axis" and axes:
+            return {"type": "rigid", "frame": "axis" if "axis" in axes else axes[0],
+                    "why": "two axes: rigid on the target's axis"}
+        if frames:
+            name = sorted(frames)[0]
+            return {"type": "rigid", "frame": name, "why": f"rigid at its {name} frame"}
+        return {"type": "rigid", "frame": "", "why": "no frames"}
+    return {"type": jtype, "frame": frame or "head", "why": why}

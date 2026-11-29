@@ -15,6 +15,7 @@ from typing import Any
 
 from .assembly.tools import AssemblyToolsMixin
 from .bridge.tools import BridgeToolsMixin
+from .catalog.tools import CatalogToolsMixin
 from .history import History, HistoryError
 from .kernel.client import KernelClient, KernelError
 from .processes import data
@@ -82,7 +83,7 @@ def assembly_summary(asm: dict[str, Any] | None) -> dict[str, Any] | None:
             "errors": [f["message"] for f in asm["findings"] if f["severity"] == "error"][:10]}
 
 
-class ProjectService(AssemblyToolsMixin, BridgeToolsMixin):
+class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin):
     def __init__(self, root: str | Path, kernel: KernelClient):
         self.root = Path(root).resolve()
         self.kernel = kernel

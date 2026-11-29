@@ -10,6 +10,7 @@ from typing import Any
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
+    QDialog,
     QDockWidget,
     QFileDialog,
     QHBoxLayout,
@@ -33,6 +34,7 @@ from .agent_panel import AgentPanel
 from .agent_session import AgentSession
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar
 from .bridge_panels import SelectionBar
+from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
@@ -143,7 +145,12 @@ class MainWindow(QMainWindow):
         self.tree_dock = self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea, 260)
         self.agent = AgentPanel()
         self.agent_dock = self._dock("Agent", self.agent, Qt.DockWidgetArea.RightDockWidgetArea, 380)
+        self.components = ComponentsPanel()
+        self.components_dock = self._dock("Components", self.components, Qt.DockWidgetArea.RightDockWidgetArea, 380)
+        self.tabifyDockWidget(self.agent_dock, self.components_dock)
+        self.agent_dock.raise_()
         self.resizeDocks([self.tree_dock, self.agent_dock], [260, 380], Qt.Orientation.Horizontal)
+        self.setAcceptDrops(True)  # STEP files dropped anywhere on the window are imported
 
         self._build_toolbar()
         self.kernel_label = QLabel("")
@@ -177,6 +184,10 @@ class MainWindow(QMainWindow):
         c.bridgeProposed.connect(self._on_bridge_proposed)
         c.bridgeApplied.connect(self._on_bridge_applied)
         c.bridgeState.connect(self._on_bridge_state)
+        self.components.dropInRequested.connect(self.drop_in)
+        self.components.placeRequested.connect(lambda name: self.drop_in(name, {}))
+        self.components.importRequested.connect(self.import_step_file)
+        self.components.addToLibraryRequested.connect(self.add_to_library)
         self.agent.variants.previewChanged.connect(self.preview_variant)
         self.agent.variants.applyRequested.connect(self.apply_variant)
         self.agent.sendRequested.connect(self.send_message)
@@ -230,6 +241,14 @@ class MainWindow(QMainWindow):
         bar.addSeparator()
         bar.addAction(self.act_undo)
         bar.addAction(self.act_redo)
+        self.act_components = QAction("Components", self, shortcut=QKeySequence("Ctrl+Shift+K"),
+                                      triggered=self.show_components)
+        self.act_components.setToolTip("Find a bought part in the catalog, McMaster or My library (Ctrl+Shift+K)")
+        bar.addSeparator()
+        bar.addAction(self.act_components)
+        insert_menu = self.menuBar().addMenu("&Insert")
+        insert_menu.addAction(self.act_components)
+        insert_menu.addAction(QAction("Import STEP…", self, triggered=self.components._choose_file))
 
     def _build_view_bar(self) -> QWidget:
         bar = QWidget()
@@ -339,6 +358,7 @@ class MainWindow(QMainWindow):
             self.loose_shown = {changed[0]}  # the part being worked on shows beside the assembly
         self.loose_shown &= self.loose
         self.tree.set_items(event["items"], self.loose)
+        self.components.set_project_components(event["items"])
         self._refresh_history()
         self.animator.stop()
         self.joints_panel.stop_animations()
@@ -431,6 +451,7 @@ class MainWindow(QMainWindow):
             self.tree.select_name(name)
         self._update_mate(refs)
         self._update_selection_bar(refs)
+        self._update_drop_target(refs)
 
     def _update_selection_bar(self, refs: list[dict[str, Any]]) -> None:
         """'N selected · Bridge · Mate · Ask…' while something is selected; Bridge needs two or more
@@ -598,6 +619,116 @@ class MainWindow(QMainWindow):
         self.flat_button.setEnabled(has_flat)
         self.flat_button.setChecked(name in self.flat_view)
         self.flat_button.blockSignals(False)
+
+    # ---------------------------------------------------------------- catalog
+    def show_components(self) -> None:
+        """Ctrl+Shift+K: the Components panel, with the search box focused."""
+        self.components_dock.show()
+        self.components_dock.raise_()
+        self.components.search_box.setFocus()
+        self.components.search_box.selectAll()
+
+    def _update_drop_target(self, refs: list[dict[str, Any]]) -> None:
+        """Drop in mates with the last selected face, edge or body of an assembly component."""
+        from .. import topology
+
+        pick = next((r for r in reversed(refs) if r.get("topology") in ("face", "edge")
+                     and self._instance_info(r["component"])), None)
+        if pick is None:
+            self.components.set_target(None)
+            return
+        self.components.set_target(pick, topology.label(pick))
+
+    def drop_in(self, entry_id: str, choices: dict[str, Any]) -> None:
+        """Drop a catalog entry, a My library entry ("lib:<name>") or a project component in, mated
+        with the selected face when there is one (one history step)."""
+        service = self.controller.service
+        if service is None:
+            return
+        ref = self.components.target_ref
+        target = ({"component": ref["component"], "topology": ref["topology"], "index": ref.get("index")}
+                  if ref else None)
+        self.viewer.clear_selection()
+        self.controller.run_async(service.place, entry_id, choices=choices or None, target=target,
+                                  busy="Dropping in…", on_done=self._on_placed)
+        self.statusBar().showMessage(f"dropping in {entry_id}…", 6000)
+
+    def _on_placed(self, out: dict[str, Any]) -> None:
+        self.last_placed = out
+        j = out.get("joint")
+        title = (out.get("entry") or {}).get("title") or out["component"]
+        msg = f"Dropped in {title} as {out['placed']}"
+        if j:
+            msg += f": {j['type']} — {j['why']}"
+        asm = out.get("assembly") or {}
+        if asm:
+            msg += (f" · {asm.get('dof')} DOF · "
+                    + ("nothing floating" if not asm.get("floating") else "floating: " + ", ".join(asm["floating"])))
+        self.agent.add_entry("info", msg)
+        self.statusBar().showMessage(msg, 12000)
+
+    def import_step_file(self, path: str, values: dict[str, Any] | None = None) -> None:
+        """Ask for the part number and description (prefilled from the file name), then import the
+        STEP into this project (kernel worker, off the UI thread) and drop it in."""
+        service = self.controller.service
+        if service is None:
+            QMessageBox.information(self, "Gusset", "Open a project first.")
+            return
+        if values is None:
+            dialog = ImportDialog(path, taken={c.name for c in service.project.components}, parent=self)
+            self.import_dialog = dialog
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            values = dialog.values()
+        values = {k: v for k, v in values.items() if k != "path"}
+        ref = self.components.target_ref
+        target = ({"component": ref["component"], "topology": ref["topology"], "index": ref.get("index")}
+                  if ref else None)
+
+        def run() -> dict[str, Any]:
+            out = service.import_step(path, **values)
+            out["placed"] = service.place(out["component"], target=target)
+            return out
+
+        self.controller.run_async(run, busy=f"Importing {Path(path).name}…", on_done=self._on_imported)
+        self.statusBar().showMessage(f"importing {Path(path).name}…", 8000)
+
+    def _on_imported(self, out: dict[str, Any]) -> None:
+        self.last_import = out
+        info = out.get("file") or {}
+        spec = ", ".join(f"{k} {v}" for k, v in (out.get("spec") or {}).items() if k in ("bore", "od", "width", "thread"))
+        msg = (f"Imported {info.get('file', '')} as {out['component']} ({info.get('solids')} solid(s), file units "
+               f"{', '.join(info.get('file_units') or ['?'])}{', healed' if info.get('healed') else ''}) · frames "
+               f"{', '.join(out.get('frames') or {})}" + (f" · spec {spec}" if spec else ""))
+        self.agent.add_entry("info", msg)
+        if out.get("placed"):
+            self._on_placed(out["placed"])
+        self.components.show_library_message("", error=False)
+        self.statusBar().showMessage(msg, 12000)
+
+    def add_to_library(self, component: str) -> None:
+        service = self.controller.service
+        if service is None:
+            return
+        try:
+            out = service.my_library("add", component, replace=True)
+        except Exception as exc:  # the refusal (McMaster) is shown in the panel, with the reason
+            self.components.show_library_message(str(exc))
+            self.statusBar().showMessage(str(exc).split(". ")[0], 10000)
+            return
+        self.components.refresh_library()
+        self.components.show_library_message(f"Added {component} to My library as {out['name']}.", error=False)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if DropZone.step_paths(event.mimeData()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        paths = DropZone.step_paths(event.mimeData())
+        if paths:
+            event.acceptProposedAction()
+            for p in paths:
+                self.import_step_file(p)
 
     # ------------------------------------------------------------------ bridge
     def request_bridge(self) -> None:

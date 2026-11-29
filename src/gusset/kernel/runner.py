@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import importlib
 import io
 import sys
 import time
@@ -11,7 +10,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from ..geometry import metrics, read_step, write_brep
+from ..geometry import metrics, write_brep
 from ..project import ComponentDir, PartFile, Project, check_part_source, load_project
 from ..provenance import MadePart, ProvenanceError
 
@@ -193,16 +192,6 @@ def export_part(root: str, name: str, kind: str, out_dir: str | None = None) -> 
     return out
 
 
-def _generate_library(source) -> Any:
-    lib = source.library
-    module_name, _, cls_name = lib.generator.rpartition(".")
-    module = importlib.import_module(module_name)
-    cls = getattr(module, cls_name, None)
-    if cls is None:
-        raise ProvenanceError(f"[library] generator {lib.generator} not found")
-    return cls(size=lib.size, **lib.params)
-
-
 def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
     where = f"components/{comp.name}"
     out: dict[str, Any] = {"name": comp.name, "kind": "component", "path": str(comp.path), "ok": False}
@@ -214,13 +203,19 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
             raise ProvenanceError(comp.error or f"{where}: missing provenance")
         out["provenance"] = comp.source.to_dict()
         if comp.source.library is not None:
-            from ..assembly.library import library_frames
+            from ..catalog.build import generate
 
-            obj = _generate_library(comp.source)
-            shape = _to_topods(obj, where)
-            frames = library_frames(obj, comp.source.library.generator)
+            shape, frames, cached = generate(comp.source.library, project.cache_dir)
+            out["cached"] = cached
+            frames = {**frames, **{k: {**v, "source": v.get("source") or "component.toml [frames]"}
+                                   for k, v in comp.source.frames.items()}}
         else:
-            shape = read_step(comp.model_path)
+            from ..catalog.stepfile import load_step
+
+            shape, info = load_step(comp.model_path, project.cache_dir)
+            frames = {k: {**v, "source": v.get("source") or "component.toml [frames]"}
+                      for k, v in comp.source.frames.items()}
+            out["step"] = info
         m = metrics(shape)
         brep = write_brep(shape, project.cache_dir / f"component-{comp.name}.brep")
         out.update(ok=True, brep=str(brep), metrics=m, frames=frames)
@@ -304,7 +299,8 @@ def _seed_overlay(project: Project) -> None:
             mine[name] = entry
 
 
-def build_project(root: str, parts: list[str] | None = None, components: bool = True, assembly: bool = True,
+def build_project(root: str, parts: list[str] | None = None, components: bool | list[str] = True,
+                  assembly: bool = True,
                   motion: bool = True, overrides: dict[str, dict[str, float]] | None = None,
                   overlay: str | None = None) -> dict[str, Any]:
     """Build the named parts (or all) and, optionally, all components, then solve the assembly.
@@ -322,8 +318,10 @@ def build_project(root: str, parts: list[str] | None = None, components: bool = 
         if wanted is None or part.name in wanted:
             items.append(build_part(project, part))
     if components:
+        only = set(components) if isinstance(components, (list, tuple, set)) else None
         for comp in project.components:
-            items.append(build_component(project, comp))
+            if only is None or comp.name in only:
+                items.append(build_component(project, comp))
     return {
         "project": {"name": project.name, "root": str(project.root), "units": project.units},
         "parts": [p.name for p in project.parts],

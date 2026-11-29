@@ -1,0 +1,33 @@
+[source]
+kind = "bought"
+vendor = "own"
+description = "2020 rail end cap (own part, STEP)"
+cad_origin = "user_step"
+retrieved = "2026-11-29"
+
+[spec]
+bbox = [20.0, 20.0, 4.0]
+holes = ["1 x Ø5.5"]
+thread = "M5 clearance"
+length = 20.0
+
+[frames.bottom]
+kind = "plane"
+origin = [0.0, 0.0, 0.0]
+z = [0.0, 0.0, -1.0]
+x = [-1.0, 0.0, 0.0]
+source = "proposed: the largest flat face (mounting face)"
+
+[frames.top]
+kind = "plane"
+origin = [0.0, 0.0, 4.0]
+z = [0.0, 0.0, 1.0]
+x = [1.0, 0.0, 0.0]
+source = "proposed: the flat face opposite the mounting face"
+
+[frames.hole_1]
+kind = "axis"
+origin = [0.0, 0.0, 0.0]
+z = [0.0, 0.0, 1.0]
+x = [1.0, 0.0, 0.0]
+source = "proposed: hole Ø5.5 through the mounting face"

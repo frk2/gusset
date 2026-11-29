@@ -40,6 +40,10 @@ def handle(request: dict) -> dict:
         from ..bridge.stiffness import solve_request
 
         return solve_request(request)
+    if op == "inspect_step":
+        from ..catalog.stepfile import inspect
+
+        return inspect(request["path"], request.get("cache_dir"))
     if op == "drop_overlay":
         from .runner import drop_overlay
 

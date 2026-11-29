@@ -1,0 +1,2 @@
+[gusset.vendors]
+acme = acme_gusset:AcmeVendor

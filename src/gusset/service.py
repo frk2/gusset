@@ -15,11 +15,13 @@ from typing import Any
 
 from .assembly.tools import AssemblyToolsMixin
 from .bridge.tools import BridgeToolsMixin
+from .catalog.tools import CatalogToolsMixin
 from .history import History, HistoryError
 from .kernel.client import KernelClient, KernelError
 from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
 from .provenance import ProvenanceError
+from .vendors.tools import VendorToolsMixin
 
 PART_TEMPLATE_HINT = (
     "A part file starts with its provenance header, builds with its process's builder "
@@ -82,7 +84,7 @@ def assembly_summary(asm: dict[str, Any] | None) -> dict[str, Any] | None:
             "errors": [f["message"] for f in asm["findings"] if f["severity"] == "error"][:10]}
 
 
-class ProjectService(AssemblyToolsMixin, BridgeToolsMixin):
+class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, VendorToolsMixin):
     def __init__(self, root: str | Path, kernel: KernelClient):
         self.root = Path(root).resolve()
         self.kernel = kernel
@@ -326,6 +328,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin):
                 if not done:
                     raise ServiceError(str(exc)) from exc
             out = self._rebuild_paths(paths)
+            self.sync_bridge_applied()
         key = "undone" if which == "undo" else "redone"
         return {key: done, "history": self.history.summary(10), **out}
 

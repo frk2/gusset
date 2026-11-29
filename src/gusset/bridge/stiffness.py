@@ -141,16 +141,24 @@ def _outward_normals(mesh, facets):
     return n / np.linalg.norm(n, axis=1)[:, None]
 
 
-def deflection(part_brep: str, fixed: list[Any], loaded: list[Any], force: float, direction, E: float, nu: float,
-               size: float, max_nodes: int = 30000, contact: float = 0.05) -> dict[str, Any]:
+def deflection(part_brep: str, fixed: list[Any], loaded: list[Any], force: float, direction=None, E: float = 0.0,
+               nu: float = 0.3, size: float = 3.0, max_nodes: int = 30000, contact: float = 0.05,
+               cases: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Deflection of a part in its own coordinates. ``fixed`` and ``loaded`` are shapes in the
-    part's coordinates; ``direction`` is the load direction in the part's coordinates; ``E``
-    in MPa. Returns mm."""
+    part's coordinates; the load is ``force`` N along ``direction``, or along each of ``cases``
+    (``{"name", "label", "direction"}``, part coordinates): the part is meshed and the stiffness
+    factorized once, then each case is one more solve. ``E`` in MPa. Returns mm: the first case's
+    numbers at the top level, every case under ``cases`` and the worst one under ``worst``."""
     import numpy as np
-    from skfem import Basis, ElementTetP2, ElementVector, FacetBasis, Functional, LinearForm, MeshTet, asm, condense
-    from skfem import solve as fe_solve
+    from scipy.sparse.linalg import splu
+    from skfem import Basis, ElementTetP2, ElementVector, FacetBasis, Functional, LinearForm, MeshTet, asm
     from skfem.models.elasticity import lame_parameters, linear_elasticity
 
+    if cases is None:
+        cases = [{"name": "load", "label": "along the load", "direction": direction if direction is not None
+                  else (0.0, 0.0, -1.0)}]
+    if not cases:
+        raise StiffnessError("no load case")
     t0 = time.perf_counter()
     p, t, used_size = _mesh(part_brep, size, max_nodes)
     mesh = MeshTet(p, t)
@@ -168,49 +176,76 @@ def deflection(part_brep: str, fixed: list[Any], loaded: list[Any], force: float
         raise StiffnessError("no face of the part touches the supporting component (nothing to fix)")
     if len(touching) == 0:
         raise StiffnessError("no face of the part touches the supported component (nowhere to put the load)")
-    d = np.asarray(direction, dtype=float)
-    d = d / (np.linalg.norm(d) or 1.0)
-    # the supported part pushes on the facets that face it against the load (a seat's floor, not
-    # its wall); when none do (a load across the faces), on every facet it touches
     normals = _outward_normals(mesh, touching)
-    pushing = touching[normals @ d < -0.3]
-    loaded_f = pushing if len(pushing) else touching
 
     element = ElementVector(ElementTetP2())
     basis = Basis(mesh, element, intorder=2)  # exact for P2 stiffness on straight tetrahedra
     lam, mu = lame_parameters(E, nu)
-    K = asm(linear_elasticity(lam, mu), basis)
-    fb = FacetBasis(mesh, element, facets=loaded_f)
+    K = asm(linear_elasticity(lam, mu), basis).tocsr()
+    fixed_dofs = basis.get_dofs(facets=fixed_f).all()
+    free = np.setdiff1d(np.arange(K.shape[0]), fixed_dofs)
+    lu = splu(K[free][:, free].tocsc())
+    t2 = time.perf_counter()
 
     @Functional
     def area(w):
         return 1.0 + 0.0 * w.x[0]
 
-    loaded_area = float(area.assemble(fb))
-    traction = d * (force / loaded_area)
-
-    @LinearForm
-    def load(v, w):
-        return traction[0] * v[0] + traction[1] * v[1] + traction[2] * v[2]
-
-    f = asm(load, fb)
-    fixed_dofs = basis.get_dofs(facets=fixed_f).all()
-    t2 = time.perf_counter()
-    u = fe_solve(*condense(K, f, D=fixed_dofs))
-    t3 = time.perf_counter()
+    @Functional
+    def ux(w):
+        return w["u"][0]
 
     @Functional
-    def along(w):
-        return w["u"][0] * d[0] + w["u"][1] * d[1] + w["u"][2] * d[2]
+    def uy(w):
+        return w["u"][1]
 
-    mean = float(along.assemble(fb, u=fb.interpolate(u))) / loaded_area
-    nodal = u[basis.nodal_dofs].T
+    @Functional
+    def uz(w):
+        return w["u"][2]
+
+    results = []
+    for case in cases:
+        d = np.asarray(case["direction"], dtype=float)
+        d = d / (np.linalg.norm(d) or 1.0)
+        # the supported part pushes on the facets that face it against the load (a seat's floor, not
+        # its wall); when none do (a load across the faces), on every facet it touches
+        pushing = touching[normals @ d < -0.3]
+        loaded_f = pushing if len(pushing) else touching
+        fb = FacetBasis(mesh, element, facets=loaded_f)
+        loaded_area = float(area.assemble(fb))
+        traction = d * (force / loaded_area)
+
+        @LinearForm
+        def load(v, w, traction=traction):
+            return traction[0] * v[0] + traction[1] * v[1] + traction[2] * v[2]
+
+        f = asm(load, fb)
+        u = np.zeros(K.shape[0])
+        u[free] = lu.solve(f[free])
+        uf = fb.interpolate(u)
+        mean = np.array([ux.assemble(fb, u=uf), uy.assemble(fb, u=uf), uz.assemble(fb, u=uf)]) / loaded_area
+        nodal = u[basis.nodal_dofs].T
+        results.append({
+            "name": case.get("name", "load"),
+            "label": case.get("label", case.get("name", "load")),
+            "direction": [round(float(v), 6) for v in d],
+            "deflection": round(abs(float(mean @ d)), 6),
+            "displacement": [round(float(v), 6) for v in mean],
+            "max_displacement": round(float(np.sqrt((nodal ** 2).sum(axis=1)).max()), 6),
+            "loaded_area": round(loaded_area, 2),
+            "load_on": "facets facing the load" if len(pushing) else "every touching facet",
+        })
+    t3 = time.perf_counter()
     fixed_area = float(area.assemble(FacetBasis(mesh, element, facets=fixed_f)))
+    first = results[0]
+    worst = max(results, key=lambda r: r["deflection"])
     return {
-        "deflection": round(abs(mean), 6),
-        "max_displacement": round(float(np.sqrt((nodal ** 2).sum(axis=1)).max()), 6),
+        "deflection": first["deflection"],
+        "max_displacement": first["max_displacement"],
         "force": round(float(force), 4),
-        "direction": [round(float(v), 6) for v in d],
+        "direction": first["direction"],
+        "cases": results,
+        "worst": worst["name"],
         "E_mpa": round(float(E), 1),
         "nu": nu,
         "tets": int(t.shape[1]),
@@ -218,17 +253,50 @@ def deflection(part_brep: str, fixed: list[Any], loaded: list[Any], force: float
         "dofs": int(K.shape[0]),
         "mesh_size": round(used_size, 3),
         "fixed_area": round(fixed_area, 2),
-        "loaded_area": round(loaded_area, 2),
-        "load_on": "facets facing the load" if len(pushing) else "every touching facet",
+        "loaded_area": first["loaded_area"],
+        "load_on": first["load_on"],
         "seconds": {"mesh": round(t1 - t0, 3), "assemble": round(t2 - t1, 3), "solve": round(t3 - t2, 3)},
         "method": METHOD,
         "estimate": True,
     }
 
 
+def weakest_horizontal(cases: list[dict[str, Any]], force: float) -> dict[str, Any] | None:
+    """The horizontal direction the part gives most in, from the X and Y cases: the largest
+    eigenvalue of the (symmetrized) 2x2 compliance their mean displacements span. None without
+    both cases."""
+    import numpy as np
+
+    by_dir = {}
+    for c in cases:
+        d = np.asarray(c["direction"], dtype=float)
+        if abs(d[2]) < 1e-9 and abs(abs(d[0]) - 1) < 1e-9:
+            by_dir["x"] = np.asarray(c["displacement"][:2]) * np.sign(d[0])
+        elif abs(d[2]) < 1e-9 and abs(abs(d[1]) - 1) < 1e-9:
+            by_dir["y"] = np.asarray(c["displacement"][:2]) * np.sign(d[1])
+    if set(by_dir) != {"x", "y"} or force <= 0:
+        return None
+    C = np.column_stack([by_dir["x"], by_dir["y"]]) / force
+    C = (C + C.T) / 2
+    vals, vecs = np.linalg.eigh(C)
+    k = int(np.argmax(vals))
+    v = vecs[:, k]
+    if v[0] < 0 or (abs(v[0]) < 1e-12 and v[1] < 0):
+        v = -v
+    angle = round(float(np.degrees(np.arctan2(v[1], v[0]))), 1) + 0.0
+    if abs(angle) < 0.5:
+        angle = 0.0  # no "-0°"
+    return {"name": "side_weakest", "label": f"sideways, weakest direction ({angle:.0f}° from X)",
+            "direction": [round(float(v[0]), 6), round(float(v[1]), 6), 0.0],
+            "deflection": round(float(abs(vals[k]) * force), 6), "angle_deg": round(angle, 1),
+            "from": "the X and Y cases (2x2 compliance)"}
+
+
 def solve_request(req: dict[str, Any]) -> dict[str, Any]:
     """Kernel op ``stiffness``: the part and the touching components with their placements in
-    the solved assembly; the load in world coordinates."""
+    the solved assembly; the load in world coordinates (``direction``, or ``cases`` each with a
+    world ``direction``)."""
+    from OCP.gp import gp_Vec
     from OCP.TopLoc import TopLoc_Location
 
     from ..assembly import pose
@@ -244,18 +312,33 @@ def solve_request(req: dict[str, Any]) -> dict[str, Any]:
         return out
 
     rot = pose.inv(pose.from_list(placement))
-    dx, dy, dz = req.get("direction") or (0.0, 0.0, -1.0)
-    from OCP.gp import gp_Vec
 
-    v = gp_Vec(dx, dy, dz).Transformed(rot)
-    direction = (v.X(), v.Y(), v.Z())
+    def local(direction) -> tuple[float, float, float]:
+        dx, dy, dz = direction
+        v = gp_Vec(dx, dy, dz).Transformed(rot)
+        return (v.X(), v.Y(), v.Z())
+
+    world_cases = req.get("cases") or [{"name": "load", "label": "along the load",
+                                        "direction": req.get("direction") or (0.0, 0.0, -1.0)}]
+    cases = [dict(c, direction=local(c["direction"])) for c in world_cases]
     if not Path(part).is_file():
         raise StiffnessError(f"{part} does not exist")
     E = float(req["E"]) * 1000.0  # GPa -> MPa (N/mm²)
-    out = deflection(part, located(req["fixed"]), located(req["loaded"]), float(req["force"]), direction, E,
+    out = deflection(part, located(req["fixed"]), located(req["loaded"]), float(req["force"]), None, E,
                      float(req.get("nu", 0.3)), float(req.get("size", 3.0)), int(req.get("max_nodes", 30000)),
-                     float(req.get("contact", 0.05)))
-    out["direction_world"] = [round(float(c), 6) for c in (dx, dy, dz)]
+                     float(req.get("contact", 0.05)), cases=cases)
+    # report every case's direction and displacement in world coordinates
+    fwd = pose.from_list(placement)
+    for c, wc in zip(out["cases"], world_cases, strict=True):
+        c["direction"] = [round(float(v), 6) for v in wc["direction"]]
+        v = gp_Vec(*c["displacement"]).Transformed(fwd)
+        c["displacement"] = [round(v.X(), 6), round(v.Y(), 6), round(v.Z(), 6)]
+    out["direction_world"] = out["cases"][0]["direction"]
+    out["direction"] = out["direction_world"]
+    if req.get("weakest_horizontal"):
+        weak = weakest_horizontal(out["cases"], float(req["force"]))
+        if weak is not None:
+            out["weakest_horizontal"] = weak
     return out
 
 

@@ -1,0 +1,4 @@
+Metadata-Version: 2.1
+Name: acme-gusset
+Version: 0.1
+Summary: A test-only Gusset vendor addon (Acme Parts, a local fake)

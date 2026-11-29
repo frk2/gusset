@@ -51,3 +51,9 @@ def prepare_qt_platform() -> None:
     preload_opengl()
     if sys.platform.startswith("linux") and not os.environ.get("QT_QPA_PLATFORM"):
         os.environ["QT_QPA_PLATFORM"] = "xcb"
+    # Qt WebEngine (the in-app vendor browser, loaded on first use) needs shared OpenGL contexts,
+    # set before the QApplication exists. OCCT's viewer draws into its own native window and context.
+    from PySide6.QtCore import QCoreApplication, Qt
+
+    if QCoreApplication.instance() is None:
+        QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)

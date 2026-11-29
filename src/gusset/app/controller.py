@@ -20,7 +20,8 @@ from .scene import items_from_results
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
                "define_material", "list_assembly", "joint_frames", "add_component", "add_joint", "edit_joint",
                "set_joint_value", "remove", "fasten", "check_assembly", "export_bom", "bridge_context",
-               "propose_bridge", "apply_bridge", "undo", "redo", "history")
+               "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
+               "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad")
 ALIASES = {"history": "history_summary"}
 
 
@@ -54,10 +55,12 @@ class AppController(QObject):
     resultsReady = Signal(object)  # {"items": [...], "scene": [SceneItem], "changed": [...]}
     bridgeProposed = Signal(object)  # the proposal (variants with their ghosts)
     bridgeApplied = Signal(object)  # the apply report
+    bridgeState = Signal(object)  # {proposal id: applied letter or None} after undo or redo
     busyChanged = Signal(bool, str)
     errorRaised = Signal(str)
     selectionChanged = Signal(list)
     toolCalled = Signal(str)
+    jobDone = Signal(object, object)  # callback, result: run on the main thread
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -65,9 +68,12 @@ class AppController(QObject):
         self.service: ProjectService | None = None
         self.selection: list[dict[str, Any]] = []
         self.viewer = None  # OCCViewerWidget, set by the window
+        # opens the in-app vendor browser (set by the window): vendor_browse(vendor, query, part_number)
+        self.vendor_browser: Callable[..., dict[str, Any]] | None = None
         self._invoker = _MainThreadInvoker()
         self._main_thread = threading.current_thread()
         self.control = ControlServer(self.call_tool).start()
+        self.jobDone.connect(lambda fn, result: fn(result))
 
     # --------------------------------------------------------------- project
     def open_project(self, root: str | Path) -> None:
@@ -106,15 +112,19 @@ class AppController(QObject):
         self.resultsReady.emit(event)
 
     def _on_bridge(self, kind: str, payload: dict[str, Any]) -> None:
-        (self.bridgeProposed if kind == "proposed" else self.bridgeApplied).emit(payload)
+        {"proposed": self.bridgeProposed, "applied": self.bridgeApplied, "state": self.bridgeState}[kind].emit(payload)
 
-    def run_async(self, fn: Callable[..., Any], *args: Any, busy: str = "Solving…", **kwargs: Any) -> None:
-        """Run a service call on the thread pool; errors go to ``errorRaised``."""
+    def run_async(self, fn: Callable[..., Any], *args: Any, busy: str = "Solving…",
+                  on_done: Callable[[Any], None] | None = None, **kwargs: Any) -> None:
+        """Run a service call on the thread pool; errors go to ``errorRaised``; ``on_done`` gets
+        the result on the main thread."""
         self.busyChanged.emit(True, busy)
 
         def job() -> None:
             try:
-                fn(*args, **kwargs)
+                result = fn(*args, **kwargs)
+                if on_done is not None:
+                    self.jobDone.emit(on_done, result)
             except Exception as exc:  # report every failure in the UI
                 self.errorRaised.emit(str(exc) or type(exc).__name__)
             finally:
@@ -148,6 +158,11 @@ class AppController(QObject):
             return {"selection": self.run_on_main(lambda: list(self.selection))}
         if tool == "render_view":
             return self.run_on_main(lambda: self.render_view(**args))
+        if tool == "vendor_browse":
+            clean = {k: v for k, v in args.items() if v is not None}
+            if self.vendor_browser is None:
+                return service.vendor_browse(**clean)
+            return self.run_on_main(lambda: self.vendor_browser(**clean))
         if tool in AGENT_TOOLS:
             clean = {k: v for k, v in args.items() if v is not None or tool == "regen"}
             return getattr(service, ALIASES.get(tool, tool))(**clean)

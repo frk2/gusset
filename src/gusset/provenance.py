@@ -271,9 +271,14 @@ def made(process: Process, description: str = "") -> MadePart:
 
 # ------------------------------------------------------------------------- bought
 
-CAD_ORIGINS = ("user_download", "parametric", "user_step")
-_LIBRARY_PREFIX = "bd_warehouse."
+# user_download: a file the user downloaded with their own browser and dropped; in_app_download: a STEP
+# the user downloaded in Gusset's in-app vendor browser; vendor_api: fetched through the vendor's API
+# (gusset.vendors); user_step: the user's own part; parametric: a catalog generator.
+CAD_ORIGINS = ("user_download", "in_app_download", "vendor_api", "parametric", "user_step")
+VENDOR_ORIGINS = ("user_download", "in_app_download", "vendor_api")
+_LIBRARY_PREFIXES = ("bd_warehouse.", "gusset.catalog.generators.")
 _URL = re.compile(r"^https?://\S+$")
+FRAME_KINDS = ("axis", "plane", "point", "frame")
 
 
 @dataclass(frozen=True)
@@ -282,6 +287,8 @@ class LibrarySpec:
     size: str
     params: dict[str, Any] = field(default_factory=dict)
     order_as: dict[str, Any] = field(default_factory=dict)
+    family: str | None = None  # the catalog family (data/catalog.toml)
+    options: dict[str, Any] = field(default_factory=dict)  # choices that do not change the model (seals)
 
 
 @dataclass(frozen=True)
@@ -295,6 +302,8 @@ class BoughtSource:
     url: str | None = None
     retrieved: str | None = None
     library: LibrarySpec | None = None
+    frames: dict[str, dict[str, Any]] = field(default_factory=dict)  # [frames]: joint frames (STEP imports)
+    spec: dict[str, Any] = field(default_factory=dict)  # [spec]: bore, OD, width, thread, ...
 
     @property
     def tag(self) -> str:
@@ -322,7 +331,11 @@ class BoughtSource:
             if getattr(self, key):
                 data[key] = getattr(self, key)
         if self.library is not None:
-            data["library"] = asdict(self.library)
+            data["library"] = {k: v for k, v in asdict(self.library).items() if v not in (None, {})}
+        if self.spec:
+            data["spec"] = dict(self.spec)
+        if self.frames:
+            data["frame_names"] = sorted(self.frames)
         return data
 
 
@@ -367,8 +380,9 @@ def parse_bought(data: dict[str, Any], *, where: str = "component.toml") -> Boug
         _require(isinstance(lib, dict), f"{where}: vendor = \"library\" needs a [library] table")
         generator = lib.get("generator")
         _require(
-            isinstance(generator, str) and generator.startswith(_LIBRARY_PREFIX),
-            f"{where}: [library] generator must name a {_LIBRARY_PREFIX}* class",
+            isinstance(generator, str) and generator.startswith(_LIBRARY_PREFIXES),
+            f"{where}: [library] generator must name a bd_warehouse.* class or a gusset.catalog.generators.* "
+            "generator",
         )
         size = lib.get("size")
         _require(isinstance(size, str) and size.strip() != "", f"{where}: [library] size is required")
@@ -376,15 +390,22 @@ def parse_bought(data: dict[str, Any], *, where: str = "component.toml") -> Boug
         _require(isinstance(params, dict), f"{where}: [library] params must be a table")
         order_as = lib.get("order_as", {})
         _require(isinstance(order_as, dict), f"{where}: [library] order_as must be a table")
-        library = LibrarySpec(generator=generator, size=size, params=dict(params), order_as=dict(order_as))
+        family = lib.get("family")
+        _require(family is None or (isinstance(family, str) and family.strip() != ""),
+                 f"{where}: [library] family must be a catalog family id")
+        options = lib.get("options", {})
+        _require(isinstance(options, dict), f"{where}: [library] options must be a table")
+        library = LibrarySpec(generator=generator, size=size, params=dict(params), order_as=dict(order_as),
+                              family=family, options=dict(options))
     else:
         _require("library" not in data, f"{where}: [library] is only allowed with vendor = \"library\"")
         _require(origin != "parametric", f"{where}: cad_origin = \"parametric\" needs vendor = \"library\"")
         if vendor == "mcmaster":
             _require(part_number is not None, f"{where}: McMaster components need part_number")
             _require(
-                origin == "user_download",
-                f"{where}: McMaster CAD must be a user download (cad_origin = \"user_download\")",
+                origin in VENDOR_ORIGINS,
+                f"{where}: McMaster CAD comes from a download or McMaster's API (cad_origin = one of "
+                f"{', '.join(VENDOR_ORIGINS)})",
             )
 
     return BoughtSource(
@@ -395,4 +416,46 @@ def parse_bought(data: dict[str, Any], *, where: str = "component.toml") -> Boug
         url=url,
         retrieved=retrieved,
         library=library,
+        frames=parse_frames(data.get("frames"), where),
+        spec=parse_spec(data.get("spec"), where),
     )
+
+
+def _vec3(value: Any) -> bool:
+    return (isinstance(value, (list, tuple)) and len(value) == 3
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value))
+
+
+def parse_frames(table: Any, where: str = "component.toml") -> dict[str, dict[str, Any]]:
+    """``[frames]``: named joint frames in the component's own coordinates, each
+    ``{origin = [x, y, z], z = [..], x = [..] (optional), kind = "axis"|"plane"|"point"}``."""
+    if table is None:
+        return {}
+    _require(isinstance(table, dict), f"{where}: [frames] must be a table of name = {{origin, z, kind}}")
+    out = {}
+    for name, fr in table.items():
+        _require(isinstance(fr, dict), f"{where}: [frames] {name} must be a table")
+        _require(re.fullmatch(r"[a-z][a-z0-9_]{0,40}", str(name)) is not None,
+                 f"{where}: [frames] name {name!r} must be lowercase letters, digits and _")
+        _require(_vec3(fr.get("origin")), f"{where}: [frames] {name}.origin must be [x, y, z]")
+        _require(_vec3(fr.get("z")) and any(abs(v) > 1e-9 for v in fr["z"]),
+                 f"{where}: [frames] {name}.z must be a direction [x, y, z]")
+        _require(fr.get("x") is None or _vec3(fr["x"]), f"{where}: [frames] {name}.x must be a direction [x, y, z]")
+        kind = fr.get("kind", "frame")
+        _require(kind in FRAME_KINDS, f"{where}: [frames] {name}.kind must be one of {', '.join(FRAME_KINDS)}")
+        out[str(name)] = {k: (list(v) if isinstance(v, (list, tuple)) else v) for k, v in fr.items()}
+        out[str(name)]["kind"] = kind
+    return out
+
+
+def parse_spec(table: Any, where: str = "component.toml") -> dict[str, Any]:
+    """``[spec]``: the spec card (bore, od, width, thread, length, loads ...): numbers, strings or
+    lists of them."""
+    if table is None:
+        return {}
+    _require(isinstance(table, dict), f"{where}: [spec] must be a table")
+    for k, v in table.items():
+        ok = isinstance(v, (int, float, str, bool)) or (isinstance(v, list) and all(
+            isinstance(x, (int, float, str)) for x in v))
+        _require(ok, f"{where}: [spec] {k} must be a number, text or a list of them")
+    return dict(table)

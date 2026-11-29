@@ -10,6 +10,7 @@ from typing import Any
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
+    QDialog,
     QDockWidget,
     QFileDialog,
     QHBoxLayout,
@@ -25,14 +26,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import vendors
 from ..agent.prompt import compose_message
 from ..assembly import pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
+from ..vendors.base import ORIGIN_IN_APP, VendorError
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar
 from .bridge_panels import SelectionBar
+from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
@@ -143,7 +147,12 @@ class MainWindow(QMainWindow):
         self.tree_dock = self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea, 260)
         self.agent = AgentPanel()
         self.agent_dock = self._dock("Agent", self.agent, Qt.DockWidgetArea.RightDockWidgetArea, 380)
+        self.components = ComponentsPanel()
+        self.components_dock = self._dock("Components", self.components, Qt.DockWidgetArea.RightDockWidgetArea, 380)
+        self.tabifyDockWidget(self.agent_dock, self.components_dock)
+        self.agent_dock.raise_()
         self.resizeDocks([self.tree_dock, self.agent_dock], [260, 380], Qt.Orientation.Horizontal)
+        self.setAcceptDrops(True)  # STEP files dropped anywhere on the window are imported
 
         self._build_toolbar()
         self.kernel_label = QLabel("")
@@ -176,6 +185,21 @@ class MainWindow(QMainWindow):
         self.selection_bar.askRequested.connect(lambda: self.agent.input.setFocus())
         c.bridgeProposed.connect(self._on_bridge_proposed)
         c.bridgeApplied.connect(self._on_bridge_applied)
+        c.bridgeState.connect(self._on_bridge_state)
+        self.components.dropInRequested.connect(self.drop_in)
+        self.components.placeRequested.connect(lambda name: self.drop_in(name, {}))
+        self.components.importRequested.connect(self.import_step_file)
+        self.components.addToLibraryRequested.connect(self.add_to_library)
+        self.components.browseRequested.connect(lambda vid, term: self.open_vendor_browser(vid, query=term or None))
+        self.components.vendorFetchRequested.connect(self.fetch_vendor_part)
+        self.components.vendorSearchRequested.connect(self.search_vendor_api)
+        self.components.vendorSettingsRequested.connect(self.show_vendor_settings)
+        self.components.refetchRequested.connect(self.refetch_model)
+        self.components.unsubscribeRequested.connect(self.unsubscribe_vendor_part)
+        self.vendor_browsers: dict[str, Any] = {}  # vendor id -> VendorBrowser (WebEngine loads on first use)
+        self.vendor_docks: dict[str, QDockWidget] = {}
+        self._vendor_parts: set[tuple[str, str, str]] | None = None
+        c.vendor_browser = self.open_vendor_browser
         self.agent.variants.previewChanged.connect(self.preview_variant)
         self.agent.variants.applyRequested.connect(self.apply_variant)
         self.agent.sendRequested.connect(self.send_message)
@@ -229,6 +253,20 @@ class MainWindow(QMainWindow):
         bar.addSeparator()
         bar.addAction(self.act_undo)
         bar.addAction(self.act_redo)
+        self.act_components = QAction("Components", self, shortcut=QKeySequence("Ctrl+Shift+K"),
+                                      triggered=self.show_components)
+        self.act_components.setToolTip("Find a bought part in the catalog, McMaster or My library (Ctrl+Shift+K)")
+        bar.addSeparator()
+        bar.addAction(self.act_components)
+        insert_menu = self.menuBar().addMenu("&Insert")
+        insert_menu.addAction(self.act_components)
+        insert_menu.addAction(QAction("Import STEP…", self, triggered=self.components._choose_file))
+        self.act_mcmaster = QAction("Search McMaster-Carr in Gusset", self,
+                                    triggered=lambda: self.open_vendor_browser("mcmaster"))
+        insert_menu.addAction(self.act_mcmaster)
+        settings_menu = self.menuBar().addMenu("&Settings")
+        self.act_vendor_settings = QAction("Vendors…", self, triggered=lambda: self.show_vendor_settings(None))
+        settings_menu.addAction(self.act_vendor_settings)
 
     def _build_view_bar(self) -> QWidget:
         bar = QWidget()
@@ -327,6 +365,7 @@ class MainWindow(QMainWindow):
         self.loose_shown.clear()
         self.agent.variants.clear()
         self.viewer.set_ghost(None)
+        self._vendor_parts = None
         self._refresh_history()
 
     def _on_results(self, event: dict[str, Any]) -> None:
@@ -338,6 +377,8 @@ class MainWindow(QMainWindow):
             self.loose_shown = {changed[0]}  # the part being worked on shows beside the assembly
         self.loose_shown &= self.loose
         self.tree.set_items(event["items"], self.loose)
+        self.components.set_project_components(event["items"])
+        self._vendor_state(first=self._first_load)
         self._refresh_history()
         self.animator.stop()
         self.joints_panel.stop_animations()
@@ -357,11 +398,16 @@ class MainWindow(QMainWindow):
             self.viewer.core.fit_to([i["name"] for i in self.assembly["instances"]])  # the assembly, not loose parts
         self._first_load = False
         self._update_checks_tab()
-        errors = [i for i in event["items"] if not i.get("ok")]
+        errors = [i for i in event["items"] if not i.get("ok") and not i.get("missing_model")]
         current = self.process_panel.property("item")
         focus = changed[0] if len(changed) == 1 else current
         if focus in self.items:
             self._show_item(focus, switch=len(changed) == 1)
+        elif current and current not in self.items:
+            self._show_item(None, switch=False)  # the part is gone (an undo removed it): clear the panel
+        elif current in self.items:
+            self._show_item(current, switch=False)  # rebuilt: show its new DFM results
+        self._drop_stale_selection()
         msg = f"Built {len(changed)} item(s) in {event.get('seconds', 0):.1f} s"
         if errors:
             msg += f" · {len(errors)} with errors"
@@ -372,6 +418,17 @@ class MainWindow(QMainWindow):
         elif asm:
             msg += " · assembly.py failed"
         self.statusBar().showMessage(msg, 8000)
+
+    def _drop_stale_selection(self) -> None:
+        """After a rebuild (an undo or redo, an edit), forget selected faces and bodies of
+        components that no longer exist, and the Mate bar's."""
+        names = set(self.items) | {i.name for i in self.scene_items}
+        sel = self.controller.selection
+        keep = [r for r in sel if r.get("component") in names]
+        if len(keep) != len(sel):
+            self.controller.set_selection(keep)
+        if self.mate_bar.isVisible() and any(r.get("component") not in names for r in self.mate_bar.refs):
+            self.mate_bar.hide()
 
     def _update_checks_tab(self) -> None:
         asm = self.assembly
@@ -414,6 +471,7 @@ class MainWindow(QMainWindow):
             self.tree.select_name(name)
         self._update_mate(refs)
         self._update_selection_bar(refs)
+        self._update_drop_target(refs)
 
     def _update_selection_bar(self, refs: list[dict[str, Any]]) -> None:
         """'N selected · Bridge · Mate · Ask…' while something is selected; Bridge needs two or more
@@ -569,7 +627,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{finding.get('rule', '')}: {shown} face(s)/component(s) highlighted", 8000)
         return shown
 
-    def _show_item(self, name: str, switch: bool = True) -> None:
+    def _show_item(self, name: str | None, switch: bool = True) -> None:
         if switch and name in self.items and self.bottom_tabs.currentWidget() is not self.process_panel:
             if not (self.bottom_tabs.currentWidget() is self.joints_panel and self.animator.running):
                 self.bottom_tabs.setCurrentWidget(self.process_panel)
@@ -581,6 +639,271 @@ class MainWindow(QMainWindow):
         self.flat_button.setEnabled(has_flat)
         self.flat_button.setChecked(name in self.flat_view)
         self.flat_button.blockSignals(False)
+
+    # ---------------------------------------------------------------- catalog
+    def show_components(self) -> None:
+        """Ctrl+Shift+K: the Components panel, with the search box focused."""
+        self.components_dock.show()
+        self.components_dock.raise_()
+        self.components.search_box.setFocus()
+        self.components.search_box.selectAll()
+
+    def _update_drop_target(self, refs: list[dict[str, Any]]) -> None:
+        """Drop in mates with the last selected face, edge or body of an assembly component."""
+        from .. import topology
+
+        pick = next((r for r in reversed(refs) if r.get("topology") in ("face", "edge")
+                     and self._instance_info(r["component"])), None)
+        if pick is None:
+            self.components.set_target(None)
+            return
+        self.components.set_target(pick, topology.label(pick))
+
+    def drop_in(self, entry_id: str, choices: dict[str, Any]) -> None:
+        """Drop a catalog entry, a My library entry ("lib:<name>") or a project component in, mated
+        with the selected face when there is one (one history step)."""
+        service = self.controller.service
+        if service is None:
+            return
+        ref = self.components.target_ref
+        target = ({"component": ref["component"], "topology": ref["topology"], "index": ref.get("index")}
+                  if ref else None)
+        self.viewer.clear_selection()
+        self.controller.run_async(service.place, entry_id, choices=choices or None, target=target,
+                                  busy="Dropping in…", on_done=self._on_placed)
+        self.statusBar().showMessage(f"dropping in {entry_id}…", 6000)
+
+    def _on_placed(self, out: dict[str, Any]) -> None:
+        self.last_placed = out
+        j = out.get("joint")
+        title = (out.get("entry") or {}).get("title") or out["component"]
+        msg = f"Dropped in {title} as {out['placed']}"
+        if j:
+            msg += f": {j['type']} — {j['why']}"
+        asm = out.get("assembly") or {}
+        if asm:
+            msg += (f" · {asm.get('dof')} DOF · "
+                    + ("nothing floating" if not asm.get("floating") else "floating: " + ", ".join(asm["floating"])))
+        self.agent.add_entry("info", msg)
+        self.statusBar().showMessage(msg, 12000)
+
+    def import_step_file(self, path: str, values: dict[str, Any] | None = None,
+                         prefill: dict[str, Any] | None = None, staged: bool = False) -> None:
+        """Ask for the part number and description (prefilled from the file name, or from the
+        in-app browser's page), then import the STEP into this project and drop it in, as one
+        history step (kernel worker, off the UI thread). ``staged``: the file is Gusset's own copy
+        (an in-app download), removed after the import."""
+        service = self.controller.service
+        if service is None:
+            QMessageBox.information(self, "Gusset", "Open a project first.")
+            return
+        if values is None:
+            dialog = ImportDialog(path, taken={c.name for c in service.project.components}, parent=self,
+                                  prefill=prefill)
+            self.import_dialog = dialog
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                if staged:
+                    Path(path).unlink(missing_ok=True)
+                return
+            values = dialog.values()
+        values = {k: v for k, v in values.items() if k != "path"}
+        ref = self.components.target_ref
+        target = ({"component": ref["component"], "topology": ref["topology"], "index": ref.get("index")}
+                  if ref else None)
+
+        def run() -> dict[str, Any]:
+            try:
+                return service.import_step(path, **values, place={"target": target})
+            finally:
+                if staged:
+                    Path(path).unlink(missing_ok=True)
+
+        self.controller.run_async(run, busy=f"Importing {Path(path).name}…", on_done=self._on_imported)
+        self.statusBar().showMessage(f"importing {Path(path).name}…", 8000)
+
+    # --------------------------------------------------------------- vendors
+    def _download_dir(self) -> Path | None:
+        service = self.controller.service
+        return service.root / ".gusset" / "staging" / "downloads" if service is not None else None
+
+    def open_vendor_browser(self, vendor: str = "mcmaster", query: str | None = None,
+                            part_number: str | None = None) -> dict[str, Any]:
+        """Open the vendor in Gusset's browser at the search for ``query`` or a part's page (the user's
+        or the agent's request); the user browses and downloads there."""
+        v = vendors.require(vendor)
+        if "browse" not in v.capabilities:
+            raise VendorError(f"{v.name} has no browser page")
+        url = v.product_url(v.normalize(part_number)) if part_number else v.browse_url(query)
+        browser = self.vendor_browsers.get(v.id)
+        if browser is None:
+            from .vendor_browser import VendorBrowser
+
+            browser = VendorBrowser(v, self._download_dir)
+            browser.stepDownloaded.connect(self._on_vendor_download)
+            browser.message.connect(lambda text: self.statusBar().showMessage(text, 8000))
+            dock = self._dock(v.name, browser, Qt.DockWidgetArea.RightDockWidgetArea, 560)
+            dock.setObjectName(f"dock_vendor_{v.id}")
+            dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable
+                             | QDockWidget.DockWidgetFeature.DockWidgetClosable
+                             | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+            self.tabifyDockWidget(self.components_dock, dock)
+            self.vendor_browsers[v.id] = browser
+            self.vendor_docks[v.id] = dock
+        dock = self.vendor_docks[v.id]
+        dock.show()
+        dock.raise_()
+        self.resizeDocks([dock], [max(dock.width(), 620)], Qt.Orientation.Horizontal)
+        browser.open(url)
+        self.agent.add_entry("info", f"Opened {v.name} in Gusset's browser: {url}")
+        return {"vendor": v.id, "opened": True, "url_text": url,
+                "note": f"{v.name} is open in Gusset's browser for the user. They search and download there; the STEP "
+                        "they download is imported into this project (you will see the import). Do not open or "
+                        "fetch the page yourself."}
+
+    def _on_vendor_download(self, info: dict[str, Any]) -> None:
+        service = self.controller.service
+        if service is None:
+            Path(info["path"]).unlink(missing_ok=True)
+            return
+        prefill = {k: info.get(k) for k in ("vendor", "part_number", "description", "filename", "page_url")}
+        prefill["origin"] = ORIGIN_IN_APP
+        missing = [m for m in service.missing_vendor_models()
+                   if m["vendor"] == info["vendor"] and m["part_number"] == info.get("part_number")]
+        if missing:
+            prefill["name"] = missing[0]["component"]  # back into the component that lacks its model
+        self.import_step_file(info["path"], prefill=prefill, staged=True)
+
+    def fetch_vendor_part(self, vendor: str, part_number: str) -> None:
+        """Get STEP by part number through the vendor's API, imported and dropped in as one step."""
+        service = self.controller.service
+        if service is None:
+            return
+        ref = self.components.target_ref
+        target = ({"component": ref["component"], "topology": ref["topology"], "index": ref.get("index")}
+                  if ref else None)
+        self.controller.run_async(lambda: service.vendor_fetch_cad(vendor, part_number, by_agent=False,
+                                                                   place={"target": target}),
+                                  busy=f"Fetching {part_number}…", on_done=self._on_imported)
+
+    def search_vendor_api(self, vendor: str, query: str) -> None:
+        sec = self.components.vendor_sections.get(vendor)
+        if not query or sec is None:
+            return
+
+        def run() -> list[dict[str, Any]]:
+            v = vendors.require(vendor)
+            v.require("search", by_agent=False)
+            return [p.to_dict() for p in v.search(query, 8)]
+
+        self.controller.run_async(run, busy=f"Searching {vendor}…", on_done=sec.set_results)
+
+    def show_vendor_settings(self, vendor: str | None = None) -> None:
+        from .vendor_settings import VendorSettingsDialog
+
+        dialog = VendorSettingsDialog(self, select=vendor)
+        self.vendor_settings_dialog = dialog
+        dialog.exec()
+        self.components.refresh_vendors()
+        self._vendor_state(first=True)
+
+    def refetch_model(self, component: str) -> None:
+        service = self.controller.service
+        if service is None:
+            return
+
+        def done(out: dict[str, Any]) -> None:
+            if out.get("browse"):
+                self.open_vendor_browser(out["vendor"], part_number=out["part_number"])
+            else:
+                self._on_imported(out)
+
+        self.controller.run_async(lambda: service.refetch_model(component), busy=f"Re-fetching {component}…",
+                                  on_done=done)
+
+    def unsubscribe_vendor_part(self, vendor: str, part_number: str) -> None:
+        service = self.controller.service
+        if service is None:
+            return
+
+        def done(out: dict[str, Any]) -> None:
+            text = out.get("text") or f"Released {part_number}"
+            self.agent.add_entry("info", text)
+            self.statusBar().showMessage(text, 8000)
+
+        self.controller.run_async(lambda: service.vendor_unsubscribe(vendor, part_number),
+                                  busy=f"Unsubscribing {part_number}…", on_done=done)
+
+    def _vendor_state(self, first: bool = False) -> None:
+        """Vendor notices after a build: missing vendor models (offer a re-fetch) and parts that left
+        the project with an API subscription (offer to release it)."""
+        service = self.controller.service
+        if service is None:
+            return
+        try:
+            missing = service.missing_vendor_models()
+            parts = {(c["vendor"], c["part_number"], c["component"]) for c in service.vendor_components()
+                     if c["part_number"]}
+        except Exception:  # noqa: BLE001 - notices must never break a build's display
+            return
+        self.components.show_missing_models(missing)
+        if missing and first:
+            names = ", ".join(m["component"] for m in missing)
+            self.statusBar().showMessage(f"Vendor models missing (git-ignored): {names}. Components panel → Re-fetch.",
+                                         15000)
+        if self._vendor_parts is not None:
+            now = {(v, pn) for v, pn, _ in parts}
+            for vid, pn, comp in sorted(self._vendor_parts):
+                if (vid, pn) in now:
+                    continue
+                v = vendors.get(vid)
+                try:
+                    subscribed = v is not None and pn in v.subscriptions()
+                except VendorError:
+                    subscribed = False
+                if subscribed:
+                    self.components.offer_unsubscribe(vid, pn, comp)
+        self._vendor_parts = parts
+
+    def _on_imported(self, out: dict[str, Any]) -> None:
+        self.last_import = out
+        info = out.get("file") or {}
+        spec = ", ".join(f"{k} {v}" for k, v in (out.get("spec") or {}).items() if k in ("bore", "od", "width", "thread"))
+        msg = (f"Imported {info.get('file', '')} as {out['component']} ({info.get('solids')} solid(s), file units "
+               f"{', '.join(info.get('file_units') or ['?'])}{', healed' if info.get('healed') else ''}) · frames "
+               f"{', '.join(out.get('frames') or {})}" + (f" · spec {spec}" if spec else ""))
+        if out.get("fetched"):
+            msg = f"Fetched {out['fetched']['part_number']} through the {out['fetched']['vendor']} API · " + msg
+        if out.get("refetched"):
+            msg = f"{out['component']}'s model is back · " + msg
+        self.agent.add_entry("info", msg)
+        if out.get("placed"):
+            self._on_placed(out["placed"])
+        self.components.show_library_message("", error=False)
+        self.statusBar().showMessage(msg, 12000)
+
+    def add_to_library(self, component: str) -> None:
+        service = self.controller.service
+        if service is None:
+            return
+        try:
+            out = service.my_library("add", component, replace=True)
+        except Exception as exc:  # the refusal (McMaster) is shown in the panel, with the reason
+            self.components.show_library_message(str(exc))
+            self.statusBar().showMessage(str(exc).split(". ")[0], 10000)
+            return
+        self.components.refresh_library()
+        self.components.show_library_message(f"Added {component} to My library as {out['name']}.", error=False)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if DropZone.step_paths(event.mimeData()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        paths = DropZone.step_paths(event.mimeData())
+        if paths:
+            event.acceptProposedAction()
+            for p in paths:
+                self.import_step_file(p)
 
     # ------------------------------------------------------------------ bridge
     def request_bridge(self) -> None:
@@ -612,8 +935,8 @@ class MainWindow(QMainWindow):
         self.viewer.set_ghost(v.get("ghost") if v else None)
         if v and v.get("ghost"):
             self.statusBar().showMessage(f"{letter}: {v.get('description')} · {v.get('mass_g')} g · flexes "
-                                         f"{v.get('flex_mm')} mm under {self.agent.variants.proposal['context']['load']['force']} N",
-                                         6000)
+                                         f"{v.get('flex_mm')} mm {v.get('flex_case') or ''} under "
+                                         f"{self.agent.variants.proposal['context']['load']['force']} N", 6000)
 
     def apply_variant(self, bridge: str, letter: str) -> None:
         service = self.controller.service
@@ -637,6 +960,18 @@ class MainWindow(QMainWindow):
                f"{'nothing floating' if not c['floating'] else 'floating: ' + ', '.join(c['floating'])} · Ctrl+Z undoes it")
         self.agent.add_entry("info", msg)
         self.statusBar().showMessage(msg, 15000)
+
+    def _on_bridge_state(self, state: dict[str, Any]) -> None:
+        """After undo or redo: the cards show which variant is applied now; an undone apply makes
+        every card appliable again (the proposal is still valid)."""
+        prop = self.agent.variants.proposal
+        if not prop or prop["id"] not in state:
+            return
+        before = self.agent.variants.applied()
+        letter = state[prop["id"]]
+        self.agent.variants.set_applied(letter)
+        if before and not letter:
+            self.statusBar().showMessage(f"bridge {before} undone: its variants can be applied again", 8000)
 
     # ----------------------------------------------------------------- history
     def _refresh_history(self) -> None:
@@ -714,6 +1049,8 @@ class MainWindow(QMainWindow):
         self.session.send(compose_message(text, refs))
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        for browser in self.vendor_browsers.values():
+            browser.shutdown()
         self.animator.stop()
         self.session.stop()
         self.viewer.release()

@@ -129,3 +129,60 @@ def test_mount_bearing_and_shaft(qtbot, demo_project, fake_cli, evidence_dir):
     assert "1 DOF; 0 interference" in w.agent.transcript_text()
     w.viewer.core.fit_to(["base_plate", "bearing", "shaft"])
     capture_window(w, w.viewer, evidence_dir / "agent-mock-assembly.png")
+
+
+# --------------------------------------------------------------------------- catalog (M5)
+
+from tests.ui.test_catalog_ui import face_ref  # noqa: E402
+
+
+def test_bearing_into_selected_bore_from_the_catalog(qtbot, plate_project, my_library, fake_cli, evidence_dir):
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.session.status is not None and w.session.status.ok, timeout=60000)
+    w.controller.set_selection([face_ref(w, "plate", "cylinder", radius=13)])
+    run_turn(qtbot, w, "put a 6000 bearing in this bore")
+    qtbot.waitUntil(lambda: "bearing" in w.tree.instance_rows, timeout=30000)
+    log = read_log(fake_cli)[-1]
+    assert [c["tool"] for c in log["tool_calls"]] == ["get_selection", "catalog_search", "place", "check_assembly"]
+    assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
+    place = log["tool_calls"][2]["result"]
+    assert place["joint"]["type"] == "rigid" and 'frame("bearing", "outer")' in place["joint"]["b"]
+    assert w.assembly["floating"] == [] and "6000-2RS" in w.agent.transcript_text()
+    w.viewer.core.fit_to(["plate", "bearing"])
+    capture_window(w, w.viewer, evidence_dir / "agent-mock-catalog-bearing.png")
+
+
+def test_stepper_and_coupler_from_the_catalog(qtbot, plate_project, my_library, fake_cli, evidence_dir):
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.session.status is not None and w.session.status.ok, timeout=60000)
+    w.controller.set_selection([face_ref(w, "plate", "plane", normal=[0.0, 0.0, -1.0])])
+    run_turn(qtbot, w, "add a NEMA 17 to this plate face and a 5 mm shaft coupler on its shaft")
+    qtbot.waitUntil(lambda: "coupler" in w.tree.instance_rows, timeout=30000)
+    log = read_log(fake_cli)[-1]
+    tools = [c["tool"] for c in log["tool_calls"]]
+    assert tools.count("place") == 2 and "check_assembly" in tools
+    assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
+    assert w.assembly["floating"] == [] and w.assembly["dof"]["total"] == 1
+    assert "REVOLUTE" in w.tree.joint_text("coupler_on_stepper")
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit_to(["plate", "stepper", "coupler"])
+    capture_window(w, w.viewer, evidence_dir / "agent-mock-catalog-stepper.png")
+
+
+def test_part_not_in_the_catalog_goes_to_the_user(qtbot, plate_project, my_library, fake_cli, standin_mcmaster):
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=60000)
+    run_turn(qtbot, w, "I need a 6215-2RS bearing here")
+    log = read_log(fake_cli)[-1]
+    assert [c["tool"] for c in log["tool_calls"]] == ["catalog_search"]
+    result = log["tool_calls"][0]["result"]
+    assert result["exact"] is False and "Never browse or fetch a vendor's website yourself" in result["note"]
+    assert "open McMaster in Gusset's browser" in w.agent.transcript_text()
+    assert "mcmaster" not in w.vendor_browsers  # offered, not opened
+    run_turn(qtbot, w, "yes, open McMaster")
+    log = read_log(fake_cli)[-1]
+    assert [c["tool"] for c in log["tool_calls"]] == ["vendor_browse"]
+    assert log["tool_calls"][0]["result"]["opened"] is True
+    browser = w.vendor_browsers["mcmaster"]
+    qtbot.waitUntil(lambda: "6215" in browser.current_url(), timeout=30000)
+    assert browser.current_url() == "https://www.mcmaster.com/6215-2RS%20bearing/"

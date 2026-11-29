@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from typing import Any
 
 from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal
@@ -116,6 +117,96 @@ def _markdown_html(text: str) -> str:
     if start >= 0 and end > start:
         body = body[body.find(">", start) + 1 : end]
     return body
+
+
+_TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+
+
+def _cells(line: str) -> list[str]:
+    line = line.strip()
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|") and not line.endswith("\\|"):
+        line = line[:-1]
+    return [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line)]
+
+
+def split_tables(text: str) -> list[tuple[str, Any]]:
+    """The text as ("md", text) and ("table", (header, rows)) pieces: a Markdown table is a row
+    of cells, a separator row of dashes, and the rows under it."""
+    lines = text.split("\n")
+    out: list[tuple[str, Any]] = []
+    buf: list[str] = []
+    i = 0
+    while i < len(lines):
+        if ("|" in lines[i] and i + 1 < len(lines) and _TABLE_SEP.match(lines[i + 1])
+                and lines[i].count("|") >= 1):
+            header = _cells(lines[i])
+            rows = []
+            j = i + 2
+            while j < len(lines) and "|" in lines[j] and lines[j].strip():
+                rows.append(_cells(lines[j]))
+                j += 1
+            if buf:
+                out.append(("md", "\n".join(buf)))
+                buf = []
+            out.append(("table", (header, rows)))
+            i = j
+            continue
+        buf.append(lines[i])
+        i += 1
+    if buf:
+        out.append(("md", "\n".join(buf)))
+    return out
+
+
+def _inline(text: str) -> str:
+    """Escaped cell text with **bold**, *italic* and `code`."""
+    t = html.escape(text)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+    t = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"<i>\1</i>", t)
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+
+
+def table_html(header: list[str], rows: list[list[str]], width: int | None, advance=None) -> tuple[str, str]:
+    """A Markdown table as HTML that stays readable in a narrow panel: a table whose cells do not
+    wrap when its columns fit the width, otherwise a list (one item per row: the first cell in
+    bold, then "header: value" for the others). Returns (html, "table" | "list")."""
+    ncol = max([len(header)] + [len(r) for r in rows])
+    header = header + [""] * (ncol - len(header))
+    rows = [r + [""] * (ncol - len(r)) for r in rows]
+    if advance is None:
+        def advance(s: str) -> int:
+            return 7 * len(s)
+    cols = [max(advance(re.sub(r"[*`]", "", row[c])) for row in [header, *rows]) + 14 for c in range(ncol)]
+    if width is None or sum(cols) <= width:
+        head = "".join(f'<th align="left" style="white-space:nowrap; background:#efede8">{_inline(h)}</th>'
+                       for h in header)
+        body = "".join("<tr>" + "".join(f'<td style="white-space:nowrap">{_inline(c)}</td>' for c in r) + "</tr>"
+                       for r in rows)
+        return (f'<table cellspacing="0" cellpadding="4" border="1" style="border-collapse:collapse; '
+                f'border-color:#d8d5cd; margin:4px 0">{"<tr>" + head + "</tr>" if any(header) else ""}{body}</table>',
+                "table")
+    items = []
+    for r in rows:
+        first = _inline(r[0])
+        rest = " · ".join(f'<span style="color:{MUTE}">{_inline(h)}:</span> {_inline(v)}'
+                          for h, v in zip(header[1:], r[1:], strict=True) if v)
+        items.append(f"<li><b>{first}</b>{'<br>' + rest if rest else ''}</li>")
+    return f'<ul style="margin:4px 0 4px -16px">{"".join(items)}</ul>', "list"
+
+
+def markdown_html(text: str, width: int | None = None, advance=None) -> str:
+    """Markdown as HTML for the transcript; tables become a no-wrap table that fits ``width``
+    (pixels), or a list when it does not (see ``table_html``)."""
+    parts = []
+    for kind, piece in split_tables(text):
+        if kind == "md":
+            if piece.strip():
+                parts.append(_markdown_html(piece))
+        else:
+            parts.append(table_html(*piece, width, advance)[0])
+    return "".join(parts)
 
 
 class AgentPanel(QWidget):
@@ -283,7 +374,16 @@ class AgentPanel(QWidget):
             elif tools:
                 self.add_entry("info", f"{ev.data.get('model')} · {len(tools)} Gusset tools")
 
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if any("|" in e["text"] for e in self.entries if e["role"] == "assistant"):
+            self._render_timer.start()  # tables become lists (or tables again) at the new width
+
     def _render(self) -> None:
+        from PySide6.QtGui import QFontMetrics
+
+        fm = QFontMetrics(self.transcript.font())
+        width = self.transcript.viewport().width() - 24
         parts = []
         for e in self.entries:
             role, text = e["role"], e["text"]
@@ -296,7 +396,7 @@ class AgentPanel(QWidget):
                     f"{chips}{html.escape(text).replace(chr(10), '<br>')}</td></tr></table>"
                 )
             elif role == "assistant":
-                parts.append(f'<div style="margin-top:6px">{_markdown_html(text)}</div>')
+                parts.append(f'<div style="margin-top:6px">{markdown_html(text, width, fm.horizontalAdvance)}</div>')
             elif role == "tool":
                 mark = {"ok": "✓", "error": "✗"}.get(e.get("result", ""), "…")
                 color = {"ok": "#3d7a3a", "error": "#b3261e"}.get(e.get("result", ""), MUTE)

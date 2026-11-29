@@ -98,6 +98,16 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return (not result.is_error), (data if isinstance(data, dict) else text)
 
         low = prompt.lower()
+        if "nema 17" in low:
+            return await stepper_and_coupler(call)
+        if "bearing in this bore" in low:
+            return await bearing_into_bore(call, low)
+        if "6215" in low:
+            return await not_in_catalog(call, low)
+        if "open mcmaster" in low:
+            ok, out = await call("vendor_browse", {"vendor": "mcmaster", "query": "6215-2RS bearing"})
+            return ("Opened McMaster in Gusset's browser at the search. Download the STEP there and I'll mount it."
+                    if ok else f"vendor_browse failed: {out}")
         if low.startswith("bridge:") or "hold this bearing" in low:
             return await bridge(call, low)
         if low.startswith("apply variant"):
@@ -170,6 +180,68 @@ async def bridge(call, low: str) -> str:
             f"{ctx['process']['default']} ({ctx['process']['why']}). Load: {prop['context']['load']['text']}.\n\n"
             "| | variant | mass | flex | DFM | interference |\n|---|---|---|---|---|---|\n" + "\n".join(rows)
             + "\n\nPick one on its card and press Apply.")
+
+
+async def _selected_face(call, kind: str) -> dict | None:
+    ok, sel = await call("get_selection", {})
+    refs = sel.get("selection", []) if ok and isinstance(sel, dict) else []
+    for r in reversed(refs):
+        if r.get("topology") == "face" and (r.get("geometry") or {}).get("type") == kind:
+            return {"component": r["component"], "topology": "face", "index": r["index"]}
+    return None
+
+
+async def bearing_into_bore(call, low: str) -> str:
+    """M5: "put a 6000 bearing in this bore" with a bore selected: search, place on the bore, check."""
+    target = await _selected_face(call, "cylinder")
+    if target is None:
+        return "Select the bore first."
+    ok, found = await call("catalog_search", {"query": "6000 deep groove bearing 10 mm bore sealed"})
+    if not ok or not found["results"]:
+        return f"catalog_search failed: {found}"
+    top = found["results"][0]
+    ok, out = await call("place", {"component": top["id"], "choices": top["choices_used"], "target": target})
+    if not ok:
+        return f"place failed: {out}"
+    ok, check = await call("check_assembly", {"motion": False})
+    return (f"Placed a {top['title']} ({top['description']}) in {target['component']}'s bore: "
+            f"{out['joint']['type']} joint {out['joint']['name']}. {check['dof']} DOF, floating: "
+            f"{', '.join(check['floating']) or 'nothing'}. Order: McMaster \"{top['order_as']['search']}\".")
+
+
+async def stepper_and_coupler(call) -> str:
+    """M5: "add a NEMA 17 to this plate face and a 5 mm shaft coupler on its shaft"."""
+    target = await _selected_face(call, "plane")
+    if target is None:
+        return "Select the plate face first."
+    ok, motors = await call("catalog_search", {"query": "nema 17 stepper"})
+    ok, motor = await call("place", {"component": motors["results"][0]["id"], "name": "stepper", "target": target})
+    if not ok:
+        return f"place failed: {motor}"
+    ok, couplers = await call("catalog_search", {"query": "5 mm shaft coupler"})
+    pick = next(r for r in couplers["results"] if r["category"] == "coupler")
+    ok, coupler = await call("place", {"component": pick["id"], "name": "coupler",
+                                       "target": "stepper/frame/shaft_tip", "joint": "revolute"})
+    if not ok:
+        return f"place failed: {coupler}"
+    ok, check = await call("check_assembly", {})
+    await call("render_view", {"view": "iso", "width": 400, "height": 300})
+    return (f"Mounted a {motors['results'][0]['title']} on {target['component']} ({motor['joint']['why']}) and a "
+            f"{pick['title']} coupling on its shaft ({coupler['joint']['type']}). {check['dof']} DOF, floating: "
+            f"{', '.join(check['floating']) or 'nothing'}, {len(check['interference'])} interference.")
+
+
+async def not_in_catalog(call, low: str) -> str:
+    """A part the built-in catalog lacks (round 2): give the search term and offer McMaster in Gusset's
+    browser; with no API configured, fetch nothing."""
+    ok, found = await call("catalog_search", {"query": "6215-2RS bearing 75 mm bore"})
+    if ok and found.get("exact"):
+        return "unexpected: the catalog has it"
+    mc = {v["vendor"]: v for v in found["vendors"]}["mcmaster"]
+    if "cad" in mc["available"]:
+        return "unexpected: McMaster's API is configured"
+    return (f"The built-in catalog stops at 50 mm bores, so no 6215-2RS. Search McMaster for \"{mc['search_term']}\": "
+            "shall I open McMaster in Gusset's browser? Download the STEP there and I'll mount it.")
 
 
 async def mount_bearing_and_shaft(call) -> str:

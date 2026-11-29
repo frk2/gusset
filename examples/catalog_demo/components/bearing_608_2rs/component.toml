@@ -1,0 +1,23 @@
+[source]
+kind = "bought"
+vendor = "library"
+description = "Deep groove ball bearing 608-2RS, 8 mm bore, 22 mm OD, 7 mm wide, rubber sealed both sides (2RS)"
+cad_origin = "parametric"
+retrieved = "2026-11-29"
+
+[library]
+generator = "bd_warehouse.bearing.SingleRowDeepGrooveBallBearing"
+size = "M8-22-7"
+family = "bearing_deep_groove"
+params = { bearing_type = "SKT" }
+options = { seal = "2RS" }
+order_as = { vendor = "mcmaster", search = "608-2RS bearing" }
+
+[spec]
+bore = 8
+load_dynamic_kn = 3.45
+load_static_kn = 1.37
+mass_kg = 0.012
+od = 22
+speed_limit_rpm = 48000
+width = 7

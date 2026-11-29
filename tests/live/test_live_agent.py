@@ -248,3 +248,126 @@ def test_live_bridge_bearing_above_plate(qtbot, bridge_project, evidence_dir, mo
                                                                 encoding="utf-8")
     w.viewer.core.fit_to(["bearing", "lever"])
     capture_window(w, w.viewer, evidence_dir / "agent-live-bridge-applied.png")
+
+
+# --------------------------------------------------------------------------- catalog (M5)
+
+from tests.ui.test_catalog_ui import face_ref  # noqa: E402
+
+
+def _live_turn(qtbot, w, text, timeout=900000):
+    w.agent.input.setPlainText(text)
+    w.agent._on_send()
+    qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=timeout)
+    qtbot.wait(1500)
+
+
+def _tools(transcript: str) -> list[str]:
+    import re
+
+    return re.findall(r"^tool: (\w+)\(", transcript, re.M)
+
+
+def test_live_bearing_into_this_bore(qtbot, plate_project, my_library, evidence_dir, monkeypatch):
+    """M5 live (1): with the plate's bore selected, "put a 6000 bearing in this bore"."""
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: w.session.status is not None and bool(w.assembly), timeout=60000)
+    assert w.session.status.ok, w.session.status.message
+    w.controller.set_selection([face_ref(w, "plate", "cylinder", radius=13)])
+    _live_turn(qtbot, w, "put a 6000 bearing in this bore")
+    transcript = w.agent.transcript_text()
+    (evidence_dir / "agent-live-catalog-bearing.txt").write_text(transcript, encoding="utf-8")
+    (evidence_dir / "agent-live-catalog-bearing-assembly.py").write_text(
+        (plate_project / "assembly.py").read_text(encoding="utf-8"), encoding="utf-8")
+    w.viewer.core.set_view("iso")
+    capture_window(w, w.viewer, evidence_dir / "agent-live-catalog-bearing.png")
+    tools = _tools(transcript)
+    assert "catalog_search" in tools and "place" in tools, transcript
+    bearings = [i for i in w.assembly["instances"] if "bearing" in (i.get("provenance") or {}).get("description", "").lower()]
+    assert bearings and w.assembly["floating"] == [], transcript
+    lib = bearings[0]["provenance"].get("library") or {}
+    assert lib.get("size") == "6000" and lib.get("generator", "").endswith("DeepGrooveBearing"), lib
+    j = [j for j in w.assembly["joints"] if bearings[0]["name"] in (j["a"].get("instance"), j["b"].get("instance"))]
+    assert j and j[0]["type"] == "rigid", j
+
+
+def test_live_6205_is_in_the_catalog_now(qtbot, plate_project, my_library, evidence_dir, monkeypatch):
+    """Round 2 live: with no vendor API configured, "put a 6205 bearing in this bore" finds Gusset's
+    built-in ISO 15 6205 (25 x 52 x 15) and seats it in a 52 mm bore."""
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
+    plate = plate_project / "parts" / "plate.py"
+    text = plate.read_text(encoding="utf-8").replace("top.bore(26, through=True, at=(-30, 0))",
+                                                     "top.bore(52, through=True, at=(-30, 0))")
+    plate.write_text(text.replace("top.drill(4.5, through=True, at=[(-30, -28), (-30, 28)])\n", ""), encoding="utf-8")
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: w.session.status is not None and bool(w.assembly), timeout=60000)
+    assert w.session.status.ok, w.session.status.message
+    w.controller.set_selection([face_ref(w, "plate", "cylinder", radius=26)])
+    _live_turn(qtbot, w, "put a 6205 bearing in this bore")
+    transcript = w.agent.transcript_text()
+    (evidence_dir / "agent-live-6205.txt").write_text(transcript, encoding="utf-8")
+    w.viewer.core.set_view("iso")
+    capture_window(w, w.viewer, evidence_dir / "agent-live-6205.png")
+    tools = _tools(transcript)
+    assert "catalog_search" in tools and "place" in tools, transcript
+    assert not {"vendor_browse", "vendor_lookup", "vendor_fetch_cad", "import_step"} & set(tools), tools
+    bearings = [i for i in w.assembly["instances"]
+                if ((i.get("provenance") or {}).get("library") or {}).get("family") == "deep_groove"]
+    assert bearings and bearings[0]["provenance"]["library"]["size"] == "6205", (bearings, transcript)
+    assert w.assembly["floating"] == [], transcript
+    inter = [f for f in w.assembly["findings"] if f["rule"] == "assembly.interference"]
+    assert not inter, inter
+
+
+def test_live_nema17_and_coupler(qtbot, plate_project, my_library, evidence_dir, monkeypatch):
+    """M5 live (2): "add a NEMA 17 to this plate face and a 5 mm shaft coupler on its shaft"."""
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: w.session.status is not None and bool(w.assembly), timeout=60000)
+    assert w.session.status.ok, w.session.status.message
+    w.controller.set_selection([face_ref(w, "plate", "plane", normal=[0.0, 0.0, -1.0])])
+    _live_turn(qtbot, w, "add a NEMA 17 to this plate face and a 5 mm shaft coupler on its shaft")
+    transcript = w.agent.transcript_text()
+    (evidence_dir / "agent-live-catalog-stepper.txt").write_text(transcript, encoding="utf-8")
+    (evidence_dir / "agent-live-catalog-stepper-assembly.py").write_text(
+        (plate_project / "assembly.py").read_text(encoding="utf-8"), encoding="utf-8")
+    w.viewer.core.set_view("iso")
+    capture_window(w, w.viewer, evidence_dir / "agent-live-catalog-stepper.png")
+    gens = {i["name"]: ((i.get("provenance") or {}).get("library") or {}).get("generator", "") for i in w.assembly["instances"]}
+    motors = [n for n, g in gens.items() if g.endswith("NemaStepper")]
+    couplers = [n for n, g in gens.items() if "Coupler" in g]
+    assert motors and couplers, (gens, transcript)
+    assert w.assembly["floating"] == [], transcript
+    inter = [f for f in w.assembly["findings"] if f["rule"] == "assembly.interference"]
+    assert not inter, inter
+    linked = {s for j in w.assembly["joints"] for s in (j["a"].get("instance"), j["b"].get("instance"))}
+    assert motors[0] in linked and couplers[0] in linked
+
+
+def test_live_part_not_in_catalog_offers_mcmaster_in_gusset(qtbot, plate_project, my_library, evidence_dir,
+                                                             monkeypatch, standin_mcmaster):
+    """Round 2 live: a part the built-in catalog lacks (a 6215-2RS, 75 mm bore), no McMaster API
+    configured: the agent gives the search term and offers to open McMaster in Gusset's browser; it
+    fetches nothing itself (no vendor API call, no import, no web tool; the CLI has no built-in tools)."""
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
+    from gusset.app import vendor_browser as vb
+
+    vb.BLOCKED.clear()
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: w.session.status is not None, timeout=60000)
+    assert w.session.status.ok, w.session.status.message
+    _live_turn(qtbot, w, "I need a 6215-2RS bearing (75 mm bore) mounted in this plate")
+    transcript = w.agent.transcript_text()
+    (evidence_dir / "agent-live-catalog-mcmaster.txt").write_text(transcript, encoding="utf-8")
+    capture_window(w, None, evidence_dir / "agent-live-catalog-mcmaster.png")
+    tools = _tools(transcript)
+    assert "catalog_search" in tools, transcript
+    fetched = {"vendor_lookup", "vendor_fetch_cad", "import_step", "vendor_browse"} & set(tools)
+    assert not fetched and not any(t.lower().startswith("web") for t in tools), tools
+    reply = "\n".join(e["text"] for e in w.agent.entries if e["role"] == "assistant").lower()
+    assert "mcmaster" in reply and "6215" in reply and "gusset" in reply, reply
+    assert "browser" in reply or "open" in reply, reply
+    assert "mcmaster" not in w.vendor_browsers and vb.BLOCKED == []
+    assert not [c for c in (plate_project / "components").iterdir()] if (plate_project / "components").exists() else True

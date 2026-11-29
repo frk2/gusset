@@ -1,0 +1,10112 @@
+{
+"bd_warehouse": "0.4.0",
+"families": {
+"bearing_angular": [
+{
+"base": "7200 BECBP",
+"popular": false,
+"size": "M10-30-9",
+"specs": {
+"bore": 10,
+"load_dynamic_kn": 7.02,
+"load_static_kn": 3.35,
+"mass_kg": 0.03,
+"od": 30,
+"width": 9
+}
+},
+{
+"base": "7201 BECBP",
+"popular": false,
+"size": "M12-32-10",
+"specs": {
+"bore": 12,
+"load_dynamic_kn": 7.61,
+"load_static_kn": 3.8,
+"mass_kg": 0.036,
+"od": 32,
+"width": 10
+}
+},
+{
+"base": "M12-37-12",
+"popular": false,
+"size": "M12-37-12",
+"specs": {
+"bore": 12,
+"load_dynamic_kn": 10.6,
+"load_static_kn": 5,
+"mass_kg": 0.06,
+"od": 37,
+"width": 12
+}
+},
+{
+"base": "7202 BECBP",
+"popular": true,
+"size": "M15-35-11",
+"specs": {
+"bore": 15,
+"load_dynamic_kn": 8.8,
+"load_static_kn": 4.65,
+"mass_kg": 0.045,
+"od": 35,
+"width": 11
+}
+},
+{
+"base": "7302 BECBP",
+"popular": false,
+"size": "M15-42-13",
+"specs": {
+"bore": 15,
+"load_dynamic_kn": 13,
+"load_static_kn": 6.7,
+"mass_kg": 0.08,
+"od": 42,
+"width": 13
+}
+},
+{
+"base": "7203 BECBM",
+"popular": true,
+"size": "M17-40-12",
+"specs": {
+"bore": 17,
+"load_dynamic_kn": 11,
+"load_static_kn": 5.85,
+"mass_kg": 0.065,
+"od": 40,
+"width": 12
+}
+},
+{
+"base": "7303 BECBP",
+"popular": false,
+"size": "M17-47-14",
+"specs": {
+"bore": 17,
+"load_dynamic_kn": 15.9,
+"load_static_kn": 8.3,
+"mass_kg": 0.11,
+"od": 47,
+"width": 14
+}
+},
+{
+"base": "7304 BECBPH",
+"popular": true,
+"size": "M20-52-15",
+"specs": {
+"bore": 20,
+"load_dynamic_kn": 19,
+"load_static_kn": 10,
+"mass_kg": 0.14,
+"od": 52,
+"width": 15
+}
+},
+{
+"base": "7305 BECBPH",
+"popular": true,
+"size": "M25-62-17",
+"specs": {
+"bore": 25,
+"load_dynamic_kn": 26.5,
+"load_static_kn": 15.3,
+"mass_kg": 0.23,
+"od": 62,
+"width": 17
+}
+}
+],
+"bearing_deep_groove": [
+{
+"base": "623",
+"popular": false,
+"size": "M3-10-4",
+"specs": {
+"bore": 3,
+"load_dynamic_kn": 0.54,
+"load_static_kn": 0.18,
+"mass_kg": 0.0015,
+"od": 10,
+"speed_limit_rpm": 80000,
+"width": 4
+}
+},
+{
+"base": "618/4",
+"popular": false,
+"size": "M4-9-2.5",
+"specs": {
+"bore": 4,
+"load_dynamic_kn": 0.423,
+"load_static_kn": 0.116,
+"mass_kg": 0.0007,
+"od": 9,
+"speed_limit_rpm": 85000,
+"width": 2.5
+}
+},
+{
+"base": "619/4",
+"popular": false,
+"size": "M4-11-4",
+"specs": {
+"bore": 4,
+"load_dynamic_kn": 0.624,
+"load_static_kn": 0.18,
+"mass_kg": 0.0017,
+"od": 11,
+"speed_limit_rpm": 80000,
+"width": 4
+}
+},
+{
+"base": "604",
+"popular": false,
+"size": "M4-12-4",
+"specs": {
+"bore": 4,
+"load_dynamic_kn": 0.806,
+"load_static_kn": 0.28,
+"mass_kg": 0.0021,
+"od": 12,
+"speed_limit_rpm": 75000,
+"width": 4
+}
+},
+{
+"base": "624",
+"popular": false,
+"size": "M4-13-5",
+"specs": {
+"bore": 4,
+"load_dynamic_kn": 0.936,
+"load_static_kn": 0.29,
+"mass_kg": 0.0031,
+"od": 13,
+"speed_limit_rpm": 67000,
+"width": 5
+}
+},
+{
+"base": "634",
+"popular": false,
+"size": "M4-16-5",
+"specs": {
+"bore": 4,
+"load_dynamic_kn": 1.11,
+"load_static_kn": 0.38,
+"mass_kg": 0.0054,
+"od": 16,
+"speed_limit_rpm": 60000,
+"width": 5
+}
+},
+{
+"base": "618/5",
+"popular": false,
+"size": "M5-11-3",
+"specs": {
+"bore": 5,
+"load_dynamic_kn": 0.468,
+"load_static_kn": 0.143,
+"mass_kg": 0.0012,
+"od": 11,
+"speed_limit_rpm": 75000,
+"width": 3
+}
+},
+{
+"base": "619/5",
+"popular": false,
+"size": "M5-13-4",
+"specs": {
+"bore": 5,
+"load_dynamic_kn": 0.884,
+"load_static_kn": 0.335,
+"mass_kg": 0.0025,
+"od": 13,
+"speed_limit_rpm": 70000,
+"width": 4
+}
+},
+{
+"base": "625",
+"popular": true,
+"size": "M5-16-5",
+"specs": {
+"bore": 5,
+"load_dynamic_kn": 1.14,
+"load_static_kn": 0.38,
+"mass_kg": 0.005,
+"od": 16,
+"speed_limit_rpm": 60000,
+"width": 5
+}
+},
+{
+"base": "635",
+"popular": true,
+"size": "M5-19-6",
+"specs": {
+"bore": 5,
+"load_dynamic_kn": 2.34,
+"load_static_kn": 0.95,
+"mass_kg": 0.0085,
+"od": 19,
+"speed_limit_rpm": 50000,
+"width": 6
+}
+},
+{
+"base": "618/6",
+"popular": false,
+"size": "M6-13-3.5",
+"specs": {
+"bore": 6,
+"load_dynamic_kn": 0.715,
+"load_static_kn": 0.224,
+"mass_kg": 0.002,
+"od": 13,
+"speed_limit_rpm": 67000,
+"width": 3.5
+}
+},
+{
+"base": "619/6",
+"popular": false,
+"size": "M6-15-5",
+"specs": {
+"bore": 6,
+"load_dynamic_kn": 0.884,
+"load_static_kn": 0.27,
+"mass_kg": 0.0039,
+"od": 15,
+"speed_limit_rpm": 63000,
+"width": 5
+}
+},
+{
+"base": "626",
+"popular": true,
+"size": "M6-19-6",
+"specs": {
+"bore": 6,
+"load_dynamic_kn": 2.34,
+"load_static_kn": 0.95,
+"mass_kg": 0.0081,
+"od": 19,
+"speed_limit_rpm": 50000,
+"width": 6
+}
+},
+{
+"base": "618/7",
+"popular": false,
+"size": "M7-14-3.5",
+"specs": {
+"bore": 7,
+"load_dynamic_kn": 0.78,
+"load_static_kn": 0.26,
+"mass_kg": 0.0022,
+"od": 14,
+"speed_limit_rpm": 63000,
+"width": 3.5
+}
+},
+{
+"base": "619/7",
+"popular": false,
+"size": "M7-17-5",
+"specs": {
+"bore": 7,
+"load_dynamic_kn": 1.06,
+"load_static_kn": 0.375,
+"mass_kg": 0.0049,
+"od": 17,
+"speed_limit_rpm": 56000,
+"width": 5
+}
+},
+{
+"base": "607",
+"popular": true,
+"size": "M7-19-6",
+"specs": {
+"bore": 7,
+"load_dynamic_kn": 2.34,
+"load_static_kn": 0.95,
+"mass_kg": 0.0076,
+"od": 19,
+"speed_limit_rpm": 53000,
+"width": 6
+}
+},
+{
+"base": "627",
+"popular": true,
+"size": "M7-22-7",
+"specs": {
+"bore": 7,
+"load_dynamic_kn": 3.45,
+"load_static_kn": 1.37,
+"mass_kg": 0.012,
+"od": 22,
+"speed_limit_rpm": 45000,
+"width": 7
+}
+},
+{
+"base": "618/8",
+"popular": false,
+"size": "M8-16-4",
+"specs": {
+"bore": 8,
+"load_dynamic_kn": 0.819,
+"load_static_kn": 0.3,
+"mass_kg": 0.003,
+"od": 16,
+"speed_limit_rpm": 56000,
+"width": 4
+}
+},
+{
+"base": "619/8",
+"popular": false,
+"size": "M8-19-6",
+"specs": {
+"bore": 8,
+"load_dynamic_kn": 1.46,
+"load_static_kn": 0.465,
+"mass_kg": 0.0071,
+"od": 19,
+"speed_limit_rpm": 53000,
+"width": 6
+}
+},
+{
+"base": "608",
+"popular": true,
+"size": "M8-22-7",
+"specs": {
+"bore": 8,
+"load_dynamic_kn": 3.45,
+"load_static_kn": 1.37,
+"mass_kg": 0.012,
+"od": 22,
+"speed_limit_rpm": 48000,
+"width": 7
+}
+},
+{
+"base": "628",
+"popular": true,
+"size": "M8-24-8",
+"specs": {
+"bore": 8,
+"load_dynamic_kn": 3.9,
+"load_static_kn": 1.66,
+"mass_kg": 0.018,
+"od": 24,
+"speed_limit_rpm": 40000,
+"width": 8
+}
+},
+{
+"base": "618/9",
+"popular": false,
+"size": "M9-17-4",
+"specs": {
+"bore": 9,
+"load_dynamic_kn": 0.871,
+"load_static_kn": 0.34,
+"mass_kg": 0.0034,
+"od": 17,
+"speed_limit_rpm": 53000,
+"width": 4
+}
+},
+{
+"base": "619/9",
+"popular": false,
+"size": "M9-20-6",
+"specs": {
+"bore": 9,
+"load_dynamic_kn": 2.34,
+"load_static_kn": 0.98,
+"mass_kg": 0.0076,
+"od": 20,
+"speed_limit_rpm": 50000,
+"width": 6
+}
+},
+{
+"base": "609",
+"popular": true,
+"size": "M9-24-7",
+"specs": {
+"bore": 9,
+"load_dynamic_kn": 3.9,
+"load_static_kn": 1.66,
+"mass_kg": 0.014,
+"od": 24,
+"speed_limit_rpm": 43000,
+"width": 7
+}
+},
+{
+"base": "629",
+"popular": true,
+"size": "M9-26-8",
+"specs": {
+"bore": 9,
+"load_dynamic_kn": 4.75,
+"load_static_kn": 1.96,
+"mass_kg": 0.02,
+"od": 26,
+"speed_limit_rpm": 38000,
+"width": 8
+}
+},
+{
+"base": "61800",
+"popular": false,
+"size": "M10-19-5",
+"specs": {
+"bore": 10,
+"load_dynamic_kn": 1.72,
+"load_static_kn": 0.83,
+"mass_kg": 0.0053,
+"od": 19,
+"speed_limit_rpm": 48000,
+"width": 5
+}
+},
+{
+"base": "61900",
+"popular": false,
+"size": "M10-22-6",
+"specs": {
+"bore": 10,
+"load_dynamic_kn": 2.7,
+"load_static_kn": 1.27,
+"mass_kg": 0.01,
+"od": 22,
+"speed_limit_rpm": 45000,
+"width": 6
+}
+},
+{
+"base": "6000",
+"popular": true,
+"size": "M10-26-8",
+"specs": {
+"bore": 10,
+"load_dynamic_kn": 4.75,
+"load_static_kn": 1.96,
+"mass_kg": 0.019,
+"od": 26,
+"speed_limit_rpm": 40000,
+"width": 8
+}
+},
+{
+"base": "16100",
+"popular": false,
+"size": "M10-28-8",
+"specs": {
+"bore": 10,
+"load_dynamic_kn": 5.07,
+"load_static_kn": 2.36,
+"mass_kg": 0.024,
+"od": 28,
+"speed_limit_rpm": 38000,
+"width": 8
+}
+},
+{
+"base": "6200",
+"popular": true,
+"size": "M10-30-9",
+"specs": {
+"bore": 10,
+"load_dynamic_kn": 5.4,
+"load_static_kn": 2.36,
+"mass_kg": 0.031,
+"od": 30,
+"speed_limit_rpm": 36000,
+"width": 9
+}
+},
+{
+"base": "6300",
+"popular": true,
+"size": "M10-35-11",
+"specs": {
+"bore": 10,
+"load_dynamic_kn": 8.52,
+"load_static_kn": 3.4,
+"mass_kg": 0.053,
+"od": 35,
+"speed_limit_rpm": 32000,
+"width": 11
+}
+}
+],
+"bearing_roller": [
+{
+"base": "NJ 202 ECP",
+"popular": false,
+"size": "M15-35-11",
+"specs": {
+"bore": 15,
+"load_dynamic_kn": 12.5,
+"load_static_kn": 10.2,
+"mass_kg": 0.048,
+"od": 35,
+"speed_limit_rpm": 26000,
+"width": 11
+}
+},
+{
+"base": "NJ 203 ECP",
+"popular": false,
+"size": "M17-40-12",
+"specs": {
+"bore": 17,
+"load_dynamic_kn": 17.2,
+"load_static_kn": 14.3,
+"mass_kg": 0.07,
+"od": 40,
+"speed_limit_rpm": 22000,
+"width": 12
+}
+},
+{
+"base": "NJ 2203 ECP",
+"popular": false,
+"size": "M17-40-16",
+"specs": {
+"bore": 17,
+"load_dynamic_kn": 23.8,
+"load_static_kn": 21.6,
+"mass_kg": 0.093,
+"od": 40,
+"speed_limit_rpm": 22000,
+"width": 16
+}
+},
+{
+"base": "NJ 303 ECP",
+"popular": true,
+"size": "M17-47-14",
+"specs": {
+"bore": 17,
+"load_dynamic_kn": 28.5,
+"load_static_kn": 20.4,
+"mass_kg": 0.12,
+"od": 47,
+"speed_limit_rpm": 20000,
+"width": 14
+}
+},
+{
+"base": "NJ 204 ECP",
+"popular": true,
+"size": "M20-47-14",
+"specs": {
+"bore": 20,
+"load_dynamic_kn": 28.5,
+"load_static_kn": 22,
+"mass_kg": 0.11,
+"od": 47,
+"speed_limit_rpm": 19000,
+"width": 14
+}
+},
+{
+"base": "NJ 2204 ECP",
+"popular": true,
+"size": "M20-47-18",
+"specs": {
+"bore": 20,
+"load_dynamic_kn": 34.5,
+"load_static_kn": 27.5,
+"mass_kg": 0.14,
+"od": 47,
+"speed_limit_rpm": 19000,
+"width": 18
+}
+},
+{
+"base": "NU 304 ECP",
+"popular": true,
+"size": "M20-52-15",
+"specs": {
+"bore": 20,
+"load_dynamic_kn": 35.5,
+"load_static_kn": 26,
+"mass_kg": 0.15,
+"od": 52,
+"speed_limit_rpm": 18000,
+"width": 15
+}
+},
+{
+"base": "NJ 2304 ECP",
+"popular": true,
+"size": "M20-52-21",
+"specs": {
+"bore": 20,
+"load_dynamic_kn": 47.5,
+"load_static_kn": 38,
+"mass_kg": 0.22,
+"od": 52,
+"speed_limit_rpm": 18000,
+"width": 21
+}
+},
+{
+"base": "NU 205 ECP",
+"popular": true,
+"size": "M25-52-15",
+"specs": {
+"bore": 25,
+"load_dynamic_kn": 32.5,
+"load_static_kn": 27,
+"mass_kg": 0.13,
+"od": 52,
+"speed_limit_rpm": 16000,
+"width": 15
+}
+}
+],
+"bearing_tapered": [
+{
+"base": "30302 J2",
+"popular": false,
+"size": "M15-42-14.25",
+"specs": {
+"bore": 15,
+"load_dynamic_kn": 11,
+"od": 42,
+"speed_limit_rpm": 18000,
+"width": 14.25
+}
+},
+{
+"base": "30203 J2",
+"popular": false,
+"size": "M17-40-13.25",
+"specs": {
+"bore": 17,
+"load_dynamic_kn": 11,
+"od": 40,
+"speed_limit_rpm": 18000,
+"width": 13.25
+}
+},
+{
+"base": "30303 J2",
+"popular": false,
+"size": "M17-47-15.25",
+"specs": {
+"bore": 17,
+"load_dynamic_kn": 12,
+"od": 47,
+"speed_limit_rpm": 16000,
+"width": 15.25
+}
+},
+{
+"base": "32303 J2/Q",
+"popular": false,
+"size": "M17-47-20.25",
+"specs": {
+"bore": 17,
+"load_dynamic_kn": 16,
+"od": 47,
+"speed_limit_rpm": 16000,
+"width": 20.25
+}
+},
+{
+"base": "32004 X/Q",
+"popular": false,
+"size": "M20-42-15",
+"specs": {
+"bore": 20,
+"load_dynamic_kn": 12,
+"od": 42,
+"speed_limit_rpm": 16000,
+"width": 15
+}
+},
+{
+"base": "30204 J2/Q",
+"popular": false,
+"size": "M20-47-15.25",
+"specs": {
+"bore": 20,
+"load_dynamic_kn": 12,
+"od": 47,
+"speed_limit_rpm": 15000,
+"width": 15.25
+}
+},
+{
+"base": "30304 J2/Q",
+"popular": false,
+"size": "M20-52-16.25",
+"specs": {
+"bore": 20,
+"load_dynamic_kn": 13,
+"od": 52,
+"speed_limit_rpm": 14000,
+"width": 16.25
+}
+},
+{
+"base": "32304 J2/Q",
+"popular": false,
+"size": "M20-52-22.25",
+"specs": {
+"bore": 20,
+"load_dynamic_kn": 18,
+"od": 52,
+"speed_limit_rpm": 14000,
+"width": 22.25
+}
+},
+{
+"base": "320/22 X",
+"popular": false,
+"size": "M22-44-15",
+"specs": {
+"bore": 22,
+"load_dynamic_kn": 11.5,
+"od": 44,
+"speed_limit_rpm": 15000,
+"width": 15
+}
+},
+{
+"base": "32005 X/Q",
+"popular": false,
+"size": "M25-47-15",
+"specs": {
+"bore": 25,
+"load_dynamic_kn": 11.5,
+"od": 47,
+"speed_limit_rpm": 14000,
+"width": 15
+}
+},
+{
+"base": "30205 J2/Q",
+"popular": false,
+"size": "M25-52-16.25",
+"specs": {
+"bore": 25,
+"load_dynamic_kn": 13,
+"od": 52,
+"speed_limit_rpm": 13000,
+"width": 16.25
+}
+},
+{
+"base": "32205 BJ2/Q",
+"popular": false,
+"size": "M25-52-19.25",
+"specs": {
+"bore": 25,
+"load_dynamic_kn": 15,
+"od": 52,
+"speed_limit_rpm": 13000,
+"width": 19.25
+}
+},
+{
+"base": "33205/Q",
+"popular": false,
+"size": "M25-52-22",
+"specs": {
+"bore": 25,
+"load_dynamic_kn": 18,
+"od": 52,
+"speed_limit_rpm": 13000,
+"width": 22
+}
+},
+{
+"base": "30305 J2/Q",
+"popular": false,
+"size": "M25-62-18.25",
+"specs": {
+"bore": 25,
+"load_dynamic_kn": 15,
+"od": 62,
+"speed_limit_rpm": 12000,
+"width": 18.25
+}
+},
+{
+"base": "32305 J2",
+"popular": false,
+"size": "M25-62-25.25",
+"specs": {
+"bore": 25,
+"load_dynamic_kn": 20,
+"od": 62,
+"speed_limit_rpm": 12000,
+"width": 25.25
+}
+},
+{
+"base": "320/28 X/Q",
+"popular": false,
+"size": "M28-52-16",
+"specs": {
+"bore": 28,
+"load_dynamic_kn": 12,
+"od": 52,
+"speed_limit_rpm": 13000,
+"width": 16
+}
+},
+{
+"base": "302/28 J2",
+"popular": false,
+"size": "M28-58-17.25",
+"specs": {
+"bore": 28,
+"load_dynamic_kn": 14,
+"od": 58,
+"speed_limit_rpm": 12000,
+"width": 17.25
+}
+},
+{
+"base": "322/28 BJ2/Q",
+"popular": false,
+"size": "M28-58-20.25",
+"specs": {
+"bore": 28,
+"load_dynamic_kn": 16,
+"od": 58,
+"speed_limit_rpm": 12000,
+"width": 20.25
+}
+},
+{
+"base": "32006 X/Q",
+"popular": false,
+"size": "M30-55-17",
+"specs": {
+"bore": 30,
+"load_dynamic_kn": 13,
+"od": 55,
+"speed_limit_rpm": 12000,
+"width": 17
+}
+},
+{
+"base": "30206 J2/Q",
+"popular": false,
+"size": "M30-62-17.25",
+"specs": {
+"bore": 30,
+"load_dynamic_kn": 14,
+"od": 62,
+"speed_limit_rpm": 11000,
+"width": 17.25
+}
+},
+{
+"base": "32206 J2/Q",
+"popular": false,
+"size": "M30-62-21.25",
+"specs": {
+"bore": 30,
+"load_dynamic_kn": 17,
+"od": 62,
+"speed_limit_rpm": 11000,
+"width": 21.25
+}
+},
+{
+"base": "33206/Q",
+"popular": false,
+"size": "M30-62-25",
+"specs": {
+"bore": 30,
+"load_dynamic_kn": 19.5,
+"od": 62,
+"speed_limit_rpm": 11000,
+"width": 25
+}
+},
+{
+"base": "30306 J2/Q",
+"popular": false,
+"size": "M30-72-20.75",
+"specs": {
+"bore": 30,
+"load_dynamic_kn": 16,
+"od": 72,
+"speed_limit_rpm": 10000,
+"width": 20.75
+}
+},
+{
+"base": "32306 J2/Q",
+"popular": false,
+"size": "M30-72-28.75",
+"specs": {
+"bore": 30,
+"load_dynamic_kn": 23,
+"od": 72,
+"speed_limit_rpm": 10000,
+"width": 28.75
+}
+},
+{
+"base": "JL 26749 F/710",
+"popular": false,
+"size": "M32-53-14.5",
+"specs": {
+"bore": 32,
+"load_dynamic_kn": 11.5,
+"od": 53,
+"speed_limit_rpm": 13000,
+"width": 14.5
+}
+},
+{
+"base": "320/32 X/Q",
+"popular": false,
+"size": "M32-58-17",
+"specs": {
+"bore": 32,
+"load_dynamic_kn": 13,
+"od": 58,
+"speed_limit_rpm": 11000,
+"width": 17
+}
+}
+],
+"button_head": [
+{
+"size": "M3-0.5",
+"specs": {
+"head_diameter": 5.7,
+"head_height": 1.65,
+"lengths": [
+6,
+8,
+10,
+12,
+16,
+20,
+25,
+30
+],
+"major": 3,
+"pitch": 0.5,
+"thread": "M3"
+}
+},
+{
+"size": "M4-0.7",
+"specs": {
+"head_diameter": 7.6,
+"head_height": 2.2,
+"lengths": [
+6,
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40
+],
+"major": 4,
+"pitch": 0.7,
+"thread": "M4"
+}
+},
+{
+"size": "M5-0.8",
+"specs": {
+"head_diameter": 9.5,
+"head_height": 2.75,
+"lengths": [
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50
+],
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"head_diameter": 10.5,
+"head_height": 3.3,
+"lengths": [
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60
+],
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"head_diameter": 14,
+"head_height": 4.4,
+"lengths": [
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80
+],
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"head_diameter": 17.5,
+"head_height": 5.5,
+"lengths": [
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100
+],
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M12-1.75",
+"specs": {
+"head_diameter": 21,
+"head_height": 6.6,
+"lengths": [
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100
+],
+"major": 12,
+"pitch": 1.75,
+"thread": "M12"
+}
+},
+{
+"size": "M16-2",
+"specs": {
+"head_diameter": 28,
+"head_height": 8.8,
+"lengths": [
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100
+],
+"major": 16,
+"pitch": 2,
+"thread": "M16"
+}
+}
+],
+"cap_nut": [
+{
+"size": "M4-0.7",
+"specs": {
+"across_flats": 7,
+"height": 3.2,
+"major": 4,
+"pitch": 0.7,
+"thread": "M4"
+}
+},
+{
+"size": "M5-0.8",
+"specs": {
+"across_flats": 8,
+"height": 4,
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"across_flats": 10,
+"height": 5,
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"across_flats": 13,
+"height": 6.5,
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"across_flats": 16,
+"height": 8.8,
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M12-1.75",
+"specs": {
+"across_flats": 18,
+"height": 10,
+"major": 12,
+"pitch": 1.75,
+"thread": "M12"
+}
+},
+{
+"size": "M14-2",
+"specs": {
+"across_flats": 21,
+"height": 11,
+"major": 14,
+"pitch": 2,
+"thread": "M14"
+}
+},
+{
+"size": "M16-2",
+"specs": {
+"across_flats": 24,
+"height": 13,
+"major": 16,
+"pitch": 2,
+"thread": "M16"
+}
+},
+{
+"size": "M18-2.5",
+"specs": {
+"across_flats": 27,
+"height": 15,
+"major": 18,
+"pitch": 2.5,
+"thread": "M18"
+}
+},
+{
+"size": "M20-2.5",
+"specs": {
+"across_flats": 30,
+"height": 16,
+"major": 20,
+"pitch": 2.5,
+"thread": "M20"
+}
+},
+{
+"size": "M22-2.5",
+"specs": {
+"across_flats": 34,
+"height": 18,
+"major": 22,
+"pitch": 2.5,
+"thread": "M22"
+}
+},
+{
+"size": "M24-3",
+"specs": {
+"across_flats": 36,
+"height": 19,
+"major": 24,
+"pitch": 3,
+"thread": "M24"
+}
+}
+],
+"countersunk": [
+{
+"size": "M3-0.5",
+"specs": {
+"head_diameter": 6,
+"head_height": 1.7,
+"lengths": [
+8,
+10,
+12,
+16,
+20,
+25,
+30
+],
+"major": 3,
+"pitch": 0.5,
+"thread": "M3"
+}
+},
+{
+"size": "M4-0.7",
+"specs": {
+"head_diameter": 8,
+"head_height": 2.3,
+"lengths": [
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40
+],
+"major": 4,
+"pitch": 0.7,
+"thread": "M4"
+}
+},
+{
+"size": "M5-0.8",
+"specs": {
+"head_diameter": 10,
+"head_height": 2.8,
+"lengths": [
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+50
+],
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"head_diameter": 12,
+"head_height": 3.3,
+"lengths": [
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+50,
+60
+],
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"head_diameter": 16,
+"head_height": 4.4,
+"lengths": [
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+50,
+60,
+70,
+80
+],
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"head_diameter": 20,
+"head_height": 5.5,
+"lengths": [
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+50,
+60,
+70,
+80,
+90,
+100
+],
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M12-1.75",
+"specs": {
+"head_diameter": 24,
+"head_height": 6.5,
+"lengths": [
+20,
+25,
+30,
+35,
+40,
+50,
+60,
+70,
+80,
+90,
+100
+],
+"major": 12,
+"pitch": 1.75,
+"thread": "M12"
+}
+},
+{
+"size": "M14-2",
+"specs": {
+"head_diameter": 27,
+"head_height": 7,
+"lengths": [
+25,
+30,
+35,
+40,
+50,
+60,
+70,
+80,
+90,
+100
+],
+"major": 14,
+"pitch": 2,
+"thread": "M14"
+}
+},
+{
+"size": "M16-2",
+"specs": {
+"head_diameter": 30,
+"head_height": 7.5,
+"lengths": [
+30,
+35,
+40,
+50,
+60,
+70,
+80,
+90,
+100
+],
+"major": 16,
+"pitch": 2,
+"thread": "M16"
+}
+},
+{
+"size": "M18-2.5",
+"specs": {
+"head_diameter": 33,
+"head_height": 8,
+"lengths": [
+35,
+40,
+50,
+60,
+70,
+80,
+90,
+100
+],
+"major": 18,
+"pitch": 2.5,
+"thread": "M18"
+}
+},
+{
+"size": "M20-2.5",
+"specs": {
+"head_diameter": 36,
+"head_height": 8.5,
+"lengths": [
+35,
+40,
+50,
+60,
+70,
+80,
+90,
+100
+],
+"major": 20,
+"pitch": 2.5,
+"thread": "M20"
+}
+},
+{
+"size": "M22-2.5",
+"specs": {
+"head_diameter": 36,
+"head_height": 13.1,
+"lengths": [
+40,
+50,
+60,
+70,
+80,
+90,
+100
+],
+"major": 22,
+"pitch": 2.5,
+"thread": "M22"
+}
+},
+{
+"size": "M24-3",
+"specs": {
+"head_diameter": 39,
+"head_height": 14,
+"lengths": [
+50,
+60,
+70,
+80,
+90,
+100
+],
+"major": 24,
+"pitch": 3,
+"thread": "M24"
+}
+}
+],
+"external_snap_ring": [
+{
+"size": "3",
+"specs": {
+"groove": 2.8,
+"od": 2.7,
+"shaft": 3,
+"width": 0.4
+}
+},
+{
+"size": "4",
+"specs": {
+"groove": 3.8,
+"od": 3.7,
+"shaft": 4,
+"width": 0.4
+}
+},
+{
+"size": "5",
+"specs": {
+"groove": 4.8,
+"od": 4.7,
+"shaft": 5,
+"width": 0.6
+}
+},
+{
+"size": "6",
+"specs": {
+"groove": 5.7,
+"od": 5.6,
+"shaft": 6,
+"width": 0.7
+}
+},
+{
+"size": "7",
+"specs": {
+"groove": 6.7,
+"od": 6.5,
+"shaft": 7,
+"width": 0.8
+}
+},
+{
+"size": "8",
+"specs": {
+"groove": 7.6,
+"od": 7.4,
+"shaft": 8,
+"width": 0.8
+}
+},
+{
+"size": "9",
+"specs": {
+"groove": 8.6,
+"od": 8.4,
+"shaft": 9,
+"width": 1
+}
+},
+{
+"size": "10",
+"specs": {
+"groove": 9.6,
+"od": 9.3,
+"shaft": 10,
+"width": 1
+}
+},
+{
+"size": "11",
+"specs": {
+"groove": 10.5,
+"od": 10.2,
+"shaft": 11,
+"width": 1
+}
+},
+{
+"size": "12",
+"specs": {
+"groove": 11.5,
+"od": 11,
+"shaft": 12,
+"width": 1
+}
+},
+{
+"size": "13",
+"specs": {
+"groove": 12.4,
+"od": 11.9,
+"shaft": 13,
+"width": 1
+}
+},
+{
+"size": "14",
+"specs": {
+"groove": 13.4,
+"od": 12.9,
+"shaft": 14,
+"width": 1
+}
+},
+{
+"size": "15",
+"specs": {
+"groove": 14.3,
+"od": 13.8,
+"shaft": 15,
+"width": 1
+}
+},
+{
+"size": "16",
+"specs": {
+"groove": 15.2,
+"od": 14.7,
+"shaft": 16,
+"width": 1
+}
+},
+{
+"size": "17",
+"specs": {
+"groove": 16.2,
+"od": 15.7,
+"shaft": 17,
+"width": 1
+}
+},
+{
+"size": "18",
+"specs": {
+"groove": 17,
+"od": 16.5,
+"shaft": 18,
+"width": 1.2
+}
+},
+{
+"size": "19",
+"specs": {
+"groove": 18,
+"od": 17.5,
+"shaft": 19,
+"width": 1.2
+}
+},
+{
+"size": "20",
+"specs": {
+"groove": 19,
+"od": 18.5,
+"shaft": 20,
+"width": 1.2
+}
+},
+{
+"size": "21",
+"specs": {
+"groove": 20,
+"od": 19.5,
+"shaft": 21,
+"width": 1.2
+}
+},
+{
+"size": "22",
+"specs": {
+"groove": 21,
+"od": 20.5,
+"shaft": 22,
+"width": 1.2
+}
+},
+{
+"size": "24",
+"specs": {
+"groove": 22.9,
+"od": 22.2,
+"shaft": 24,
+"width": 1.2
+}
+},
+{
+"size": "25",
+"specs": {
+"groove": 23.9,
+"od": 23.2,
+"shaft": 25,
+"width": 1.2
+}
+},
+{
+"size": "26",
+"specs": {
+"groove": 24.9,
+"od": 24.2,
+"shaft": 26,
+"width": 1.2
+}
+},
+{
+"size": "28",
+"specs": {
+"groove": 26.6,
+"od": 25.9,
+"shaft": 28,
+"width": 1.5
+}
+},
+{
+"size": "29",
+"specs": {
+"groove": 27.6,
+"od": 26.9,
+"shaft": 29,
+"width": 1.5
+}
+},
+{
+"size": "30",
+"specs": {
+"groove": 28.6,
+"od": 27.9,
+"shaft": 30,
+"width": 1.5
+}
+},
+{
+"size": "32",
+"specs": {
+"groove": 30.3,
+"od": 29.6,
+"shaft": 32,
+"width": 1.5
+}
+},
+{
+"size": "34",
+"specs": {
+"groove": 32.3,
+"od": 31.5,
+"shaft": 34,
+"width": 1.5
+}
+},
+{
+"size": "35",
+"specs": {
+"groove": 33,
+"od": 32.2,
+"shaft": 35,
+"width": 1.5
+}
+},
+{
+"size": "36",
+"specs": {
+"groove": 34,
+"od": 33.2,
+"shaft": 36,
+"width": 1.75
+}
+},
+{
+"size": "38",
+"specs": {
+"groove": 36,
+"od": 35.2,
+"shaft": 38,
+"width": 1.75
+}
+},
+{
+"size": "40",
+"specs": {
+"groove": 37.5,
+"od": 36.5,
+"shaft": 40,
+"width": 1.75
+}
+},
+{
+"size": "42",
+"specs": {
+"groove": 39.5,
+"od": 38.5,
+"shaft": 42,
+"width": 1.75
+}
+},
+{
+"size": "45",
+"specs": {
+"groove": 42.5,
+"od": 41.5,
+"shaft": 45,
+"width": 1.75
+}
+},
+{
+"size": "48",
+"specs": {
+"groove": 45.5,
+"od": 44.5,
+"shaft": 48,
+"width": 2
+}
+},
+{
+"size": "50",
+"specs": {
+"groove": 47,
+"od": 45.8,
+"shaft": 50,
+"width": 2
+}
+},
+{
+"size": "52",
+"specs": {
+"groove": 49,
+"od": 47.8,
+"shaft": 52,
+"width": 2
+}
+},
+{
+"size": "55",
+"specs": {
+"groove": 52,
+"od": 50.8,
+"shaft": 55,
+"width": 2
+}
+},
+{
+"size": "56",
+"specs": {
+"groove": 53,
+"od": 51.8,
+"shaft": 56,
+"width": 2
+}
+},
+{
+"size": "58",
+"specs": {
+"groove": 55,
+"od": 53.8,
+"shaft": 58,
+"width": 2
+}
+},
+{
+"size": "60",
+"specs": {
+"groove": 57,
+"od": 55.8,
+"shaft": 60,
+"width": 2
+}
+},
+{
+"size": "62",
+"specs": {
+"groove": 59,
+"od": 57.8,
+"shaft": 62,
+"width": 2
+}
+},
+{
+"size": "63",
+"specs": {
+"groove": 60,
+"od": 58.8,
+"shaft": 63,
+"width": 2
+}
+},
+{
+"size": "65",
+"specs": {
+"groove": 62,
+"od": 60.8,
+"shaft": 65,
+"width": 2.5
+}
+},
+{
+"size": "68",
+"specs": {
+"groove": 65,
+"od": 63.5,
+"shaft": 68,
+"width": 2.5
+}
+},
+{
+"size": "70",
+"specs": {
+"groove": 67,
+"od": 65.5,
+"shaft": 70,
+"width": 2.5
+}
+},
+{
+"size": "72",
+"specs": {
+"groove": 69,
+"od": 67.5,
+"shaft": 72,
+"width": 2.5
+}
+},
+{
+"size": "75",
+"specs": {
+"groove": 72,
+"od": 70.5,
+"shaft": 75,
+"width": 2.5
+}
+},
+{
+"size": "78",
+"specs": {
+"groove": 75,
+"od": 73.5,
+"shaft": 78,
+"width": 2.5
+}
+},
+{
+"size": "80",
+"specs": {
+"groove": 76.5,
+"od": 74.5,
+"shaft": 80,
+"width": 2.5
+}
+},
+{
+"size": "82",
+"specs": {
+"groove": 78.5,
+"od": 76.5,
+"shaft": 82,
+"width": 2.5
+}
+},
+{
+"size": "85",
+"specs": {
+"groove": 81.5,
+"od": 79.5,
+"shaft": 85,
+"width": 3
+}
+},
+{
+"size": "88",
+"specs": {
+"groove": 84.5,
+"od": 82.5,
+"shaft": 88,
+"width": 3
+}
+},
+{
+"size": "90",
+"specs": {
+"groove": 86.5,
+"od": 84.5,
+"shaft": 90,
+"width": 3
+}
+},
+{
+"size": "95",
+"specs": {
+"groove": 91.5,
+"od": 89.5,
+"shaft": 95,
+"width": 3
+}
+},
+{
+"size": "100",
+"specs": {
+"groove": 96.5,
+"od": 94.5,
+"shaft": 100,
+"width": 3
+}
+},
+{
+"size": "105",
+"specs": {
+"groove": 101,
+"od": 98,
+"shaft": 105,
+"width": 4
+}
+},
+{
+"size": "110",
+"specs": {
+"groove": 106,
+"od": 103,
+"shaft": 110,
+"width": 4
+}
+},
+{
+"size": "115",
+"specs": {
+"groove": 111,
+"od": 108,
+"shaft": 115,
+"width": 4
+}
+},
+{
+"size": "120",
+"specs": {
+"groove": 116,
+"od": 113,
+"shaft": 120,
+"width": 4
+}
+},
+{
+"size": "125",
+"specs": {
+"groove": 121,
+"od": 118,
+"shaft": 125,
+"width": 4
+}
+},
+{
+"size": "130",
+"specs": {
+"groove": 126,
+"od": 123,
+"shaft": 130,
+"width": 4
+}
+},
+{
+"size": "135",
+"specs": {
+"groove": 131,
+"od": 128,
+"shaft": 135,
+"width": 4
+}
+},
+{
+"size": "140",
+"specs": {
+"groove": 136,
+"od": 133,
+"shaft": 140,
+"width": 4
+}
+},
+{
+"size": "145",
+"specs": {
+"groove": 141,
+"od": 138,
+"shaft": 145,
+"width": 4
+}
+},
+{
+"size": "150",
+"specs": {
+"groove": 145,
+"od": 142,
+"shaft": 150,
+"width": 4
+}
+},
+{
+"size": "155",
+"specs": {
+"groove": 150,
+"od": 146,
+"shaft": 155,
+"width": 4
+}
+},
+{
+"size": "160",
+"specs": {
+"groove": 155,
+"od": 151,
+"shaft": 160,
+"width": 4
+}
+},
+{
+"size": "165",
+"specs": {
+"groove": 160,
+"od": 155.5,
+"shaft": 165,
+"width": 4
+}
+},
+{
+"size": "170",
+"specs": {
+"groove": 165,
+"od": 160.5,
+"shaft": 170,
+"width": 4
+}
+},
+{
+"size": "175",
+"specs": {
+"groove": 170,
+"od": 165.5,
+"shaft": 175,
+"width": 4
+}
+},
+{
+"size": "180",
+"specs": {
+"groove": 175,
+"od": 170.5,
+"shaft": 180,
+"width": 4
+}
+},
+{
+"size": "185",
+"specs": {
+"groove": 180,
+"od": 175.5,
+"shaft": 185,
+"width": 4
+}
+},
+{
+"size": "190",
+"specs": {
+"groove": 185,
+"od": 180.5,
+"shaft": 190,
+"width": 4
+}
+},
+{
+"size": "195",
+"specs": {
+"groove": 190,
+"od": 185.5,
+"shaft": 195,
+"width": 4
+}
+},
+{
+"size": "200",
+"specs": {
+"groove": 195,
+"od": 190.5,
+"shaft": 200,
+"width": 4
+}
+},
+{
+"size": "210",
+"specs": {
+"groove": 204,
+"od": 198,
+"shaft": 210,
+"width": 5
+}
+},
+{
+"size": "220",
+"specs": {
+"groove": 214,
+"od": 208,
+"shaft": 220,
+"width": 5
+}
+},
+{
+"size": "230",
+"specs": {
+"groove": 224,
+"od": 218,
+"shaft": 230,
+"width": 5
+}
+},
+{
+"size": "240",
+"specs": {
+"groove": 234,
+"od": 228,
+"shaft": 240,
+"width": 5
+}
+},
+{
+"size": "250",
+"specs": {
+"groove": 244,
+"od": 238,
+"shaft": 250,
+"width": 5
+}
+},
+{
+"size": "260",
+"specs": {
+"groove": 252,
+"od": 245,
+"shaft": 260,
+"width": 5
+}
+},
+{
+"size": "270",
+"specs": {
+"groove": 262,
+"od": 255,
+"shaft": 270,
+"width": 5
+}
+},
+{
+"size": "280",
+"specs": {
+"groove": 272,
+"od": 265,
+"shaft": 280,
+"width": 5
+}
+},
+{
+"size": "290",
+"specs": {
+"groove": 282,
+"od": 275,
+"shaft": 290,
+"width": 5
+}
+},
+{
+"size": "300",
+"specs": {
+"groove": 292,
+"od": 285,
+"shaft": 300,
+"width": 5
+}
+}
+],
+"flange_nut": [
+{
+"size": "M5-0.8",
+"specs": {
+"across_flats": 8,
+"height": 5,
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"across_flats": 10,
+"height": 6,
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"across_flats": 13,
+"height": 8,
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M8-1",
+"specs": {
+"across_flats": 13,
+"height": 8,
+"major": 8,
+"pitch": 1,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"across_flats": 15,
+"height": 10,
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M10-1.25",
+"specs": {
+"across_flats": 15,
+"height": 10,
+"major": 10,
+"pitch": 1.25,
+"thread": "M10"
+}
+},
+{
+"size": "M10-1",
+"specs": {
+"across_flats": 15,
+"height": 10,
+"major": 10,
+"pitch": 1,
+"thread": "M10"
+}
+},
+{
+"size": "M12-1.75",
+"specs": {
+"across_flats": 18,
+"height": 12,
+"major": 12,
+"pitch": 1.75,
+"thread": "M12"
+}
+},
+{
+"size": "M12-1.5",
+"specs": {
+"across_flats": 18,
+"height": 12,
+"major": 12,
+"pitch": 1.5,
+"thread": "M12"
+}
+},
+{
+"size": "M14-2",
+"specs": {
+"across_flats": 21,
+"height": 14,
+"major": 14,
+"pitch": 2,
+"thread": "M14"
+}
+},
+{
+"size": "M14-1.5",
+"specs": {
+"across_flats": 21,
+"height": 14,
+"major": 14,
+"pitch": 1.5,
+"thread": "M14"
+}
+},
+{
+"size": "M16-2",
+"specs": {
+"across_flats": 24,
+"height": 16,
+"major": 16,
+"pitch": 2,
+"thread": "M16"
+}
+},
+{
+"size": "M16-1.5",
+"specs": {
+"across_flats": 24,
+"height": 16,
+"major": 16,
+"pitch": 1.5,
+"thread": "M16"
+}
+},
+{
+"size": "M20-2.5",
+"specs": {
+"across_flats": 30,
+"height": 20,
+"major": 20,
+"pitch": 2.5,
+"thread": "M20"
+}
+},
+{
+"size": "M20-1.5",
+"specs": {
+"across_flats": 30,
+"height": 20,
+"major": 20,
+"pitch": 1.5,
+"thread": "M20"
+}
+}
+],
+"heat_set": [
+{
+"size": "M2-0.4-3",
+"specs": {
+"hole": 3.2,
+"length": 3,
+"major": 2,
+"min_wall": 1.3,
+"od": 3.6,
+"pitch": 0.4,
+"thread": "M2"
+}
+},
+{
+"size": "M3-0.5-5.7",
+"specs": {
+"hole": 4,
+"length": 5.7,
+"major": 3,
+"min_wall": 1.6,
+"od": 4.6,
+"pitch": 0.5,
+"thread": "M3"
+}
+},
+{
+"size": "M4-0.7-8.1",
+"specs": {
+"hole": 5.7,
+"length": 8.1,
+"major": 4,
+"min_wall": 2.1,
+"od": 6.3,
+"pitch": 0.7,
+"thread": "M4"
+}
+},
+{
+"size": "M5-0.8-9.5",
+"specs": {
+"hole": 6.5,
+"length": 9.5,
+"major": 5,
+"min_wall": 2.6,
+"od": 7.1,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M5-0.8-5.8",
+"specs": {
+"hole": 6.5,
+"length": 5.8,
+"major": 5,
+"min_wall": 2.6,
+"od": 7.1,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1-12.7",
+"specs": {
+"hole": 8.1,
+"length": 12.7,
+"major": 6,
+"min_wall": 3.3,
+"od": 8.7,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25-12.7",
+"specs": {
+"hole": 9.7,
+"length": 12.7,
+"major": 8,
+"min_wall": 4.5,
+"od": 10.2,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5-12.7",
+"specs": {
+"hole": 12,
+"length": 12.7,
+"major": 10,
+"min_wall": 6,
+"od": 12.6,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M1.6-0.35-2.5",
+"specs": {
+"hole": 2.2,
+"length": 1.6,
+"major": 1.6,
+"min_wall": 1.3,
+"od": 2.5,
+"pitch": 0.35,
+"thread": "M1.6"
+}
+},
+{
+"size": "M2.5-0.45-4",
+"specs": {
+"hole": 4,
+"length": 4,
+"major": 2.5,
+"min_wall": 1.6,
+"od": 4.6,
+"pitch": 0.45,
+"thread": "M2.5"
+}
+},
+{
+"size": "M3-0.5-3",
+"specs": {
+"hole": 4,
+"length": 3,
+"major": 3,
+"min_wall": 1.6,
+"od": 4.6,
+"pitch": 0.5,
+"thread": "M3"
+}
+},
+{
+"size": "M3-0.5-4",
+"specs": {
+"hole": 4.4,
+"length": 4,
+"major": 3,
+"min_wall": 1.6,
+"od": 5,
+"pitch": 0.5,
+"thread": "M3"
+}
+},
+{
+"size": "M4-0.7-4",
+"specs": {
+"hole": 5.7,
+"length": 4,
+"major": 4,
+"min_wall": 2.1,
+"od": 6.3,
+"pitch": 0.7,
+"thread": "M4"
+}
+}
+],
+"hex_bolt": [
+{
+"size": "M1.6-0.35",
+"specs": {
+"head_height": 1.3,
+"lengths": [
+2,
+3,
+4,
+5,
+6,
+8,
+10,
+12,
+16
+],
+"major": 1.6,
+"pitch": 0.35,
+"thread": "M1.6"
+}
+},
+{
+"size": "M2-0.4",
+"specs": {
+"head_height": 1.6,
+"lengths": [
+4,
+5,
+6,
+8,
+10,
+12,
+16,
+20
+],
+"major": 2,
+"pitch": 0.4,
+"thread": "M2"
+}
+},
+{
+"size": "M2.5-0.45",
+"specs": {
+"head_height": 1.9,
+"lengths": [
+5,
+6,
+8,
+10,
+12,
+16,
+20,
+25
+],
+"major": 2.5,
+"pitch": 0.45,
+"thread": "M2.5"
+}
+},
+{
+"size": "M3-0.5",
+"specs": {
+"head_height": 2.2,
+"lengths": [
+5,
+6,
+8,
+10,
+12,
+16,
+20,
+25,
+30
+],
+"major": 3,
+"pitch": 0.5,
+"thread": "M3"
+}
+},
+{
+"size": "M3.5-0.6",
+"specs": {
+"head_height": 2.6,
+"lengths": [
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35
+],
+"major": 3.5,
+"pitch": 0.6,
+"thread": "M3.5"
+}
+},
+{
+"size": "M4-0.7",
+"specs": {
+"head_height": 3,
+"lengths": [
+6,
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40
+],
+"major": 4,
+"pitch": 0.7,
+"thread": "M4"
+}
+},
+{
+"size": "M5-0.8",
+"specs": {
+"head_height": 3.74,
+"lengths": [
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50
+],
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"head_height": 4.24,
+"lengths": [
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60
+],
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"head_height": 5.54,
+"lengths": [
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80
+],
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"head_height": 6.69,
+"lengths": [
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100
+],
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M12-1.75",
+"specs": {
+"head_height": 7.79,
+"lengths": [
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120
+],
+"major": 12,
+"pitch": 1.75,
+"thread": "M12"
+}
+},
+{
+"size": "M14-2",
+"specs": {
+"head_height": 9.09,
+"lengths": [
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140
+],
+"major": 14,
+"pitch": 2,
+"thread": "M14"
+}
+},
+{
+"size": "M16-2",
+"specs": {
+"head_height": 10.29,
+"lengths": [
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150
+],
+"major": 16,
+"pitch": 2,
+"thread": "M16"
+}
+},
+{
+"size": "M18-2.5",
+"specs": {
+"head_height": 11.85,
+"lengths": [
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 18,
+"pitch": 2.5,
+"thread": "M18"
+}
+},
+{
+"size": "M20-2.5",
+"specs": {
+"head_height": 12.85,
+"lengths": [
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160
+],
+"major": 20,
+"pitch": 2.5,
+"thread": "M20"
+}
+},
+{
+"size": "M22-2.5",
+"specs": {
+"head_height": 14.35,
+"lengths": [
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 22,
+"pitch": 2.5,
+"thread": "M22"
+}
+},
+{
+"size": "M24-3",
+"specs": {
+"head_height": 15.35,
+"lengths": [
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180
+],
+"major": 24,
+"pitch": 3,
+"thread": "M24"
+}
+},
+{
+"size": "M27-3",
+"specs": {
+"head_height": 17.35,
+"lengths": [
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100
+],
+"major": 27,
+"pitch": 3,
+"thread": "M27"
+}
+},
+{
+"size": "M30-3.5",
+"specs": {
+"head_height": 19.12,
+"lengths": [
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 30,
+"pitch": 3.5,
+"thread": "M30"
+}
+},
+{
+"size": "M33-3.5",
+"specs": {
+"head_height": 21.42,
+"lengths": [
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 33,
+"pitch": 3.5,
+"thread": "M33"
+}
+},
+{
+"size": "M36-4",
+"specs": {
+"head_height": 22.95,
+"lengths": [
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 36,
+"pitch": 4,
+"thread": "M36"
+}
+},
+{
+"size": "M39-4",
+"specs": {
+"head_height": 25.42,
+"lengths": [
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 39,
+"pitch": 4,
+"thread": "M39"
+}
+},
+{
+"size": "M42-4.5",
+"specs": {
+"head_height": 26.42,
+"lengths": [
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 42,
+"pitch": 4.5,
+"thread": "M42"
+}
+},
+{
+"size": "M45-4.5",
+"specs": {
+"head_height": 28.42,
+"lengths": [
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 45,
+"pitch": 4.5,
+"thread": "M45"
+}
+},
+{
+"size": "M48-5",
+"specs": {
+"head_height": 30.42,
+"lengths": [
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 48,
+"pitch": 5,
+"thread": "M48"
+}
+},
+{
+"size": "M52-5",
+"specs": {
+"head_height": 33.5,
+"lengths": [
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 52,
+"pitch": 5,
+"thread": "M52"
+}
+},
+{
+"size": "M56-5.5",
+"specs": {
+"head_height": 35.5,
+"lengths": [
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 56,
+"pitch": 5.5,
+"thread": "M56"
+}
+},
+{
+"size": "M60-5.5",
+"specs": {
+"head_height": 38.5,
+"lengths": [
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 60,
+"pitch": 5.5,
+"thread": "M60"
+}
+},
+{
+"size": "M64-6",
+"specs": {
+"head_height": 40.5,
+"lengths": [
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 64,
+"pitch": 6,
+"thread": "M64"
+}
+}
+],
+"hex_nut": [
+{
+"size": "M1.6-0.35",
+"specs": {
+"across_flats": 3.2,
+"height": 1.3,
+"major": 1.6,
+"pitch": 0.35,
+"thread": "M1.6"
+}
+},
+{
+"size": "M2-0.4",
+"specs": {
+"across_flats": 4,
+"height": 1.6,
+"major": 2,
+"pitch": 0.4,
+"thread": "M2"
+}
+},
+{
+"size": "M2.5-0.45",
+"specs": {
+"across_flats": 5,
+"height": 2,
+"major": 2.5,
+"pitch": 0.45,
+"thread": "M2.5"
+}
+},
+{
+"size": "M3-0.5",
+"specs": {
+"across_flats": 5.5,
+"height": 2.4,
+"major": 3,
+"pitch": 0.5,
+"thread": "M3"
+}
+},
+{
+"size": "M3.5-0.6",
+"specs": {
+"across_flats": 6,
+"height": 2.8,
+"major": 3.5,
+"pitch": 0.6,
+"thread": "M3.5"
+}
+},
+{
+"size": "M4-0.7",
+"specs": {
+"across_flats": 7,
+"height": 3.2,
+"major": 4,
+"pitch": 0.7,
+"thread": "M4"
+}
+},
+{
+"size": "M5-0.8",
+"specs": {
+"across_flats": 8,
+"height": 4.7,
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"across_flats": 10,
+"height": 5.2,
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"across_flats": 13,
+"height": 6.8,
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"across_flats": 16,
+"height": 8.4,
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M12-1.75",
+"specs": {
+"across_flats": 18,
+"height": 10.8,
+"major": 12,
+"pitch": 1.75,
+"thread": "M12"
+}
+},
+{
+"size": "M14-2",
+"specs": {
+"across_flats": 21,
+"height": 12.8,
+"major": 14,
+"pitch": 2,
+"thread": "M14"
+}
+},
+{
+"size": "M16-2",
+"specs": {
+"across_flats": 24,
+"height": 14.8,
+"major": 16,
+"pitch": 2,
+"thread": "M16"
+}
+},
+{
+"size": "M18-2.5",
+"specs": {
+"across_flats": 27,
+"height": 15.8,
+"major": 18,
+"pitch": 2.5,
+"thread": "M18"
+}
+},
+{
+"size": "M20-2.5",
+"specs": {
+"across_flats": 30,
+"height": 18,
+"major": 20,
+"pitch": 2.5,
+"thread": "M20"
+}
+},
+{
+"size": "M22-2.5",
+"specs": {
+"across_flats": 34,
+"height": 19.4,
+"major": 22,
+"pitch": 2.5,
+"thread": "M22"
+}
+},
+{
+"size": "M24-3",
+"specs": {
+"across_flats": 36,
+"height": 21.5,
+"major": 24,
+"pitch": 3,
+"thread": "M24"
+}
+},
+{
+"size": "M27-3",
+"specs": {
+"across_flats": 41,
+"height": 23.8,
+"major": 27,
+"pitch": 3,
+"thread": "M27"
+}
+},
+{
+"size": "M30-3.5",
+"specs": {
+"across_flats": 46,
+"height": 25.6,
+"major": 30,
+"pitch": 3.5,
+"thread": "M30"
+}
+},
+{
+"size": "M33-3.5",
+"specs": {
+"across_flats": 50,
+"height": 28.7,
+"major": 33,
+"pitch": 3.5,
+"thread": "M33"
+}
+},
+{
+"size": "M36-4",
+"specs": {
+"across_flats": 55,
+"height": 31,
+"major": 36,
+"pitch": 4,
+"thread": "M36"
+}
+},
+{
+"size": "M39-4",
+"specs": {
+"across_flats": 60,
+"height": 33.4,
+"major": 39,
+"pitch": 4,
+"thread": "M39"
+}
+},
+{
+"size": "M42-4.5",
+"specs": {
+"across_flats": 65,
+"height": 34,
+"major": 42,
+"pitch": 4.5,
+"thread": "M42"
+}
+},
+{
+"size": "M45-4.5",
+"specs": {
+"across_flats": 70,
+"height": 36,
+"major": 45,
+"pitch": 4.5,
+"thread": "M45"
+}
+},
+{
+"size": "M48-5",
+"specs": {
+"across_flats": 75,
+"height": 38,
+"major": 48,
+"pitch": 5,
+"thread": "M48"
+}
+},
+{
+"size": "M52-5",
+"specs": {
+"across_flats": 80,
+"height": 42,
+"major": 52,
+"pitch": 5,
+"thread": "M52"
+}
+},
+{
+"size": "M56-5.5",
+"specs": {
+"across_flats": 85,
+"height": 45,
+"major": 56,
+"pitch": 5.5,
+"thread": "M56"
+}
+},
+{
+"size": "M60-5.5",
+"specs": {
+"across_flats": 90,
+"height": 48,
+"major": 60,
+"pitch": 5.5,
+"thread": "M60"
+}
+},
+{
+"size": "M64-6",
+"specs": {
+"across_flats": 95,
+"height": 51,
+"major": 64,
+"pitch": 6,
+"thread": "M64"
+}
+}
+],
+"internal_snap_ring": [
+{
+"size": "8",
+"specs": {
+"bore": 8,
+"groove": 8.4,
+"id": 8.7,
+"width": 0.8
+}
+},
+{
+"size": "9",
+"specs": {
+"bore": 9,
+"groove": 9.4,
+"id": 9.8,
+"width": 0.8
+}
+},
+{
+"size": "10",
+"specs": {
+"bore": 10,
+"groove": 10.4,
+"id": 10.8,
+"width": 1
+}
+},
+{
+"size": "11",
+"specs": {
+"bore": 11,
+"groove": 11.4,
+"id": 11.8,
+"width": 1
+}
+},
+{
+"size": "12",
+"specs": {
+"bore": 12,
+"groove": 12.5,
+"id": 13,
+"width": 1
+}
+},
+{
+"size": "13",
+"specs": {
+"bore": 13,
+"groove": 13.6,
+"id": 14.1,
+"width": 1
+}
+},
+{
+"size": "14",
+"specs": {
+"bore": 14,
+"groove": 14.6,
+"id": 15.1,
+"width": 1
+}
+},
+{
+"size": "15",
+"specs": {
+"bore": 15,
+"groove": 15.7,
+"id": 16.2,
+"width": 1
+}
+},
+{
+"size": "16",
+"specs": {
+"bore": 16,
+"groove": 16.8,
+"id": 17.3,
+"width": 1
+}
+},
+{
+"size": "17",
+"specs": {
+"bore": 17,
+"groove": 17.8,
+"id": 18.3,
+"width": 1
+}
+},
+{
+"size": "18",
+"specs": {
+"bore": 18,
+"groove": 19,
+"id": 19.5,
+"width": 1
+}
+},
+{
+"size": "19",
+"specs": {
+"bore": 19,
+"groove": 20,
+"id": 20.5,
+"width": 1
+}
+},
+{
+"size": "20",
+"specs": {
+"bore": 20,
+"groove": 21,
+"id": 21.5,
+"width": 1
+}
+},
+{
+"size": "21",
+"specs": {
+"bore": 21,
+"groove": 22,
+"id": 22.5,
+"width": 1
+}
+},
+{
+"size": "22",
+"specs": {
+"bore": 22,
+"groove": 23,
+"id": 23.5,
+"width": 1
+}
+},
+{
+"size": "24",
+"specs": {
+"bore": 24,
+"groove": 25.2,
+"id": 25.9,
+"width": 1.2
+}
+},
+{
+"size": "25",
+"specs": {
+"bore": 25,
+"groove": 26.2,
+"id": 26.9,
+"width": 1.2
+}
+},
+{
+"size": "26",
+"specs": {
+"bore": 26,
+"groove": 27.2,
+"id": 27.9,
+"width": 1.2
+}
+},
+{
+"size": "28",
+"specs": {
+"bore": 28,
+"groove": 29.4,
+"id": 30.1,
+"width": 1.2
+}
+},
+{
+"size": "30",
+"specs": {
+"bore": 30,
+"groove": 31.4,
+"id": 32.1,
+"width": 1.2
+}
+},
+{
+"size": "31",
+"specs": {
+"bore": 31,
+"groove": 32.7,
+"id": 33.4,
+"width": 1.2
+}
+},
+{
+"size": "32",
+"specs": {
+"bore": 32,
+"groove": 33.7,
+"id": 34.4,
+"width": 1.2
+}
+},
+{
+"size": "34",
+"specs": {
+"bore": 34,
+"groove": 35.7,
+"id": 36.5,
+"width": 1.5
+}
+},
+{
+"size": "35",
+"specs": {
+"bore": 35,
+"groove": 37,
+"id": 37.8,
+"width": 1.5
+}
+},
+{
+"size": "36",
+"specs": {
+"bore": 36,
+"groove": 38,
+"id": 38.8,
+"width": 1.5
+}
+},
+{
+"size": "37",
+"specs": {
+"bore": 37,
+"groove": 39,
+"id": 39.8,
+"width": 1.5
+}
+},
+{
+"size": "38",
+"specs": {
+"bore": 38,
+"groove": 40,
+"id": 40.8,
+"width": 1.5
+}
+},
+{
+"size": "40",
+"specs": {
+"bore": 40,
+"groove": 42.5,
+"id": 43.5,
+"width": 1.75
+}
+},
+{
+"size": "42",
+"specs": {
+"bore": 42,
+"groove": 44.5,
+"id": 45.5,
+"width": 1.75
+}
+},
+{
+"size": "45",
+"specs": {
+"bore": 45,
+"groove": 47.5,
+"id": 48.5,
+"width": 1.75
+}
+},
+{
+"size": "47",
+"specs": {
+"bore": 47,
+"groove": 49.5,
+"id": 50.5,
+"width": 1.75
+}
+},
+{
+"size": "48",
+"specs": {
+"bore": 48,
+"groove": 50.5,
+"id": 51.5,
+"width": 1.75
+}
+},
+{
+"size": "50",
+"specs": {
+"bore": 50,
+"groove": 53,
+"id": 54.2,
+"width": 2
+}
+},
+{
+"size": "52",
+"specs": {
+"bore": 52,
+"groove": 55,
+"id": 56.2,
+"width": 2
+}
+},
+{
+"size": "55",
+"specs": {
+"bore": 55,
+"groove": 58,
+"id": 59.2,
+"width": 2
+}
+},
+{
+"size": "56",
+"specs": {
+"bore": 56,
+"groove": 59,
+"id": 60.2,
+"width": 2
+}
+},
+{
+"size": "58",
+"specs": {
+"bore": 58,
+"groove": 61,
+"id": 62.2,
+"width": 2
+}
+},
+{
+"size": "60",
+"specs": {
+"bore": 60,
+"groove": 63,
+"id": 64.2,
+"width": 2
+}
+},
+{
+"size": "62",
+"specs": {
+"bore": 62,
+"groove": 65,
+"id": 66.2,
+"width": 2
+}
+},
+{
+"size": "63",
+"specs": {
+"bore": 63,
+"groove": 66,
+"id": 67.2,
+"width": 2
+}
+},
+{
+"size": "65",
+"specs": {
+"bore": 65,
+"groove": 68,
+"id": 69.2,
+"width": 2.5
+}
+},
+{
+"size": "68",
+"specs": {
+"bore": 68,
+"groove": 71,
+"id": 72.5,
+"width": 2.5
+}
+},
+{
+"size": "70",
+"specs": {
+"bore": 70,
+"groove": 73,
+"id": 74.5,
+"width": 2.5
+}
+},
+{
+"size": "72",
+"specs": {
+"bore": 72,
+"groove": 75,
+"id": 76.6,
+"width": 2.5
+}
+},
+{
+"size": "75",
+"specs": {
+"bore": 75,
+"groove": 78,
+"id": 79.5,
+"width": 2.5
+}
+},
+{
+"size": "78",
+"specs": {
+"bore": 78,
+"groove": 81,
+"id": 82.5,
+"width": 2.5
+}
+},
+{
+"size": "80",
+"specs": {
+"bore": 80,
+"groove": 83.5,
+"id": 85.5,
+"width": 2.5
+}
+},
+{
+"size": "82",
+"specs": {
+"bore": 82,
+"groove": 85.5,
+"id": 87.5,
+"width": 3
+}
+},
+{
+"size": "85",
+"specs": {
+"bore": 85,
+"groove": 88.5,
+"id": 90.5,
+"width": 3
+}
+},
+{
+"size": "88",
+"specs": {
+"bore": 88,
+"groove": 91.5,
+"id": 93.5,
+"width": 3
+}
+},
+{
+"size": "90",
+"specs": {
+"bore": 90,
+"groove": 93.5,
+"id": 95.55,
+"width": 3
+}
+},
+{
+"size": "92",
+"specs": {
+"bore": 92,
+"groove": 95.5,
+"id": 97.5,
+"width": 3
+}
+},
+{
+"size": "95",
+"specs": {
+"bore": 95,
+"groove": 98.5,
+"id": 100.5,
+"width": 3
+}
+},
+{
+"size": "98",
+"specs": {
+"bore": 98,
+"groove": 101.5,
+"id": 103.5,
+"width": 3
+}
+},
+{
+"size": "100",
+"specs": {
+"bore": 100,
+"groove": 103.5,
+"id": 105.5,
+"width": 3
+}
+},
+{
+"size": "102",
+"specs": {
+"bore": 102,
+"groove": 106,
+"id": 108,
+"width": 4
+}
+},
+{
+"size": "105",
+"specs": {
+"bore": 105,
+"groove": 109,
+"id": 112,
+"width": 4
+}
+},
+{
+"size": "108",
+"specs": {
+"bore": 108,
+"groove": 112,
+"id": 115,
+"width": 4
+}
+},
+{
+"size": "110",
+"specs": {
+"bore": 110,
+"groove": 114,
+"id": 117,
+"width": 4
+}
+},
+{
+"size": "112",
+"specs": {
+"bore": 112,
+"groove": 116,
+"id": 119,
+"width": 4
+}
+},
+{
+"size": "115",
+"specs": {
+"bore": 115,
+"groove": 119,
+"id": 122,
+"width": 4
+}
+},
+{
+"size": "120",
+"specs": {
+"bore": 120,
+"groove": 124,
+"id": 127,
+"width": 4
+}
+},
+{
+"size": "125",
+"specs": {
+"bore": 125,
+"groove": 129,
+"id": 132,
+"width": 4
+}
+},
+{
+"size": "130",
+"specs": {
+"bore": 130,
+"groove": 134,
+"id": 137,
+"width": 4
+}
+},
+{
+"size": "135",
+"specs": {
+"bore": 135,
+"groove": 139,
+"id": 142,
+"width": 4
+}
+},
+{
+"size": "140",
+"specs": {
+"bore": 140,
+"groove": 144,
+"id": 147,
+"width": 4
+}
+},
+{
+"size": "145",
+"specs": {
+"bore": 145,
+"groove": 149,
+"id": 152,
+"width": 4
+}
+},
+{
+"size": "150",
+"specs": {
+"bore": 150,
+"groove": 155,
+"id": 158,
+"width": 4
+}
+},
+{
+"size": "155",
+"specs": {
+"bore": 155,
+"groove": 160,
+"id": 164,
+"width": 4
+}
+},
+{
+"size": "160",
+"specs": {
+"bore": 160,
+"groove": 165,
+"id": 169,
+"width": 4
+}
+},
+{
+"size": "165",
+"specs": {
+"bore": 165,
+"groove": 170,
+"id": 174.5,
+"width": 4
+}
+},
+{
+"size": "170",
+"specs": {
+"bore": 170,
+"groove": 175,
+"id": 179.5,
+"width": 4
+}
+},
+{
+"size": "175",
+"specs": {
+"bore": 175,
+"groove": 180,
+"id": 184.5,
+"width": 4
+}
+},
+{
+"size": "180",
+"specs": {
+"bore": 180,
+"groove": 185,
+"id": 189.5,
+"width": 4
+}
+},
+{
+"size": "185",
+"specs": {
+"bore": 185,
+"groove": 190,
+"id": 194.5,
+"width": 4
+}
+},
+{
+"size": "190",
+"specs": {
+"bore": 190,
+"groove": 195,
+"id": 199.5,
+"width": 4
+}
+},
+{
+"size": "195",
+"specs": {
+"bore": 195,
+"groove": 200,
+"id": 204.5,
+"width": 4
+}
+},
+{
+"size": "200",
+"specs": {
+"bore": 200,
+"groove": 205,
+"id": 209.5,
+"width": 4
+}
+},
+{
+"size": "210",
+"specs": {
+"bore": 210,
+"groove": 216,
+"id": 222,
+"width": 5
+}
+},
+{
+"size": "220",
+"specs": {
+"bore": 220,
+"groove": 226,
+"id": 232,
+"width": 5
+}
+},
+{
+"size": "230",
+"specs": {
+"bore": 230,
+"groove": 236,
+"id": 242,
+"width": 5
+}
+},
+{
+"size": "240",
+"specs": {
+"bore": 240,
+"groove": 246,
+"id": 252,
+"width": 5
+}
+},
+{
+"size": "250",
+"specs": {
+"bore": 250,
+"groove": 256,
+"id": 262,
+"width": 5
+}
+},
+{
+"size": "260",
+"specs": {
+"bore": 260,
+"groove": 268,
+"id": 275,
+"width": 5
+}
+},
+{
+"size": "270",
+"specs": {
+"bore": 270,
+"groove": 278,
+"id": 285,
+"width": 5
+}
+},
+{
+"size": "280",
+"specs": {
+"bore": 280,
+"groove": 288,
+"id": 295,
+"width": 5
+}
+},
+{
+"size": "290",
+"specs": {
+"bore": 290,
+"groove": 298,
+"id": 305,
+"width": 5
+}
+},
+{
+"size": "300",
+"specs": {
+"bore": 300,
+"groove": 308,
+"id": 315,
+"width": 5
+}
+}
+],
+"lock_washer": [
+{
+"size": "M2",
+"specs": {
+"bore": 2.2,
+"major": 2,
+"od": 4.5,
+"thread": "M2",
+"width": 0.3
+}
+},
+{
+"size": "M2.5",
+"specs": {
+"bore": 2.7,
+"major": 2.5,
+"od": 5.5,
+"thread": "M2.5",
+"width": 0.3
+}
+},
+{
+"size": "M3",
+"specs": {
+"bore": 3.2,
+"major": 3,
+"od": 6,
+"thread": "M3",
+"width": 0.4
+}
+},
+{
+"size": "M3.5",
+"specs": {
+"bore": 3.7,
+"major": 3.5,
+"od": 7,
+"thread": "M3.5",
+"width": 0.4
+}
+},
+{
+"size": "M4",
+"specs": {
+"bore": 4.3,
+"major": 4,
+"od": 8,
+"thread": "M4",
+"width": 0.5
+}
+},
+{
+"size": "M5",
+"specs": {
+"bore": 5.3,
+"major": 5,
+"od": 10,
+"thread": "M5",
+"width": 0.6
+}
+},
+{
+"size": "M6",
+"specs": {
+"bore": 6.4,
+"major": 6,
+"od": 11,
+"thread": "M6",
+"width": 0.7
+}
+},
+{
+"size": "M7",
+"specs": {
+"bore": 7.4,
+"major": 7,
+"od": 12.5,
+"thread": "M7",
+"width": 0.8
+}
+},
+{
+"size": "M8",
+"specs": {
+"bore": 8.4,
+"major": 8,
+"od": 15,
+"thread": "M8",
+"width": 0.8
+}
+},
+{
+"size": "M10",
+"specs": {
+"bore": 10.5,
+"major": 10,
+"od": 18,
+"thread": "M10",
+"width": 0.9
+}
+},
+{
+"size": "M12",
+"specs": {
+"bore": 13,
+"major": 12,
+"od": 20.5,
+"thread": "M12",
+"width": 1
+}
+},
+{
+"size": "M14",
+"specs": {
+"bore": 15,
+"major": 14,
+"od": 24,
+"thread": "M14",
+"width": 1
+}
+},
+{
+"size": "M16",
+"specs": {
+"bore": 17,
+"major": 16,
+"od": 26,
+"thread": "M16",
+"width": 1.2
+}
+},
+{
+"size": "M18",
+"specs": {
+"bore": 19,
+"major": 18,
+"od": 30,
+"thread": "M18",
+"width": 1.4
+}
+},
+{
+"size": "M20",
+"specs": {
+"bore": 21,
+"major": 20,
+"od": 33,
+"thread": "M20",
+"width": 1.4
+}
+},
+{
+"size": "M22",
+"specs": {
+"bore": 23,
+"major": 22,
+"od": 36,
+"thread": "M22",
+"width": 1.5
+}
+},
+{
+"size": "M24",
+"specs": {
+"bore": 25,
+"major": 24,
+"od": 38,
+"thread": "M24",
+"width": 1.5
+}
+},
+{
+"size": "M27",
+"specs": {
+"bore": 28,
+"major": 27,
+"od": 44,
+"thread": "M27",
+"width": 1.6
+}
+},
+{
+"size": "M30",
+"specs": {
+"bore": 31,
+"major": 30,
+"od": 48,
+"thread": "M30",
+"width": 1.6
+}
+}
+],
+"o_ring": [
+{
+"size": "001",
+"specs": {
+"bore": 0.74,
+"cross_section": 1.02,
+"id": 0.74,
+"od": 2.78
+}
+},
+{
+"size": "002",
+"specs": {
+"bore": 1.07,
+"cross_section": 1.27,
+"id": 1.07,
+"od": 3.61
+}
+},
+{
+"size": "003",
+"specs": {
+"bore": 1.42,
+"cross_section": 1.52,
+"id": 1.42,
+"od": 4.46
+}
+},
+{
+"size": "004",
+"specs": {
+"bore": 1.78,
+"cross_section": 1.78,
+"id": 1.78,
+"od": 5.34
+}
+},
+{
+"size": "005",
+"specs": {
+"bore": 2.57,
+"cross_section": 1.78,
+"id": 2.57,
+"od": 6.13
+}
+},
+{
+"size": "006",
+"specs": {
+"bore": 2.9,
+"cross_section": 1.78,
+"id": 2.9,
+"od": 6.46
+}
+},
+{
+"size": "007",
+"specs": {
+"bore": 3.68,
+"cross_section": 1.78,
+"id": 3.68,
+"od": 7.24
+}
+},
+{
+"size": "008",
+"specs": {
+"bore": 4.47,
+"cross_section": 1.78,
+"id": 4.47,
+"od": 8.03
+}
+},
+{
+"size": "009",
+"specs": {
+"bore": 5.28,
+"cross_section": 1.78,
+"id": 5.28,
+"od": 8.84
+}
+},
+{
+"size": "010",
+"specs": {
+"bore": 6.07,
+"cross_section": 1.78,
+"id": 6.07,
+"od": 9.63
+}
+},
+{
+"size": "011",
+"specs": {
+"bore": 7.65,
+"cross_section": 1.78,
+"id": 7.65,
+"od": 11.21
+}
+},
+{
+"size": "012",
+"specs": {
+"bore": 9.25,
+"cross_section": 1.78,
+"id": 9.25,
+"od": 12.81
+}
+},
+{
+"size": "013",
+"specs": {
+"bore": 10.82,
+"cross_section": 1.78,
+"id": 10.82,
+"od": 14.38
+}
+},
+{
+"size": "014",
+"specs": {
+"bore": 12.42,
+"cross_section": 1.78,
+"id": 12.42,
+"od": 15.98
+}
+},
+{
+"size": "015",
+"specs": {
+"bore": 14,
+"cross_section": 1.78,
+"id": 14,
+"od": 17.56
+}
+},
+{
+"size": "016",
+"specs": {
+"bore": 15.6,
+"cross_section": 1.78,
+"id": 15.6,
+"od": 19.16
+}
+},
+{
+"size": "017",
+"specs": {
+"bore": 17.17,
+"cross_section": 1.78,
+"id": 17.17,
+"od": 20.73
+}
+},
+{
+"size": "018",
+"specs": {
+"bore": 18.77,
+"cross_section": 1.78,
+"id": 18.77,
+"od": 22.33
+}
+},
+{
+"size": "019",
+"specs": {
+"bore": 20.35,
+"cross_section": 1.78,
+"id": 20.35,
+"od": 23.91
+}
+},
+{
+"size": "020",
+"specs": {
+"bore": 21.95,
+"cross_section": 1.78,
+"id": 21.95,
+"od": 25.51
+}
+},
+{
+"size": "021",
+"specs": {
+"bore": 23.52,
+"cross_section": 1.78,
+"id": 23.52,
+"od": 27.08
+}
+},
+{
+"size": "022",
+"specs": {
+"bore": 25.12,
+"cross_section": 1.78,
+"id": 25.12,
+"od": 28.68
+}
+},
+{
+"size": "023",
+"specs": {
+"bore": 26.7,
+"cross_section": 1.78,
+"id": 26.7,
+"od": 30.26
+}
+},
+{
+"size": "024",
+"specs": {
+"bore": 28.3,
+"cross_section": 1.78,
+"id": 28.3,
+"od": 31.86
+}
+},
+{
+"size": "025",
+"specs": {
+"bore": 29.87,
+"cross_section": 1.78,
+"id": 29.87,
+"od": 33.43
+}
+},
+{
+"size": "026",
+"specs": {
+"bore": 31.47,
+"cross_section": 1.78,
+"id": 31.47,
+"od": 35.03
+}
+},
+{
+"size": "027",
+"specs": {
+"bore": 33.05,
+"cross_section": 1.78,
+"id": 33.05,
+"od": 36.61
+}
+},
+{
+"size": "028",
+"specs": {
+"bore": 34.65,
+"cross_section": 1.78,
+"id": 34.65,
+"od": 38.21
+}
+},
+{
+"size": "029",
+"specs": {
+"bore": 37.82,
+"cross_section": 1.78,
+"id": 37.82,
+"od": 41.38
+}
+},
+{
+"size": "030",
+"specs": {
+"bore": 41,
+"cross_section": 1.78,
+"id": 41,
+"od": 44.56
+}
+},
+{
+"size": "031",
+"specs": {
+"bore": 44.17,
+"cross_section": 1.78,
+"id": 44.17,
+"od": 47.73
+}
+},
+{
+"size": "032",
+"specs": {
+"bore": 47.35,
+"cross_section": 1.78,
+"id": 47.35,
+"od": 50.91
+}
+},
+{
+"size": "033",
+"specs": {
+"bore": 50.52,
+"cross_section": 1.78,
+"id": 50.52,
+"od": 54.08
+}
+},
+{
+"size": "034",
+"specs": {
+"bore": 53.7,
+"cross_section": 1.78,
+"id": 53.7,
+"od": 57.26
+}
+},
+{
+"size": "035",
+"specs": {
+"bore": 56.87,
+"cross_section": 1.78,
+"id": 56.87,
+"od": 60.43
+}
+},
+{
+"size": "036",
+"specs": {
+"bore": 60.05,
+"cross_section": 1.78,
+"id": 60.05,
+"od": 63.61
+}
+},
+{
+"size": "037",
+"specs": {
+"bore": 63.22,
+"cross_section": 1.78,
+"id": 63.22,
+"od": 66.78
+}
+},
+{
+"size": "038",
+"specs": {
+"bore": 66.4,
+"cross_section": 1.78,
+"id": 66.4,
+"od": 69.96
+}
+},
+{
+"size": "039",
+"specs": {
+"bore": 69.57,
+"cross_section": 1.78,
+"id": 69.57,
+"od": 73.13
+}
+},
+{
+"size": "040",
+"specs": {
+"bore": 72.75,
+"cross_section": 1.78,
+"id": 72.75,
+"od": 76.31
+}
+},
+{
+"size": "041",
+"specs": {
+"bore": 75.92,
+"cross_section": 1.78,
+"id": 75.92,
+"od": 79.48
+}
+},
+{
+"size": "042",
+"specs": {
+"bore": 82.27,
+"cross_section": 1.78,
+"id": 82.27,
+"od": 85.83
+}
+},
+{
+"size": "043",
+"specs": {
+"bore": 88.62,
+"cross_section": 1.78,
+"id": 88.62,
+"od": 92.18
+}
+},
+{
+"size": "044",
+"specs": {
+"bore": 94.97,
+"cross_section": 1.78,
+"id": 94.97,
+"od": 98.53
+}
+},
+{
+"size": "045",
+"specs": {
+"bore": 101.32,
+"cross_section": 1.78,
+"id": 101.32,
+"od": 104.88
+}
+},
+{
+"size": "046",
+"specs": {
+"bore": 107.67,
+"cross_section": 1.78,
+"id": 107.67,
+"od": 111.23
+}
+},
+{
+"size": "047",
+"specs": {
+"bore": 114.02,
+"cross_section": 1.78,
+"id": 114.02,
+"od": 117.58
+}
+},
+{
+"size": "048",
+"specs": {
+"bore": 120.37,
+"cross_section": 1.78,
+"id": 120.37,
+"od": 123.93
+}
+},
+{
+"size": "049",
+"specs": {
+"bore": 126.72,
+"cross_section": 1.78,
+"id": 126.72,
+"od": 130.28
+}
+},
+{
+"size": "050",
+"specs": {
+"bore": 133.07,
+"cross_section": 1.78,
+"id": 133.07,
+"od": 136.63
+}
+},
+{
+"size": "102",
+"specs": {
+"bore": 1.24,
+"cross_section": 2.62,
+"id": 1.24,
+"od": 6.48
+}
+},
+{
+"size": "103",
+"specs": {
+"bore": 2.06,
+"cross_section": 2.62,
+"id": 2.06,
+"od": 7.3
+}
+},
+{
+"size": "104",
+"specs": {
+"bore": 2.84,
+"cross_section": 2.62,
+"id": 2.84,
+"od": 8.08
+}
+},
+{
+"size": "105",
+"specs": {
+"bore": 3.63,
+"cross_section": 2.62,
+"id": 3.63,
+"od": 8.87
+}
+},
+{
+"size": "106",
+"specs": {
+"bore": 4.42,
+"cross_section": 2.62,
+"id": 4.42,
+"od": 9.66
+}
+},
+{
+"size": "107",
+"specs": {
+"bore": 5.23,
+"cross_section": 2.62,
+"id": 5.23,
+"od": 10.47
+}
+},
+{
+"size": "108",
+"specs": {
+"bore": 6.02,
+"cross_section": 2.62,
+"id": 6.02,
+"od": 11.26
+}
+},
+{
+"size": "109",
+"specs": {
+"bore": 7.59,
+"cross_section": 2.62,
+"id": 7.59,
+"od": 12.83
+}
+},
+{
+"size": "110",
+"specs": {
+"bore": 9.19,
+"cross_section": 2.62,
+"id": 9.19,
+"od": 14.43
+}
+},
+{
+"size": "111",
+"specs": {
+"bore": 10.77,
+"cross_section": 2.62,
+"id": 10.77,
+"od": 16.01
+}
+},
+{
+"size": "112",
+"specs": {
+"bore": 12.37,
+"cross_section": 2.62,
+"id": 12.37,
+"od": 17.61
+}
+},
+{
+"size": "113",
+"specs": {
+"bore": 13.94,
+"cross_section": 2.62,
+"id": 13.94,
+"od": 19.18
+}
+},
+{
+"size": "114",
+"specs": {
+"bore": 15.54,
+"cross_section": 2.62,
+"id": 15.54,
+"od": 20.78
+}
+},
+{
+"size": "115",
+"specs": {
+"bore": 17.12,
+"cross_section": 2.62,
+"id": 17.12,
+"od": 22.36
+}
+},
+{
+"size": "116",
+"specs": {
+"bore": 18.72,
+"cross_section": 2.62,
+"id": 18.72,
+"od": 23.96
+}
+},
+{
+"size": "117",
+"specs": {
+"bore": 20.29,
+"cross_section": 2.62,
+"id": 20.29,
+"od": 25.53
+}
+},
+{
+"size": "118",
+"specs": {
+"bore": 21.89,
+"cross_section": 2.62,
+"id": 21.89,
+"od": 27.13
+}
+},
+{
+"size": "119",
+"specs": {
+"bore": 23.47,
+"cross_section": 2.62,
+"id": 23.47,
+"od": 28.71
+}
+},
+{
+"size": "120",
+"specs": {
+"bore": 25.07,
+"cross_section": 2.62,
+"id": 25.07,
+"od": 30.31
+}
+},
+{
+"size": "121",
+"specs": {
+"bore": 26.64,
+"cross_section": 2.62,
+"id": 26.64,
+"od": 31.88
+}
+},
+{
+"size": "122",
+"specs": {
+"bore": 28.24,
+"cross_section": 2.62,
+"id": 28.24,
+"od": 33.48
+}
+},
+{
+"size": "123",
+"specs": {
+"bore": 29.82,
+"cross_section": 2.62,
+"id": 29.82,
+"od": 35.06
+}
+},
+{
+"size": "124",
+"specs": {
+"bore": 31.42,
+"cross_section": 2.62,
+"id": 31.42,
+"od": 36.66
+}
+},
+{
+"size": "125",
+"specs": {
+"bore": 32.99,
+"cross_section": 2.62,
+"id": 32.99,
+"od": 38.23
+}
+},
+{
+"size": "126",
+"specs": {
+"bore": 34.59,
+"cross_section": 2.62,
+"id": 34.59,
+"od": 39.83
+}
+},
+{
+"size": "127",
+"specs": {
+"bore": 36.17,
+"cross_section": 2.62,
+"id": 36.17,
+"od": 41.41
+}
+},
+{
+"size": "128",
+"specs": {
+"bore": 37.77,
+"cross_section": 2.62,
+"id": 37.77,
+"od": 43.01
+}
+},
+{
+"size": "129",
+"specs": {
+"bore": 39.34,
+"cross_section": 2.62,
+"id": 39.34,
+"od": 44.58
+}
+},
+{
+"size": "130",
+"specs": {
+"bore": 40.94,
+"cross_section": 2.62,
+"id": 40.94,
+"od": 46.18
+}
+},
+{
+"size": "131",
+"specs": {
+"bore": 42.52,
+"cross_section": 2.62,
+"id": 42.52,
+"od": 47.76
+}
+},
+{
+"size": "132",
+"specs": {
+"bore": 44.12,
+"cross_section": 2.62,
+"id": 44.12,
+"od": 49.36
+}
+},
+{
+"size": "133",
+"specs": {
+"bore": 45.69,
+"cross_section": 2.62,
+"id": 45.69,
+"od": 50.93
+}
+},
+{
+"size": "134",
+"specs": {
+"bore": 47.29,
+"cross_section": 2.62,
+"id": 47.29,
+"od": 52.53
+}
+},
+{
+"size": "135",
+"specs": {
+"bore": 48.9,
+"cross_section": 2.62,
+"id": 48.9,
+"od": 54.14
+}
+},
+{
+"size": "136",
+"specs": {
+"bore": 50.47,
+"cross_section": 2.62,
+"id": 50.47,
+"od": 55.71
+}
+},
+{
+"size": "137",
+"specs": {
+"bore": 52.07,
+"cross_section": 2.62,
+"id": 52.07,
+"od": 57.31
+}
+},
+{
+"size": "138",
+"specs": {
+"bore": 53.64,
+"cross_section": 2.62,
+"id": 53.64,
+"od": 58.88
+}
+},
+{
+"size": "139",
+"specs": {
+"bore": 55.25,
+"cross_section": 2.62,
+"id": 55.25,
+"od": 60.49
+}
+},
+{
+"size": "140",
+"specs": {
+"bore": 56.82,
+"cross_section": 2.62,
+"id": 56.82,
+"od": 62.06
+}
+},
+{
+"size": "141",
+"specs": {
+"bore": 58.42,
+"cross_section": 2.62,
+"id": 58.42,
+"od": 63.66
+}
+},
+{
+"size": "142",
+"specs": {
+"bore": 59.99,
+"cross_section": 2.62,
+"id": 59.99,
+"od": 65.23
+}
+},
+{
+"size": "143",
+"specs": {
+"bore": 61.6,
+"cross_section": 2.62,
+"id": 61.6,
+"od": 66.84
+}
+},
+{
+"size": "144",
+"specs": {
+"bore": 63.17,
+"cross_section": 2.62,
+"id": 63.17,
+"od": 68.41
+}
+},
+{
+"size": "145",
+"specs": {
+"bore": 64.77,
+"cross_section": 2.62,
+"id": 64.77,
+"od": 70.01
+}
+},
+{
+"size": "146",
+"specs": {
+"bore": 66.34,
+"cross_section": 2.62,
+"id": 66.34,
+"od": 71.58
+}
+},
+{
+"size": "147",
+"specs": {
+"bore": 67.95,
+"cross_section": 2.62,
+"id": 67.95,
+"od": 73.19
+}
+},
+{
+"size": "148",
+"specs": {
+"bore": 69.52,
+"cross_section": 2.62,
+"id": 69.52,
+"od": 74.76
+}
+},
+{
+"size": "149",
+"specs": {
+"bore": 71.12,
+"cross_section": 2.62,
+"id": 71.12,
+"od": 76.36
+}
+},
+{
+"size": "150",
+"specs": {
+"bore": 72.69,
+"cross_section": 2.62,
+"id": 72.69,
+"od": 77.93
+}
+},
+{
+"size": "151",
+"specs": {
+"bore": 75.87,
+"cross_section": 2.62,
+"id": 75.87,
+"od": 81.11
+}
+},
+{
+"size": "152",
+"specs": {
+"bore": 82.22,
+"cross_section": 2.62,
+"id": 82.22,
+"od": 87.46
+}
+},
+{
+"size": "153",
+"specs": {
+"bore": 88.57,
+"cross_section": 2.62,
+"id": 88.57,
+"od": 93.81
+}
+},
+{
+"size": "154",
+"specs": {
+"bore": 94.92,
+"cross_section": 2.62,
+"id": 94.92,
+"od": 100.16
+}
+},
+{
+"size": "155",
+"specs": {
+"bore": 101.27,
+"cross_section": 2.62,
+"id": 101.27,
+"od": 106.51
+}
+},
+{
+"size": "156",
+"specs": {
+"bore": 107.62,
+"cross_section": 2.62,
+"id": 107.62,
+"od": 112.86
+}
+},
+{
+"size": "157",
+"specs": {
+"bore": 113.97,
+"cross_section": 2.62,
+"id": 113.97,
+"od": 119.21
+}
+},
+{
+"size": "158",
+"specs": {
+"bore": 120.32,
+"cross_section": 2.62,
+"id": 120.32,
+"od": 125.56
+}
+},
+{
+"size": "159",
+"specs": {
+"bore": 126.67,
+"cross_section": 2.62,
+"id": 126.67,
+"od": 131.91
+}
+},
+{
+"size": "160",
+"specs": {
+"bore": 133.02,
+"cross_section": 2.62,
+"id": 133.02,
+"od": 138.26
+}
+},
+{
+"size": "161",
+"specs": {
+"bore": 139.37,
+"cross_section": 2.62,
+"id": 139.37,
+"od": 144.61
+}
+},
+{
+"size": "162",
+"specs": {
+"bore": 145.72,
+"cross_section": 2.62,
+"id": 145.72,
+"od": 150.96
+}
+},
+{
+"size": "163",
+"specs": {
+"bore": 152.07,
+"cross_section": 2.62,
+"id": 152.07,
+"od": 157.31
+}
+},
+{
+"size": "164",
+"specs": {
+"bore": 158.42,
+"cross_section": 2.62,
+"id": 158.42,
+"od": 163.66
+}
+},
+{
+"size": "165",
+"specs": {
+"bore": 164.77,
+"cross_section": 2.62,
+"id": 164.77,
+"od": 170.01
+}
+},
+{
+"size": "166",
+"specs": {
+"bore": 171.12,
+"cross_section": 2.62,
+"id": 171.12,
+"od": 176.36
+}
+},
+{
+"size": "167",
+"specs": {
+"bore": 177.47,
+"cross_section": 2.62,
+"id": 177.47,
+"od": 182.71
+}
+},
+{
+"size": "168",
+"specs": {
+"bore": 183.82,
+"cross_section": 2.62,
+"id": 183.82,
+"od": 189.06
+}
+},
+{
+"size": "169",
+"specs": {
+"bore": 190.17,
+"cross_section": 2.62,
+"id": 190.17,
+"od": 195.41
+}
+},
+{
+"size": "170",
+"specs": {
+"bore": 196.52,
+"cross_section": 2.62,
+"id": 196.52,
+"od": 201.76
+}
+},
+{
+"size": "171",
+"specs": {
+"bore": 202.87,
+"cross_section": 2.62,
+"id": 202.87,
+"od": 208.11
+}
+},
+{
+"size": "172",
+"specs": {
+"bore": 209.22,
+"cross_section": 2.62,
+"id": 209.22,
+"od": 214.46
+}
+},
+{
+"size": "173",
+"specs": {
+"bore": 215.57,
+"cross_section": 2.62,
+"id": 215.57,
+"od": 220.81
+}
+},
+{
+"size": "174",
+"specs": {
+"bore": 221.92,
+"cross_section": 2.62,
+"id": 221.92,
+"od": 227.16
+}
+},
+{
+"size": "175",
+"specs": {
+"bore": 228.27,
+"cross_section": 2.62,
+"id": 228.27,
+"od": 233.51
+}
+},
+{
+"size": "176",
+"specs": {
+"bore": 234.62,
+"cross_section": 2.62,
+"id": 234.62,
+"od": 239.86
+}
+},
+{
+"size": "177",
+"specs": {
+"bore": 240.97,
+"cross_section": 2.62,
+"id": 240.97,
+"od": 246.21
+}
+},
+{
+"size": "178",
+"specs": {
+"bore": 247.32,
+"cross_section": 2.62,
+"id": 247.32,
+"od": 252.56
+}
+},
+{
+"size": "201",
+"specs": {
+"bore": 4.34,
+"cross_section": 3.53,
+"id": 4.34,
+"od": 11.4
+}
+},
+{
+"size": "202",
+"specs": {
+"bore": 5.94,
+"cross_section": 3.53,
+"id": 5.94,
+"od": 13
+}
+},
+{
+"size": "203",
+"specs": {
+"bore": 7.52,
+"cross_section": 3.53,
+"id": 7.52,
+"od": 14.58
+}
+},
+{
+"size": "204",
+"specs": {
+"bore": 9.12,
+"cross_section": 3.53,
+"id": 9.12,
+"od": 16.18
+}
+},
+{
+"size": "205",
+"specs": {
+"bore": 10.69,
+"cross_section": 3.53,
+"id": 10.69,
+"od": 17.75
+}
+},
+{
+"size": "206",
+"specs": {
+"bore": 12.29,
+"cross_section": 3.53,
+"id": 12.29,
+"od": 19.35
+}
+},
+{
+"size": "207",
+"specs": {
+"bore": 13.87,
+"cross_section": 3.53,
+"id": 13.87,
+"od": 20.93
+}
+},
+{
+"size": "208",
+"specs": {
+"bore": 15.47,
+"cross_section": 3.53,
+"id": 15.47,
+"od": 22.53
+}
+},
+{
+"size": "209",
+"specs": {
+"bore": 17.04,
+"cross_section": 3.53,
+"id": 17.04,
+"od": 24.1
+}
+},
+{
+"size": "210",
+"specs": {
+"bore": 18.64,
+"cross_section": 3.53,
+"id": 18.64,
+"od": 25.7
+}
+},
+{
+"size": "211",
+"specs": {
+"bore": 20.22,
+"cross_section": 3.53,
+"id": 20.22,
+"od": 27.28
+}
+},
+{
+"size": "212",
+"specs": {
+"bore": 21.82,
+"cross_section": 3.53,
+"id": 21.82,
+"od": 28.88
+}
+},
+{
+"size": "213",
+"specs": {
+"bore": 23.39,
+"cross_section": 3.53,
+"id": 23.39,
+"od": 30.45
+}
+},
+{
+"size": "214",
+"specs": {
+"bore": 24.99,
+"cross_section": 3.53,
+"id": 24.99,
+"od": 32.05
+}
+},
+{
+"size": "215",
+"specs": {
+"bore": 26.57,
+"cross_section": 3.53,
+"id": 26.57,
+"od": 33.63
+}
+},
+{
+"size": "216",
+"specs": {
+"bore": 28.17,
+"cross_section": 3.53,
+"id": 28.17,
+"od": 35.23
+}
+},
+{
+"size": "217",
+"specs": {
+"bore": 29.74,
+"cross_section": 3.53,
+"id": 29.74,
+"od": 36.8
+}
+},
+{
+"size": "218",
+"specs": {
+"bore": 31.34,
+"cross_section": 3.53,
+"id": 31.34,
+"od": 38.4
+}
+},
+{
+"size": "219",
+"specs": {
+"bore": 32.92,
+"cross_section": 3.53,
+"id": 32.92,
+"od": 39.98
+}
+},
+{
+"size": "220",
+"specs": {
+"bore": 34.52,
+"cross_section": 3.53,
+"id": 34.52,
+"od": 41.58
+}
+},
+{
+"size": "221",
+"specs": {
+"bore": 36.09,
+"cross_section": 3.53,
+"id": 36.09,
+"od": 43.15
+}
+},
+{
+"size": "222",
+"specs": {
+"bore": 37.69,
+"cross_section": 3.53,
+"id": 37.69,
+"od": 44.75
+}
+},
+{
+"size": "223",
+"specs": {
+"bore": 40.87,
+"cross_section": 3.53,
+"id": 40.87,
+"od": 47.93
+}
+},
+{
+"size": "224",
+"specs": {
+"bore": 44.04,
+"cross_section": 3.53,
+"id": 44.04,
+"od": 51.1
+}
+},
+{
+"size": "225",
+"specs": {
+"bore": 47.22,
+"cross_section": 3.53,
+"id": 47.22,
+"od": 54.28
+}
+},
+{
+"size": "226",
+"specs": {
+"bore": 50.39,
+"cross_section": 3.53,
+"id": 50.39,
+"od": 57.45
+}
+},
+{
+"size": "227",
+"specs": {
+"bore": 53.57,
+"cross_section": 3.53,
+"id": 53.57,
+"od": 60.63
+}
+},
+{
+"size": "228",
+"specs": {
+"bore": 56.74,
+"cross_section": 3.53,
+"id": 56.74,
+"od": 63.8
+}
+},
+{
+"size": "229",
+"specs": {
+"bore": 59.92,
+"cross_section": 3.53,
+"id": 59.92,
+"od": 66.98
+}
+},
+{
+"size": "230",
+"specs": {
+"bore": 63.09,
+"cross_section": 3.53,
+"id": 63.09,
+"od": 70.15
+}
+},
+{
+"size": "231",
+"specs": {
+"bore": 66.27,
+"cross_section": 3.53,
+"id": 66.27,
+"od": 73.33
+}
+},
+{
+"size": "232",
+"specs": {
+"bore": 69.44,
+"cross_section": 3.53,
+"id": 69.44,
+"od": 76.5
+}
+},
+{
+"size": "233",
+"specs": {
+"bore": 72.62,
+"cross_section": 3.53,
+"id": 72.62,
+"od": 79.68
+}
+},
+{
+"size": "234",
+"specs": {
+"bore": 75.79,
+"cross_section": 3.53,
+"id": 75.79,
+"od": 82.85
+}
+},
+{
+"size": "235",
+"specs": {
+"bore": 78.97,
+"cross_section": 3.53,
+"id": 78.97,
+"od": 86.03
+}
+},
+{
+"size": "236",
+"specs": {
+"bore": 82.14,
+"cross_section": 3.53,
+"id": 82.14,
+"od": 89.2
+}
+},
+{
+"size": "237",
+"specs": {
+"bore": 85.32,
+"cross_section": 3.53,
+"id": 85.32,
+"od": 92.38
+}
+},
+{
+"size": "238",
+"specs": {
+"bore": 88.49,
+"cross_section": 3.53,
+"id": 88.49,
+"od": 95.55
+}
+},
+{
+"size": "239",
+"specs": {
+"bore": 91.67,
+"cross_section": 3.53,
+"id": 91.67,
+"od": 98.73
+}
+},
+{
+"size": "240",
+"specs": {
+"bore": 94.84,
+"cross_section": 3.53,
+"id": 94.84,
+"od": 101.9
+}
+},
+{
+"size": "241",
+"specs": {
+"bore": 98.02,
+"cross_section": 3.53,
+"id": 98.02,
+"od": 105.08
+}
+},
+{
+"size": "242",
+"specs": {
+"bore": 101.19,
+"cross_section": 3.53,
+"id": 101.19,
+"od": 108.25
+}
+},
+{
+"size": "243",
+"specs": {
+"bore": 104.37,
+"cross_section": 3.53,
+"id": 104.37,
+"od": 111.43
+}
+},
+{
+"size": "244",
+"specs": {
+"bore": 107.54,
+"cross_section": 3.53,
+"id": 107.54,
+"od": 114.6
+}
+},
+{
+"size": "245",
+"specs": {
+"bore": 110.72,
+"cross_section": 3.53,
+"id": 110.72,
+"od": 117.78
+}
+},
+{
+"size": "246",
+"specs": {
+"bore": 113.89,
+"cross_section": 3.53,
+"id": 113.89,
+"od": 120.95
+}
+},
+{
+"size": "247",
+"specs": {
+"bore": 117.07,
+"cross_section": 3.53,
+"id": 117.07,
+"od": 124.13
+}
+},
+{
+"size": "248",
+"specs": {
+"bore": 120.24,
+"cross_section": 3.53,
+"id": 120.24,
+"od": 127.3
+}
+},
+{
+"size": "249",
+"specs": {
+"bore": 123.42,
+"cross_section": 3.53,
+"id": 123.42,
+"od": 130.48
+}
+},
+{
+"size": "250",
+"specs": {
+"bore": 126.59,
+"cross_section": 3.53,
+"id": 126.59,
+"od": 133.65
+}
+},
+{
+"size": "251",
+"specs": {
+"bore": 129.77,
+"cross_section": 3.53,
+"id": 129.77,
+"od": 136.83
+}
+},
+{
+"size": "252",
+"specs": {
+"bore": 132.94,
+"cross_section": 3.53,
+"id": 132.94,
+"od": 140
+}
+},
+{
+"size": "253",
+"specs": {
+"bore": 136.12,
+"cross_section": 3.53,
+"id": 136.12,
+"od": 143.18
+}
+},
+{
+"size": "254",
+"specs": {
+"bore": 139.29,
+"cross_section": 3.53,
+"id": 139.29,
+"od": 146.35
+}
+},
+{
+"size": "255",
+"specs": {
+"bore": 142.47,
+"cross_section": 3.53,
+"id": 142.47,
+"od": 149.53
+}
+},
+{
+"size": "256",
+"specs": {
+"bore": 145.64,
+"cross_section": 3.53,
+"id": 145.64,
+"od": 152.7
+}
+},
+{
+"size": "257",
+"specs": {
+"bore": 148.82,
+"cross_section": 3.53,
+"id": 148.82,
+"od": 155.88
+}
+},
+{
+"size": "258",
+"specs": {
+"bore": 151.99,
+"cross_section": 3.53,
+"id": 151.99,
+"od": 159.05
+}
+},
+{
+"size": "259",
+"specs": {
+"bore": 158.34,
+"cross_section": 3.53,
+"id": 158.34,
+"od": 165.4
+}
+},
+{
+"size": "260",
+"specs": {
+"bore": 164.69,
+"cross_section": 3.53,
+"id": 164.69,
+"od": 171.75
+}
+},
+{
+"size": "261",
+"specs": {
+"bore": 171.04,
+"cross_section": 3.53,
+"id": 171.04,
+"od": 178.1
+}
+},
+{
+"size": "262",
+"specs": {
+"bore": 177.39,
+"cross_section": 3.53,
+"id": 177.39,
+"od": 184.45
+}
+},
+{
+"size": "263",
+"specs": {
+"bore": 183.74,
+"cross_section": 3.53,
+"id": 183.74,
+"od": 190.8
+}
+},
+{
+"size": "264",
+"specs": {
+"bore": 190.09,
+"cross_section": 3.53,
+"id": 190.09,
+"od": 197.15
+}
+},
+{
+"size": "265",
+"specs": {
+"bore": 196.44,
+"cross_section": 3.53,
+"id": 196.44,
+"od": 203.5
+}
+},
+{
+"size": "266",
+"specs": {
+"bore": 202.79,
+"cross_section": 3.53,
+"id": 202.79,
+"od": 209.85
+}
+},
+{
+"size": "267",
+"specs": {
+"bore": 209.14,
+"cross_section": 3.53,
+"id": 209.14,
+"od": 216.2
+}
+},
+{
+"size": "268",
+"specs": {
+"bore": 215.49,
+"cross_section": 3.53,
+"id": 215.49,
+"od": 222.55
+}
+},
+{
+"size": "269",
+"specs": {
+"bore": 221.84,
+"cross_section": 3.53,
+"id": 221.84,
+"od": 228.9
+}
+},
+{
+"size": "270",
+"specs": {
+"bore": 228.19,
+"cross_section": 3.53,
+"id": 228.19,
+"od": 235.25
+}
+},
+{
+"size": "271",
+"specs": {
+"bore": 234.54,
+"cross_section": 3.53,
+"id": 234.54,
+"od": 241.6
+}
+},
+{
+"size": "272",
+"specs": {
+"bore": 240.89,
+"cross_section": 3.53,
+"id": 240.89,
+"od": 247.95
+}
+},
+{
+"size": "273",
+"specs": {
+"bore": 247.24,
+"cross_section": 3.53,
+"id": 247.24,
+"od": 254.3
+}
+},
+{
+"size": "274",
+"specs": {
+"bore": 253.59,
+"cross_section": 3.53,
+"id": 253.59,
+"od": 260.65
+}
+},
+{
+"size": "275",
+"specs": {
+"bore": 266.29,
+"cross_section": 3.53,
+"id": 266.29,
+"od": 273.35
+}
+},
+{
+"size": "276",
+"specs": {
+"bore": 278.99,
+"cross_section": 3.53,
+"id": 278.99,
+"od": 286.05
+}
+},
+{
+"size": "277",
+"specs": {
+"bore": 291.69,
+"cross_section": 3.53,
+"id": 291.69,
+"od": 298.75
+}
+},
+{
+"size": "278",
+"specs": {
+"bore": 304.39,
+"cross_section": 3.53,
+"id": 304.39,
+"od": 311.45
+}
+},
+{
+"size": "279",
+"specs": {
+"bore": 329.79,
+"cross_section": 3.53,
+"id": 329.79,
+"od": 336.85
+}
+},
+{
+"size": "280",
+"specs": {
+"bore": 355.19,
+"cross_section": 3.53,
+"id": 355.19,
+"od": 362.25
+}
+},
+{
+"size": "281",
+"specs": {
+"bore": 380.59,
+"cross_section": 3.53,
+"id": 380.59,
+"od": 387.65
+}
+},
+{
+"size": "282",
+"specs": {
+"bore": 405.26,
+"cross_section": 3.53,
+"id": 405.26,
+"od": 412.32
+}
+},
+{
+"size": "283",
+"specs": {
+"bore": 430.66,
+"cross_section": 3.53,
+"id": 430.66,
+"od": 437.72
+}
+},
+{
+"size": "284",
+"specs": {
+"bore": 456.06,
+"cross_section": 3.53,
+"id": 456.06,
+"od": 463.12
+}
+},
+{
+"size": "309",
+"specs": {
+"bore": 10.46,
+"cross_section": 5.33,
+"id": 10.46,
+"od": 21.12
+}
+},
+{
+"size": "310",
+"specs": {
+"bore": 12.07,
+"cross_section": 5.33,
+"id": 12.07,
+"od": 22.73
+}
+},
+{
+"size": "311",
+"specs": {
+"bore": 13.64,
+"cross_section": 5.33,
+"id": 13.64,
+"od": 24.3
+}
+},
+{
+"size": "312",
+"specs": {
+"bore": 15.24,
+"cross_section": 5.33,
+"id": 15.24,
+"od": 25.9
+}
+},
+{
+"size": "313",
+"specs": {
+"bore": 16.81,
+"cross_section": 5.33,
+"id": 16.81,
+"od": 27.47
+}
+},
+{
+"size": "314",
+"specs": {
+"bore": 18.42,
+"cross_section": 5.33,
+"id": 18.42,
+"od": 29.08
+}
+},
+{
+"size": "315",
+"specs": {
+"bore": 19.99,
+"cross_section": 5.33,
+"id": 19.99,
+"od": 30.65
+}
+},
+{
+"size": "316",
+"specs": {
+"bore": 21.59,
+"cross_section": 5.33,
+"id": 21.59,
+"od": 32.25
+}
+},
+{
+"size": "317",
+"specs": {
+"bore": 23.16,
+"cross_section": 5.33,
+"id": 23.16,
+"od": 33.82
+}
+},
+{
+"size": "318",
+"specs": {
+"bore": 24.77,
+"cross_section": 5.33,
+"id": 24.77,
+"od": 35.43
+}
+},
+{
+"size": "319",
+"specs": {
+"bore": 26.34,
+"cross_section": 5.33,
+"id": 26.34,
+"od": 37
+}
+},
+{
+"size": "320",
+"specs": {
+"bore": 27.94,
+"cross_section": 5.33,
+"id": 27.94,
+"od": 38.6
+}
+},
+{
+"size": "321",
+"specs": {
+"bore": 29.51,
+"cross_section": 5.33,
+"id": 29.51,
+"od": 40.17
+}
+},
+{
+"size": "322",
+"specs": {
+"bore": 31.12,
+"cross_section": 5.33,
+"id": 31.12,
+"od": 41.78
+}
+},
+{
+"size": "323",
+"specs": {
+"bore": 32.69,
+"cross_section": 5.33,
+"id": 32.69,
+"od": 43.35
+}
+},
+{
+"size": "324",
+"specs": {
+"bore": 34.29,
+"cross_section": 5.33,
+"id": 34.29,
+"od": 44.95
+}
+},
+{
+"size": "325",
+"specs": {
+"bore": 37.47,
+"cross_section": 5.33,
+"id": 37.47,
+"od": 48.13
+}
+},
+{
+"size": "326",
+"specs": {
+"bore": 40.64,
+"cross_section": 5.33,
+"id": 40.64,
+"od": 51.3
+}
+},
+{
+"size": "327",
+"specs": {
+"bore": 43.82,
+"cross_section": 5.33,
+"id": 43.82,
+"od": 54.48
+}
+},
+{
+"size": "328",
+"specs": {
+"bore": 46.99,
+"cross_section": 5.33,
+"id": 46.99,
+"od": 57.65
+}
+},
+{
+"size": "329",
+"specs": {
+"bore": 50.17,
+"cross_section": 5.33,
+"id": 50.17,
+"od": 60.83
+}
+},
+{
+"size": "330",
+"specs": {
+"bore": 53.34,
+"cross_section": 5.33,
+"id": 53.34,
+"od": 64
+}
+},
+{
+"size": "331",
+"specs": {
+"bore": 56.52,
+"cross_section": 5.33,
+"id": 56.52,
+"od": 67.18
+}
+},
+{
+"size": "332",
+"specs": {
+"bore": 59.69,
+"cross_section": 5.33,
+"id": 59.69,
+"od": 70.35
+}
+},
+{
+"size": "333",
+"specs": {
+"bore": 62.87,
+"cross_section": 5.33,
+"id": 62.87,
+"od": 73.53
+}
+},
+{
+"size": "334",
+"specs": {
+"bore": 66.04,
+"cross_section": 5.33,
+"id": 66.04,
+"od": 76.7
+}
+},
+{
+"size": "335",
+"specs": {
+"bore": 69.22,
+"cross_section": 5.33,
+"id": 69.22,
+"od": 79.88
+}
+},
+{
+"size": "336",
+"specs": {
+"bore": 72.39,
+"cross_section": 5.33,
+"id": 72.39,
+"od": 83.05
+}
+},
+{
+"size": "337",
+"specs": {
+"bore": 75.57,
+"cross_section": 5.33,
+"id": 75.57,
+"od": 86.23
+}
+},
+{
+"size": "338",
+"specs": {
+"bore": 78.74,
+"cross_section": 5.33,
+"id": 78.74,
+"od": 89.4
+}
+},
+{
+"size": "339",
+"specs": {
+"bore": 81.92,
+"cross_section": 5.33,
+"id": 81.92,
+"od": 92.58
+}
+},
+{
+"size": "340",
+"specs": {
+"bore": 85.09,
+"cross_section": 5.33,
+"id": 85.09,
+"od": 95.75
+}
+},
+{
+"size": "341",
+"specs": {
+"bore": 88.27,
+"cross_section": 5.33,
+"id": 88.27,
+"od": 98.93
+}
+},
+{
+"size": "342",
+"specs": {
+"bore": 91.44,
+"cross_section": 5.33,
+"id": 91.44,
+"od": 102.1
+}
+},
+{
+"size": "343",
+"specs": {
+"bore": 94.62,
+"cross_section": 5.33,
+"id": 94.62,
+"od": 105.28
+}
+},
+{
+"size": "344",
+"specs": {
+"bore": 97.79,
+"cross_section": 5.33,
+"id": 97.79,
+"od": 108.45
+}
+},
+{
+"size": "345",
+"specs": {
+"bore": 100.97,
+"cross_section": 5.33,
+"id": 100.97,
+"od": 111.63
+}
+},
+{
+"size": "346",
+"specs": {
+"bore": 104.14,
+"cross_section": 5.33,
+"id": 104.14,
+"od": 114.8
+}
+},
+{
+"size": "347",
+"specs": {
+"bore": 107.32,
+"cross_section": 5.33,
+"id": 107.32,
+"od": 117.98
+}
+},
+{
+"size": "348",
+"specs": {
+"bore": 110.49,
+"cross_section": 5.33,
+"id": 110.49,
+"od": 121.15
+}
+},
+{
+"size": "349",
+"specs": {
+"bore": 113.67,
+"cross_section": 5.33,
+"id": 113.67,
+"od": 124.33
+}
+},
+{
+"size": "350",
+"specs": {
+"bore": 116.84,
+"cross_section": 5.33,
+"id": 116.84,
+"od": 127.5
+}
+},
+{
+"size": "351",
+"specs": {
+"bore": 120.02,
+"cross_section": 5.33,
+"id": 120.02,
+"od": 130.68
+}
+},
+{
+"size": "352",
+"specs": {
+"bore": 123.19,
+"cross_section": 5.33,
+"id": 123.19,
+"od": 133.85
+}
+},
+{
+"size": "353",
+"specs": {
+"bore": 126.37,
+"cross_section": 5.33,
+"id": 126.37,
+"od": 137.03
+}
+},
+{
+"size": "354",
+"specs": {
+"bore": 129.54,
+"cross_section": 5.33,
+"id": 129.54,
+"od": 140.2
+}
+},
+{
+"size": "355",
+"specs": {
+"bore": 132.72,
+"cross_section": 5.33,
+"id": 132.72,
+"od": 143.38
+}
+},
+{
+"size": "356",
+"specs": {
+"bore": 135.89,
+"cross_section": 5.33,
+"id": 135.89,
+"od": 146.55
+}
+},
+{
+"size": "357",
+"specs": {
+"bore": 139.07,
+"cross_section": 5.33,
+"id": 139.07,
+"od": 149.73
+}
+},
+{
+"size": "358",
+"specs": {
+"bore": 142.24,
+"cross_section": 5.33,
+"id": 142.24,
+"od": 152.9
+}
+},
+{
+"size": "359",
+"specs": {
+"bore": 145.42,
+"cross_section": 5.33,
+"id": 145.42,
+"od": 156.08
+}
+},
+{
+"size": "360",
+"specs": {
+"bore": 148.59,
+"cross_section": 5.33,
+"id": 148.59,
+"od": 159.25
+}
+},
+{
+"size": "361",
+"specs": {
+"bore": 151.77,
+"cross_section": 5.33,
+"id": 151.77,
+"od": 162.43
+}
+},
+{
+"size": "362",
+"specs": {
+"bore": 158.12,
+"cross_section": 5.33,
+"id": 158.12,
+"od": 168.78
+}
+},
+{
+"size": "363",
+"specs": {
+"bore": 164.47,
+"cross_section": 5.33,
+"id": 164.47,
+"od": 175.13
+}
+},
+{
+"size": "364",
+"specs": {
+"bore": 170.82,
+"cross_section": 5.33,
+"id": 170.82,
+"od": 181.48
+}
+},
+{
+"size": "365",
+"specs": {
+"bore": 177.17,
+"cross_section": 5.33,
+"id": 177.17,
+"od": 187.83
+}
+},
+{
+"size": "366",
+"specs": {
+"bore": 183.52,
+"cross_section": 5.33,
+"id": 183.52,
+"od": 194.18
+}
+},
+{
+"size": "367",
+"specs": {
+"bore": 189.87,
+"cross_section": 5.33,
+"id": 189.87,
+"od": 200.53
+}
+},
+{
+"size": "368",
+"specs": {
+"bore": 196.22,
+"cross_section": 5.33,
+"id": 196.22,
+"od": 206.88
+}
+},
+{
+"size": "369",
+"specs": {
+"bore": 202.57,
+"cross_section": 5.33,
+"id": 202.57,
+"od": 213.23
+}
+},
+{
+"size": "370",
+"specs": {
+"bore": 208.92,
+"cross_section": 5.33,
+"id": 208.92,
+"od": 219.58
+}
+},
+{
+"size": "371",
+"specs": {
+"bore": 215.27,
+"cross_section": 5.33,
+"id": 215.27,
+"od": 225.93
+}
+},
+{
+"size": "372",
+"specs": {
+"bore": 221.62,
+"cross_section": 5.33,
+"id": 221.62,
+"od": 232.28
+}
+},
+{
+"size": "373",
+"specs": {
+"bore": 227.97,
+"cross_section": 5.33,
+"id": 227.97,
+"od": 238.63
+}
+},
+{
+"size": "374",
+"specs": {
+"bore": 234.32,
+"cross_section": 5.33,
+"id": 234.32,
+"od": 244.98
+}
+},
+{
+"size": "375",
+"specs": {
+"bore": 240.67,
+"cross_section": 5.33,
+"id": 240.67,
+"od": 251.33
+}
+},
+{
+"size": "376",
+"specs": {
+"bore": 247.02,
+"cross_section": 5.33,
+"id": 247.02,
+"od": 257.68
+}
+},
+{
+"size": "377",
+"specs": {
+"bore": 253.37,
+"cross_section": 5.33,
+"id": 253.37,
+"od": 264.03
+}
+},
+{
+"size": "378",
+"specs": {
+"bore": 266.07,
+"cross_section": 5.33,
+"id": 266.07,
+"od": 276.73
+}
+},
+{
+"size": "379",
+"specs": {
+"bore": 278.77,
+"cross_section": 5.33,
+"id": 278.77,
+"od": 289.43
+}
+},
+{
+"size": "380",
+"specs": {
+"bore": 291.47,
+"cross_section": 5.33,
+"id": 291.47,
+"od": 302.13
+}
+},
+{
+"size": "381",
+"specs": {
+"bore": 304.17,
+"cross_section": 5.33,
+"id": 304.17,
+"od": 314.83
+}
+},
+{
+"size": "382",
+"specs": {
+"bore": 329.57,
+"cross_section": 5.33,
+"id": 329.57,
+"od": 340.23
+}
+},
+{
+"size": "383",
+"specs": {
+"bore": 354.97,
+"cross_section": 5.33,
+"id": 354.97,
+"od": 365.63
+}
+},
+{
+"size": "384",
+"specs": {
+"bore": 380.37,
+"cross_section": 5.33,
+"id": 380.37,
+"od": 391.03
+}
+},
+{
+"size": "385",
+"specs": {
+"bore": 405.26,
+"cross_section": 5.33,
+"id": 405.26,
+"od": 415.92
+}
+},
+{
+"size": "386",
+"specs": {
+"bore": 430.66,
+"cross_section": 5.33,
+"id": 430.66,
+"od": 441.32
+}
+},
+{
+"size": "387",
+"specs": {
+"bore": 456.06,
+"cross_section": 5.33,
+"id": 456.06,
+"od": 466.72
+}
+},
+{
+"size": "388",
+"specs": {
+"bore": 481.46,
+"cross_section": 5.33,
+"id": 481.46,
+"od": 492.12
+}
+},
+{
+"size": "389",
+"specs": {
+"bore": 506.86,
+"cross_section": 5.33,
+"id": 506.86,
+"od": 517.52
+}
+},
+{
+"size": "390",
+"specs": {
+"bore": 532.26,
+"cross_section": 5.33,
+"id": 532.26,
+"od": 542.92
+}
+},
+{
+"size": "391",
+"specs": {
+"bore": 557.66,
+"cross_section": 5.33,
+"id": 557.66,
+"od": 568.32
+}
+},
+{
+"size": "392",
+"specs": {
+"bore": 582.68,
+"cross_section": 5.33,
+"id": 582.68,
+"od": 593.34
+}
+},
+{
+"size": "393",
+"specs": {
+"bore": 608.08,
+"cross_section": 5.33,
+"id": 608.08,
+"od": 618.74
+}
+},
+{
+"size": "394",
+"specs": {
+"bore": 633.48,
+"cross_section": 5.33,
+"id": 633.48,
+"od": 644.14
+}
+},
+{
+"size": "395",
+"specs": {
+"bore": 658.88,
+"cross_section": 5.33,
+"id": 658.88,
+"od": 669.54
+}
+},
+{
+"size": "425",
+"specs": {
+"bore": 113.67,
+"cross_section": 6.99,
+"id": 113.67,
+"od": 127.65
+}
+},
+{
+"size": "426",
+"specs": {
+"bore": 116.84,
+"cross_section": 6.99,
+"id": 116.84,
+"od": 130.82
+}
+},
+{
+"size": "427",
+"specs": {
+"bore": 120.02,
+"cross_section": 6.99,
+"id": 120.02,
+"od": 134
+}
+},
+{
+"size": "428",
+"specs": {
+"bore": 123.19,
+"cross_section": 6.99,
+"id": 123.19,
+"od": 137.17
+}
+},
+{
+"size": "429",
+"specs": {
+"bore": 126.37,
+"cross_section": 6.99,
+"id": 126.37,
+"od": 140.35
+}
+},
+{
+"size": "430",
+"specs": {
+"bore": 129.54,
+"cross_section": 6.99,
+"id": 129.54,
+"od": 143.52
+}
+},
+{
+"size": "431",
+"specs": {
+"bore": 132.72,
+"cross_section": 6.99,
+"id": 132.72,
+"od": 146.7
+}
+},
+{
+"size": "432",
+"specs": {
+"bore": 135.89,
+"cross_section": 6.99,
+"id": 135.89,
+"od": 149.87
+}
+},
+{
+"size": "433",
+"specs": {
+"bore": 139.07,
+"cross_section": 6.99,
+"id": 139.07,
+"od": 153.05
+}
+},
+{
+"size": "434",
+"specs": {
+"bore": 142.24,
+"cross_section": 6.99,
+"id": 142.24,
+"od": 156.22
+}
+},
+{
+"size": "435",
+"specs": {
+"bore": 145.42,
+"cross_section": 6.99,
+"id": 145.42,
+"od": 159.4
+}
+},
+{
+"size": "436",
+"specs": {
+"bore": 148.59,
+"cross_section": 6.99,
+"id": 148.59,
+"od": 162.57
+}
+},
+{
+"size": "437",
+"specs": {
+"bore": 151.77,
+"cross_section": 6.99,
+"id": 151.77,
+"od": 165.75
+}
+},
+{
+"size": "438",
+"specs": {
+"bore": 158.12,
+"cross_section": 6.99,
+"id": 158.12,
+"od": 172.1
+}
+},
+{
+"size": "439",
+"specs": {
+"bore": 164.47,
+"cross_section": 6.99,
+"id": 164.47,
+"od": 178.45
+}
+},
+{
+"size": "440",
+"specs": {
+"bore": 170.82,
+"cross_section": 6.99,
+"id": 170.82,
+"od": 184.8
+}
+},
+{
+"size": "441",
+"specs": {
+"bore": 177.17,
+"cross_section": 6.99,
+"id": 177.17,
+"od": 191.15
+}
+},
+{
+"size": "442",
+"specs": {
+"bore": 183.52,
+"cross_section": 6.99,
+"id": 183.52,
+"od": 197.5
+}
+},
+{
+"size": "443",
+"specs": {
+"bore": 189.87,
+"cross_section": 6.99,
+"id": 189.87,
+"od": 203.85
+}
+},
+{
+"size": "444",
+"specs": {
+"bore": 196.22,
+"cross_section": 6.99,
+"id": 196.22,
+"od": 210.2
+}
+},
+{
+"size": "445",
+"specs": {
+"bore": 202.57,
+"cross_section": 6.99,
+"id": 202.57,
+"od": 216.55
+}
+},
+{
+"size": "446",
+"specs": {
+"bore": 215.27,
+"cross_section": 6.99,
+"id": 215.27,
+"od": 229.25
+}
+},
+{
+"size": "447",
+"specs": {
+"bore": 227.97,
+"cross_section": 6.99,
+"id": 227.97,
+"od": 241.95
+}
+},
+{
+"size": "448",
+"specs": {
+"bore": 240.67,
+"cross_section": 6.99,
+"id": 240.67,
+"od": 254.65
+}
+},
+{
+"size": "449",
+"specs": {
+"bore": 253.37,
+"cross_section": 6.99,
+"id": 253.37,
+"od": 267.35
+}
+},
+{
+"size": "450",
+"specs": {
+"bore": 266.07,
+"cross_section": 6.99,
+"id": 266.07,
+"od": 280.05
+}
+},
+{
+"size": "451",
+"specs": {
+"bore": 278.77,
+"cross_section": 6.99,
+"id": 278.77,
+"od": 292.75
+}
+},
+{
+"size": "452",
+"specs": {
+"bore": 291.47,
+"cross_section": 6.99,
+"id": 291.47,
+"od": 305.45
+}
+},
+{
+"size": "453",
+"specs": {
+"bore": 304.17,
+"cross_section": 6.99,
+"id": 304.17,
+"od": 318.15
+}
+},
+{
+"size": "454",
+"specs": {
+"bore": 316.87,
+"cross_section": 6.99,
+"id": 316.87,
+"od": 330.85
+}
+},
+{
+"size": "455",
+"specs": {
+"bore": 329.57,
+"cross_section": 6.99,
+"id": 329.57,
+"od": 343.55
+}
+},
+{
+"size": "456",
+"specs": {
+"bore": 342.27,
+"cross_section": 6.99,
+"id": 342.27,
+"od": 356.25
+}
+},
+{
+"size": "457",
+"specs": {
+"bore": 354.97,
+"cross_section": 6.99,
+"id": 354.97,
+"od": 368.95
+}
+},
+{
+"size": "458",
+"specs": {
+"bore": 367.67,
+"cross_section": 6.99,
+"id": 367.67,
+"od": 381.65
+}
+},
+{
+"size": "459",
+"specs": {
+"bore": 380.37,
+"cross_section": 6.99,
+"id": 380.37,
+"od": 394.35
+}
+},
+{
+"size": "460",
+"specs": {
+"bore": 393.07,
+"cross_section": 6.99,
+"id": 393.07,
+"od": 407.05
+}
+},
+{
+"size": "461",
+"specs": {
+"bore": 405.26,
+"cross_section": 6.99,
+"id": 405.26,
+"od": 419.24
+}
+},
+{
+"size": "462",
+"specs": {
+"bore": 417.96,
+"cross_section": 6.99,
+"id": 417.96,
+"od": 431.94
+}
+},
+{
+"size": "463",
+"specs": {
+"bore": 430.66,
+"cross_section": 6.99,
+"id": 430.66,
+"od": 444.64
+}
+},
+{
+"size": "464",
+"specs": {
+"bore": 443.36,
+"cross_section": 6.99,
+"id": 443.36,
+"od": 457.34
+}
+},
+{
+"size": "465",
+"specs": {
+"bore": 456.06,
+"cross_section": 6.99,
+"id": 456.06,
+"od": 470.04
+}
+},
+{
+"size": "466",
+"specs": {
+"bore": 468.76,
+"cross_section": 6.99,
+"id": 468.76,
+"od": 482.74
+}
+},
+{
+"size": "467",
+"specs": {
+"bore": 481.46,
+"cross_section": 6.99,
+"id": 481.46,
+"od": 495.44
+}
+},
+{
+"size": "468",
+"specs": {
+"bore": 494.16,
+"cross_section": 6.99,
+"id": 494.16,
+"od": 508.14
+}
+},
+{
+"size": "469",
+"specs": {
+"bore": 506.86,
+"cross_section": 6.99,
+"id": 506.86,
+"od": 520.84
+}
+},
+{
+"size": "470",
+"specs": {
+"bore": 532.26,
+"cross_section": 6.99,
+"id": 532.26,
+"od": 546.24
+}
+},
+{
+"size": "471",
+"specs": {
+"bore": 557.66,
+"cross_section": 6.99,
+"id": 557.66,
+"od": 571.64
+}
+},
+{
+"size": "472",
+"specs": {
+"bore": 582.68,
+"cross_section": 6.99,
+"id": 582.68,
+"od": 596.66
+}
+},
+{
+"size": "473",
+"specs": {
+"bore": 608.08,
+"cross_section": 6.99,
+"id": 608.08,
+"od": 622.06
+}
+},
+{
+"size": "474",
+"specs": {
+"bore": 633.48,
+"cross_section": 6.99,
+"id": 633.48,
+"od": 647.46
+}
+},
+{
+"size": "475",
+"specs": {
+"bore": 658.88,
+"cross_section": 6.99,
+"id": 658.88,
+"od": 672.86
+}
+}
+],
+"pan_head": [
+{
+"size": "M2-0.4",
+"specs": {
+"head_diameter": 4,
+"head_height": 1.6,
+"lengths": [
+3,
+4,
+5,
+6,
+8,
+10,
+12,
+14,
+16,
+20
+],
+"major": 2,
+"pitch": 0.4,
+"thread": "M2"
+}
+},
+{
+"size": "M2.5-0.45",
+"specs": {
+"head_diameter": 5,
+"head_height": 2.1,
+"lengths": [
+3,
+4,
+5,
+6,
+8,
+10,
+12,
+14,
+16,
+20,
+25
+],
+"major": 2.5,
+"pitch": 0.45,
+"thread": "M2.5"
+}
+},
+{
+"size": "M3-0.5",
+"specs": {
+"head_diameter": 5.6,
+"head_height": 2.4,
+"lengths": [
+4,
+5,
+6,
+8,
+10,
+12,
+14,
+16,
+20,
+25,
+30
+],
+"major": 3,
+"pitch": 0.5,
+"thread": "M3"
+}
+},
+{
+"size": "M3.5-0.6",
+"specs": {
+"head_diameter": 7,
+"head_height": 2.6,
+"lengths": [
+5,
+6,
+8,
+10,
+12,
+14,
+16,
+20,
+25,
+30,
+35
+],
+"major": 3.5,
+"pitch": 0.6,
+"thread": "M3.5"
+}
+},
+{
+"size": "M4-0.7",
+"specs": {
+"head_diameter": 8,
+"head_height": 3.1,
+"lengths": [
+5,
+6,
+8,
+10,
+12,
+14,
+16,
+20,
+25,
+30,
+35,
+40
+],
+"major": 4,
+"pitch": 0.7,
+"thread": "M4"
+}
+},
+{
+"size": "M5-0.8",
+"specs": {
+"head_diameter": 9.5,
+"head_height": 3.7,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50
+],
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"head_diameter": 12,
+"head_height": 4.6,
+"lengths": [
+8,
+10,
+12,
+14,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60
+],
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"head_diameter": 16,
+"head_height": 6,
+"lengths": [
+10,
+12,
+14,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60
+],
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"head_diameter": 20,
+"head_height": 7.5,
+"lengths": [
+12,
+14,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60
+],
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+}
+],
+"set_screw": [
+{
+"size": "M1.4-0.3",
+"specs": {
+"lengths": [
+2.5,
+3,
+3.5,
+4,
+5,
+6
+],
+"major": 1.4,
+"pitch": 0.3,
+"thread": "M1.4"
+}
+},
+{
+"size": "M1.6-0.35",
+"specs": {
+"lengths": [
+2.5,
+3,
+3.5,
+4,
+5,
+6
+],
+"major": 1.6,
+"pitch": 0.35,
+"thread": "M1.6"
+}
+},
+{
+"size": "M1.8-0.35",
+"specs": {
+"lengths": [
+2.5,
+3,
+3.5,
+4,
+5,
+6
+],
+"major": 1.8,
+"pitch": 0.35,
+"thread": "M1.8"
+}
+},
+{
+"size": "M2-0.4",
+"specs": {
+"lengths": [
+3,
+3.5,
+4,
+5,
+6,
+8,
+10
+],
+"major": 2,
+"pitch": 0.4,
+"thread": "M2"
+}
+},
+{
+"size": "M2.5-0.45",
+"specs": {
+"lengths": [
+3,
+3.5,
+4,
+5,
+6,
+8,
+10
+],
+"major": 2.5,
+"pitch": 0.45,
+"thread": "M2.5"
+}
+},
+{
+"size": "M3-0.5",
+"specs": {
+"lengths": [
+3,
+3.5,
+4,
+5,
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20
+],
+"major": 3,
+"pitch": 0.5,
+"thread": "M3"
+}
+},
+{
+"size": "M4-0.7",
+"specs": {
+"lengths": [
+4,
+5,
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20
+],
+"major": 4,
+"pitch": 0.7,
+"thread": "M4"
+}
+},
+{
+"size": "M5-0.8",
+"specs": {
+"lengths": [
+5,
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25
+],
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+30,
+35
+],
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"lengths": [
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+30,
+35,
+40
+],
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"lengths": [
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+30,
+35,
+40
+],
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M12-1.75",
+"specs": {
+"lengths": [
+16,
+18,
+20,
+22,
+25,
+28,
+30,
+35,
+40
+],
+"major": 12,
+"pitch": 1.75,
+"thread": "M12"
+}
+},
+{
+"size": "M16-2",
+"specs": {
+"lengths": [
+20,
+22,
+25,
+28,
+30,
+35,
+40
+],
+"major": 16,
+"pitch": 2,
+"thread": "M16"
+}
+},
+{
+"size": "M20-2.5",
+"specs": {
+"lengths": [
+20,
+22,
+25,
+28,
+30,
+35,
+40,
+45,
+50
+],
+"major": 20,
+"pitch": 2.5,
+"thread": "M20"
+}
+},
+{
+"size": "M24-3",
+"specs": {
+"lengths": [
+25,
+28,
+30,
+35,
+40,
+45,
+50,
+55,
+60
+],
+"major": 24,
+"pitch": 3,
+"thread": "M24"
+}
+}
+],
+"shaft_key": [
+{
+"size": "6",
+"specs": {
+"key_height": 2,
+"key_width": 2,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 6
+}
+},
+{
+"size": "7",
+"specs": {
+"key_height": 2,
+"key_width": 2,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 7
+}
+},
+{
+"size": "8",
+"specs": {
+"key_height": 2,
+"key_width": 2,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 8
+}
+},
+{
+"size": "9",
+"specs": {
+"key_height": 3,
+"key_width": 3,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 9
+}
+},
+{
+"size": "10",
+"specs": {
+"key_height": 3,
+"key_width": 3,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 10
+}
+},
+{
+"size": "11",
+"specs": {
+"key_height": 4,
+"key_width": 4,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 11
+}
+},
+{
+"size": "12",
+"specs": {
+"key_height": 4,
+"key_width": 4,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 12
+}
+},
+{
+"size": "13",
+"specs": {
+"key_height": 5,
+"key_width": 5,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 13
+}
+},
+{
+"size": "14",
+"specs": {
+"key_height": 5,
+"key_width": 5,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 14
+}
+},
+{
+"size": "15",
+"specs": {
+"key_height": 5,
+"key_width": 5,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 15
+}
+},
+{
+"size": "16",
+"specs": {
+"key_height": 5,
+"key_width": 5,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 16
+}
+},
+{
+"size": "17",
+"specs": {
+"key_height": 5,
+"key_width": 5,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 17
+}
+},
+{
+"size": "18",
+"specs": {
+"key_height": 6,
+"key_width": 6,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 18
+}
+},
+{
+"size": "20",
+"specs": {
+"key_height": 6,
+"key_width": 6,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 20
+}
+},
+{
+"size": "22",
+"specs": {
+"key_height": 6,
+"key_width": 6,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 22
+}
+},
+{
+"size": "24",
+"specs": {
+"key_height": 7,
+"key_width": 8,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 24
+}
+},
+{
+"size": "25",
+"specs": {
+"key_height": 7,
+"key_width": 8,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 25
+}
+},
+{
+"size": "26",
+"specs": {
+"key_height": 7,
+"key_width": 8,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 26
+}
+},
+{
+"size": "28",
+"specs": {
+"key_height": 7,
+"key_width": 8,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 28
+}
+},
+{
+"size": "30",
+"specs": {
+"key_height": 7,
+"key_width": 8,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 30
+}
+},
+{
+"size": "32",
+"specs": {
+"key_height": 8,
+"key_width": 10,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 32
+}
+},
+{
+"size": "34",
+"specs": {
+"key_height": 8,
+"key_width": 10,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 34
+}
+},
+{
+"size": "35",
+"specs": {
+"key_height": 8,
+"key_width": 10,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 35
+}
+},
+{
+"size": "36",
+"specs": {
+"key_height": 8,
+"key_width": 10,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 36
+}
+},
+{
+"size": "38",
+"specs": {
+"key_height": 8,
+"key_width": 10,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 38
+}
+},
+{
+"size": "40",
+"specs": {
+"key_height": 8,
+"key_width": 12,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 40
+}
+},
+{
+"size": "42",
+"specs": {
+"key_height": 8,
+"key_width": 12,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 42
+}
+},
+{
+"size": "44",
+"specs": {
+"key_height": 8,
+"key_width": 12,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 44
+}
+},
+{
+"size": "46",
+"specs": {
+"key_height": 9,
+"key_width": 14,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 46
+}
+},
+{
+"size": "48",
+"specs": {
+"key_height": 9,
+"key_width": 14,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 48
+}
+},
+{
+"size": "50",
+"specs": {
+"key_height": 9,
+"key_width": 14,
+"lengths": [
+6,
+8,
+10,
+12,
+14,
+16,
+18,
+20,
+22,
+25,
+28,
+32,
+36,
+40,
+45,
+50
+],
+"shaft": 50
+}
+}
+],
+"shcs": [
+{
+"size": "M1.6-0.35",
+"specs": {
+"head_diameter": 3.14,
+"head_height": 1.6,
+"lengths": [
+2.5,
+3,
+4,
+5,
+6,
+8,
+10,
+12,
+16
+],
+"major": 1.6,
+"pitch": 0.35,
+"thread": "M1.6"
+}
+},
+{
+"size": "M2-0.4",
+"specs": {
+"head_diameter": 3.98,
+"head_height": 2,
+"lengths": [
+3,
+4,
+5,
+6,
+8,
+10,
+12,
+16,
+20
+],
+"major": 2,
+"pitch": 0.4,
+"thread": "M2"
+}
+},
+{
+"size": "M2.5-0.45",
+"specs": {
+"head_diameter": 4.68,
+"head_height": 2.5,
+"lengths": [
+4,
+5,
+6,
+8,
+10,
+12,
+16,
+20,
+25
+],
+"major": 2.5,
+"pitch": 0.45,
+"thread": "M2.5"
+}
+},
+{
+"size": "M3-0.5",
+"specs": {
+"head_diameter": 5.68,
+"head_height": 3,
+"lengths": [
+5,
+6,
+8,
+10,
+12,
+16,
+20,
+25,
+30
+],
+"major": 3,
+"pitch": 0.5,
+"thread": "M3"
+}
+},
+{
+"size": "M4-0.7",
+"specs": {
+"head_diameter": 7.22,
+"head_height": 4,
+"lengths": [
+6,
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40
+],
+"major": 4,
+"pitch": 0.7,
+"thread": "M4"
+}
+},
+{
+"size": "M5-0.8",
+"specs": {
+"head_diameter": 8.72,
+"head_height": 5,
+"lengths": [
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50
+],
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"head_diameter": 10.22,
+"head_height": 6,
+"lengths": [
+8,
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60
+],
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"head_diameter": 13.27,
+"head_height": 8,
+"lengths": [
+10,
+12,
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80
+],
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"head_diameter": 16.27,
+"head_height": 10,
+"lengths": [
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100
+],
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M12-1.75",
+"specs": {
+"head_diameter": 18.27,
+"head_height": 12,
+"lengths": [
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120
+],
+"major": 12,
+"pitch": 1.75,
+"thread": "M12"
+}
+},
+{
+"size": "M14-2",
+"specs": {
+"head_diameter": 21.33,
+"head_height": 14,
+"lengths": [
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140
+],
+"major": 14,
+"pitch": 2,
+"thread": "M14"
+}
+},
+{
+"size": "M16-2",
+"specs": {
+"head_diameter": 24.33,
+"head_height": 16,
+"lengths": [
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160
+],
+"major": 16,
+"pitch": 2,
+"thread": "M16"
+}
+},
+{
+"size": "M20-2.5",
+"specs": {
+"head_diameter": 30.33,
+"head_height": 20,
+"lengths": [
+16,
+20,
+25,
+30,
+35,
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100
+],
+"major": 20,
+"pitch": 2.5,
+"thread": "M20"
+}
+},
+{
+"size": "M24-3",
+"specs": {
+"head_diameter": 36.39,
+"head_height": 24,
+"lengths": [
+40,
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 24,
+"pitch": 3,
+"thread": "M24"
+}
+},
+{
+"size": "M30-3.5",
+"specs": {
+"head_diameter": 45.39,
+"head_height": 30,
+"lengths": [
+45,
+50,
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 30,
+"pitch": 3.5,
+"thread": "M30"
+}
+},
+{
+"size": "M36-4",
+"specs": {
+"head_diameter": 54.46,
+"head_height": 36,
+"lengths": [
+55,
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200
+],
+"major": 36,
+"pitch": 4,
+"thread": "M36"
+}
+},
+{
+"size": "M42-4.5",
+"specs": {
+"head_diameter": 63.46,
+"head_height": 42,
+"lengths": [
+60,
+65,
+70,
+80,
+90,
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200,
+220,
+240,
+260,
+280,
+300
+],
+"major": 42,
+"pitch": 4.5,
+"thread": "M42"
+}
+},
+{
+"size": "M48-5",
+"specs": {
+"head_diameter": 72.46,
+"head_height": 48,
+"lengths": [
+100,
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200,
+220,
+240,
+260,
+280,
+300
+],
+"major": 48,
+"pitch": 5,
+"thread": "M48"
+}
+},
+{
+"size": "M56-5.5",
+"specs": {
+"head_diameter": 84.54,
+"head_height": 56,
+"lengths": [
+110,
+120,
+130,
+140,
+150,
+160,
+180,
+200,
+220,
+240,
+260,
+280,
+300
+],
+"major": 56,
+"pitch": 5.5,
+"thread": "M56"
+}
+},
+{
+"size": "M64-6",
+"specs": {
+"head_diameter": 96.54,
+"head_height": 64,
+"lengths": [
+120,
+130,
+140,
+150,
+160,
+180,
+200,
+220,
+240,
+260,
+280,
+300
+],
+"major": 64,
+"pitch": 6,
+"thread": "M64"
+}
+}
+],
+"shoulder_screw": [
+{
+"size": "M5-0.8",
+"specs": {
+"head_diameter": 10,
+"head_height": 4.5,
+"lengths": [
+10,
+12,
+16,
+20,
+25,
+30,
+40,
+50,
+60,
+70,
+80,
+90,
+100,
+120
+],
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"head_diameter": 13,
+"head_height": 5.5,
+"lengths": [
+12,
+16,
+20,
+25,
+30,
+40,
+50,
+60,
+70,
+80,
+90,
+100,
+120
+],
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"head_diameter": 16,
+"head_height": 7,
+"lengths": [
+16,
+20,
+25,
+30,
+40,
+50,
+60,
+70,
+80,
+90,
+100,
+120
+],
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"head_diameter": 18,
+"head_height": 9,
+"lengths": [
+20,
+25,
+30,
+40,
+50,
+60,
+70,
+80,
+90,
+100,
+120
+],
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M12-1.75",
+"specs": {
+"head_diameter": 24,
+"head_height": 11,
+"lengths": [
+25,
+30,
+40,
+50,
+60,
+70,
+80,
+90,
+100,
+120
+],
+"major": 12,
+"pitch": 1.75,
+"thread": "M12"
+}
+},
+{
+"size": "M16-2",
+"specs": {
+"head_diameter": 30,
+"head_height": 14,
+"lengths": [
+30,
+40,
+50,
+60,
+70,
+80,
+90,
+100,
+120
+],
+"major": 16,
+"pitch": 2,
+"thread": "M16"
+}
+},
+{
+"size": "M20-2.5",
+"specs": {
+"head_diameter": 36,
+"head_height": 16,
+"lengths": [
+40,
+50,
+60,
+70,
+80,
+90,
+100,
+120
+],
+"major": 20,
+"pitch": 2.5,
+"thread": "M20"
+}
+}
+],
+"square_nut": [
+{
+"size": "M5-0.8",
+"specs": {
+"across_flats": 8,
+"height": 4,
+"major": 5,
+"pitch": 0.8,
+"thread": "M5"
+}
+},
+{
+"size": "M6-1",
+"specs": {
+"across_flats": 10,
+"height": 5,
+"major": 6,
+"pitch": 1,
+"thread": "M6"
+}
+},
+{
+"size": "M8-1.25",
+"specs": {
+"across_flats": 13,
+"height": 6.5,
+"major": 8,
+"pitch": 1.25,
+"thread": "M8"
+}
+},
+{
+"size": "M10-1.5",
+"specs": {
+"across_flats": 17,
+"height": 8,
+"major": 10,
+"pitch": 1.5,
+"thread": "M10"
+}
+},
+{
+"size": "M12-1.75",
+"specs": {
+"across_flats": 19,
+"height": 10,
+"major": 12,
+"pitch": 1.75,
+"thread": "M12"
+}
+},
+{
+"size": "M16-2",
+"specs": {
+"across_flats": 24,
+"height": 13,
+"major": 16,
+"pitch": 2,
+"thread": "M16"
+}
+}
+],
+"washer": [
+{
+"size": "M1.6",
+"specs": {
+"bore": 1.7,
+"major": 1.6,
+"od": 4,
+"thread": "M1.6",
+"width": 0.35
+}
+},
+{
+"size": "M1.7",
+"specs": {
+"bore": 1.8,
+"major": 1.7,
+"od": 4.5,
+"thread": "M1.7",
+"width": 0.35
+}
+},
+{
+"size": "M2",
+"specs": {
+"bore": 2.2,
+"major": 2,
+"od": 5,
+"thread": "M2",
+"width": 0.35
+}
+},
+{
+"size": "M2.3",
+"specs": {
+"bore": 2.5,
+"major": 2.3,
+"od": 6,
+"thread": "M2.3",
+"width": 0.55
+}
+},
+{
+"size": "M2.5",
+"specs": {
+"bore": 2.7,
+"major": 2.5,
+"od": 6,
+"thread": "M2.5",
+"width": 0.55
+}
+},
+{
+"size": "M2.6",
+"specs": {
+"bore": 2.8,
+"major": 2.6,
+"od": 7,
+"thread": "M2.6",
+"width": 0.55
+}
+},
+{
+"size": "M3",
+"specs": {
+"bore": 3.2,
+"major": 3,
+"od": 7,
+"thread": "M3",
+"width": 0.55
+}
+},
+{
+"size": "M3.5",
+"specs": {
+"bore": 3.7,
+"major": 3.5,
+"od": 8,
+"thread": "M3.5",
+"width": 0.55
+}
+},
+{
+"size": "M4",
+"specs": {
+"bore": 4.3,
+"major": 4,
+"od": 9,
+"thread": "M4",
+"width": 0.9
+}
+},
+{
+"size": "M5",
+"specs": {
+"bore": 5.3,
+"major": 5,
+"od": 10,
+"thread": "M5",
+"width": 1.1
+}
+},
+{
+"size": "M6",
+"specs": {
+"bore": 6.4,
+"major": 6,
+"od": 12,
+"thread": "M6",
+"width": 1.8
+}
+},
+{
+"size": "M7",
+"specs": {
+"bore": 7.4,
+"major": 7,
+"od": 14,
+"thread": "M7",
+"width": 1.8
+}
+},
+{
+"size": "M8",
+"specs": {
+"bore": 8.4,
+"major": 8,
+"od": 16,
+"thread": "M8",
+"width": 1.8
+}
+},
+{
+"size": "M10",
+"specs": {
+"bore": 10.5,
+"major": 10,
+"od": 20,
+"thread": "M10",
+"width": 2.2
+}
+},
+{
+"size": "M12",
+"specs": {
+"bore": 13,
+"major": 12,
+"od": 24,
+"thread": "M12",
+"width": 2.7
+}
+},
+{
+"size": "M14",
+"specs": {
+"bore": 15,
+"major": 14,
+"od": 28,
+"thread": "M14",
+"width": 2.7
+}
+},
+{
+"size": "M16",
+"specs": {
+"bore": 17,
+"major": 16,
+"od": 30,
+"thread": "M16",
+"width": 3.3
+}
+},
+{
+"size": "M18",
+"specs": {
+"bore": 19,
+"major": 18,
+"od": 34,
+"thread": "M18",
+"width": 3.3
+}
+},
+{
+"size": "M20",
+"specs": {
+"bore": 21,
+"major": 20,
+"od": 37,
+"thread": "M20",
+"width": 3.3
+}
+},
+{
+"size": "M22",
+"specs": {
+"bore": 23,
+"major": 22,
+"od": 39,
+"thread": "M22",
+"width": 3.3
+}
+},
+{
+"size": "M24",
+"specs": {
+"bore": 25,
+"major": 24,
+"od": 44,
+"thread": "M24",
+"width": 4.3
+}
+},
+{
+"size": "M26",
+"specs": {
+"bore": 27,
+"major": 26,
+"od": 50,
+"thread": "M26",
+"width": 4.3
+}
+},
+{
+"size": "M27",
+"specs": {
+"bore": 28,
+"major": 27,
+"od": 50,
+"thread": "M27",
+"width": 4.3
+}
+},
+{
+"size": "M28",
+"specs": {
+"bore": 29,
+"major": 28,
+"od": 50,
+"thread": "M28",
+"width": 4.3
+}
+},
+{
+"size": "M30",
+"specs": {
+"bore": 31,
+"major": 30,
+"od": 56,
+"thread": "M30",
+"width": 4.3
+}
+},
+{
+"size": "M32",
+"specs": {
+"bore": 33,
+"major": 32,
+"od": 60,
+"thread": "M32",
+"width": 5.6
+}
+},
+{
+"size": "M33",
+"specs": {
+"bore": 34,
+"major": 33,
+"od": 60,
+"thread": "M33",
+"width": 5.6
+}
+},
+{
+"size": "M35",
+"specs": {
+"bore": 36,
+"major": 35,
+"od": 66,
+"thread": "M35",
+"width": 5.6
+}
+},
+{
+"size": "M36",
+"specs": {
+"bore": 37,
+"major": 36,
+"od": 66,
+"thread": "M36",
+"width": 5.6
+}
+}
+]
+},
+"generated_by": "scripts/catalog_index.py"
+}

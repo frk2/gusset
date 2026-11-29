@@ -80,14 +80,27 @@ def _fmt_mass(g: float | None) -> str:
     return f"{g:.0f} g" if g >= 10 else f"{g:.1f} g"
 
 
-def _fmt_flex(mm: float | None) -> str:
+def _fmt_flex(mm: float | None, case: str | None = None) -> str:
+    """'flexes 0.30 mm sideways': the worst load case's deflection."""
     if mm is None:
         return "flex –"
     if mm < 0.001:
-        return f"flexes {mm * 1000:.2f} µm"
-    if mm < 0.1:
-        return f"flexes {mm:.3f} mm"
-    return f"flexes {mm:.2f} mm"
+        text = f"flexes {mm * 1000:.2f} µm"
+    elif mm < 0.1:
+        text = f"flexes {mm:.3f} mm"
+    else:
+        text = f"flexes {mm:.2f} mm"
+    return f"{text} {case}" if case else text
+
+
+def _cases_tip(variant: dict[str, Any]) -> str:
+    """Every load case's deflection, for the flex label's tooltip."""
+    st = variant.get("stiffness") or {}
+    rows = list(st.get("cases") or []) + ([st["weakest_horizontal"]] if st.get("weakest_horizontal") else [])
+    if not rows:
+        return ""
+    return "FE estimate under " + str(st.get("load", "")) + "\n" + "\n".join(
+        f"{r.get('label', r['name'])}: {r['deflection']:.4g} mm" for r in rows)
 
 
 class VariantCard(QFrame):
@@ -141,7 +154,8 @@ class VariantCard(QFrame):
         right.setSpacing(2)
         self.mass = QLabel(f"<b>{_fmt_mass(variant.get('mass_g'))}</b>")
         self.mass.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.flex = QLabel(_fmt_flex(variant.get("flex_mm")))
+        self.flex = QLabel(_fmt_flex(variant.get("flex_mm"), variant.get("flex_case")))
+        self.flex.setToolTip(_cases_tip(variant))
         self.flex.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.flex.setStyleSheet(f"color:{MUTE}; font-size:11px")
         self.apply = QPushButton("Apply")
@@ -188,9 +202,14 @@ class VariantCard(QFrame):
         self.style().polish(self)
 
     def mark_applied(self) -> None:
-        self.variant["applied"] = True
-        self.apply.setText("Applied")
-        self.apply.setEnabled(False)
+        self.set_applied(True)
+
+    def set_applied(self, on: bool, others_applied: bool = False) -> None:
+        """This variant is applied (button "Applied", off), or not: then Apply is on unless another
+        variant of the proposal is applied (undoing that apply makes every card appliable again)."""
+        self.variant["applied"] = on
+        self.apply.setText("Applied" if on else "Apply")
+        self.apply.setEnabled(not on and not others_applied and bool(self.variant.get("files")))
         self._render_status()
 
     def enterEvent(self, event) -> None:  # noqa: N802
@@ -252,7 +271,7 @@ class VariantCards(QFrame):
         self.title.setText(
             f"<b>Bridge</b> {html.escape(', '.join(ctx.get('supported', [])))} → {html.escape(str(ctx.get('support')))}"
             f'<span style="color:{MUTE}; font-size:11px"> · gap {pair.get("gap", "?")} mm'
-            + (f" · flex under {load:g} N (FE estimate)" if load else "") + "</span>")
+            + (f" · worst flex under {load:g} N down or sideways (FE estimate)" if load else "") + "</span>")
         for v in proposal["variants"]:
             card = VariantCard(v)
             card.hovered.connect(self._hover)
@@ -280,14 +299,18 @@ class VariantCards(QFrame):
         self.previewChanged.emit(self.pinned)
 
     def mark_applied(self, letter: str) -> None:
-        for k, c in self.cards.items():
-            if k == letter:
-                c.mark_applied()
-            else:
-                c.apply.setEnabled(False)
+        self.set_applied(letter)
         self.pinned = None
         for c in self.cards.values():
             c.set_selected(False)
+
+    def set_applied(self, letter: str | None) -> None:
+        """Show which variant is applied now (None after its apply was undone)."""
+        for k, c in self.cards.items():
+            c.set_applied(k == letter, others_applied=letter is not None and k != letter)
+
+    def applied(self) -> str | None:
+        return next((k for k, c in self.cards.items() if c.variant.get("applied")), None)
 
     def clear(self) -> None:
         self.set_proposal(None)

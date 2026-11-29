@@ -129,7 +129,7 @@ class KernelClient:
                 raise KernelError(msg.get("error", "kernel request failed"))
             return msg.get("result")
 
-    def build(self, project_root: str | Path, parts: list[str] | None = None, components: bool = True,
+    def build(self, project_root: str | Path, parts: list[str] | None = None, components: bool | list[str] = True,
               assembly: bool = True, motion: bool = True, overrides: dict | None = None,
               overlay: str | Path | None = None) -> dict:
         return self.request("build", project=str(project_root), parts=parts, components=components,
@@ -139,6 +139,12 @@ class KernelClient:
     def stiffness(self, **params: Any) -> dict:
         """Linear-elastic FE deflection of a part under a load (``gusset.bridge.stiffness``)."""
         return self.request("stiffness", timeout=max(self.timeout, 300.0), **params)
+
+    def inspect_step(self, path: str | Path, cache_dir: str | Path | None = None) -> dict:
+        """Read a STEP file (units, solids, healing; cached) and propose frames and a spec card
+        (``gusset.catalog.stepfile``). Runs in the worker so a large file never blocks the UI."""
+        return self.request("inspect_step", timeout=max(self.timeout, 600.0), path=str(path),
+                            cache_dir=str(cache_dir) if cache_dir else None)
 
     def drop_overlay(self, overlay: str | Path) -> dict:
         return self.request("drop_overlay", overlay=str(overlay))

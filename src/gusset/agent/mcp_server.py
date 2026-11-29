@@ -31,7 +31,11 @@ INSTRUCTIONS = (
     "(PART = made(process=...)) built with their process's builder (PART.builder()); every build runs "
     "the process's DFM rules. assembly.py places component instances and connects them with joints "
     "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only. "
-    "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Every change "
+    "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
+    "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
+    "downloaded), component_frames, my_library; vendors (McMaster-Carr, addons): vendor_lookup and "
+    "vendor_fetch_cad through a configured vendor API, vendor_browse opens the vendor in Gusset's browser for "
+    "the user. Never browse or fetch a vendor's site yourself. Every change "
     "is one history step; undo restores the files byte-for-byte. "
     "Call list_project first for the file format and the current parts, list_assembly for the assembly."
 )
@@ -337,6 +341,94 @@ def build_server(backend=None) -> MCPServer:
     def history(limit: int = 20) -> dict[str, Any]:
         """The project's history steps, newest first, with what undo and redo would do."""
         return call("history", limit=limit)
+
+    # ------------------------------------------------------------------ catalog
+    @server.tool(structured_output=True)
+    def catalog_search(query: str, category: str | None = None, limit: int = 10) -> dict[str, Any]:
+        """Search Gusset's built-in catalog of bought parts offline (bd_warehouse and Gusset's own
+        generators: bearings, screws, nuts, washers, heat-set inserts, O-rings, retaining rings, keys, gears,
+        sprockets, couplings, collars, shafts, NEMA steppers, T-slot and V-slot extrusions, PEM hardware, pipe,
+        flanges) and the user's My library. The query is text with parameters: "deep groove bearing 10 mm bore
+        sealed", "M4 x 12 socket head", "nema 17", "608", "2020 extrusion 300 mm". Returns ranked entries (id,
+        title, specs, choices such as length or seals, the McMaster order term as text) and "vendors": each
+        vendor's search term, what it can do now (browse; lookup/cad when its API is configured) and, for a
+        vendor whose API searches, its results. "unmatched" on a result and exact=false mean the catalog lacks
+        it: then use the vendors (see vendor_browse, vendor_lookup). category: bearing, screw, nut, washer,
+        insert, motor, extrusion, shaft, coupler, gear, ..."""
+        return call("catalog_search", query=query, category=category, limit=limit)
+
+    @server.tool(structured_output=True)
+    def place(component: str, size: str | None = None, name: str | None = None, choices: dict[str, Any] | None = None,
+              target: Any = None, joint: str | None = None, frame: str | None = None, offset: Any = None,
+              flip: bool | None = None, at: list[float] | None = None, rotate: list[float] | None = None,
+              ground: bool = False) -> dict[str, Any]:
+        """Drop a bought component into the project and the assembly as one undoable step. component: a
+        catalog id from catalog_search ("bearing_deep_groove/M10-26-8", or a family with size), "lib:<name>"
+        from My library, or a component the project has (an imported STEP). choices: {"length": 12} for a
+        screw, {"seal": "2RS"} for a bearing. target: a face, edge or frame of another component (the
+        selection's reference, or "plate/face/13", "stepper/frame/shaft_tip"): Gusset adds the joint its
+        mounting rule suggests - a bearing in a bore is rigid with its outer ring on the bore axis, a screw in a
+        hole is fastened, a stepper on a face sits on it with its pilot centred on the pilot hole, a coupling or
+        collar slides onto a shaft from its tip. joint overrides the type (e.g. "revolute"), frame the
+        component's frame, offset/flip adjust it. Without a target the component floats beside the assembly
+        (the first one is grounded). Returns the joint, why, and the DOF and floating check."""
+        return call("place", component=component, size=size, name=name, choices=choices, target=target,
+                    joint=joint, frame=frame, offset=offset, flip=flip, at=at, rotate=rotate, ground=ground)
+
+    @server.tool(structured_output=True)
+    def import_step(path: str, name: str | None = None, vendor: str = "mcmaster", part_number: str | None = None,
+                    description: str | None = None, url: str | None = None) -> dict[str, Any]:
+        """Import a STEP file the user downloaded or dropped (a local path; never a URL) as a bought
+        component of this project: components/<name>/model.step and component.toml with provenance (vendor
+        "mcmaster" needs the part number; the product page is kept as text; McMaster's model is git-ignored),
+        units converted to mm, several solids as one component, healed. Gusset proposes joint frames
+        (bore, outer, bottom, top, hole_n) and a spec card (bore, OD, width, thread) from the geometry; refine
+        them with component_frames. The file stays in this project. Then place(name, target=...) adds it."""
+        return call("import_step", path=path, name=name, vendor=vendor, part_number=part_number,
+                    description=description, url=url)
+
+    @server.tool(structured_output=True)
+    def component_frames(component: str, frames: dict[str, Any] | None = None, spec: dict[str, Any] | None = None,
+                         remove: list[str] | None = None, propose: bool = False) -> dict[str, Any]:
+        """Show or edit a bought component's joint frames and spec card, stored in its component.toml
+        ([frames], [spec]) so they survive rebuilds. frames: {"name": {"origin": [x, y, z], "z": [..], "kind":
+        "axis"|"plane"}} or {"name": "face/12"} (a face's frame, "@end"/"@mid" for an axis), in the component's
+        own coordinates; spec: {"bore": 8, "od": 22, ...} (null removes a key); remove: frame names;
+        propose: re-read a STEP component's geometry for Gusset's proposal."""
+        return call("component_frames", component=component, frames=frames, spec=spec, remove=remove, propose=propose)
+
+    @server.tool(structured_output=True)
+    def my_library(action: str = "list", component: str | None = None, name: str | None = None,
+                   vendor: str | None = None) -> dict[str, Any]:
+        """The user's own library of STEP parts across projects: action "list", or "add" a project's STEP
+        component (an own part or another vendor's) to it. A vendor whose terms keep its CAD in the project is
+        refused (McMaster). place("lib:<name>") copies an entry in."""
+        return call("my_library", action=action, component=component, name=name, vendor=vendor)
+
+    # ------------------------------------------------------------------ vendors
+    @server.tool(structured_output=True)
+    def vendor_lookup(vendor: str, part_number: str, price: bool = True) -> dict[str, Any]:
+        """Look a known part number up through the vendor's API (McMaster-Carr: the user's approved API
+        account, configured in Settings → Vendors): description, specifications, the CAD formats it offers and
+        the price. Refused when the vendor has no API, it is not configured, or its policy forbids it - then
+        offer vendor_browse instead. Never retry a refusal or a rate limit."""
+        return call("vendor_lookup", vendor=vendor, part_number=part_number, price=price)
+
+    @server.tool(structured_output=True)
+    def vendor_fetch_cad(vendor: str, part_number: str, name: str | None = None,
+                         description: str | None = None) -> dict[str, Any]:
+        """Fetch a part's STEP through the vendor's API and import it into this project as one undoable step
+        (provenance: the vendor, part number, product URL, cad_origin "vendor_api"), with proposed frames and
+        spec. Then place(name, target=...). Same refusals as vendor_lookup."""
+        return call("vendor_fetch_cad", vendor=vendor, part_number=part_number, name=name, description=description)
+
+    @server.tool(structured_output=True)
+    def vendor_browse(vendor: str = "mcmaster", query: str | None = None,
+                      part_number: str | None = None) -> dict[str, Any]:
+        """Open the vendor's site in Gusset's in-app browser for the user, at the search for query or at a
+        part number's page. Only when the user agrees or asked. The user drives the page; the STEP they
+        download there is imported into the project and reported to you. You never read the page."""
+        return call("vendor_browse", vendor=vendor, query=query, part_number=part_number)
 
     return server
 

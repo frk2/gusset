@@ -1,0 +1,19 @@
+[source]
+kind = "bought"
+vendor = "library"
+description = "Precision shaft 8 mm h6, 80 mm long"
+cad_origin = "parametric"
+retrieved = "2026-11-29"
+
+[library]
+generator = "gusset.catalog.generators.Shaft"
+size = "8"
+family = "shaft_round"
+params = { length = 80 }
+order_as = { vendor = "mcmaster", search = "8 mm precision shaft h6 80 mm long" }
+
+[spec]
+diameter = 8
+od = 8
+tolerance = "h6"
+length = 80

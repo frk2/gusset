@@ -73,14 +73,16 @@ def test_library_component():
     assert "6000-2RS" in src.label
 
 
-def test_mcmaster_component_needs_part_number_and_user_download():
+def test_mcmaster_component_needs_part_number_and_a_vendor_origin():
     base = {"kind": "bought", "vendor": "mcmaster", "description": "bearing", "cad_origin": "user_download"}
     with pytest.raises(ProvenanceError, match="part_number"):
         parse_bought({"source": base})
     ok = parse_bought({"source": {**base, "part_number": "5972K91", "url": "https://www.mcmaster.com/5972K91/"}})
     assert ok.label == "mcmaster 5972K91"
-    with pytest.raises(ProvenanceError, match="user download"):
+    with pytest.raises(ProvenanceError, match="download or McMaster's API"):
         parse_bought({"source": {**base, "part_number": "5972K91", "cad_origin": "user_step"}})
+    for origin in ("in_app_download", "vendor_api"):
+        assert parse_bought({"source": {**base, "part_number": "5972K91", "cad_origin": origin}}).cad_origin == origin
 
 
 @pytest.mark.parametrize(

@@ -478,23 +478,36 @@ def build_context(selection: Any, assembly: dict[str, Any], items: dict[str, dic
     keep = keepout(assembly, shape_of, bridged)
     bd = data.bridge_data()
     lo = bd["load"]
+    default_cases = [{k: c[k] for k in ("name", "label", "short", "direction") if k in c}
+                     for c in lo.get("cases") or [{"name": "down", "label": "down (-Z)", "short": "down",
+                                                   "direction": lo["direction"]}]]
     if load:
         force = load.get("force")
         if force is None and load.get("mass_kg") is not None:
             force = float(load["mass_kg"]) * lo["gravity"]
         if force is None:
             raise BridgeError("load: give force (N) or mass_kg")
-        direction = _unit(load.get("direction") or lo["direction"])
+        if load.get("direction"):
+            # a stated direction is the one case
+            direction = _unit(load["direction"])
+            cases = [{"name": "stated", "label": "along the stated direction", "short": "along the load",
+                      "direction": _r(direction, 6)}]
+        else:
+            direction = _unit(lo["direction"])
+            cases = default_cases
         load_info = {"force": _r(float(force), 3), "direction": _r(direction, 6), "source": "stated",
-                     "text": load.get("text") or f"{float(force):g} N stated"}
+                     "text": load.get("text") or f"{float(force):g} N stated", "cases": cases,
+                     "weakest_horizontal": bool(lo.get("weakest_horizontal")) and len(cases) > 1}
     else:
         f = weight_g / 1000.0 * lo["gravity"] * lo["factor"]
         force = max(f, lo["min_force"])
         names = ", ".join(sorted(floating_group or {a["component"] for a in supported}))
         text = (f"{names} weight {weight_g:g} g x {lo['factor']:g} = {f:.2f} N"
-                + (f", raised to the {lo['min_force']:g} N minimum" if force > f else "") + " along -Z")
+                + (f", raised to the {lo['min_force']:g} N minimum" if force > f else "")
+                + " along " + ", ".join(c["label"] for c in default_cases))
         load_info = {"force": _r(force, 3), "direction": _r(lo["direction"], 6), "source": "default", "text": text,
-                     "supported_weight_g": _r(weight_g, 2), "factor": lo["factor"]}
+                     "supported_weight_g": _r(weight_g, 2), "factor": lo["factor"], "cases": default_cases,
+                     "weakest_horizontal": bool(lo.get("weakest_horizontal"))}
     from .templates import applicable
 
     ctx = {

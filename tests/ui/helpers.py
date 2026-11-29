@@ -16,3 +16,33 @@ def open_window(qtbot, project, wait_ms: int = 60000, count: int = 7) -> MainWin
 def click_point(window, name: str, xyz, toggle: bool = False) -> None:
     pt = window.viewer.point_to_widget(name, xyz)
     window.viewer.click_at(pt.x(), pt.y(), toggle=toggle)
+
+
+def assert_panel_reflows(panel) -> list[str]:
+    """The Components panel's sections stack top to bottom without overlapping, fit the viewport's
+    width (nothing cut off at the right), and every wrapped label is tall enough for its text.
+    Returns the visible sections in order."""
+    from PySide6.QtWidgets import QLabel, QWidget
+
+    body = panel.body_widget
+    assert body.width() <= panel.scroll.viewport().width(), (body.width(), panel.scroll.viewport().width())
+    shown = [n for n in panel.section_order() if panel.sections[n].isVisible() and panel.sections[n].height() > 0]
+    rects = [(n, panel.sections[n].geometry()) for n in shown]
+    for (a, ra), (b, rb) in zip(rects, rects[1:], strict=False):
+        assert ra.bottom() < rb.top(), f"section {a} {ra} overlaps {b} {rb}"
+    for n, r in rects:
+        assert r.left() >= 0 and r.right() < body.width() + 1, f"section {n} {r} wider than the panel {body.width()}"
+        sec = panel.sections[n]
+        kids = [w for w in sec.findChildren(QWidget) if w.parent() is sec and w.isVisible()]
+        kids.sort(key=lambda w: w.geometry().top())
+        for wa, wb in zip(kids, kids[1:], strict=False):
+            if wa.geometry().intersects(wb.geometry()):
+                raise AssertionError(f"{n}: {wa.objectName() or type(wa).__name__} {wa.geometry()} overlaps "
+                                     f"{wb.objectName() or type(wb).__name__} {wb.geometry()}")
+        for lab in sec.findChildren(QLabel):
+            if lab.isVisible() and lab.wordWrap() and lab.text():
+                need = lab.heightForWidth(lab.width())
+                assert lab.height() >= need - 1, f"{n}: label {lab.text()[:40]!r} clipped ({lab.height()} < {need})"
+            if lab.isVisible() and lab.width() > 0:
+                assert lab.mapTo(body, lab.rect().topRight()).x() <= body.width(), f"{n}: {lab.text()[:30]!r} cut off"
+    return shown

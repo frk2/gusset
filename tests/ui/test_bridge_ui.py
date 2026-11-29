@@ -124,9 +124,25 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     qtbot.waitUntil(lambda: "bearing_block" not in w.items, timeout=120000)
     assert snapshot(project) == before
     assert w.assembly["floating"] == ["bearing"] and "undone" in w.tree.history_text()
+    # every panel follows the undo: the DFM panel no longer shows the removed part, the checks are
+    # the floating bearing's, and the cards can be applied again (the proposal is still valid)
+    qtbot.waitUntil(lambda: cards["B"].apply.text() == "Apply", timeout=30000)
+    assert w.process_panel.property("item") != "bearing_block"
+    assert "bearing_block" not in w.process_panel.toPlainText()
+    assert w.bottom_tabs.tabText(w.bottom_tabs.indexOf(w.assembly_panel)) != "Assembly checks ✓"
+    assert all(c.apply.isEnabled() for c in cards.values()) and "applied" not in w.agent.variants.text()
     frame_bridge(w)
     capture_window(w, w.viewer, evidence_dir / "ui-bridge-undo.png")
     assert w.act_redo.isEnabled() and w.act_redo.shortcut().toString() == "Ctrl+Shift+Z"
     w.act_redo.trigger()
     qtbot.waitUntil(lambda: "bearing_block" in w.items, timeout=120000)
     assert snapshot(project) == applied and w.assembly["floating"] == []
+    qtbot.waitUntil(lambda: cards["B"].apply.text() == "Applied", timeout=30000)
+    assert not any(c.apply.isEnabled() for c in cards.values())
+    # undo again and apply A from its card: the undone proposal applies
+    w.act_undo.trigger()
+    qtbot.waitUntil(lambda: "bearing_block" not in w.items and cards["A"].apply.isEnabled(), timeout=120000)
+    cards["A"].apply.click()
+    qtbot.waitUntil(lambda: "bearing_bracket" in w.items and cards["A"].apply.text() == "Applied", timeout=120000)
+    assert w.process_panel.property("item") == "bearing_bracket" and w.assembly["floating"] == []
+    capture_window(w, w.viewer, evidence_dir / "ui-bridge-undo-reapply.png")

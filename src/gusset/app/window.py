@@ -26,10 +26,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import vendors
 from ..agent.prompt import compose_message
 from ..assembly import pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
+from ..vendors.base import ORIGIN_IN_APP, VendorError
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar
@@ -188,6 +190,16 @@ class MainWindow(QMainWindow):
         self.components.placeRequested.connect(lambda name: self.drop_in(name, {}))
         self.components.importRequested.connect(self.import_step_file)
         self.components.addToLibraryRequested.connect(self.add_to_library)
+        self.components.browseRequested.connect(lambda vid, term: self.open_vendor_browser(vid, query=term or None))
+        self.components.vendorFetchRequested.connect(self.fetch_vendor_part)
+        self.components.vendorSearchRequested.connect(self.search_vendor_api)
+        self.components.vendorSettingsRequested.connect(self.show_vendor_settings)
+        self.components.refetchRequested.connect(self.refetch_model)
+        self.components.unsubscribeRequested.connect(self.unsubscribe_vendor_part)
+        self.vendor_browsers: dict[str, Any] = {}  # vendor id -> VendorBrowser (WebEngine loads on first use)
+        self.vendor_docks: dict[str, QDockWidget] = {}
+        self._vendor_parts: set[tuple[str, str, str]] | None = None
+        c.vendor_browser = self.open_vendor_browser
         self.agent.variants.previewChanged.connect(self.preview_variant)
         self.agent.variants.applyRequested.connect(self.apply_variant)
         self.agent.sendRequested.connect(self.send_message)
@@ -249,6 +261,12 @@ class MainWindow(QMainWindow):
         insert_menu = self.menuBar().addMenu("&Insert")
         insert_menu.addAction(self.act_components)
         insert_menu.addAction(QAction("Import STEP…", self, triggered=self.components._choose_file))
+        self.act_mcmaster = QAction("Search McMaster-Carr in Gusset", self,
+                                    triggered=lambda: self.open_vendor_browser("mcmaster"))
+        insert_menu.addAction(self.act_mcmaster)
+        settings_menu = self.menuBar().addMenu("&Settings")
+        self.act_vendor_settings = QAction("Vendors…", self, triggered=lambda: self.show_vendor_settings(None))
+        settings_menu.addAction(self.act_vendor_settings)
 
     def _build_view_bar(self) -> QWidget:
         bar = QWidget()
@@ -347,6 +365,7 @@ class MainWindow(QMainWindow):
         self.loose_shown.clear()
         self.agent.variants.clear()
         self.viewer.set_ghost(None)
+        self._vendor_parts = None
         self._refresh_history()
 
     def _on_results(self, event: dict[str, Any]) -> None:
@@ -359,6 +378,7 @@ class MainWindow(QMainWindow):
         self.loose_shown &= self.loose
         self.tree.set_items(event["items"], self.loose)
         self.components.set_project_components(event["items"])
+        self._vendor_state(first=self._first_load)
         self._refresh_history()
         self.animator.stop()
         self.joints_panel.stop_animations()
@@ -667,17 +687,23 @@ class MainWindow(QMainWindow):
         self.agent.add_entry("info", msg)
         self.statusBar().showMessage(msg, 12000)
 
-    def import_step_file(self, path: str, values: dict[str, Any] | None = None) -> None:
-        """Ask for the part number and description (prefilled from the file name), then import the
-        STEP into this project (kernel worker, off the UI thread) and drop it in."""
+    def import_step_file(self, path: str, values: dict[str, Any] | None = None,
+                         prefill: dict[str, Any] | None = None, staged: bool = False) -> None:
+        """Ask for the part number and description (prefilled from the file name, or from the
+        in-app browser's page), then import the STEP into this project and drop it in, as one
+        history step (kernel worker, off the UI thread). ``staged``: the file is Gusset's own copy
+        (an in-app download), removed after the import."""
         service = self.controller.service
         if service is None:
             QMessageBox.information(self, "Gusset", "Open a project first.")
             return
         if values is None:
-            dialog = ImportDialog(path, taken={c.name for c in service.project.components}, parent=self)
+            dialog = ImportDialog(path, taken={c.name for c in service.project.components}, parent=self,
+                                  prefill=prefill)
             self.import_dialog = dialog
             if dialog.exec() != QDialog.DialogCode.Accepted:
+                if staged:
+                    Path(path).unlink(missing_ok=True)
                 return
             values = dialog.values()
         values = {k: v for k, v in values.items() if k != "path"}
@@ -686,12 +712,157 @@ class MainWindow(QMainWindow):
                   if ref else None)
 
         def run() -> dict[str, Any]:
-            out = service.import_step(path, **values)
-            out["placed"] = service.place(out["component"], target=target)
-            return out
+            try:
+                return service.import_step(path, **values, place={"target": target})
+            finally:
+                if staged:
+                    Path(path).unlink(missing_ok=True)
 
         self.controller.run_async(run, busy=f"Importing {Path(path).name}…", on_done=self._on_imported)
         self.statusBar().showMessage(f"importing {Path(path).name}…", 8000)
+
+    # --------------------------------------------------------------- vendors
+    def _download_dir(self) -> Path | None:
+        service = self.controller.service
+        return service.root / ".gusset" / "staging" / "downloads" if service is not None else None
+
+    def open_vendor_browser(self, vendor: str = "mcmaster", query: str | None = None,
+                            part_number: str | None = None) -> dict[str, Any]:
+        """Open the vendor in Gusset's browser at the search for ``query`` or a part's page (the user's
+        or the agent's request); the user browses and downloads there."""
+        v = vendors.require(vendor)
+        if "browse" not in v.capabilities:
+            raise VendorError(f"{v.name} has no browser page")
+        url = v.product_url(v.normalize(part_number)) if part_number else v.browse_url(query)
+        browser = self.vendor_browsers.get(v.id)
+        if browser is None:
+            from .vendor_browser import VendorBrowser
+
+            browser = VendorBrowser(v, self._download_dir)
+            browser.stepDownloaded.connect(self._on_vendor_download)
+            browser.message.connect(lambda text: self.statusBar().showMessage(text, 8000))
+            dock = self._dock(v.name, browser, Qt.DockWidgetArea.RightDockWidgetArea, 560)
+            dock.setObjectName(f"dock_vendor_{v.id}")
+            dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable
+                             | QDockWidget.DockWidgetFeature.DockWidgetClosable
+                             | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+            self.tabifyDockWidget(self.components_dock, dock)
+            self.vendor_browsers[v.id] = browser
+            self.vendor_docks[v.id] = dock
+        dock = self.vendor_docks[v.id]
+        dock.show()
+        dock.raise_()
+        self.resizeDocks([dock], [max(dock.width(), 620)], Qt.Orientation.Horizontal)
+        browser.open(url)
+        self.agent.add_entry("info", f"Opened {v.name} in Gusset's browser: {url}")
+        return {"vendor": v.id, "opened": True, "url_text": url,
+                "note": f"{v.name} is open in Gusset's browser for the user. They search and download there; the STEP "
+                        "they download is imported into this project (you will see the import). Do not open or "
+                        "fetch the page yourself."}
+
+    def _on_vendor_download(self, info: dict[str, Any]) -> None:
+        service = self.controller.service
+        if service is None:
+            Path(info["path"]).unlink(missing_ok=True)
+            return
+        prefill = {k: info.get(k) for k in ("vendor", "part_number", "description", "filename", "page_url")}
+        prefill["origin"] = ORIGIN_IN_APP
+        missing = [m for m in service.missing_vendor_models()
+                   if m["vendor"] == info["vendor"] and m["part_number"] == info.get("part_number")]
+        if missing:
+            prefill["name"] = missing[0]["component"]  # back into the component that lacks its model
+        self.import_step_file(info["path"], prefill=prefill, staged=True)
+
+    def fetch_vendor_part(self, vendor: str, part_number: str) -> None:
+        """Get STEP by part number through the vendor's API, imported and dropped in as one step."""
+        service = self.controller.service
+        if service is None:
+            return
+        ref = self.components.target_ref
+        target = ({"component": ref["component"], "topology": ref["topology"], "index": ref.get("index")}
+                  if ref else None)
+        self.controller.run_async(lambda: service.vendor_fetch_cad(vendor, part_number, by_agent=False,
+                                                                   place={"target": target}),
+                                  busy=f"Fetching {part_number}…", on_done=self._on_imported)
+
+    def search_vendor_api(self, vendor: str, query: str) -> None:
+        sec = self.components.vendor_sections.get(vendor)
+        if not query or sec is None:
+            return
+
+        def run() -> list[dict[str, Any]]:
+            v = vendors.require(vendor)
+            v.require("search", by_agent=False)
+            return [p.to_dict() for p in v.search(query, 8)]
+
+        self.controller.run_async(run, busy=f"Searching {vendor}…", on_done=sec.set_results)
+
+    def show_vendor_settings(self, vendor: str | None = None) -> None:
+        from .vendor_settings import VendorSettingsDialog
+
+        dialog = VendorSettingsDialog(self, select=vendor)
+        self.vendor_settings_dialog = dialog
+        dialog.exec()
+        self.components.refresh_vendors()
+        self._vendor_state(first=True)
+
+    def refetch_model(self, component: str) -> None:
+        service = self.controller.service
+        if service is None:
+            return
+
+        def done(out: dict[str, Any]) -> None:
+            if out.get("browse"):
+                self.open_vendor_browser(out["vendor"], part_number=out["part_number"])
+            else:
+                self._on_imported(out)
+
+        self.controller.run_async(lambda: service.refetch_model(component), busy=f"Re-fetching {component}…",
+                                  on_done=done)
+
+    def unsubscribe_vendor_part(self, vendor: str, part_number: str) -> None:
+        service = self.controller.service
+        if service is None:
+            return
+
+        def done(out: dict[str, Any]) -> None:
+            text = out.get("text") or f"Released {part_number}"
+            self.agent.add_entry("info", text)
+            self.statusBar().showMessage(text, 8000)
+
+        self.controller.run_async(lambda: service.vendor_unsubscribe(vendor, part_number),
+                                  busy=f"Unsubscribing {part_number}…", on_done=done)
+
+    def _vendor_state(self, first: bool = False) -> None:
+        """Vendor notices after a build: missing vendor models (offer a re-fetch) and parts that left
+        the project with an API subscription (offer to release it)."""
+        service = self.controller.service
+        if service is None:
+            return
+        try:
+            missing = service.missing_vendor_models()
+            parts = {(c["vendor"], c["part_number"], c["component"]) for c in service.vendor_components()
+                     if c["part_number"]}
+        except Exception:  # noqa: BLE001 - notices must never break a build's display
+            return
+        self.components.show_missing_models(missing)
+        if missing and first:
+            names = ", ".join(m["component"] for m in missing)
+            self.statusBar().showMessage(f"Vendor models missing (git-ignored): {names}. Components panel → Re-fetch.",
+                                         15000)
+        if self._vendor_parts is not None:
+            now = {(v, pn) for v, pn, _ in parts}
+            for vid, pn, comp in sorted(self._vendor_parts):
+                if (vid, pn) in now:
+                    continue
+                v = vendors.get(vid)
+                try:
+                    subscribed = v is not None and pn in v.subscriptions()
+                except VendorError:
+                    subscribed = False
+                if subscribed:
+                    self.components.offer_unsubscribe(vid, pn, comp)
+        self._vendor_parts = parts
 
     def _on_imported(self, out: dict[str, Any]) -> None:
         self.last_import = out
@@ -700,6 +871,10 @@ class MainWindow(QMainWindow):
         msg = (f"Imported {info.get('file', '')} as {out['component']} ({info.get('solids')} solid(s), file units "
                f"{', '.join(info.get('file_units') or ['?'])}{', healed' if info.get('healed') else ''}) · frames "
                f"{', '.join(out.get('frames') or {})}" + (f" · spec {spec}" if spec else ""))
+        if out.get("fetched"):
+            msg = f"Fetched {out['fetched']['part_number']} through the {out['fetched']['vendor']} API · " + msg
+        if out.get("refetched"):
+            msg = f"{out['component']}'s model is back · " + msg
         self.agent.add_entry("info", msg)
         if out.get("placed"):
             self._on_placed(out["placed"])

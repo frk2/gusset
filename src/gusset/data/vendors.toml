@@ -1,0 +1,35 @@
+# Vendor addons (gusset.vendors): the built-in vendors' URLs and limits. Addons from other packages
+# register through the `gusset.vendors` entry point group and carry their own data.
+#
+# McMaster-Carr (researched 2026-11-29, https://www.mcmaster.com/help/api/ updated 11/13/25, and the
+# terms of use): the terms bar scrapers, robots and automatic devices, robots.txt disallows AI agents,
+# and CAD models may not be redistributed. So Gusset reaches McMaster only two ways:
+#   * the in-app browser (app/vendor_browser.py): the user browses mcmaster.com themselves; Gusset
+#     opens the search or product page they asked for and takes the STEP they download. It never
+#     scripts the page (no injected JavaScript, no DOM reading, no automated clicks or navigation).
+#   * the Product Information API (vendors/mcmaster_api.py), for McMaster-approved customers with a
+#     client certificate: look up a known part number, its price and its CAD. There is no search.
+
+[mcmaster]
+name = "McMaster-Carr"
+homepage = "https://www.mcmaster.com/"
+# Text and the in-app browser's addresses. Provenance keeps the product URL as text.
+search_url = "https://www.mcmaster.com/{query}/"
+product_url = "https://www.mcmaster.com/{part_number}/"
+# The URL the API subscribes to for a part number (PUT/DELETE /v1/products {"URL": ...}).
+api_product_url = "https://mcmaster.com/{part_number}"
+web_hosts = ["mcmaster.com", "www.mcmaster.com"]
+# A McMaster part number as it appears in a page URL or a downloaded file's name, e.g. 91290A115.
+part_number = '^[0-9]{3,5}[A-Z][0-9]{1,4}$'
+
+[mcmaster.api]
+base = "https://api.mcmaster.com"
+# The token lasts 24 h; Gusset renews it this long before it expires.
+token_margin_s = 600
+# After a 429 (or a limit message) Gusset makes no McMaster API request until the backoff has
+# passed: base backoff, doubled on each consecutive limit, capped. Never a retry loop.
+backoff_s = 900
+backoff_max_s = 86400
+timeout_s = 30
+# Which link of a product is its STEP model (GET /v1/products/<pn> "Links").
+cad_links = { step = ["3-D STEP", "STEP", "3D STEP"] }

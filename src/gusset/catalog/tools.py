@@ -9,9 +9,10 @@ when a face or frame of another component is the target, the joint its mounting 
 a hole is fastened, a stepper onto a face sits on it with its pilot on the pilot hole, a coupling
 slides onto a shaft. All of it is one history step, rolled back if the assembly fails to run.
 
-Nothing here touches the network. McMaster parts enter a project only as STEP files the user
-downloaded (``import_step``), stored in that project with their part number and product URL as
-text; they never go into My library.
+Nothing here touches the network itself. A vendor's part enters a project as a STEP file
+(``import_step``): one the user downloaded and dropped, one they downloaded in Gusset's in-app
+browser, or one the vendor's API returned (``gusset.vendors``, ``vendor_fetch_cad``). Its vendor's
+policy decides the rest: McMaster's CAD stays in its project, git-ignored, never in My library.
 """
 
 from __future__ import annotations
@@ -21,8 +22,10 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .. import vendors
 from ..assembly import source as src
-from . import component_file, library, mcmaster
+from ..vendors.base import ORIGIN_DROPPED, Vendor
+from . import component_file, library
 from .index import CatalogError, Entry, entry, entry_for_library
 from .search import describe_query, search
 
@@ -33,10 +36,14 @@ SHORT = {"bearing": "bearing", "screw": "screw", "set_screw": "set_screw", "nut"
          "pem": "pem"}
 STEP_SUFFIXES = (".step", ".stp")
 NOT_FOUND_NOTE = (
-    "The built-in catalog has no exact match ({missing}). Gusset never fetches McMaster-Carr: give the user the "
-    "search term {term!r} (the Components panel's \"Search McMaster for this\" opens it in their own browser), ask "
-    "them to download the part's STEP and drop it on Gusset; then import_step(path, part_number=...) stores it in "
-    "this project with its frames and spec.")
+    "The built-in catalog has no exact match ({missing}). Never browse or fetch a vendor's website yourself. Give "
+    "the user the search term {term!r} and offer to open McMaster-Carr in Gusset's browser for them "
+    "(vendor_browse(vendor=\"mcmaster\", query=...), only once they agree): the STEP they download there is "
+    "imported into this project. If the user gives a McMaster part number and McMaster's API is configured "
+    "(vendors[].available has \"cad\"), vendor_lookup and vendor_fetch_cad get it directly; a vendor with "
+    "\"results\" below found it by its own search.")
+GITIGNORE_HEADER = ("# Vendor CAD that may not be redistributed (added by Gusset; component.toml stays committed and "
+                    "Gusset re-fetches the model by part number)")
 
 
 def _slug(text: str, limit: int = 40) -> str:
@@ -62,10 +69,10 @@ class CatalogToolsMixin:
             out["my_library"] = [{k: e.get(k) for k in ("id", "name", "description", "vendor", "part_number", "spec")
                                   if e.get(k)} for e in mine[:5]]
         best = results[0] if results else None
-        term = (best or {}).get("order_as", {}).get("search") if best and not best.get("unmatched") else query
-        out["mcmaster"] = {"search_term": term, "search_url_text": mcmaster.search_url(term),
-                           "rule": "text only: Gusset never requests mcmaster.com; the user opens it in their browser"}
-        if not best or best.get("unmatched"):
+        exact = bool(best and not best.get("unmatched"))
+        term = (best or {}).get("order_as", {}).get("search") if exact else query
+        out["vendors"] = self._vendor_options(query, term, exact)
+        if not exact:
             missing = ", ".join(best["unmatched"]) if best else "nothing matched"
             out["note"] = NOT_FOUND_NOTE.format(missing=missing, term=query)
             out["exact"] = False
@@ -75,21 +82,46 @@ class CatalogToolsMixin:
                            "with the suggested joint")
         return out
 
+    def _vendor_options(self, query: str, term: str, exact: bool) -> list[dict[str, Any]]:
+        """Each registered vendor's way to the part: the search term, the in-app browser, its API
+        (and, for a vendor with an API search the agent may use, its results when the catalog lacks
+        the part)."""
+        out = []
+        for v in vendors.vendors().values():
+            avail = v.available()
+            row: dict[str, Any] = {"vendor": v.id, "name": v.name, "search_term": term, "available": sorted(avail)}
+            if "browse" in avail:
+                row["browse_url_text"] = v.browse_url(term)
+                row["browse"] = (f"vendor_browse(vendor={v.id!r}, query=...) opens {v.name} in Gusset's browser for the "
+                                 "user (offer it first); never browse it yourself")
+            if "lookup" in avail:
+                row["lookup"] = f"vendor_lookup(vendor={v.id!r}, part_number=...) with a part number the user gives"
+            elif "lookup" in v.capabilities:
+                row["api"] = v.status().get("text")
+            if not exact and "search" in avail and v.policy.agent_may_fetch:
+                try:
+                    row["results"] = [r.to_dict() for r in v.search(query, 5)]
+                except vendors.VendorError as exc:
+                    row["error"] = str(exc)
+            out.append(row)
+        return out
+
     # ------------------------------------------------------------------ place
     def place(self, component: str, size: str | None = None, name: str | None = None,
               choices: dict[str, Any] | None = None, target: Any = None, joint: str | None = None,
               frame: str | None = None, offset: Any = None, flip: bool | None = None,
               at: list[float] | None = None, rotate: list[float] | None = None,
-              ground: bool = False) -> dict[str, Any]:
+              ground: bool = False, _tx=None) -> dict[str, Any]:
         """Drop a component in: a catalog entry (``"bearing_deep_groove/M10-26-8"``, or a family
         with ``size``), a My library entry (``"lib:<name>"``) or a component the project has.
         Adds the component and an instance as one history step; with ``target`` (a face, edge or
-        frame of another component) also the suggested joint (or ``joint``: a joint type)."""
+        frame of another component) also the suggested joint (or ``joint``: a joint type).
+        ``_tx``: a transaction that already wrote the component (an import), finished by this step."""
         with self._lock:
             files, comp, ent, label = self._place_source(component, size, choices)
             known_frames = None
-            tx = self.history.transaction(f"place {label}", kind="catalog",
-                                          info={"component": comp, "entry": ent.id if ent else component})
+            tx = _tx or self.history.transaction(f"place {label}", kind="catalog",
+                                                 info={"component": comp, "entry": ent.id if ent else component})
             try:
                 for rel, data in files.items():
                     tx.write(rel, data)
@@ -381,13 +413,19 @@ class CatalogToolsMixin:
 
     # ------------------------------------------------------------------ import
     def import_step(self, path: str, name: str | None = None, vendor: str = "mcmaster", part_number: str | None = None,
-                    description: str | None = None, url: str | None = None) -> dict[str, Any]:
-        """Import a STEP file the user downloaded or named (a local path) as a bought component of
-        this project: components/<name>/model.step and component.toml with its provenance, the
-        frames and spec card Gusset proposes from the geometry. One history step."""
+                    description: str | None = None, url: str | None = None,
+                    cad_origin: str | None = None, place: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Import a STEP file (a local path) as a bought component of this project:
+        components/<name>/model.step and component.toml with its provenance, the frames and spec
+        card Gusset proposes from the geometry. One history step. ``cad_origin``: how the file came
+        (a dropped download, the in-app browser, the vendor's API). For a component whose model is
+        missing (git-ignored vendor CAD), the same part number re-fetches its model.step only.
+        ``place`` (the arguments of ``place``, e.g. ``{"target": ...}``) also drops the new component
+        into the assembly in the same history step."""
         if not isinstance(path, str) or re.match(r"^[a-z]+://", path.strip(), re.I):
-            raise self._error("import_step takes a local file the user downloaded or dropped, not a URL. Gusset "
-                              "never fetches McMaster (or any site): ask the user to download the STEP and drop it")
+            raise self._error("import_step takes a local file the user downloaded or dropped, not a URL. Never fetch "
+                              "a vendor's site yourself: offer vendor_browse (Gusset's browser, the user downloads) or, "
+                              "with the vendor's API configured, vendor_fetch_cad")
         p = Path(path).expanduser()
         if not p.is_absolute():
             p = (self.root / p).resolve()
@@ -396,59 +434,112 @@ class CatalogToolsMixin:
         if p.suffix.lower() not in STEP_SUFFIXES:
             raise self._error(f"{p.name} is not a STEP file (.step or .stp)")
         vendor = (vendor or "mcmaster").strip().lower()
-        guess = mcmaster.from_filename(p)
-        if vendor == "mcmaster":
-            part_number = (part_number or guess["part_number"] or "").strip().upper() or None
-            if not part_number:
-                raise self._error("a McMaster download needs its part number (the file name did not start with one); "
+        v = vendors.get(vendor)
+        if v is not None:
+            part_number = (v.normalize(part_number) if part_number else v.part_number_from(None, p.name)) or None
+            if v.requires_part_number and not part_number:
+                raise self._error(f"a {v.name} download needs its part number (the file name did not start with one); "
                                   "ask the user for it")
-            url = url or mcmaster.product_url(part_number)
-            origin = "user_download"
+            url = url or (v.product_url(part_number) if part_number else None) or None
+            guess = v.description_from(p.name)
+            origin = cad_origin or ORIGIN_DROPPED
         else:
-            origin = "user_step" if vendor == "own" else "user_download"
-        description = (description or guess["description"] or p.stem).strip()
+            part_number = (part_number or "").strip().upper() or None
+            guess = Vendor.description_from(Vendor.__new__(Vendor), p.name)
+            origin = "user_step" if vendor == "own" else (cad_origin or ORIGIN_DROPPED)
+        from ..provenance import VENDOR_ORIGINS
+
+        if origin not in VENDOR_ORIGINS + ("user_step",):
+            raise self._error(f"cad_origin must be one of {', '.join(VENDOR_ORIGINS)}")
+        description = (description or guess or p.stem).strip()
         from ..project import NAME_RE, load_project
 
-        comps = {c.name for c in load_project(self.root).components}
+        comps = {c.name: c for c in load_project(self.root).components}
         if name is not None and not NAME_RE.match(name):
             raise self._error(f"invalid component name {name!r}")
+        refetch = None
+        if name and name in comps:
+            c = comps[name]
+            if (c.source is not None and c.source.library is None and not c.model_path.is_file()
+                    and c.source.vendor == vendor and (c.source.part_number or None) == part_number):
+                refetch = c
+            else:
+                raise self._error(f"the project already has a component {name!r}")
         base = name or (_slug(f"{vendor}_{part_number}") if part_number else _slug(description))
         comp = base if name else self._free_component_name(base, dict.fromkeys(comps))
-        if name and name in comps:
-            raise self._error(f"the project already has a component {name!r}")
-        doc: dict[str, Any] = {"source": {"kind": "bought", "vendor": vendor, "part_number": part_number, "url": url,
-                                          "description": description, "cad_origin": origin,
-                                          "retrieved": dt.date.today().isoformat()}}
         rel = f"components/{comp}"
+        today = dt.date.today().isoformat()
+        if refetch is not None:
+            doc = component_file.load((refetch.path / "component.toml").read_text(encoding="utf-8"))
+            doc["source"] = {**doc["source"], "cad_origin": origin, "retrieved": today}
+            title = f"re-fetch {comp}'s model ({part_number})"
+        else:
+            doc = {"source": {"kind": "bought", "vendor": vendor, "part_number": part_number, "url": url,
+                              "description": description, "cad_origin": origin, "retrieved": today}}
+            title = f"import {p.name} as {comp}"
         with self._lock:
-            tx = self.history.transaction(f"import {p.name} as {comp}", kind="import",
-                                          info={"component": comp, "vendor": vendor, "part_number": part_number})
+            tx = self.history.transaction(title, kind="import", info={"component": comp, "vendor": vendor,
+                                                                      "part_number": part_number, "origin": origin,
+                                                                      "refetch": refetch is not None})
             try:
                 tx.write(f"{rel}/model.step", p.read_bytes())
                 tx.write(f"{rel}/component.toml", component_file.render(doc))
+                self._ignore_vendor_model(tx, comp, v)
                 try:
                     found = self.kernel.inspect_step(self.root / rel / "model.step", self.root / ".gusset" / "cache")
                 except Exception as exc:
                     raise self._error(f"{p.name} could not be read: {exc}") from exc
                 found["info"] = {**found["info"], "file": p.name, "stored_as": f"{rel}/model.step"}
-                doc["spec"] = found["spec"]
-                doc["frames"] = found["frames"]
-                tx.write(f"{rel}/component.toml", component_file.render(doc))
+                if refetch is None:
+                    doc["spec"] = found["spec"]
+                    doc["frames"] = found["frames"]
+                    tx.write(f"{rel}/component.toml", component_file.render(doc))
                 built = self.regen([], components=[comp], motion=False)
                 item = next((b for b in built["built"] if b["name"] == comp), None)
                 if item is None or not item.get("ok"):
                     raise self._error(f"{comp} did not build: {(item or {}).get('error')}")
+                placed = None
+                if place is not None and refetch is None:
+                    placed = self.place(comp, _tx=tx, **place)
                 step = tx.commit()
             except Exception:
                 if not tx.done:
                     tx.rollback()
-                    self._rebuild_paths([f"{rel}/component.toml"])
+                    self._rebuild_paths([f"{rel}/component.toml", "assembly.py"])
                 raise
-        return {"component": comp, "provenance": doc["source"], "file": found["info"], "frames": found["frames"],
-                "spec": found["spec"], "notes": found.get("notes", []), "metrics": found.get("metrics"),
-                "history_step": step and {"id": step["id"], "title": step["title"]},
-                "next": f"place({comp!r}, target=...) adds it to the assembly; component_frames({comp!r}, ...) refines "
-                        "its frames and spec"}
+        out = {"component": comp, "provenance": doc["source"], "file": found["info"],
+               "frames": doc.get("frames") or found["frames"], "spec": doc.get("spec") or found["spec"],
+               "notes": found.get("notes", []), "metrics": found.get("metrics"),
+               "history_step": step and {"id": step["id"], "title": step["title"]}}
+        if v is not None:
+            out["policy"] = v.policy.to_dict()
+            if not v.policy.cad_redistributable:
+                out["gitignored"] = f"{rel}/model.step"
+        if placed is not None:
+            out["placed"] = placed
+        if refetch is not None:
+            out["refetched"] = True
+            out["next"] = f"{comp}'s model is back; its frames, spec and joints are unchanged"
+        else:
+            out["next"] = (f"place({comp!r}, target=...) adds it to the assembly; component_frames({comp!r}, ...) "
+                           "refines its frames and spec")
+        return out
+
+    def _ignore_vendor_model(self, tx, comp: str, v: Vendor | None) -> None:
+        """A vendor whose CAD may not be redistributed: git-ignore the model (in the same history
+        step), so a shared project repository carries component.toml but not the vendor's file."""
+        if v is None or v.policy.cad_redistributable:
+            return
+        line = f"/components/{comp}/model.step"
+        gi = self.root / ".gitignore"
+        text = gi.read_text(encoding="utf-8") if gi.is_file() else ""
+        lines = text.splitlines()
+        if line in lines:
+            return
+        if GITIGNORE_HEADER not in lines:
+            lines += ([""] if lines and lines[-1].strip() else []) + [GITIGNORE_HEADER]
+        lines.append(line)
+        tx.write(".gitignore", "\n".join(lines) + "\n")
 
     # ------------------------------------------------------------------ frames
     def component_frames(self, component: str, frames: dict[str, Any] | None = None, spec: dict[str, Any] | None = None,
@@ -527,7 +618,7 @@ class CatalogToolsMixin:
     def my_library(self, action: str = "list", component: str | None = None, name: str | None = None,
                    vendor: str | None = None, replace: bool = False) -> dict[str, Any]:
         """My library (the user's own STEP parts, across projects): list it, or add a project's
-        STEP component to it. McMaster downloads are refused (their terms keep them in the project)."""
+        STEP component to it. A vendor whose policy keeps its CAD in the project (McMaster) is refused."""
         try:
             if action == "list":
                 return {"folder": str(library.library_dir()), "entries": library.entries(),

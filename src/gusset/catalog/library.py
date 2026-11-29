@@ -2,9 +2,10 @@
 any project (a copy). Each entry is a component folder (``component.toml`` + ``model.step``)
 with ``vendor`` = the vendor's name or "own" and ``cad_origin = "user_step"``.
 
-McMaster's CAD never goes in: its terms allow a downloaded model only for deciding whether to buy,
-never redistributed or made available elsewhere, so a McMaster component stays in the project it
-was imported into (``add`` refuses it). Built-in catalog components need no library entry.
+A vendor whose policy says its CAD may not go into a library (``VendorPolicy.may_add_to_library``;
+McMaster's terms allow a model only for deciding whether to buy, never redistributed or made
+available elsewhere) stays in the project it was imported into: ``add`` refuses it with the
+vendor's reason. Built-in catalog components need no library entry.
 """
 
 from __future__ import annotations
@@ -22,10 +23,14 @@ from ..provenance import ProvenanceError
 from . import component_file
 
 ENV = "GUSSET_LIBRARY"
-MCMASTER_REFUSAL = ("{name} is a McMaster-Carr download. McMaster's terms allow its CAD only for deciding "
-                    "whether to buy: it may not be redistributed or made available elsewhere, so it stays in "
-                    "this project's components/ and never goes into My library. Download it again from "
-                    "McMaster for another project.")
+
+
+def _refuse_vendor(vendor_id: str | None, component: str) -> None:
+    from .. import vendors
+
+    v = vendors.get(vendor_id)
+    if v is not None and not v.policy.may_add_to_library:
+        raise LibraryError(v.library_refusal(component))
 
 
 class LibraryError(ValueError):
@@ -85,12 +90,12 @@ def get(name: str) -> Path:
 
 def check_addable(comp_dir: Path) -> dict[str, Any]:
     """The parsed component.toml of a project component that may go into My library; raises
-    ``LibraryError`` for McMaster downloads and built-in catalog components."""
+    ``LibraryError`` for a vendor whose policy keeps its CAD in the project (McMaster) and for
+    built-in catalog components."""
     comp = load_component(comp_dir)
     if comp.error or comp.source is None:
         raise LibraryError(f"{comp_dir.name}: {comp.error or 'no provenance'}")
-    if comp.source.vendor == "mcmaster":
-        raise LibraryError(MCMASTER_REFUSAL.format(name=comp_dir.name))
+    _refuse_vendor(comp.source.vendor, comp_dir.name)
     if comp.source.library is not None:
         raise LibraryError(f"{comp_dir.name} is a built-in catalog component ({comp.source.library.generator}); it is "
                            "in every project's catalog already, so it needs no library entry")
@@ -110,8 +115,7 @@ def add(comp_dir: Path, name: str | None = None, vendor: str | None = None, repl
         raise LibraryError(f"My library already has {name!r}; pass replace=True to replace it")
     src = dict(doc["source"])
     src["vendor"] = (vendor or src.get("vendor") or "own").strip().lower()
-    if src["vendor"] == "mcmaster":
-        raise LibraryError(MCMASTER_REFUSAL.format(name=comp_dir.name))
+    _refuse_vendor(src["vendor"], comp_dir.name)
     src["cad_origin"] = "user_step"
     doc["source"] = src
     doc["library_entry"] = {"added": dt.date.today().isoformat(), "from_project_component": comp_dir.name}

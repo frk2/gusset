@@ -432,6 +432,7 @@ source = { editable = "." }
 dependencies = [
     { name = "bd-warehouse" },
     { name = "build123d" },
+    { name = "cryptography" },
     { name = "gmsh" },
     { name = "keyring" },
     { name = "mcp" },
@@ -452,6 +453,7 @@ dev = [
 requires-dist = [
     { name = "bd-warehouse", specifier = ">=0.4" },
     { name = "build123d", specifier = "==0.13.*" },
+    { name = "cryptography", specifier = ">=43" },
     { name = "gmsh", specifier = ">=4.15.2" },
     { name = "keyring", specifier = ">=25" },
     { name = "mcp", specifier = ">=2.3,<3" },

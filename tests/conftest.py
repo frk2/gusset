@@ -19,6 +19,9 @@ import pytest
 from gusset.qtenv import prepare_qt_platform
 
 prepare_qt_platform()
+# the in-app vendor browser blocks (and records) any request to McMaster in tests: pages come from
+# local stand-ins (GUSSET_BROWSER_REWRITE), never mcmaster.com
+os.environ.setdefault("GUSSET_BROWSER_BLOCK", "mcmaster.com")
 
 REPO = Path(__file__).resolve().parents[1]
 EXAMPLE = REPO / "examples" / "demo_bracket"
@@ -161,6 +164,92 @@ def step_files(tmp_path_factory):
 
 class McMasterRequested(AssertionError):
     pass
+
+
+class MemoryKeyring:
+    """An in-memory stand-in for the OS keyring (tests never touch the user's)."""
+
+    def __init__(self):
+        self.data: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service, username):
+        return self.data.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.data[(service, username)] = password
+
+    def delete_password(self, service, username):
+        self.data.pop((service, username), None)
+
+
+@pytest.fixture(autouse=True)
+def vendor_sandbox(tmp_path_factory, monkeypatch):
+    """Every test: Gusset's config folder is temporary, the keyring is in memory, the vendors are
+    discovered afresh, and any lookup of or connection to McMaster from this process fails."""
+    import keyring
+    from keyring.backend import KeyringBackend
+
+    from gusset import vendors
+
+    store = MemoryKeyring()
+
+    class _Backend(KeyringBackend):
+        priority = 1
+
+        def get_password(self, service, username):
+            return store.get_password(service, username)
+
+        def set_password(self, service, username, password):
+            store.set_password(service, username, password)
+
+        def delete_password(self, service, username):
+            store.delete_password(service, username)
+
+    monkeypatch.setenv("GUSSET_CONFIG", str(tmp_path_factory.mktemp("config")))
+    monkeypatch.delenv("GUSSET_MCMASTER_API", raising=False)
+    monkeypatch.delenv("GUSSET_MCMASTER_CA", raising=False)
+    previous = keyring.get_keyring()
+    keyring.set_keyring(_Backend())
+    vendors.reload()
+    real_getaddrinfo = socket.getaddrinfo
+    real_connect = socket.socket.connect
+
+    def guard_getaddrinfo(host, *args, **kwargs):
+        if host and "mcmaster" in str(host).lower():
+            raise McMasterRequested(f"a lookup of {host}")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    def guard_connect(self, address):
+        if isinstance(address, tuple) and address and "mcmaster" in str(address[0]).lower():
+            raise McMasterRequested(f"a connection to {address}")
+        return real_connect(self, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", guard_getaddrinfo)
+    monkeypatch.setattr(socket.socket, "connect", guard_connect)
+    yield store
+    keyring.set_keyring(previous)
+    vendors.reload()
+
+
+@pytest.fixture
+def mcmaster_api(tmp_path, step_files, monkeypatch):
+    """The mock McMaster API (tests/fixtures/mock_mcmaster.py) with Gusset's McMaster settings
+    pointing at it: the client certificate, its password, the user name and password."""
+    from gusset import vendors
+    from tests.fixtures.mock_mcmaster import PASSWORD, PFX_PASSWORD, USER, MockMcMaster
+
+    mock = MockMcMaster(tmp_path / "mock_mcmaster", step_files["bushing_mm"].read_bytes())
+    monkeypatch.setenv("GUSSET_MCMASTER_API", mock.url)
+    monkeypatch.setenv("GUSSET_MCMASTER_CA", str(mock.certs["ca"]))
+    v = vendors.get("mcmaster")
+    v.settings.set("certificate", str(mock.certs["client_pfx"]))
+    v.settings.set("certificate_password", PFX_PASSWORD)
+    v.settings.set("username", USER)
+    v.settings.set("password", PASSWORD)
+    v.reset()
+    yield mock
+    v.reset()
+    mock.close()
 
 
 @pytest.fixture

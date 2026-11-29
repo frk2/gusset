@@ -271,7 +271,11 @@ def made(process: Process, description: str = "") -> MadePart:
 
 # ------------------------------------------------------------------------- bought
 
-CAD_ORIGINS = ("user_download", "parametric", "user_step")
+# user_download: a file the user downloaded with their own browser and dropped; in_app_download: a STEP
+# the user downloaded in Gusset's in-app vendor browser; vendor_api: fetched through the vendor's API
+# (gusset.vendors); user_step: the user's own part; parametric: a catalog generator.
+CAD_ORIGINS = ("user_download", "in_app_download", "vendor_api", "parametric", "user_step")
+VENDOR_ORIGINS = ("user_download", "in_app_download", "vendor_api")
 _LIBRARY_PREFIXES = ("bd_warehouse.", "gusset.catalog.generators.")
 _URL = re.compile(r"^https?://\S+$")
 FRAME_KINDS = ("axis", "plane", "point", "frame")
@@ -399,8 +403,9 @@ def parse_bought(data: dict[str, Any], *, where: str = "component.toml") -> Boug
         if vendor == "mcmaster":
             _require(part_number is not None, f"{where}: McMaster components need part_number")
             _require(
-                origin == "user_download",
-                f"{where}: McMaster CAD must be a user download (cad_origin = \"user_download\")",
+                origin in VENDOR_ORIGINS,
+                f"{where}: McMaster CAD comes from a download or McMaster's API (cad_origin = one of "
+                f"{', '.join(VENDOR_ORIGINS)})",
             )
 
     return BoughtSource(

@@ -21,6 +21,7 @@ from .kernel.client import KernelClient, KernelError
 from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
 from .provenance import ProvenanceError
+from .vendors.tools import VendorToolsMixin
 
 PART_TEMPLATE_HINT = (
     "A part file starts with its provenance header, builds with its process's builder "
@@ -83,7 +84,7 @@ def assembly_summary(asm: dict[str, Any] | None) -> dict[str, Any] | None:
             "errors": [f["message"] for f in asm["findings"] if f["severity"] == "error"][:10]}
 
 
-class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin):
+class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, VendorToolsMixin):
     def __init__(self, root: str | Path, kernel: KernelClient):
         self.root = Path(root).resolve()
         self.kernel = kernel

@@ -13,6 +13,7 @@ dependencies = [
     "scikit-fem>=12.0.2",
     "keyring>=25",
     "pyside6-webengine==6.12.0.140",
+    "cryptography>=43",
 ]
 
 [project.scripts]

@@ -19,12 +19,7 @@
 #   end_mount   a flat face: rigid, the `end_a` frame against it (extrusions, shafts standing on a face)
 #   axis        a round face: rigid on its axis (nuts, washers, rings, inserts); a flat face: `bottom` against it
 
-[mcmaster]
-# The user's own browser opens these (QDesktopServices); Gusset never requests them.
-search_url = "https://www.mcmaster.com/{query}/"
-product_url = "https://www.mcmaster.com/{part_number}/"
-# A McMaster part number as it appears in a downloaded file's name, e.g. 91290A115.
-part_number = '^[0-9]{3,5}[A-Z][0-9]{1,4}$'
+# Vendors (McMaster-Carr and addons) are in data/vendors.toml.
 
 [ranking]
 # Among bearings of the same bore, the common series come first (6000 before 6200 before 6300 ...).

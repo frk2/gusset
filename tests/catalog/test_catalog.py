@@ -1,7 +1,7 @@
 """The catalog: every generator builds with provenance and frames, search ranks the expected
 entries first, drop in adds the component and the suggested joint as one history step, STEP
 import (mm, inch, several solids, frames and spec), My library (refuses McMaster), frame edits,
-and nothing ever requests mcmaster.com."""
+and no McMaster network access outside the in-app browser and the API client."""
 
 from __future__ import annotations
 
@@ -14,11 +14,12 @@ from pathlib import Path
 import pytest
 
 from gusset.catalog import index as ix
-from gusset.catalog import library, mcmaster
+from gusset.catalog import library
 from gusset.catalog.search import search
 from gusset.kernel.client import KernelClient
 from gusset.provenance import parse_bought
 from gusset.service import ProjectService, ServiceError
+from gusset.vendors import mcmaster
 from tests.conftest import REPO
 
 # one representative size per family (bd_warehouse and Gusset's own), with frames it must have
@@ -317,7 +318,7 @@ def test_step_import_units_solids_frames_and_spec(service, plate_project, step_f
     out = service.place("bushing_mm", target=_face(service, "plate", "cylinder", radius=13))
     assert out["joint"] and 'frame("bushing_mm", "outer")' in out["joint"]["b"]
     # refusals: a URL, a McMaster file without a part number
-    with pytest.raises(ServiceError, match="never fetches McMaster"):
+    with pytest.raises(ServiceError, match="Never fetch a vendor.s site yourself"):
         service.import_step("https://www.mcmaster.com/12345A678/")
     with pytest.raises(ServiceError, match="part number"):
         service.import_step(str(step_files["bushing_mm"]), vendor="mcmaster")
@@ -384,13 +385,17 @@ def test_my_library_refuses_mcmaster_and_copies_into_projects(service, plate_pro
     _save(evidence_dir, "catalog-my-library.json", {"entries": listed["entries"], "refused": "mcmaster"})
 
 
-def test_catalog_search_tool_gives_the_mcmaster_path_as_text(service):
+def test_catalog_search_tool_gives_the_vendor_paths(service):
     hit = service.catalog_search("deep groove bearing 10 mm bore sealed")
     assert hit["exact"] and hit["results"][0]["title"] == "6000-2RS"
-    assert hit["mcmaster"]["search_term"] == "6000-2RS bearing"
-    miss = service.catalog_search("6205-2RS bearing 25 mm bore")
-    assert not miss["exact"] and "never fetches McMaster" in miss["note"] and "download" in miss["note"]
-    assert miss["mcmaster"]["search_url_text"] == "https://www.mcmaster.com/6205-2RS%20bearing%2025%20mm%20bore/"
+    mc = {v["vendor"]: v for v in hit["vendors"]}["mcmaster"]
+    assert mc["search_term"] == "6000-2RS bearing" and mc["available"] == ["browse"]
+    miss = service.catalog_search("6215-2RS bearing 75 mm bore")
+    assert not miss["exact"] and "Never browse or fetch a vendor's website yourself" in miss["note"]
+    assert "vendor_browse" in miss["note"] and "vendor_fetch_cad" in miss["note"]
+    mc = {v["vendor"]: v for v in miss["vendors"]}["mcmaster"]
+    assert mc["browse_url_text"] == "https://www.mcmaster.com/6215-2RS%20bearing%2075%20mm%20bore/"
+    assert mc["api"].startswith("API not configured") and "results" not in mc
 
 
 def test_mcmaster_helpers_build_text_only():
@@ -417,8 +422,8 @@ def test_library_folder_per_platform(monkeypatch):
 def test_no_code_path_requests_mcmaster(service, step_files, no_mcmaster, my_library):
     """Search, drop in, import, library and the search link run with a guard that fails on any
     lookup of or connection to mcmaster.com, and no external host is looked up at all."""
-    service.catalog_search("6205-2RS bearing")
-    service.place("bearing_deep_groove/M10-26-8", target=_face(service, "plate", "cylinder", radius=13))
+    service.catalog_search("6215-2RS bearing")
+    service.place("deep_groove/6000", target=_face(service, "plate", "cylinder", radius=13))
     mc = service.import_step(str(step_files["mcmaster_named"]))
     with pytest.raises(ServiceError):
         service.my_library("add", mc["component"])
@@ -429,30 +434,38 @@ def test_no_code_path_requests_mcmaster(service, step_files, no_mcmaster, my_lib
 
 NETWORK = re.compile(r"^\s*(?:import|from)\s+(urllib\.request|http\.client|requests|httpx|aiohttp|urllib3|socket)\b",
                      re.M)
+WEBENGINE = re.compile(r"QtWebEngine")
+PAGE_SCRIPTING = re.compile(r"runJavaScript|QWebEngineScript|scripts\(\)|toHtml|toPlainText|findText|"
+                            r"QWebChannel|setHtml|triggerAction|sendEvent|postEvent|QTest")
 
 
-def test_grep_no_network_code_near_mcmaster():
-    """Over the source: no module that mentions McMaster imports a network client; only the
-    control channel (localhost) opens sockets; mcmaster.com appears only as the URL templates in
-    data/catalog.toml and in docs/comments."""
+def test_grep_mcmaster_network_only_in_the_api_client_and_the_browser():
+    """Over the source: the McMaster API client (vendors/mcmaster_api.py) and the control channel
+    (localhost) are the only modules with a network client; Qt WebEngine (the in-app browser) is
+    only in app/vendor_browser.py, which never scripts or reads the page; McMaster's URLs are data
+    (data/vendors.toml), not code."""
     src = REPO / "src" / "gusset"
-    offenders, sockets = [], []
+    sockets, engines = [], []
     for path in src.rglob("*.py"):
+        rel = path.relative_to(src).as_posix()
         text = path.read_text(encoding="utf-8")
         nets = NETWORK.findall(text)
         if nets:
-            sockets.append((path.relative_to(src).as_posix(), sorted(set(nets))))
-        if "mcmaster" in text.lower() and nets:
-            offenders.append(path.relative_to(src).as_posix())
-    assert offenders == []
-    assert all(p.startswith("agent/control") for p, _ in sockets), sockets
-    # McMaster URLs exist only as the two templates in data/catalog.toml: no code holds one
+            sockets.append(rel)
+        if WEBENGINE.search(text):
+            engines.append(rel)
+    assert sorted(sockets) == ["agent/control.py", "vendors/mcmaster_api.py"], sockets
+    assert engines == ["app/vendor_browser.py"], engines
+    browser = (src / "app" / "vendor_browser.py").read_text(encoding="utf-8")
+    code = re.sub(r'"""[\s\S]*?"""', "", browser)  # the docstrings may name what it does not do
+    assert PAGE_SCRIPTING.findall(code) == []
+    assert code.count(".setUrl(") == 1 and "def open(self, url: str)" in code  # the one navigation: open()
     urls = []
     for path in src.rglob("*"):
         if path.suffix not in (".py", ".toml"):
             continue
         for line in path.read_text(encoding="utf-8").splitlines():
-            if re.search(r"https?://[^\s\"']*mcmaster", line, re.I):
-                urls.append((path.relative_to(src).as_posix(), line.strip()))
-    assert sorted(u[0] for u in urls) == ["data/catalog.toml", "data/catalog.toml"], urls
-    assert all(u[1].startswith(("search_url", "product_url")) for u in urls), urls
+            for url in re.findall(r"https?://[^\s\"'`]*mcmaster[^\s\"'`]*", line, re.I):
+                urls.append((path.relative_to(src).as_posix(), url))
+    code_urls = [u for u in urls if u[0] != "data/vendors.toml"]
+    assert [(f, u.rstrip("),.")) for f, u in code_urls] == [("vendors/mcmaster_api.py", "https://www.mcmaster.com/help/api/")], code_urls

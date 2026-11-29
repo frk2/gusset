@@ -1,17 +1,22 @@
-"""Components panel (Ctrl+Shift+K): search the built-in catalog and drop parts in, the McMaster
-path where the user downloads the STEP themselves, the project's imported STEP components, and My
-library.
+"""Components panel (Ctrl+Shift+K): search the built-in catalog and drop parts in, the vendors
+(McMaster-Carr and addons: the in-app browser, their APIs), the project's imported STEP components,
+and My library.
 
 Sections, as in the agreed mockup:
 
 * BUILT-IN · PARAMETRIC · OFFLINE - ranked catalog results with size and specs, a choice (length,
   seals) and Drop in; the top result's McMaster order term as text.
-* MCMASTER-CARR · YOU DOWNLOAD - "Search McMaster for this ↗" opens the user's own browser at a
-  search URL (QDesktopServices); Gusset never requests mcmaster.com. A drop zone for STEP files
-  (also "Choose STEP file…"); an opt-in Downloads watcher (off by default) that only offers new
-  .step/.stp files and asks before importing.
-* IN THIS PROJECT - STEP components the project imported: Drop in, Add to My library (refused
-  for McMaster downloads, with the reason).
+* One section per registered vendor (``gusset.vendors``): "Search in Gusset ↗" opens the vendor in
+  the in-app browser at the search for the query (the user browses and downloads; the STEP is
+  imported), the API status (Settings → Vendors) and, when the API is configured, "Get STEP" by part
+  number; a vendor whose API searches lists its results. Notices: a vendor model missing from the
+  project (git-ignored CAD) offers a re-fetch; a part that left the project offers to release its
+  API subscription.
+* STEP FILES - a drop zone for STEP files the user downloaded elsewhere (also "Choose STEP
+  file…"); an opt-in Downloads watcher (off by default) that only offers new .step/.stp files and
+  asks before importing.
+* IN THIS PROJECT - STEP components the project imported: Drop in, Add to My library (refused,
+  with the reason, for a vendor whose policy keeps its CAD in the project, such as McMaster).
 * MY LIBRARY - the user's own STEP parts across projects: Drop in copies one into the project.
 """
 
@@ -21,8 +26,7 @@ import html
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QFileSystemWatcher, QSettings, QStandardPaths, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QFileSystemWatcher, QSettings, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -40,8 +44,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..catalog import library, mcmaster
+from .. import vendors
+from ..catalog import library
 from ..catalog.search import search
+from ..vendors.base import ORIGIN_DROPPED, ORIGIN_IN_APP, Vendor
 from .panels import MUTE
 
 STEP_SUFFIXES = (".step", ".stp")
@@ -191,34 +197,53 @@ class DropZone(QFrame):
 
 
 class ImportDialog(QDialog):
-    """Asks for the vendor, part number and description of a STEP file (prefilled from a McMaster
-    file name), and the component's name. McMaster files stay in this project."""
+    """Asks for the vendor, part number and description of a STEP file (prefilled from the file
+    name, and for an in-app download from the page it came from), and the component's name. The
+    vendor's policy says where the file may go (McMaster's stays in this project)."""
 
-    VENDORS = (("McMaster-Carr", "mcmaster"), ("Another vendor", "other"), ("My own part", "own"))
-
-    def __init__(self, path: str, taken: set[str] | None = None, parent: QWidget | None = None):
+    def __init__(self, path: str, taken: set[str] | None = None, parent: QWidget | None = None,
+                 prefill: dict[str, Any] | None = None):
         super().__init__(parent)
         from ..catalog.tools import _slug
 
+        prefill = dict(prefill or {})
         self.setWindowTitle("Import STEP")
         self.setObjectName("importDialog")
         self.path = path
-        guess = mcmaster.from_filename(path)
+        self.origin = prefill.get("origin") or ORIGIN_DROPPED
+        filename = prefill.get("filename") or Path(path).name
+        self.vendors = [(v.name, v.id) for v in vendors.vendors().values()]
+        self.VENDORS = (*self.vendors, ("Another vendor", "other"), ("My own part", "own"))
+        guess_vendor, guess_pn = prefill.get("vendor"), prefill.get("part_number")
+        if not guess_vendor:
+            for v in vendors.vendors().values():
+                pn = v.part_number_from(prefill.get("page_url"), filename)
+                if pn:
+                    guess_vendor, guess_pn = v.id, pn
+                    break
+        v = vendors.get(guess_vendor)
+        description = prefill.get("description") or (v.description_from(filename) if v else None) or Path(filename).stem
         form = QFormLayout(self)
-        form.addRow(QLabel(f"<b>{html.escape(Path(path).name)}</b>"))
+        title = f"<b>{html.escape(filename)}</b>"
+        if self.origin == ORIGIN_IN_APP and v is not None:
+            title += f"<br><span style='color:{MUTE}'>downloaded in Gusset's {html.escape(v.name)} browser</span>"
+        head = QLabel(title)
+        head.setTextFormat(Qt.TextFormat.RichText)
+        form.addRow(head)
         self.vendor = QComboBox()
         for label, key in self.VENDORS:
             self.vendor.addItem(label, key)
-        self.vendor.setCurrentIndex(0 if guess["part_number"] else 2)
+        keys = [k for _, k in self.VENDORS]
+        self.vendor.setCurrentIndex(keys.index(guess_vendor) if guess_vendor in keys else keys.index("own"))
         self.vendor_name = QLineEdit()
         self.vendor_name.setPlaceholderText("vendor name, e.g. misumi")
-        self.part_number = QLineEdit(guess["part_number"] or "")
+        self.part_number = QLineEdit(guess_pn or "")
         self.part_number.setPlaceholderText("e.g. 91290A115")
-        self.description = QLineEdit(guess["description"] or Path(path).stem)
-        base = (f"mcmaster_{guess['part_number']}" if guess["part_number"] else guess["description"] or Path(path).stem)
-        name = _slug(base)
+        self.description = QLineEdit(description)
+        base = prefill.get("name") or (f"{guess_vendor}_{guess_pn}" if guess_pn and guess_vendor else description)
+        name = prefill.get("name") or _slug(base)
         n = 1
-        while taken and name in taken:
+        while taken and name in taken and not prefill.get("name"):
             n += 1
             name = f"{_slug(base)}_{n}"
         self.name = QLineEdit(name)
@@ -248,34 +273,173 @@ class ImportDialog(QDialog):
         self.part_number.textChanged.connect(self._refresh)
         self._refresh()
 
+    def _vendor(self) -> Vendor | None:
+        return vendors.get(self.vendor.currentData())
+
     def _refresh(self) -> None:
         key = self.vendor.currentData()
         self.vendor_name.setEnabled(key == "other")
         pn = self.part_number.text().strip()
-        if key == "mcmaster":
-            self.url.setText(mcmaster.product_url(pn) if pn else "(from the part number)")
-            self.note.setText("McMaster's terms: the model is for deciding whether to buy. It is stored in this "
-                              "project only, never in a shared cache or My library.")
+        v = self._vendor()
+        if v is not None:
+            self.url.setText(v.product_url(pn) if pn else "(from the part number)")
+            pol = v.policy
+            if not pol.cad_redistributable or not pol.may_add_to_library:
+                self.note.setText(f"{v.policy.terms or v.name + ' limits its CAD'}. It is stored in this project only "
+                                  "(git-ignored), never in a shared cache or My library.")
+            else:
+                self.note.setText("Stored in this project; add it to My library to use it in other projects.")
         else:
             self.url.setText("")
             self.note.setText("Stored in this project; add it to My library to use it in other projects.")
 
     def values(self) -> dict[str, Any]:
         key = self.vendor.currentData()
-        vendor = {"mcmaster": "mcmaster", "own": "own"}.get(key) or (self.vendor_name.text().strip().lower() or "other")
-        return {"path": self.path, "name": self.name.text().strip() or None, "vendor": vendor,
-                "part_number": self.part_number.text().strip() or None,
-                "description": self.description.text().strip() or None}
+        known = {k for _, k in self.vendors} | {"own"}
+        vendor = key if key in known else (self.vendor_name.text().strip().lower() or "other")
+        out = {"path": self.path, "name": self.name.text().strip() or None, "vendor": vendor,
+               "part_number": self.part_number.text().strip() or None,
+               "description": self.description.text().strip() or None}
+        if vendor in {k for _, k in self.vendors}:
+            out["cad_origin"] = self.origin
+        return out
 
     def _accept(self) -> None:
         v = self.values()
-        if v["vendor"] == "mcmaster" and not v["part_number"]:
-            self.error.setText("A McMaster download needs its part number.")
+        vend = vendors.get(v["vendor"])
+        if vend is not None and vend.requires_part_number and not v["part_number"]:
+            self.error.setText(f"A {vend.name} download needs its part number.")
             return
         if not v["description"]:
             self.error.setText("Give a short description.")
             return
         self.accept()
+
+
+class VendorSection(QWidget):
+    """One registered vendor in the panel: the in-app browser, the API status, Get STEP by part
+    number (API configured), and the vendor's own search results (an API with search)."""
+
+    browseRequested = Signal(str)  # vendor id (the panel adds the term)
+    fetchRequested = Signal(str, str)  # vendor id, part number
+    searchRequested = Signal(str)  # vendor id (API search with the panel's query)
+    settingsRequested = Signal(str)  # vendor id
+
+    def __init__(self, vendor: Vendor, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.vendor = vendor
+        self.setObjectName(f"vendor_{vendor.id}")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        self.header = section_label(vendor.name.upper())
+        lay.addWidget(self.header)
+        row = QHBoxLayout()
+        self.browse_button = QPushButton("Search in Gusset ↗")
+        self.browse_button.setObjectName(f"browse_{vendor.id}")
+        self.browse_button.setFlat(True)
+        self.browse_button.setStyleSheet("QPushButton { color:#2f6fde; text-align:left; padding:2px 0; border:0; }"
+                                         " QPushButton:disabled { color:#b8b5ad; }")
+        self.browse_button.setToolTip(f"Opens {vendor.name} in Gusset's browser at the search for this. You browse and "
+                                      "download; the STEP you download is imported into this project.")
+        self.browse_button.clicked.connect(lambda: self.browseRequested.emit(vendor.id))
+        self.browse_button.setVisible("browse" in vendor.capabilities)
+        row.addWidget(self.browse_button)
+        row.addStretch(1)
+        self.browse_hint = QLabel("you browse, Gusset imports")
+        self.browse_hint.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.browse_hint.setVisible("browse" in vendor.capabilities)
+        row.addWidget(self.browse_hint)
+        lay.addLayout(row)
+        api = QHBoxLayout()
+        self.api_status = QLabel()
+        self.api_status.setObjectName(f"apiStatus_{vendor.id}")
+        self.api_status.setWordWrap(True)
+        self.api_status.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        api.addWidget(self.api_status, 1)
+        self.settings_button = QPushButton("Settings…")
+        self.settings_button.setFlat(True)
+        self.settings_button.setStyleSheet("QPushButton { color:#2f6fde; padding:0; border:0; font-size:11px; }")
+        self.settings_button.clicked.connect(lambda: self.settingsRequested.emit(vendor.id))
+        api.addWidget(self.settings_button)
+        self.api_row = QWidget()
+        self.api_row.setLayout(api)
+        api.setContentsMargins(0, 0, 0, 0)
+        self.api_row.setVisible(bool(vendor.needs_settings))
+        lay.addWidget(self.api_row)
+        fetch = QHBoxLayout()
+        self.part_number = QLineEdit()
+        self.part_number.setObjectName(f"partNumber_{vendor.id}")
+        self.part_number.setPlaceholderText("part number, e.g. 91290A115")
+        self.fetch_button = QPushButton("Get STEP")
+        self.fetch_button.setObjectName(f"fetch_{vendor.id}")
+        self.fetch_button.clicked.connect(self._fetch)
+        self.part_number.returnPressed.connect(self._fetch)
+        fetch.addWidget(self.part_number, 1)
+        fetch.addWidget(self.fetch_button)
+        fetch.setContentsMargins(0, 0, 0, 0)
+        self.fetch_row = QWidget()
+        self.fetch_row.setLayout(fetch)
+        lay.addWidget(self.fetch_row)
+        self.search_button = QPushButton(f"Search {vendor.name}")
+        self.search_button.setObjectName(f"search_{vendor.id}")
+        self.search_button.clicked.connect(lambda: self.searchRequested.emit(vendor.id))
+        lay.addWidget(self.search_button)
+        self.results_box = QVBoxLayout()
+        self.results_box.setSpacing(0)
+        lay.addLayout(self.results_box)
+        self.result_rows: list[QFrame] = []
+        self.message = QLabel()
+        self.message.setWordWrap(True)
+        self.message.setStyleSheet("font-size:11px")
+        self.message.hide()
+        lay.addWidget(self.message)
+        self.refresh()
+
+    def refresh(self) -> None:
+        avail = self.vendor.available()
+        st = self.vendor.status()
+        if self.vendor.needs_settings:
+            ok = st.get("configured")
+            self.api_status.setText(f"API: {'configured' if ok else 'not configured'}"
+                                    + ("" if ok else " (approved accounts only)"))
+        self.fetch_row.setVisible("cad" in avail)
+        self.search_button.setVisible("search" in avail)
+        self.header.setText(" · ".join([self.vendor.name.upper()] + (["IN-APP BROWSER"] if "browse" in avail else [])
+                                       + (["API"] if avail & {"lookup", "cad", "search"} else [])))
+
+    def _fetch(self) -> None:
+        pn = self.part_number.text().strip()
+        if pn:
+            self.fetchRequested.emit(self.vendor.id, pn)
+
+    def show_message(self, text: str, error: bool = False) -> None:
+        self.message.setStyleSheet(f"font-size:11px; color:{'#b3261e' if error else '#3d7a3a'}")
+        self.message.setText(text)
+        self.message.setVisible(bool(text))
+
+    def set_results(self, products: list[dict[str, Any]]) -> None:
+        for w in self.result_rows:
+            self.results_box.removeWidget(w)
+            w.deleteLater()
+        self.result_rows = []
+        for prod in products:
+            row = QFrame()
+            row.setObjectName("vendorResult")
+            lay = QHBoxLayout(row)
+            lay.setContentsMargins(0, 2, 0, 2)
+            lab = QLabel(f"<b>{html.escape(prod['part_number'])}</b> <span style='color:{MUTE}'>"
+                         f"{html.escape(prod.get('description', ''))}</span>")
+            lab.setTextFormat(Qt.TextFormat.RichText)
+            lab.setWordWrap(True)
+            lay.addWidget(lab, 1)
+            get = QPushButton("Get STEP")
+            get.setObjectName("vendorResultFetch")
+            get.setEnabled("cad" in self.vendor.available())
+            get.clicked.connect(lambda _=False, pn=prod["part_number"]: self.fetchRequested.emit(self.vendor.id, pn))
+            lay.addWidget(get)
+            self.results_box.addWidget(row)
+            self.result_rows.append(row)
 
 
 class ComponentsPanel(QWidget):
@@ -285,6 +449,12 @@ class ComponentsPanel(QWidget):
     placeRequested = Signal(str)  # a project component or "lib:<name>"
     importRequested = Signal(str)  # a STEP path (the window asks for the details)
     addToLibraryRequested = Signal(str)  # a project component
+    browseRequested = Signal(str, str)  # vendor id, search term: the in-app browser
+    vendorFetchRequested = Signal(str, str)  # vendor id, part number: through the vendor's API
+    vendorSearchRequested = Signal(str, str)  # vendor id, query: the vendor's API search
+    vendorSettingsRequested = Signal(str)  # vendor id
+    refetchRequested = Signal(str)  # a component whose vendor model is missing
+    unsubscribeRequested = Signal(str, str)  # vendor id, part number
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -293,7 +463,9 @@ class ComponentsPanel(QWidget):
         self.results: list[dict[str, Any]] = []
         self.project_rows: dict[str, QFrame] = {}
         self.library_rows: dict[str, QFrame] = {}
-        self.opened_urls: list[str] = []  # what "Search McMaster" opened (tests read it)
+        self.opened_urls: list[str] = []  # what "Search in Gusset" opened (tests read it)
+        self.vendor_sections: dict[str, VendorSection] = {}
+        self.notices: dict[str, QFrame] = {}
         self.offered: list[str] = []  # Downloads files offered for import
         self._seen_downloads: set[str] = set()
         self.target_text = ""
@@ -336,21 +508,20 @@ class ComponentsPanel(QWidget):
         self.order.setStyleSheet(f"color:{MUTE}; font-size:11px; padding:2px 0 6px 0")
         self.body.addWidget(self.order)
 
-        self.body.addWidget(section_label("MCMASTER-CARR · YOU DOWNLOAD"))
-        mrow = QHBoxLayout()
-        self.mcmaster_button = QPushButton("Search McMaster for this ↗")
-        self.mcmaster_button.setObjectName("searchMcMaster")
-        self.mcmaster_button.setFlat(True)
-        self.mcmaster_button.setStyleSheet("QPushButton { color:#2f6fde; text-align:left; padding:2px 0; border:0; }"
-                                           " QPushButton:disabled { color:#b8b5ad; }")
-        self.mcmaster_button.setToolTip("Opens McMaster's search in your own browser. Gusset never fetches McMaster.")
-        self.mcmaster_button.clicked.connect(self.search_mcmaster)
-        mrow.addWidget(self.mcmaster_button)
-        mrow.addStretch(1)
-        hint = QLabel("opens your browser")
-        hint.setStyleSheet(f"color:{MUTE}; font-size:11px")
-        mrow.addWidget(hint)
-        self.body.addLayout(mrow)
+        self.notice_box = QVBoxLayout()
+        self.notice_box.setSpacing(3)
+        self.body.addLayout(self.notice_box)
+        for v in vendors.vendors().values():
+            sec = VendorSection(v)
+            sec.browseRequested.connect(self.search_vendor)
+            sec.fetchRequested.connect(self.vendorFetchRequested)
+            sec.searchRequested.connect(lambda vid: self.vendorSearchRequested.emit(vid, self.search_box.text().strip()))
+            sec.settingsRequested.connect(self.vendorSettingsRequested)
+            self.body.addWidget(sec)
+            self.vendor_sections[v.id] = sec
+        mc = self.vendor_sections.get("mcmaster")
+        self.mcmaster_button = mc.browse_button if mc else None
+        self.body.addWidget(section_label("STEP FILES · YOU DOWNLOADED"))
         self.drop_zone = DropZone()
         self.drop_zone.filesDropped.connect(lambda paths: [self.importRequested.emit(p) for p in paths])
         self.body.addWidget(self.drop_zone)
@@ -439,33 +610,106 @@ class ComponentsPanel(QWidget):
             self.empty.setText("Type what you need: a bearing, a screw, a motor, an extrusion …")
             self.order.setText("")
         elif not self.results:
-            self.empty.setText("Nothing in the built-in catalog. Search McMaster below, download the STEP and drop it here.")
+            self.empty.setText("Nothing in the built-in catalog. Search McMaster in Gusset below and download the STEP "
+                               "there, or drop a STEP here.")
             self.order.setText("")
         else:
             top = self.results[0]
             if top.get("unmatched"):
                 self.empty.setText(f"No exact match ({html.escape(', '.join(top['unmatched']))}); the nearest are listed. "
-                                   "For the exact part, search McMaster below and drop its STEP here.")
+                                   "For the exact part, search McMaster in Gusset below and download its STEP.")
             else:
                 self.empty.setText("")
             self.order.setText(f"Order as: McMaster search \"{html.escape(top['order_as']['search'])}\" · stored as text "
                                "in the BOM")
-        self.mcmaster_button.setEnabled(bool(query))
+        for sec in self.vendor_sections.values():
+            sec.browse_button.setEnabled(True)
+            sec.search_button.setEnabled(bool(query))
         self.empty.setVisible(bool(self.empty.text()))
 
     def mcmaster_term(self) -> str:
+        return self.vendor_term()
+
+    def vendor_term(self) -> str:
         query = self.search_box.text().strip()
         top = self.results[0] if self.results else None
         return top["order_as"]["search"] if top and not top.get("unmatched") else query
 
-    def search_mcmaster(self) -> None:
-        """Open McMaster's search for the query in the user's own browser (never fetched by Gusset)."""
-        term = self.mcmaster_term()
-        if not term:
+    def search_vendor(self, vendor_id: str) -> None:
+        """Open the vendor in Gusset's browser at the search for the query (its home page without
+        one); the user browses and downloads there."""
+        v = vendors.get(vendor_id)
+        if v is None:
             return
-        url = mcmaster.search_url(term)
-        self.opened_urls.append(url)
-        QDesktopServices.openUrl(QUrl(url))
+        term = self.vendor_term()
+        self.opened_urls.append(v.browse_url(term or None))
+        self.browseRequested.emit(vendor_id, term)
+
+    def search_mcmaster(self) -> None:
+        self.search_vendor("mcmaster")
+
+    def refresh_vendors(self) -> None:
+        for sec in self.vendor_sections.values():
+            sec.refresh()
+
+    # ------------------------------------------------------------------ notices
+    def _notice(self, key: str, text: str, actions: list[tuple[str, str, Any]]) -> QFrame:
+        self.clear_notice(key)
+        box = QFrame()
+        box.setObjectName("vendorNotice")
+        box.setStyleSheet("QFrame#vendorNotice { background:#fff6e5; border:1px solid #e7b98a; border-radius:6px; }"
+                          " QLabel { background:transparent; }")
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(8, 4, 8, 4)
+        lab = QLabel(text)
+        lab.setWordWrap(True)
+        lab.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(lab, 1)
+        box.buttons = {}
+        for label, name, fn in actions:
+            b = QPushButton(label)
+            b.setObjectName(name)
+            b.clicked.connect(fn)
+            lay.addWidget(b)
+            box.buttons[name] = b
+        box.label = lab
+        self.notice_box.addWidget(box)
+        self.notices[key] = box
+        return box
+
+    def clear_notice(self, key: str) -> None:
+        box = self.notices.pop(key, None)
+        if box is not None:
+            self.notice_box.removeWidget(box)
+            box.deleteLater()
+
+    def show_missing_models(self, items: list[dict[str, Any]]) -> None:
+        """Vendor models the project lacks (git-ignored vendor CAD): offer a re-fetch each."""
+        for key in [k for k in self.notices if k.startswith("missing:")]:
+            self.clear_notice(key)
+        for it in items:
+            how = "through its API" if it.get("can_fetch") else "in Gusset's browser (you download it)"
+            self._notice(f"missing:{it['component']}",
+                         f"<b>{html.escape(it['component'])}</b>: its {html.escape(it['vendor_name'])} model is not in "
+                         f"this project ({html.escape(it['vendor_name'])} CAD is git-ignored). Re-fetch "
+                         f"{html.escape(it['part_number'])} {how}?",
+                         [("Re-fetch", f"refetch_{it['component']}",
+                           lambda _=False, c=it["component"]: self.refetchRequested.emit(c))])
+
+    def offer_unsubscribe(self, vendor_id: str, part_number: str, component: str) -> None:
+        v = vendors.get(vendor_id)
+        name = v.name if v else vendor_id
+        key = f"unsub:{vendor_id}:{part_number}"
+
+        def unsub(_=False):
+            self.clear_notice(key)
+            self.unsubscribeRequested.emit(vendor_id, part_number)
+
+        self._notice(key, f"{html.escape(component)} ({html.escape(part_number)}) left this project. Unsubscribe it "
+                          f"from your {html.escape(name)} API account? Subscriptions count against the account's cap; "
+                          "keep it if another project uses it.",
+                     [("Unsubscribe", f"unsubscribe_{part_number}", unsub),
+                      ("Keep", f"keep_{part_number}", lambda _=False: self.clear_notice(key))])
 
     def result_text(self) -> str:
         return "\n".join(f"{r['title']} · {spec_text(r.get('specs') or {})} · {r['family_title']}" for r in self.results)
@@ -495,8 +739,8 @@ class ComponentsPanel(QWidget):
             row.setObjectName("projectRow")
             lay = QHBoxLayout(row)
             lay.setContentsMargins(0, 3, 0, 3)
-            who = (f"McMaster {prov.get('part_number')}" if prov.get("vendor") == "mcmaster"
-                   else f"{prov.get('vendor')} {prov.get('part_number') or ''}".strip())
+            vend = vendors.get(prov.get("vendor"))
+            who = f"{vend.name if vend else prov.get('vendor')} {prov.get('part_number') or ''}".strip()
             lab = QLabel(f"<b>{html.escape(item['name'])}</b> <span style='color:{MUTE}'>"
                          f"{html.escape(who)} · {html.escape(spec_text(prov.get('spec') or {}, 3))}</span>")
             lab.setTextFormat(Qt.TextFormat.RichText)
@@ -508,9 +752,9 @@ class ComponentsPanel(QWidget):
             drop.clicked.connect(lambda _=False, n=item["name"]: self.placeRequested.emit(n))
             add = QPushButton("Add to library")
             add.setObjectName("addToLibrary")
-            if prov.get("vendor") == "mcmaster":
-                add.setToolTip("McMaster's terms keep its CAD in the project it was downloaded for: it cannot go into "
-                               "My library")
+            if vend is not None and not vend.policy.may_add_to_library:
+                add.setToolTip(f"{vend.name}'s terms keep its CAD in the project it was imported into: it cannot go "
+                               "into My library")
             add.clicked.connect(lambda _=False, n=item["name"]: self.addToLibraryRequested.emit(n))
             lay.addWidget(drop)
             lay.addWidget(add)

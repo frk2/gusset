@@ -283,7 +283,9 @@ def weakest_horizontal(cases: list[dict[str, Any]], force: float) -> dict[str, A
     v = vecs[:, k]
     if v[0] < 0 or (abs(v[0]) < 1e-12 and v[1] < 0):
         v = -v
-    angle = float(np.degrees(np.arctan2(v[1], v[0])))
+    angle = round(float(np.degrees(np.arctan2(v[1], v[0]))), 1) + 0.0
+    if abs(angle) < 0.5:
+        angle = 0.0  # no "-0°"
     return {"name": "side_weakest", "label": f"sideways, weakest direction ({angle:.0f}° from X)",
             "direction": [round(float(v[0]), 6), round(float(v[1]), 6), 0.0],
             "deflection": round(float(abs(vals[k]) * force), 6), "angle_deg": round(angle, 1),

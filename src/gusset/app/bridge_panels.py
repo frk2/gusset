@@ -127,6 +127,7 @@ class VariantCard(QFrame):
         body.addWidget(head)
         desc = variant.get("description") or variant.get("error") or ""
         self.desc = QLabel(html.escape(desc))
+        self.desc.setTextFormat(Qt.TextFormat.RichText)
         self.desc.setWordWrap(True)
         self.desc.setStyleSheet("font-size:12px")
         body.addWidget(self.desc)
@@ -148,6 +149,7 @@ class VariantCard(QFrame):
         self.apply.setStyleSheet("QPushButton { border:1px solid #2f6fde; color:#2f6fde; background:#fff; border-radius:5px;"
                                  " padding:2px 10px; font-weight:600; } QPushButton:disabled { color:#b8b5ad;"
                                  " border-color:#e0ddd5; }")
+        self.apply.setMinimumWidth(self.apply.fontMetrics().horizontalAdvance("Applied") + 28)
         self.apply.clicked.connect(lambda: self.applyRequested.emit(self.letter))
         self.apply.setEnabled(bool(variant.get("files")))
         for w in (self.mass, self.flex):

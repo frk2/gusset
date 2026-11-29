@@ -167,7 +167,8 @@ class DropZone(QFrame):
 
     @staticmethod
     def step_paths(mime) -> list[str]:
-        return [u.toLocalFile() for u in mime.urls() if u.isLocalFile()
+        # native paths (Qt gives forward slashes on Windows)
+        return [str(Path(u.toLocalFile())) for u in mime.urls() if u.isLocalFile()
                 and u.toLocalFile().lower().endswith(STEP_SUFFIXES)] if mime.hasUrls() else []
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802

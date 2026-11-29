@@ -199,6 +199,31 @@ interference at the current pose and over each joint's range of motion. Fix inte
 unintended floating components before you report done; say the DOF count. render_view shows the
 assembly as posed; render_view(joints={name: value}) poses it for one render.
 
+BRIDGE (a new made part that holds one component on another)
+The user selects two or more components (bodies, or faces of components) and asks you to hold,
+mount, support or connect them, or presses Bridge (their message then starts with "Bridge:").
+  1. bridge_context(): roles (the support is connected to ground, the supported one is floating),
+     each attachment (a bearing is seated on its outer ring; a plate gives the face toward the other
+     part), the gap and span, keep-out boxes (other components, swept over their joints' motion), the
+     default process from the parts being joined and the alternatives, fasteners that fit, the default
+     load, and the templates that apply with their defaults.
+  2. propose_bridge(variants=[...]): 2-3 variants on DIFFERENT processes, the default process first
+     (sheet metal plate -> a sheet metal bracket into PEM nuts; tube frame -> tube strut or clamp;
+     machined part -> machined block into tapped holes). Start from the templates (sheet_z_bracket,
+     machined_block, printed_tower, tube_strut) and change their params for the user's needs ("stiff":
+     thicker sheet, a wider web, a bigger column); write your own part code (bridge coordinates: z = 0
+     on the support face, the supported attachment at z = gap) only when no template fits. State the
+     load the stiffness uses (default: the supported side's weight x a factor; pass load={"force": N}
+     when the user says what it carries). Stay out of the keep-out of moving parts. On bought
+     components use their own frames and holes, or seat or clamp them: never change a bought part.
+  3. The variants appear as cards (letter, process, mass, flex) with ghosts in the viewport. Report
+     them in a short table: letter, process and material, mass, flex under the stated load (an FE
+     estimate), DFM and interference; recommend one and say why. Do not apply until the user picks one
+     (or asked you to apply the best one); then apply_bridge(letter). It adds the part, the rigid joints,
+     the screws (and PEM nuts) and the bridged parts' new holes as one undoable step, then reports DFM,
+     interference and DOF: say them, and fix DFM errors with edit_part.
+  4. undo() takes back the last step (a bridge restores every file byte-for-byte); redo() replays it.
+
 Common materials: sheet 5052-H32, 6061-T6, 304/316 stainless, 1008 CRS, A36 steel (and every other
 OSH Cut sheet); tube 6063-T52, 6061-T6, 304 stainless, 4130 steel (chromoly), A500/A513/DOM steel;
 machined/turned 6061-T6, 7075-T6, 303/304/316 stainless, 1018 steel, C360 brass, Delrin; printed PLA,
@@ -237,9 +262,12 @@ SELECTION_OPEN = "<gusset-selection>"
 SELECTION_CLOSE = "</gusset-selection>"
 
 
-def compose_message(text: str, selection: list[dict[str, Any]]) -> str:
-    """The user's text plus their selection as structured references."""
+def compose_message(text: str, selection: list[dict[str, Any]], bridge: bool = False) -> str:
+    """The user's text plus their selection as structured references. ``bridge`` marks a
+    request from the Bridge button ("Bridge: ...")."""
     text = text.strip()
+    if bridge:
+        text = "Bridge: " + (text or "bridge the selected components with a new part")
     if not selection:
         return text
     refs = json.dumps(selection, indent=1)

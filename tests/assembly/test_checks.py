@@ -165,3 +165,52 @@ def test_frames_refound_after_rebuild(demo_project, kernel):
     lost = [f for f in asm["findings"] if f["rule"] == "assembly.frame_lost"]
     assert lost and "bearing_in_bore" in lost[0]["message"] and "cannot be found" in lost[0]["message"]
     assert "bearing" in asm["floating"]
+
+
+SCREW_TOML = '''[source]
+kind = "bought"
+vendor = "library"
+description = "Socket head cap screw M4 x 12"
+cad_origin = "parametric"
+retrieved = "2026-11-29"
+
+[library]
+generator = "bd_warehouse.fastener.SocketHeadCapScrew"
+size = "M4-0.7"
+params = { length = 12, fastener_type = "iso4762" }
+'''
+
+
+@pytest.mark.parametrize("tapped, severity", [(True, "info"), (False, "error")])
+def test_screw_in_a_tapped_hole_is_thread_engagement(tmp_path, kernel, tapped, severity):
+    """A fastened screw whose thread overlaps a tapped hole's wall is engagement (info); the same
+    screw driven into solid stock is interference (error)."""
+    from gusset.service import ProjectService
+
+    root = tmp_path / "tapped"
+    (root / "parts").mkdir(parents=True)
+    (root / "components" / "screw_m4x12").mkdir(parents=True)
+    (root / "gusset.toml").write_text('[project]\nname = "tapped"\nunits = "mm"\n', encoding="utf-8")
+    (root / "components" / "screw_m4x12" / "component.toml").write_text(SCREW_TOML, encoding="utf-8")
+    tap = 'top.tap("M4", depth=10, at=(0, 0), drill_diameter=3.0)' if tapped else "pass"
+    (root / "parts" / "block.py").write_text(
+        "from build123d import *\nfrom gusset import made, Machined\n"
+        'PART = made(process=Machined(material="6061-T6", stock=(30, 30, 20)))\n'
+        f'm = PART.builder()\nm.stock()\ntop = m.setup("top", "+Z")\n{tap}\nresult = m.part()\n', encoding="utf-8")
+    (root / "parts" / "plate.py").write_text(
+        "from build123d import *\nfrom gusset import made, Machined\n"
+        'PART = made(process=Machined(material="6061-T6", stock=(30, 30, 4)))\n'
+        'm = PART.builder()\nm.stock()\ntop = m.setup("top", "+Z")\ntop.drill(4.5, through=True, at=(0, 0))\n'
+        "result = m.part()\n", encoding="utf-8")
+    s = ProjectService(root, kernel)
+    s.regen()
+    s.add_component("block", ground=True)
+    s.add_component("plate")
+    up = next(f["ref"] for f in s.joint_frames("block")["faces"] if f["type"] == "plane" and f.get("normal") == [0, 0, 1])
+    down = next(f["ref"] for f in s.joint_frames("plate")["faces"] if f["type"] == "plane"
+                and f.get("normal") == [0, 0, -1])
+    s.add_joint("rigid", up, down)
+    s.fasten("screw_m4x12", next(f["ref"] for f in s.joint_frames("plate")["faces"] if f["type"] == "cylinder"))
+    found = [f for f in s.assembly["findings"] if f["rule"] == "assembly.interference"]
+    assert [f["severity"] for f in found] == [severity]
+    assert ("engages a tapped hole" in found[0]["message"]) == tapped

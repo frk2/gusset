@@ -91,9 +91,20 @@ def arrange(items: list[SceneItem]) -> None:
         cursor += (x1 - x0) + LAYOUT_GAP
 
 
-def items_from_results(results: list[dict[str, Any]], assembly: dict[str, Any] | None = None) -> list[SceneItem]:
-    """Scene items: the assembly's instances at their placements, then every built part and
-    component that has no instance (reads the BREP files; instances share their source's shape)."""
+def loose_names(results: list[dict[str, Any]], assembly: dict[str, Any] | None) -> list[str]:
+    """Parts and components that are not instanced in a (solved) assembly."""
+    if not assembly or not assembly.get("ok"):
+        return []
+    used = {i["source"] for i in assembly.get("instances", [])}
+    return [r["name"] for r in results if r["name"] not in used]
+
+
+def items_from_results(results: list[dict[str, Any]], assembly: dict[str, Any] | None = None,
+                       loose: bool | set[str] | None = True) -> list[SceneItem]:
+    """Scene items: the assembly's instances at their placements, then the built parts and
+    components that have no instance, laid out beside it (reads the BREP files; instances share
+    their source's shape). With a solved assembly, ``loose`` says which of those to show: all
+    (True), none (None/False) or the named ones; without one, every part is shown."""
     from ..assembly.pose import from_list
     from ..geometry import read_brep
 
@@ -117,9 +128,12 @@ def items_from_results(results: list[dict[str, Any]], assembly: dict[str, Any] |
             out.append(SceneItem(name=inst["name"], kind=by_name[src]["kind"], tag=prov.get("tag", "BOUGHT"),
                                  shape=shape(src), provenance=prov, source=src,
                                  placement=from_list(inst["placement"])))
+    has_assembly = bool(assembly and assembly.get("ok"))
     for r in results:
         if r["name"] not in by_name or r["name"] in instanced:
             continue
+        if has_assembly and loose is not True and r["name"] not in (loose or set()):
+            continue  # not in the assembly: listed in the tree, hidden from the assembly view
         prov = r.get("provenance") or {}
         out.append(SceneItem(name=r["name"], kind=r["kind"], tag=prov.get("tag", "BOUGHT"), shape=shape(r["name"]),
                              provenance=prov))

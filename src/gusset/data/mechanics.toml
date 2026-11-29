@@ -1,0 +1,105 @@
+# Material properties for mass and stiffness estimates (bridge variants, M4).
+#
+# density in g/cm3, E (Young's modulus) in GPa, nu = Poisson's ratio. A material is looked up
+# by its canonical name (after aliases, see materials.toml), then by its family, then
+# [default]. Values are typical room-temperature handbook figures (ASM / MatWeb typical
+# values); they are good for comparing designs, not for certifying one.
+
+[default]
+density = 7.85
+E = 200.0
+nu = 0.29
+note = "generic steel (no data for this material)"
+
+[family.aluminum]
+density = 2.70
+E = 69.0
+nu = 0.33
+
+[family.steel]
+density = 7.85
+E = 200.0
+nu = 0.29
+
+[family.stainless]
+density = 8.00
+E = 193.0
+nu = 0.29
+
+[family.brass]
+density = 8.50
+E = 100.0
+nu = 0.34
+
+[family.copper]
+density = 8.94
+E = 117.0
+nu = 0.34
+
+[family.nickel]
+density = 8.44
+E = 205.0
+nu = 0.31
+
+[family.plastic]
+density = 1.25
+E = 2.5
+nu = 0.38
+
+[material."5052-H32"]
+density = 2.68
+E = 70.3
+
+[material."6061-T6"]
+density = 2.70
+E = 68.9
+
+[material."7075-T6"]
+density = 2.81
+E = 71.7
+
+[material."6063-T52"]
+density = 2.69
+E = 68.9
+
+[material."Delrin"]
+density = 1.41
+E = 2.9
+nu = 0.35
+
+[material."PLA"]
+density = 1.24
+E = 3.5
+nu = 0.36
+
+[material."PETG"]
+density = 1.27
+E = 2.1
+nu = 0.38
+
+[material."ABS"]
+density = 1.04
+E = 2.2
+nu = 0.35
+
+[material."PA12"]
+density = 1.01
+E = 1.7
+nu = 0.39
+
+[material."Resin"]
+density = 1.15
+E = 2.5
+nu = 0.38
+
+[printed]
+# A printed part is not solid: walls, top and bottom layers are, the inside is infill. Mass and
+# stiffness use the solid figures times (shell + (1 - shell) * infill), with `shell` the share
+# of the volume that prints solid. A rough estimate; SLA prints are solid (infill 1).
+shell = 0.45
+
+[bought]
+# Bought components carry no material in their provenance. Their mass uses this density
+# unless component.toml has `mass_g` in [source].
+density = 7.85
+note = "steel (bearings, screws, nuts)"

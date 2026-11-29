@@ -10,7 +10,8 @@ is `docs/design.md`; read it before changing behaviour.
 - Python 3.12 (pinned in `.python-version`), managed with [uv](https://docs.astral.sh/uv/).
   The lock file is `uv.lock`; use `uv sync --locked`.
 - `uv sync` installs build123d 0.13 (OCP 8 / OCCT 8 with AIS, V3d, OpenGl), PySide6 Essentials,
-  bd_warehouse and the MCP SDK (2.x).
+  bd_warehouse, the MCP SDK (2.x), gmsh and scikit-fem (bridge stiffness). On Linux gmsh needs
+  libGLU, libXcursor, libXft and libXinerama.
 
 ## Run
 
@@ -44,9 +45,12 @@ src/gusset/
   provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed, component.toml schema
   processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader
   data/             DFM limits: materials, OSH Cut sheet/tube stock (stock_oshcut.toml), factors, PEM, tools,
-                    threads, bars, printers
+                    threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws)
 scripts/oshcut_stock.py  regenerates data/stock_oshcut.toml from OSH Cut's public catalog (run by hand)
-  project.py        project folder format, static part-header checks
+  project.py        project folder format (and staging overlays), static part-header checks
+  history.py        project history: undoable steps over several files, byte-for-byte
+  bridge/           bridge context (context.py), part templates (templates.py), FE stiffness (stiffness.py,
+                    kernel only), propose/apply tools (tools.py)
   assembly/         assembly.py model (model.py), joint frames (frames.py, library.py), pose math (pose.py),
                     solver and checks (solve.py, kernel only), file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
@@ -54,8 +58,8 @@ scripts/oshcut_stock.py  regenerates data/stock_oshcut.toml from OSH Cut's publi
   kernel/           worker process (runner.py, worker.py) and its client
   service.py        project operations shared by the app and the MCP tools
   agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel
-  app/              Qt window (layout A), OCCT viewer, panels, assembly panels (checks, joints, Mate), agent
-                    panel, controller
+  app/              Qt window (layout A), OCCT viewer (ghosts), panels, assembly panels (checks, joints, Mate),
+                    bridge panels (selection bar, variant cards), agent panel, controller
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
   verify/run.py     gusset-verify
@@ -63,7 +67,8 @@ examples/demo_bracket/   one part per process, all DFM clean, + two bd_warehouse
 examples/dfm_violations/ every DFM rule fires at least once
 examples/joints_zoo/     all five joint types
 examples/assembly_problems/ every assembly check fires
-tests/              unit, geometry, dfm, assembly, gl (render), ui (pytest-qt), agent (mock CLI), live
+examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a swinging lever: bridge it
+tests/              unit, geometry, dfm, assembly, bridge, gl (render), ui (pytest-qt), agent (mock CLI), live
 ```
 
 ## Rules
@@ -87,5 +92,10 @@ tests/              unit, geometry, dfm, assembly, gl (render), ui (pytest-qt), 
 - Joints connect components only: each side is a component instance or a named frame, face or edge
   of one. A new assembly check goes in `assembly/solve.py` (`RULES`) with a passing and a firing case
   in `tests/assembly/cases.py`, and fires in `examples/assembly_problems`.
+- Every change to a project's files goes through `ProjectService.history` (a transaction is one
+  undoable step); never write project files directly from a tool.
+- A bridge variant builds in `.gusset/staging/` only and never changes a bought component. Bridge
+  defaults (load, processes, screws) live in `data/bridge.toml`, material densities and moduli in
+  `data/mechanics.toml`.
 - Keep the code ready for the later milestones in `docs/design.md` (process builders, joints,
   bridge, catalog, installers), and extend `gusset-verify` with each one.

@@ -1,0 +1,304 @@
+"""Bridge UI: the selection bar ("2 selected · Bridge · Mate · Ask…") and the variant cards the
+agent panel shows after ``propose_bridge`` (letter, process, description, mass, flex; hover or
+click shows the ghost, Apply applies it)."""
+
+from __future__ import annotations
+
+import html
+from typing import Any
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+
+from .panels import ERROR_COLOR, MUTE, tag_html
+from .scene import TAG_COLORS, tag_group
+
+PROCESS_NAMES = {"sheet_metal": "Sheet metal", "machined": "Machined", "printed": "Printed", "tube": "Tube",
+                 "turned": "Turned"}
+
+
+class SelectionBar(QFrame):
+    """Shown while something is selected: how many, and Bridge / Mate / Ask… for it."""
+
+    bridgeRequested = Signal()
+    mateRequested = Signal()
+    askRequested = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("selectionBar")
+        self.setStyleSheet(
+            "QFrame#selectionBar { background:#ffffff; border:1px solid #d8d5cd; border-radius:14px; }"
+            " QLabel { background:transparent; color:#1d1f24; }"
+            " QPushButton { border:1px solid #d8d5cd; border-radius:11px; padding:2px 12px; background:#fff; }"
+            " QPushButton:hover { border-color:#2f6fde; }"
+            " QPushButton:disabled { color:#b8b5ad; border-color:#ebe9e4; }"
+            " QPushButton#bridgeButton:enabled { border-color:#2f6fde; color:#fff; background:#2f6fde; font-weight:600; }")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 3, 6, 3)
+        layout.setSpacing(6)
+        self.count = QLabel()
+        layout.addWidget(self.count)
+        self.bridge = QPushButton("Bridge")
+        self.bridge.setObjectName("bridgeButton")
+        self.bridge.setToolTip("Ask the agent for a new part that holds these components together (2–3 variants)")
+        self.bridge.clicked.connect(self.bridgeRequested)
+        self.mate = QPushButton("Mate")
+        self.mate.setObjectName("selMateButton")
+        self.mate.setToolTip("Joint the two selected faces or edges")
+        self.mate.clicked.connect(self.mateRequested)
+        self.ask = QPushButton("Ask…")
+        self.ask.setObjectName("askButton")
+        self.ask.setToolTip("Ask the agent about the selection")
+        self.ask.clicked.connect(self.askRequested)
+        for b in (self.bridge, self.mate, self.ask):
+            layout.addWidget(b)
+        self.why = QLabel()
+        self.why.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        layout.addWidget(self.why, 1)
+        self.refs: list[dict[str, Any]] = []
+        self.hide()
+
+    def show_for(self, refs: list[dict[str, Any]], can_bridge: bool, why: str, can_mate: bool) -> None:
+        self.refs = list(refs)
+        if not refs:
+            self.hide()
+            return
+        self.count.setText(f"<b>{len(refs)} selected</b>")
+        self.bridge.setEnabled(can_bridge)
+        self.mate.setEnabled(can_mate)
+        self.why.setText(html.escape(why))
+        self.show()
+
+    def text(self) -> str:
+        return f"{self.count.text()} · Bridge{'' if self.bridge.isEnabled() else ' (off)'} · Mate · Ask… {self.why.text()}"
+
+
+def _fmt_mass(g: float | None) -> str:
+    if g is None:
+        return "–"
+    return f"{g:.0f} g" if g >= 10 else f"{g:.1f} g"
+
+
+def _fmt_flex(mm: float | None) -> str:
+    if mm is None:
+        return "flex –"
+    if mm < 0.001:
+        return f"flexes {mm * 1000:.2f} µm"
+    if mm < 0.1:
+        return f"flexes {mm:.3f} mm"
+    return f"flexes {mm:.2f} mm"
+
+
+class VariantCard(QFrame):
+    hovered = Signal(str)
+    left = Signal(str)
+    clicked = Signal(str)
+    applyRequested = Signal(str)
+
+    def __init__(self, variant: dict[str, Any], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.variant = variant
+        self.letter = variant["letter"]
+        self.setObjectName("variantCard")
+        self.setProperty("selected", False)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+        tag = variant.get("tag") or "BOUGHT"
+        color = TAG_COLORS[tag_group(tag)]
+        self.setStyleSheet(
+            "QFrame#variantCard { background:#ffffff; border:1px solid #e0ddd5; border-radius:8px; }"
+            "QFrame#variantCard[selected=\"true\"] { border:2px solid #2f6fde; background:#f4f7fe; }"
+            "QFrame#variantCard:hover { border-color:#2f6fde; } QLabel { background:transparent; }")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 6, 8, 6)
+        row.setSpacing(8)
+        badge = QLabel(self.letter)
+        badge.setObjectName("variantLetter")
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setFixedSize(26, 26)
+        badge.setStyleSheet(f"background:{color}; color:#fff; border-radius:13px; font-weight:700; font-size:13px")
+        row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+        body = QVBoxLayout()
+        body.setSpacing(1)
+        process = PROCESS_NAMES.get(variant.get("process") or "", variant.get("process") or "")
+        head = QLabel(f"{tag_html(tag)}&nbsp; <b>{html.escape(process)}</b>")
+        head.setTextFormat(Qt.TextFormat.RichText)
+        body.addWidget(head)
+        desc = variant.get("description") or variant.get("error") or ""
+        self.desc = QLabel(html.escape(desc))
+        self.desc.setWordWrap(True)
+        self.desc.setStyleSheet("font-size:12px")
+        body.addWidget(self.desc)
+        self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.RichText)
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet("font-size:11px")
+        body.addWidget(self.status)
+        row.addLayout(body, 1)
+        right = QVBoxLayout()
+        right.setSpacing(2)
+        self.mass = QLabel(f"<b>{_fmt_mass(variant.get('mass_g'))}</b>")
+        self.mass.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.flex = QLabel(_fmt_flex(variant.get("flex_mm")))
+        self.flex.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.flex.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.apply = QPushButton("Apply")
+        self.apply.setObjectName("applyButton")
+        self.apply.setStyleSheet("QPushButton { border:1px solid #2f6fde; color:#2f6fde; background:#fff; border-radius:5px;"
+                                 " padding:2px 10px; font-weight:600; } QPushButton:disabled { color:#b8b5ad;"
+                                 " border-color:#e0ddd5; }")
+        self.apply.clicked.connect(lambda: self.applyRequested.emit(self.letter))
+        self.apply.setEnabled(bool(variant.get("files")))
+        for w in (self.mass, self.flex):
+            right.addWidget(w)
+        right.addStretch(1)
+        right.addWidget(self.apply, 0, Qt.AlignmentFlag.AlignRight)
+        row.addLayout(right)
+        self._render_status()
+
+    def _render_status(self) -> None:
+        v = self.variant
+        bits = []
+        dfm = v.get("dfm") or {}
+        if v.get("error"):
+            bits.append(f'<span style="color:{ERROR_COLOR}">✗ {html.escape(v["error"][:140])}</span>')
+        elif dfm.get("errors"):
+            bits.append(f'<span style="color:{ERROR_COLOR}">✗ DFM {dfm["errors"]} error(s)</span>')
+        elif dfm.get("warnings"):
+            bits.append(f'<span style="color:#c96f1c">⚠ DFM {dfm["warnings"]} warning(s)</span>')
+        elif dfm:
+            bits.append('<span style="color:#3d7a3a">✓ DFM</span>')
+        if v.get("interference"):
+            bits.append(f'<span style="color:{ERROR_COLOR}">✗ {len(v["interference"])} interference</span>')
+        elif v.get("checks"):
+            bits.append('<span style="color:#3d7a3a">✓ no interference</span>')
+        screws = [f for f in v.get("fasteners") or [] if f.get("kind") != "pem"]
+        if screws:
+            bits.append(html.escape(", ".join(f"{f['qty']}× {f['size']}×{f['length']}" for f in screws)))
+        if v.get("applied"):
+            bits.append('<b style="color:#2f6fde">applied</b>')
+        self.status.setText(" · ".join(bits))
+
+    def set_selected(self, on: bool) -> None:
+        self.setProperty("selected", on)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def mark_applied(self) -> None:
+        self.variant["applied"] = True
+        self.apply.setText("Applied")
+        self.apply.setEnabled(False)
+        self._render_status()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self.hovered.emit(self.letter)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.left.emit(self.letter)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        self.clicked.emit(self.letter)
+        super().mousePressEvent(event)
+
+
+class VariantCards(QFrame):
+    """The cards of the latest bridge proposal, above the message box."""
+
+    previewChanged = Signal(object)  # letter or None: which ghost to show
+    applyRequested = Signal(str, str)  # bridge id, letter
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("variantCards")
+        self.setStyleSheet("QFrame#variantCards { background:transparent; } QLabel { background:transparent; }")
+        self.layout_ = QVBoxLayout(self)
+        self.layout_.setContentsMargins(0, 4, 0, 4)
+        self.layout_.setSpacing(5)
+        top = QHBoxLayout()
+        self.title = QLabel()
+        self.title.setTextFormat(Qt.TextFormat.RichText)
+        self.title.setWordWrap(True)
+        top.addWidget(self.title, 1)
+        close = QToolButton(text="✕")
+        close.setToolTip("Hide the variants")
+        close.clicked.connect(self.clear)
+        top.addWidget(close, 0, Qt.AlignmentFlag.AlignTop)
+        self.layout_.addLayout(top)
+        self.cards: dict[str, VariantCard] = {}
+        self.proposal: dict[str, Any] | None = None
+        self.pinned: str | None = None
+        self.hovering: str | None = None
+        self.hide()
+
+    def set_proposal(self, proposal: dict[str, Any] | None) -> None:
+        for card in self.cards.values():
+            self.layout_.removeWidget(card)
+            card.deleteLater()
+        self.cards = {}
+        self.proposal = proposal
+        self.pinned = self.hovering = None
+        if not proposal:
+            self.hide()
+            self.previewChanged.emit(None)
+            return
+        ctx = proposal.get("context") or {}
+        pair = (ctx.get("pairs") or [{}])[0]
+        load = (ctx.get("load") or {}).get("force")
+        self.title.setText(
+            f"<b>Bridge</b> {html.escape(', '.join(ctx.get('supported', [])))} → {html.escape(str(ctx.get('support')))}"
+            f'<span style="color:{MUTE}; font-size:11px"> · gap {pair.get("gap", "?")} mm'
+            + (f" · flex under {load:g} N (FE estimate)" if load else "") + "</span>")
+        for v in proposal["variants"]:
+            card = VariantCard(v)
+            card.hovered.connect(self._hover)
+            card.left.connect(self._leave)
+            card.clicked.connect(self.pin)
+            card.applyRequested.connect(lambda letter: self.applyRequested.emit(self.proposal["id"], letter))
+            self.layout_.addWidget(card)
+            self.cards[v["letter"]] = card
+        self.show()
+
+    def _hover(self, letter: str) -> None:
+        self.hovering = letter
+        self.previewChanged.emit(letter)
+
+    def _leave(self, letter: str) -> None:
+        if self.hovering == letter:
+            self.hovering = None
+            self.previewChanged.emit(self.pinned)
+
+    def pin(self, letter: str | None) -> None:
+        """Click: keep this variant's ghost shown (click again to drop it)."""
+        self.pinned = None if self.pinned == letter else letter
+        for k, c in self.cards.items():
+            c.set_selected(k == self.pinned)
+        self.previewChanged.emit(self.pinned)
+
+    def mark_applied(self, letter: str) -> None:
+        for k, c in self.cards.items():
+            if k == letter:
+                c.mark_applied()
+            else:
+                c.apply.setEnabled(False)
+        self.pinned = None
+        for c in self.cards.values():
+            c.set_selected(False)
+
+    def clear(self) -> None:
+        self.set_proposal(None)
+
+    def text(self) -> str:
+        from PySide6.QtGui import QTextDocument
+
+        def plain(s: str) -> str:
+            d = QTextDocument()
+            d.setHtml(s)
+            return d.toPlainText()
+
+        lines = [plain(self.title.text())]
+        for k, c in self.cards.items():
+            lines.append(f"{k} · {plain(c.desc.text())} · {plain(c.mass.text())} · {c.flex.text()} · {plain(c.status.text())}")
+        return "\n".join(lines)

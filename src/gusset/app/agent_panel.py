@@ -173,10 +173,14 @@ class AgentPanel(QWidget):
         row.addWidget(self.send_button)
         box_layout.addLayout(row)
 
+        from .bridge_panels import VariantCards
+
+        self.variants = VariantCards()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.addLayout(header)
         layout.addWidget(self.transcript, 1)
+        layout.addWidget(self.variants)
         layout.addWidget(box)
 
         self._render_timer = QTimer(self, singleShot=True, interval=40)

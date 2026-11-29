@@ -1,0 +1,131 @@
+"""Bridge in the UI: the selection bar, variant cards, ghosts, apply, undo and redo, and parts
+that are not in the assembly kept out of the assembly view (mock CLI drives the agent turn)."""
+
+import hashlib
+import shutil
+
+import pytest
+
+from gusset.app.capture import capture_window
+from tests.conftest import read_log
+from tests.ui.helpers import click_point, open_window
+
+pytestmark = pytest.mark.gl
+
+PROMPT = "hold this bearing 58 mm above the plate; it has to be stiff"
+
+
+def snapshot(root):
+    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*")
+            if p.is_file() and ".gusset" not in p.parts and "exports" not in p.parts}
+
+
+def select_bearing_and_plate_top(w):
+    """The bearing as a body (Bodies filter), then Ctrl+click the plate's top face."""
+    w.filter_buttons["face"].setChecked(False)
+    click_point(w, "bearing", (11.8, 0, 8))  # the outer ring's top
+    w.filter_buttons["face"].setChecked(True)
+    click_point(w, "base_plate", (60, 45, 2.032), toggle=True)
+    return [r["id"] for r in w.controller.selection]
+
+
+def frame_bridge(w):
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit_to(["bearing", "lever"])
+
+
+@pytest.fixture
+def project(bridge_project):
+    # a part that is not in the assembly
+    shutil.copy(bridge_project / "parts" / "lever.py", bridge_project / "parts" / "spare_lever.py")
+    return bridge_project
+
+
+def test_parts_not_in_the_assembly_stay_out_of_the_view(qtbot, project, fake_cli, evidence_dir):
+    w = open_window(qtbot, project, count=4)
+    qtbot.waitUntil(lambda: bool(w.assembly) and "spare_lever" in w.items, timeout=30000)
+    assert w.tree.loose == {"spare_lever"} and "spare_lever" in w.tree.rows
+    assert not w.tree.loose_root.isHidden() and w.tree.loose_root.childCount() == 1
+    assert "spare_lever" not in w.viewer.core.items  # hidden from the assembly view
+    assert set(w.viewer.core.items) == {"base_plate", "lever", "bearing"}
+    capture_window(w, w.viewer, evidence_dir / "ui-not-in-assembly.png")
+    # opening it from the tree shows it beside the assembly, and its DFM
+    w.tree.setCurrentItem(w.tree.rows["spare_lever"])
+    assert "spare_lever" in w.viewer.core.items and w.process_panel.property("item") == "spare_lever"
+    # a part that is not in the assembly cannot be bridged
+    click_point(w, "bearing", (11.8, 0, 8))
+    w.viewer.select_body("spare_lever", add=True)
+    assert w.selection_bar.isVisible() and not w.selection_bar.bridge.isEnabled()
+    assert "not in the assembly" in w.selection_bar.why.text()
+
+
+def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_dir):
+    w = open_window(qtbot, project, count=4)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.session.status is not None and w.session.status.ok,
+                    timeout=30000)
+    before = snapshot(project)
+    ids = select_bearing_and_plate_top(w)
+    assert ids[0] == "bearing/body" and ids[1].startswith("base_plate/face/")
+    # the selection bar: "2 selected · Bridge · Mate · Ask…"
+    assert w.selection_bar.isVisible() and w.selection_bar.bridge.isEnabled()
+    assert "2 selected" in w.selection_bar.count.text()
+    frame_bridge(w)
+    capture_window(w, w.viewer, evidence_dir / "ui-bridge-selection.png")
+
+    # Bridge sends the request with the chips; the agent proposes three variants
+    w.agent.input.setPlainText(PROMPT)
+    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
+        w.selection_bar.bridge.click()
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=300000)
+    qtbot.waitUntil(lambda: len(w.agent.variants.cards) == 3, timeout=30000)
+    log = read_log(fake_cli)[-1]
+    assert log["prompt"].startswith("Bridge: " + PROMPT) and "<gusset-selection>" in log["prompt"]
+    assert [c["tool"] for c in log["tool_calls"]] == ["bridge_context", "propose_bridge", "render_view"]
+    assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
+    cards = w.agent.variants.cards
+    text = w.agent.variants.text()
+    assert "Sheet metal Z-bracket" in text and "Machined" in text and "Printed" in text and "flexes" in text
+    for card in cards.values():
+        assert card.apply.isEnabled() and " g" in card.mass.text()
+    capture_window(w, w.viewer, evidence_dir / "ui-bridge-cards.png")
+
+    # hovering a card shows its ghost: the part, its screws and the plate's new PEM holes
+    w.viewer.clear_selection()  # the selection colour would hide the ghost
+    for letter in "ABC":
+        cards[letter].hovered.emit(letter)
+        assert w.viewer.core.ghost_spec and len(w.viewer.core.ghosts) == 1 + 2 + 2  # part, 2 screws, 2 holes
+        frame_bridge(w)
+        capture_window(w, w.viewer, evidence_dir / f"ui-bridge-ghost-{letter}.png")
+        cards[letter].left.emit(letter)
+    assert w.viewer.core.ghosts == []
+    cards["B"].clicked.emit("B")  # pinned: stays while the pointer is elsewhere
+    assert w.agent.variants.pinned == "B" and w.viewer.core.ghost_spec["part"]["name"] == "bearing_block"
+    assert snapshot(project) == before  # proposals never touch the project's files
+
+    # Apply B: the part, its joints, screws and the plate's PEM holes as one step, then DFM and checks
+    cards["B"].apply.click()
+    qtbot.waitUntil(lambda: "bearing_block" in w.items and cards["B"].apply.text() == "Applied", timeout=120000)
+    assert w.viewer.core.ghosts == []
+    assert w.process_panel.property("item") == "bearing_block" and "MACHINED" in w.process_panel.toPlainText()
+    assert w.bottom_tabs.tabText(w.bottom_tabs.indexOf(w.assembly_panel)) == "Assembly checks ✓"
+    assert w.assembly["floating"] == [] and w.assembly["dof"]["total"] == 1
+    assert {"bearing_block", "screw_m4x16_1", "screw_m4x16_2"} <= set(w.tree.instance_rows)
+    assert "RIGID" in w.tree.joint_text("bearing_block_on_base_plate")
+    assert "bridge bearing → base_plate" in w.tree.history_text()
+    assert w.act_undo.isEnabled() and w.act_undo.shortcut().toString() == "Ctrl+Z"
+    assert "Applied B" in w.agent.transcript_text()
+    frame_bridge(w)
+    capture_window(w, w.viewer, evidence_dir / "ui-bridge-applied.png")
+    applied = snapshot(project)
+
+    # Ctrl+Z: one step back, every file byte-for-byte; Ctrl+Shift+Z: again
+    w.act_undo.trigger()
+    qtbot.waitUntil(lambda: "bearing_block" not in w.items, timeout=120000)
+    assert snapshot(project) == before
+    assert w.assembly["floating"] == ["bearing"] and "undone" in w.tree.history_text()
+    frame_bridge(w)
+    capture_window(w, w.viewer, evidence_dir / "ui-bridge-undo.png")
+    assert w.act_redo.isEnabled() and w.act_redo.shortcut().toString() == "Ctrl+Shift+Z"
+    w.act_redo.trigger()
+    qtbot.waitUntil(lambda: "bearing_block" in w.items, timeout=120000)
+    assert snapshot(project) == applied and w.assembly["floating"] == []

@@ -1,0 +1,9 @@
+[project]
+name = "Bridge demo"
+units = "mm"
+
+[defaults]
+sheet_metal = "5052-H32"
+machined = "6061-T6"
+printed = "PETG"
+tube = "6061-T6"

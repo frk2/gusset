@@ -3,7 +3,9 @@
 One row per source (part or bought component), quantity = its number of instances. Made
 parts show their process and material (and stock: sheet thickness, tube size, bar, stock
 block); bought parts show the vendor, the part number or library generator and size, and the
-order reference (``order_as``: a McMaster part number or search term as plain text).
+order reference (``order_as``: a McMaster part number or search term as plain text). Hardware
+that a shop presses into a made part (PEM nuts, studs, standoffs) gets its own line, its
+quantity per part times that part's instances.
 """
 
 from __future__ import annotations
@@ -42,8 +44,9 @@ def stock_text(prov: dict[str, Any]) -> str:
     return ""
 
 
-def rows(assembly: dict[str, Any]) -> list[dict[str, Any]]:
-    """BOM rows from the kernel's assembly result (instances carry their source's provenance)."""
+def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | None = None) -> list[dict[str, Any]]:
+    """BOM rows from the kernel's assembly result (instances carry their source's provenance);
+    ``hardware`` maps a made part to the hardware pressed into it (its process summary)."""
     groups: dict[str, dict[str, Any]] = {}
     for inst in assembly.get("instances", []):
         src = inst["source"]
@@ -74,6 +77,20 @@ def rows(assembly: dict[str, Any]) -> list[dict[str, Any]]:
                 ref = f"{'McMaster-Carr' if order.get('vendor') == 'mcmaster' else order.get('vendor', '')} {ref}".strip()
             row["order_ref"] = ref
         out.append(row)
+    pressed: dict[str, dict[str, Any]] = {}
+    for g in made:
+        for hw in (hardware or {}).get(g["source"], []):
+            pn = hw["part_number"]
+            entry = pressed.setdefault(pn, {"qty": 0, "into": []})
+            entry["qty"] += int(hw["quantity"]) * len(g["instances"])
+            entry["into"].append(g["source"])
+    for pn, entry in sorted(pressed.items()):
+        row = {c: "" for c in COLUMNS}
+        row.update(item=len(out) + 1, qty=entry["qty"], name=pn, kind="hardware", tag="PEM", vendor="PennEngineering",
+                   part_number=pn, order_ref=f"PEM {pn}",
+                   description=f"self-clinching hardware pressed into {', '.join(entry['into'])} by the sheet metal shop",
+                   instances=", ".join(entry["into"]))
+        out.append(row)
     return out
 
 
@@ -93,6 +110,8 @@ def to_markdown(table: list[dict[str, Any]], title: str = "Bill of materials") -
         if r["kind"] == "made":
             src, what = f"made · {r['tag']}", f"{r['process']}"
             detail = f"{r['material']}" + (f" · {r['stock']}" if r["stock"] else "")
+        elif r["kind"] == "hardware":
+            src, what, detail = f"hardware in {r['instances']}", r["vendor"], r["part_number"]
         else:
             src, what = "bought", r["vendor"]
             detail = r["part_number"] or r["generator"]

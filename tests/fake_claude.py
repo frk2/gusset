@@ -98,6 +98,20 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return (not result.is_error), (data if isinstance(data, dict) else text)
 
         low = prompt.lower()
+        if low.startswith("bridge:") or "hold this bearing" in low:
+            return await bridge(call, low)
+        if low.startswith("apply variant"):
+            letter = low.split()[2].strip(".").upper()
+            ok, rep = await call("apply_bridge", {"variant": letter})
+            if not ok:
+                return f"apply failed: {rep}"
+            c = rep["checks"]
+            return (f"Applied {letter}: {rep['part']} ({rep['tag']}), DFM {rep['dfm'][rep['part']]['errors']} errors; "
+                    f"{len(c['interference']) + len(c['motion_interference'])} interference, {c['dof']} DOF, "
+                    f"floating {c['floating'] or 'none'}.")
+        if low.startswith("undo"):
+            ok, out = await call("undo", {})
+            return "Undid: " + (out["undone"][0]["title"] if ok else str(out))
         if "bearing" in low and "shaft" in low:
             return await mount_bearing_and_shaft(call)
         if "bad part" in low:
@@ -134,6 +148,28 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return f"new_part failed: {out}"
         await call("list_project", {})
         return "The project is loaded."
+
+
+async def bridge(call, low: str) -> str:
+    """M4: bridge the selected components: context, three templates on different processes, a ghost."""
+    ok, ctx = await call("bridge_context", {})
+    if not ok:
+        return f"bridge_context failed: {ctx}"
+    templates = [t["template"] for t in ctx["templates"] if t["ok"]][:3]
+    load = {"force": 20} if "stiff" in low else None
+    ok, prop = await call("propose_bridge", {"variants": [{"template": t} for t in templates],
+                                             **({"load": load} if load else {})})
+    if not ok:
+        return f"propose_bridge failed: {prop}"
+    await call("render_view", {"view": "iso", "width": 400, "height": 300, "ghost": "A"})
+    rows = [f"| {v['letter']} | {v['description']} | {v['mass_g']:.0f} g | {v['flex_mm']:.4f} mm | "
+            f"DFM {v['dfm']['errors']}E/{v['dfm']['warnings']}W | {len(v['interference'])} |"
+            for v in prop["variants"] if v.get("ok") is not None and "mass_g" in v]
+    pair = ctx["pairs"][0]
+    return (f"Bridge {', '.join(ctx['supported'])} → {ctx['support']}: gap {pair['gap']:g} mm, default process "
+            f"{ctx['process']['default']} ({ctx['process']['why']}). Load: {prop['context']['load']['text']}.\n\n"
+            "| | variant | mass | flex | DFM | interference |\n|---|---|---|---|---|---|\n" + "\n".join(rows)
+            + "\n\nPick one on its card and press Apply.")
 
 
 async def mount_bearing_and_shaft(call) -> str:
@@ -187,7 +223,8 @@ def main() -> int:
                                                     "export", "materials", "define_material", "render_view", "list_assembly",
                                                     "joint_frames", "add_component", "add_joint", "edit_joint",
                                                     "set_joint_value", "remove", "fasten", "check_assembly",
-                                                    "export_bom")]})
+                                                    "export_bom", "bridge_context", "propose_bridge",
+                                                    "apply_bridge", "undo", "redo", "history")]})
     try:
         reply = asyncio.run(run_turn(argv, prompt, record))
         say(reply)

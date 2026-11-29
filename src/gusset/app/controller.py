@@ -19,7 +19,9 @@ from .scene import items_from_results
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
                "define_material", "list_assembly", "joint_frames", "add_component", "add_joint", "edit_joint",
-               "set_joint_value", "remove", "fasten", "check_assembly", "export_bom")
+               "set_joint_value", "remove", "fasten", "check_assembly", "export_bom", "bridge_context",
+               "propose_bridge", "apply_bridge", "undo", "redo", "history")
+ALIASES = {"history": "history_summary"}
 
 
 class _Job(QRunnable):
@@ -50,6 +52,8 @@ class _MainThreadInvoker(QObject):
 class AppController(QObject):
     projectOpened = Signal(object)  # ProjectService
     resultsReady = Signal(object)  # {"items": [...], "scene": [SceneItem], "changed": [...]}
+    bridgeProposed = Signal(object)  # the proposal (variants with their ghosts)
+    bridgeApplied = Signal(object)  # the apply report
     busyChanged = Signal(bool, str)
     errorRaised = Signal(str)
     selectionChanged = Signal(list)
@@ -69,6 +73,8 @@ class AppController(QObject):
     def open_project(self, root: str | Path) -> None:
         service = ProjectService(root, self.kernel)
         service.listeners.append(self._on_results)
+        service.bridge_listeners.append(self._on_bridge)
+        service.selection_provider = lambda: list(self.selection)
         self.service = service
         self.set_selection([])
         self.projectOpened.emit(service)
@@ -98,6 +104,9 @@ class AppController(QObject):
             self.errorRaised.emit(f"could not load shapes: {exc}")
             return
         self.resultsReady.emit(event)
+
+    def _on_bridge(self, kind: str, payload: dict[str, Any]) -> None:
+        (self.bridgeProposed if kind == "proposed" else self.bridgeApplied).emit(payload)
 
     def run_async(self, fn: Callable[..., Any], *args: Any, busy: str = "Solving…", **kwargs: Any) -> None:
         """Run a service call on the thread pool; errors go to ``errorRaised``."""
@@ -141,16 +150,25 @@ class AppController(QObject):
             return self.run_on_main(lambda: self.render_view(**args))
         if tool in AGENT_TOOLS:
             clean = {k: v for k, v in args.items() if v is not None or tool == "regen"}
-            return getattr(service, tool)(**clean)
+            return getattr(service, ALIASES.get(tool, tool))(**clean)
         raise ServiceError(f"unknown tool {tool!r}")
 
     def render_view(self, view: str = "current", width: int = 800, height: int = 600,
-                    joints: dict[str, Any] | None = None) -> dict[str, Any]:
+                    joints: dict[str, Any] | None = None, ghost: str | None = None) -> dict[str, Any]:
         """Render the viewport as it is posed (joint values in assembly.py plus any slider
-        preview); ``joints`` poses some joints at other values for this render only."""
+        preview); ``joints`` poses some joints at other values for this render only; ``ghost``
+        shows a bridge variant's ghost for this render."""
         if self.viewer is None or self.viewer.core is None:
             raise ServiceError("the viewport is not ready")
         core = self.viewer.core
+        if ghost:
+            spec = self.service.ghost(ghost) if self.service else None
+            shown = core.ghost_spec
+            core.set_ghost(spec)
+            try:
+                return self.render_view(view, width, height, joints)
+            finally:
+                core.set_ghost(shown)
         from OCP.Graphic3d import Graphic3d_Camera
 
         saved = Graphic3d_Camera()

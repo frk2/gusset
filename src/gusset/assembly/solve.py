@@ -176,7 +176,43 @@ def overlap(a, b) -> dict[str, Any] | None:
         m = indexed_map(shape, TopAbs_FACE)
         return [i for i in range(1, m.Extent() + 1) if not op.IsDeleted(m.FindKey(i))]
 
-    return {"volume": vol, "faces_a": involved(a), "faces_b": involved(b)}
+    return {"volume": vol, "faces_a": involved(a), "faces_b": involved(b), "shape": op.Shape()}
+
+
+def _major_radius(provenance: dict[str, Any]) -> float | None:
+    """A library screw's major radius from its size ("M4-0.7" -> 2.0)."""
+    size = str(((provenance or {}).get("library") or {}).get("size") or "")
+    if not size.upper().startswith("M"):
+        return None
+    try:
+        return float(size[1:].split("-")[0].split("x")[0]) / 2
+    except ValueError:
+        return None
+
+
+def thread_engagement(common, origin, axis, major_radius: float) -> bool:
+    """Is an overlap a screw's thread in a tapped hole: a ring around the screw's axis inside its
+    major diameter, no thicker than a thread (the tap drill is at least 75 % of the major
+    diameter)?"""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_VERTEX
+    from OCP.TopoDS import TopoDS
+
+    m = indexed_map(common, TopAbs_VERTEX)
+    if not m.Extent():
+        return False
+    radial, along = [], []
+    for i in range(1, m.Extent() + 1):
+        p = BRep_Tool.Pnt_s(TopoDS.Vertex(m.FindKey(i)))
+        v = [p.X() - origin[0], p.Y() - origin[1], p.Z() - origin[2]]
+        s = sum(a * b for a, b in zip(v, axis, strict=True))
+        along.append(s)
+        radial.append(sum((v[k] - s * axis[k]) ** 2 for k in range(3)) ** 0.5)
+    if max(radial) > major_radius + 0.02:
+        return False
+    length = max(along) - min(along)
+    ring = 3.141592653589793 * (major_radius ** 2 - (0.75 * major_radius) ** 2) * max(length, 1e-6)
+    return _volume(common) <= ring * 1.05
 
 
 def _face_refs(instance: str, shape, indices: list[int]) -> list[dict[str, Any]]:
@@ -441,11 +477,31 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
     located = {n: _located(shapes[n], placements[n]) for n in placements}
     boxes = {n: _bbox(s) for n, s in located.items()}
     names = sorted(located)
+    # fastened library screws: their axis in world coordinates and their major radius
+    screws: dict[str, tuple[list[float], list[float], float]] = {}
+    for jd in joints.values():
+        if jd.get("fasten") and jd["status"] == "ok":
+            sname = jd["b"]["instance"]
+            src_s = sources.get(asm.instances[sname].source) if sname in asm.instances else None
+            radius = _major_radius((src_s.item.get("provenance") if src_s else None) or {})
+            ax = (src_s.frames.get("axis") if src_s else None)
+            if radius and ax and sname in placements:
+                w = pose.trsf_frame(pose.mul(placements[sname], pose.frame_trsf(ax)))
+                screws[sname] = (w["origin"], w["z"], radius)
     for i, na in enumerate(names):
         for nb in names[i + 1:]:
             if boxes[na].IsOut(boxes[nb]):
                 continue
             hit = overlap(located[na], located[nb])
+            screw = na if na in screws else nb if nb in screws else None
+            if hit and screw and thread_engagement(hit["shape"], *screws[screw]):
+                other = nb if screw == na else na
+                interfering.add((na, nb))  # not an interference, and not checked over motion either
+                findings.append(_finding(
+                    "assembly.interference", "info",
+                    f"{screw} engages a tapped hole in {other} ({hit['volume']:.2f} mm³ of thread)",
+                    measured=round(hit["volume"], 3), unit="mm³", components=[na, nb]))
+                continue
             if hit:
                 interfering.add((na, nb))
                 findings.append(_finding(

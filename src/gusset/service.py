@@ -7,7 +7,6 @@ component. The app subscribes to results to refresh the tree and viewport.
 
 from __future__ import annotations
 
-import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -15,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from .assembly.tools import AssemblyToolsMixin
+from .bridge.tools import BridgeToolsMixin
+from .history import History, HistoryError
 from .kernel.client import KernelClient, KernelError
 from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
@@ -81,7 +82,7 @@ def assembly_summary(asm: dict[str, Any] | None) -> dict[str, Any] | None:
             "errors": [f["message"] for f in asm["findings"] if f["severity"] == "error"][:10]}
 
 
-class ProjectService(AssemblyToolsMixin):
+class ProjectService(AssemblyToolsMixin, BridgeToolsMixin):
     def __init__(self, root: str | Path, kernel: KernelClient):
         self.root = Path(root).resolve()
         self.kernel = kernel
@@ -90,17 +91,22 @@ class ProjectService(AssemblyToolsMixin):
         self.listeners: list[Callable[[dict[str, Any]], None]] = []
         self._lock = threading.RLock()
         self.project = load_project(self.root)
+        self.history = History(self.root)
         data.set_project(self.root)
 
     # ----------------------------------------------------------------- build
-    def regen(self, parts: list[str] | None = None, motion: bool = True) -> dict[str, Any]:
+    def regen(self, parts: list[str] | None = None, motion: bool = True,
+              components: bool | None = None) -> dict[str, Any]:
         """Rebuild the named parts, or the whole project when ``parts`` is None, and re-solve
-        the assembly (``parts=[]`` only re-solves it)."""
+        the assembly (``parts=[]`` only re-solves it). ``components`` also rebuilds every bought
+        component (default: only with the whole project)."""
         with self._lock:
             self.project = load_project(self.root)
             t0 = time.perf_counter()
             try:
-                raw = self.kernel.build(self.root, parts=parts, components=parts is None, motion=motion)
+                raw = self.kernel.build(self.root, parts=parts,
+                                        components=(parts is None) if components is None else components,
+                                        motion=motion)
             except KernelError as exc:
                 raise ServiceError(str(exc)) from exc
             self.assembly = raw.get("assembly")
@@ -164,8 +170,8 @@ class ProjectService(AssemblyToolsMixin):
         if path.exists():
             raise ServiceError(f"part {name!r} already exists; use edit_part to change it")
         self._check(code, name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(code, encoding="utf-8")
+        with self.history.transaction(f"new part {name}", kind="part") as tx:
+            tx.write(path, code)
         return self._built(name)
 
     def edit_part(
@@ -181,17 +187,14 @@ class ProjectService(AssemblyToolsMixin):
                 raise ServiceError(f"`find` must match exactly once in parts/{name}.py; it matched {count} times")
             code = old.replace(find, replace)
         self._check(code, name)
-        history = self.project.history_dir
-        history.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, history / f"{name}.{time.strftime('%Y%m%d-%H%M%S')}.py")
-        path.write_text(code, encoding="utf-8")
+        with self.history.transaction(f"edit part {name}", kind="part") as tx:
+            tx.write(path, code)
         return self._built(name)
 
     def delete_part(self, name: str) -> dict[str, Any]:
         path = self._part_path(name, must_exist=True)
-        history = self.project.history_dir
-        history.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(path), history / f"{name}.{time.strftime('%Y%m%d-%H%M%S')}.deleted.py")
+        with self.history.transaction(f"delete part {name}", kind="part") as tx:
+            tx.delete(path)
         self.regen([])
         return {"deleted": name}
 
@@ -290,9 +293,51 @@ class ProjectService(AssemblyToolsMixin):
             data.validate_materials({"material": {k: dict(v) for k, v in mats.items()}})
         except ProvenanceError as exc:
             raise ServiceError(str(exc)) from exc
-        path.write_text(data.dump_materials(mats), encoding="utf-8")
+        with self.history.transaction(f"define material {name.strip()}", kind="material") as tx:
+            tx.write(path, data.dump_materials(mats))
         built = self.regen()
         return {"material": name.strip(), "path": data.PROJECT_FILE, "definition": entry, **built}
+
+    # --------------------------------------------------------------- history
+    def history_summary(self, limit: int = 30) -> dict[str, Any]:
+        """The project's history steps, newest first, and what undo and redo would do."""
+        return self.history.summary(limit)
+
+    def undo(self, steps: int = 1, force: bool = False) -> dict[str, Any]:
+        """Undo the newest step(s): every file each step changed goes back byte-for-byte, then
+        the project rebuilds."""
+        return self._step_history("undo", int(steps), force)
+
+    def redo(self, steps: int = 1, force: bool = False) -> dict[str, Any]:
+        """Redo undone step(s)."""
+        return self._step_history("redo", int(steps), force)
+
+    def _step_history(self, which: str, steps: int, force: bool) -> dict[str, Any]:
+        if steps < 1 or steps > 50:
+            raise ServiceError(f"{which}: steps must be 1..50")
+        done, paths = [], []
+        with self._lock:
+            try:
+                for _ in range(steps):
+                    step = getattr(self.history, which)(force)
+                    done.append({"id": step["id"], "title": step["title"], "files": [f["path"] for f in step["files"]]})
+                    paths += [f["path"] for f in step["files"]]
+            except HistoryError as exc:
+                if not done:
+                    raise ServiceError(str(exc)) from exc
+            out = self._rebuild_paths(paths)
+        key = "undone" if which == "undo" else "redone"
+        return {key: done, "history": self.history.summary(10), **out}
+
+    def _rebuild_paths(self, paths: list[str]) -> dict[str, Any]:
+        """Rebuild what changed files affect: the parts, or everything when a component, the
+        materials or the project file changed; the assembly always re-solves."""
+        self.project = load_project(self.root)
+        if any(not (p.startswith("parts/") or p == "assembly.py") for p in paths):
+            return self.regen()
+        existing = {p.name for p in self.project.parts}
+        parts = sorted({Path(p).stem for p in paths if p.startswith("parts/")} & existing)
+        return self.regen(parts)
 
     # --------------------------------------------------------------- helpers
     def _part_path(self, name: str, must_exist: bool) -> Path:

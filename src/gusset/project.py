@@ -7,7 +7,7 @@
       parts/<name>.py        # made parts: provenance header + build123d code
       components/<name>/     # bought parts: component.toml + model.step
       exports/               # generated outputs
-      .gusset/               # history and caches (local only)
+      .gusset/               # history, caches and bridge staging (local only)
 
 This module only reads files and checks them statically; it never runs part
 code. Running parts is the kernel worker's job (``gusset.kernel``).
@@ -59,6 +59,7 @@ class Project:
     defaults: dict[str, Any] = field(default_factory=dict)
     parts: list[PartFile] = field(default_factory=list)
     components: list[ComponentDir] = field(default_factory=list)
+    overlay: Path | None = None  # a staging folder whose files stand in for the project's
 
     @property
     def parts_dir(self) -> Path:
@@ -70,7 +71,18 @@ class Project:
 
     @property
     def cache_dir(self) -> Path:
-        return self.root / ".gusset" / "cache"
+        return (self.overlay / "cache") if self.overlay else self.root / ".gusset" / "cache"
+
+    @property
+    def assembly_path(self) -> Path:
+        if self.overlay is not None and (self.overlay / "assembly.py").is_file():
+            return self.overlay / "assembly.py"
+        return self.root / "assembly.py"
+
+    @property
+    def cache_key(self) -> str:
+        """Key of this project's build cache in the kernel (a staging overlay has its own)."""
+        return str(self.overlay) if self.overlay else str(self.root)
 
     @property
     def history_dir(self) -> Path:
@@ -97,8 +109,13 @@ def find_project_root(start: Path) -> Path | None:
     return None
 
 
-def load_project(root: str | Path) -> Project:
-    """Read gusset.toml and list the project's parts and components."""
+def load_project(root: str | Path, overlay: str | Path | None = None) -> Project:
+    """Read gusset.toml and list the project's parts and components.
+
+    ``overlay`` is a staging folder (a bridge variant): its ``parts/*.py``,
+    ``components/<name>/`` and ``assembly.py`` stand in for the project's own, so a variant
+    builds and solves without touching the project's files until it is applied.
+    """
     root = Path(root).resolve()
     config_path = root / PROJECT_FILE
     if not config_path.is_file():
@@ -129,6 +146,18 @@ def load_project(root: str | Path) -> Project:
     if project.components_dir.is_dir():
         for path in sorted(p for p in project.components_dir.iterdir() if p.is_dir()):
             project.components.append(load_component(path))
+    if overlay is not None:
+        project.overlay = Path(overlay).resolve()
+        parts = {p.name: p for p in project.parts}
+        for path in sorted((project.overlay / "parts").glob("*.py")):
+            if not path.stem.startswith("_"):
+                parts[path.stem] = PartFile(name=path.stem, path=path)
+        project.parts = [parts[k] for k in sorted(parts)]
+        comps = {c.name: c for c in project.components}
+        odir = project.overlay / "components"
+        for path in sorted(p for p in odir.iterdir() if p.is_dir()) if odir.is_dir() else []:
+            comps[path.name] = load_component(path)
+        project.components = [comps[k] for k in sorted(comps)]
     return project
 
 

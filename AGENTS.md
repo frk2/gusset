@@ -47,10 +47,14 @@ src/gusset/
   data/             DFM limits: materials, OSH Cut sheet/tube stock (stock_oshcut.toml), factors, PEM, tools,
                     threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws)
 scripts/oshcut_stock.py  regenerates data/stock_oshcut.toml from OSH Cut's public catalog (run by hand)
+scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
   project.py        project folder format (and staging overlays), static part-header checks
   history.py        project history: undoable steps over several files, byte-for-byte
   bridge/           bridge context (context.py), part templates (templates.py), FE stiffness (stiffness.py,
-                    kernel only), propose/apply tools (tools.py)
+                    kernel only, load cases from data/bridge.toml), propose/apply tools (tools.py)
+  catalog/          the catalog: index (index.py, data/catalog.toml + catalog_index.json), search, Gusset's
+                    generators and the kernel build (generators.py, build.py), STEP import (stepfile.py),
+                    My library (library.py), McMaster text helpers (mcmaster.py), service tools (tools.py)
   assembly/         assembly.py model (model.py), joint frames (frames.py, library.py), pose math (pose.py),
                     solver and checks (solve.py, kernel only), file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
@@ -59,7 +63,8 @@ scripts/oshcut_stock.py  regenerates data/stock_oshcut.toml from OSH Cut's publi
   service.py        project operations shared by the app and the MCP tools
   agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel
   app/              Qt window (layout A), OCCT viewer (ghosts), panels, assembly panels (checks, joints, Mate),
-                    bridge panels (selection bar, variant cards), agent panel, controller
+                    bridge panels (selection bar, variant cards), components panel (Ctrl+Shift+K), agent
+                    panel, controller
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
   verify/run.py     gusset-verify
@@ -68,7 +73,9 @@ examples/dfm_violations/ every DFM rule fires at least once
 examples/joints_zoo/     all five joint types
 examples/assembly_problems/ every assembly check fires
 examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a swinging lever: bridge it
-tests/              unit, geometry, dfm, assembly, bridge, gl (render), ui (pytest-qt), agent (mock CLI), live
+examples/catalog_demo/   a NEMA 17 on a sheet bracket, coupling, shaft in two 608s, 2020 rail, an imported STEP
+tests/              unit, geometry, dfm, assembly, bridge, catalog, gl (render), ui (pytest-qt), agent (mock CLI),
+                    live
 ```
 
 ## Rules
@@ -80,7 +87,11 @@ tests/              unit, geometry, dfm, assembly, bridge, gl (render), ui (pyte
 - The agent is the user's Claude Code subscription through the installed `claude` CLI. Never set,
   read or ask for `ANTHROPIC_API_KEY`; Gusset strips it from the CLI's environment.
 - Never fetch mcmaster.com (code, tests, fixtures or agent tools). McMaster parts enter a project
-  only as STEP files the user downloaded.
+  only as STEP files the user downloaded (`import_step`); they stay in that project and never go into
+  My library. McMaster URLs exist only as the two text templates in `data/catalog.toml`.
+- Bought parts come from the catalog. A catalog family and its dimensions live in `data/catalog.toml`
+  (bd_warehouse sizes in the generated `catalog_index.json`), never in code; a new family needs a
+  representative size in `tests/catalog/test_catalog.py`.
 - A made part's `result` comes from its process's builder (`PART.builder()`); the kernel rejects
   anything else. Plain build123d is for inputs (sketches, profiles, a printed part's solid).
 - DFM limits live in `src/gusset/data/*.toml` (and a project's `materials.toml`), never as numbers in

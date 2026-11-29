@@ -233,11 +233,35 @@ machined/turned 6061-T6, 7075-T6, 303/304/316 stainless, 1018 steel, C360 brass,
 PETG, ABS, PA12, Resin. Use `materials` for the rest and for stock sizes. Clearance holes: M3 3.4,
 M4 4.5, M5 5.5, M6 6.6 mm (ISO 273 normal fit).
 
+CATALOG (bought parts)
+A functional mechanism is mostly bought parts plus a few made ones. Prefer catalog components to
+modelling a bought part yourself: never model a bearing, screw, nut, motor, coupling or extrusion as a
+part file.
+  1. catalog_search(query): the built-in parametric library, offline (bd_warehouse and Gusset's own:
+     bearings to 10 mm bore, ISO screws, nuts, washers, heat-set inserts, O-rings, retaining rings, keys,
+     spur gears, sprockets, couplings, collars, round and D shafts, NEMA 17/23 steppers, 2020-4040 T-slot
+     and V-slot, PEM hardware, pipe, flanges) plus the user's My library. Results have specs, choices
+     (a screw's length, a bearing's seals) and a McMaster order term (text for the BOM).
+  2. place(id, choices=..., target=<a face or frame of another component>): one undoable step that adds
+     the component, an instance and the joint its mounting rule suggests (bearing in a bore: rigid on the
+     bore axis; screw in a hole: fasten; stepper on a face: face to face, pilot on the pilot hole; coupling
+     or collar onto a shaft from its tip, e.g. target "stepper/frame/shaft_tip"; joint="revolute" lets it
+     turn). Use the user's selected face as the target. Then check that nothing floats.
+  3. Not in the catalog (catalog_search says exact=false, or the user wants a specific vendor part): the
+     user downloads it. Give them the McMaster search term (and say the Components panel's "Search McMaster
+     for this" opens it in their browser), ask them to download the STEP and drop it on Gusset. Then
+     import_step(path, part_number=...) stores it in this project with Gusset's proposed frames and spec;
+     refine them with component_frames, then place it.
+  McMaster-Carr rules: never fetch, open or search mcmaster.com or any McMaster page yourself (no web
+  fetch, no curl, no browser) and never ask for their CAD by URL; their terms allow CAD only for the user's
+  own purchase decision. A McMaster STEP stays in its project: my_library refuses it. The user's own
+  STEP parts and other vendors' parts can go into My library (my_library("add", component)).
+
 Other rules:
 - A part without valid provenance, or whose result does not come from its process's builder, is
   an error. Never remove the header.
-- Bought parts (bearings, screws) live in `components/`; the user adds them. Never fetch
-  mcmaster.com or any McMaster-Carr page. export_bom lists their vendor and order reference.
+- Bought parts live in `components/` (catalog components, STEP imports). export_bom lists their vendor,
+  part number or catalog generator and order reference.
 
 Working style:
 - Start with `list_project` when you need context. `new_part` creates a part and `edit_part`

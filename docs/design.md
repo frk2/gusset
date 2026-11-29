@@ -338,9 +338,14 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
   tetrahedra and scikit-fem. Facets that touch the support are fixed; the load is spread over
   the facets that push against the supported component. Default load: the supported side's
   weight (it and everything floating with it) × 20, at least 5 N, along −Z (`data/bridge.toml`);
-  the user or agent can state a load. Reported as the mean deflection of the loaded facets, an
-  estimate. Checked against PL³/3EI cantilevers (bar, sheet strip, PETG beam) within 10 %
-  (measured 0.3–2.5 %).
+  the user or agent can state a load. The load is applied along each load case in `data/bridge.toml`
+  (down −Z, sideways +X and +Y; a stated direction is the one case): the part is meshed and its
+  stiffness factorized once, each case is one more solve, and the X and Y cases also give the weakest
+  horizontal direction (the 2×2 compliance's largest eigenvalue). Reported per case as the mean
+  deflection of the loaded facets, an estimate; the card shows the worst ("flexes 0.19 mm sideways")
+  and lists every case in its tooltip. Checked against PL³/3EI cantilevers (bar, sheet strip, PETG
+  beam) within 10 % (measured 0.3–2.5 %), and a tall column whose sideways bending (PL³/3EI) is the
+  worst case while its axial shortening (PL/EA) is tiny.
 - **Ghosts**: hovering a variant card draws its part translucent in its process colour, its
   screws grey and the bridged parts' new holes orange; clicking pins it; `render_view(ghost="A")`
   renders it.
@@ -352,6 +357,10 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
   checks tab its result. The BOM lists PEM hardware pressed into made parts as its own lines.
 - **Thread engagement**: a fastened library screw whose overlap with another component is a ring
   inside its major diameter (a tapped hole) is reported as info, not interference.
+- **Undo and the UI**: which variant of a proposal is applied is read from the history (the apply
+  step records the proposal's id), so undoing an apply makes every card appliable again and redo marks
+  it applied. After any rebuild the DFM panel shows the current build of its part or clears, and the
+  selection forgets components that no longer exist.
 - **History** (`history.py`): every change is one step of `.gusset/history/log.json` with each
   file's bytes before and after (`blobs/<sha256>`); a step can span several files (a bridge
   touches four). Undo restores every file byte-for-byte (removing files and folders the step
@@ -362,6 +371,84 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
 - **Not in assembly**: with a solved assembly, parts and components that are not instanced are
   hidden from the assembly view and listed in the tree's "Not in assembly" group. Opening one
   there (or the part the agent just built) shows it beside the assembly.
+
+## Catalog (M5)
+
+Code: `src/gusset/catalog/`, data `data/catalog.toml` and `data/catalog_index.json`, UI
+`app/components_panel.py`. `examples/catalog_demo` is a NEMA 17 on a sheet bracket on a 2020 rail, a
+coupling on its shaft, an 8 mm shaft in two 608 bearings in a machined block, screws, and an imported
+STEP end cap: everything bought comes from the catalog (1 DOF, no interference, DFM clean).
+
+- **Built-in library.** A family per generator in `data/catalog.toml`: bd_warehouse (Apache-2.0)
+  bearings (deep groove with 2RS/2Z/open, angular contact, cylindrical and tapered roller), ISO
+  screws (socket head, button, countersunk, hex, pan, set, shoulder), nuts, washers, heat-set
+  inserts, O-rings, retaining rings, shaft keys, spur gears, sprockets, OpenBuilds couplings, collars,
+  eccentric bushings and V-slot, pipe, flanges and ISO threads; and Gusset's own generators
+  (`catalog/generators.py`) for NEMA 17/23 steppers, round and D-profile shafts, rigid couplings,
+  PEM-style hardware (from `data/pem.toml`) and T-slot 2020–4040. bd_warehouse's sizes and specs come
+  from its own tables (`scripts/catalog_index.py` → `catalog_index.json`); Gusset's dimension tables
+  are in `catalog.toml`. Each entry has a family, size, choices (a screw's length, a bearing's seals),
+  a description, keywords, specs (bore, OD, width, thread, length, load ratings, torque) and an
+  `order_as` McMaster search term written by us from the designation. bd_warehouse ships deep groove
+  bearings up to 10 mm bore; bigger ones are a McMaster download.
+- **Components.** A catalog component is `component.toml` with `vendor = "library"`, `cad_origin =
+  "parametric"` and `[library]` (generator, size, params, family, options, order_as) plus a `[spec]`
+  table. The kernel builds it (`catalog/build.py`, the family's call convention) and caches the BREP
+  and its frames per project in `.gusset/cache/library/`.
+- **Frames** come from the family's category (`assembly/library.py`): bearings `bore`, `outer`,
+  `top`, `bottom`; screws `axis`, `head`, `tip`; nuts, washers, inserts, rings `axis`, `top`, `bottom`;
+  couplings, collars, gears, sprockets `bore_a` (z into the part), `bore_b`, `center`; extrusions,
+  pipe, shafts `axis`, `end_a`, `end_b`, `tip`, `side_px/nx/py/ny`; Gusset's generators name their own:
+  a stepper's `face`, `shaft`, `shaft_tip`, `pilot`, `back`, `hole_1..4`; a T-slot's `slot_<side>_<n>`.
+  `[frames]` in `component.toml` add to or override them.
+- **Search** (`catalog/search.py`, offline): the query is read for a thread (`M4`), a length (`x 12`),
+  `10 mm bore`, `26 mm OD`, `NEMA 17`, `5 mm shaft`, a designation (`6000-2RS`, `608`, `CLS-M4-1`,
+  `2020`), seal words and category nouns; every entry is scored on them and on keywords, with the
+  common series first. A result that misses what was asked is marked `unmatched`. Agent tool
+  `catalog_search`; the Components panel.
+- **Drop in** (`place`): the component (a catalog entry, a My library entry `lib:<name>` or a
+  component the project has; an identical catalog component is reused), an instance and, with a
+  target (a face, edge or frame of another component), the joint of the family's mounting rule: a
+  bearing in a bore is rigid with its `outer` frame on the bore's axis; a screw in a hole is
+  fastened; a motor on a flat face sits face to face with its pilot centred on the round hole in that
+  face that fits it; a coupling, collar, gear or sprocket slides onto a shaft from its tip (a
+  stepper's `shaft_tip`, or the face's +z end) by its bore depth; an extrusion or shaft stands on a
+  face with its `end_a`. The rules are `suggest_drop` next to the Mate suggestion
+  (`assembly/suggest.py`). All of it is one history step, rolled back if `assembly.py` fails to run.
+  Without a target the component floats beside the assembly.
+- **STEP import** (`import_step`, kernel op `inspect_step`): a local file the user downloaded, dropped
+  on the window or the panel, or picked up from Downloads (opt-in, off by default; only files that
+  appear after it is switched on are offered, and only after asking). Gusset asks for the vendor, part
+  number and description (prefilled from a McMaster file name `<part number>_<description>.STEP`) and
+  stores `components/<name>/model.step` and `component.toml` (`vendor = "mcmaster"`, `cad_origin =
+  "user_download"`, the part number, the product page URL as text and the retrieved date; another
+  vendor's download is `user_download`, an own part `vendor = "own"`, `user_step`). Reading converts
+  the file's unit to mm, makes several solids one component, heals it (`ShapeFix_Shape`) and caches
+  the BREP with its triangulation under `.gusset/cache/step/`. Gusset proposes frames from the
+  geometry (`catalog/stepfile.py`: the main axis's smallest bore and largest outer cylinder, the flat
+  ends across it; for a prismatic part the mounting face, the opposite face and the holes through it)
+  and a spec card (bore, OD, width, bounding box, holes and the thread whose tap drill or clearance
+  they match), stored as `[frames]` and `[spec]`; `component_frames` refines them (a frame from a face,
+  a frame by numbers, spec keys) and they survive rebuilds. The file stays in the project.
+- **My library** (`catalog/library.py`): Linux `$XDG_DATA_HOME/gusset/library`, Windows
+  `%APPDATA%\Gusset\library` (`GUSSET_LIBRARY` overrides). An entry is a component folder with
+  `vendor` = the vendor or "own" and `cad_origin = "user_step"`. Adding a McMaster component is refused
+  with the reason (their terms); a catalog component needs no entry. Drop in copies the entry into the
+  project.
+- **Components panel** (Ctrl+Shift+K, Insert ▸ Components; docked with the agent panel): the search
+  box, BUILT-IN · PARAMETRIC · OFFLINE (rows with specs, a choice and Drop in, the top result's order
+  term), MCMASTER-CARR · YOU DOWNLOAD ("Search McMaster for this ↗" opens the user's browser with
+  `QDesktopServices`; the drop zone, Choose STEP file…, the Downloads opt-in), IN THIS PROJECT (imported
+  STEP components: Drop in, Add to library) and MY LIBRARY. Drop in mates with the selected face. The
+  tree shows each component's source ("catalog · 6000-2RS · order: McMaster …", "McMaster 91290A115 ·
+  your download, this project only", "own part · STEP"); the BOM lists the generator, vendor and part
+  number and the order reference.
+- **Agent**: `catalog_search`, `place`, `import_step`, `component_frames`, `my_library`. The prompt
+  says bought parts come from the catalog (never model one), how drop in mates, and the McMaster rules:
+  never fetch; give the user the search term and ask them to download and drop the STEP. The CLI runs
+  with no built-in tools (`--tools ""`), so it cannot fetch a page at all. The agent's replies about
+  bridge variants give the recommendation and reasons (the cards are the comparison), and the agent
+  panel renders a Markdown table as a no-wrap table when it fits, or a list when the panel is narrow.
 
 ## McMaster-Carr rules
 
@@ -378,7 +465,9 @@ https://www.mcmaster.com/help/api/):
 Therefore: Gusset ships no McMaster data or CAD and keeps no shared cache. The
 user opens McMaster in their own browser and downloads a STEP; Gusset imports it
 into that one project's `components/` with provenance `vendor = "mcmaster"`.
-The agent never fetches McMaster pages. Library parts may carry a McMaster
+The agent never fetches McMaster pages. Gusset builds McMaster URLs only as text (the search page the
+user's browser opens, the product page stored in provenance) from the two templates in
+`data/catalog.toml`; `gusset-verify` fails if any code path looks up mcmaster.com. Library parts may carry a McMaster
 search term or part number as plain text for ordering.
 
 ## Architecture

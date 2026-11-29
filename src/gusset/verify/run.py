@@ -20,6 +20,10 @@ Steps (each one a pytest group or a direct check):
               then undo restores every file byte-for-byte; apply leaves nothing floating and no
               interference; a failed apply rolls back; a bridge on a non-component is rejected; a
               variant never modifies a bought component
+  catalog     every catalog generator builds at representative sizes with provenance and frames; search
+              ranks the expected entries; drop in adds the component, instance and suggested joint as one
+              step; STEP import in mm and inches, several solids, frames and spec; My library refuses a
+              McMaster download; no code path requests mcmaster.com (a network guard and a source grep)
   render      offscreen OCCT render snapshots (GL; --gpu adds the hardware-GPU check)
   ui          pytest-qt smoke tests of the main window, selection and chips (GL)
   agent       scripted agent scenarios with the mock CLI, and the standalone MCP server
@@ -49,12 +53,13 @@ PYTEST_STEPS = {
     "dfm": ["tests/dfm"],
     "assembly": ["tests/assembly"],
     "bridge": ["tests/bridge"],
+    "catalog": ["tests/catalog"],
     "render": ["tests/gl"],
     "ui": ["tests/ui"],
     "agent": ["tests/agent"],
     "live": ["tests/live"],
 }
-ORDER = ["unit", "geometry", "provenance", "dfm", "assembly", "bridge", "render", "ui", "agent", "live"]
+ORDER = ["unit", "geometry", "provenance", "dfm", "assembly", "bridge", "catalog", "render", "ui", "agent", "live"]
 GL_STEPS = {"render", "ui", "agent", "live"}
 
 

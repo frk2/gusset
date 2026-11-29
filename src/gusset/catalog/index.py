@@ -269,7 +269,7 @@ def _inline_entries(fam: dict[str, Any]) -> list[Entry]:
     out = []
     for row in fam["sizes"]:
         size = row["size"]
-        specs = {k: v for k, v in row.items() if k != "size"}
+        specs = {k: v for k, v in row.items() if k not in ("size", "popular")}
         params: dict[str, Any] = {}
         variable: dict[str, list[Any]] = {}
         defaults: dict[str, Any] = {}
@@ -291,7 +291,8 @@ def _inline_entries(fam: dict[str, Any]) -> list[Entry]:
             variable["length"] = [fam["default_length"]]
             defaults["length"] = fam["default_length"]
         out.append(Entry(family=fid, size=size, label="", specs=specs, params=params, variable=variable,
-                         defaults=defaults, extra={k: v for k, v in row.items() if k != "size"}))
+                         defaults=defaults, popular=bool(row.get("popular")),
+                         extra={k: v for k, v in row.items() if k not in ("size", "popular")}))
     return out
 
 

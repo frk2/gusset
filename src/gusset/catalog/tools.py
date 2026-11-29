@@ -430,6 +430,7 @@ class CatalogToolsMixin:
                     found = self.kernel.inspect_step(self.root / rel / "model.step", self.root / ".gusset" / "cache")
                 except Exception as exc:
                     raise self._error(f"{p.name} could not be read: {exc}") from exc
+                found["info"] = {**found["info"], "file": p.name, "stored_as": f"{rel}/model.step"}
                 doc["spec"] = found["spec"]
                 doc["frames"] = found["frames"]
                 tx.write(f"{rel}/component.toml", component_file.render(doc))

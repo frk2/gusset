@@ -433,7 +433,7 @@ description = "Flexible shaft coupling, 5 mm to {bore_b_text} bores, 20 mm OD, 2
 order = "flexible shaft coupling 5 mm to {bore_b_text} bore"
 mount = "on_shaft"
 sizes = [
-  { size = "8mm", bore_a = 5, bore_b = 8, bore_b_text = "8 mm", od = 20, length = 25, depth_a = 12.5 },
+  { size = "8mm", bore_a = 5, bore_b = 8, bore_b_text = "8 mm", od = 20, length = 25, depth_a = 12.5, popular = true },
   { size = "1/4in", bore_a = 5, bore_b = 6.35, bore_b_text = "1/4 in", od = 20, length = 25, depth_a = 12.5 },
 ]
 

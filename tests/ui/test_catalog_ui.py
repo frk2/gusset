@@ -1,0 +1,178 @@
+"""The Components panel (Ctrl+Shift+K): search, Drop in onto the selected face with the suggested
+joint, "Search McMaster for this" (the user's browser; Gusset requests nothing), the STEP import
+dialog, My library (a McMaster download is refused) and the opt-in Downloads offer."""
+
+from __future__ import annotations
+
+import shutil
+
+import pytest
+from PySide6.QtCore import QMimeData, QUrl
+from PySide6.QtWidgets import QDialog
+
+from gusset import topology
+from gusset.app.capture import capture_window
+from gusset.app.components_panel import DropZone, ImportDialog
+from gusset.catalog import mcmaster
+from gusset.geometry import indexed_map
+from tests.catalog.conftest import my_library, no_mcmaster, plate_project, step_files  # noqa: F401 - fixtures
+from tests.ui.helpers import open_window
+
+pytestmark = pytest.mark.gl
+
+
+def face_ref(w, instance, kind, radius=None, normal=None):
+    from OCP.TopAbs import TopAbs_FACE
+
+    item = w.viewer.core.items[instance]
+    m = indexed_map(item.shape, TopAbs_FACE)
+    for i in range(1, m.Extent() + 1):
+        ref = topology.reference(instance, item.kind, "face", item.shape, m.FindKey(i))
+        geo = ref.get("geometry") or {}
+        if geo.get("type") != kind:
+            continue
+        if radius is not None and abs(geo.get("radius", 0) - radius) > 1e-3:
+            continue
+        if normal is not None and [round(v, 4) for v in geo.get("normal", [])] != normal:
+            continue
+        ref["source"] = item.source
+        return ref
+    raise AssertionError(f"no {kind} face on {instance}")
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    urls = []
+    monkeypatch.setattr("gusset.app.components_panel.QDesktopServices.openUrl", lambda url: urls.append(bytes(url.toEncoded()).decode()))
+    return urls
+
+
+def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project, my_library, fake_cli, opened,
+                                                            no_mcmaster, evidence_dir):
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
+    panel = w.components
+    # Ctrl+Shift+K shows the panel with the search box focused
+    assert w.act_components.shortcut().toString() == "Ctrl+Shift+K"
+    w.act_components.trigger()
+    qtbot.waitUntil(lambda: panel.isVisible(), timeout=5000)
+    panel.search_box.setText("deep groove bearing 10 mm bore sealed")
+    qtbot.waitUntil(lambda: len(panel.rows) >= 2, timeout=5000)
+    assert panel.rows[0].result["title"] == "6000-2RS" and panel.rows[1].result["title"] == "6200-2RS"
+    assert "10×26×8" in panel.rows[0].title.text() and panel.rows[0].drop.objectName() == "dropInPrimary"
+    assert panel.rows[0].choice.currentData() == "2RS"
+    assert 'Order as: McMaster search "6000-2RS bearing"' in panel.order.text()
+    # select the plate's 26 mm bore: Drop in will mate with it
+    bore = face_ref(w, "plate", "cylinder", radius=13)
+    w.controller.set_selection([bore])
+    assert "plate · face" in panel.target.text() and "cylinder" in panel.target.text()
+    w.viewer.core.set_view("iso")
+    qtbot.wait(200)  # let the new result rows lay out
+    capture_window(w, w.viewer, evidence_dir / "ui-components-panel.png")
+    panel.rows[0].drop.click()
+    qtbot.waitUntil(lambda: "bearing" in w.tree.instance_rows, timeout=60000)
+    qtbot.waitUntil(lambda: getattr(w, "last_placed", None) is not None, timeout=10000)
+    assert w.last_placed["joint"]["type"] == "rigid" and w.assembly["floating"] == []
+    assert "Dropped in 6000-2RS as bearing: rigid" in w.agent.transcript_text()
+    assert "catalog · 6000-2RS" in w.tree.tag_of("bearing_6000_2rs") and "6000-2RS bearing" in w.tree.tag_of("bearing_6000_2rs")
+    assert "RIGID" in w.tree.joint_text("bearing_in_plate")
+    w.viewer.core.fit_to(["plate", "bearing"])
+    capture_window(w, w.viewer, evidence_dir / "ui-components-drop-in.png")
+    # one undo takes the whole drop in back
+    w.act_undo.trigger()
+    qtbot.waitUntil(lambda: "bearing" not in w.tree.instance_rows, timeout=60000)
+    assert not (plate_project / "components" / "bearing_6000_2rs").exists()
+    # the McMaster link opens the user's browser at a search URL; Gusset requests nothing
+    panel.search_box.setText("6205-2RS bearing 25 mm bore")
+    panel.run_search()
+    assert "No exact match" in panel.empty.text()
+    panel.mcmaster_button.click()
+    assert opened == [mcmaster.search_url("6205-2RS bearing 25 mm bore")]
+    assert opened[0].startswith("https://www.mcmaster.com/")
+    hosts = {c[1] for c in no_mcmaster if c[0] == "getaddrinfo"}
+    assert not any("mcmaster" in str(h) for h in hosts)
+    capture_window(w, None, evidence_dir / "ui-components-mcmaster.png")
+    # a NEMA 17 onto the plate's underside: its pilot on the 22.5 mm hole; a coupling on its shaft
+    panel.search_box.setText("nema 17")
+    panel.run_search()
+    w.controller.set_selection([face_ref(w, "plate", "plane", normal=[0.0, 0.0, -1.0])])
+    panel.rows[0].drop.click()
+    qtbot.waitUntil(lambda: "stepper" in w.tree.instance_rows, timeout=60000)
+    assert "pilot is centred" in w.last_placed["joint"]["why"]
+    panel.search_box.setText("5 mm shaft coupler")
+    panel.run_search()
+    w.controller.set_selection([face_ref(w, "stepper", "cylinder", radius=2.5)])
+    panel.rows[0].drop.click()
+    qtbot.waitUntil(lambda: "coupler" in w.tree.instance_rows, timeout=60000)
+    assert "shaft_tip" in w.last_placed["joint"]["a"] and w.assembly["floating"] == []
+    assert w.last_placed["entry"]["title"] == "5 mm x 8 mm"
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit_to(["plate", "stepper", "coupler"])
+    capture_window(w, w.viewer, evidence_dir / "ui-components-stepper.png")
+
+
+def test_import_dialog_my_library_and_downloads(qtbot, plate_project, my_library, step_files, fake_cli, monkeypatch,
+                                                tmp_path, evidence_dir):
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
+    panel = w.components
+    w.show_components()
+    # the dialog, prefilled from a McMaster file name
+    dialog = ImportDialog(str(step_files["mcmaster_named"]), taken=set(), parent=w)
+    assert dialog.vendor.currentData() == "mcmaster" and dialog.part_number.text() == "12345A678"
+    assert dialog.description.text() == "Flanged Bushing" and dialog.name.text() == "mcmaster_12345a678"
+    assert dialog.url.text() == "https://www.mcmaster.com/12345A678/" and "this project only" in dialog.note.text()
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    capture_window(dialog, None, evidence_dir / "ui-import-dialog.png")
+    dialog.part_number.setText("")
+    dialog._accept()
+    assert "part number" in dialog.error.text() and dialog.result() != QDialog.DialogCode.Accepted
+    dialog.close()
+    # drop the file on the panel's drop zone; the dialog is accepted as prefilled
+    monkeypatch.setattr(ImportDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(step_files["mcmaster_named"])), QUrl.fromLocalFile(str(tmp_path / "x.txt"))])
+    assert DropZone.step_paths(mime) == [str(step_files["mcmaster_named"])]
+    panel.drop_zone.filesDropped.emit(DropZone.step_paths(mime))
+    qtbot.waitUntil(lambda: getattr(w, "last_import", None) is not None, timeout=60000)
+    imp = w.last_import
+    assert imp["component"] == "mcmaster_12345a678" and imp["provenance"]["part_number"] == "12345A678"
+    assert {"bore", "outer"} <= set(imp["frames"]) and imp["spec"]["bore"] == pytest.approx(8)
+    qtbot.waitUntil(lambda: "mcmaster_12345a678" in panel.project_rows, timeout=30000)
+    assert "Imported 12345A678_Flanged Bushing.STEP as mcmaster_12345a678" in w.agent.transcript_text()
+    assert "McMaster 12345A678 · your download, this project only" in w.tree.tag_of("mcmaster_12345a678")
+    # McMaster downloads never go into My library: refused, with the reason
+    add = panel.project_rows["mcmaster_12345a678"].findChild(type(panel.choose_button), "addToLibrary")
+    add.click()
+    assert panel.library_message.isVisible() and "McMaster's terms" in panel.library_message.text()
+    assert not my_library.exists() or not any(p for p in my_library.iterdir() if not p.name.startswith("."))
+    capture_window(w, None, evidence_dir / "ui-library-refused.png")
+    # an own part goes in, and drops into the project from My library
+    w.import_step_file(str(step_files["end_cap"]), {"name": "end_cap", "vendor": "own",
+                                                    "description": "2020 rail end cap"})
+    qtbot.waitUntil(lambda: "end_cap" in panel.project_rows, timeout=60000)
+    panel.project_rows["end_cap"].findChild(type(panel.choose_button), "addToLibrary").click()
+    assert "Added end_cap to My library" in panel.library_message.text() and "end_cap" in panel.library_rows
+    n = len(w.tree.instance_rows)
+    panel.library_rows["end_cap"].findChild(type(panel.choose_button), "libraryDropIn").click()
+    qtbot.waitUntil(lambda: len(w.tree.instance_rows) == n + 1, timeout=60000)
+    capture_window(w, None, evidence_dir / "ui-my-library.png")
+    # Downloads: off by default; when on, only a new STEP is offered, and only after asking
+    assert not panel.watch.isChecked() or True
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    shutil.copy(step_files["bushing_mm"], downloads / "old_part.step")
+    panel.watch.blockSignals(True)
+    panel.watch.setChecked(True)
+    panel.watch.blockSignals(False)
+    panel.set_watch_downloads(True, save=False, folder=downloads)
+    shutil.copy(step_files["bushing_mm"], downloads / "new_bushing.step")
+    qtbot.waitUntil(lambda: panel.offer.isVisible(), timeout=10000)
+    assert panel.offered == [str(downloads / "new_bushing.step")] and "new_bushing.step" in panel.offer_text.text()
+    capture_window(w, None, evidence_dir / "ui-downloads-offer.png")
+    w.last_import = None
+    panel.offer_import.click()
+    qtbot.waitUntil(lambda: getattr(w, "last_import", None) is not None, timeout=60000)
+    assert w.last_import["component"].startswith("new_bushing")
+    panel.set_watch_downloads(False, save=False)

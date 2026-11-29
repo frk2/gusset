@@ -1,0 +1,12 @@
+# Turning DFM limits and bar stock.
+
+[limits]
+tailstock_ratio = 4.0       # length / max diameter above this: support the free end with the tailstock (warning)
+steady_rest_ratio = 10.0    # above this: a steady rest or a sliding-head lathe is needed (warning)
+min_groove_width = 1.0      # narrowest grooving insert (mm)
+bar_tolerance = 0.01        # mm; the finished diameter may equal the bar diameter
+
+[bar]
+# Round bar diameters (mm) stocked for every turning material.
+diameters = [3, 4, 5, 6, 8, 10, 12, 14, 15, 16, 18, 20, 22, 25, 28, 30, 32, 35, 38, 40, 45, 50,
+             55, 60, 65, 70, 75, 80, 90, 100, 110, 120, 130, 140, 150]

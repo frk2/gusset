@@ -11,14 +11,14 @@ PART = made(
 L, W, T = 80, 60, 8
 BEARING_OD, BEARING_W = 26, 8
 
-with BuildPart() as plate:
-    Box(L, W, T, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    with Locations((0, 0, T)):
-        # bearing pocket from the top, with a through hole for the shaft
-        Cylinder(BEARING_OD / 2, 6, align=(Align.CENTER, Align.CENTER, Align.MAX), mode=Mode.SUBTRACT)
-    Cylinder(7, T, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
-    with Locations(*[(x, y) for x in (-30, 30) for y in (-20, 20)]):
-        Cylinder(2.75, T, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
-    fillet(plate.edges().filter_by(Axis.Z).group_by(Axis.X)[0] + plate.edges().filter_by(Axis.Z).group_by(Axis.X)[-1], radius=4)
+m = PART.builder()
+m.stock()  # 85 x 65 x 10 block, centred on X/Y, bottom on Z = 0
+top = m.setup("top", "+Z")
+top.face(depth=10 - T)  # face the top down to the 8 mm plate; depths below count from here
+top.profile(Rectangle(L, W), corner_radius=4)  # outside contour, through, r4 corners
+top.bore(BEARING_OD, depth=6)  # bearing pocket (the bearing sits 2 mm proud)
+top.drill(14, through=True)  # shaft clearance
+top.drill(5.5, through=True, at=[(x, y) for x in (-30, 30) for y in (-20, 20)])  # M5 clearance
+top.chamfer(m.part().edges().group_by(Axis.Z)[-1].filter_by(GeomType.LINE), 0.5, note="top outer edges")
 
-result = plate.part
+result = m.part()

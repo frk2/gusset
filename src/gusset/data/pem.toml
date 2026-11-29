@@ -1,0 +1,120 @@
+# Self-clinching (PEM-style) hardware for sheet metal parts.
+#
+# Values follow PennEngineering's published metric tables (mounting hole, minimum sheet
+# thickness, minimum hole centreline to edge). They are design limits; check the
+# manufacturer's current catalogue before ordering. A part number is matched by its longest
+# listed prefix, so "FH-M4-12" (a 12 mm stud) uses the "FH-M4" row.
+#
+# kind: nut (CLS, flush with the far side), stud (FH), standoff (SO).
+
+["CLS-M3-0"]
+kind = "nut"
+thread = "M3"
+hole = 4.22
+min_sheet = 0.8
+min_edge = 4.8
+
+["CLS-M3-1"]
+kind = "nut"
+thread = "M3"
+hole = 4.22
+min_sheet = 1.0
+min_edge = 4.8
+
+["CLS-M3-2"]
+kind = "nut"
+thread = "M3"
+hole = 4.22
+min_sheet = 1.4
+min_edge = 4.8
+
+["CLS-M4-0"]
+kind = "nut"
+thread = "M4"
+hole = 5.41
+min_sheet = 0.8
+min_edge = 6.9
+
+["CLS-M4-1"]
+kind = "nut"
+thread = "M4"
+hole = 5.41
+min_sheet = 1.0
+min_edge = 6.9
+
+["CLS-M4-2"]
+kind = "nut"
+thread = "M4"
+hole = 5.41
+min_sheet = 1.4
+min_edge = 6.9
+
+["CLS-M5-1"]
+kind = "nut"
+thread = "M5"
+hole = 6.35
+min_sheet = 1.0
+min_edge = 7.1
+
+["CLS-M5-2"]
+kind = "nut"
+thread = "M5"
+hole = 6.35
+min_sheet = 1.4
+min_edge = 7.1
+
+["CLS-M6-1"]
+kind = "nut"
+thread = "M6"
+hole = 8.75
+min_sheet = 1.4
+min_edge = 8.6
+
+["CLS-M6-2"]
+kind = "nut"
+thread = "M6"
+hole = 8.75
+min_sheet = 2.3
+min_edge = 8.6
+
+["FH-M3"]
+kind = "stud"
+thread = "M3"
+hole = 3.0
+min_sheet = 1.0
+min_edge = 5.6
+
+["FH-M4"]
+kind = "stud"
+thread = "M4"
+hole = 4.0
+min_sheet = 1.0
+min_edge = 7.1
+
+["FH-M5"]
+kind = "stud"
+thread = "M5"
+hole = 5.0
+min_sheet = 1.0
+min_edge = 7.1
+
+["FH-M6"]
+kind = "stud"
+thread = "M6"
+hole = 6.0
+min_sheet = 1.6
+min_edge = 7.9
+
+["SO-M3"]
+kind = "standoff"
+thread = "M3"
+hole = 5.41
+min_sheet = 1.0
+min_edge = 6.0
+
+["SO-M4"]
+kind = "standoff"
+thread = "M4"
+hole = 7.14
+min_sheet = 1.0
+min_edge = 7.1

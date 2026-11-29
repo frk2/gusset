@@ -19,12 +19,13 @@ from .project import ProjectError, check_name, check_part_source, load_project
 from .provenance import ProvenanceError
 
 PART_TEMPLATE_HINT = (
-    "A part file starts with its provenance header, then build123d code, and assigns the final "
-    "shape to `result`:\n\n"
+    "A part file starts with its provenance header, builds with its process's builder "
+    "(PART.builder()) and assigns the builder's part to `result`:\n\n"
     "from build123d import *\n"
     "from gusset import made, Machined\n\n"
-    'PART = made(process=Machined(material="6061-T6"))\n\n'
-    "with BuildPart() as p:\n    Box(60, 40, 5)\n\nresult = p.part\n"
+    'PART = made(process=Machined(material="6061-T6", stock=(60, 40, 6), min_tool_diameter=6))\n\n'
+    "m = PART.builder()\nm.stock()\ntop = m.setup(\"top\", \"+Z\")\ntop.face(1)\n"
+    "top.drill(5.5, through=True, at=[(-24, -14), (24, 14)])\n\nresult = m.part()\n"
 )
 
 
@@ -49,8 +50,21 @@ def item_summary(item: dict[str, Any]) -> dict[str, Any]:
             out["traceback"] = item["traceback"]
     if item.get("warnings"):
         out["warnings"] = item["warnings"]
+    if "dfm_summary" in item:
+        out["dfm"] = {**item["dfm_summary"], "findings": [compact_finding(f) for f in item.get("dfm", [])]}
+        if item.get("dfm_error"):
+            out["dfm"]["error"] = item["dfm_error"]
+    if item.get("process_info"):
+        out["process_info"] = item["process_info"]
     if item.get("log"):
         out["log"] = item["log"][-2000:]
+    return out
+
+
+def compact_finding(f: dict[str, Any]) -> dict[str, Any]:
+    """A DFM finding without the geometry signatures (refs become ids)."""
+    out = {k: f[k] for k in ("rule", "severity", "message", "measured", "limit", "unit") if k in f}
+    out["refs"] = [r["id"] for r in f.get("refs", [])]
     return out
 
 
@@ -158,6 +172,48 @@ class ProjectService:
         shutil.move(str(path), history / f"{name}.{time.strftime('%Y%m%d-%H%M%S')}.deleted.py")
         self.regen([])
         return {"deleted": name}
+
+    def dfm(self, part: str) -> dict[str, Any]:
+        """The DFM results of a part's last build, rule by rule."""
+        from .processes.rules import SEVERITY_RANK, rules_for
+
+        self._part_path(part, must_exist=True)
+        item = self.results.get(part)
+        if item is None:
+            self.regen([part])
+            item = self.results.get(part)
+        if item is None or not item.get("ok"):
+            raise ServiceError(f"part {part!r} does not build: {(item or {}).get('error', 'not built')}")
+        prov = item.get("provenance") or {}
+        findings = item.get("dfm", [])
+        rules = []
+        for rule in rules_for(prov.get("process", "")):
+            mine = [f for f in findings if f["rule"] == rule.id]
+            worst = min((f["severity"] for f in mine), key=lambda s: SEVERITY_RANK[s], default=None)
+            rules.append({"rule": rule.id, "title": rule.title, "status": worst or "pass"})
+        return {
+            "part": part,
+            "process": prov.get("process"),
+            "tag": prov.get("tag"),
+            "summary": item.get("dfm_summary", {}),
+            "findings": findings,
+            "rules": rules,
+            "process_info": item.get("process_info", {}),
+            **({"error": item["dfm_error"]} if item.get("dfm_error") else {}),
+        }
+
+    def export(self, part: str, kind: str = "all") -> dict[str, Any]:
+        """Write a part's manufacturing files to exports/ (kind: all, step, dxf, bend_table,
+        setup_sheet, drawing, 3mf, stl)."""
+        self._part_path(part, must_exist=True)
+        try:
+            out = self.kernel.export(self.root, part, kind)
+        except KernelError as exc:
+            raise ServiceError(str(exc)) from exc
+        for f in out["files"]:
+            path = Path(f["path"]).resolve()
+            f["path"] = path.relative_to(self.root).as_posix() if path.is_relative_to(self.root) else str(path)
+        return out
 
     # --------------------------------------------------------------- helpers
     def _part_path(self, name: str, must_exist: bool) -> Path:

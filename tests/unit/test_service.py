@@ -40,7 +40,7 @@ def test_new_part_without_provenance_is_refused(service, demo_project):
 
 def test_edit_part_find_replace_and_history(service, demo_project):
     service.new_part("plate", PLATE_CODE)
-    out = service.edit_part("plate", find="L, W, T, INSET = 60, 40, 5, 6", replace="L, W, T, INSET = 80, 40, 5, 6")
+    out = service.edit_part("plate", find="stock=(60, 40, 5)", replace="stock=(80, 40, 5)")
     assert out["part"]["metrics"]["bbox"]["size"] == [80.0, 40.0, 5.0]
     assert list((demo_project / ".gusset" / "history").glob("plate.*.py"))
     with pytest.raises(ServiceError, match="matched 0 times"):

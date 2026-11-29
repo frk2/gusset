@@ -1,0 +1,63 @@
+# 3D printing DFM limits per technology, and printers' build volumes.
+#
+# max_overhang: steepest downward-facing surface (degrees from vertical) that prints without
+# support. 90 means powder-bed technologies that never need support.
+# max_bridge: longest horizontal span (mm) printed across two supports without support.
+# vertical_hole_offset: how much a vertical hole prints undersize (mm on the diameter).
+# horizontal_hole_max: largest horizontal hole (mm) whose roof prints without support.
+
+[technology.FDM]
+max_overhang = 45.0
+min_wall = 0.8
+max_bridge = 10.0
+vertical_hole_offset = 0.2
+horizontal_hole_max = 8.0
+printer = "generic_fdm"
+
+[technology.SLA]
+max_overhang = 60.0
+min_wall = 0.6
+max_bridge = 5.0
+vertical_hole_offset = 0.1
+horizontal_hole_max = 6.0
+printer = "generic_sla"
+
+[technology.SLS]
+max_overhang = 90.0
+min_wall = 0.8
+max_bridge = 1000.0
+vertical_hole_offset = 0.2
+horizontal_hole_max = 1000.0
+printer = "generic_sls"
+
+[technology.MJF]
+max_overhang = 90.0
+min_wall = 0.6
+max_bridge = 1000.0
+vertical_hole_offset = 0.15
+horizontal_hole_max = 1000.0
+printer = "generic_mjf"
+
+[printer.generic_fdm]
+name = "Generic FDM (250 x 210 x 220)"
+volume = [250.0, 210.0, 220.0]
+
+[printer.bambu_x1]
+name = "Bambu Lab X1 (256 x 256 x 256)"
+volume = [256.0, 256.0, 256.0]
+
+[printer.prusa_mk4]
+name = "Prusa MK4 (250 x 210 x 220)"
+volume = [250.0, 210.0, 220.0]
+
+[printer.generic_sla]
+name = "Generic SLA (145 x 145 x 185)"
+volume = [145.0, 145.0, 185.0]
+
+[printer.generic_sls]
+name = "Generic SLS (165 x 165 x 300)"
+volume = [165.0, 165.0, 300.0]
+
+[printer.generic_mjf]
+name = "Generic MJF (380 x 284 x 380)"
+volume = [380.0, 284.0, 380.0]

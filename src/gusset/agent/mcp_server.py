@@ -28,7 +28,8 @@ from .control import ENV_ADDRESS, ENV_TOKEN, ControlClient
 
 INSTRUCTIONS = (
     "Gusset CAD project tools. Parts are build123d files with a provenance header "
-    "(PART = made(process=...)); call list_project first for the file format and the current parts."
+    "(PART = made(process=...)) built with their process's builder (PART.builder()); every build runs "
+    "the process's DFM rules. Call list_project first for the file format and the current parts."
 )
 
 
@@ -113,21 +114,38 @@ def build_server(backend=None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def new_part(name: str, code: str) -> dict[str, Any]:
-        """Create parts/<name>.py from build123d code and build it. The code must start with its
-        provenance header `PART = made(process=...)` and assign the final shape to `result`.
-        Returns build status, errors, volume, bounding box and face count."""
+        """Create parts/<name>.py and build it. The code starts with its provenance header
+        `PART = made(process=...)`, builds with that process's builder (`b = PART.builder()`) and
+        assigns `result = b.part()`. Returns build status, errors, metrics and the DFM summary
+        (errors, warnings, info and each finding)."""
         return call("new_part", name=name, code=code)
 
     @server.tool(structured_output=True)
     def edit_part(name: str, code: str | None = None, find: str | None = None, replace: str | None = None) -> dict[str, Any]:
         """Change parts/<name>.py and rebuild it. Pass the whole new `code`, or `find` (an exact,
-        unique snippet) and `replace`. The previous version is kept in .gusset/history."""
+        unique snippet) and `replace`. The previous version is kept in .gusset/history. Returns
+        the build result with its DFM summary."""
         return call("edit_part", name=name, code=code, find=find, replace=replace)
 
     @server.tool(structured_output=True)
     def regen(parts: list[str] | None = None) -> dict[str, Any]:
-        """Rebuild the named parts, or the whole project (parts and components) when omitted."""
+        """Rebuild the named parts, or the whole project (parts and components) when omitted.
+        Each built part carries its DFM summary."""
         return call("regen", parts=parts)
+
+    @server.tool(structured_output=True)
+    def dfm(part: str) -> dict[str, Any]:
+        """The design-for-manufacturing results of a part: every rule of its process with
+        pass/info/warning/error, and each finding with its rule id, severity, message, measured
+        value, limit and the faces/edges involved (selection references)."""
+        return call("dfm", part=part)
+
+    @server.tool(structured_output=True)
+    def export(part: str, kind: str = "all") -> dict[str, Any]:
+        """Write a part's manufacturing files to exports/. kind: all, or per process -
+        sheet metal: step, dxf (flat pattern), bend_table; machined: step, setup_sheet;
+        turned: step, drawing (SVG), dxf (profile); printed: 3mf, stl (print orientation), step."""
+        return call("export", part=part, kind=kind)
 
     @server.tool(structured_output=False)
     def render_view(view: str = "current", width: int = 800, height: int = 600) -> Image:

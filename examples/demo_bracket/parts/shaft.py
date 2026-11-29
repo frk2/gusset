@@ -5,11 +5,11 @@ from gusset import Turned, made
 
 PART = made(process=Turned(material="303 stainless", bar_diameter=12, max_length=60))
 
-with BuildPart() as shaft:
-    with BuildSketch(Plane.XZ):
-        Polygon((0, 0), (5, 0), (5, 40), (4, 40), (4, 52), (0, 52), align=None)
-    revolve(axis=Axis.Z)
-    chamfer(shaft.edges().group_by(Axis.Z)[0], length=0.5)
-    chamfer(shaft.edges().group_by(Axis.Z)[-1], length=0.5)
+t = PART.builder()
+t.steps([(10, 40), (8, 12)])  # (diameter, length) along +Z from z = 0
+t.chamfer_end("start", 0.5)
+t.chamfer_end("end", 0.5)
+t.groove(z=34, width=1.1, depth=0.6)  # retaining-ring groove above the bearing
+t.flat(43, 52, depth=0.8)  # D-flat for the knob's set screw
 
-result = shaft.part
+result = t.part()

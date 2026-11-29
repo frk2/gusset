@@ -1,6 +1,6 @@
 {
  "base_plate": {
-  "area": 12390.623814,
+  "area": 12310.299764,
   "bbox": {
    "max": [
     40.0,
@@ -18,12 +18,12 @@
     8.0
    ]
   },
-  "edges": 42,
-  "faces": 17,
+  "edges": 58,
+  "faces": 25,
   "solids": 1,
   "valid": true,
-  "vertices": 28,
-  "volume": 34036.407407
+  "vertices": 36,
+  "volume": 34002.396714
  },
  "bearing_6000": {
   "area": 2897.360218,
@@ -52,17 +52,17 @@
   "volume": 2564.855179
  },
  "bracket": {
-  "area": 4301.46348,
+  "area": 4228.028752,
   "bbox": {
    "max": [
-    40.0,
+    0.0,
     15.0,
     30.0
    ],
    "min": [
-    -0.0,
+    -40.0,
     -15.0,
-    -0.0
+    0.0
    ],
    "size": [
     40.0,
@@ -70,12 +70,12 @@
     30.0
    ]
   },
-  "edges": 30,
-  "faces": 12,
+  "edges": 33,
+  "faces": 13,
   "solids": 1,
   "valid": true,
-  "vertices": 20,
-  "volume": 2967.768245
+  "vertices": 22,
+  "volume": 2882.650719
  },
  "knob": {
   "area": 2820.093616,
@@ -130,7 +130,7 @@
   "volume": 424.217299
  },
  "shaft": {
-  "area": 1698.096222,
+  "area": 1729.422211,
   "bbox": {
    "max": [
     5.0,
@@ -148,11 +148,11 @@
     52.0
    ]
   },
-  "edges": 10,
-  "faces": 7,
+  "edges": 16,
+  "faces": 11,
   "solids": 1,
   "valid": true,
-  "vertices": 6,
-  "volume": 3737.971659
+  "vertices": 10,
+  "volume": 3718.507897
  }
 }

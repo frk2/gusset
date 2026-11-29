@@ -77,14 +77,18 @@ class SheetMetal(Process):
 
     material: str
     thickness: float
-    bend_radius: float | None = None
-    k_factor: float = 0.44
+    bend_radius: float | None = None  # default inside radius; None = the material minimum
+    k_factor: float | None = None  # None = the material's K-factor from sheet_metal.toml
 
     def validate(self) -> None:
         _text("SheetMetal.material", self.material)
         _positive("SheetMetal.thickness", self.thickness)
         _positive("SheetMetal.bend_radius", self.bend_radius, optional=True)
-        _require(0 < self.k_factor < 1, f"SheetMetal.k_factor must be in (0, 1), got {self.k_factor!r}")
+        _require(
+            self.k_factor is None
+            or (isinstance(self.k_factor, (int, float)) and not isinstance(self.k_factor, bool) and 0 < self.k_factor < 1),
+            f"SheetMetal.k_factor must be in (0, 1), got {self.k_factor!r}",
+        )
 
 
 @dataclass(frozen=True)
@@ -173,6 +177,13 @@ class MadePart:
 
     def to_dict(self) -> dict[str, Any]:
         return {"kind": "made", "description": self.description, **self.process.to_dict()}
+
+    def builder(self):
+        """The builder of this part's process (``SheetMetalBuilder``, ``MachinedBuilder``,
+        ``TurnedBuilder`` or ``PrintedBuilder``). A made part's ``result`` must come from it."""
+        from .processes import builder_for
+
+        return builder_for(self)
 
 
 def made(process: Process, description: str = "") -> MadePart:

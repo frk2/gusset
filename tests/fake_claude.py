@@ -22,15 +22,15 @@ PLATE_CODE = '''\
 from build123d import *
 from gusset import made, Machined
 
-PART = made(process=Machined(material="6061-T6"), description="60x40x5 plate, four M5 clearance holes")
+PART = made(process=Machined(material="6061-T6", stock=(60, 40, 5)), description="60x40x5 plate, four M5 clearance holes")
 
 L, W, T, INSET = 60, 40, 5, 6
-with BuildPart() as plate:
-    Box(L, W, T, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    with Locations(*[(x, y) for x in (-L / 2 + INSET, L / 2 - INSET) for y in (-W / 2 + INSET, W / 2 - INSET)]):
-        Cylinder(5.5 / 2, T, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
+m = PART.builder()
+m.stock()
+top = m.setup("top", "+Z")
+top.drill(5.5, through=True, at=[(x, y) for x in (-L / 2 + INSET, L / 2 - INSET) for y in (-W / 2 + INSET, W / 2 - INSET)])
 
-result = plate.part
+result = m.part()
 '''
 
 BAD_CODE = '''\

@@ -102,7 +102,7 @@ def test_demo_project_is_dfm_clean(kernel, demo_project):
         assert item["dfm_summary"]["errors"] == 0, (item["name"], item["dfm"])
         assert not item.get("dfm_error")
     bracket = next(i for i in parts if i["name"] == "bracket")
-    assert bracket["flat"]["size"][1] == 30 and bracket["flat"]["bends"] == 1
+    assert bracket["flat"]["size"][1] == 56 and bracket["flat"]["bends"] == 1  # 56 wide: bolts on the 40 mm hole pitch
 
 
 def test_violations_project_fires_every_rule(kernel, tmp_path, evidence_dir):

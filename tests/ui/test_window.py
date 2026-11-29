@@ -76,7 +76,7 @@ def test_body_and_edge_filters(qtbot, demo_project, fake_cli):
     w.filter_buttons["body"].setChecked(False)
     w.filter_buttons["edge"].setChecked(True)
     w.viewer.clear_selection()
-    click_point(w, "base_plate", (0, -30, 8))  # middle of the top front edge
+    click_point(w, "base_plate", (0, -29.5, 8))  # middle of the top front edge (top of the 0.5 mm chamfer)
     sel = w.controller.selection
     assert len(sel) == 1 and sel[0]["topology"] == "edge" and sel[0]["geometry"]["type"] == "line"
 

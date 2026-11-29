@@ -437,7 +437,7 @@ dev = [
 requires-dist = [
     { name = "bd-warehouse", specifier = ">=0.4" },
     { name = "build123d", specifier = "==0.13.*" },
-    { name = "mcp", specifier = ">=1.10" },
+    { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pyside6-essentials", specifier = ">=6.8" },
 ]
 

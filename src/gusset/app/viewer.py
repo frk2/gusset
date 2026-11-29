@@ -288,6 +288,10 @@ class ViewerCore:
         out = {}
         for i in range(1, info.Extent() + 1):
             out[info.FindKey(i).ToCString()] = info.FindFromIndex(i).ToCString()
+        from ..qtenv import loaded_opengl_module
+
+        if module := loaded_opengl_module():
+            out["opengl32"] = module
         return out
 
 

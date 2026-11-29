@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 40
     env:
       PYTHONIOENCODING: utf-8
+      GUSSET_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       QT_DEBUG_PLUGINS: "0"
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +59,7 @@ jobs:
             Write-Host "Mesa DLLs copied to $t"
           }
           "GALLIUM_DRIVER=llvmpipe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "GUSSET_OPENGL_DLL=$PWD\.venv\Scripts\opengl32.dll" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: gusset-verify (Linux, Xvfb)
         if: runner.os == 'Linux'

@@ -48,6 +48,14 @@ def test_face_selection_becomes_chips(qtbot, demo_project, evidence_dir, fake_cl
     assert w.controller.selection[1]["geometry"]["type"] == "cylinder"
     assert w.agent.chips.isVisible() and w.agent.chip_layout.count() == 2
     assert "2 selected" in w.selection_label.text()
+    # chips wrap into rows and stay fully visible even in a narrow agent panel
+    w.agent.setFixedWidth(260)
+    qtbot.wait(100)
+    chips = [w.agent.chip_layout.itemAt(i).widget() for i in range(w.agent.chip_layout.count())]
+    assert all(c.geometry().bottom() < w.agent.chips.height() for c in chips)
+    assert len({c.geometry().top() for c in chips}) == 2  # two rows
+    w.agent.setMinimumWidth(0)
+    w.agent.setMaximumWidth(16777215)
     capture_window(w, w.viewer, evidence_dir / "ui-face-selection.png")
     # Ctrl+click again removes it
     click_point(w, "shaft", (0, 0, 20), toggle=True)

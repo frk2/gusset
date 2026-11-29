@@ -81,6 +81,21 @@ class FlowLayout(QLayout):
         return y + line - rect.y()
 
 
+class ChipArea(QWidget):
+    """Holds the chips; grows to fit however many rows they wrap into."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.flow = FlowLayout(self)
+
+    def refit(self) -> None:
+        self.setFixedHeight(max(0, self.flow.heightForWidth(max(1, self.width()))))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.refit()
+
+
 class MessageBox(QPlainTextEdit):
     submitted = Signal()
 
@@ -130,10 +145,10 @@ class AgentPanel(QWidget):
         self.transcript.setObjectName("transcript")
         self.transcript.setOpenExternalLinks(True)
 
-        self.chips = QWidget()
+        self.chips = ChipArea()
         self.chips.setObjectName("chips")
-        self.chip_layout = FlowLayout(self.chips)
-        self.chips.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.chip_layout = self.chips.flow
+        self.chips.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
         self.input = MessageBox()
         self.input.setObjectName("agentInput")
@@ -193,7 +208,9 @@ class AgentPanel(QWidget):
             chip.setToolTip(json.dumps(ref, indent=1))
             chip.clicked.connect(lambda _=False, rid=ref.get("id"): self.chipRemoved.emit(rid))
             self.chip_layout.addWidget(chip)
+            chip.show()  # a hidden widget has no size hint, and refit() below needs it
         self.chips.setVisible(bool(refs))
+        self.chips.refit()
         self.hint.setText(f"{len(refs)} selected · sent with your message" if refs else "Select bodies, faces or edges to point at them.")
 
     # ----------------------------------------------------------- transcript

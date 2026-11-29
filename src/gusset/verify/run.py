@@ -54,9 +54,11 @@ def repo_root() -> Path:
 
 
 def git_commit(root: Path) -> str:
+    if os.environ.get("GUSSET_COMMIT"):
+        return os.environ["GUSSET_COMMIT"][:12]
     try:
         sha = subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=root, capture_output=True, text=True).stdout.strip()
         return sha + ("+dirty" if dirty else "")
     except OSError:
         return "unknown"
@@ -141,7 +143,7 @@ def gl_summary(out: Path) -> dict[str, str]:
     p = out / "gl-info.json"
     if p.exists():
         info = json.loads(p.read_text())
-        return {k: info.get(k, "") for k in ("GLvendor", "GLdevice", "GLversion")}
+        return {k: info.get(k, "") for k in ("GLvendor", "GLdevice", "GLversion", "opengl32")}
     return {}
 
 
@@ -149,7 +151,8 @@ def write_report(out: Path, meta: dict[str, Any], steps: list[dict[str, Any]]) -
     (out / "report.json").write_text(json.dumps({"meta": meta, "steps": steps}, indent=1))
     lines = ["# gusset-verify report", "",
              f"- commit: `{meta['commit']}`", f"- when: {meta['when']}", f"- host: {meta['platform']} · Python {meta['python']}",
-             f"- OpenGL: {meta['gl'].get('GLdevice', 'not used')} ({meta['gl'].get('GLversion', '')})",
+             f"- OpenGL: {meta['gl'].get('GLdevice', 'not used')} ({meta['gl'].get('GLversion', '')})"
+             + (f" via `{meta['gl']['opengl32']}`" if meta["gl"].get("opengl32") else ""),
              f"- options: {', '.join(meta['options']) or 'default'}", "",
              "| step | result | passed | failed | skipped | time |", "|---|---|---|---|---|---|"]
     for s in steps:

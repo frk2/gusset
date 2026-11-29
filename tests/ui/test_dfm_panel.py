@@ -42,7 +42,10 @@ def test_clicking_a_result_highlights_its_faces(qtbot, violations_project, fake_
     i = _row_index(w, "sheet.hole_to_bend")
     finding = panel.rows[i]
     row = panel.findings.topLevelItem(i)
+    panel.findings.scrollToItem(row)  # small screens (CI) show only a few rows
+    qtbot.wait(50)
     rect = panel.findings.visualItemRect(row)
+    assert rect.isValid() and panel.findings.viewport().rect().contains(rect.center())
     qtbot.mouseClick(panel.findings.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
     core = w.viewer.core
     assert [ref for ref, _ in core.highlights] == [r["id"] for r in finding["refs"]]

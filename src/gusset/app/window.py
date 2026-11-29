@@ -183,6 +183,7 @@ class MainWindow(QMainWindow):
             self.filter_buttons[kind] = btn
         self.selection_label = QLabel("")
         self.selection_label.setStyleSheet("color:#6b6860; font-size:11px; padding-left:8px")
+        self.selection_label.setMinimumWidth(self.selection_label.fontMetrics().horizontalAdvance("99 selected") + 16)
         layout.addWidget(self.selection_label)
         clear = QToolButton(text="Clear")
         clear.clicked.connect(self.viewer.clear_selection)
@@ -320,7 +321,9 @@ class MainWindow(QMainWindow):
             self.flat_view.add(name)
         else:
             self.flat_view.discard(name)
-        self._display(fit=True)
+        self._display(fit=not on)
+        if on and self.viewer.core is not None:
+            self.viewer.core.fit_to([name])
         self._show_item(name)
         if on:
             flat = item["flat"]

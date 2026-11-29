@@ -50,7 +50,7 @@ def test_sheet_exports(kernel, demo, evidence_dir):
     _step_matches(evidence_dir / "exports" / "bracket.step", built["bracket"])
     doc = ezdxf.readfile(evidence_dir / "exports" / "bracket-flat.dxf")
     assert {e.dxf.layer for e in doc.modelspace()} == {"CUT", "BEND"}
-    assert "| bend1 | base | flange1 | 90°" in (evidence_dir / "exports" / "bracket-bends.md").read_text()
+    assert "| bend1 | base | flange1 | 90°" in (evidence_dir / "exports" / "bracket-bends.md").read_text(encoding="utf-8")
     assert out["flat_size"] == built["bracket"]["flat"]["size"]
 
 
@@ -59,9 +59,9 @@ def test_machined_exports(kernel, demo, evidence_dir):
     out = kernel.export(root, "base_plate", "all", evidence_dir / "exports")
     assert {f["name"] for f in out["files"]} == {"base_plate.step", "base_plate-setup.md", "base_plate-setup.json"}
     _step_matches(evidence_dir / "exports" / "base_plate.step", built["base_plate"])
-    sheet = (evidence_dir / "exports" / "base_plate-setup.md").read_text()
+    sheet = (evidence_dir / "exports" / "base_plate-setup.md").read_text(encoding="utf-8")
     assert "## Setup 1: top (tool from +Z)" in sheet and "drill Ø5.5 x through" in sheet and "Ø14 drill" in sheet
-    data = json.loads((evidence_dir / "exports" / "base_plate-setup.json").read_text())
+    data = json.loads((evidence_dir / "exports" / "base_plate-setup.json").read_text(encoding="utf-8"))
     assert data["stock"] == [85.0, 65.0, 10.0] and data["setups"][0]["approach"] == "+Z"
 
 
@@ -80,8 +80,8 @@ def test_turned_exports(kernel, demo, evidence_dir):
 def test_printed_exports_are_in_print_orientation(kernel, demo, evidence_dir, tmp_path):
     root, built = demo
     # print the knob upside down (-Z up): the export must be flipped and still sit on the bed
-    src = (root / "parts" / "knob.py").read_text().replace('p.orient("+Z")', 'p.orient("-Z")')
-    (root / "parts" / "knob_flipped.py").write_text(src)
+    src = (root / "parts" / "knob.py").read_text(encoding="utf-8").replace('p.orient("+Z")', 'p.orient("-Z")')
+    (root / "parts" / "knob_flipped.py").write_text(src, encoding="utf-8")
     kernel.build(root, parts=["knob_flipped"], components=False)
     out = kernel.export(root, "knob_flipped", "all", evidence_dir / "exports")
     assert {f["name"] for f in out["files"]} == {"knob_flipped.3mf", "knob_flipped.stl", "knob_flipped.step"}

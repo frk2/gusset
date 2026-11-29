@@ -33,8 +33,8 @@ def test_live_plate_turn(qtbot, demo_project, evidence_dir, monkeypatch):
     capture_window(w, w.viewer, evidence_dir / "agent-live-plate.png")
     assert len(new) == 1, f"expected one new part, got {new}\n{transcript}"
     part = w.items[new[0]]
-    (evidence_dir / "agent-live-part.json").write_text(json.dumps(part, indent=1, default=str))
-    (evidence_dir / "agent-live-part.py").write_text((demo_project / "parts" / f"{new[0]}.py").read_text())
+    (evidence_dir / "agent-live-part.json").write_text(json.dumps(part, indent=1, default=str), encoding="utf-8")
+    (evidence_dir / "agent-live-part.py").write_text((demo_project / "parts" / f"{new[0]}.py").read_text(encoding="utf-8"), encoding="utf-8")
     assert part["ok"] and part["provenance"]["tag"] == "MACHINED"
     assert sorted(part["metrics"]["bbox"]["size"]) == [5.0, 40.0, 60.0]
     assert part["metrics"]["faces"] >= 10  # 6 box faces + 4 hole walls
@@ -65,8 +65,8 @@ def test_live_sheet_bracket_is_dfm_clean_with_dxf(qtbot, demo_project, evidence_
     assert len(new) == 1, f"expected one new part, got {new}\n{transcript}"
     name = new[0]
     part = w.items[name]
-    (evidence_dir / "agent-live-bracket.json").write_text(json.dumps(part, indent=1, default=str))
-    (evidence_dir / "agent-live-bracket.py").write_text((demo_project / "parts" / f"{name}.py").read_text())
+    (evidence_dir / "agent-live-bracket.json").write_text(json.dumps(part, indent=1, default=str), encoding="utf-8")
+    (evidence_dir / "agent-live-bracket.py").write_text((demo_project / "parts" / f"{name}.py").read_text(encoding="utf-8"), encoding="utf-8")
     w.tree.setCurrentItem(w.tree.rows[name])
     w.viewer.core.fit_to([name])
     capture_window(w, w.viewer, evidence_dir / "agent-live-bracket.png")

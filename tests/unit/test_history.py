@@ -9,7 +9,7 @@ from gusset.history import History, HistoryError
 def root(tmp_path):
     (tmp_path / "parts").mkdir()
     (tmp_path / "parts" / "a.py").write_bytes(b"a = 1\r\n# crlf and \xc3\xa9 kept\n")
-    (tmp_path / "assembly.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "assembly.py").write_bytes(b"x = 1\n")  # bytes: write_text would make CRLF on Windows
     return tmp_path
 
 

@@ -19,6 +19,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import re
 import shutil
 import threading
 import time
@@ -302,6 +303,9 @@ class BridgeToolsMixin:
         target = instances[plan.target["component"]]
         used = {p.name for p in self.project.parts} | {c.name for c in self.project.components} | set(instances)
         name = spec.get("name") or f"{plan.target['component']}_{SUFFIX.get(template, 'bridge')}"
+        name = re.sub(r"[^a-z0-9_]+", "_", str(name).strip().lower()).strip("_")[:60]  # "Stiff Z-bracket" too
+        if name and not name[0].isalpha():
+            name = f"bridge_{name}"
         if not NAME_RE.match(name):
             raise BridgeError(f"invalid part name {name!r}")
         base, n = name, 2

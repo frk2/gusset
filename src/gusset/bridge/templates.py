@@ -168,7 +168,9 @@ def sheet_z_bracket(plan: Plan, p: dict[str, Any]) -> Draft:
     sc = _screw(screw)
     if plan.seat_upright:
         seat = _seat_dims(plan)
-        rad, hole = seat["r"], seat["relief"]
+        rad, hole = seat["r"], float(p.get("seat_hole") or seat["relief"])
+        if hole >= 2 * rad - 2:
+            raise BridgeError(f"seat_hole {hole:g} mm leaves no flange under the Ø{2 * rad:g} seat")
     else:
         rad, hole = 15.0, 0.0
     width = float(p.get("width") or max(2 * rad + 8, 30.0))
@@ -240,7 +242,9 @@ def machined_block(plan: Plan, p: dict[str, Any]) -> Draft:
     if plan.seat_upright:
         seat = _seat_dims(plan)
         depth = float(p.get("seat_depth") or min(6.0, round(seat["height"] * 0.75, 1)))
-        a = math.ceil((seat["d"] + 2 * wall) / 2) * 2
+        a = float(p.get("column") or math.ceil((seat["d"] + 2 * wall) / 2) * 2)
+        if a < seat["d"] + 2 * 1.5:
+            raise BridgeError(f"column {a:g} mm leaves less than 1.5 mm of wall around the Ø{seat['d']:g} seat")
     else:
         seat, depth, a = None, 0.0, float(p.get("column") or 30)
     foot_t = float(p.get("foot_thickness") or 8)
@@ -279,7 +283,7 @@ def machined_block(plan: Plan, p: dict[str, Any]) -> Draft:
         notes.append(f"the footprint still meets the keep-out of {', '.join(hits)}")
     return Draft("machined_block", p.get("name", ""), "machined", mat, desc, code,
                  holes=[{"at": h, "size": screw} for h in holes],
-                 params={"material": mat, "column": a, "seat_depth": depth, "foot_thickness": foot_t,
+                 params={"material": mat, "column": a, "wall": wall, "seat_depth": depth, "foot_thickness": foot_t,
                          "foot_axis": axis, "tool": tool, "screw": screw}, notes=notes)
 
 
@@ -296,7 +300,9 @@ def printed_tower(plan: Plan, p: dict[str, Any]) -> Draft:
     if plan.seat_upright:
         seat = _seat_dims(plan)
         depth = float(p.get("seat_depth") or min(6.0, round(seat["height"] * 0.75, 1)))
-        od = seat["d"] + 2 * wall
+        od = float(p.get("od") or seat["d"] + 2 * wall)
+        if od < seat["d"] + 2 * 2.0:
+            raise BridgeError(f"od {od:g} mm leaves less than 2 mm of printed wall around the Ø{seat['d']:g} seat")
     else:
         seat, depth, od = None, 0.0, float(p.get("column") or 30)
     foot_t = float(p.get("foot_thickness") or 6)
@@ -340,7 +346,7 @@ def printed_tower(plan: Plan, p: dict[str, Any]) -> Draft:
         notes.append(f"the footprint still meets the keep-out of {', '.join(hits)}")
     return Draft("printed_tower", p.get("name", ""), "printed", mat, desc, code,
                  holes=[{"at": h, "size": screw} for h in holes],
-                 params={"material": mat, "od": od, "seat_depth": depth, "foot_thickness": foot_t, "foot_axis": axis,
+                 params={"material": mat, "od": od, "wall": wall, "seat_depth": depth, "foot_thickness": foot_t, "foot_axis": axis,
                          "infill": infill, "screw": screw}, notes=notes)
 
 
@@ -389,7 +395,12 @@ def draft(name: str, ctx: dict[str, Any], params: dict[str, Any] | None = None, 
     if name not in TEMPLATES:
         raise BridgeError(f"no template {name!r}; templates: {', '.join(TEMPLATES)}")
     plan = Plan(ctx, supported)
-    return TEMPLATES[name][1](plan, dict(params or {}))
+    params = dict(params or {})
+    d = TEMPLATES[name][1](plan, params)
+    unknown = sorted(set(params) - set(d.params) - {"name"})
+    if unknown:
+        raise BridgeError(f"{name} has no parameter {', '.join(unknown)}; its parameters: {', '.join(sorted(d.params))}")
+    return d
 
 
 def applicable(ctx: dict[str, Any]) -> list[dict[str, Any]]:

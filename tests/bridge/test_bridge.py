@@ -251,3 +251,21 @@ def test_tube_strut_welds_between_made_plates(tmp_path, kernel, evidence_dir):
     assert v["fasteners"] == [] and v["changes"] == [] and v["flex_mm"] > 0
     rep = service.apply_bridge("A")
     assert rep["checks"]["floating"] == [] and rep["checks"]["interference"] == []
+
+
+def test_template_params_are_honoured_or_refused(bridge_project, kernel):
+    """The agent's parameters change the part (a wider column, a bigger tower); unknown ones are refused."""
+    from gusset.bridge import templates as tpl
+    from gusset.bridge.context import BridgeError
+
+    service = ProjectService(bridge_project, kernel)
+    service.regen()
+    ctx = service._context(SELECTION, None)
+    assert tpl.draft("machined_block", ctx, {"column": 40}).params["column"] == 40
+    assert "Rectangle(40, 40)" in tpl.draft("machined_block", ctx, {"column": 40}).code
+    assert tpl.draft("printed_tower", ctx, {"od": 40}).params["od"] == 40
+    assert tpl.draft("sheet_z_bracket", ctx, {"thickness": 3.175}).params["thickness"] == 3.175
+    with pytest.raises(BridgeError, match="has no parameter colour"):
+        tpl.draft("printed_tower", ctx, {"colour": "red"})
+    with pytest.raises(BridgeError, match="less than 1.5 mm of wall"):
+        tpl.draft("machined_block", ctx, {"column": 27})

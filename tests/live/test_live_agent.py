@@ -332,7 +332,7 @@ def test_live_part_not_in_catalog_asks_for_the_step(qtbot, plate_project, my_lib
     tools = _tools(transcript)
     assert "catalog_search" in tools, transcript
     assert "import_step" not in tools and not any(t.lower().startswith("web") for t in tools), tools
-    reply = "\n".join(line for line in transcript.splitlines() if line.startswith("assistant:")).lower()
+    reply = "\n".join(e["text"] for e in w.agent.entries if e["role"] == "assistant").lower()
     assert "mcmaster" in reply and "step" in reply and "download" in reply, reply
     assert "6205" in reply
     assert not [c for c in (plate_project / "components").iterdir()] if (plate_project / "components").exists() else True

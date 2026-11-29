@@ -238,8 +238,8 @@ def score(e: Entry, q: Query) -> tuple[float, dict[str, Any], list[str]]:
             s -= 3
     # bore, OD, width, shaft diameter
     bores = [specs.get(k) for k in ("bore", "bore_a", "bore_b", "id", "shaft", "diameter") if specs.get(k) is not None]
-    for want, have, label in ((q.bore, bores, "bore"), (q.shaft, bores + [specs.get("shaft")], "shaft"),
-                              (q.od, [specs.get("od")], "OD"), (q.width, [specs.get("width")], "width")):
+    for want, have, label, weight in ((q.bore, bores, "bore", 1.0), (q.shaft, bores + [specs.get("shaft")], "shaft", 1.0),
+                                      (q.od, [specs.get("od")], "OD", 0.4), (q.width, [specs.get("width")], "width", 0.4)):
         if want is None:
             continue
         have = [h for h in have if isinstance(h, (int, float))]
@@ -251,7 +251,8 @@ def score(e: Entry, q: Query) -> tuple[float, dict[str, Any], list[str]]:
             s += 10
             why.append(f"{label} {want:g}")
         else:
-            s -= min(10.0, 2.5 * best)
+            # the nearest size first, however far: a bore of 50 beats 10 when 75 was asked
+            s -= min(10.0, 2.5 * best) + weight * max(0.0, best - 4.0)
     if q.nema is not None:
         if specs.get("frame") == q.nema:
             s += 14
@@ -291,8 +292,8 @@ def search(query: str, category: str | None = None, limit: int | None = None) ->
         if category and e.category != category and e.family != category:
             continue
         sc, choices, why = score(e, q)
-        if sc <= 0:
-            continue
+        if sc <= 0 and not (q.categories and e.category in q.categories):
+            continue  # the asked-for category stays listed, nearest first, however far
         scored.append((sc, e, choices, why))
     scored.sort(key=lambda r: (-r[0], r[1].family, r[1].size))
     out = []
@@ -308,8 +309,32 @@ def search(query: str, category: str | None = None, limit: int | None = None) ->
         missing = unmatched(e, q, why)
         if missing:
             row["unmatched"] = missing
+        gap = size_gap(e, q)
+        if gap:
+            row["far"] = gap
         out.append(row)
     return out
+
+
+FAR = 0.15  # a stated size more than 15 % (and 2 mm) from the entry's is "nothing close"
+
+
+def size_gap(e: Entry, q: Query) -> str | None:
+    """When the query states a size (bore, shaft, OD) and this entry is nowhere near it, what
+    was asked and what is nearest: "bore 75 mm (the nearest here is 50 mm)"."""
+    specs = e.specs
+    for want, keys, label in ((q.bore, ("bore", "bore_a", "bore_b", "id", "shaft", "diameter"), "bore"),
+                              (q.shaft, ("bore", "bore_a", "bore_b", "shaft", "diameter"), "shaft"),
+                              (q.od, ("od",), "OD")):
+        if want is None:
+            continue
+        have = [float(specs[k]) for k in keys if isinstance(specs.get(k), (int, float))]
+        if not have:
+            continue
+        near = min(have, key=lambda h: abs(h - want))
+        if abs(near - want) > max(2.0, FAR * want):
+            return f"{label} {want:g} mm (the nearest here is {near:g} mm)"
+    return None
 
 
 def describe_query(query: str) -> dict[str, Any]:

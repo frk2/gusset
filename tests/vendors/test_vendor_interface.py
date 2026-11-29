@@ -157,6 +157,11 @@ def test_mcmaster_import_is_gitignored_and_refetched(service, plate_project, ste
     try:
         s2 = ProjectService(clone, kernel)
         s2.regen()
+        # not downloaded is a state, not a build error: placed from its frames, no error finding
+        assert s2.results[comp]["missing_model"] and s2.results[comp]["error_kind"] == "missing_model"
+        inst = next(i for i in s2.assembly["instances"] if i["source"] == comp)
+        assert inst["ok"] and inst["missing_model"] and s2.assembly["summary"]["errors"] == 0
+        assert any(f["rule"] == "assembly.source" and f["severity"] == "info" for f in s2.assembly["findings"])
         (missing,) = s2.missing_vendor_models()
         assert missing["component"] == comp and missing["part_number"] == "12345A678" and missing["can_fetch"]
         assert missing["product_url"] == "https://www.mcmaster.com/12345A678/"

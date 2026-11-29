@@ -84,6 +84,11 @@ def _side_frame(ref: Ref, src: _Src, joint: Joint, findings: list, side: str) ->
                                      joint=joint.name))
             return None
         return dict(fr)
+    if src.shape is None:
+        findings.append(_finding("assembly.frame_lost", "error",
+                                 f"{where}: {ref.instance}'s model is not downloaded, so its {ref.kind} {ref.index} "
+                                 "cannot be found; re-fetch the model (or use a named frame)", joint=joint.name))
+        return None
     found = find(src.shape, ref.kind, ref.index, ref.signature)
     if found["status"] == "lost":
         cands = found.get("candidates") or []
@@ -119,6 +124,11 @@ def _side_frame(ref: Ref, src: _Src, joint: Joint, findings: list, side: str) ->
 
 def _fasten_frame(joint: Joint, src: _Src, findings: list) -> dict[str, Any] | None:
     hole: Ref = joint.a
+    if src.shape is None:
+        findings.append(_finding("assembly.frame_lost", "error",
+                                 f"fasten {joint.name!r}: {hole.instance}'s model is not downloaded; re-fetch it",
+                                 joint=joint.name))
+        return None
     found = find(src.shape, hole.kind, hole.index, hole.signature)
     if found["status"] == "lost":
         findings.append(_finding("assembly.frame_lost", "error",
@@ -279,7 +289,15 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         else:
             item = src.item
             entry.update(kind=item.get("kind"), provenance=item.get("provenance") or {})
-            if not item.get("ok") or src.shape is None:
+            if item.get("missing_model"):
+                # git-ignored vendor CAD not downloaded on this machine: placed from its [frames]
+                # (joints and DOF count), left out of the interference checks until it is back
+                entry.update(ok=True, missing_model=True, frames=sorted(src.frames))
+                findings.append(_finding("assembly.source", "info",
+                                         f"{inst.name}: {inst.source}'s model is not downloaded (git-ignored vendor "
+                                         "CAD); it is placed from its frames and left out of the interference checks "
+                                         "until it is re-fetched", components=[inst.name]))
+            elif not item.get("ok") or src.shape is None:
                 findings.append(_finding("assembly.source", "error",
                                          f"{inst.name}: {inst.source} does not build: "
                                          f"{(item.get('error') or 'error').splitlines()[0]}"))
@@ -471,10 +489,11 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         if jd["status"] in ("ok", "loop_ok", "loop") and jd["name"] not in loops and "parent" not in jd:
             jd["status"] = "unreached"  # both sides floating: solved later when connected
 
-    shapes = {n: sources[asm.instances[n].source].shape for n in placements}
+    shapes = {n: sources[asm.instances[n].source].shape for n in placements
+              if sources[asm.instances[n].source].shape is not None}  # not a model that is not downloaded
     interfering: set[tuple[str, str]] = set()
     t1 = time.perf_counter()
-    located = {n: _located(shapes[n], placements[n]) for n in placements}
+    located = {n: _located(shapes[n], placements[n]) for n in placements if n in shapes}
     boxes = {n: _bbox(s) for n, s in located.items()}
     names = sorted(located)
     # fastened library screws: their axis in world coordinates and their major radius
@@ -537,12 +556,12 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
             hits: dict[tuple[str, str], dict[str, Any]] = {}
             for vals in tried:
                 poses = pose.repose(solved, {jd["name"]: vals})
-                moved = {m: _located(shapes[m], poses[m]) for m in movers if m in poses}
+                moved = {m: _located(shapes[m], poses[m]) for m in movers if m in poses and m in shapes}
                 mboxes = {m: _bbox(sh) for m, sh in moved.items()}
                 for m, sh in moved.items():
                     for st in static:
                         pair = tuple(sorted((m, st)))
-                        if pair in interfering or mboxes[m].IsOut(boxes[st]):
+                        if st not in boxes or pair in interfering or mboxes[m].IsOut(boxes[st]):
                             continue
                         hit = overlap(sh, located[st])
                         if hit:

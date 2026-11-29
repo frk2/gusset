@@ -398,7 +398,7 @@ class MainWindow(QMainWindow):
             self.viewer.core.fit_to([i["name"] for i in self.assembly["instances"]])  # the assembly, not loose parts
         self._first_load = False
         self._update_checks_tab()
-        errors = [i for i in event["items"] if not i.get("ok")]
+        errors = [i for i in event["items"] if not i.get("ok") and not i.get("missing_model")]
         current = self.process_panel.property("item")
         focus = changed[0] if len(changed) == 1 else current
         if focus in self.items:

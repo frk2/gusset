@@ -25,6 +25,8 @@ def _remember(project: Project, item: dict[str, Any], shape, frames: dict[str, A
     cache = _BUILT.setdefault(project.cache_key, {})
     if item.get("ok"):
         cache[item["name"]] = (item, shape, frames or {})
+    elif item.get("missing_model"):
+        cache[item["name"]] = (item, None, frames or {})  # placed from its frames, no shape
     else:
         cache[item["name"]] = (item, None, {})
 
@@ -192,12 +194,24 @@ def export_part(root: str, name: str, kind: str, out_dir: str | None = None) -> 
     return out
 
 
+class _MissingModel(Exception):
+    pass
+
+
 def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
     where = f"components/{comp.name}"
     out: dict[str, Any] = {"name": comp.name, "kind": "component", "path": str(comp.path), "ok": False}
     t0 = time.perf_counter()
     shape, frames = None, {}
     try:
+        if comp.missing_model:
+            # git-ignored vendor CAD that is not on this machine (a clone): not a build error
+            out.update(missing_model=True, error_kind="missing_model", error=comp.error,
+                       provenance=comp.source.to_dict(),
+                       frames={k: {**v, "source": v.get("source") or "component.toml [frames]"}
+                               for k, v in comp.source.frames.items()})
+            frames = out["frames"]
+            raise _MissingModel()
         if comp.error or comp.source is None:
             out["error_kind"] = "provenance"
             raise ProvenanceError(comp.error or f"{where}: missing provenance")
@@ -219,6 +233,8 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
         m = metrics(shape)
         brep = write_brep(shape, project.cache_dir / f"component-{comp.name}.brep")
         out.update(ok=True, brep=str(brep), metrics=m, frames=frames)
+    except _MissingModel:
+        pass
     except ProvenanceError as exc:
         out["error"] = str(exc)
         out["error_kind"] = "provenance"

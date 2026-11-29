@@ -76,6 +76,9 @@ class CatalogToolsMixin:
             missing = ", ".join(best["unmatched"]) if best else "nothing matched"
             out["note"] = NOT_FOUND_NOTE.format(missing=missing, term=query)
             out["exact"] = False
+            if best and best.get("far"):
+                out["not_in_catalog"] = f"Not in the built-in catalog: nothing near {best['far']}."
+                out["note"] = out["not_in_catalog"] + " " + out["note"]
         else:
             out["exact"] = True
             out["next"] = ("place(component=<id>, choices={...}, target=<a face of another component>) drops it in "

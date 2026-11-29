@@ -7,7 +7,7 @@ from __future__ import annotations
 import shutil
 
 import pytest
-from PySide6.QtCore import QMimeData, QUrl
+from PySide6.QtCore import QMimeData, Qt, QUrl
 from PySide6.QtWidgets import QDialog
 
 from gusset import topology
@@ -15,7 +15,7 @@ from gusset.app.capture import capture_window
 from gusset.app.components_panel import DropZone, ImportDialog
 from gusset.geometry import indexed_map
 from gusset.vendors import mcmaster
-from tests.ui.helpers import open_window
+from tests.ui.helpers import assert_panel_reflows, open_window
 
 pytestmark = pytest.mark.gl
 
@@ -61,6 +61,8 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     assert "10×26×8" in panel.rows[0].title.text() and panel.rows[0].drop.objectName() == "dropInPrimary"
     assert panel.rows[0].choice.currentData() == "2RS"
     assert 'Order as: McMaster search "6000-2RS bearing"' in panel.order.text()
+    # the sections stack and reflow right after the search, without waiting for the event loop
+    assert assert_panel_reflows(panel)[0] == "builtin"
     # select the plate's 26 mm bore: Drop in will mate with it
     bore = face_ref(w, "plate", "cylinder", radius=13)
     w.controller.set_selection([bore])
@@ -86,7 +88,20 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
 
     panel.search_box.setText("6215-2RS bearing 75 mm bore")
     panel.run_search()
-    assert "No exact match" in panel.empty.text()
+    # nothing close (ISO 15 stops at 50 mm): said plainly, the nearest bore first, McMaster leads
+    assert "Not in the built-in catalog: search McMaster in Gusset" in panel.empty.text()
+    assert panel.rows[0].result["specs"]["bore"] == 50 and panel.rows[0].result["far"].startswith("bore 75 mm")
+    order = assert_panel_reflows(panel)
+    assert order.index("vendor:mcmaster") < order.index("builtin"), order
+    assert "background:#2f6fde" in panel.mcmaster_button.styleSheet()
+    capture_window(w, w.viewer, evidence_dir / "ui-components-not-in-catalog.png")
+    # narrow: the same, reflowed
+    w.resizeDocks([w.components_dock], [330], Qt.Orientation.Horizontal)
+    qtbot.waitUntil(lambda: panel.scroll.viewport().width() < 330, timeout=5000)
+    panel.relayout()
+    assert_panel_reflows(panel)
+    capture_window(w, w.viewer, evidence_dir / "ui-components-narrow.png")
+    w.resizeDocks([w.components_dock], [420], Qt.Orientation.Horizontal)
     panel.mcmaster_button.click()
     want = mcmaster.search_url("6215-2RS bearing 75 mm bore")
     assert panel.opened_urls == [want] and want.startswith("https://www.mcmaster.com/")
@@ -95,7 +110,8 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     assert opened == [] and vb.BLOCKED == []  # not the user's own browser; McMaster itself never asked
     hosts = {c[1] for c in no_mcmaster if c[0] == "getaddrinfo"}
     assert not any("mcmaster" in str(h) for h in hosts)
-    w.components_dock.raise_()
+    w.components_dock.raise_()  # back from behind the browser: laid out at once, before it paints
+    assert_panel_reflows(panel)
     capture_window(w, w.viewer, evidence_dir / "ui-components-mcmaster.png")
     # a NEMA 17 onto the plate's underside: its pilot on the 22.5 mm hole; a coupling on its shaft
     panel.search_box.setText("nema 17")

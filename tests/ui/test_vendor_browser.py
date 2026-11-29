@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QDialog
 from gusset.app import vendor_browser as vb
 from gusset.app.capture import capture_window
 from gusset.app.components_panel import ImportDialog
-from tests.ui.helpers import open_window
+from tests.ui.helpers import assert_panel_reflows, open_window
 
 pytestmark = pytest.mark.gl
 
@@ -54,7 +54,9 @@ def test_search_in_gusset_and_an_intercepted_download(qtbot, plate_project, my_l
     w.show_components()
     panel.search_box.setText("6215-2RS bearing 75 mm bore")
     panel.run_search()
-    assert "No exact match" in panel.empty.text() and "McMaster in Gusset" in panel.empty.text()
+    assert "Not in the built-in catalog: search McMaster in Gusset" in panel.empty.text()
+    assert assert_panel_reflows(panel)[:2] == ["notices", "vendor:mcmaster"] or \
+        assert_panel_reflows(panel)[0] == "vendor:mcmaster"
     sec = panel.vendor_sections["mcmaster"]
     assert sec.browse_button.text() == "Search in Gusset ↗" and "API: not configured" in sec.api_status.text()
     assert sec.header.text() == "MCMASTER-CARR · IN-APP BROWSER" and not sec.fetch_row.isVisible()
@@ -125,7 +127,10 @@ def test_reopen_offers_the_refetch_of_a_gitignored_model(qtbot, plate_project, m
     try:
         s = ProjectService(plate_project, kernel)
         s.regen()
-        comp = s.import_step(str(step_files["mcmaster_named"]), place={})["component"]
+        bore = next(f["ref"] for f in s.joint_frames("plate")["faces"]
+                    if f["type"] == "cylinder" and abs(f.get("radius", 0) - 13) < 1e-3)
+        comp = s.import_step(str(step_files["mcmaster_named"]), place={"target": bore})["component"]
+        dof = s.assembly["dof"]["total"]
     finally:
         kernel.close()
     model = plate_project / "components" / comp / "model.step"
@@ -136,6 +141,22 @@ def test_reopen_offers_the_refetch_of_a_gitignored_model(qtbot, plate_project, m
     qtbot.waitUntil(lambda: f"missing:{comp}" in panel.notices, timeout=60000)
     notice = panel.notices[f"missing:{comp}"]
     assert "12345A678" in notice.label.text() and "git-ignored" in notice.label.text()
+    # not downloaded is a state, not a build error: amber in the tree, no error in the checks, still listed,
+    # still joined and counted in the DOF, left out of the interference checks
+    item = w.items[comp]
+    assert item["missing_model"] and "does not build" not in w.tree.tag_of(comp)
+    assert "model not downloaded" in w.tree.tag_of(comp)
+    inst = next(i for i in w.assembly["instances"] if i["source"] == comp)
+    assert inst["ok"] and inst["missing_model"] and inst["name"] in w.tree.instance_rows
+    assert w.assembly["summary"]["errors"] == 0 and w.assembly["floating"] == []
+    assert w.assembly["dof"]["total"] == dof and all(j.get("status") == "ok" for j in w.assembly["joints"])
+    assert "✗" not in w.bottom_tabs.tabText(1)
+    assert not any(f["rule"] == "assembly.interference" and inst["name"] in (f.get("components") or [])
+                   for f in w.assembly["findings"])
+    assert comp in panel.project_rows and "model not downloaded" in panel.project_rows[comp].findChild(
+        type(panel.empty)).text()
+    assert "Built 2 item(s)" not in w.statusBar().currentMessage() or "with errors" not in w.statusBar().currentMessage()
+    assert_panel_reflows(panel)
     w.show_components()
     qtbot.wait(200)
     capture_window(w, w.viewer, evidence_dir / "ui-vendor-refetch-offer.png")

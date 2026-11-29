@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QLabel, QTreeWidget, QTreeWidgetItem, QWidget
 from .scene import TAG_COLORS, tag_group
 
 ERROR_COLOR = "#b3261e"
+AMBER = "#c96f1c"
+MISSING_MODEL = "model not downloaded"  # git-ignored vendor CAD on a clone: Re-fetch in the Components panel
 MUTE = "#6b6860"
 
 
@@ -184,7 +186,10 @@ class ModelTree(QTreeWidget):
                 mark = '&nbsp;&nbsp;<span style="color:#c96f1c; font-weight:700">⚠ floating</span>'
             head = f"<b>{html.escape(inst['name'])}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}{mark}"
             detail = html.escape(inst["source"] + (" · " + provenance_detail(prov) if prov else ""))
-            if not inst.get("ok"):
+            if inst.get("missing_model"):
+                detail = (f'<span style="color:{AMBER}">⚠ {MISSING_MODEL} · Re-fetch in Components · '
+                          f'{html.escape(inst["source"])}</span>')
+            elif not inst.get("ok"):
                 detail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape(inst["source"])} does not build</span>'
             else:
                 detail = f'<span style="color:{MUTE}">{detail}</span>'
@@ -281,6 +286,10 @@ class ModelTree(QTreeWidget):
         name = html.escape(item["name"])
         tag = prov.get("tag")
         head = f"<b>{name}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}"
+        if item.get("missing_model"):
+            pn = prov.get("part_number") or ""
+            return (f'{head}<br><span style="color:{AMBER}">⚠ {MISSING_MODEL}'
+                    f'{" · " + html.escape(pn) if pn else ""} · Re-fetch in Components</span>')
         if not item.get("ok"):
             err = html.escape((item.get("error") or "error").splitlines()[0])
             if len(err) > 70:
@@ -439,6 +448,8 @@ class DfmPanel(QWidget):
             summary = item.get("dfm_summary")
             if summary is not None:
                 lines.append(self._summary_html(summary))
+        elif item.get("missing_model"):
+            lines.append(f'<span style="color:{AMBER}">⚠ {MISSING_MODEL}: {html.escape(item.get("error") or "")}</span>')
         else:
             kind = item.get("error_kind", "build")
             label = {"provenance": "provenance error", "builder": "builder error"}.get(kind, "build error")

@@ -81,6 +81,11 @@ def spec_text(specs: dict[str, Any], limit: int = 5) -> str:
     return " · ".join(bits)
 
 
+def _breakable(path: str) -> str:
+    """A long path that may wrap after each separator (a zero-width space)."""
+    return path.replace("/", "/\u200b").replace("\\", "\\\u200b")
+
+
 def section_label(text: str) -> QLabel:
     lab = QLabel(text)
     lab.setObjectName("sectionLabel")
@@ -96,11 +101,11 @@ class ResultRow(QFrame):
         self.result = result
         self.setObjectName("resultRow")
         self.setStyleSheet("QFrame#resultRow { border-bottom:1px solid #e6e3dc; } QLabel { background:transparent; }")
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 4, 0, 4)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 4, 0, 4)
+        outer.setSpacing(2)
+        row = QHBoxLayout()
         row.setSpacing(6)
-        text = QVBoxLayout()
-        text.setSpacing(0)
         self.title = QLabel(f"<b>{html.escape(result['title'])}</b>&nbsp;<span style='color:{MUTE}'>"
                             f"{html.escape(spec_text(result.get('specs') or {}))}</span>")
         self.title.setTextFormat(Qt.TextFormat.RichText)
@@ -108,10 +113,11 @@ class ResultRow(QFrame):
         self.title.setToolTip(f"{result['description']}\n{result['id']}\norder as: McMaster "
                               f"\"{result['order_as']['search']}\"")
         self.family = QLabel(html.escape(result["family_title"]))
+        self.family.setWordWrap(True)  # the row reflows down to the panel's narrowest width
         self.family.setStyleSheet(f"color:{MUTE}; font-size:11px")
-        text.addWidget(self.title)
-        text.addWidget(self.family)
-        row.addLayout(text, 1)
+        outer.addWidget(self.title)
+        outer.addLayout(row)
+        row.addWidget(self.family, 1)
         self.choice_key = None
         self.choice = None
         choices = result.get("choices") or {}
@@ -346,11 +352,13 @@ class VendorSection(QWidget):
         self.browse_button.setVisible("browse" in vendor.capabilities)
         row.addWidget(self.browse_button)
         row.addStretch(1)
-        self.browse_hint = QLabel("you browse, Gusset imports")
+        lay.addLayout(row)
+        self.browse_hint = QLabel(f"Opens {vendor.name} in Gusset's browser: you browse and download, Gusset imports "
+                                  "the STEP into this project.")
+        self.browse_hint.setWordWrap(True)
         self.browse_hint.setStyleSheet(f"color:{MUTE}; font-size:11px")
         self.browse_hint.setVisible("browse" in vendor.capabilities)
-        row.addWidget(self.browse_hint)
-        lay.addLayout(row)
+        lay.addWidget(self.browse_hint)
         api = QHBoxLayout()
         self.api_status = QLabel()
         self.api_status.setObjectName(f"apiStatus_{vendor.id}")
@@ -395,6 +403,18 @@ class VendorSection(QWidget):
         self.message.hide()
         lay.addWidget(self.message)
         self.refresh()
+
+    LINK = ("QPushButton { color:#2f6fde; text-align:left; padding:2px 0; border:0; }"
+            " QPushButton:disabled { color:#b8b5ad; }")
+    PRIMARY = ("QPushButton { color:#fff; background:#2f6fde; text-align:left; padding:4px 10px; border:0; "
+               "border-radius:4px; font-weight:600; }")
+
+    def set_leading(self, on: bool) -> None:
+        """First in the panel when the built-in catalog has nothing close: the browser is the way."""
+        self.browse_button.setStyleSheet(self.PRIMARY if on else self.LINK)
+        self.browse_button.ensurePolished()
+        self.browse_button.updateGeometry()  # the padding changed its size
+        self.browse_button.setMinimumWidth(self.browse_button.sizeHint().width())
 
     def refresh(self) -> None:
         avail = self.vendor.available()
@@ -460,6 +480,7 @@ class ComponentsPanel(QWidget):
         super().__init__(parent)
         self.setObjectName("componentsPanel")
         self.rows: list[ResultRow] = []
+        self.far = False
         self.results: list[dict[str, Any]] = []
         self.project_rows: dict[str, QFrame] = {}
         self.library_rows: dict[str, QFrame] = {}
@@ -485,32 +506,39 @@ class ComponentsPanel(QWidget):
         outer.addWidget(self.target)
 
         body = QWidget()
+        body.setObjectName("componentsBody")
+        self.body_widget = body
         self.body = QVBoxLayout(body)
         self.body.setContentsMargins(0, 0, 4, 0)
         self.body.setSpacing(2)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # the sections reflow instead
         scroll.setWidget(body)
+        self.scroll = scroll
         outer.addWidget(scroll, 1)
+        # each section is one widget stacked in the body, so they never overlap and can be reordered
+        self.sections: dict[str, QWidget] = {}
 
-        self.body.addWidget(section_label("BUILT-IN · PARAMETRIC · OFFLINE"))
-        self.results_box = QVBoxLayout()
-        self.results_box.setSpacing(0)
-        self.body.addLayout(self.results_box)
-        self.empty = QLabel()
+        lay = self._section("builtin")
+        lay.addWidget(section_label("BUILT-IN · PARAMETRIC · OFFLINE"))
+        self.empty = QLabel()  # above the results: what the search found, or why not
+        self.empty.setObjectName("catalogEmpty")
         self.empty.setWordWrap(True)
         self.empty.setStyleSheet(f"color:{MUTE}; font-size:11px")
-        self.body.addWidget(self.empty)
+        lay.addWidget(self.empty)
+        self.results_box = QVBoxLayout()
+        self.results_box.setSpacing(0)
+        lay.addLayout(self.results_box)
         self.order = QLabel()
         self.order.setObjectName("orderAs")
         self.order.setWordWrap(True)
         self.order.setStyleSheet(f"color:{MUTE}; font-size:11px; padding:2px 0 6px 0")
-        self.body.addWidget(self.order)
+        lay.addWidget(self.order)
 
-        self.notice_box = QVBoxLayout()
+        self.notice_box = self._section("notices")
         self.notice_box.setSpacing(3)
-        self.body.addLayout(self.notice_box)
         for v in vendors.vendors().values():
             sec = VendorSection(v)
             sec.browseRequested.connect(self.search_vendor)
@@ -518,23 +546,26 @@ class ComponentsPanel(QWidget):
             sec.searchRequested.connect(lambda vid: self.vendorSearchRequested.emit(vid, self.search_box.text().strip()))
             sec.settingsRequested.connect(self.vendorSettingsRequested)
             self.body.addWidget(sec)
+            self.sections[f"vendor:{v.id}"] = sec
             self.vendor_sections[v.id] = sec
         mc = self.vendor_sections.get("mcmaster")
         self.mcmaster_button = mc.browse_button if mc else None
-        self.body.addWidget(section_label("STEP FILES · YOU DOWNLOADED"))
+
+        lay = self._section("step_files")
+        lay.addWidget(section_label("STEP FILES · YOU DOWNLOADED"))
         self.drop_zone = DropZone()
         self.drop_zone.filesDropped.connect(lambda paths: [self.importRequested.emit(p) for p in paths])
-        self.body.addWidget(self.drop_zone)
+        lay.addWidget(self.drop_zone)
         frow = QHBoxLayout()
         self.choose_button = QPushButton("Choose STEP file…")
         self.choose_button.clicked.connect(self._choose_file)
         frow.addWidget(self.choose_button)
         frow.addStretch(1)
-        self.body.addLayout(frow)
-        self.watch = QCheckBox("Pick up new STEP files from Downloads (asks first)")
+        lay.addLayout(frow)
+        self.watch = QCheckBox("Offer new STEP files in Downloads (asks first)")
         self.watch.setObjectName("watchDownloads")
         self.watch.setStyleSheet("font-size:11px")
-        self.body.addWidget(self.watch)
+        lay.addWidget(self.watch)
         self.offer = QFrame()
         self.offer.setObjectName("downloadOffer")
         self.offer.setStyleSheet("QFrame#downloadOffer { background:#fff6e5; border:1px solid #e7b98a; border-radius:6px; }"
@@ -551,31 +582,35 @@ class ComponentsPanel(QWidget):
         orow.addWidget(self.offer_import)
         orow.addWidget(self.offer_ignore)
         self.offer.hide()
-        self.body.addWidget(self.offer)
+        lay.addWidget(self.offer)
 
-        self.body.addWidget(section_label("IN THIS PROJECT · STEP IMPORTS"))
+        lay = self._section("project")
+        lay.addWidget(section_label("IN THIS PROJECT · STEP AND VENDOR PARTS"))
         self.project_box = QVBoxLayout()
         self.project_box.setSpacing(0)
-        self.body.addLayout(self.project_box)
-        self.project_empty = QLabel("No imported STEP components yet.")
+        lay.addLayout(self.project_box)
+        self.project_empty = QLabel("No imported STEP or vendor components yet.")
         self.project_empty.setStyleSheet(f"color:{MUTE}; font-size:11px")
-        self.body.addWidget(self.project_empty)
+        lay.addWidget(self.project_empty)
         self.library_message = QLabel()
         self.library_message.setObjectName("libraryMessage")
         self.library_message.setWordWrap(True)
         self.library_message.setStyleSheet("font-size:11px; color:#b3261e")
         self.library_message.hide()
-        self.body.addWidget(self.library_message)
+        lay.addWidget(self.library_message)
 
-        self.body.addWidget(section_label("MY LIBRARY"))
+        lay = self._section("library")
+        lay.addWidget(section_label("MY LIBRARY"))
         self.library_box = QVBoxLayout()
         self.library_box.setSpacing(0)
-        self.body.addLayout(self.library_box)
+        lay.addLayout(self.library_box)
         self.library_empty = QLabel()
         self.library_empty.setWordWrap(True)
         self.library_empty.setStyleSheet(f"color:{MUTE}; font-size:11px")
-        self.body.addWidget(self.library_empty)
+        lay.addWidget(self.library_empty)
         self.body.addStretch(1)
+        self.order_default = list(self.sections)
+        self.vendors_lead = False
 
         self._timer = QTimer(self, singleShot=True, interval=150)
         self._timer.timeout.connect(self.run_search)
@@ -593,11 +628,75 @@ class ComponentsPanel(QWidget):
         self.run_search()
         self.refresh_library()
 
+    # ------------------------------------------------------------------ layout
+    def _section(self, name: str) -> QVBoxLayout:
+        w = QWidget()
+        w.setObjectName(f"section_{name}")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        self.body.addWidget(w)
+        self.sections[name] = w
+        return lay
+
+    def section_order(self) -> list[str]:
+        idx = {self.body.indexOf(w): n for n, w in self.sections.items()}
+        return [idx[i] for i in sorted(idx)]
+
+    def _lead_with_vendors(self, on: bool) -> None:
+        """Nothing close in the built-in catalog: the vendor sections come first."""
+        if on == self.vendors_lead:
+            return
+        self.vendors_lead = on
+        names = list(self.order_default)
+        if on:
+            vend = [n for n in names if n.startswith("vendor:")]
+            names = ["notices", *vend] + [n for n in names if n not in vend and n != "notices"]
+        for n in names:
+            self.body.removeWidget(self.sections[n])
+        for i, n in enumerate(names):
+            self.body.insertWidget(i, self.sections[n])
+        for sec in self.vendor_sections.values():
+            sec.set_leading(on)
+
+    def relayout(self) -> None:
+        """Lay the sections out now (not at the next event): word-wrapped labels get their height
+        for the current width, and the body is exactly as wide as the viewport."""
+        full = self.scroll.width() - 2 * self.scroll.frameWidth()
+        avail = self.scroll.height() - 2 * self.scroll.frameWidth()
+        if full <= 0:
+            return
+        for w in self.sections.values():
+            if w.layout() is not None:
+                w.layout().invalidate()
+        self.body.invalidate()
+
+        def height_for(width: int) -> int:
+            h = self.body.totalHeightForWidth(width) if self.body.hasHeightForWidth() else -1
+            return h if h > 0 else self.body.totalSizeHint().height()
+
+        width, height = full, height_for(full)
+        if height > avail:  # the vertical scroll bar will show: lay out for the narrower viewport
+            width = full - self.scroll.verticalScrollBar().sizeHint().width()
+            height = height_for(width)
+        self.body_widget.resize(width, max(height, avail))
+        self.body.activate()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.relayout()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.relayout()
+        QTimer.singleShot(0, self.relayout)
+
     # ------------------------------------------------------------------ search
     def run_search(self) -> None:
         query = self.search_box.text().strip()
         for r in self.rows:
             self.results_box.removeWidget(r)
+            r.hide()
             r.deleteLater()
         self.rows = []
         self.results = search(query, limit=8) if query else []
@@ -605,6 +704,8 @@ class ComponentsPanel(QWidget):
             row = ResultRow(res, primary=i == 0)
             row.dropRequested.connect(self.dropInRequested)
             self.results_box.addWidget(row)
+            if self.isVisible():
+                row.show()  # now, not at the next event: the relayout below needs it
             self.rows.append(row)
         if not query:
             self.empty.setText("Type what you need: a bearing, a screw, a motor, an extrusion …")
@@ -615,17 +716,26 @@ class ComponentsPanel(QWidget):
             self.order.setText("")
         else:
             top = self.results[0]
-            if top.get("unmatched"):
+            if top.get("far"):
+                self.empty.setText(f"<b>Not in the built-in catalog: search McMaster in Gusset.</b> Nothing near "
+                                   f"{html.escape(top['far'])}; the nearest are listed below.")
+                self.order.setText("")
+            elif top.get("unmatched"):
                 self.empty.setText(f"No exact match ({html.escape(', '.join(top['unmatched']))}); the nearest are listed. "
-                                   "For the exact part, search McMaster in Gusset below and download its STEP.")
+                                   "For the exact part, search McMaster in Gusset and download its STEP.")
             else:
                 self.empty.setText("")
-            self.order.setText(f"Order as: McMaster search \"{html.escape(top['order_as']['search'])}\" · stored as text "
-                               "in the BOM")
+            if not top.get("far"):
+                self.order.setText(f"Order as: McMaster search \"{html.escape(top['order_as']['search'])}\" · stored as "
+                                   "text in the BOM")
         for sec in self.vendor_sections.values():
             sec.browse_button.setEnabled(True)
             sec.search_button.setEnabled(bool(query))
         self.empty.setVisible(bool(self.empty.text()))
+        self.order.setVisible(bool(self.order.text()))
+        self.far = bool(self.results and self.results[0].get("far")) or bool(query and not self.results)
+        self._lead_with_vendors(self.far)
+        self.relayout()
 
     def mcmaster_term(self) -> str:
         return self.vendor_term()
@@ -651,6 +761,7 @@ class ComponentsPanel(QWidget):
     def refresh_vendors(self) -> None:
         for sec in self.vendor_sections.values():
             sec.refresh()
+        self.relayout()
 
     # ------------------------------------------------------------------ notices
     def _notice(self, key: str, text: str, actions: list[tuple[str, str, Any]]) -> QFrame:
@@ -659,12 +770,16 @@ class ComponentsPanel(QWidget):
         box.setObjectName("vendorNotice")
         box.setStyleSheet("QFrame#vendorNotice { background:#fff6e5; border:1px solid #e7b98a; border-radius:6px; }"
                           " QLabel { background:transparent; }")
-        lay = QHBoxLayout(box)
-        lay.setContentsMargins(8, 4, 8, 4)
+        col = QVBoxLayout(box)
+        col.setContentsMargins(8, 4, 8, 4)
+        col.setSpacing(3)
+        lay = QHBoxLayout()
         lab = QLabel(text)
         lab.setWordWrap(True)
         lab.setTextFormat(Qt.TextFormat.RichText)
-        lay.addWidget(lab, 1)
+        col.addWidget(lab)
+        col.addLayout(lay)
+        lay.addStretch(1)
         box.buttons = {}
         for label, name, fn in actions:
             b = QPushButton(label)
@@ -674,14 +789,19 @@ class ComponentsPanel(QWidget):
             box.buttons[name] = b
         box.label = lab
         self.notice_box.addWidget(box)
+        if self.isVisible():
+            box.show()
         self.notices[key] = box
+        self.relayout()
         return box
 
     def clear_notice(self, key: str) -> None:
         box = self.notices.pop(key, None)
         if box is not None:
             self.notice_box.removeWidget(box)
+            box.hide()
             box.deleteLater()
+            self.relayout()
 
     def show_missing_models(self, items: list[dict[str, Any]]) -> None:
         """Vendor models the project lacks (git-ignored vendor CAD): offer a re-fetch each."""
@@ -726,9 +846,11 @@ class ComponentsPanel(QWidget):
 
     # ------------------------------------------------------------------ project and library
     def set_project_components(self, items: list[dict[str, Any]]) -> None:
-        """The project's imported STEP components (with Drop in and Add to My library)."""
+        """Every imported STEP or vendor component of the project, including one whose vendor model
+        is not downloaded (Drop in, Add to My library where the vendor allows it)."""
         for w in self.project_rows.values():
             self.project_box.removeWidget(w)
+            w.hide()
             w.deleteLater()
         self.project_rows = {}
         for item in items:
@@ -737,16 +859,23 @@ class ComponentsPanel(QWidget):
                 continue
             row = QFrame()
             row.setObjectName("projectRow")
-            lay = QHBoxLayout(row)
-            lay.setContentsMargins(0, 3, 0, 3)
+            col = QVBoxLayout(row)  # the text, then its buttons: reflows down to a narrow panel
+            col.setContentsMargins(0, 3, 0, 3)
+            col.setSpacing(2)
+            lay = QHBoxLayout()
             vend = vendors.get(prov.get("vendor"))
             who = f"{vend.name if vend else prov.get('vendor')} {prov.get('part_number') or ''}".strip()
+            spec = spec_text(prov.get("spec") or {}, 3)
+            state = ("<br><span style='color:#c96f1c'>⚠ model not downloaded · Re-fetch above</span>"
+                     if item.get("missing_model") else "")
             lab = QLabel(f"<b>{html.escape(item['name'])}</b> <span style='color:{MUTE}'>"
-                         f"{html.escape(who)} · {html.escape(spec_text(prov.get('spec') or {}, 3))}</span>")
+                         f"{html.escape(who)}{' · ' + html.escape(spec) if spec else ''}</span>{state}")
             lab.setTextFormat(Qt.TextFormat.RichText)
             lab.setWordWrap(True)
             lab.setToolTip(prov.get("description", ""))
-            lay.addWidget(lab, 1)
+            col.addWidget(lab)
+            col.addLayout(lay)
+            lay.addStretch(1)
             drop = QPushButton("Drop in")
             drop.setObjectName("projectDropIn")
             drop.clicked.connect(lambda _=False, n=item["name"]: self.placeRequested.emit(n))
@@ -755,21 +884,29 @@ class ComponentsPanel(QWidget):
             if vend is not None and not vend.policy.may_add_to_library:
                 add.setToolTip(f"{vend.name}'s terms keep its CAD in the project it was imported into: it cannot go "
                                "into My library")
+            if item.get("missing_model"):
+                add.setEnabled(False)
+                add.setToolTip("The model is not downloaded here; re-fetch it first")
             add.clicked.connect(lambda _=False, n=item["name"]: self.addToLibraryRequested.emit(n))
             lay.addWidget(drop)
             lay.addWidget(add)
             self.project_box.addWidget(row)
+            if self.isVisible():
+                row.show()
             self.project_rows[item["name"]] = row
         self.project_empty.setVisible(not self.project_rows)
+        self.relayout()
 
     def show_library_message(self, text: str, error: bool = True) -> None:
         self.library_message.setStyleSheet(f"font-size:11px; color:{'#b3261e' if error else '#3d7a3a'}")
         self.library_message.setText(text)
         self.library_message.setVisible(bool(text))
+        self.relayout()
 
     def refresh_library(self) -> None:
         for w in self.library_rows.values():
             self.library_box.removeWidget(w)
+            w.hide()
             w.deleteLater()
         self.library_rows = {}
         for e in library.entries():
@@ -789,11 +926,15 @@ class ComponentsPanel(QWidget):
             drop.clicked.connect(lambda _=False, n=e["name"]: self.placeRequested.emit(f"lib:{n}"))
             lay.addWidget(drop)
             self.library_box.addWidget(row)
+            if self.isVisible():
+                row.show()
             self.library_rows[e["name"]] = row
         self.library_empty.setText("" if self.library_rows else
-                                   f"Your own STEP parts, for every project ({library.library_dir()}). Add one from "
+                                   f"Your own STEP parts, for every project ({_breakable(str(library.library_dir()))}). "
+                                   "Add one from "
                                    "IN THIS PROJECT above.")
         self.library_empty.setVisible(not self.library_rows)
+        self.relayout()
 
     # ------------------------------------------------------------------ files
     def _choose_file(self) -> None:
@@ -836,6 +977,7 @@ class ComponentsPanel(QWidget):
         path = self.offered[-1]
         self.offer_text.setText(f"New STEP in Downloads: <b>{html.escape(Path(path).name)}</b>. Import it into this project?")
         self.offer.show()
+        self.relayout()
 
     def _take_offer(self) -> None:
         if self.offered:

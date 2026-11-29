@@ -45,6 +45,7 @@ class ComponentDir:
     path: Path
     source: BoughtSource | None = None
     error: str | None = None
+    missing_model: bool = False  # git-ignored vendor CAD not downloaded here (error says how to re-fetch)
 
     @property
     def model_path(self) -> Path:
@@ -168,8 +169,8 @@ def _vendor_hint(source) -> str:
     v = vendors.get(source.vendor)
     if v is None or v.policy.cad_redistributable or not source.part_number:
         return ""
-    return (f" ({v.name} CAD is git-ignored: re-fetch {source.part_number} from the Components panel, or "
-            f"vendor_fetch_cad)")
+    return (f" ({v.name} CAD is git-ignored, so the model is not downloaded here: re-fetch "
+            f"{source.part_number} from the Components panel, or vendor_fetch_cad)")
 
 
 def load_component(path: Path) -> ComponentDir:
@@ -186,7 +187,9 @@ def load_component(path: Path) -> ComponentDir:
             raise ProvenanceError(f"components/{path.name}/component.toml: {exc}") from exc
         comp.source = parse_bought(data, where=f"components/{path.name}/component.toml")
         if comp.source.library is None and not comp.model_path.is_file():
-            raise ProvenanceError(f"components/{path.name}: missing model.step{_vendor_hint(comp.source)}")
+            hint = _vendor_hint(comp.source)
+            comp.missing_model = bool(hint)  # git-ignored vendor CAD: a state, not a build error
+            raise ProvenanceError(f"components/{path.name}: missing model.step{hint}")
     except ProvenanceError as exc:
         comp.error = str(exc)
     return comp

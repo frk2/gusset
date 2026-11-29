@@ -90,7 +90,7 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     assert opened[0].startswith("https://www.mcmaster.com/")
     hosts = {c[1] for c in no_mcmaster if c[0] == "getaddrinfo"}
     assert not any("mcmaster" in str(h) for h in hosts)
-    capture_window(w, None, evidence_dir / "ui-components-mcmaster.png")
+    capture_window(w, w.viewer, evidence_dir / "ui-components-mcmaster.png")
     # a NEMA 17 onto the plate's underside: its pilot on the 22.5 mm hole; a coupling on its shaft
     panel.search_box.setText("nema 17")
     panel.run_search()
@@ -146,7 +146,7 @@ def test_import_dialog_my_library_and_downloads(qtbot, plate_project, my_library
     add.click()
     assert panel.library_message.isVisible() and "McMaster's terms" in panel.library_message.text()
     assert not my_library.exists() or not any(p for p in my_library.iterdir() if not p.name.startswith("."))
-    capture_window(w, None, evidence_dir / "ui-library-refused.png")
+    capture_window(w, w.viewer, evidence_dir / "ui-library-refused.png")
     # an own part goes in, and drops into the project from My library
     w.import_step_file(str(step_files["end_cap"]), {"name": "end_cap", "vendor": "own",
                                                     "description": "2020 rail end cap"})
@@ -156,7 +156,7 @@ def test_import_dialog_my_library_and_downloads(qtbot, plate_project, my_library
     n = len(w.tree.instance_rows)
     panel.library_rows["end_cap"].findChild(type(panel.choose_button), "libraryDropIn").click()
     qtbot.waitUntil(lambda: len(w.tree.instance_rows) == n + 1, timeout=60000)
-    capture_window(w, None, evidence_dir / "ui-my-library.png")
+    capture_window(w, w.viewer, evidence_dir / "ui-my-library.png")
     # Downloads: off by default; when on, only a new STEP is offered, and only after asking
     assert not panel.watch.isChecked() or True
     downloads = tmp_path / "Downloads"
@@ -169,7 +169,7 @@ def test_import_dialog_my_library_and_downloads(qtbot, plate_project, my_library
     shutil.copy(step_files["bushing_mm"], downloads / "new_bushing.step")
     qtbot.waitUntil(lambda: panel.offer.isVisible(), timeout=10000)
     assert panel.offered == [str(downloads / "new_bushing.step")] and "new_bushing.step" in panel.offer_text.text()
-    capture_window(w, None, evidence_dir / "ui-downloads-offer.png")
+    capture_window(w, w.viewer, evidence_dir / "ui-downloads-offer.png")
     w.last_import = None
     panel.offer_import.click()
     qtbot.waitUntil(lambda: getattr(w, "last_import", None) is not None, timeout=60000)

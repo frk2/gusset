@@ -10,5 +10,14 @@ Bought components such as bearings and fasteners drop in from a catalog, and
 joints (build123d mates) connect components.
 
 Native desktop app for Ubuntu and Windows with hardware-accelerated graphics.
+The agent is your own Claude Code subscription: Gusset drives the signed-in
+`claude` CLI with its own MCP tools.
 
-Status: design phase. See `docs/design.md`.
+Status: milestone M1 (app shell, OCCT viewer with selection, kernel worker,
+project format with provenance, agent loop, `gusset-verify`). See
+`docs/design.md` for the design and milestones and `AGENTS.md` to build and run.
+
+```bash
+uv sync
+uv run gusset examples/demo_bracket
+```

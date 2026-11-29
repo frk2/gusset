@@ -1,0 +1,55 @@
+import pytest
+
+from gusset.kernel.client import KernelClient, KernelError
+from tests.conftest import BAD_PROJECT
+
+
+def test_example_builds(kernel, demo_project):
+    out = kernel.build(demo_project)
+    items = {i["name"]: i for i in out["items"]}
+    assert set(items) == {"base_plate", "bracket", "knob", "shaft", "bearing_6000", "screw_m5x12"}
+    assert all(i["ok"] for i in items.values()), [i.get("error") for i in items.values()]
+    tags = {k: v["provenance"]["tag"] for k, v in items.items()}
+    assert tags == {"base_plate": "MACHINED", "bracket": "SHEET", "knob": "PRINTED", "shaft": "TURNED",
+                    "bearing_6000": "BOUGHT", "screw_m5x12": "BOUGHT"}
+
+
+def test_bad_project_reports_errors_without_crashing(kernel):
+    out = kernel.build(BAD_PROJECT)
+    items = {i["name"]: i for i in out["items"]}
+    assert not any(i["ok"] for i in items.values())
+    assert items["bad_process_params"]["error_kind"] == "provenance"
+    assert "thickness" in items["bad_process_params"]["error"]
+    # the tag is unknown when the header itself is invalid, and the tree shows the error instead
+    assert "provenance" not in items["no_header"]
+
+
+def test_runtime_error_in_part_is_reported(kernel, demo_project):
+    p = demo_project / "parts" / "broken.py"
+    p.write_text(
+        "from build123d import *\nfrom gusset import made, Printed\n"
+        "PART = made(process=Printed(material='PLA'))\nresult = Box(1, 1, 1) / 0\n"
+    )
+    out = kernel.build(demo_project, parts=["broken"])
+    item = out["items"][0]
+    assert not item["ok"] and item["error_kind"] == "build" and "TypeError" in item["error"]
+    assert item["provenance"]["tag"] == "PRINTED"
+    assert "line 4" in item["traceback"]
+
+
+def test_print_output_does_not_break_protocol(kernel, demo_project):
+    p = demo_project / "parts" / "chatty.py"
+    p.write_text(
+        "from build123d import *\nfrom gusset import made, Printed\n"
+        "PART = made(process=Printed(material='PLA'))\nprint('hello from the part')\nresult = Box(1, 2, 3)\n"
+    )
+    item = kernel.build(demo_project, parts=["chatty"])["items"][0]
+    assert item["ok"] and "hello from the part" in item["log"]
+
+
+def test_worker_crash_recovers(demo_project):
+    with KernelClient() as k:
+        with pytest.raises(KernelError, match="exited unexpectedly"):
+            k.request("crash")
+        assert k.request("ping")["pid"] > 0
+        assert k.restarts == 1

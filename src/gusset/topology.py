@@ -1,0 +1,146 @@
+"""Selection references: how the UI tells the agent which body/face/edge is meant.
+
+A reference names the component, the topology type and the 1-based index of
+the sub-shape in ``TopExp.MapShapes`` order of the component's own shape. The
+index is stable as long as a regeneration produces the same topology; the
+geometric signature (surface/curve type, centre, normal or axis, size) lets the
+agent find the same face again when it is not.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+from OCP.BRepGProp import BRepGProp
+from OCP.BRepLProp import BRepLProp_SLProps
+from OCP.GeomAbs import (
+    GeomAbs_BSplineCurve,
+    GeomAbs_BSplineSurface,
+    GeomAbs_Circle,
+    GeomAbs_Cone,
+    GeomAbs_Cylinder,
+    GeomAbs_Ellipse,
+    GeomAbs_Line,
+    GeomAbs_Plane,
+    GeomAbs_Sphere,
+    GeomAbs_Torus,
+)
+from OCP.GProp import GProp_GProps
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
+from OCP.TopoDS import TopoDS
+
+from .geometry import bbox, indexed_map
+
+_SURFACES = {
+    GeomAbs_Plane: "plane",
+    GeomAbs_Cylinder: "cylinder",
+    GeomAbs_Cone: "cone",
+    GeomAbs_Sphere: "sphere",
+    GeomAbs_Torus: "torus",
+    GeomAbs_BSplineSurface: "bspline",
+}
+_CURVES = {
+    GeomAbs_Line: "line",
+    GeomAbs_Circle: "circle",
+    GeomAbs_Ellipse: "ellipse",
+    GeomAbs_BSplineCurve: "bspline",
+}
+
+
+def _r(v: float) -> float:
+    return round(float(v), 4)
+
+
+def _xyz(p) -> list[float]:
+    return [_r(p.X()), _r(p.Y()), _r(p.Z())]
+
+
+def face_signature(shape) -> dict[str, Any]:
+    face = TopoDS.Face(shape)
+    surf = BRepAdaptor_Surface(face)
+    kind = _SURFACES.get(surf.GetType(), "other")
+    props = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face, props)
+    sig: dict[str, Any] = {"type": kind, "area": _r(props.Mass()), "center": _xyz(props.CentreOfMass())}
+    if kind == "plane":
+        u = (surf.FirstUParameter() + surf.LastUParameter()) / 2
+        v = (surf.FirstVParameter() + surf.LastVParameter()) / 2
+        lp = BRepLProp_SLProps(surf, u, v, 1, 1e-6)
+        if lp.IsNormalDefined():
+            n = lp.Normal()
+            if face.Orientation() == TopAbs_REVERSED:
+                n.Reverse()
+            sig["normal"] = [_r(n.X()), _r(n.Y()), _r(n.Z())]
+    elif kind == "cylinder":
+        cyl = surf.Cylinder()
+        sig["radius"] = _r(cyl.Radius())
+        d = cyl.Axis().Direction()
+        sig["axis"] = [_r(d.X()), _r(d.Y()), _r(d.Z())]
+    return sig
+
+
+def edge_signature(shape) -> dict[str, Any]:
+    edge = TopoDS.Edge(shape)
+    curve = BRepAdaptor_Curve(edge)
+    kind = _CURVES.get(curve.GetType(), "other")
+    props = GProp_GProps()
+    BRepGProp.LinearProperties_s(edge, props)
+    sig: dict[str, Any] = {"type": kind, "length": _r(props.Mass()), "center": _xyz(props.CentreOfMass())}
+    if kind == "circle":
+        circ = curve.Circle()
+        sig["radius"] = _r(circ.Radius())
+        sig["circle_center"] = _xyz(circ.Location())
+    elif kind == "line":
+        a, b = curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter())
+        sig["start"], sig["end"] = _xyz(a), _xyz(b)
+    return sig
+
+
+def local_subshape(root_shape, sub_shape, shape_type, located=None):
+    """Find the sub-shape of ``root_shape`` that ``sub_shape`` came from.
+
+    Picked sub-shapes carry the display transform; match on the underlying
+    TShape (``IsPartner``) and, when a TShape is used more than once (patterned
+    instances), on the location as displayed.
+    """
+    from OCP.TopLoc import TopLoc_Location
+
+    m = indexed_map(root_shape, shape_type)
+    partners = [i for i in range(1, m.Extent() + 1) if m.FindKey(i).IsPartner(sub_shape)]
+    if len(partners) > 1 and located is not None:
+        loc = TopLoc_Location(located)
+        same = [i for i in partners if m.FindKey(i).Moved(loc).IsSame(sub_shape)]
+        partners = same or partners
+    if not partners:
+        return 0, None
+    return partners[0], m.FindKey(partners[0])
+
+
+def reference(
+    component: str, kind: str, topology: str, root_shape, sub_shape=None, located=None
+) -> dict[str, Any]:
+    """Build a selection reference for ``sub_shape`` of ``root_shape`` (or the whole body).
+
+    ``located`` is the display transform (gp_Trsf) applied to the picked shape, if any.
+    """
+    ref: dict[str, Any] = {"component": component, "kind": kind, "topology": topology}
+    if topology == "body" or sub_shape is None:
+        ref.update(topology="body", id=f"{component}/body", bbox=bbox(root_shape))
+        return ref
+    shape_type = TopAbs_FACE if topology == "face" else TopAbs_EDGE
+    index, local = local_subshape(root_shape, sub_shape, shape_type, located)
+    if local is None:
+        index, local = 0, sub_shape
+    ref["index"] = int(index)
+    ref["id"] = f"{component}/{topology}/{index}"
+    ref["geometry"] = face_signature(local) if topology == "face" else edge_signature(local)
+    return ref
+
+
+def label(ref: dict[str, Any]) -> str:
+    """Short chip text, e.g. ``base_plate · face 7 (plane)``."""
+    if ref["topology"] == "body":
+        return f"{ref['component']} · body"
+    kind = ref.get("geometry", {}).get("type", "")
+    return f"{ref['component']} · {ref['topology']} {ref.get('index', '?')}" + (f" ({kind})" if kind else "")

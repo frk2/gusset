@@ -1,0 +1,6 @@
+[source]
+kind = "bought"
+vendor = "misumi"
+part_number = "SFJ10-100"
+description = "Shaft with an unknown cad_origin"
+cad_origin = "scraped"

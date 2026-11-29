@@ -1,0 +1,66 @@
+"""Offscreen render of a project: ``python -m gusset.render PROJECT --out view.png``.
+
+Builds the project with the kernel worker, loads it into a hidden OCCT viewer
+and writes a PNG. Needs an OpenGL context (a display on Linux, or Xvfb).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .qtenv import prepare_qt_platform
+
+
+def render_project(root: str | Path, out: str | Path, view: str = "iso", width: int = 800, height: int = 600,
+                   select: list[str] | None = None) -> dict:
+    """Render ``root`` to ``out``; must run where a QApplication exists or can be created."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    from .app.scene import items_from_results
+    from .app.viewer import OCCViewerWidget
+    from .kernel.client import KernelClient
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    with KernelClient() as kernel:
+        result = kernel.build(root)
+    widget = OCCViewerWidget()
+    widget.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    widget.resize(width, height)
+    widget.show()
+    app.processEvents()
+    core = widget.ensure_core()
+    widget.set_items(items_from_results(result["items"]))
+    core.set_view(view)
+    for name in select or []:
+        widget.select_body(name, add=True)
+    path = core.render_png(out, width, height)
+    info = {"out": str(path), "items": [i["name"] for i in result["items"] if i.get("ok")],
+            "errors": {i["name"]: i.get("error") for i in result["items"] if not i.get("ok")},
+            "gl": core.gl_info()}
+    widget.close()
+    widget.deleteLater()
+    app.processEvents()
+    return info
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("project")
+    p.add_argument("--out", required=True)
+    p.add_argument("--view", default="iso")
+    p.add_argument("--width", type=int, default=800)
+    p.add_argument("--height", type=int, default=600)
+    p.add_argument("--select", action="append", help="select a body by name (repeatable)")
+    args = p.parse_args(argv)
+    prepare_qt_platform()
+    info = render_project(args.project, args.out, args.view, args.width, args.height, args.select)
+    print(json.dumps({k: v for k, v in info.items() if k != "gl"} | {"renderer": info["gl"].get("GLdevice")}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

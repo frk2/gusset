@@ -1,0 +1,76 @@
+"""Provenance validation: ``python -m gusset.validate PROJECT [...] [--build] [--json]``.
+
+Checks gusset.toml, every part file's provenance header and every component's
+``component.toml`` without running part code. With ``--build`` it also builds
+everything in the kernel worker, which validates the declared process
+parameters and that each part produces a shape. Exit code 1 on any error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from .project import ProjectError, check_part_source, load_project
+from .provenance import ProvenanceError
+
+
+def validate_project(root: str | Path, build: bool = False) -> dict[str, Any]:
+    report: dict[str, Any] = {"project": str(root), "ok": True, "items": []}
+    try:
+        project = load_project(root)
+    except ProjectError as exc:
+        return {**report, "ok": False, "error": str(exc)}
+    report["name"] = project.name
+    for part in project.parts:
+        entry = {"name": part.name, "kind": "part", "ok": True}
+        try:
+            check_part_source(part.path.read_text(encoding="utf-8"), where=f"parts/{part.name}.py")
+        except ProvenanceError as exc:
+            entry.update(ok=False, error=str(exc))
+        report["items"].append(entry)
+    for comp in project.components:
+        entry = {"name": comp.name, "kind": "component", "ok": comp.error is None}
+        if comp.error:
+            entry["error"] = comp.error
+        else:
+            entry["tag"] = comp.source.tag
+            entry["source"] = comp.source.label
+        report["items"].append(entry)
+    if build:
+        from .kernel.client import KernelClient
+
+        with KernelClient() as kernel:
+            built = {i["name"]: i for i in kernel.build(project.root)["items"]}
+        for entry in report["items"]:
+            item = built.get(entry["name"], {})
+            entry["tag"] = (item.get("provenance") or {}).get("tag", entry.get("tag"))
+            if not item.get("ok"):
+                entry.update(ok=False, error=item.get("error", "not built"))
+    report["ok"] = all(e["ok"] for e in report["items"])
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("projects", nargs="+")
+    p.add_argument("--build", action="store_true", help="also build in the kernel worker")
+    p.add_argument("--json", action="store_true")
+    args = p.parse_args(argv)
+    reports = [validate_project(r, build=args.build) for r in args.projects]
+    if args.json:
+        print(json.dumps(reports, indent=1))
+    else:
+        for rep in reports:
+            print(f"{'OK ' if rep['ok'] else 'ERR'} {rep['project']}" + (f": {rep['error']}" if rep.get("error") else ""))
+            for e in rep["items"]:
+                mark = "ok " if e["ok"] else "ERR"
+                print(f"  {mark} {e['kind']:9} {e['name']:16} {e.get('tag', '')}  {e.get('error', '')}")
+    return 0 if all(r["ok"] for r in reports) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

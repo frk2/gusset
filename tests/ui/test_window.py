@@ -1,0 +1,107 @@
+"""pytest-qt smoke tests of the main window (needs OpenGL for the viewport)."""
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDockWidget
+
+from gusset.app.capture import capture_window
+from tests.ui.helpers import click_point, open_window
+
+pytestmark = pytest.mark.gl
+
+
+def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
+    w = open_window(qtbot, demo_project)
+    tree_area = w.dockWidgetArea(w.tree_dock)
+    agent_area = w.dockWidgetArea(w.agent_dock)
+    assert tree_area == Qt.DockWidgetArea.LeftDockWidgetArea
+    assert agent_area == Qt.DockWidgetArea.RightDockWidgetArea
+    # viewport above the process panel in the centre splitter
+    assert w.center.widget(0).isAncestorOf(w.viewer)
+    assert w.center.widget(1) is w.process_panel
+    assert w.viewer.geometry().width() > 300 and w.process_panel.height() > 60
+    assert {d.windowTitle() for d in w.findChildren(QDockWidget)} == {"Model", "Agent"}
+    capture_window(w, w.viewer, evidence_dir / "ui-layout.png")
+
+
+def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli):
+    w = open_window(qtbot, demo_project)
+    expect = {"base_plate": "MACHINED", "bracket": "SHEET", "knob": "PRINTED", "shaft": "TURNED",
+              "bearing_6000": "BOUGHT", "screw_m5x12": "BOUGHT"}
+    for name, tag in expect.items():
+        assert tag in w.tree.tag_of(name), name
+    assert "order mcmaster 6000-2RS" in w.tree.tag_of("bearing_6000")
+    assert w.tree.parts_root.childCount() == 4 and w.tree.components_root.childCount() == 2
+
+
+def test_face_selection_becomes_chips(qtbot, demo_project, evidence_dir, fake_cli):
+    w = open_window(qtbot, demo_project)
+    click_point(w, "base_plate", (25, 0, 8))
+    assert [r["id"] for r in w.controller.selection] == ["base_plate/face/" + str(w.controller.selection[0]["index"])]
+    ref = w.controller.selection[0]
+    assert ref["topology"] == "face" and ref["geometry"]["type"] == "plane"
+    assert ref["geometry"]["normal"] == [0.0, 0.0, 1.0] and ref["geometry"]["center"][2] == 8.0
+    # Ctrl+click adds a second face on another part
+    click_point(w, "shaft", (0, 0, 20), toggle=True)
+    ids = [r["id"] for r in w.controller.selection]
+    assert len(ids) == 2 and ids[1].startswith("shaft/face/")
+    assert w.controller.selection[1]["geometry"]["type"] == "cylinder"
+    assert w.agent.chips.isVisible() and w.agent.chip_layout.count() == 2
+    assert "2 selected" in w.selection_label.text()
+    capture_window(w, w.viewer, evidence_dir / "ui-face-selection.png")
+    # Ctrl+click again removes it
+    click_point(w, "shaft", (0, 0, 20), toggle=True)
+    assert len(w.controller.selection) == 1
+    # a chip's ✕ removes it from what is sent
+    w.agent.chipRemoved.emit(w.controller.selection[0]["id"])
+    assert w.controller.selection == [] and w.agent.chip_layout.count() == 0
+
+
+def test_body_and_edge_filters(qtbot, demo_project, fake_cli):
+    w = open_window(qtbot, demo_project)
+    w.filter_buttons["face"].setChecked(False)
+    click_point(w, "base_plate", (25, 0, 8))
+    assert [r["id"] for r in w.controller.selection] == ["base_plate/body"]
+    assert w.controller.selection[0]["bbox"]["size"] == [80.0, 60.0, 8.0]
+    w.filter_buttons["body"].setChecked(False)
+    w.filter_buttons["edge"].setChecked(True)
+    w.viewer.clear_selection()
+    click_point(w, "base_plate", (0, -30, 8))  # middle of the top front edge
+    sel = w.controller.selection
+    assert len(sel) == 1 and sel[0]["topology"] == "edge" and sel[0]["geometry"]["type"] == "line"
+
+
+def test_tree_click_selects_body(qtbot, demo_project, fake_cli):
+    w = open_window(qtbot, demo_project)
+    w.tree.setCurrentItem(w.tree.rows["knob"])
+    assert [r["id"] for r in w.controller.selection] == ["knob/body"]
+    assert "knob" in w.process_panel.toPlainText() and "PRINTED" in w.process_panel.toPlainText()
+
+
+def test_part_error_is_shown_not_crashing(qtbot, demo_project, fake_cli):
+    (demo_project / "parts" / "zz_broken.py").write_text(
+        "from build123d import *\nfrom gusset import made, Printed\n"
+        "PART = made(process=Printed(material='PLA'))\nresult = Box(1, 1, 1).nope()\n"
+    )
+    w = MainWindowWithBroken = open_window(qtbot, demo_project)  # noqa: F841
+    qtbot.waitUntil(lambda: "zz_broken" in w.items, timeout=30000)
+    assert not w.items["zz_broken"]["ok"]
+    assert "AttributeError" in w.tree.tag_of("zz_broken") and "PRINTED" in w.tree.tag_of("zz_broken")
+    assert "zz_broken" not in w.viewer.core.ais
+
+
+def test_agent_panel_reports_missing_cli(qtbot, demo_project, monkeypatch):
+    monkeypatch.setenv("GUSSET_CLAUDE", "no-such-claude-binary")
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None, timeout=20000)
+    assert "not found" in w.agent.status.text()
+    w.agent.input.setPlainText("hello")
+    w.agent._on_send()
+    qtbot.waitUntil(lambda: "not found" in w.agent.transcript_text(), timeout=5000)
+
+
+def test_agent_panel_reports_signed_out(qtbot, demo_project, fake_cli, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_LOGGED_OUT", "1")
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None, timeout=20000)
+    assert "not signed in" in w.agent.status.text()

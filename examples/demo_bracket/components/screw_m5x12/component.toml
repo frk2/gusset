@@ -1,0 +1,12 @@
+[source]
+kind = "bought"
+vendor = "library"
+description = "Socket head cap screw M5 x 12, ISO 4762"
+cad_origin = "parametric"
+retrieved = "2026-11-28"
+
+[library]
+generator = "bd_warehouse.fastener.SocketHeadCapScrew"
+size = "M5-0.8"
+params = { length = 12, fastener_type = "iso4762" }
+order_as = { vendor = "mcmaster", search = "M5 x 12 socket head cap screw" }

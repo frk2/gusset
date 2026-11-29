@@ -16,9 +16,11 @@ def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
     agent_area = w.dockWidgetArea(w.agent_dock)
     assert tree_area == Qt.DockWidgetArea.LeftDockWidgetArea
     assert agent_area == Qt.DockWidgetArea.RightDockWidgetArea
-    # viewport above the process panel in the centre splitter
+    # viewport above the process panel in the centre splitter; assembly checks and joints share its area
     assert w.center.widget(0).isAncestorOf(w.viewer)
-    assert w.center.widget(1) is w.process_panel
+    assert w.center.widget(1) is w.bottom_tabs
+    assert w.bottom_tabs.indexOf(w.process_panel) == 0
+    assert {w.bottom_tabs.tabText(i) for i in range(3)} == {"Process / DFM", "Assembly checks", "Joints"}
     assert w.viewer.geometry().width() > 300 and w.process_panel.height() > 60
     assert {d.windowTitle() for d in w.findChildren(QDockWidget)} == {"Model", "Agent"}
     capture_window(w, w.viewer, evidence_dir / "ui-layout.png")

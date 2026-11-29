@@ -17,6 +17,18 @@ from ..provenance import MadePart, ProvenanceError
 
 LOG_LIMIT = 8000
 
+# The last successful build of each source, per project: (item, TopoDS shape, named frames).
+# The assembly solves against these, so rebuilding one part does not rebuild the others.
+_BUILT: dict[str, dict[str, tuple[dict[str, Any], Any, dict[str, Any]]]] = {}
+
+
+def _remember(project: Project, item: dict[str, Any], shape, frames: dict[str, Any] | None) -> None:
+    cache = _BUILT.setdefault(str(project.root), {})
+    if item.get("ok"):
+        cache[item["name"]] = (item, shape, frames or {})
+    else:
+        cache[item["name"]] = (item, None, {})
+
 
 def _to_topods(value: Any, where: str):
     from OCP.TopoDS import TopoDS_Shape
@@ -115,6 +127,10 @@ def build_part(project: Project, part: PartFile) -> dict[str, Any]:
         builder = _check_builder(prov, namespace.get("result"), where)
         shape_obj = builder.part()
         shape = _to_topods(shape_obj, where)
+        from ..assembly.library import part_frames
+
+        frames = part_frames(namespace, where)
+        out["frames"] = frames
         m = metrics(shape)
         brep = write_brep(shape, project.cache_dir / f"part-{part.name}.brep")
         out.update(ok=True, brep=str(brep), metrics=m)
@@ -152,6 +168,7 @@ def build_part(project: Project, part: PartFile) -> dict[str, Any]:
             out["provenance"] = prov.to_dict()
         out["log"] = log.getvalue()[-LOG_LIMIT:]
         out["seconds"] = round(time.perf_counter() - t0, 3)
+        _remember(project, out, shape if out.get("ok") else None, out.get("frames"))
     return out
 
 
@@ -190,18 +207,23 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
     where = f"components/{comp.name}"
     out: dict[str, Any] = {"name": comp.name, "kind": "component", "path": str(comp.path), "ok": False}
     t0 = time.perf_counter()
+    shape, frames = None, {}
     try:
         if comp.error or comp.source is None:
             out["error_kind"] = "provenance"
             raise ProvenanceError(comp.error or f"{where}: missing provenance")
         out["provenance"] = comp.source.to_dict()
         if comp.source.library is not None:
-            shape = _to_topods(_generate_library(comp.source), where)
+            from ..assembly.library import library_frames
+
+            obj = _generate_library(comp.source)
+            shape = _to_topods(obj, where)
+            frames = library_frames(obj, comp.source.library.generator)
         else:
             shape = read_step(comp.model_path)
         m = metrics(shape)
         brep = write_brep(shape, project.cache_dir / f"component-{comp.name}.brep")
-        out.update(ok=True, brep=str(brep), metrics=m)
+        out.update(ok=True, brep=str(brep), metrics=m, frames=frames)
     except ProvenanceError as exc:
         out["error"] = str(exc)
         out["error_kind"] = "provenance"
@@ -209,6 +231,7 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
         out["error"] = f"{where}: {type(exc).__name__}: {exc}"
         out["error_kind"] = "build"
     out["seconds"] = round(time.perf_counter() - t0, 3)
+    _remember(project, out, shape if out.get("ok") else None, frames)
     return out
 
 
@@ -222,8 +245,55 @@ def _prepare(project: Project) -> None:
     _purge_project_modules(project.root)
 
 
-def build_project(root: str, parts: list[str] | None = None, components: bool = True) -> dict[str, Any]:
-    """Build the named parts (or all) and, optionally, all components."""
+def build_assembly(project: Project, *, motion: bool = True,
+                   overrides: dict[str, dict[str, float]] | None = None) -> dict[str, Any] | None:
+    """Run ``assembly.py`` and solve it against the last build of each source (building the
+    sources it needs that have not been built yet). None when the project has no assembly."""
+    from ..assembly import ASSEMBLY_FILE
+    from ..assembly.model import Assembly
+    from ..assembly.solve import solve, sources_from
+
+    path = project.root / ASSEMBLY_FILE
+    if not path.is_file():
+        return None
+    t0 = time.perf_counter()
+    out: dict[str, Any] = {"ok": False, "path": str(path)}
+    log = io.StringIO()
+    try:
+        source = path.read_text(encoding="utf-8")
+        namespace: dict[str, Any] = {"__name__": "gusset_assembly", "__file__": str(path)}
+        code = compile(source, str(path), "exec")
+        with contextlib.redirect_stdout(log):
+            exec(code, namespace)  # noqa: S102 - the project's own assembly file
+        asm = namespace.get("ASSEMBLY")
+        if not isinstance(asm, Assembly):
+            raise ValueError(f"{ASSEMBLY_FILE}: assign the assembly to ASSEMBLY (`ASSEMBLY = Assembly()`)")
+        cache = _BUILT.setdefault(str(project.root), {})
+        parts = {p.name: p for p in project.parts}
+        comps = {c.name: c for c in project.components}
+        for inst in asm.instances.values():
+            if inst.source in cache:
+                continue
+            if inst.source in parts:
+                build_part(project, parts[inst.source])
+            elif inst.source in comps:
+                build_component(project, comps[inst.source])
+        known = set(parts) | set(comps)
+        sources = sources_from({k: v for k, v in cache.items() if k in known})
+        out = solve(asm, sources, motion=motion, overrides=overrides)
+        out["path"] = str(path)
+    except Exception as exc:  # the file can raise anything; report it like a part error
+        out["error"] = f"{ASSEMBLY_FILE}: {type(exc).__name__}: {exc}"
+        out["error_kind"] = "assembly"
+        out["traceback"] = _short_traceback(exc, path)
+    out["log"] = log.getvalue()[-LOG_LIMIT:]
+    out["build_seconds"] = round(time.perf_counter() - t0, 3)
+    return out
+
+
+def build_project(root: str, parts: list[str] | None = None, components: bool = True, assembly: bool = True,
+                  motion: bool = True, overrides: dict[str, dict[str, float]] | None = None) -> dict[str, Any]:
+    """Build the named parts (or all) and, optionally, all components, then solve the assembly."""
     project = load_project(root)
     _prepare(project)
     wanted = None if parts is None else set(parts)
@@ -242,4 +312,5 @@ def build_project(root: str, parts: list[str] | None = None, components: bool = 
         "parts": [p.name for p in project.parts],
         "components": [c.name for c in project.components],
         "items": items,
+        "assembly": build_assembly(project, motion=motion, overrides=overrides) if assembly else None,
     }

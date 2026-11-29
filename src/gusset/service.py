@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .assembly.tools import AssemblyToolsMixin
 from .kernel.client import KernelClient, KernelError
 from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
@@ -69,26 +70,40 @@ def compact_finding(f: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-class ProjectService:
+def assembly_summary(asm: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What a build result says about the assembly: DOF, floating, check counts and errors."""
+    if asm is None:
+        return None
+    if not asm.get("ok"):
+        return {"ok": False, "error": asm.get("error")}
+    return {"ok": True, "instances": len(asm["instances"]), "joints": len(asm["joints"]),
+            "dof": asm["dof"]["total"], "floating": asm["floating"], "summary": asm["summary"],
+            "errors": [f["message"] for f in asm["findings"] if f["severity"] == "error"][:10]}
+
+
+class ProjectService(AssemblyToolsMixin):
     def __init__(self, root: str | Path, kernel: KernelClient):
         self.root = Path(root).resolve()
         self.kernel = kernel
         self.results: dict[str, dict[str, Any]] = {}
+        self.assembly: dict[str, Any] | None = None
         self.listeners: list[Callable[[dict[str, Any]], None]] = []
         self._lock = threading.RLock()
         self.project = load_project(self.root)
         data.set_project(self.root)
 
     # ----------------------------------------------------------------- build
-    def regen(self, parts: list[str] | None = None) -> dict[str, Any]:
-        """Rebuild the named parts, or the whole project when ``parts`` is None."""
+    def regen(self, parts: list[str] | None = None, motion: bool = True) -> dict[str, Any]:
+        """Rebuild the named parts, or the whole project when ``parts`` is None, and re-solve
+        the assembly (``parts=[]`` only re-solves it)."""
         with self._lock:
             self.project = load_project(self.root)
             t0 = time.perf_counter()
             try:
-                raw = self.kernel.build(self.root, parts=parts, components=parts is None)
+                raw = self.kernel.build(self.root, parts=parts, components=parts is None, motion=motion)
             except KernelError as exc:
                 raise ServiceError(str(exc)) from exc
+            self.assembly = raw.get("assembly")
             known = set(raw["parts"]) | set(raw["components"])
             self.results = {k: v for k, v in self.results.items() if k in known}
             for item in raw["items"]:
@@ -99,13 +114,17 @@ class ProjectService:
                 "items": [self.results[k] for k in raw["parts"] + raw["components"] if k in self.results],
                 "changed": [i["name"] for i in raw["items"]],
                 "seconds": round(time.perf_counter() - t0, 3),
+                "assembly": self.assembly,
             }
         for listener in list(self.listeners):
             listener(event)
-        return {
+        out = {
             "built": [item_summary(i) for i in raw["items"]],
             "seconds": event["seconds"],
         }
+        if self.assembly is not None:
+            out["assembly"] = assembly_summary(self.assembly)
+        return out
 
     # ------------------------------------------------------------------ tools
     def list_project(self) -> dict[str, Any]:
@@ -132,6 +151,7 @@ class ProjectService:
                 "defaults": project.defaults,
                 "parts": parts,
                 "components": components,
+                "assembly": assembly_summary(self.assembly) if self.has_assembly() else None,
                 "part_file_format": PART_TEMPLATE_HINT,
             }
 

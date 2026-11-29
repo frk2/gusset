@@ -129,8 +129,10 @@ class KernelClient:
                 raise KernelError(msg.get("error", "kernel request failed"))
             return msg.get("result")
 
-    def build(self, project_root: str | Path, parts: list[str] | None = None, components: bool = True) -> dict:
-        return self.request("build", project=str(project_root), parts=parts, components=components)
+    def build(self, project_root: str | Path, parts: list[str] | None = None, components: bool = True,
+              assembly: bool = True, motion: bool = True, overrides: dict | None = None) -> dict:
+        return self.request("build", project=str(project_root), parts=parts, components=components,
+                            assembly=assembly, motion=motion, overrides=overrides)
 
     def export(self, project_root: str | Path, part: str, kind: str = "all", out: str | Path | None = None) -> dict:
         return self.request("export", project=str(project_root), part=part, kind=kind,

@@ -29,7 +29,9 @@ from .control import ENV_ADDRESS, ENV_TOKEN, ControlClient
 INSTRUCTIONS = (
     "Gusset CAD project tools. Parts are build123d files with a provenance header "
     "(PART = made(process=...)) built with their process's builder (PART.builder()); every build runs "
-    "the process's DFM rules. Call list_project first for the file format and the current parts."
+    "the process's DFM rules. assembly.py places component instances and connects them with joints "
+    "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only. "
+    "Call list_project first for the file format and the current parts, list_assembly for the assembly."
 )
 
 
@@ -54,16 +56,21 @@ class StandaloneBackend:
         if tool == "get_selection":
             return {"selection": [], "note": "no Gusset window is attached; selection is empty"}
         if tool == "render_view":
-            return render_offscreen(s.root, args.get("view") or "iso", args.get("width", 800), args.get("height", 600))
-        return getattr(s, tool)(**args)
+            return render_offscreen(s.root, args.get("view") or "iso", args.get("width", 800), args.get("height", 600),
+                                    args.get("joints"))
+        return getattr(s, tool)(**{k: v for k, v in args.items() if v is not None})
 
 
-def render_offscreen(root: Path, view: str, width: int, height: int) -> dict[str, Any]:
+def render_offscreen(root: Path, view: str, width: int, height: int,
+                     joints: dict[str, Any] | None = None) -> dict[str, Any]:
+    import json
+
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "view.png"
+        extra = ["--joints", json.dumps(joints)] if joints else []
         proc = subprocess.run(
             [sys.executable, "-m", "gusset.render", str(root), "--out", str(out), "--view",
-             "iso" if view == "current" else view, "--width", str(width), "--height", str(height)],
+             "iso" if view == "current" else view, "--width", str(width), "--height", str(height), *extra],
             capture_output=True,
             text=True,
             timeout=300,
@@ -170,11 +177,103 @@ def build_server(backend=None) -> MCPServer:
                     sheet=sheet, tube=tube, bars=bars)
 
     @server.tool(structured_output=False)
-    def render_view(view: str = "current", width: int = 800, height: int = 600) -> Image:
-        """Render the viewport offscreen to a PNG and return it. view: current, iso, front, back,
-        top, bottom, left or right."""
-        result = call("render_view", view=view, width=width, height=height)
+    def render_view(view: str = "current", width: int = 800, height: int = 600,
+                    joints: dict[str, Any] | None = None) -> Image:
+        """Render the viewport offscreen to a PNG and return it, posed at the assembly's joint values
+        (and the user's slider preview). view: current, iso, front, back, top, bottom, left or right.
+        joints: {joint name: value} poses joints for this render only (angle in degrees, position in mm,
+        [angle, position] for cylindrical, [rx, ry, rz] for ball)."""
+        result = call("render_view", view=view, width=width, height=height, joints=joints)
         return Image(data=base64.b64decode(result["png_base64"]), format="png")
+
+    # ----------------------------------------------------------------- assembly
+    @server.tool(structured_output=True)
+    def list_assembly() -> dict[str, Any]:
+        """The assembly (assembly.py): component instances (source part/component, provenance tag,
+        grounded, floating, pose), joints (type, side a <-> b, values, limits, DOF, status), total
+        DOF and the assembly checks' findings. Also the file format."""
+        return call("list_assembly")
+
+    @server.tool(structured_output=True)
+    def joint_frames(component: str) -> dict[str, Any]:
+        """Where joints can attach on a component instance (or a part/component): its named frames
+        (FRAMES in the part file; library parts get them automatically: a bearing's bore, outer, top,
+        bottom; a screw's axis, head, tip) and its cylindrical, conical, spherical and largest planar
+        faces, each with its ref ("inst/face/13") and the frame it gives (origin, z)."""
+        return call("joint_frames", component=component)
+
+    @server.tool(structured_output=True)
+    def add_component(source: str, name: str | None = None, count: int = 1, ground: bool = False,
+                      at: list[float] | None = None, rotate: list[float] | None = None) -> dict[str, Any]:
+        """Add an instance (or `count` instances) of a part (parts/<source>.py) or bought component
+        (components/<source>/) to assembly.py, creating it if needed. The first one is grounded; give
+        ground=True for the one that stays put. at/rotate (mm, degrees) place a grounded or floating
+        instance; a jointed instance takes its pose from its joint. Provenance comes from the source."""
+        return call("add_component", source=source, name=name, count=count, ground=ground, at=at, rotate=rotate)
+
+    @server.tool(structured_output=True)
+    def add_joint(type: str, a: Any, b: Any, name: str | None = None, angle: float | None = None,  # noqa: A002
+                  position: float | None = None, angles: list[float] | None = None, limits: Any = None,
+                  angle_limits: list[float] | None = None, position_limits: list[float] | None = None,
+                  offset: Any = None, offset_rotate: list[float] | None = None,
+                  flip: bool | None = None) -> dict[str, Any]:
+        """Connect two component instances. type: rigid, revolute (angle, limits deg), linear (position,
+        limits mm), cylindrical (angle, position, angle_limits, position_limits) or ball (angles [rx, ry,
+        rz], limits [[lo, hi] x3]). a and b are refs on components only: "inst" (origin),
+        "inst/frame/<name>", "inst/face/<n>" or "inst/edge/<n>", with @start/@mid/@end to choose where on
+        an axis, or a selection reference. Side b is moved so its frame lies on a's frame; the joint
+        moves b about/along a's frame z. A cylindrical face gives its axis (z signed +Z, +Y, +X), a planar
+        face a frame on it (z out of the material; two planes are flipped to touch). offset (mm along z,
+        or [x, y, z]) and offset_rotate (deg) shift a's frame. Returns the assembly with DOF and checks."""
+        return call("add_joint", type=type, a=a, b=b, name=name, angle=angle, position=position, angles=angles,
+                    limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
+                    offset_rotate=offset_rotate, flip=flip)
+
+    @server.tool(structured_output=True)
+    def edit_joint(name: str, type: str | None = None, a: Any = None, b: Any = None,  # noqa: A002
+                   angle: float | None = None, position: float | None = None, angles: list[float] | None = None,
+                   limits: Any = None, angle_limits: list[float] | None = None,
+                   position_limits: list[float] | None = None, offset: Any = None,
+                   offset_rotate: list[float] | None = None, flip: bool | None = None) -> dict[str, Any]:
+        """Change a joint in assembly.py: its type, sides, values, limits, offset or flip."""
+        return call("edit_joint", name=name, type=type, a=a, b=b, angle=angle, position=position, angles=angles,
+                    limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
+                    offset_rotate=offset_rotate, flip=flip)
+
+    @server.tool(structured_output=True)
+    def set_joint_value(name: str, value: Any = None, angle: float | None = None, position: float | None = None,
+                        angles: list[float] | None = None) -> dict[str, Any]:
+        """Pose a joint: value is the angle (deg) of a revolute joint or the position (mm) of a linear
+        one; cylindrical takes angle and position, ball angles [rx, ry, rz]. Must be inside its limits."""
+        return call("set_joint_value", name=name, value=value, angle=angle, position=position, angles=angles)
+
+    @server.tool(structured_output=True)
+    def remove(name: str) -> dict[str, Any]:
+        """Remove a component instance (with the joints that use it) or a joint from assembly.py."""
+        return call("remove", name=name)
+
+    @server.tool(structured_output=True)
+    def fasten(screw: str, hole: Any, seat: Any = None, name: str | None = None, depth: float = 0.0) -> dict[str, Any]:
+        """Put a screw into a hole: the screw's axis on the hole's axis and the underside of its head on
+        the seat (a planar face around the hole; default: the hole's end facing out along +z). screw is a
+        screw instance, or a screw component (a new instance is added). hole is a cylindrical face or
+        circular edge ref ("bracket/face/10"). depth sinks the head (counterbore). Rigid, 0 DOF."""
+        return call("fasten", screw=screw, hole=hole, seat=seat, name=name, depth=depth)
+
+    @server.tool(structured_output=True)
+    def check_assembly(motion: bool = True) -> dict[str, Any]:
+        """Run the assembly checks: DOF per joint and in total, floating components (not connected to
+        the grounded one), loop consistency (a joint that closes a loop must fit; the mismatch in mm
+        and degrees), interference at the current pose and sampled over each joint's range of motion
+        (colliding components, faces and joint values)."""
+        return call("check_assembly", motion=motion)
+
+    @server.tool(structured_output=True)
+    def export_bom(kind: str = "all") -> dict[str, Any]:
+        """Write the bill of materials to exports/bom.csv and exports/bom.md (kind: all, csv, md):
+        one line per part or component with its quantity (instances); made parts with process and
+        material, bought parts with vendor, part number or library generator and order reference."""
+        return call("export_bom", kind=kind)
 
     return server
 

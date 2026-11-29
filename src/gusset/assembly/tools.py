@@ -1,0 +1,529 @@
+"""Assembly operations of the project service (the agent's assembly tools and the UI's Mate,
+sliders and BOM). Mixed into ``gusset.service.ProjectService``.
+
+Each change edits one statement of ``assembly.py`` (``source``), keeps the previous file in
+``.gusset/history`` and re-solves the assembly in the kernel. A change that makes the file
+fail to run is undone and reported.
+"""
+
+from __future__ import annotations
+
+import shutil
+import time
+from pathlib import Path
+from typing import Any
+
+from . import ASSEMBLY_FILE, bom
+from . import source as src
+from .model import JOINT_TYPES, NAME_RE
+
+ASSEMBLY_HINT = (
+    "assembly.py lists component instances and joints, one statement each:\n"
+    "  ASSEMBLY.add(\"base_plate\", ground=True)            # one grounded component\n"
+    "  ASSEMBLY.add(\"screw_1\", \"screw_m5x12\")              # instance name, source part/component\n"
+    "  ASSEMBLY.revolute(\"spin\", frame(\"bearing\", \"bore\"), face(\"shaft\", 8, type=\"cylinder\", radius=5), "
+    "angle=0, limits=(0, 360))\n"
+    "Joint sides are refs on component instances: \"inst\" (origin), \"inst/frame/<name>\", \"inst/face/<n>\" or "
+    "\"inst/edge/<n>\", optionally with @start, @mid or @end (where on an axis the frame sits). "
+    "joint_frames(component) lists a component's named frames and faces."
+)
+
+
+class AssemblyToolsMixin:
+    """Needs ``self.root``, ``self.kernel``, ``self.results``, ``self.project``, ``self._lock``,
+    ``self.listeners`` and ``self.regen`` from ``ProjectService``."""
+
+    assembly: dict[str, Any] | None = None
+
+    # ----------------------------------------------------------------- state
+    @property
+    def assembly_path(self) -> Path:
+        return self.root / ASSEMBLY_FILE
+
+    def has_assembly(self) -> bool:
+        return self.assembly_path.is_file()
+
+    def _solved(self) -> dict[str, Any]:
+        if not self.has_assembly():
+            raise self._error("the project has no assembly.py yet; add_component creates it")
+        if self.assembly is None:
+            self.regen()
+        if not self.assembly or not self.assembly.get("ok"):
+            raise self._error(f"assembly.py does not run: {(self.assembly or {}).get('error', 'not built')}")
+        return self.assembly
+
+    @staticmethod
+    def _error(message: str) -> Exception:
+        from ..service import ServiceError
+
+        return ServiceError(message)
+
+    def solve(self, motion: bool = True) -> dict[str, Any]:
+        """Re-solve the assembly without rebuilding parts."""
+        return self.regen([], motion=motion)
+
+    # ------------------------------------------------------------ references
+    def _instance(self, name: str) -> dict[str, Any]:
+        asm = self._solved()
+        inst = next((i for i in asm["instances"] if i["name"] == name), None)
+        if inst is None:
+            sources = {i["source"] for i in asm["instances"]}
+            known = set(self.results)
+            hint = (f"; {name} is a part/component but has no instance - add_component({name!r}) first"
+                    if name in known else "")
+            if name in sources:
+                names = [i["name"] for i in asm["instances"] if i["source"] == name]
+                hint = f"; its instances are {', '.join(names)}"
+            raise self._error(f"{name!r} is not a component of the assembly{hint}. Joints connect components only.")
+        return inst
+
+    def _source_shape(self, source: str):
+        from ..geometry import read_brep
+
+        item = self.results.get(source)
+        if not item or not item.get("ok"):
+            raise self._error(f"{source} has not built")
+        cache = self.__dict__.setdefault("_shape_cache", {})
+        path = Path(item["brep"])
+        key = (str(path), path.stat().st_mtime_ns)
+        if key not in cache:
+            cache.clear() if len(cache) > 64 else None
+            cache[key] = read_brep(path)
+        return cache[key]
+
+    def _ref(self, ref: Any, *, what: str = "joint side") -> dict[str, Any]:
+        """A joint side from a selection reference (dict) or an id string."""
+        from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+
+        from ..geometry import indexed_map
+        from .frames import signature
+
+        at = None
+        if isinstance(ref, str):
+            text, _, at = ref.partition("@")
+            at = at or None
+            bits = text.strip().split("/")
+            ref = {"component": bits[0]}
+            if len(bits) == 3 and bits[1] == "frame":
+                ref["frame"] = bits[2]
+            elif len(bits) == 3 and bits[1] in ("face", "edge"):
+                ref.update(topology=bits[1], index=int(bits[2]))
+            elif len(bits) == 2 and bits[1] == "body" or len(bits) == 1:
+                ref["topology"] = "body"
+            else:
+                raise self._error(f"{what}: {text!r} is not a reference; use \"inst\", \"inst/frame/<name>\", "
+                                  "\"inst/face/<n>\" or \"inst/edge/<n>\"")
+        if not isinstance(ref, dict):
+            raise self._error(f"{what} must be a component reference, got {type(ref).__name__}. Joints connect "
+                              "components only.")
+        name = ref.get("component") or ref.get("instance")
+        if not isinstance(name, str):
+            raise self._error(f"{what}: the reference names no component. Joints connect components only.")
+        inst = self._instance(name)
+        at = ref.get("at", at)
+        if at is not None and not (at in ("start", "mid", "end", "center") or isinstance(at, (list, tuple))):
+            raise self._error(f"{what}: at must be start, mid, end or a point")
+        if ref.get("frame") or ref.get("kind") == "frame":
+            fname = ref.get("frame") or ref.get("name")
+            frames = self.results.get(inst["source"], {}).get("frames") or {}
+            if fname not in frames:
+                raise self._error(f"{what}: {name} has no frame {fname!r}; its frames: "
+                                  f"{', '.join(sorted(frames)) or 'none'}")
+            return {"instance": name, "kind": "frame", "name": fname}
+        topo = ref.get("topology") or ref.get("kind")
+        if topo in (None, "body", "origin"):
+            return {"instance": name, "kind": "origin"}
+        if topo not in ("face", "edge"):
+            raise self._error(f"{what}: topology must be face, edge or body")
+        index = int(ref.get("index") or 0)
+        shape = self._source_shape(inst["source"])
+        m = indexed_map(shape, TopAbs_FACE if topo == "face" else TopAbs_EDGE)
+        if not 1 <= index <= m.Extent():
+            raise self._error(f"{what}: {name} has no {topo} {index} (it has {m.Extent()})")
+        sig = signature(m.FindKey(index), topo)
+        keep = {"type": sig["type"]}
+        for key in ("radius", "center", "normal", "axis"):
+            if key in sig and not (key == "axis" and sig["type"] in ("plane",)):
+                keep[key] = [round(v, 4) for v in sig[key]] if isinstance(sig[key], list) else round(sig[key], 4)
+        if keep["type"] == "plane":
+            keep.pop("axis", None)
+        out = {"instance": name, "kind": topo, "index": index, "signature": keep}
+        if at is not None:
+            out["at"] = at
+        return out
+
+    # ------------------------------------------------------------------ edits
+    def _write(self, new: str) -> dict[str, Any]:
+        path = self.assembly_path
+        old = path.read_text(encoding="utf-8") if path.is_file() else None
+        try:
+            src.statements(new)
+        except src.SourceError as exc:
+            raise self._error(str(exc)) from exc
+        if old is not None:
+            history = self.root / ".gusset" / "history"
+            history.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, history / f"assembly.{time.strftime('%Y%m%d-%H%M%S')}.py")
+        path.write_text(new, encoding="utf-8")
+        out = self.solve()
+        asm = self.assembly or {}
+        if not asm.get("ok"):
+            if old is None:
+                path.unlink()
+            else:
+                path.write_text(old, encoding="utf-8")
+            self.solve()
+            raise self._error(f"the change was undone: {asm.get('error', 'assembly.py failed')}")
+        return out
+
+    def _source_text(self) -> str:
+        if self.has_assembly():
+            return self.assembly_path.read_text(encoding="utf-8")
+        return src.new_file(self.project.name)
+
+    def _unique(self, base: str) -> str:
+        used = self._names()
+        if base not in used:
+            return base
+        n = 1
+        while f"{base}_{n}" in used:
+            n += 1
+        return f"{base}_{n}"
+
+    def _names(self) -> set[str]:
+        if not self.has_assembly():
+            return set()
+        return {s.name for s in src.statements(self.assembly_path.read_text(encoding="utf-8"))}
+
+    def _result(self, changed: list[str], code: list[str]) -> dict[str, Any]:
+        out = self.list_assembly()
+        out["changed"] = changed
+        out["code"] = code
+        return out
+
+    # ------------------------------------------------------------------ tools
+    def list_assembly(self) -> dict[str, Any]:
+        """Instances, joints, DOF and the checks' findings."""
+        if not self.has_assembly():
+            return {"exists": False, "file": ASSEMBLY_FILE, "format": ASSEMBLY_HINT,
+                    "note": "no assembly yet: add_component(source, ground=True) starts one"}
+        asm = self.assembly
+        if asm is None:
+            self.solve()
+            asm = self.assembly
+        if not asm or not asm.get("ok"):
+            return {"exists": True, "ok": False, "error": (asm or {}).get("error"), "file": ASSEMBLY_FILE,
+                    "format": ASSEMBLY_HINT}
+        instances = []
+        for i in asm["instances"]:
+            prov = i.get("provenance") or {}
+            instances.append({"name": i["name"], "source": i["source"], "tag": i.get("tag"),
+                              "grounded": i.get("ground", False), "floating": i.get("floating", False),
+                              "placed_by": i.get("placed_by"), "pose": i.get("pose"),
+                              "frames": i.get("frames", []), "ok": i.get("ok"),
+                              "material": prov.get("material"), "vendor": prov.get("vendor")})
+        joints = []
+        for j in asm["joints"]:
+            joints.append({k: j[k] for k in ("name", "type", "dof", "values", "limits", "status") if k in j}
+                          | {"a": j["a"].get("label"), "b": j["b"].get("label"),
+                             **({"error": j["error"]} if j.get("error") else {}),
+                             **({"loop": j["loop"]} if j.get("loop") else {})})
+        return {"exists": True, "ok": True, "file": ASSEMBLY_FILE, "instances": instances, "joints": joints,
+                "dof": asm["dof"]["total"], "dof_detail": asm["dof"], "floating": asm["floating"],
+                "summary": asm["summary"],
+                "findings": [{k: f[k] for k in ("rule", "severity", "message") if k in f}
+                             | ({"refs": [r["id"] for r in f.get("refs", [])][:6]} if f.get("refs") else {})
+                             for f in asm["findings"]],
+                "format": ASSEMBLY_HINT}
+
+    def joint_frames(self, component: str) -> dict[str, Any]:
+        """Where joints can attach on a component: its named frames and its faces (cylinders,
+        cones, spheres, and the larger planes) with each one's inferred frame."""
+        from OCP.TopAbs import TopAbs_FACE
+
+        from ..geometry import indexed_map
+        from .frames import face_frame, signature
+
+        if self.has_assembly() and any(i["name"] == component for i in (self.assembly or {}).get("instances", [])):
+            inst = self._instance(component)
+            name, source = component, inst["source"]
+        elif component in self.results:
+            name, source = component, component
+        else:
+            raise self._error(f"no component or part named {component!r}")
+        item = self.results.get(source) or {}
+        shape = self._source_shape(source)
+        m = indexed_map(shape, TopAbs_FACE)
+        faces = []
+        for i in range(1, m.Extent() + 1):
+            sig = signature(m.FindKey(i), "face")
+            if sig["type"] not in ("cylinder", "cone", "sphere", "plane"):
+                continue
+            fr = face_frame(m.FindKey(i))
+            entry = {"ref": f"{name}/face/{i}", "type": sig["type"], "center": sig["center"],
+                     "frame": {"origin": fr["origin"], "z": fr["z"], "kind": fr["kind"]}}
+            for key in ("radius", "normal", "area"):
+                if key in sig:
+                    entry[key] = sig[key]
+            faces.append(entry)
+        planes = sorted((f for f in faces if f["type"] == "plane"), key=lambda f: -f.get("area", 0))[:12]
+        others = [f for f in faces if f["type"] != "plane"]
+        frames = [{"ref": f"{name}/frame/{k}", "kind": v.get("kind"), "origin": v["origin"], "z": v["z"],
+                   "source": v.get("source", "")} for k, v in sorted((item.get("frames") or {}).items())]
+        return {"component": name, "source": source, "frames": frames, "faces": others + planes,
+                "note": "axis frames (cylinders) sit at the face's lowest point along +z by default; add @end or "
+                        "@mid to the ref. Plane frames point out of the material."}
+
+    def add_component(self, source: str, name: str | None = None, count: int = 1, ground: bool = False,
+                      at: list[float] | None = None, rotate: list[float] | None = None) -> dict[str, Any]:
+        """Add instance(s) of a part or bought component to assembly.py (created if missing)."""
+        with self._lock:
+            known = set(self.results) or {p.name for p in self.project.parts} | {c.name for c in self.project.components}
+            if source not in known:
+                raise self._error(f"no part or component named {source!r}")
+            if name is not None and not NAME_RE.match(name):
+                raise self._error(f"invalid instance name {name!r}")
+            count = int(count)
+            if count < 1 or count > 100:
+                raise self._error("count must be 1..100")
+            text = self._source_text()
+            first = not self.has_assembly() or not any(s.kind == "add" for s in src.statements(text))
+            names, code = [], []
+            used = {s.name for s in src.statements(text)}
+            for k in range(count):
+                base = name or source
+                if count > 1:
+                    base = f"{name or source}_{k + 1}"
+                n = base
+                i = 1
+                while n in used:
+                    n = f"{base}_{i}"
+                    i += 1
+                used.add(n)
+                line = src.add_code(n, source, ground=(ground or first) and k == 0, at=at, rotate=rotate)
+                text = src.insert(text, line, "add")
+                names.append(n)
+                code.append(line)
+            self._write(text)
+            return self._result(names, code)
+
+    def add_joint(self, type: str, a: Any, b: Any, name: str | None = None, angle: float | None = None,  # noqa: A002
+                  position: float | None = None, angles: list[float] | None = None, limits: Any = None,
+                  angle_limits: list[float] | None = None, position_limits: list[float] | None = None,
+                  offset: Any = None, offset_rotate: list[float] | None = None,
+                  flip: bool | None = None) -> dict[str, Any]:
+        """Connect two components with a joint (rigid, revolute, linear, cylindrical or ball)."""
+        if type not in JOINT_TYPES:
+            raise self._error(f"type must be one of {', '.join(JOINT_TYPES)}")
+        with self._lock:
+            ra, rb = self._ref(a, what="side a"), self._ref(b, what="side b")
+            if ra["instance"] == rb["instance"]:
+                raise self._error("both sides are on the same component; a joint connects two components")
+            name = name or self._unique(f"{rb['instance']}_{type}")
+            if name in self._names():
+                raise self._error(f"the name {name!r} is already used in assembly.py")
+            values, lims = self._values(type, angle, position, angles), self._limits(type, limits, angle_limits,
+                                                                                    position_limits)
+            line = src.joint_code(type, name, ra, rb, values=values, limits=lims, offset=offset,
+                                  offset_rotate=offset_rotate, flip=flip)
+            self._write(src.insert(self._source_text(), line, "joint"))
+            out = self._result([name], [line])
+            out["joint"] = next((j for j in out.get("joints", []) if j["name"] == name), None)
+            return out
+
+    @staticmethod
+    def _values(joint_type: str, angle, position, angles) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        if angle is not None and joint_type in ("revolute", "cylindrical"):
+            values["angle"] = float(angle)
+        if position is not None and joint_type in ("linear", "cylindrical"):
+            values["position"] = float(position)
+        if angles is not None and joint_type == "ball":
+            values.update(zip(("rx", "ry", "rz"), (float(v) for v in angles), strict=True))
+        return values
+
+    @staticmethod
+    def _limits(joint_type: str, limits, angle_limits, position_limits) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if joint_type == "revolute" and limits is not None:
+            out["angle"] = limits
+        elif joint_type == "linear" and limits is not None:
+            out["position"] = limits
+        elif joint_type == "cylindrical":
+            if angle_limits is not None:
+                out["angle"] = angle_limits
+            if position_limits is not None:
+                out["position"] = position_limits
+        elif joint_type == "ball" and limits is not None:
+            out["angles"] = limits
+        return out
+
+    def edit_joint(self, name: str, type: str | None = None, a: Any = None, b: Any = None,  # noqa: A002
+                   angle: float | None = None, position: float | None = None, angles: list[float] | None = None,
+                   limits: Any = None, angle_limits: list[float] | None = None,
+                   position_limits: list[float] | None = None, offset: Any = None,
+                   offset_rotate: list[float] | None = None, flip: bool | None = None) -> dict[str, Any]:
+        """Change a joint: its type, sides, values, limits, offset or flip."""
+        import ast
+
+        with self._lock:
+            text = self._source_text()
+            stmt = src.find(text, name)
+            if stmt is None or stmt.kind != "joint":
+                raise self._error(f"assembly.py has no joint named {name!r}")
+            if stmt.method == "fasten" and (type or a or b):
+                raise self._error("a fasten joint changes with fasten(); remove it and fasten again")
+            new_type = type or stmt.method
+            if new_type not in JOINT_TYPES and new_type != "fasten":
+                raise self._error(f"type must be one of {', '.join(JOINT_TYPES)}")
+            if type is not None or a is not None or b is not None:
+                def piece(node: ast.AST) -> str:
+                    s0 = ast.get_source_segment(text, node)
+                    if s0 is None:
+                        raise self._error(f"could not read joint {name!r} from assembly.py")
+                    return s0
+
+                a_code = src.ref_code(self._ref(a, what="side a")) if a is not None else piece(stmt.call.args[1])
+                b_code = src.ref_code(self._ref(b, what="side b")) if b is not None else piece(stmt.call.args[2])
+                keep = {k.arg: piece(k.value) for k in stmt.call.keywords
+                        if k.arg in ("offset", "offset_rotate", "flip") or (new_type == stmt.method)}
+                kw = src.joint_kwargs(new_type, values=self._values(new_type, angle, position, angles),
+                                      limits=self._limits(new_type, limits, angle_limits, position_limits),
+                                      offset=offset, offset_rotate=offset_rotate, flip=flip)
+                keep.update(kw)
+                args = [src.q(name), a_code, b_code] + [f"{k}={v}" for k, v in keep.items()]
+                text = src.replace(text, name, f"{src.VAR}.{new_type}({', '.join(args)})")
+            else:
+                kw = src.joint_kwargs(new_type, values=self._values(new_type, angle, position, angles),
+                                      limits=self._limits(new_type, limits, angle_limits, position_limits),
+                                      offset=offset, offset_rotate=offset_rotate, flip=flip)
+                if not kw:
+                    raise self._error("edit_joint: nothing to change")
+                text = src.set_kwargs(text, name, kw)
+            self._write(text)
+            new = src.find(text, name)
+            return self._result([name], [text[new.start:new.end]] if new else [])
+
+    def set_joint_value(self, name: str, value: Any = None, angle: float | None = None,
+                        position: float | None = None, angles: list[float] | None = None) -> dict[str, Any]:
+        """Set a joint's value: angle (deg) for revolute, position (mm) for linear, both for
+        cylindrical, angles (rx, ry, rz) for ball. ``value`` is the single value of a 1-DOF joint."""
+        asm = self._solved()
+        j = next((j for j in asm["joints"] if j["name"] == name), None)
+        if j is None:
+            raise self._error(f"no joint named {name!r}")
+        t = j["type"]
+        if value is not None:
+            if t == "revolute":
+                angle = value
+            elif t == "linear":
+                position = value
+            elif t == "ball":
+                angles = value
+            elif t == "cylindrical" and isinstance(value, dict):
+                angle, position = value.get("angle", angle), value.get("position", position)
+            elif t == "cylindrical" and isinstance(value, (list, tuple)):
+                angle, position = value
+            else:
+                raise self._error(f"{name} is {t}; give angle and/or position")
+        if t == "rigid":
+            raise self._error(f"{name} is rigid; it has no value")
+        values = self._values(t, angle, position, angles)
+        if not values:
+            raise self._error(f"give the {t} joint's {'angle' if t == 'revolute' else 'position' if t == 'linear' else 'values'}")
+        for key, v in values.items():
+            lo, hi = j["limits"].get(key, (-1e18, 1e18))
+            if not lo - 1e-9 <= v <= hi + 1e-9:
+                raise self._error(f"{name}: {key} {v:g} is outside its limits {lo:g}..{hi:g}")
+        return self.edit_joint(name, angle=values.get("angle"), position=values.get("position"),
+                               angles=[values[k] for k in ("rx", "ry", "rz")] if t == "ball" else None)
+
+    def remove(self, name: str) -> dict[str, Any]:
+        """Remove an instance (and the joints that reference it) or a joint from assembly.py."""
+        with self._lock:
+            text = self._source_text()
+            stmt = src.find(text, name)
+            if stmt is None:
+                raise self._error(f"assembly.py has no instance or joint named {name!r}")
+            removed = [name]
+            if stmt.kind == "add":
+                for s in src.statements(text):
+                    if s.kind == "joint" and src.references(s, name):
+                        removed.append(s.name)
+            for n in removed:
+                text = src.remove(text, n)
+            self._write(text)
+            return self._result(removed, [])
+
+    def fasten(self, screw: str, hole: Any, seat: Any = None, name: str | None = None,
+               depth: float = 0.0) -> dict[str, Any]:
+        """Put a screw into a hole: screw axis on the hole axis, head seated on the face around it.
+        ``screw`` is a screw instance, or a screw component (a new instance is added)."""
+        with self._lock:
+            asm = self._solved()
+            names = {i["name"] for i in asm["instances"]}
+            added = []
+            if screw not in names:
+                if screw not in self.results:
+                    raise self._error(f"no screw instance or component named {screw!r}")
+                n = 1
+                while f"{screw}_{n}" in self._names():
+                    n += 1
+                inst_name = f"{screw}_{n}"
+                text = src.insert(self._source_text(), src.add_code(inst_name, screw), "add")
+                self._write(text)
+                added.append(inst_name)
+                screw = inst_name
+            source = next((i["source"] for i in (self.assembly or {}).get("instances", []) if i["name"] == screw), screw)
+            frames = (self.results.get(source) or {}).get("frames") or {}
+            if "head" not in frames:
+                raise self._error(f"{screw} has no 'head' frame; fasten works with library screws and bolts "
+                                  "(or a part with FRAMES['head'])")
+            rh = self._ref(hole, what="hole")
+            if rh["kind"] not in ("face", "edge"):
+                raise self._error("hole must be a cylindrical face or circular edge")
+            rs = self._ref(seat, what="seat") if seat is not None else None
+            jname = name or f"fasten_{screw}"
+            if jname in self._names():
+                raise self._error(f"the name {jname!r} is already used in assembly.py")
+            line = src.fasten_code(screw, rh, rs, jname, depth)
+            self._write(src.insert(self._source_text(), line, "joint"))
+            return self._result(added + [jname], [line])
+
+    def check_assembly(self, motion: bool = True) -> dict[str, Any]:
+        """Run every assembly check: DOF per joint and in total, floating components, loop
+        consistency, interference at the current pose and sampled over each joint's motion."""
+        self._solved()
+        self.solve(motion=motion)
+        asm = self._solved()
+        by_rule: dict[str, list[dict[str, Any]]] = {}
+        for f in asm["findings"]:
+            by_rule.setdefault(f["rule"], []).append(
+                {k: f[k] for k in ("severity", "message", "measured", "unit", "joint", "components", "value")
+                 if k in f} | ({"refs": [r["id"] for r in f.get("refs", [])][:8]} if f.get("refs") else {}))
+        return {
+            "dof": asm["dof"]["total"],
+            "dof_per_joint": {j["name"]: {"type": j["type"], "dof": j["dof"], "status": j["status"]}
+                              for j in asm["joints"]},
+            "floating": asm["floating"],
+            "loops": [{"joint": n, **(next(j for j in asm["joints"] if j["name"] == n).get("loop") or {})}
+                      for n in asm["loops"]],
+            "interference": by_rule.get("assembly.interference", []),
+            "motion_interference": by_rule.get("assembly.motion_interference", []),
+            "motion": asm.get("motion", []),
+            "errors": [f for rule, fs in by_rule.items() for f in fs if f["severity"] == "error"
+                       and rule not in ("assembly.interference", "assembly.motion_interference")],
+            "summary": asm["summary"],
+            "seconds": asm.get("seconds"),
+        }
+
+    def export_bom(self, kind: str = "all") -> dict[str, Any]:
+        """Write the bill of materials (exports/bom.csv and bom.md) from the assembly's instances."""
+        if kind not in ("all", "csv", "md", "markdown"):
+            raise self._error("kind must be all, csv or md")
+        asm = self._solved()
+        table = bom.rows(asm)
+        files = bom.write(table, self.root / "exports", "bom", f"{self.project.name}: bill of materials", kind)
+        return {"rows": table, "files": [{"path": p.relative_to(self.root).as_posix(), "bytes": p.stat().st_size}
+                                         for p in files],
+                "lines": len(table), "components": sum(int(r["qty"]) for r in table)}

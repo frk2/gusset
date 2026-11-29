@@ -1,0 +1,414 @@
+"""The assembly model an ``assembly.py`` file builds.
+
+``assembly.py`` lists component instances and the joints between them::
+
+    from gusset.assembly import *
+
+    ASSEMBLY = Assembly()
+
+    ASSEMBLY.add("base_plate", ground=True)
+    ASSEMBLY.add("bearing", "bearing_6000")
+    ASSEMBLY.add("shaft")
+
+    ASSEMBLY.rigid("bearing_seat", face("base_plate", 9, type="cylinder", radius=13, center=(0, 0, 5)),
+                   frame("bearing", "outer"))
+    ASSEMBLY.revolute("shaft_spin", frame("bearing", "bore"), face("shaft", 4, type="cylinder", radius=5),
+                      angle=0, limits=(0, 360), offset=-2)
+
+Every statement names its instance or joint first, so tools can find, change and remove it
+by name. This module only records what the file declares (pure Python, no geometry); the
+kernel worker resolves references to frames, solves the joint tree and runs the checks
+(``gusset.assembly.solve``).
+
+Joints connect components only: each side of a joint is a component instance, a named
+frame of it, or one of its faces or edges (``origin``, ``frame``, ``face``, ``edge``, or the
+same methods on the ``Instance`` that ``add`` returns). Anything else is recorded as an
+``assembly.joint_target`` error.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+__all__ = [
+    "Assembly",
+    "AssemblyError",
+    "Instance",
+    "JOINT_TYPES",
+    "Ref",
+    "edge",
+    "face",
+    "frame",
+    "origin",
+]
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+# joint type -> (degrees of freedom, value keys)
+JOINT_TYPES: dict[str, int] = {"rigid": 0, "revolute": 1, "linear": 1, "cylindrical": 2, "ball": 3}
+DEFAULT_LIMITS = {
+    "revolute": {"angle": (0.0, 360.0)},
+    "linear": {"position": (0.0, 100.0)},
+    "cylindrical": {"angle": (0.0, 360.0), "position": (0.0, 100.0)},
+    "ball": {"rx": (-45.0, 45.0), "ry": (-45.0, 45.0), "rz": (-45.0, 45.0)},
+}
+AT_WORDS = ("start", "mid", "end", "center")
+
+
+class AssemblyError(ValueError):
+    """assembly.py declares something invalid (a bad name, value or limit)."""
+
+
+def _num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _vec(name: str, v: Any, n: int = 3) -> tuple[float, ...]:
+    if _num(v) and n == 3 and name.endswith("offset"):
+        return (0.0, 0.0, float(v))  # a single number offsets along the frame's z
+    if not (isinstance(v, (tuple, list)) and len(v) == n and all(_num(x) for x in v)):
+        raise AssemblyError(f"{name} must be {n} numbers, got {v!r}")
+    return tuple(float(x) for x in v)
+
+
+def _limits(name: str, v: Any) -> tuple[float, float]:
+    if not (isinstance(v, (tuple, list)) and len(v) == 2 and all(_num(x) for x in v)):
+        raise AssemblyError(f"{name} must be (min, max), got {v!r}")
+    lo, hi = float(v[0]), float(v[1])
+    if lo > hi:
+        raise AssemblyError(f"{name} min {lo:g} is greater than max {hi:g}")
+    return lo, hi
+
+
+# ----------------------------------------------------------------------------- references
+
+
+@dataclass(frozen=True)
+class Ref:
+    """One side of a joint: a component instance and where on it.
+
+    ``kind`` is ``origin`` (the component's own origin), ``frame`` (a named frame from the
+    part file's ``FRAMES`` or a library component's automatic frames), ``face`` or ``edge``
+    (index in the component's own shape plus its geometric signature, the same reference the
+    viewer's selection gives). ``at`` picks the origin on an axis (``start``, ``mid``,
+    ``end``) or a point to project onto the face's plane or axis.
+    """
+
+    instance: str
+    kind: str = "origin"
+    index: int | None = None
+    name: str | None = None
+    signature: dict[str, Any] = field(default_factory=dict)
+    at: str | tuple[float, float, float] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"instance": self.instance, "kind": self.kind}
+        if self.index is not None:
+            out["index"] = self.index
+        if self.name is not None:
+            out["name"] = self.name
+        if self.signature:
+            out["signature"] = dict(self.signature)
+        if self.at is not None:
+            out["at"] = self.at if isinstance(self.at, str) else list(self.at)
+        return out
+
+    @property
+    def id(self) -> str:
+        if self.kind == "origin":
+            return self.instance
+        if self.kind == "frame":
+            return f"{self.instance}/frame/{self.name}"
+        return f"{self.instance}/{self.kind}/{self.index}"
+
+    def label(self) -> str:
+        if self.kind == "origin":
+            return f"{self.instance} (origin)"
+        if self.kind == "frame":
+            return f"{self.instance} · {self.name}"
+        kind = self.signature.get("type", "")
+        return f"{self.instance} · {self.kind} {self.index}" + (f" ({kind})" if kind else "")
+
+
+def _instance_name(component: Any) -> str:
+    if isinstance(component, Instance):
+        return component.name
+    if isinstance(component, str):
+        return component
+    raise AssemblyError(f"a reference needs a component instance (its name), got {type(component).__name__}")
+
+
+def _at(v: Any) -> str | tuple[float, float, float] | None:
+    if v is None or (isinstance(v, str) and v in AT_WORDS):
+        return v
+    if isinstance(v, str):
+        raise AssemblyError(f"at must be one of {', '.join(AT_WORDS)} or a point (x, y, z), got {v!r}")
+    return _vec("at", v)
+
+
+def _sub(kind: str, component: Any, index: Any, at: Any, sig: dict[str, Any]) -> Ref:
+    if not (isinstance(index, int) and not isinstance(index, bool) and index >= 1):
+        raise AssemblyError(f"{kind}(): index must be a positive integer (1-based, as the selection shows it), got {index!r}")
+    signature: dict[str, Any] = {}
+    for key, value in sig.items():
+        if value is None:
+            continue
+        if key == "type":
+            if not isinstance(value, str):
+                raise AssemblyError(f"{kind}(): type must be a string")
+            signature[key] = value
+        elif key in ("radius", "area", "length"):
+            if not _num(value):
+                raise AssemblyError(f"{kind}(): {key} must be a number")
+            signature[key] = float(value)
+        else:
+            signature[key] = list(_vec(f"{kind}(): {key}", value))
+    return Ref(_instance_name(component), kind, index=index, signature=signature, at=_at(at))
+
+
+def face(component: Any, index: int, *, type: str | None = None, center=None, radius: float | None = None,  # noqa: A002
+         normal=None, axis=None, area: float | None = None, at=None) -> Ref:
+    """A face of a component instance: its 1-based index in the component's own shape and its
+    geometric signature (``type``, ``center``, ``radius``, ``normal`` or ``axis``), which re-finds
+    the face when a rebuild renumbers it. A cylindrical face gives an axis frame, a planar face a
+    plane frame (z = outward normal), a spherical face a point."""
+    return _sub("face", component, index, at, {"type": type, "center": center, "radius": radius,
+                                                "normal": normal, "axis": axis, "area": area})
+
+
+def edge(component: Any, index: int, *, type: str | None = None, center=None, radius: float | None = None,
+         axis=None, length: float | None = None, at=None) -> Ref:
+    """An edge of a component instance: a circle gives an axis through its centre, a line an
+    axis along it."""
+    return _sub("edge", component, index, at, {"type": type, "center": center, "radius": radius,
+                                                "axis": axis, "length": length})
+
+
+def frame(component: Any, name: str | None = None) -> Ref:
+    """A named frame of a component instance (``FRAMES`` in its part file, or a library
+    component's automatic frames such as a bearing's ``bore``); without a name, its origin."""
+    if name is None:
+        return origin(component)
+    if not isinstance(name, str) or not name:
+        raise AssemblyError(f"frame(): name must be a string, got {name!r}")
+    return Ref(_instance_name(component), "frame", name=name)
+
+
+def origin(component: Any) -> Ref:
+    """The component instance's own origin and axes."""
+    return Ref(_instance_name(component), "origin")
+
+
+# ------------------------------------------------------------------------------ instances
+
+
+@dataclass
+class Instance:
+    """One component instance: a made part (``parts/<source>.py``) or bought component
+    (``components/<source>/``) placed in the assembly."""
+
+    name: str
+    source: str
+    ground: bool = False
+    at: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    rotate: tuple[float, float, float] = (0.0, 0.0, 0.0)  # degrees, intrinsic XYZ (build123d Rot)
+    line: int | None = None
+
+    def face(self, index: int, **kw: Any) -> Ref:
+        return face(self, index, **kw)
+
+    def edge(self, index: int, **kw: Any) -> Ref:
+        return edge(self, index, **kw)
+
+    def frame(self, name: str | None = None) -> Ref:
+        return frame(self, name)
+
+    @property
+    def origin(self) -> Ref:
+        return origin(self)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"name": self.name, "source": self.source, "ground": self.ground, "at": list(self.at),
+                "rotate": list(self.rotate), "line": self.line}
+
+
+@dataclass
+class Joint:
+    name: str
+    type: str
+    a: Any  # Ref, or whatever the file passed (then ``error`` says why it is not allowed)
+    b: Any
+    values: dict[str, float] = field(default_factory=dict)
+    limits: dict[str, tuple[float, float]] = field(default_factory=dict)
+    offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    offset_rotate: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    flip: bool | None = None  # None = auto (True when both frames are planes: faces touch)
+    fasten: dict[str, Any] | None = None
+    error: str | None = None
+    line: int | None = None
+
+    @property
+    def dof(self) -> int:
+        return JOINT_TYPES[self.type]
+
+    def to_dict(self) -> dict[str, Any]:
+        def side(r: Any) -> Any:
+            return r.to_dict() if isinstance(r, Ref) else {"invalid": _describe(r)}
+
+        out = {"name": self.name, "type": self.type, "dof": self.dof, "a": side(self.a), "b": side(self.b),
+               "values": dict(self.values), "limits": {k: list(v) for k, v in self.limits.items()},
+               "offset": list(self.offset), "offset_rotate": list(self.offset_rotate), "flip": self.flip,
+               "line": self.line}
+        if self.fasten is not None:
+            out["fasten"] = dict(self.fasten)
+        if self.error:
+            out["error"] = self.error
+        return out
+
+
+def _describe(v: Any) -> str:
+    if isinstance(v, str):
+        return f"the name {v!r}"
+    text = repr(v)
+    return f"{type(v).__name__} {text[:60]}" if not text.startswith(type(v).__name__) else text[:80]
+
+
+def _caller_line() -> int | None:
+    import os
+    import sys
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    frame_ = sys._getframe(2)
+    while frame_ is not None:
+        filename = frame_.f_code.co_filename
+        if not os.path.abspath(filename).startswith(here) and not filename.startswith("<"):
+            return frame_.f_lineno
+        frame_ = frame_.f_back
+    return None
+
+
+class Assembly:
+    """Component instances and the joints between them. ``assembly.py`` assigns one to
+    ``ASSEMBLY`` and calls ``add`` and the joint methods on it."""
+
+    def __init__(self, name: str | None = None):
+        self.name = name
+        self.instances: dict[str, Instance] = {}
+        self.joints: dict[str, Joint] = {}
+        self.problems: list[dict[str, Any]] = []  # declaration problems found while recording
+
+    # -------------------------------------------------------------- components
+    def add(self, name: str, source: str | None = None, *, ground: bool = False, at=(0, 0, 0),
+            rotate=(0, 0, 0)) -> Instance:
+        """Add an instance of a part or bought component. ``source`` defaults to ``name``
+        (one instance named like its part). ``ground=True`` fixes it in place (one per
+        assembly); ``at``/``rotate`` place a grounded or floating instance (mm, degrees)."""
+        self._check_name(name, "component")
+        source = name if source is None else source
+        if not isinstance(source, str) or not NAME_RE.match(source):
+            raise AssemblyError(f"add({name!r}): source must be the name of a part or component, got {source!r}")
+        if name in self.instances or name in self.joints:
+            raise AssemblyError(f"add({name!r}): the name is already used in this assembly")
+        inst = Instance(name, source, bool(ground), _vec("at", at), _vec("rotate", rotate), line=_caller_line())
+        self.instances[name] = inst
+        return inst
+
+    # ------------------------------------------------------------------ joints
+    def rigid(self, name: str, a: Any, b: Any, *, offset=None, offset_rotate=None, flip: bool | None = None) -> Joint:
+        """Fix ``b`` to ``a``: b's frame on a's frame (0 DOF)."""
+        return self._joint(name, "rigid", a, b, {}, {}, offset, offset_rotate, flip)
+
+    def revolute(self, name: str, a: Any, b: Any, *, angle: float = 0.0, limits=None, offset=None,
+                 offset_rotate=None, flip: bool | None = None) -> Joint:
+        """``b`` turns about ``a``'s frame z axis by ``angle`` degrees (1 DOF)."""
+        return self._joint(name, "revolute", a, b, {"angle": angle}, {"angle": limits}, offset, offset_rotate, flip)
+
+    def linear(self, name: str, a: Any, b: Any, *, position: float = 0.0, limits=None, offset=None,
+               offset_rotate=None, flip: bool | None = None) -> Joint:
+        """``b`` slides along ``a``'s frame z axis by ``position`` mm (1 DOF)."""
+        return self._joint(name, "linear", a, b, {"position": position}, {"position": limits}, offset,
+                           offset_rotate, flip)
+
+    def cylindrical(self, name: str, a: Any, b: Any, *, angle: float = 0.0, position: float = 0.0,
+                    angle_limits=None, position_limits=None, offset=None, offset_rotate=None,
+                    flip: bool | None = None) -> Joint:
+        """``b`` turns about and slides along ``a``'s frame z axis (2 DOF)."""
+        return self._joint(name, "cylindrical", a, b, {"angle": angle, "position": position},
+                           {"angle": angle_limits, "position": position_limits}, offset, offset_rotate, flip)
+
+    def ball(self, name: str, a: Any, b: Any, *, angles=(0.0, 0.0, 0.0), limits=None, offset=None,
+             offset_rotate=None, flip: bool | None = None) -> Joint:
+        """``b`` turns about ``a``'s frame origin by ``angles`` = (rx, ry, rz) degrees, intrinsic XYZ
+        like build123d's BallJoint (3 DOF). ``limits`` is ((min, max),) * 3."""
+        rx, ry, rz = _vec(f"ball({name!r}): angles", angles)
+        lim: dict[str, Any] = {"rx": None, "ry": None, "rz": None}
+        if limits is not None:
+            if not (isinstance(limits, (tuple, list)) and len(limits) == 3):
+                raise AssemblyError(f"ball({name!r}): limits must be three (min, max) pairs")
+            lim = dict(zip(("rx", "ry", "rz"), limits, strict=True))
+        return self._joint(name, "ball", a, b, {"rx": rx, "ry": ry, "rz": rz}, lim, offset, offset_rotate, flip)
+
+    def fasten(self, screw: Any, hole: Any, seat: Any = None, *, name: str | None = None, depth: float = 0.0) -> Joint:
+        """Put a screw into a hole: the screw's axis on the hole's axis and the underside of its
+        head on ``seat`` (a planar face around the hole; default: the one at the hole's end that
+        faces out along the hole's axis). ``screw`` is the screw instance; it needs a ``head``
+        frame (library fasteners have one). ``depth`` sinks the head below the seat (counterbore).
+        A rigid joint (0 DOF)."""
+        screw_name = _instance_name(screw) if isinstance(screw, (Instance, str)) else None
+        name = name or (f"fasten_{screw_name}" if screw_name else "fasten")
+        b = frame(screw_name, "head") if screw_name else screw
+        info = {"screw": screw_name, "hole": hole.to_dict() if isinstance(hole, Ref) else None,
+                "seat": seat.to_dict() if isinstance(seat, Ref) else None, "depth": float(depth)}
+        joint = self._joint(name, "rigid", hole, b, {}, {}, (0.0, 0.0, -float(depth)), None, True)
+        joint.fasten = info
+        if joint.error is None and isinstance(hole, Ref) and hole.kind not in ("face", "edge"):
+            joint.error = f"fasten {name!r}: hole must be a cylindrical face or circular edge of a component"
+        if joint.error is None and seat is not None and not (isinstance(seat, Ref) and seat.kind == "face"):
+            joint.error = (f"fasten {name!r}: seat must be a planar face of a component, got {_describe(seat)}")
+        if joint.error is None and isinstance(seat, Ref) and isinstance(hole, Ref) and seat.instance != hole.instance:
+            joint.error = f"fasten {name!r}: the seat must be on the same component as the hole ({hole.instance})"
+        return joint
+
+    # --------------------------------------------------------------- internals
+    def _check_name(self, name: Any, what: str) -> None:
+        if not isinstance(name, str) or not NAME_RE.match(name):
+            raise AssemblyError(f"invalid {what} name {name!r}: use lowercase letters, digits and underscores, "
+                                "starting with a letter")
+
+    def _joint(self, name, type_, a, b, values, limits, offset, offset_rotate, flip) -> Joint:
+        self._check_name(name, "joint")
+        if name in self.joints or name in self.instances:
+            raise AssemblyError(f"{type_}({name!r}): the name is already used in this assembly")
+        vals = {}
+        for key, value in values.items():
+            if not _num(value):
+                raise AssemblyError(f"{type_}({name!r}): {key} must be a number, got {value!r}")
+            vals[key] = float(value)
+        lims = {}
+        for key, default in DEFAULT_LIMITS.get(type_, {}).items():
+            given = limits.get(key)
+            lims[key] = default if given is None else _limits(f"{type_}({name!r}) {key} limits", given)
+        if flip is not None and not isinstance(flip, bool):
+            raise AssemblyError(f"{type_}({name!r}): flip must be True, False or None")
+        joint = Joint(name, type_, a, b, vals, lims,
+                      _vec(f"{type_}({name!r}) offset", offset) if offset is not None else (0.0, 0.0, 0.0),
+                      _vec(f"{type_}({name!r}) offset_rotate", offset_rotate) if offset_rotate is not None
+                      else (0.0, 0.0, 0.0),
+                      flip, line=_caller_line())
+        for side, ref in (("a", a), ("b", b)):
+            if not isinstance(ref, Ref):
+                joint.error = (f"joint {name!r}: side {side} is {_describe(ref)}; joints connect components only - "
+                               "use a component instance, frame(component, name), face(component, index, ...) or "
+                               "edge(component, index, ...)")
+                break
+        if joint.error is None and a.instance == b.instance:
+            joint.error = f"joint {name!r}: both sides are on {a.instance}; a joint connects two components"
+        self.joints[name] = joint
+        return joint
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"name": self.name, "instances": [i.to_dict() for i in self.instances.values()],
+                "joints": [j.to_dict() for j in self.joints.values()]}

@@ -57,10 +57,38 @@ def tag_html(tag: str) -> str:
     return f'<span style="color:{color}; font-size:10px; font-weight:700; letter-spacing:1px">{html.escape(tag)}</span>'
 
 
-class ModelTree(QTreeWidget):
-    """Parts and components, each with its provenance tag and a one-line source."""
+JOINT_LABELS = {"rigid": "RIGID", "revolute": "REVOLUTE", "linear": "LINEAR", "cylindrical": "CYLINDRICAL",
+                "ball": "BALL"}
 
-    itemActivated_ = Signal(str)  # name
+
+def joint_value_text(j: dict[str, Any]) -> str:
+    v = j.get("values") or {}
+    t = j.get("type")
+    if j.get("fasten"):
+        return "fastened"
+    if t == "revolute":
+        return f"{v.get('angle', 0):g}°"
+    if t == "linear":
+        return f"{v.get('position', 0):g} mm"
+    if t == "cylindrical":
+        return f"{v.get('angle', 0):g}°, {v.get('position', 0):g} mm"
+    if t == "ball":
+        return f"({v.get('rx', 0):g}°, {v.get('ry', 0):g}°, {v.get('rz', 0):g}°)"
+    return "fixed"
+
+
+def joint_sides_text(j: dict[str, Any]) -> str:
+    a, b = j.get("a") or {}, j.get("b") or {}
+    return f"{a.get('instance') or a.get('label', '?')} ↔ {b.get('instance') or b.get('label', '?')}"
+
+
+class ModelTree(QTreeWidget):
+    """The assembly's component instances and joints, then the parts and components they come
+    from, each with its provenance tag and a one-line source."""
+
+    itemActivated_ = Signal(str)  # part or component name
+    instanceActivated = Signal(str)  # instance name
+    jointActivated = Signal(str)  # joint name
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -69,15 +97,104 @@ class ModelTree(QTreeWidget):
         self.setIndentation(12)
         self.setRootIsDecorated(False)
         self.setObjectName("modelTree")
+        self.assembly_root = QTreeWidgetItem(["ASSEMBLY"])
+        self.joints_root = QTreeWidgetItem(["JOINTS"])
         self.parts_root = QTreeWidgetItem(["PARTS"])
         self.components_root = QTreeWidgetItem(["COMPONENTS"])
-        for root in (self.parts_root, self.components_root):
+        for root in (self.assembly_root, self.joints_root, self.parts_root, self.components_root):
             root.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.addTopLevelItem(root)
             root.setExpanded(True)
+        self.assembly_root.setHidden(True)
+        self.joints_root.setHidden(True)
         self.rows: dict[str, QTreeWidgetItem] = {}
         self.labels: dict[str, QLabel] = {}
+        self.instance_rows: dict[str, QTreeWidgetItem] = {}
+        self.joint_rows: dict[str, QTreeWidgetItem] = {}
+        self.row_labels: dict[int, QLabel] = {}
         self.itemSelectionChanged.connect(self._on_selection)
+
+    def _add_row(self, parent: QTreeWidgetItem, name: str, kind: str, html_text: str, tip: str) -> QTreeWidgetItem:
+        row = QTreeWidgetItem([""])
+        row.setData(0, Qt.ItemDataRole.UserRole, name)
+        row.setData(0, Qt.ItemDataRole.UserRole + 1, kind)
+        parent.addChild(row)
+        label = QLabel(html_text)
+        label.setTextFormat(Qt.TextFormat.RichText)
+        label.setContentsMargins(2, 3, 2, 3)
+        label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row.setToolTip(0, tip)
+        self.setItemWidget(row, 0, label)
+        row.setSizeHint(0, label.sizeHint())
+        return row
+
+    def set_assembly(self, asm: dict[str, Any] | None) -> None:
+        """Component instances (tag, source, grounded / floating) and joints (type, A ↔ B, value)."""
+        for root in (self.assembly_root, self.joints_root):
+            root.takeChildren()
+        self.instance_rows.clear()
+        self.joint_rows.clear()
+        self.instance_labels: dict[str, QLabel] = {}
+        self.joint_labels: dict[str, QLabel] = {}
+        has = bool(asm)
+        self.assembly_root.setHidden(not has)
+        self.joints_root.setHidden(not has)
+        if not asm:
+            return
+        if not asm.get("ok"):
+            err = html.escape((asm.get("error") or "assembly.py failed").splitlines()[0])
+            self._add_row(self.assembly_root, "", "error", f'<span style="color:{ERROR_COLOR}">✗ {err}</span>',
+                          asm.get("error") or "")
+            self.assembly_root.setText(0, "ASSEMBLY  (error)")
+            self.joints_root.setText(0, "JOINTS")
+            return
+        for inst in asm["instances"]:
+            prov = inst.get("provenance") or {}
+            tag = inst.get("tag") or prov.get("tag", "")
+            mark = ""
+            if inst.get("ground"):
+                mark = '&nbsp;&nbsp;<span style="color:#3d7a3a">⏚ grounded</span>'
+            elif inst.get("floating"):
+                mark = '&nbsp;&nbsp;<span style="color:#c96f1c; font-weight:700">⚠ floating</span>'
+            head = f"<b>{html.escape(inst['name'])}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}{mark}"
+            detail = html.escape(inst["source"] + (" · " + provenance_detail(prov) if prov else ""))
+            if not inst.get("ok"):
+                detail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape(inst["source"])} does not build</span>'
+            else:
+                detail = f'<span style="color:{MUTE}">{detail}</span>'
+            row = self._add_row(self.assembly_root, inst["name"], "instance", f"{head}<br>{detail}",
+                                f"instance of {inst['source']}" + (f", placed by {inst['placed_by']}"
+                                                                    if inst.get("placed_by") else ""))
+            self.instance_rows[inst["name"]] = row
+            self.instance_labels[inst["name"]] = self.itemWidget(row, 0)
+        for j in asm["joints"]:
+            kind = "FASTEN" if j.get("fasten") else JOINT_LABELS.get(j["type"], j["type"].upper())
+            color = "#2f6fde" if j.get("dof") else "#6b6860"
+            head = (f'<b>{html.escape(j["name"])}</b>&nbsp;&nbsp;<span style="color:{color}; font-size:10px; '
+                    f'font-weight:700; letter-spacing:1px">{kind}</span>')
+            if j.get("dof"):
+                head += f'&nbsp;<span style="color:{MUTE}; font-size:10px">{j["dof"]} DOF</span>'
+            status = j.get("status")
+            if status == "error" or j.get("error"):
+                tail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape((j.get("error") or "error")[:60])}</span>'
+            else:
+                note = {"loop": " · ✗ loop mismatch", "loop_ok": " · closes a loop", "unreached": " · not grounded"}
+                tail = (f'<span style="color:{MUTE}">{html.escape(joint_sides_text(j))} · '
+                        f'{html.escape(joint_value_text(j))}{note.get(status, "")}</span>')
+            row = self._add_row(self.joints_root, j["name"], "joint", f"{head}<br>{tail}",
+                                f"{j['a'].get('label')} ↔ {j['b'].get('label')}")
+            self.joint_rows[j["name"]] = row
+            self.joint_labels[j["name"]] = self.itemWidget(row, 0)
+        self.assembly_root.setText(0, f"ASSEMBLY  ({len(asm['instances'])} · {asm['dof']['total']} DOF)")
+        self.joints_root.setText(0, f"JOINTS  ({len(asm['joints'])})")
+
+    def instance_text(self, name: str) -> str:
+        label = getattr(self, "instance_labels", {}).get(name)
+        return label.text() if label else ""
+
+    def joint_text(self, name: str) -> str:
+        label = getattr(self, "joint_labels", {}).get(name)
+        return label.text() if label else ""
 
     def set_items(self, items: list[dict[str, Any]]) -> None:
         for root in (self.parts_root, self.components_root):
@@ -86,19 +203,11 @@ class ModelTree(QTreeWidget):
         self.labels.clear()
         for item in items:
             parent = self.parts_root if item["kind"] == "part" else self.components_root
-            row = QTreeWidgetItem([""])
-            row.setData(0, Qt.ItemDataRole.UserRole, item["name"])
-            parent.addChild(row)
-            label = QLabel(self._row_html(item))
-            label.setTextFormat(Qt.TextFormat.RichText)
-            label.setContentsMargins(2, 3, 2, 3)
-            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             error = item.get("error")
-            row.setToolTip(0, error or provenance_detail(item.get("provenance") or {}))
-            self.setItemWidget(row, 0, label)
-            row.setSizeHint(0, label.sizeHint())
+            row = self._add_row(parent, item["name"], "part", self._row_html(item),
+                                error or provenance_detail(item.get("provenance") or {}))
             self.rows[item["name"]] = row
-            self.labels[item["name"]] = label
+            self.labels[item["name"]] = self.itemWidget(row, 0)
         self.parts_root.setText(0, f"PARTS  ({self.parts_root.childCount()})")
         self.components_root.setText(0, f"COMPONENTS  ({self.components_root.childCount()})")
 
@@ -124,7 +233,7 @@ class ModelTree(QTreeWidget):
         return label.text() if label else ""
 
     def select_name(self, name: str) -> None:
-        row = self.rows.get(name)
+        row = self.instance_rows.get(name) or self.rows.get(name)
         if row is not None:
             self.blockSignals(True)
             self.setCurrentItem(row)
@@ -133,7 +242,14 @@ class ModelTree(QTreeWidget):
     def _on_selection(self) -> None:
         row = self.currentItem()
         name = row.data(0, Qt.ItemDataRole.UserRole) if row else None
-        if name:
+        kind = row.data(0, Qt.ItemDataRole.UserRole + 1) if row else None
+        if not name:
+            return
+        if kind == "instance":
+            self.instanceActivated.emit(name)
+        elif kind == "joint":
+            self.jointActivated.emit(name)
+        else:
             self.itemActivated_.emit(name)
 
 

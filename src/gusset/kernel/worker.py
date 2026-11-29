@@ -31,6 +31,9 @@ def handle(request: dict) -> dict:
             request["project"],
             parts=request.get("parts"),
             components=request.get("components", True),
+            assembly=request.get("assembly", True),
+            motion=request.get("motion", True),
+            overrides=request.get("overrides"),
         )
     if op == "export":
         from .runner import export_part

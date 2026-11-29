@@ -39,7 +39,10 @@ def tag_group(tag: str) -> str:
 
 @dataclass
 class SceneItem:
-    name: str
+    """One body in the viewport: a component instance of the assembly (``placement`` from the
+    solved joints) or, without one, a part or component laid out beside the assembly."""
+
+    name: str  # instance name (= the part/component name when it is not an instance)
     kind: str  # "part" | "component"
     tag: str
     shape: TopoDS_Shape
@@ -47,46 +50,79 @@ class SceneItem:
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
     flat: bool = False  # showing a sheet metal part's flat pattern instead of the folded part
     overlay: TopoDS_Shape | None = None  # extra lines drawn on top (the flat pattern's bend lines)
+    source: str = ""  # the part or component it is an instance of
+    placement: gp_Trsf | None = None  # assembly placement; None = laid out by ``arrange``
+
+    def __post_init__(self) -> None:
+        self.source = self.source or self.name
+
+    @property
+    def instance(self) -> bool:
+        return self.placement is not None
 
     def trsf(self) -> gp_Trsf:
+        if self.placement is not None:
+            return self.placement
         t = gp_Trsf()
         t.SetTranslation(gp_Vec(*self.offset))
         return t
 
 
 def arrange(items: list[SceneItem]) -> None:
-    """Lay items out in a row along X, sitting on Z = 0, for display only.
+    """Lay the items that have no assembly placement out in a row along X, sitting on Z = 0,
+    beside the placed ones (display only; references stay in each component's own coordinates)."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.TopLoc import TopLoc_Location
 
-    M1 has no assembly placements yet (assembly.py arrives with joints in M3), so
-    the viewer arranges parts side by side. Selection references stay in each
-    component's own coordinates.
-    """
-    cursor = 0.0
+    placed = Bnd_Box()
     for item in items:
+        if item.placement is not None:
+            BRepBndLib.Add_s(item.shape.Moved(TopLoc_Location(item.placement)), placed)
+    cursor = 0.0
+    if not placed.IsVoid():
+        cursor = placed.CornerMax().X() + 3 * LAYOUT_GAP
+    for item in items:
+        if item.placement is not None:
+            continue
         b = bbox(item.shape)
         (x0, y0, z0), (x1, y1, _z1) = b["min"], b["max"]
         item.offset = (cursor - x0, -(y0 + y1) / 2, -z0)
         cursor += (x1 - x0) + LAYOUT_GAP
 
 
-def items_from_results(results: list[dict[str, Any]]) -> list[SceneItem]:
-    """Scene items for every successfully built part and component (reads their BREP files)."""
+def items_from_results(results: list[dict[str, Any]], assembly: dict[str, Any] | None = None) -> list[SceneItem]:
+    """Scene items: the assembly's instances at their placements, then every built part and
+    component that has no instance (reads the BREP files; instances share their source's shape)."""
+    from ..assembly.pose import from_list
     from ..geometry import read_brep
 
+    by_name = {r["name"]: r for r in results if r.get("ok") and r.get("brep")}
+    shapes: dict[str, TopoDS_Shape] = {}
+
+    def shape(name: str) -> TopoDS_Shape:
+        if name not in shapes:
+            shapes[name] = read_brep(by_name[name]["brep"])
+        return shapes[name]
+
     out = []
+    instanced: set[str] = set()
+    if assembly and assembly.get("ok"):
+        for inst in assembly.get("instances", []):
+            src = inst["source"]
+            if src not in by_name or not inst.get("placement"):
+                continue
+            instanced.add(src)
+            prov = by_name[src].get("provenance") or {}
+            out.append(SceneItem(name=inst["name"], kind=by_name[src]["kind"], tag=prov.get("tag", "BOUGHT"),
+                                 shape=shape(src), provenance=prov, source=src,
+                                 placement=from_list(inst["placement"])))
     for r in results:
-        if not r.get("ok") or not r.get("brep"):
+        if r["name"] not in by_name or r["name"] in instanced:
             continue
         prov = r.get("provenance") or {}
-        out.append(
-            SceneItem(
-                name=r["name"],
-                kind=r["kind"],
-                tag=prov.get("tag", "BOUGHT"),
-                shape=read_brep(r["brep"]),
-                provenance=prov,
-            )
-        )
+        out.append(SceneItem(name=r["name"], kind=r["kind"], tag=prov.get("tag", "BOUGHT"), shape=shape(r["name"]),
+                             provenance=prov))
     return out
 
 
@@ -99,4 +135,5 @@ def flat_variant(item: SceneItem, result: dict[str, Any]) -> SceneItem:
         return item
     overlay = read_brep(flat["bend_lines"]) if flat.get("bend_lines") else None
     return SceneItem(name=item.name, kind=item.kind, tag=item.tag, shape=read_brep(flat["brep"]),
-                     provenance=item.provenance, flat=True, overlay=overlay)
+                     provenance=item.provenance, flat=True, overlay=overlay, source=item.source,
+                     placement=item.placement)

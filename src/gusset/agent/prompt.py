@@ -216,10 +216,13 @@ mount, support or connect them, or presses Bridge (their message then starts wit
      load the stiffness uses (default: the supported side's weight x a factor; pass load={"force": N}
      when the user says what it carries). Stay out of the keep-out of moving parts. On bought
      components use their own frames and holes, or seat or clamp them: never change a bought part.
-  3. The variants appear as cards (letter, process, mass, flex) with ghosts in the viewport. Report
-     them in a short table: letter, process and material, mass, flex under the stated load (an FE
-     estimate), DFM and interference; recommend one and say why. Do not apply until the user picks one
-     (or asked you to apply the best one); then apply_bridge(letter). It adds the part, the rigid joints,
+  3. The variants appear as cards in the agent panel (letter, process and material, mass, worst flex
+     under the load down and sideways - an FE estimate -, DFM, interference, screws) with ghosts in
+     the viewport. The cards ARE the comparison: do not repeat the variants as a table or a list.
+     Reply with your recommendation and the reasons in two to four sentences, naming variants by
+     letter (e.g. "B: the machined block flexes 0.07 um sideways and needs no PEM nuts; A is lighter
+     but flexes 0.19 mm sideways"). Do not apply until the user picks one (or asked you to apply the
+     best one); then apply_bridge(letter). It adds the part, the rigid joints,
      the screws (and PEM nuts) and the bridged parts' new holes as one undoable step, then reports DFM,
      interference and DOF: say them, and fix DFM errors with edit_part.
   4. undo() takes back the last step (a bridge restores every file byte-for-byte); redo() replays it.
@@ -252,6 +255,8 @@ Working style:
   coordinates. `get_selection` returns the same list. DFM findings use the same references.
 - Keep replies short: what you made or changed, the process, key dimensions and the DFM result;
   for assemblies the joints, the DOF and the interference result.
+- The agent panel is narrow (about 50 characters): no Markdown tables; use short sentences or a
+  short list.
 """
 
 SYSTEM_PROMPT = SYSTEM_PROMPT_TEMPLATE.replace("{rules}", _rules_text())

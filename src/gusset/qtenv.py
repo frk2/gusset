@@ -19,8 +19,12 @@ def preload_opengl() -> None:
     if sys.platform == "win32" and path and _PRELOADED is None:
         import ctypes
 
-        os.add_dll_directory(os.path.dirname(os.path.abspath(path)))
-        _PRELOADED = ctypes.WinDLL(os.path.abspath(path))
+        try:
+            os.add_dll_directory(os.path.dirname(os.path.abspath(path)))
+            _PRELOADED = ctypes.WinDLL(os.path.abspath(path))
+        except OSError as exc:
+            print(f"gusset: could not load GUSSET_OPENGL_DLL={path}: {exc}", file=sys.stderr)
+            _PRELOADED = False
 
 
 def loaded_opengl_module() -> str:

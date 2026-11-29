@@ -50,14 +50,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download 26.2.6 -R pal1000/mesa-dist-win -p "mesa3d-26.2.6-release-msvc.7z" -D $env:RUNNER_TEMP
-          7z x "$env:RUNNER_TEMP\mesa3d-26.2.6-release-msvc.7z" -o"$env:RUNNER_TEMP\mesa" | Out-Null
+          gh release download 26.2.6 -R pal1000/mesa-dist-win -p "mesa3d-26.2.6-release-mingw.7z" -D $env:RUNNER_TEMP
+          7z x "$env:RUNNER_TEMP\mesa3d-26.2.6-release-mingw.7z" -o"$env:RUNNER_TEMP\mesa" | Out-Null
           $base = uv run python -c "import sys; print(sys.base_prefix)"
           $targets = @("$base", "$PWD\.venv\Scripts")
           foreach ($t in $targets) {
             Get-ChildItem "$env:RUNNER_TEMP\mesa\x64\*.dll" | Where-Object { $_.Name -notlike "vulkan*" } | Copy-Item -Destination $t -Force
             Write-Host "Mesa DLLs copied to $t"
           }
+          if (-not (Test-Path "$PWD\.venv\Scripts\opengl32.dll")) { throw "Mesa opengl32.dll missing from the archive" }
           "GALLIUM_DRIVER=llvmpipe" | Out-File -FilePath $env:GITHUB_ENV -Append
           "GUSSET_OPENGL_DLL=$PWD\.venv\Scripts\opengl32.dll" | Out-File -FilePath $env:GITHUB_ENV -Append
 

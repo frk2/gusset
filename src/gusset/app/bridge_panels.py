@@ -80,14 +80,27 @@ def _fmt_mass(g: float | None) -> str:
     return f"{g:.0f} g" if g >= 10 else f"{g:.1f} g"
 
 
-def _fmt_flex(mm: float | None) -> str:
+def _fmt_flex(mm: float | None, case: str | None = None) -> str:
+    """'flexes 0.30 mm sideways': the worst load case's deflection."""
     if mm is None:
         return "flex –"
     if mm < 0.001:
-        return f"flexes {mm * 1000:.2f} µm"
-    if mm < 0.1:
-        return f"flexes {mm:.3f} mm"
-    return f"flexes {mm:.2f} mm"
+        text = f"flexes {mm * 1000:.2f} µm"
+    elif mm < 0.1:
+        text = f"flexes {mm:.3f} mm"
+    else:
+        text = f"flexes {mm:.2f} mm"
+    return f"{text} {case}" if case else text
+
+
+def _cases_tip(variant: dict[str, Any]) -> str:
+    """Every load case's deflection, for the flex label's tooltip."""
+    st = variant.get("stiffness") or {}
+    rows = list(st.get("cases") or []) + ([st["weakest_horizontal"]] if st.get("weakest_horizontal") else [])
+    if not rows:
+        return ""
+    return "FE estimate under " + str(st.get("load", "")) + "\n" + "\n".join(
+        f"{r.get('label', r['name'])}: {r['deflection']:.4g} mm" for r in rows)
 
 
 class VariantCard(QFrame):
@@ -141,7 +154,8 @@ class VariantCard(QFrame):
         right.setSpacing(2)
         self.mass = QLabel(f"<b>{_fmt_mass(variant.get('mass_g'))}</b>")
         self.mass.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.flex = QLabel(_fmt_flex(variant.get("flex_mm")))
+        self.flex = QLabel(_fmt_flex(variant.get("flex_mm"), variant.get("flex_case")))
+        self.flex.setToolTip(_cases_tip(variant))
         self.flex.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.flex.setStyleSheet(f"color:{MUTE}; font-size:11px")
         self.apply = QPushButton("Apply")
@@ -257,7 +271,7 @@ class VariantCards(QFrame):
         self.title.setText(
             f"<b>Bridge</b> {html.escape(', '.join(ctx.get('supported', [])))} → {html.escape(str(ctx.get('support')))}"
             f'<span style="color:{MUTE}; font-size:11px"> · gap {pair.get("gap", "?")} mm'
-            + (f" · flex under {load:g} N (FE estimate)" if load else "") + "</span>")
+            + (f" · worst flex under {load:g} N down or sideways (FE estimate)" if load else "") + "</span>")
         for v in proposal["variants"]:
             card = VariantCard(v)
             card.hovered.connect(self._hover)

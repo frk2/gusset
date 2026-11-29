@@ -264,7 +264,7 @@ class BridgeToolsMixin:
                 rows.append({"letter": v["letter"], "ok": False, "error": v["error"]})
                 continue
             rows.append({k: v.get(k) for k in ("letter", "ok", "name", "template", "process", "tag", "material",
-                                                 "description", "mass_g", "flex_mm", "stiffness", "dfm",
+                                                 "description", "mass_g", "flex_mm", "flex_case", "stiffness", "dfm",
                                                  "interference", "checks", "fasteners", "changes", "problems",
                                                  "params", "notes", "files", "code", "error") if v.get(k) is not None})
         return {"bridge": prop["id"], "context": prop["context"], "variants": rows, "seconds": prop["seconds"],
@@ -580,9 +580,11 @@ class BridgeToolsMixin:
                         "placement": inst_out[support["name"]]["placement"]}],
                 loaded=[{"brep": self.results[target["source"]]["brep"],
                          "placement": inst_out[target["name"]]["placement"]}],
-                force=load["force"], direction=load["direction"], E=mech["E"], nu=mech["nu"], size=size_mm,
+                force=load["force"], direction=load["direction"], cases=load.get("cases"),
+                weakest_horizontal=load.get("weakest_horizontal", False), E=mech["E"], nu=mech["nu"], size=size_mm,
                 max_nodes=int(sdata["max_nodes"]), contact=float(sdata["contact"]))
             stiff.update(load=load["text"], material=mech)
+            stiff["worst_case"] = worst_case(stiff, load.get("cases") or [])
         except Exception as exc:  # noqa: BLE001 - report it with the variant
             stiff = {"error": f"{type(exc).__name__}: {exc}", "load": load["text"]}
 
@@ -618,7 +620,8 @@ class BridgeToolsMixin:
                 problems.append(f"{p}: {s['errors']} DFM error(s) after the change")
         result.update(
             ok=not problems, problems=problems, mass_g=mass["grams"], mass=mass,
-            flex_mm=stiff.get("deflection"), stiffness=stiff, dfm=dfm, changed_dfm=changed_dfm,
+            flex_mm=(stiff.get("worst_case") or {}).get("deflection", stiff.get("deflection")),
+            flex_case=(stiff.get("worst_case") or {}).get("short"), stiffness=stiff, dfm=dfm, changed_dfm=changed_dfm,
             interference=interference, checks=checks, fasteners=fasteners, ghost=ghost,
             files=sorted(files), file_text=files, new_components=sorted(new_components),
             base={rel: _sha((self.root / rel).read_bytes()) if (self.root / rel).is_file() else None for rel in files},
@@ -710,7 +713,7 @@ class BridgeToolsMixin:
                 "checks": {"dof": check["dof"], "floating": check["floating"],
                            "interference": check["interference"], "motion_interference": check["motion_interference"],
                            "errors": check["errors"], "summary": check["summary"]},
-                "mass_g": v.get("mass_g"), "flex_mm": v.get("flex_mm"),
+                "mass_g": v.get("mass_g"), "flex_mm": v.get("flex_mm"), "flex_case": v.get("flex_case"),
                 "bom": [{k: r[k] for k in ("qty", "name", "kind", "tag", "process", "material", "part_number",
                                            "order_ref") if r.get(k)} for r in rows],
                 "undo": "undo() restores every file of this step byte-for-byte"}
@@ -723,6 +726,21 @@ class BridgeToolsMixin:
             if hw:
                 out[name] = hw
         return out
+
+
+def worst_case(stiff: dict[str, Any], cases: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The load case the part flexes most under (the weakest horizontal direction included), with
+    the card's short word for it."""
+    rows = list(stiff.get("cases") or [])
+    if stiff.get("weakest_horizontal"):
+        rows.append(stiff["weakest_horizontal"])
+    if not rows:
+        return None
+    worst = max(rows, key=lambda r: r["deflection"])
+    shorts = {c["name"]: c.get("short") for c in cases}
+    short = shorts.get(worst["name"]) or ("sideways" if worst["name"].startswith("side") else worst.get("label"))
+    return {"name": worst["name"], "label": worst.get("label"), "short": short, "deflection": worst["deflection"],
+            "direction": worst.get("direction")}
 
 
 def ctx_support_normal(ctx: dict[str, Any]) -> list[float]:

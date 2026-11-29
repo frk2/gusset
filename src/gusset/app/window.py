@@ -629,8 +629,8 @@ class MainWindow(QMainWindow):
         self.viewer.set_ghost(v.get("ghost") if v else None)
         if v and v.get("ghost"):
             self.statusBar().showMessage(f"{letter}: {v.get('description')} · {v.get('mass_g')} g · flexes "
-                                         f"{v.get('flex_mm')} mm under {self.agent.variants.proposal['context']['load']['force']} N",
-                                         6000)
+                                         f"{v.get('flex_mm')} mm {v.get('flex_case') or ''} under "
+                                         f"{self.agent.variants.proposal['context']['load']['force']} N", 6000)
 
     def apply_variant(self, bridge: str, letter: str) -> None:
         service = self.controller.service

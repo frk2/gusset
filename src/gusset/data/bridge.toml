@@ -3,11 +3,36 @@
 [load]
 # Stiffness is reported as the deflection at the supported attachment under a stated load.
 # Default load: the supported side's weight times `factor` (shock, vibration and handling
-# while the mechanism is assembled), but at least `min_force` newtons, along gravity -Z.
+# while the mechanism is assembled), but at least `min_force` newtons. It is applied along each
+# of the load cases below (down along gravity and sideways), because a bearing on a column barely
+# moves under its weight but tips when pushed from the side; the card shows the worst case.
+# With `weakest_horizontal`, the X and Y cases also give the horizontal direction the part gives
+# most in (from their 2x2 compliance), reported as one more case.
 factor = 20.0
 min_force = 5.0
 gravity = 9.81
 direction = [0.0, 0.0, -1.0]
+weakest_horizontal = true
+
+# Each case: the default force along `direction` (world coordinates). `short` is what the card
+# says ("flexes 0.30 mm sideways").
+[[load.cases]]
+name = "down"
+label = "down (-Z)"
+short = "down"
+direction = [0.0, 0.0, -1.0]
+
+[[load.cases]]
+name = "side_x"
+label = "sideways (+X)"
+short = "sideways"
+direction = [1.0, 0.0, 0.0]
+
+[[load.cases]]
+name = "side_y"
+label = "sideways (+Y)"
+short = "sideways"
+direction = [0.0, 1.0, 0.0]
 
 [stiffness]
 # Linear-elastic FE on a tetrahedral mesh (gmsh, quadratic P2 elements, scikit-fem). The faces

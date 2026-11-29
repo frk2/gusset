@@ -133,7 +133,6 @@ def test_mount_bearing_and_shaft(qtbot, demo_project, fake_cli, evidence_dir):
 
 # --------------------------------------------------------------------------- catalog (M5)
 
-from tests.catalog.conftest import my_library, plate_project  # noqa: E402,F401 - fixtures
 from tests.ui.test_catalog_ui import face_ref  # noqa: E402
 
 

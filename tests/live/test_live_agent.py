@@ -252,7 +252,6 @@ def test_live_bridge_bearing_above_plate(qtbot, bridge_project, evidence_dir, mo
 
 # --------------------------------------------------------------------------- catalog (M5)
 
-from tests.catalog.conftest import my_library, plate_project  # noqa: E402,F401 - fixtures
 from tests.ui.test_catalog_ui import face_ref  # noqa: E402
 
 

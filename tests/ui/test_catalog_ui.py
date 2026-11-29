@@ -15,7 +15,6 @@ from gusset.app.capture import capture_window
 from gusset.app.components_panel import DropZone, ImportDialog
 from gusset.catalog import mcmaster
 from gusset.geometry import indexed_map
-from tests.catalog.conftest import my_library, no_mcmaster, plate_project, step_files  # noqa: F401 - fixtures
 from tests.ui.helpers import open_window
 
 pytestmark = pytest.mark.gl

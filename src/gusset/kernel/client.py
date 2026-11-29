@@ -1,0 +1,149 @@
+"""Client side of the kernel worker: spawns it and makes blocking requests.
+
+Thread-safe: requests are serialized with a lock, so the UI thread pool and the
+agent's tool server can share one worker. A crashed or hung worker is killed
+and started again on the next request; the failed request raises
+``KernelError`` instead of taking the app down.
+"""
+
+from __future__ import annotations
+
+import collections
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+
+class KernelError(RuntimeError):
+    pass
+
+
+class KernelClient:
+    def __init__(self, python: str | None = None, startup_timeout: float = 120.0, timeout: float = 180.0):
+        self.python = python or sys.executable
+        self.startup_timeout = startup_timeout
+        self.timeout = timeout
+        self._proc: subprocess.Popen | None = None
+        self._responses: queue.Queue = queue.Queue()
+        self._stderr_tail: collections.deque[str] = collections.deque(maxlen=60)
+        self._lock = threading.RLock()
+        self._next_id = 1
+        self.restarts = 0
+
+    # ------------------------------------------------------------------ process
+    def _spawn(self) -> None:
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        src = str(Path(__file__).resolve().parents[2])
+        env["PYTHONPATH"] = os.pathsep.join(p for p in (src, env.get("PYTHONPATH")) if p)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self._proc = subprocess.Popen(
+            [self.python, "-m", "gusset.kernel.worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            env=env,
+            creationflags=flags,
+        )
+        self._responses = queue.Queue()
+        proc, responses = self._proc, self._responses
+        threading.Thread(target=self._read_stdout, args=(proc, responses), daemon=True).start()
+        threading.Thread(target=self._read_stderr, args=(proc,), daemon=True).start()
+        ready = self._wait(0, self.startup_timeout)
+        if not ready.get("ok"):
+            raise KernelError(f"kernel worker failed to start: {ready}")
+
+    def _read_stdout(self, proc: subprocess.Popen, responses: queue.Queue) -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            try:
+                responses.put(json.loads(line))
+            except json.JSONDecodeError:
+                self._stderr_tail.append(f"[bad protocol line] {line.rstrip()}")
+        responses.put(None)  # EOF: the worker exited
+
+    def _read_stderr(self, proc: subprocess.Popen) -> None:
+        assert proc.stderr is not None
+        for line in proc.stderr:
+            self._stderr_tail.append(line.rstrip())
+
+    def _wait(self, rid: int, timeout: float) -> dict:
+        while True:
+            try:
+                msg = self._responses.get(timeout=timeout)
+            except queue.Empty:
+                self._kill()
+                raise KernelError(f"kernel worker timed out after {timeout:.0f}s; it was restarted") from None
+            if msg is None:
+                code = self._proc.wait() if self._proc else None
+                tail = "\n".join(list(self._stderr_tail)[-15:])
+                self._proc = None
+                self.restarts += 1
+                raise KernelError(f"kernel worker exited unexpectedly (code {code}); it will restart.\n{tail}")
+            if msg.get("id") == rid:
+                return msg
+
+    def _kill(self) -> None:
+        if self._proc is not None:
+            try:
+                self._proc.kill()
+                self._proc.wait(timeout=10)
+            except Exception:
+                pass
+        self._proc = None
+        self.restarts += 1
+
+    @property
+    def alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def stderr_tail(self) -> str:
+        return "\n".join(self._stderr_tail)
+
+    # ------------------------------------------------------------------ requests
+    def request(self, op: str, timeout: float | None = None, **params: Any) -> Any:
+        with self._lock:
+            if not self.alive:
+                self._spawn()
+            rid = self._next_id
+            self._next_id += 1
+            assert self._proc is not None and self._proc.stdin is not None
+            try:
+                self._proc.stdin.write(json.dumps({"id": rid, "op": op, **params}) + "\n")
+                self._proc.stdin.flush()
+            except OSError:
+                self._kill()
+                raise KernelError("kernel worker pipe closed; it will restart") from None
+            msg = self._wait(rid, timeout or self.timeout)
+            if not msg.get("ok"):
+                raise KernelError(msg.get("error", "kernel request failed"))
+            return msg.get("result")
+
+    def build(self, project_root: str | Path, parts: list[str] | None = None, components: bool = True) -> dict:
+        return self.request("build", project=str(project_root), parts=parts, components=components)
+
+    def close(self) -> None:
+        with self._lock:
+            if self.alive:
+                try:
+                    self.request("shutdown", timeout=10)
+                    self._proc.wait(timeout=10)  # type: ignore[union-attr]
+                except Exception:
+                    self._kill()
+            self._proc = None
+
+    def __enter__(self) -> KernelClient:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()

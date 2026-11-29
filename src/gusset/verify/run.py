@@ -1,0 +1,227 @@
+"""``gusset-verify``: run Gusset's checks and write an evidence report.
+
+Run from the repository root::
+
+    uv run gusset-verify                 # everything that runs headless (CI)
+    uv run gusset-verify --gpu --live    # plus hardware-GPU checks and a real agent turn
+
+Steps (each one a pytest group or a direct check):
+
+  unit        provenance, project format, stream parsing, CLI detection, kernel, service
+  geometry    golden volume/area/bbox/topology of the example, STEP and BREP round-trips
+  provenance  validates every example project (static + kernel build) and the negative fixture
+  render      offscreen OCCT render snapshots (GL; --gpu adds the hardware-GPU check)
+  ui          pytest-qt smoke tests of the main window, selection and chips (GL)
+  agent       scripted agent scenarios with the mock CLI, and the standalone MCP server
+  live        one real turn over the Claude Code subscription (only with --live)
+
+The report goes to ``<out>/report.md`` and ``report.json`` with the
+screenshots and JUnit XML next to it. The exit code is 1 if any step failed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import platform
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+PYTEST_STEPS = {
+    "unit": ["tests/unit"],
+    "geometry": ["tests/geometry"],
+    "render": ["tests/gl"],
+    "ui": ["tests/ui"],
+    "agent": ["tests/agent"],
+    "live": ["tests/live"],
+}
+ORDER = ["unit", "geometry", "provenance", "render", "ui", "agent", "live"]
+GL_STEPS = {"render", "ui", "agent", "live"}
+
+
+def repo_root() -> Path:
+    here = Path.cwd().resolve()
+    for p in (here, *here.parents):
+        if (p / "pyproject.toml").is_file() and (p / "tests").is_dir():
+            return p
+    raise SystemExit("gusset-verify: run it from the Gusset repository")
+
+
+def git_commit(root: Path) -> str:
+    if os.environ.get("GUSSET_COMMIT"):
+        return os.environ["GUSSET_COMMIT"][:12]
+    try:
+        sha = subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=root, capture_output=True, text=True).stdout.strip()
+        return sha + ("+dirty" if dirty else "")
+    except OSError:
+        return "unknown"
+
+
+def junit_counts(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "cases": []}
+    root = ET.parse(path).getroot()
+    suites = [root] if root.tag == "testsuite" else list(root)
+    out = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "cases": []}
+    for s in suites:
+        for key in ("tests", "failures", "errors", "skipped"):
+            out[key] += int(s.get(key, 0))
+        for case in s.iter("testcase"):
+            status = "passed"
+            message = ""
+            for child in case:
+                if child.tag in ("failure", "error"):
+                    status, message = "failed", (child.get("message") or "")[:300]
+                elif child.tag == "skipped":
+                    status, message = "skipped", (child.get("message") or "")[:200]
+            out["cases"].append({"name": f"{case.get('classname')}::{case.get('name')}", "status": status,
+                                 "seconds": float(case.get("time", 0)), "message": message})
+    return out
+
+
+def run_pytest(step: str, root: Path, out: Path, extra: list[str], env: dict[str, str]) -> dict[str, Any]:
+    xml = out / f"junit-{step}.xml"
+    log = out / f"pytest-{step}.log"
+    cmd = [sys.executable, "-m", "pytest", *PYTEST_STEPS[step], "-q", "-rs", "-p", "no:cacheprovider",
+           f"--junitxml={xml}", *extra]
+    t0 = time.perf_counter()
+    proc = subprocess.run(cmd, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    log.write_text(proc.stdout + "\n--- stderr ---\n" + proc.stderr, encoding="utf-8")
+    counts = junit_counts(xml)
+    no_tests = proc.returncode == 5
+    passed = counts["tests"] - counts["failures"] - counts["errors"] - counts["skipped"]
+    return {
+        "step": step,
+        "command": " ".join(cmd[1:]),
+        "ok": proc.returncode == 0 or no_tests,
+        "returncode": proc.returncode,
+        "seconds": round(time.perf_counter() - t0, 1),
+        "passed": passed,
+        "failed": counts["failures"] + counts["errors"],
+        "skipped": counts["skipped"],
+        "cases": counts["cases"],
+        "log": log.name,
+        "tail": "\n".join(proc.stdout.strip().splitlines()[-15:]),
+    }
+
+
+def run_provenance(root: Path, out: Path, env: dict[str, str]) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    examples = sorted(str(p.parent) for p in (root / "examples").glob("*/gusset.toml"))
+    bad = str(root / "tests" / "fixtures" / "bad_project")
+    good = subprocess.run([sys.executable, "-m", "gusset.validate", *examples, "--build", "--json"],
+                          cwd=root, env=env, capture_output=True, text=True)
+    neg = subprocess.run([sys.executable, "-m", "gusset.validate", bad, "--build", "--json"],
+                         cwd=root, env=env, capture_output=True, text=True)
+    reports = json.loads(good.stdout or "[]")
+    neg_reports = json.loads(neg.stdout or "[]")
+    neg_errors = sum(1 for e in (neg_reports[0]["items"] if neg_reports else []) if not e["ok"])
+    neg_total = len(neg_reports[0]["items"]) if neg_reports else 0
+    (out / "provenance.json").write_text(json.dumps({"examples": reports, "negative": neg_reports}, indent=1))
+    cases = []
+    for rep in reports:
+        for e in rep["items"]:
+            cases.append({"name": f"{Path(rep['project']).name}::{e['name']}", "status": "passed" if e["ok"] else "failed",
+                          "seconds": 0, "message": f"{e.get('tag', '')} {e.get('error', '')}".strip()})
+    cases.append({"name": "bad_project::every item rejected", "status": "passed" if neg_errors == neg_total and neg.returncode == 1 else "failed",
+                  "seconds": 0, "message": f"{neg_errors}/{neg_total} items rejected"})
+    failed = sum(1 for c in cases if c["status"] == "failed")
+    return {"step": "provenance", "command": "python -m gusset.validate examples/* --build; and tests/fixtures/bad_project",
+            "ok": failed == 0 and good.returncode == 0, "returncode": good.returncode, "seconds": round(time.perf_counter() - t0, 1),
+            "passed": len(cases) - failed, "failed": failed, "skipped": 0, "cases": cases, "log": "provenance.json",
+            "tail": good.stderr.strip()[-800:]}
+
+
+def gl_summary(out: Path) -> dict[str, str]:
+    p = out / "gl-info.json"
+    if p.exists():
+        info = json.loads(p.read_text())
+        return {k: info.get(k, "") for k in ("GLvendor", "GLdevice", "GLversion", "opengl32")}
+    return {}
+
+
+def write_report(out: Path, meta: dict[str, Any], steps: list[dict[str, Any]]) -> None:
+    (out / "report.json").write_text(json.dumps({"meta": meta, "steps": steps}, indent=1))
+    lines = ["# gusset-verify report", "",
+             f"- commit: `{meta['commit']}`", f"- when: {meta['when']}", f"- host: {meta['platform']} · Python {meta['python']}",
+             f"- OpenGL: {meta['gl'].get('GLdevice', 'not used')} ({meta['gl'].get('GLversion', '')})"
+             + (f" via `{meta['gl']['opengl32']}`" if meta["gl"].get("opengl32") else ""),
+             f"- options: {', '.join(meta['options']) or 'default'}", "",
+             "| step | result | passed | failed | skipped | time |", "|---|---|---|---|---|---|"]
+    for s in steps:
+        result = "PASS" if s["ok"] else "FAIL"
+        if s.get("not_run"):
+            result = "not run"
+        lines.append(f"| {s['step']} | {result} | {s['passed']} | {s['failed']} | {s['skipped']} | {s['seconds']} s |")
+    lines.append("")
+    for s in steps:
+        lines += [f"## {s['step']}", "", f"`{s['command']}`" if s.get("command") else "", ""]
+        for c in s.get("cases", []):
+            mark = {"passed": "✓", "failed": "✗", "skipped": "–"}[c["status"]]
+            msg = f" — {c['message']}" if c["message"] and c["status"] != "passed" else ""
+            lines.append(f"- {mark} {c['name']}{msg}")
+        if s.get("reason"):
+            lines.append(f"- {s['reason']}")
+        lines.append("")
+    pngs = sorted(p.name for p in out.glob("*.png"))
+    if pngs:
+        lines += ["## evidence images", ""] + [f"- {p}" for p in pngs]
+    (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="gusset-verify", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", help="report folder (default .gusset-verify/<timestamp>)")
+    parser.add_argument("--gpu", action="store_true", help="include checks that need a hardware GPU")
+    parser.add_argument("--live", action="store_true", help="include a real agent turn over the Claude Code subscription")
+    parser.add_argument("--no-gl", action="store_true", help="skip steps that need OpenGL (render, ui, agent)")
+    parser.add_argument("--only", help="comma-separated steps to run")
+    args = parser.parse_args(argv)
+
+    root = repo_root()
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = Path(args.out) if args.out else root / ".gusset-verify" / stamp
+    out.mkdir(parents=True, exist_ok=True)
+    out = out.resolve()
+    env = dict(os.environ, GUSSET_EVIDENCE_DIR=str(out), PYTHONIOENCODING="utf-8")
+    extra = (["--gpu"] if args.gpu else []) + (["--live"] if args.live else [])
+    wanted = args.only.split(",") if args.only else ORDER
+    steps = []
+    for step in ORDER:
+        if step not in wanted:
+            continue
+        if step == "live" and not args.live:
+            steps.append({"step": step, "ok": True, "not_run": True, "passed": 0, "failed": 0, "skipped": 0, "seconds": 0,
+                          "command": "", "reason": "opt-in: run `gusset-verify --live` on a machine signed in to Claude Code"})
+            continue
+        if step in GL_STEPS and args.no_gl:
+            steps.append({"step": step, "ok": True, "not_run": True, "passed": 0, "failed": 0, "skipped": 0, "seconds": 0,
+                          "command": "", "reason": "skipped with --no-gl"})
+            continue
+        print(f"gusset-verify: {step} …", flush=True)
+        result = run_provenance(root, out, env) if step == "provenance" else run_pytest(step, root, out, extra, env)
+        print(f"  {'PASS' if result['ok'] else 'FAIL'} {result['passed']} passed, {result['failed']} failed, "
+              f"{result['skipped']} skipped ({result['seconds']} s)", flush=True)
+        if not result["ok"]:
+            print("  " + result["tail"].replace("\n", "\n  "), flush=True)
+        steps.append(result)
+    meta = {"commit": git_commit(root), "when": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "platform": f"{platform.system()} {platform.release()} {platform.machine()}", "python": platform.python_version(),
+            "options": [o for o, on in (("--gpu", args.gpu), ("--live", args.live), ("--no-gl", args.no_gl)) if on],
+            "gl": gl_summary(out), "out": str(out)}
+    write_report(out, meta, steps)
+    ok = all(s["ok"] for s in steps)
+    print(f"gusset-verify: {'PASS' if ok else 'FAIL'} — report {out / 'report.md'}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

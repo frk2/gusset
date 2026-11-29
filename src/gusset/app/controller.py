@@ -1,0 +1,152 @@
+"""App controller: owns the kernel, the project service and the agent's control server."""
+
+from __future__ import annotations
+
+import base64
+import tempfile
+import threading
+from collections.abc import Callable
+from concurrent.futures import Future
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
+
+from ..agent.control import ControlServer
+from ..kernel.client import KernelClient
+from ..service import ProjectService, ServiceError
+from .scene import items_from_results
+
+AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen")
+
+
+class _Job(QRunnable):
+    def __init__(self, fn: Callable[[], None]):
+        super().__init__()
+        self.fn = fn
+
+    def run(self) -> None:
+        self.fn()
+
+
+class _MainThreadInvoker(QObject):
+    call = Signal(object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.call.connect(self._run)
+
+    @Slot(object)
+    def _run(self, job) -> None:
+        fn, future = job
+        try:
+            future.set_result(fn())
+        except Exception as exc:
+            future.set_exception(exc)
+
+
+class AppController(QObject):
+    projectOpened = Signal(object)  # ProjectService
+    resultsReady = Signal(object)  # {"items": [...], "scene": [SceneItem], "changed": [...]}
+    busyChanged = Signal(bool, str)
+    errorRaised = Signal(str)
+    selectionChanged = Signal(list)
+    toolCalled = Signal(str)
+
+    def __init__(self, parent: QObject | None = None):
+        super().__init__(parent)
+        self.kernel = KernelClient()
+        self.service: ProjectService | None = None
+        self.selection: list[dict[str, Any]] = []
+        self.viewer = None  # OCCViewerWidget, set by the window
+        self._invoker = _MainThreadInvoker()
+        self._main_thread = threading.current_thread()
+        self.control = ControlServer(self.call_tool).start()
+
+    # --------------------------------------------------------------- project
+    def open_project(self, root: str | Path) -> None:
+        service = ProjectService(root, self.kernel)
+        service.listeners.append(self._on_results)
+        self.service = service
+        self.set_selection([])
+        self.projectOpened.emit(service)
+        self.regen_async()
+
+    def regen_async(self, parts: list[str] | None = None) -> None:
+        service = self.service
+        if service is None:
+            return
+        self.busyChanged.emit(True, "Building…")
+
+        def job() -> None:
+            try:
+                service.regen(parts)
+            except ServiceError as exc:
+                self.errorRaised.emit(str(exc))
+            finally:
+                self.busyChanged.emit(False, "")
+
+        QThreadPool.globalInstance().start(_Job(job))
+
+    def _on_results(self, event: dict[str, Any]) -> None:
+        # Runs on whichever thread rebuilt; BREP reading is thread-safe.
+        try:
+            event = dict(event, scene=items_from_results(event["items"]))
+        except Exception as exc:
+            self.errorRaised.emit(f"could not load shapes: {exc}")
+            return
+        self.resultsReady.emit(event)
+
+    # ------------------------------------------------------------- selection
+    def set_selection(self, refs: list[dict[str, Any]]) -> None:
+        self.selection = list(refs)
+        self.selectionChanged.emit(self.selection)
+
+    def remove_from_selection(self, ref_id: str) -> None:
+        self.set_selection([r for r in self.selection if r.get("id") != ref_id])
+
+    # ----------------------------------------------------------- agent tools
+    def run_on_main(self, fn: Callable[[], Any], timeout: float = 120.0) -> Any:
+        if threading.current_thread() is self._main_thread:
+            return fn()
+        future: Future = Future()
+        self._invoker.call.emit((fn, future))
+        return future.result(timeout=timeout)
+
+    def call_tool(self, tool: str, args: dict[str, Any]) -> Any:
+        """Entry point for the MCP server's calls (runs on the control server's thread)."""
+        self.toolCalled.emit(tool)
+        service = self.service
+        if service is None:
+            raise ServiceError("no project is open in Gusset")
+        if tool == "get_selection":
+            return {"selection": self.run_on_main(lambda: list(self.selection))}
+        if tool == "render_view":
+            return self.run_on_main(lambda: self.render_view(**args))
+        if tool in AGENT_TOOLS:
+            clean = {k: v for k, v in args.items() if v is not None or tool == "regen"}
+            return getattr(service, tool)(**clean)
+        raise ServiceError(f"unknown tool {tool!r}")
+
+    def render_view(self, view: str = "current", width: int = 800, height: int = 600) -> dict[str, Any]:
+        if self.viewer is None or self.viewer.core is None:
+            raise ServiceError("the viewport is not ready")
+        core = self.viewer.core
+        from OCP.Graphic3d import Graphic3d_Camera
+
+        saved = Graphic3d_Camera()
+        saved.Copy(core.view.Camera())
+        try:
+            if view != "current":
+                core.set_view(view)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = core.render_png(Path(tmp) / "view.png", int(width), int(height))
+                data = path.read_bytes()
+        finally:
+            core.view.Camera().Copy(saved)
+            core.view.Redraw()
+        return {"png_base64": base64.b64encode(data).decode(), "view": view}
+
+    def shutdown(self) -> None:
+        self.control.close()
+        self.kernel.close()

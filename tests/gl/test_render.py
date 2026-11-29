@@ -1,0 +1,86 @@
+"""Offscreen viewer render snapshots (needs OpenGL; software GL is fine)."""
+
+import pytest
+from PySide6.QtGui import QImage
+
+from gusset.app.scene import items_from_results
+from gusset.app.viewer import OCCViewerWidget
+
+pytestmark = pytest.mark.gl
+
+VIEWS = ("iso", "front", "top", "right")
+
+
+def _coverage(path, background_tolerance=12) -> float:
+    """Fraction of pixels that differ clearly from the corner (background) colour."""
+    img = QImage(str(path))
+    w, h = img.width(), img.height()
+    bg = img.pixelColor(w // 2, 2)
+    step = 4
+    hits = total = 0
+    for y in range(0, h, step):
+        for x in range(0, w, step):
+            c = img.pixelColor(x, y)
+            total += 1
+            if abs(c.red() - bg.red()) + abs(c.green() - bg.green()) + abs(c.blue() - bg.blue()) > background_tolerance:
+                hits += 1
+    return hits / total
+
+
+@pytest.fixture(scope="module")
+def scene(kernel, tmp_path_factory):
+    import shutil
+
+    from tests.conftest import EXAMPLE
+
+    dest = tmp_path_factory.mktemp("render") / "demo_bracket"
+    shutil.copytree(EXAMPLE, dest, ignore=shutil.ignore_patterns(".gusset"))
+    return kernel.build(dest)["items"]
+
+
+@pytest.fixture
+def hidden_viewer(qtbot):
+    from PySide6.QtCore import Qt
+
+    w = OCCViewerWidget()
+    w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    w.resize(640, 480)
+    qtbot.addWidget(w)
+    w.show()
+    w.ensure_core()
+    return w
+
+
+def test_render_snapshots(hidden_viewer, scene, evidence_dir):
+    hidden_viewer.set_items(items_from_results(scene))
+    for view in VIEWS:
+        hidden_viewer.core.set_view(view)
+        out = hidden_viewer.core.render_png(evidence_dir / f"render-{view}.png", 800, 600)
+        img = QImage(str(out))
+        assert (img.width(), img.height()) == (800, 600)
+        cov = _coverage(out)
+        assert 0.03 < cov < 0.9, f"{view}: {cov:.3f} of the image is geometry"
+
+
+def test_each_part_renders(hidden_viewer, scene, evidence_dir):
+    items = items_from_results(scene)
+    for item in items:
+        hidden_viewer.set_items([item], fit=True)
+        out = hidden_viewer.core.render_png(evidence_dir / f"part-{item.name}.png", 320, 240)
+        assert _coverage(out) > 0.02, item.name
+
+
+def test_gl_info(hidden_viewer, evidence_dir):
+    info = hidden_viewer.core.gl_info()
+    (evidence_dir / "gl-info.json").write_text(__import__("json").dumps(info, indent=1))
+    assert info.get("GLversion")
+
+
+@pytest.mark.gpu
+def test_hardware_renderer(hidden_viewer):
+    """GPU-only: the viewer runs on a hardware OpenGL driver, not a software rasteriser."""
+    info = hidden_viewer.core.gl_info()
+    device = (info.get("GLdevice", "") + " " + info.get("GLvendor", "")).lower()
+    assert not any(s in device for s in ("llvmpipe", "softpipe", "swrast", "gdi generic", "microsoft basic")), device
+    major = int(info["GLversion"].split(".")[0])
+    assert major >= 4, info["GLversion"]

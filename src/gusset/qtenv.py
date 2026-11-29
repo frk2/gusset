@@ -1,0 +1,53 @@
+"""Qt platform setup shared by the app, offscreen renders and tests."""
+
+from __future__ import annotations
+
+import os
+import sys
+
+_PRELOADED = None
+
+
+def preload_opengl() -> None:
+    """Windows: load the opengl32.dll named by ``GUSSET_OPENGL_DLL`` before Qt or OCCT do.
+
+    Windows reuses an already loaded module of the same name, so this selects a
+    software OpenGL such as Mesa llvmpipe on machines without a GPU driver (CI).
+    """
+    global _PRELOADED
+    path = os.environ.get("GUSSET_OPENGL_DLL")
+    if sys.platform == "win32" and path and _PRELOADED is None:
+        import ctypes
+
+        try:
+            os.add_dll_directory(os.path.dirname(os.path.abspath(path)))
+            _PRELOADED = ctypes.WinDLL(os.path.abspath(path))
+        except OSError as exc:
+            print(f"gusset: could not load GUSSET_OPENGL_DLL={path}: {exc}", file=sys.stderr)
+            _PRELOADED = False
+
+
+def loaded_opengl_module() -> str:
+    """Windows: the path of the opengl32.dll this process uses ("" elsewhere)."""
+    if sys.platform != "win32":
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    handle = ctypes.windll.kernel32.GetModuleHandleW("opengl32.dll")
+    if not handle:
+        return ""
+    buf = ctypes.create_unicode_buffer(1024)
+    ctypes.windll.kernel32.GetModuleFileNameW(wintypes.HMODULE(handle), buf, 1024)
+    return buf.value
+
+
+def prepare_qt_platform() -> None:
+    """OCCT draws into a native X11 window on Linux, so use Qt's xcb platform there.
+
+    Under a Wayland session this runs the app through XWayland. Respect an
+    explicit ``QT_QPA_PLATFORM`` from the user.
+    """
+    preload_opengl()
+    if sys.platform.startswith("linux") and not os.environ.get("QT_QPA_PLATFORM"):
+        os.environ["QT_QPA_PLATFORM"] = "xcb"

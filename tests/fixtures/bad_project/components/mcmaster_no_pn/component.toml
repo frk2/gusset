@@ -1,0 +1,5 @@
+[source]
+kind = "bought"
+vendor = "mcmaster"
+description = "Bearing without a part number"
+cad_origin = "user_download"

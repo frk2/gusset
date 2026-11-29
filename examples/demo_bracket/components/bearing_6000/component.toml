@@ -1,0 +1,12 @@
+[source]
+kind = "bought"
+vendor = "library"
+description = "Deep groove ball bearing 6000, 10 mm bore, 26 mm OD, 8 mm wide"
+cad_origin = "parametric"
+retrieved = "2026-11-28"
+
+[library]
+generator = "bd_warehouse.bearing.SingleRowDeepGrooveBallBearing"
+size = "M10-26-8"
+params = { bearing_type = "SKT" }
+order_as = { vendor = "mcmaster", search = "6000-2RS" }

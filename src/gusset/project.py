@@ -1,0 +1,221 @@
+"""Project folder format.
+
+::
+
+    my-mechanism/
+      gusset.toml            # project name, units, default materials
+      parts/<name>.py        # made parts: provenance header + build123d code
+      components/<name>/     # bought parts: component.toml + model.step
+      exports/               # generated outputs
+      .gusset/               # history and caches (local only)
+
+This module only reads files and checks them statically; it never runs part
+code. Running parts is the kernel worker's job (``gusset.kernel``).
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .provenance import BoughtSource, ProvenanceError, parse_bought
+
+PROJECT_FILE = "gusset.toml"
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+UNITS = ("mm",)
+
+
+class ProjectError(ValueError):
+    """The project folder or gusset.toml is invalid."""
+
+
+@dataclass
+class PartFile:
+    name: str
+    path: Path
+
+
+@dataclass
+class ComponentDir:
+    name: str
+    path: Path
+    source: BoughtSource | None = None
+    error: str | None = None
+
+    @property
+    def model_path(self) -> Path:
+        return self.path / "model.step"
+
+
+@dataclass
+class Project:
+    root: Path
+    name: str
+    units: str = "mm"
+    defaults: dict[str, Any] = field(default_factory=dict)
+    parts: list[PartFile] = field(default_factory=list)
+    components: list[ComponentDir] = field(default_factory=list)
+
+    @property
+    def parts_dir(self) -> Path:
+        return self.root / "parts"
+
+    @property
+    def components_dir(self) -> Path:
+        return self.root / "components"
+
+    @property
+    def cache_dir(self) -> Path:
+        return self.root / ".gusset" / "cache"
+
+    @property
+    def history_dir(self) -> Path:
+        return self.root / ".gusset" / "history"
+
+    def part_path(self, name: str) -> Path:
+        check_name(name)
+        return self.parts_dir / f"{name}.py"
+
+
+def check_name(name: str) -> str:
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        raise ProjectError(
+            f"invalid name {name!r}: use lowercase letters, digits and underscores, starting with a letter"
+        )
+    return name
+
+
+def find_project_root(start: Path) -> Path | None:
+    start = start.resolve()
+    for candidate in (start, *start.parents):
+        if (candidate / PROJECT_FILE).is_file():
+            return candidate
+    return None
+
+
+def load_project(root: str | Path) -> Project:
+    """Read gusset.toml and list the project's parts and components."""
+    root = Path(root).resolve()
+    config_path = root / PROJECT_FILE
+    if not config_path.is_file():
+        raise ProjectError(f"{root} is not a Gusset project (no {PROJECT_FILE})")
+    try:
+        config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ProjectError(f"{PROJECT_FILE}: {exc}") from exc
+    meta = config.get("project")
+    if not isinstance(meta, dict):
+        raise ProjectError(f"{PROJECT_FILE}: missing [project] table")
+    name = meta.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ProjectError(f"{PROJECT_FILE}: [project] name is required")
+    units = meta.get("units", "mm")
+    if units not in UNITS:
+        raise ProjectError(f"{PROJECT_FILE}: units must be one of {UNITS}, got {units!r}")
+    defaults = config.get("defaults", {})
+    if not isinstance(defaults, dict):
+        raise ProjectError(f"{PROJECT_FILE}: [defaults] must be a table")
+
+    project = Project(root=root, name=name.strip(), units=units, defaults=defaults)
+    if project.parts_dir.is_dir():
+        for path in sorted(project.parts_dir.glob("*.py")):
+            if path.stem.startswith("_"):
+                continue
+            project.parts.append(PartFile(name=path.stem, path=path))
+    if project.components_dir.is_dir():
+        for path in sorted(p for p in project.components_dir.iterdir() if p.is_dir()):
+            project.components.append(load_component(path))
+    return project
+
+
+def load_component(path: Path) -> ComponentDir:
+    comp = ComponentDir(name=path.name, path=path)
+    toml_path = path / "component.toml"
+    try:
+        if not NAME_RE.match(path.name):
+            raise ProvenanceError(f"component folder name {path.name!r} is not a valid name")
+        if not toml_path.is_file():
+            raise ProvenanceError(f"components/{path.name}: missing component.toml (provenance is required)")
+        try:
+            data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            raise ProvenanceError(f"components/{path.name}/component.toml: {exc}") from exc
+        comp.source = parse_bought(data, where=f"components/{path.name}/component.toml")
+        if comp.source.library is None and not comp.model_path.is_file():
+            raise ProvenanceError(f"components/{path.name}: missing model.step")
+    except ProvenanceError as exc:
+        comp.error = str(exc)
+    return comp
+
+
+# ------------------------------------------------------------- static part checks
+
+
+def _is_header_safe(node: ast.stmt) -> bool:
+    """Statements allowed before ``PART = made(...)``: no calls, so no geometry."""
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return True
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+        return True  # docstring
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        value = node.value
+        return value is not None and not any(isinstance(n, ast.Call) for n in ast.walk(value))
+    return False
+
+
+def _is_part_assign(node: ast.stmt) -> bool:
+    if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+        return False
+    target = node.targets[0]
+    if not (isinstance(target, ast.Name) and target.id == "PART"):
+        return False
+    call = node.value
+    return (
+        isinstance(call, ast.Call)
+        and (
+            (isinstance(call.func, ast.Name) and call.func.id == "made")
+            or (isinstance(call.func, ast.Attribute) and call.func.attr == "made")
+        )
+    )
+
+
+def check_part_source(source: str, *, where: str = "part") -> None:
+    """Check a part file without running it.
+
+    Raises ``ProvenanceError`` unless the file parses, declares
+    ``PART = made(process=...)`` at top level before any geometry, and assigns
+    ``result``.
+    """
+    try:
+        tree = ast.parse(source, filename=where)
+    except SyntaxError as exc:
+        raise ProvenanceError(f"{where}: syntax error at line {exc.lineno}: {exc.msg}") from exc
+    part_index = None
+    for i, node in enumerate(tree.body):
+        if _is_part_assign(node):
+            part_index = i
+            break
+    if part_index is None:
+        raise ProvenanceError(
+            f"{where}: missing provenance header; add `PART = made(process=...)` at the top of the file"
+        )
+    for node in tree.body[:part_index]:
+        if not _is_header_safe(node):
+            raise ProvenanceError(
+                f"{where}: line {node.lineno}: the provenance header `PART = made(...)` must come "
+                "before any geometry (only imports and constants may precede it)"
+            )
+    assigns_result = any(
+        isinstance(node, (ast.Assign, ast.AnnAssign))
+        and any(
+            isinstance(t, ast.Name) and t.id == "result"
+            for t in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        )
+        for node in ast.walk(tree)
+    )
+    if not assigns_result:
+        raise ProvenanceError(f"{where}: the part must assign its final shape to `result`")

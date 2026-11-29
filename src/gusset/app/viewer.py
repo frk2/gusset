@@ -1,0 +1,453 @@
+"""OCCT V3d/AIS viewer embedded in a Qt widget (hardware OpenGL).
+
+Mouse: left-drag orbits, middle- or right-drag pans, the wheel zooms at the
+cursor, a left click selects and Ctrl+click adds or removes. The view cube in
+the top-right corner snaps to standard views. Selection filters choose which
+of bodies, faces and edges are pickable.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import sys
+from pathlib import Path
+from typing import Any
+
+from OCP.AIS import (
+    AIS_DisplayMode,
+    AIS_InteractiveContext,
+    AIS_SelectionScheme,
+    AIS_Shape,
+    AIS_ViewCube,
+)
+from OCP.Aspect import Aspect_DisplayConnection, Aspect_GFM_VER, Aspect_TOL_SOLID, Aspect_TypeOfTriedronPosition
+from OCP.collections import Vec2_int
+from OCP.Graphic3d import (
+    Graphic3d_BufferType,
+    Graphic3d_MaterialAspect,
+    Graphic3d_NameOfMaterial,
+    Graphic3d_TMF_TriedronPers,
+    Graphic3d_TransformPers,
+)
+from OCP.Image import Image_AlienPixMap
+from OCP.OpenGl import OpenGl_GraphicDriver
+from OCP.Prs3d import Prs3d_LineAspect, Prs3d_TypeOfHighlight
+from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
+from OCP.TCollection import TCollection_AsciiString
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+from OCP.V3d import V3d_TypeOfOrientation, V3d_View, V3d_Viewer
+from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtWidgets import QWidget
+
+from .. import topology
+from .scene import ACCENT, BODY_COLORS, HOVER, SceneItem, arrange, tag_group
+
+VIEWS = {
+    "iso": V3d_TypeOfOrientation.V3d_XposYnegZpos,
+    "front": V3d_TypeOfOrientation.V3d_Yneg,
+    "back": V3d_TypeOfOrientation.V3d_Ypos,
+    "top": V3d_TypeOfOrientation.V3d_Zpos,
+    "bottom": V3d_TypeOfOrientation.V3d_Zneg,
+    "right": V3d_TypeOfOrientation.V3d_Xpos,
+    "left": V3d_TypeOfOrientation.V3d_Xneg,
+}
+MODE_BODY = 0
+MODE_FACE = AIS_Shape.SelectionMode_s(TopAbs_FACE)
+MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
+CLICK_SLOP = 4
+
+
+def _color(rgb) -> Quantity_Color:
+    return Quantity_Color(rgb[0], rgb[1], rgb[2], Quantity_TOC_RGB)
+
+
+def _capsule(handle: int):
+    """Wrap a native window handle (HWND) in a PyCapsule, as OCP's void* casts expect."""
+    new = ctypes.pythonapi.PyCapsule_New
+    new.restype = ctypes.py_object
+    new.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p]
+    return new(handle, None, None)
+
+
+class ViewerCore:
+    """The OCCT viewer, view and interactive context bound to one native window."""
+
+    _display: Aspect_DisplayConnection | None = None
+    _driver: OpenGl_GraphicDriver | None = None
+
+    def __init__(self, window_handle: int, scale: float = 1.0):
+        if ViewerCore._driver is None:
+            ViewerCore._display = Aspect_DisplayConnection()
+            ViewerCore._driver = OpenGl_GraphicDriver(ViewerCore._display, True)
+        self.viewer = V3d_Viewer(ViewerCore._driver)
+        self.viewer.SetDefaultLights()
+        self.viewer.SetLightOn()
+        self.view: V3d_View = self.viewer.CreateView()
+        if sys.platform == "win32":
+            from OCP.WNT import WNT_Window
+
+            self.window = WNT_Window(_capsule(window_handle))
+        else:
+            from OCP.Xw import Xw_Window
+
+            self.window = Xw_Window(ViewerCore._display, int(window_handle))
+        self.view.SetWindow(self.window)
+        if not self.window.IsMapped():
+            self.window.Map()
+        self.view.SetBgGradientColors(
+            _color((0.984, 0.984, 0.980)), _color((0.900, 0.898, 0.882)), Aspect_GFM_VER, False
+        )
+        self.view.SetProj(VIEWS["iso"])
+        self.context = AIS_InteractiveContext(self.viewer)
+        self.context.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value, False)
+        self.context.SetAutoActivateSelection(False)
+        dyn = self.context.HighlightStyle(Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_LocalDynamic)
+        dyn.SetColor(_color(HOVER))
+        dyn.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value)
+        dyn.SetTransparency(0.4)
+        dyn2 = self.context.HighlightStyle(Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_Dynamic)
+        dyn2.SetColor(_color(HOVER))
+        dyn2.SetTransparency(0.3)
+        for kind in (
+            Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_LocalSelected,
+            Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_Selected,
+        ):
+            sel = self.context.HighlightStyle(kind)
+            sel.SetColor(_color(ACCENT))
+            sel.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value)
+            sel.SetTransparency(0.0)
+        self.scale = scale
+        self.cube = AIS_ViewCube()
+        self.cube.SetBoxColor(_color((0.97, 0.97, 0.96)))
+        self._scale_cube(scale)
+        self.context.Display(self.cube, 0, 0, False)
+        self.items: dict[str, SceneItem] = {}
+        self.ais: dict[str, AIS_Shape] = {}
+        self.filters = {"body": True, "face": True, "edge": False}
+
+    def _scale_cube(self, scale: float) -> None:
+        self.cube.SetSize(55 * scale)
+        self.cube.SetFontHeight(max(6, int(11 * scale)))
+        self.cube.SetTransformPersistence(
+            Graphic3d_TransformPers(
+                Graphic3d_TMF_TriedronPers,
+                Aspect_TypeOfTriedronPosition.Aspect_TOTP_RIGHT_UPPER,
+                Vec2_int(int(85 * scale), int(85 * scale)),
+            )
+        )
+
+    # ------------------------------------------------------------------ scene
+    def set_items(self, items: list[SceneItem], fit: bool = False) -> None:
+        for ais in self.ais.values():
+            self.context.Remove(ais, False)
+        self.items, self.ais = {}, {}
+        arrange(items)
+        for item in items:
+            ais = AIS_Shape(item.shape)
+            ais.SetLocalTransformation(item.trsf())
+            material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
+            material.SetColor(_color(BODY_COLORS[tag_group(item.tag)]))
+            ais.SetMaterial(material)
+            ais.SetColor(_color(BODY_COLORS[tag_group(item.tag)]))
+            drawer = ais.Attributes()
+            drawer.SetFaceBoundaryDraw(True)
+            drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(_color((0.22, 0.22, 0.25)), Aspect_TOL_SOLID, 1.0))
+            self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
+            self.items[item.name] = item
+            self.ais[item.name] = ais
+        self.apply_filters()
+        if fit:
+            self.fit()
+        self.view.Redraw()
+
+    def apply_filters(self) -> None:
+        for ais in self.ais.values():
+            self.context.Deactivate(ais)
+            if self.filters["body"]:
+                self.context.Activate(ais, MODE_BODY, False)
+            if self.filters["face"]:
+                self.context.Activate(ais, MODE_FACE, False)
+            if self.filters["edge"]:
+                self.context.Activate(ais, MODE_EDGE, False)
+
+    def fit(self) -> None:
+        self.view.FitAll(0.08, False)
+        self.view.ZFitAll()
+        self.view.Redraw()
+
+    def set_view(self, name: str) -> None:
+        self.view.SetProj(VIEWS[name])
+        self.fit()
+
+    # -------------------------------------------------------------- selection
+    def _name_of(self, interactive) -> str | None:
+        for name, ais in self.ais.items():
+            if ais == interactive or ais.This() == interactive.This():
+                return name
+        return None
+
+    def selection(self) -> list[dict[str, Any]]:
+        refs: list[dict[str, Any]] = []
+        self.context.InitSelected()
+        while self.context.MoreSelected():
+            interactive = self.context.SelectedInteractive()
+            name = self._name_of(interactive) if interactive is not None else None
+            if name is not None:
+                item = self.items[name]
+                owner = self.context.SelectedOwner()
+                mode = owner.SelectionMode() if hasattr(owner, "SelectionMode") else None
+                sub = self.context.SelectedShape() if self.context.HasSelectedShape() else None
+                if mode == MODE_FACE or (sub is not None and sub.ShapeType() == TopAbs_FACE and mode != MODE_BODY):
+                    refs.append(topology.reference(name, item.kind, "face", item.shape, sub, item.trsf()))
+                elif mode == MODE_EDGE or (sub is not None and sub.ShapeType() == TopAbs_EDGE and mode != MODE_BODY):
+                    refs.append(topology.reference(name, item.kind, "edge", item.shape, sub, item.trsf()))
+                else:
+                    refs.append(topology.reference(name, item.kind, "body", item.shape))
+            self.context.NextSelected()
+        return refs
+
+    def clear_selection(self) -> None:
+        self.context.ClearSelected(False)
+        self.view.Redraw()
+
+    def select_body(self, name: str, add: bool = False) -> None:
+        ais = self.ais.get(name)
+        if ais is None:
+            return
+        if not add:
+            self.context.ClearSelected(False)
+        self.context.AddOrRemoveSelected(ais, False)
+        self.context.UpdateCurrentViewer()
+
+    def hover(self, x: int, y: int) -> None:
+        self.context.MoveTo(x, y, self.view, True)
+
+    def click(self, x: int, y: int, toggle: bool) -> bool:
+        """Select what is under (x, y); returns True if the view cube was clicked."""
+        self.context.MoveTo(x, y, self.view, False)
+        if self.context.HasDetected():
+            detected = self.context.DetectedInteractive()
+            if detected is not None and detected.This() == self.cube.This():
+                return self._cube_click()
+        scheme = AIS_SelectionScheme.AIS_SelectionScheme_XOR if toggle else AIS_SelectionScheme.AIS_SelectionScheme_Replace
+        self.context.SelectDetected(scheme)
+        self.context.UpdateCurrentViewer()
+        return False
+
+    def _cube_click(self) -> bool:
+        from OCP.AIS import AIS_ViewCubeOwner
+
+        owner = self.context.DetectedOwner()
+        if isinstance(owner, AIS_ViewCubeOwner):
+            self.view.SetProj(owner.MainOrientation())
+            self.fit()
+        return True
+
+    # ----------------------------------------------------------------- output
+    def render_png(self, path: str | Path, width: int, height: int) -> Path:
+        """Render the current view offscreen at the given size and save it as PNG."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        image = Image_AlienPixMap()
+        win_w, _win_h = self.window.Size()
+        factor = width / win_w if win_w else 1.0
+        rescale = abs(factor - 1.0) > 0.05
+        if rescale:  # keep the view cube the same share of the image as on screen
+            self._scale_cube(self.scale * factor)
+            self.context.Redisplay(self.cube, False)
+        try:
+            ok = self.view.ToPixMap(image, width, height, Graphic3d_BufferType.Graphic3d_BT_RGB)
+        finally:
+            if rescale:
+                self._scale_cube(self.scale)
+                self.context.Redisplay(self.cube, False)
+                self.view.Redraw()
+        if not ok:
+            raise RuntimeError("offscreen render failed (V3d_View::ToPixMap)")
+        if not image.Save(TCollection_AsciiString(str(path))):
+            raise RuntimeError(f"could not save {path}")
+        return path
+
+    def close(self) -> None:
+        """Release the view before its native window goes away."""
+        self.context.RemoveAll(False)
+        self.view.Remove()
+
+    def project(self, name: str, xyz) -> tuple[int, int]:
+        """Pixel position (physical pixels) of a point given in a component's own coordinates."""
+        ox, oy, oz = self.items[name].offset
+        return self.view.Convert(xyz[0] + ox, xyz[1] + oy, xyz[2] + oz)
+
+    def gl_info(self) -> dict[str, str]:
+        from OCP.collections import IndexedDataMap_TCollection_AsciiString_TCollection_AsciiString as Info
+        from OCP.Graphic3d import Graphic3d_DiagnosticInfo
+
+        info = Info()
+        self.view.DiagnosticInformation(info, Graphic3d_DiagnosticInfo.Graphic3d_DiagnosticInfo_Basic)
+        out = {}
+        for i in range(1, info.Extent() + 1):
+            out[info.FindKey(i).ToCString()] = info.FindFromIndex(i).ToCString()
+        from ..qtenv import loaded_opengl_module
+
+        if module := loaded_opengl_module():
+            out["opengl32"] = module
+        return out
+
+
+class OCCViewerWidget(QWidget):
+    """Qt widget hosting a ``ViewerCore``. Emits ``selectionChanged`` with references."""
+
+    selectionChanged = Signal(list)
+    ready = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+        self.setAttribute(Qt.WidgetAttribute.WA_PaintOnScreen)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMinimumSize(320, 240)
+        self.core: ViewerCore | None = None
+        self._pending: tuple[list[SceneItem], bool] | None = None
+        self._press: QPoint | None = None
+        self._button = Qt.MouseButton.NoButton
+        self._dragging = False
+
+    # --------------------------------------------------------------- lifecycle
+    def paintEngine(self):  # noqa: N802 - Qt API; OCCT paints this window itself
+        return None
+
+    def ensure_core(self) -> ViewerCore:
+        if self.core is None:
+            self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF())
+            if self._pending is not None:
+                items, fit = self._pending
+                self._pending = None
+                self.core.set_items(items, fit=fit)
+            self.ready.emit()
+        return self.core
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.ensure_core()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.release()
+        super().closeEvent(event)
+
+    def release(self) -> None:
+        if self.core is not None:
+            self.core.close()
+            self.core = None
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if self.core is not None:
+            self.core.view.Redraw()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.core is not None:
+            self.core.view.MustBeResized()
+
+    # ------------------------------------------------------------------ scene
+    def set_items(self, items: list[SceneItem], fit: bool = False) -> None:
+        if self.core is None:
+            self._pending = (items, fit)
+            return
+        self.core.set_items(items, fit=fit)
+        self.selectionChanged.emit(self.core.selection())
+
+    def set_filter(self, kind: str, on: bool) -> None:
+        core = self.ensure_core()
+        core.filters[kind] = on
+        core.apply_filters()
+
+    def selection(self) -> list[dict[str, Any]]:
+        return self.core.selection() if self.core else []
+
+    def clear_selection(self) -> None:
+        if self.core:
+            self.core.clear_selection()
+            self.selectionChanged.emit([])
+
+    def select_body(self, name: str, add: bool = False) -> None:
+        if self.core:
+            self.core.select_body(name, add=add)
+            self.selectionChanged.emit(self.core.selection())
+
+    def point_to_widget(self, name: str, xyz) -> QPoint:
+        """Logical widget position of a point given in a component's own coordinates."""
+        x, y = self.ensure_core().project(name, xyz)
+        r = self.devicePixelRatioF()
+        return QPoint(round(x / r), round(y / r))
+
+    def click_at(self, x: int, y: int, toggle: bool = False) -> None:
+        """Programmatic click in logical pixels (used by tests and scripted evidence)."""
+        core = self.ensure_core()
+        r = self.devicePixelRatioF()
+        if not core.click(int(x * r), int(y * r), toggle):
+            self.selectionChanged.emit(core.selection())
+
+    # ------------------------------------------------------------------ mouse
+    def _px(self, pos) -> tuple[int, int]:
+        r = self.devicePixelRatioF()
+        return int(pos.x() * r), int(pos.y() * r)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self.core is None:
+            return
+        self._press = event.position().toPoint()
+        self._button = event.button()
+        self._dragging = False
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self.core is None:
+            return
+        pos = event.position().toPoint()
+        x, y = self._px(pos)
+        if self._press is None:
+            self.core.hover(x, y)
+            return
+        if not self._dragging and (pos - self._press).manhattanLength() > CLICK_SLOP:
+            self._dragging = True
+            px, py = self._px(self._press)
+            if self._button == Qt.MouseButton.LeftButton and not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+                self.core.view.StartRotation(px, py)
+            self._last = (px, py)
+        if self._dragging:
+            if self._button == Qt.MouseButton.LeftButton and not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+                self.core.view.Rotation(x, y)
+            else:
+                lx, ly = self._last
+                self.core.view.Pan(x - lx, ly - y)
+                self._last = (x, y)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self.core is None:
+            return
+        if not self._dragging and self._button == Qt.MouseButton.LeftButton and self._press is not None:
+            toggle = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            x, y = self._px(self._press)
+            if not self.core.click(x, y, toggle):
+                self.selectionChanged.emit(self.core.selection())
+        self._press = None
+        self._dragging = False
+        self._button = Qt.MouseButton.NoButton
+
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
+        if self.core is None:
+            return
+        x, y = self._px(event.position())
+        step = int(event.angleDelta().y() / 8)
+        self.core.view.StartZoomAtPoint(x, y)
+        self.core.view.ZoomAtPoint(x, y, x + step, y + step)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_F and self.core:
+            self.core.fit()
+        elif event.key() == Qt.Key.Key_Escape:
+            self.clear_selection()
+        else:
+            super().keyPressEvent(event)

@@ -1,0 +1,89 @@
+import pytest
+
+from gusset import Machined, Printed, ProvenanceError, SheetMetal, Turned, made
+from gusset.provenance import parse_bought
+
+
+def test_made_parts_carry_process_tag():
+    assert made(process=SheetMetal(material="5052-H32", thickness=1.5)).tag == "SHEET"
+    assert made(process=Machined(material="6061-T6")).tag == "MACHINED"
+    assert made(process=Turned(material="303", bar_diameter=12)).tag == "TURNED"
+    assert made(process=Printed(material="PETG")).tag == "PRINTED"
+
+
+def test_made_to_dict_has_process_parameters():
+    d = made(process=Machined(material="6061-T6", stock=(10, 20, 30)), description="x").to_dict()
+    assert d == {
+        "kind": "made", "description": "x", "process": "machined", "tag": "MACHINED",
+        "material": "6061-T6", "stock": (10, 20, 30), "axes": 3, "min_tool_diameter": 3.0,
+    }
+
+
+@pytest.mark.parametrize(
+    "process",
+    [
+        lambda: SheetMetal(material="5052", thickness=0),
+        lambda: SheetMetal(material="", thickness=1),
+        lambda: SheetMetal(material="5052", thickness=1, k_factor=1.5),
+        lambda: Machined(material="6061", axes=7),
+        lambda: Machined(material="6061", stock=(1, 2)),
+        lambda: Turned(material="303", bar_diameter=-3),
+        lambda: Printed(material="PLA", technology="laser"),
+        lambda: Printed(material="PLA", infill=2),
+    ],
+)
+def test_invalid_process_parameters_are_errors(process):
+    with pytest.raises(ProvenanceError):
+        made(process=process())
+
+
+def test_made_requires_a_process():
+    with pytest.raises(ProvenanceError):
+        made(process="machined")  # type: ignore[arg-type]
+
+
+LIB = {
+    "source": {"kind": "bought", "vendor": "library", "description": "bearing", "cad_origin": "parametric"},
+    "library": {"generator": "bd_warehouse.bearing.SingleRowDeepGrooveBallBearing", "size": "M10-26-8",
+                "order_as": {"vendor": "mcmaster", "search": "6000-2RS"}},
+}
+
+
+def test_library_component():
+    src = parse_bought(LIB)
+    assert src.tag == "BOUGHT" and src.library.size == "M10-26-8"
+    assert "6000-2RS" in src.label
+
+
+def test_mcmaster_component_needs_part_number_and_user_download():
+    base = {"kind": "bought", "vendor": "mcmaster", "description": "bearing", "cad_origin": "user_download"}
+    with pytest.raises(ProvenanceError, match="part_number"):
+        parse_bought({"source": base})
+    ok = parse_bought({"source": {**base, "part_number": "5972K91", "url": "https://www.mcmaster.com/5972K91/"}})
+    assert ok.label == "mcmaster 5972K91"
+    with pytest.raises(ProvenanceError, match="user download"):
+        parse_bought({"source": {**base, "part_number": "5972K91", "cad_origin": "user_step"}})
+
+
+@pytest.mark.parametrize(
+    "mutate, match",
+    [
+        (lambda d: d.pop("source"), "missing \\[source\\]"),
+        (lambda d: d["source"].update(kind="made"), "kind"),
+        (lambda d: d["source"].update(vendor=""), "vendor"),
+        (lambda d: d["source"].pop("description"), "description"),
+        (lambda d: d["source"].update(cad_origin="scraped"), "cad_origin"),
+        (lambda d: d["source"].update(url="ftp://x"), "url"),
+        (lambda d: d["source"].update(retrieved="yesterday"), "retrieved"),
+        (lambda d: d.pop("library"), "\\[library\\]"),
+        (lambda d: d["library"].update(generator="os.system"), "generator"),
+        (lambda d: d["source"].update(cad_origin="user_step"), "parametric"),
+    ],
+)
+def test_invalid_bought_provenance(mutate, match):
+    import copy
+
+    data = copy.deepcopy(LIB)
+    mutate(data)
+    with pytest.raises(ProvenanceError, match=match):
+        parse_bought(data)

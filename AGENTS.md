@@ -1,0 +1,71 @@
+# Gusset: notes for agents and contributors
+
+Gusset is an agent-first CAD on build123d: a PySide6 desktop app with an OCCT
+viewer, a kernel worker process that runs part scripts, and an agent loop
+that drives the user's own Claude Code CLI with Gusset's MCP tools. The spec
+is `docs/design.md`; read it before changing behaviour.
+
+## Setup
+
+- Python 3.12 (pinned in `.python-version`), managed with [uv](https://docs.astral.sh/uv/).
+  The lock file is `uv.lock`; use `uv sync --locked`.
+- `uv sync` installs build123d 0.13 (OCP 8 / OCCT 8 with AIS, V3d, OpenGl), PySide6 Essentials,
+  bd_warehouse and the MCP SDK (2.x).
+
+## Run
+
+```bash
+uv run gusset examples/demo_bracket        # the app
+uv run python -m gusset.render examples/demo_bracket --out view.png   # offscreen render
+uv run python -m gusset.validate examples/demo_bracket --build        # provenance check
+uv run gusset-mcp                          # MCP server alone (uses GUSSET_PROJECT or cwd)
+```
+
+On Linux the app uses Qt's xcb platform (OCCT renders into an X11 window), so
+under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
+
+## Test and verify
+
+- `uv run pytest tests/unit` - fast, no OpenGL.
+- `uv run gusset-verify` - every check plus an evidence report in `.gusset-verify/<timestamp>/`.
+  Add `--gpu` on a machine with a GPU and `--live` to run a real agent turn over the signed-in
+  Claude Code subscription. See `.claude/skills/gusset-verify/SKILL.md`.
+- Linux without a display: `xvfb-run -a -s "-screen 0 1920x1080x24" uv run gusset-verify`.
+- `uv run ruff check .` - lint.
+- Geometry goldens live in `tests/golden/`; after an intended change regenerate with
+  `GUSSET_UPDATE_GOLDEN=1 uv run pytest tests/geometry` and say so in the PR.
+- CI (`.github/workflows/ci.yml`) runs `gusset-verify` on ubuntu-latest (Xvfb + Mesa llvmpipe) and
+  windows-latest (Mesa llvmpipe `opengl32.dll`). The `gpu` and `live` checks run only on a workstation.
+
+## Layout
+
+```
+src/gusset/
+  provenance.py     made()/SheetMetal/Machined/Turned/Printed, component.toml schema
+  project.py        project folder format, static part-header checks
+  geometry.py       BREP/STEP I/O and metrics (OCP only)
+  topology.py       selection references (component, topology, index, geometry)
+  kernel/           worker process (runner.py, worker.py) and its client
+  service.py        project operations shared by the app and the MCP tools
+  agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel
+  app/              Qt window (layout A), OCCT viewer, panels, agent panel, controller
+  render.py         offscreen render CLI
+  validate.py       provenance validation CLI
+  verify/run.py     gusset-verify
+examples/demo_bracket/   one part per process + two bd_warehouse components
+tests/              unit, geometry, gl (render), ui (pytest-qt), agent (mock CLI), live
+```
+
+## Rules
+
+- Every part and component carries provenance. A part file starts with
+  `PART = made(process=...)` before any geometry and assigns its shape to `result`; a component has
+  `components/<name>/component.toml` with a `[source]` table. Missing or invalid provenance is an
+  error, never a warning.
+- The agent is the user's Claude Code subscription through the installed `claude` CLI. Never set,
+  read or ask for `ANTHROPIC_API_KEY`; Gusset strips it from the CLI's environment.
+- Never fetch mcmaster.com (code, tests, fixtures or agent tools). McMaster parts enter a project
+  only as STEP files the user downloaded.
+- Part code runs only in the kernel worker process, never in the UI process.
+- Keep the code ready for the later milestones in `docs/design.md` (process builders, joints,
+  bridge, catalog, installers), and extend `gusset-verify` with each one.

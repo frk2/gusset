@@ -20,7 +20,13 @@ from OCP.AIS import (
     AIS_Shape,
     AIS_ViewCube,
 )
-from OCP.Aspect import Aspect_DisplayConnection, Aspect_GFM_VER, Aspect_TOL_SOLID, Aspect_TypeOfTriedronPosition
+from OCP.Aspect import (
+    Aspect_DisplayConnection,
+    Aspect_GFM_VER,
+    Aspect_TOL_DASH,
+    Aspect_TOL_SOLID,
+    Aspect_TypeOfTriedronPosition,
+)
 from OCP.collections import Vec2_int
 from OCP.Graphic3d import (
     Graphic3d_BufferType,
@@ -28,6 +34,7 @@ from OCP.Graphic3d import (
     Graphic3d_NameOfMaterial,
     Graphic3d_TMF_TriedronPers,
     Graphic3d_TransformPers,
+    Graphic3d_ZLayerId_Topmost,
 )
 from OCP.Image import Image_AlienPixMap
 from OCP.OpenGl import OpenGl_GraphicDriver
@@ -41,6 +48,7 @@ from PySide6.QtGui import QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
 from .. import topology
+from ..geometry import indexed_map
 from .scene import ACCENT, BODY_COLORS, HOVER, SceneItem, arrange, tag_group
 
 VIEWS = {
@@ -56,6 +64,8 @@ MODE_BODY = 0
 MODE_FACE = AIS_Shape.SelectionMode_s(TopAbs_FACE)
 MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
 CLICK_SLOP = 4
+HIGHLIGHT = {"error": (0.86, 0.16, 0.12), "warning": (0.96, 0.55, 0.10), "info": (0.18, 0.44, 0.87)}
+BEND_LINE = (0.80, 0.20, 0.15)
 
 
 def _color(rgb) -> Quantity_Color:
@@ -124,6 +134,8 @@ class ViewerCore:
         self.context.Display(self.cube, 0, 0, False)
         self.items: dict[str, SceneItem] = {}
         self.ais: dict[str, AIS_Shape] = {}
+        self.overlays: list[AIS_Shape] = []
+        self.highlights: list[tuple[str, AIS_Shape]] = []  # (reference id, presentation)
         self.filters = {"body": True, "face": True, "edge": False}
 
     def _scale_cube(self, scale: float) -> None:
@@ -139,9 +151,10 @@ class ViewerCore:
 
     # ------------------------------------------------------------------ scene
     def set_items(self, items: list[SceneItem], fit: bool = False) -> None:
-        for ais in self.ais.values():
+        self.clear_highlight(redraw=False)
+        for ais in list(self.ais.values()) + self.overlays:
             self.context.Remove(ais, False)
-        self.items, self.ais = {}, {}
+        self.items, self.ais, self.overlays = {}, {}, []
         arrange(items)
         for item in items:
             ais = AIS_Shape(item.shape)
@@ -156,16 +169,27 @@ class ViewerCore:
             self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
             self.items[item.name] = item
             self.ais[item.name] = ais
+            if item.overlay is not None:
+                lines = AIS_Shape(item.overlay)
+                lines.SetLocalTransformation(item.trsf())
+                lines.SetColor(_color(BEND_LINE))
+                lines.SetWidth(2.0)
+                lines.Attributes().SetWireAspect(Prs3d_LineAspect(_color(BEND_LINE), Aspect_TOL_DASH, 2.0))
+                lines.SetZLayer(Graphic3d_ZLayerId_Topmost)
+                self.context.Display(lines, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
+                self.overlays.append(lines)
         self.apply_filters()
         if fit:
             self.fit()
         self.view.Redraw()
 
     def apply_filters(self) -> None:
-        for ais in self.ais.values():
+        for name, ais in self.ais.items():
             self.context.Deactivate(ais)
-            if self.filters["body"]:
+            if self.filters["body"] or self.items[name].flat:
                 self.context.Activate(ais, MODE_BODY, False)
+            if self.items[name].flat:
+                continue  # faces of a flat pattern are not the part's faces
             if self.filters["face"]:
                 self.context.Activate(ais, MODE_FACE, False)
             if self.filters["edge"]:
@@ -179,6 +203,65 @@ class ViewerCore:
     def set_view(self, name: str) -> None:
         self.view.SetProj(VIEWS[name])
         self.fit()
+
+    # -------------------------------------------------------------- highlight
+    def highlight(self, refs: list[dict[str, Any]], severity: str = "error") -> int:
+        """Draw the referenced faces and edges on top of the scene; returns how many were shown."""
+        self.clear_highlight(redraw=False)
+        color = _color(HIGHLIGHT.get(severity, HIGHLIGHT["error"]))
+        for ref in refs:
+            item = self.items.get(ref.get("component", ""))
+            if item is None or item.flat or ref.get("topology") not in ("face", "edge"):
+                continue
+            kind = TopAbs_FACE if ref["topology"] == "face" else TopAbs_EDGE
+            m = indexed_map(item.shape, kind)
+            index = int(ref.get("index") or 0)
+            if not 1 <= index <= m.Extent():
+                continue
+            ais = AIS_Shape(m.FindKey(index))
+            ais.SetLocalTransformation(item.trsf())
+            ais.SetColor(color)
+            if kind == TopAbs_EDGE:
+                ais.SetWidth(5.0)
+                mode = AIS_DisplayMode.AIS_WireFrame.value
+            else:
+                material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
+                material.SetColor(color)
+                ais.SetMaterial(material)
+                ais.SetTransparency(0.2)
+                ais.Attributes().SetFaceBoundaryDraw(True)
+                ais.Attributes().SetFaceBoundaryAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, 2.5))
+                mode = AIS_DisplayMode.AIS_Shaded.value
+            ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
+            self.context.Display(ais, mode, -1, False)
+            self.highlights.append((ref.get("id", ""), ais))
+        self.view.Redraw()
+        return len(self.highlights)
+
+    def clear_highlight(self, redraw: bool = True) -> None:
+        for _ref, ais in self.highlights:
+            self.context.Remove(ais, False)
+        self.highlights = []
+        if redraw:
+            self.view.Redraw()
+
+    def fit_to(self, names: list[str]) -> None:
+        """Fit the view around the named items (or all when none are given)."""
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.TopLoc import TopLoc_Location
+
+        box = Bnd_Box()
+        for name in names:
+            item = self.items.get(name)
+            if item is not None:
+                BRepBndLib.Add_s(item.shape.Moved(TopLoc_Location(item.trsf())), box)
+        if box.IsVoid():
+            self.fit()
+            return
+        self.view.FitAll(box, 0.15, False)
+        self.view.ZFitAll()
+        self.view.Redraw()
 
     # -------------------------------------------------------------- selection
     def _name_of(self, interactive) -> str | None:
@@ -198,7 +281,11 @@ class ViewerCore:
                 owner = self.context.SelectedOwner()
                 mode = owner.SelectionMode() if hasattr(owner, "SelectionMode") else None
                 sub = self.context.SelectedShape() if self.context.HasSelectedShape() else None
-                if mode == MODE_FACE or (sub is not None and sub.ShapeType() == TopAbs_FACE and mode != MODE_BODY):
+                if item.flat:
+                    ref = topology.reference(name, item.kind, "body", item.shape)
+                    ref["view"] = "flat pattern"
+                    refs.append(ref)
+                elif mode == MODE_FACE or (sub is not None and sub.ShapeType() == TopAbs_FACE and mode != MODE_BODY):
                     refs.append(topology.reference(name, item.kind, "face", item.shape, sub, item.trsf()))
                 elif mode == MODE_EDGE or (sub is not None and sub.ShapeType() == TopAbs_EDGE and mode != MODE_BODY):
                     refs.append(topology.reference(name, item.kind, "edge", item.shape, sub, item.trsf()))
@@ -358,6 +445,13 @@ class OCCViewerWidget(QWidget):
             return
         self.core.set_items(items, fit=fit)
         self.selectionChanged.emit(self.core.selection())
+
+    def highlight(self, refs: list[dict[str, Any]], severity: str = "error") -> int:
+        return self.ensure_core().highlight(refs, severity)
+
+    def clear_highlight(self) -> None:
+        if self.core:
+            self.core.clear_highlight()
 
     def set_filter(self, kind: str, on: bool) -> None:
         core = self.ensure_core()

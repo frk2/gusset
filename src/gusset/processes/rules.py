@@ -45,8 +45,9 @@ _RULES = [
     Rule("sheet.pem", "sheet_metal", "PEM hardware", "error",
          "Self-clinching hardware is a known part, the sheet is thick enough for it and its hole keeps the "
          "minimum centreline-to-edge distance."),
-    Rule("sheet.flat_pattern", "sheet_metal", "Flat pattern", "info",
-         "The flat blank size, bend count and bend deductions computed from the bends and K-factor."),
+    Rule("sheet.flat_pattern", "sheet_metal", "Flat pattern", "error",
+         "The flat blank, unfolded from the bends and K-factor, does not overlap itself; its size and bend "
+         "deductions are reported as a note."),
     # machined
     Rule("machined.internal_radius", "machined", "Internal corner radius", "error",
          "Internal corners along a setup's tool axis have a radius >= the smallest tool's radius "

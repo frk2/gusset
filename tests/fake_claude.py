@@ -33,6 +33,25 @@ top.drill(5.5, through=True, at=[(x, y) for x in (-L / 2 + INSET, L / 2 - INSET)
 result = m.part()
 '''
 
+BRACKET_CODE = '''\
+from build123d import *
+from gusset import made, SheetMetal
+
+PART = made(process=SheetMetal(material="5052-H32", thickness=2.0, bend_radius=2.0),
+            description="L bracket, 40 mm flanges, two M5 clearance holes on each")
+
+sm = PART.builder()
+base = sm.base_flange(Rectangle(40, 30, align=(Align.MAX, Align.CENTER)))
+wall = sm.edge_flange(base, "+x", length=40)
+sm.hole(5.5, at=[(-20, -8), (-20, 8)], on=base)
+sm.hole(5.5, at=[(-8, 25), (8, 25)], on=wall)
+
+result = sm.part()
+'''
+
+# the agent's first try: holes too close to the bend, which DFM rejects
+BRACKET_FIRST_TRY = BRACKET_CODE.replace("at=[(-20, -8), (-20, 8)]", "at=[(-6, -8), (-6, 8)]")
+
 BAD_CODE = '''\
 from build123d import *
 result = Box(10, 10, 10)
@@ -86,6 +105,21 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             ok, out = await call("get_selection", {})
             sel = out.get("selection", []) if isinstance(out, dict) else []
             return f"You selected {len(sel)} item(s): " + ", ".join(r.get("id", "?") for r in sel)
+        if "bracket" in low:
+            await call("list_project", {})
+            ok, out = await call("new_part", {"name": "l_bracket", "code": BRACKET_FIRST_TRY})
+            errors = out.get("part", {}).get("dfm", {}).get("errors") if isinstance(out, dict) else None
+            if ok and errors:
+                await call("dfm", {"part": "l_bracket"})
+                ok, out = await call("edit_part", {"name": "l_bracket", "find": "at=[(-6, -8), (-6, 8)]",
+                                                   "replace": "at=[(-20, -8), (-20, 8)]"})
+            part = out.get("part") if isinstance(out, dict) else None
+            if not (ok and part and part.get("ok") and part["dfm"]["errors"] == 0):
+                return f"bracket still has DFM errors: {out}"
+            ok, exp = await call("export", {"part": "l_bracket", "kind": "dxf"})
+            files = ", ".join(f["path"] for f in exp.get("files", [])) if isinstance(exp, dict) else exp
+            return (f"Made `l_bracket`: SHEET 5052-H32 2 mm, 40 mm flanges, two Ø5.5 holes on each. "
+                    f"DFM clean after moving the base holes off the bend. Flat pattern: {files}.")
         if "plate" in low:
             await call("list_project", {})
             ok, out = await call("new_part", {"name": "plate", "code": PLATE_CODE})
@@ -120,7 +154,8 @@ def main() -> int:
     }
     emit({"type": "system", "subtype": "init", "session_id": session, "model": "fake-claude",
           "mcp_servers": [{"name": "gusset", "status": "connected"}],
-          "tools": [f"mcp__gusset__{t}" for t in ("list_project", "get_selection", "read_part", "new_part", "edit_part", "regen", "render_view")]})
+          "tools": [f"mcp__gusset__{t}" for t in ("list_project", "get_selection", "read_part", "new_part", "edit_part", "regen", "dfm",
+                                                    "export", "render_view")]})
     try:
         reply = asyncio.run(run_turn(argv, prompt, record))
         say(reply)

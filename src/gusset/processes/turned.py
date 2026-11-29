@@ -451,7 +451,7 @@ class TurnedBuilder(ProcessBuilder):
                 out.append(Finding("turned.thread", "error", f"unknown thread {t.spec}", measured=t.spec, unit=""))
                 continue
             want = spec["tap_drill"] if t.internal else spec["major"]
-            if abs(t.diameter - want) > 0.1:
+            if abs(t.diameter - want) > lim["thread_tolerance"]:
                 out.append(Finding("turned.thread", "error",
                                    f"{spec['name']} {'internal' if t.internal else 'external'} thread needs "
                                    f"Ø{fmt(want)}; the {'bore' if t.internal else 'diameter'} there is Ø{fmt(t.diameter)}",

@@ -5,6 +5,7 @@ tailstock_ratio = 4.0       # length / max diameter above this: support the free
 steady_rest_ratio = 10.0    # above this: a steady rest or a sliding-head lathe is needed (warning)
 min_groove_width = 1.0      # narrowest grooving insert (mm)
 bar_tolerance = 0.01        # mm; the finished diameter may equal the bar diameter
+thread_tolerance = 0.1      # mm; a thread's diameter within this of its major (or tap drill) diameter
 
 [bar]
 # Round bar diameters (mm) stocked for every turning material.

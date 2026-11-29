@@ -844,12 +844,27 @@ class SheetMetalBuilder(ProcessBuilder):
                                            f"keep {fmt(h2b)} mm (2.5 t)", measured=dist, limit=h2b,
                                            faces=self._bend_faces(bend)))
 
-        w, h = self.flat_size()
-        bd = ", ".join(f"{b.name} BD {b.deduction:.3f}" for b in self.bends)
-        out.append(Finding("sheet.flat_pattern", "info",
-                           f"flat blank {fmt(w)} x {fmt(h)} mm, {len(self.bends)} bend(s), K {fmt(self.k)}"
-                           + (f"; {bd}" if bd else ""), measured=f"{fmt(w)} x {fmt(h)}", unit="mm"))
+        if self.bends:
+            overlap = self.flat_overlap()
+            w, h = self.flat_size()
+            if overlap > 1e-3:
+                out.append(Finding("sheet.flat_pattern", "error",
+                                   f"the flat pattern overlaps itself by {fmt(round(overlap, 2))} mm²; it cannot be cut "
+                                   "from one blank (shorten or move the flanges, or make it two parts)",
+                                   measured=round(overlap, 3), limit=0.0, unit="mm²",
+                                   faces=[f for b in self.bends for f in self._bend_faces(b)]))
+            else:
+                bd = ", ".join(f"{b.name} BD {b.deduction:.3f}" for b in self.bends)
+                out.append(Finding("sheet.flat_pattern", "info",
+                                   f"flat blank {fmt(w)} x {fmt(h)} mm, {len(self.bends)} bend(s), K {fmt(self.k)}; {bd}",
+                                   measured=f"{fmt(w)} x {fmt(h)}", unit="mm"))
         return out
+
+    def flat_overlap(self) -> float:
+        """Area (mm²) where pieces of the flat pattern land on top of each other."""
+        pieces = [r.flat * r.final() for r in self.regions] + [b.parent.flat * b.flat_strip() for b in self.bends]
+        total = sum(p.area for p in pieces)
+        return max(0.0, total - self.flat_face().area)
 
     @staticmethod
     def _on_bend_line(edge, lines) -> bool:

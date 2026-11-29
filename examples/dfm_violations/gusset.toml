@@ -1,0 +1,10 @@
+[project]
+name = "DFM violations"
+units = "mm"
+description = "Every DFM rule fires at least once here. Each part's docstring lists the rules it breaks."
+
+[defaults]
+machined = "6061-T6"
+sheet_metal = "5052-H32"
+turned = "303 stainless"
+printed = "PETG"

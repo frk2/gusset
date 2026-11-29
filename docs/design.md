@@ -83,6 +83,64 @@ bought parts.
 | Outputs | STEP, flat-pattern DXF, bend table | STEP, setup sheet | STEP, turned-profile drawing | 3MF/STL in orientation |
 | Outside checks | OSH Cut / RMFG DFM and quote | later | later | slicer preview |
 
+## Process builders and DFM (M2)
+
+Every made part is built with its declared process's builder. A part file creates
+it from its header, `b = PART.builder()`, and assigns `result = b.part()` (or the
+builder). Plain build123d stays available for inputs: sketches, profiles, a
+printed part's solid. The kernel rejects a made part whose `result` does not come
+from a builder, or from a builder of another process or other parameters, with
+`error_kind = "builder"`. Code: `src/gusset/processes/`.
+
+| | Builder | Exports |
+|---|---|---|
+| Sheet metal | `base_flange(profile)`, `edge_flange(on, side, length=, angle=, inside_radius=, direction=, width=/inset=, relief=)`, `tab`, `cutout`, `hole`, `pem("CLS-M4-1", ...)`. A tree of flats joined by bends; the folded solid (bends are cylindrical shells r .. r + t) and the flat pattern (each bend becomes a strip one bend allowance long, `BA = angle (r + K t)`) both come from that construction. Flange `length` is the outside dimension from the parent's outer mold line. | `step`, `dxf` (CUT and dashed BEND layers), `bend_table` (CSV + Markdown) |
+| Machined | `stock()`, `setup(name, approach)` with a work plane on the stock face the tool sees, then `face`, `pocket`, `profile`, `bore`, `drill`, `tap`, `chamfer`, `fillet`, `cut(solid)`. The part is the stock minus the operations; each operation keeps its setup. | `step`, `setup_sheet` (Markdown + JSON) |
+| Turned | Half-section in (r, z) about Z: `profile`/`steps`, `groove`, `bore`, `internal_groove`, `chamfer_end`, `thread` (metadata); then `cross_hole` and `flat` cut from the revolution. | `step`, `drawing` (SVG), `dxf` |
+| Printed | `solid(shape)`, `orient(build_direction)`, `settings(supports=, printer=, nozzle=)`. | `3mf`, `stl` (both in print orientation, on the bed), `step` |
+
+DFM runs on every regeneration. A finding has a rule id, severity
+(error/warning/info), message, measured value, limit and the faces/edges involved
+as selection references (the same `component/topology/index` the viewer uses).
+The rules (`processes/rules.py`):
+
+- **Sheet**: uniform thickness (ray-cast through every flat face), stock gauge,
+  inside bend radius ≥ material minimum (≥ t by default), relief where a bend ends
+  inside the sheet, hole/cut-out to bend line ≥ 2.5 t, hole to edge ≥ t, flange
+  length ≥ 4 t + r, hole diameter ≥ t, PEM sheet thickness and edge distance,
+  flat pattern does not overlap itself (its size and bend deductions are a note).
+- **Machined**: internal corners along a tool axis ≥ smallest tool radius, every
+  machined face reachable from a declared setup (faces the tool and nothing in
+  the way), minimum wall and floor, depth / tool diameter, tap drill and blind tap
+  depth, standard drill sizes.
+- **Turned**: largest diameter ≤ bar, stocked bar size, length ≤ `max_length`,
+  length/diameter (tailstock, steady rest), groove width ≥ insert, internal
+  features open to an end (enclosed cavity = error, undercut behind a bore =
+  warning), thread spec on its diameter.
+- **Printed**: overhang beyond the technology limit from the build direction
+  without supports, minimum wall, bridging span, build volume, hole compensation
+  note.
+- **All**: the material is in the data (else generic limits, warning).
+
+Limits come from data files in `src/gusset/data/`: `materials.toml` (families,
+aliases), `sheet_metal.toml` (K-factor, stock gauges with minimum inside radius
+and flange per material and thickness, factors), `pem.toml`, `machining.toml`
+(walls, floors, depth ratios, end mills, drill series, tapping), `threads.toml`,
+`turning.toml` (bar sizes, slenderness, groove insert), `printing.toml`
+(per-technology limits, printers' build volumes).
+
+The UI's DFM panel (under the viewport) lists the active part's results by
+severity with measured value and limit; clicking one highlights its faces and
+edges on top of the scene. The tree shows each part's error and warning counts.
+Sheet metal parts can switch to their flat pattern (blank plus dashed bend
+lines). The agent gets `dfm(part)` and `export(part, kind)`; `new_part`,
+`edit_part` and `regen` return the DFM summary; the system prompt carries the
+builder APIs and every rule, and tells the agent to settle the process before
+geometry and to fix DFM errors before reporting done.
+
+`examples/demo_bracket` is DFM clean (no errors). `examples/dfm_violations`
+fires every rule at least once.
+
 ## Joints
 
 All five build123d joints: `RigidJoint`, `RevoluteJoint`, `LinearJoint`,
@@ -134,7 +192,7 @@ Each is its own task and pull request.
 1. **M1** Window (layout A), OCCT viewer with selection, kernel worker,
    project folder + provenance schema, agent loop over the Claude Code
    subscription, `gusset-verify` v1, CI on Ubuntu and Windows.
-2. **M2** The four process builders and their DFM rules.
+2. **M2** The four process builders and their DFM rules (see "Process builders and DFM").
 3. **M3** Components and joints, kinematic preview.
 4. **M4** Bridge.
 5. **M5** Catalog: bd_warehouse library, McMaster user-download import, own STEP library.

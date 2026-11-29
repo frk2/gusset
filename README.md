@@ -13,11 +13,16 @@ Native desktop app for Ubuntu and Windows with hardware-accelerated graphics.
 The agent is your own Claude Code subscription: Gusset drives the signed-in
 `claude` CLI with its own MCP tools.
 
-Status: milestone M1 (app shell, OCCT viewer with selection, kernel worker,
-project format with provenance, agent loop, `gusset-verify`). See
-`docs/design.md` for the design and milestones and `AGENTS.md` to build and run.
+Status: milestone M2. M1 brought the app shell, OCCT viewer with selection,
+kernel worker, project format with provenance, agent loop and `gusset-verify`.
+M2 makes the process first class: every made part is built with its process's
+builder (sheet metal with a flat pattern, machined setups, turned profiles,
+printed orientation), its DFM rules run on every regeneration, and the DFM panel
+highlights the faces each finding is about. See `docs/design.md` for the design
+and milestones and `AGENTS.md` to build and run.
 
 ```bash
 uv sync
-uv run gusset examples/demo_bracket
+uv run gusset examples/demo_bracket      # every part DFM clean
+uv run gusset examples/dfm_violations    # every DFM rule fires
 ```

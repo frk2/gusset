@@ -1,7 +1,7 @@
-"""Opt-in: one agent turn over the user's real Claude Code subscription (``--live``).
+"""Opt-in: real agent turns over the user's Claude Code subscription (``--live``).
 
-Uses the installed, signed-in ``claude`` CLI; never an API key. Takes about a
-minute and counts against the subscription's usage.
+Uses the installed, signed-in ``claude`` CLI; never an API key. Takes a
+few minutes and counts against the subscription's usage.
 """
 
 import json
@@ -40,3 +40,50 @@ def test_live_plate_turn(qtbot, demo_project, evidence_dir, monkeypatch):
     assert part["metrics"]["faces"] >= 10  # 6 box faces + 4 hole walls
     assert "new_part" in transcript
     assert "ANTHROPIC_API_KEY" not in os.environ or True  # the CLI's env is stripped (see test_cli)
+
+
+BRACKET_PROMPT = "make a 2 mm 5052 sheet metal L-bracket, 40 mm flanges, two Ø5.5 holes on each flange"
+
+
+def test_live_sheet_bracket_is_dfm_clean_with_dxf(qtbot, demo_project, evidence_dir, monkeypatch):
+    """M2's live scenario: the real agent designs within the sheet metal rules and exports the flat pattern."""
+    from gusset.geometry import read_brep
+    from gusset.processes import geom
+
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None, timeout=60000)
+    assert w.session.status.ok, w.session.status.message
+    w.agent.input.setPlainText(BRACKET_PROMPT)
+    w.agent._on_send()
+    qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=900000)
+    qtbot.wait(1500)
+    new = [n for n in w.items if n not in {"base_plate", "bracket", "knob", "shaft", "bearing_6000", "screw_m5x12"}]
+    transcript = w.agent.transcript_text()
+    (evidence_dir / "agent-live-bracket-transcript.txt").write_text(transcript, encoding="utf-8")
+    assert len(new) == 1, f"expected one new part, got {new}\n{transcript}"
+    name = new[0]
+    part = w.items[name]
+    (evidence_dir / "agent-live-bracket.json").write_text(json.dumps(part, indent=1, default=str))
+    (evidence_dir / "agent-live-bracket.py").write_text((demo_project / "parts" / f"{name}.py").read_text())
+    w.tree.setCurrentItem(w.tree.rows[name])
+    w.viewer.core.fit_to([name])
+    capture_window(w, w.viewer, evidence_dir / "agent-live-bracket.png")
+    assert part["ok"], part.get("error")
+    prov = part["provenance"]
+    assert prov["tag"] == "SHEET" and prov["thickness"] == 2.0 and "5052" in prov["material"]
+    assert part["dfm_summary"]["errors"] == 0, part["dfm"]
+    bends = part["process_info"]["bends"]
+    assert len(bends) == 1 and bends[0]["angle"] == 90
+    size = sorted(part["metrics"]["bbox"]["size"])
+    assert size[1] == pytest.approx(40, abs=0.01) and size[2] == pytest.approx(40, abs=0.01)
+    holes = [f for f in geom.faces(read_brep(part["brep"])) if (c := geom.cylinder(f)) and abs(c[0] - 2.75) < 1e-3]
+    assert len(holes) == 4
+    dxfs = sorted((demo_project / "exports").glob("*.dxf"))
+    assert dxfs, f"the agent did not export the flat pattern\n{transcript}"
+    import shutil
+
+    shutil.copy(dxfs[0], evidence_dir / "agent-live-bracket-flat.dxf")
+    w.set_flat_view(True, name)
+    capture_window(w, w.viewer, evidence_dir / "agent-live-bracket-flat.png")

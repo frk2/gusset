@@ -115,6 +115,8 @@ Working style:
   every rule with its status and each finding's faces/edges; `export(part, kind)` writes files.
 - Fix build errors and every DFM error before you report the work done; mention warnings you
   accept and why. Never report a part with DFM errors as finished.
+- When a made part is finished and DFM clean, write its manufacturing files with `export(part)`
+  (for sheet metal at least the flat-pattern DXF) and name them in your reply.
 - Use `render_view` to look at the result when the shape matters.
 - The user's message may end with a <gusset-selection> block: the bodies, faces or edges they
   selected, each with component, topology, index and geometry in that component's own

@@ -43,6 +43,8 @@ class SceneItem:
     shape: TopoDS_Shape
     provenance: dict[str, Any] = field(default_factory=dict)
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    flat: bool = False  # showing a sheet metal part's flat pattern instead of the folded part
+    overlay: TopoDS_Shape | None = None  # extra lines drawn on top (the flat pattern's bend lines)
 
     def trsf(self) -> gp_Trsf:
         t = gp_Trsf()
@@ -84,3 +86,15 @@ def items_from_results(results: list[dict[str, Any]]) -> list[SceneItem]:
             )
         )
     return out
+
+
+def flat_variant(item: SceneItem, result: dict[str, Any]) -> SceneItem:
+    """The flat-pattern view of a sheet metal part (its blank and bend lines), or the item itself."""
+    from ..geometry import read_brep
+
+    flat = result.get("flat") or {}
+    if not flat.get("brep"):
+        return item
+    overlay = read_brep(flat["bend_lines"]) if flat.get("bend_lines") else None
+    return SceneItem(name=item.name, kind=item.kind, tag=item.tag, shape=read_brep(flat["brep"]),
+                     provenance=item.provenance, flat=True, overlay=overlay)

@@ -96,8 +96,10 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     assert "background:#2f6fde" in panel.mcmaster_button.styleSheet()
     capture_window(w, w.viewer, evidence_dir / "ui-components-not-in-catalog.png")
     # narrow: the same, reflowed
-    w.resizeDocks([w.components_dock], [330], Qt.Orientation.Horizontal)
-    qtbot.waitUntil(lambda: panel.scroll.viewport().width() < 330, timeout=5000)
+    wide = panel.scroll.viewport().width()
+    w.resizeDocks([w.components_dock], [w.components_dock.minimumSizeHint().width()], Qt.Orientation.Horizontal)
+    qtbot.waitUntil(lambda: panel.scroll.viewport().width() < wide, timeout=5000)
+    qtbot.wait(100)
     panel.relayout()
     assert_panel_reflows(panel)
     capture_window(w, w.viewer, evidence_dir / "ui-components-narrow.png")

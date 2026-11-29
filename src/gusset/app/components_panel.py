@@ -89,6 +89,7 @@ def _breakable(path: str) -> str:
 def section_label(text: str) -> QLabel:
     lab = QLabel(text)
     lab.setObjectName("sectionLabel")
+    lab.setWordWrap(True)  # wide fonts and a narrow dock: wrap at the " · "
     lab.setStyleSheet(f"color:{MUTE}; font-size:10px; letter-spacing:1px; font-weight:600; padding-top:8px")
     return lab
 
@@ -562,8 +563,10 @@ class ComponentsPanel(QWidget):
         frow.addWidget(self.choose_button)
         frow.addStretch(1)
         lay.addLayout(frow)
-        self.watch = QCheckBox("Offer new STEP files in Downloads (asks first)")
+        self.watch = QCheckBox("Watch Downloads (asks first)")
         self.watch.setObjectName("watchDownloads")
+        self.watch.setToolTip("Offer each new STEP file that appears in your Downloads folder; nothing is imported "
+                              "without asking")
         self.watch.setStyleSheet("font-size:11px")
         lay.addWidget(self.watch)
         self.offer = QFrame()
@@ -590,6 +593,7 @@ class ComponentsPanel(QWidget):
         self.project_box.setSpacing(0)
         lay.addLayout(self.project_box)
         self.project_empty = QLabel("No imported STEP or vendor components yet.")
+        self.project_empty.setWordWrap(True)
         self.project_empty.setStyleSheet(f"color:{MUTE}; font-size:11px")
         lay.addWidget(self.project_empty)
         self.library_message = QLabel()
@@ -676,9 +680,15 @@ class ComponentsPanel(QWidget):
             return h if h > 0 else self.body.totalSizeHint().height()
 
         width, height = full, height_for(full)
+        bar = self.scroll.verticalScrollBar().sizeHint().width()
         if height > avail:  # the vertical scroll bar will show: lay out for the narrower viewport
-            width = full - self.scroll.verticalScrollBar().sizeHint().width()
+            width = full - bar
             height = height_for(width)
+        need = self.body.totalMinimumSize().width()
+        if need > width:  # never narrower than the widest thing that cannot wrap: the dock grows instead
+            m = self.layout().contentsMargins()
+            self.setMinimumWidth(need + bar + m.left() + m.right() + 2 * self.scroll.frameWidth())
+            width = max(width, need)
         self.body_widget.resize(width, max(height, avail))
         self.body.activate()
 

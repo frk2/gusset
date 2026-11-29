@@ -29,6 +29,14 @@ part_number = '^[0-9]{3,5}[A-Z][0-9]{1,4}$'
 [ranking]
 # Among bearings of the same bore, the common series come first (6000 before 6200 before 6300 ...).
 bearing_series = ["60", "62", "6", "63", "69", "618", "619", "160", "64", "7", "NU", "3"]
+# A bearing designation names its type: search prefers that family ("6205" is a deep groove
+# bearing, "7201" an angular contact one) and ranks other bearing types below it.
+designations = [
+  { pattern = '^(6[0-9]{2,3}|16[0-9]{3}|6[0-9]/[0-9]+|61[89][0-9]{2}|61[89]/[0-9]+)$', families = ["deep_groove", "bearing_deep_groove"] },
+  { pattern = '^7[0-9]{3}$', families = ["bearing_angular"] },
+  { pattern = '^n[uj]?[0-9]{3,4}$', families = ["bearing_roller"] },
+  { pattern = '^3[0-9]{4}$', families = ["bearing_tapered"] },
+]
 # How many results catalog_search returns by default.
 limit = 10
 
@@ -58,6 +66,24 @@ description = "Deep groove ball bearing {base}{seal_suffix}, {bore:g} mm bore, {
 order = "{base}{seal_suffix} bearing"
 mount = "bore_seat"
 note = "seals and shields do not change the envelope; the model is the open bearing's"
+
+[[family]]
+id = "deep_groove"
+rank = 1.0  # preferred within its category
+category = "bearing"
+title = "Deep groove ball bearing (ISO 15)"
+source = "gusset"
+generator = "gusset.catalog.generators.DeepGrooveBearing"
+# sealed (2RS, rubber seals), shielded (2Z, metal shields) or open: the same envelope; the model shows which
+options = { seal = ["2RS", "2Z", "open"] }
+param_options = ["seal"]
+keywords = ["bearing", "ball bearing", "deep groove", "radial", "sealed", "shielded", "open", "2rs", "2z", "zz",
+            "rs", "skate", "iso 15", "608", "6000", "6200", "6300", "6800", "6900"]
+label = "{base}{seal_suffix}"
+description = "Deep groove ball bearing {base}{seal_suffix}, {bore:g} mm bore, {od:g} mm OD, {width:g} mm wide, {seal_text} (ISO 15)"
+order = "{base}{seal_suffix} bearing"
+mount = "bore_seat"
+table = "bearing_iso15"
 
 [[family]]
 id = "bearing_angular"
@@ -643,6 +669,99 @@ mount = "axis"
 table = "pem"
 
 # --------------------------------------------------------------------------- Gusset's dimension tables
+
+# ISO 15 deep groove ball bearings (metric radial bearings, boundary dimensions), bores up to 50 mm.
+# designation = [bore d, outside diameter D, width B, minimum chamfer r_s min (ISO 582)], all mm.
+# The bd_warehouse sizes with the same designation are replaced by these in search (`replaces`).
+[bearing_iso15]
+replaces = { family = "bearing_deep_groove", aliases = { "61800" = "6800", "61900" = "6900" } }
+popular = ["608", "625", "6000", "6200", "6201", "6202", "6205", "6800", "6900"]
+
+[bearing_iso15.series."60x"]
+"604" = [4, 12, 4, 0.2]
+"605" = [5, 14, 5, 0.2]
+"606" = [6, 17, 6, 0.3]
+"607" = [7, 19, 6, 0.3]
+"608" = [8, 22, 7, 0.3]
+"609" = [9, 24, 7, 0.3]
+
+[bearing_iso15.series."62x"]
+"623" = [3, 10, 4, 0.15]
+"624" = [4, 13, 5, 0.2]
+"625" = [5, 16, 5, 0.3]
+"626" = [6, 19, 6, 0.3]
+"627" = [7, 22, 7, 0.3]
+"628" = [8, 24, 8, 0.3]
+"629" = [9, 26, 8, 0.3]
+
+[bearing_iso15.series."63x"]
+"634" = [4, 16, 5, 0.3]
+"635" = [5, 19, 6, 0.3]
+
+[bearing_iso15.series."68"]
+"6800" = [10, 19, 5, 0.3]
+"6801" = [12, 21, 5, 0.3]
+"6802" = [15, 24, 5, 0.3]
+"6803" = [17, 26, 5, 0.3]
+"6804" = [20, 32, 7, 0.3]
+"6805" = [25, 37, 7, 0.3]
+"6806" = [30, 42, 7, 0.3]
+"6807" = [35, 47, 7, 0.3]
+"6808" = [40, 52, 7, 0.3]
+"6809" = [45, 58, 7, 0.3]
+"6810" = [50, 65, 7, 0.3]
+
+[bearing_iso15.series."69"]
+"6900" = [10, 22, 6, 0.3]
+"6901" = [12, 24, 6, 0.3]
+"6902" = [15, 28, 7, 0.3]
+"6903" = [17, 30, 7, 0.3]
+"6904" = [20, 37, 9, 0.3]
+"6905" = [25, 42, 9, 0.3]
+"6906" = [30, 47, 9, 0.3]
+"6907" = [35, 55, 10, 0.6]
+"6908" = [40, 62, 12, 0.6]
+"6909" = [45, 68, 12, 0.6]
+"6910" = [50, 72, 12, 0.6]
+
+[bearing_iso15.series."60"]
+"6000" = [10, 26, 8, 0.3]
+"6001" = [12, 28, 8, 0.3]
+"6002" = [15, 32, 9, 0.3]
+"6003" = [17, 35, 10, 0.3]
+"6004" = [20, 42, 12, 0.6]
+"6005" = [25, 47, 12, 0.6]
+"6006" = [30, 55, 13, 1.0]
+"6007" = [35, 62, 14, 1.0]
+"6008" = [40, 68, 15, 1.0]
+"6009" = [45, 75, 16, 1.0]
+"6010" = [50, 80, 16, 1.0]
+
+[bearing_iso15.series."62"]
+"6200" = [10, 30, 9, 0.6]
+"6201" = [12, 32, 10, 0.6]
+"6202" = [15, 35, 11, 0.6]
+"6203" = [17, 40, 12, 0.6]
+"6204" = [20, 47, 14, 1.0]
+"6205" = [25, 52, 15, 1.0]
+"6206" = [30, 62, 16, 1.0]
+"6207" = [35, 72, 17, 1.1]
+"6208" = [40, 80, 18, 1.1]
+"6209" = [45, 85, 19, 1.1]
+"6210" = [50, 90, 20, 1.1]
+
+[bearing_iso15.series."63"]
+"6300" = [10, 35, 11, 0.6]
+"6301" = [12, 37, 12, 1.0]
+"6302" = [15, 42, 13, 1.0]
+"6303" = [17, 47, 14, 1.0]
+"6304" = [20, 52, 15, 1.1]
+"6305" = [25, 62, 17, 1.1]
+"6306" = [30, 72, 19, 1.1]
+"6307" = [35, 80, 21, 1.5]
+"6308" = [40, 90, 23, 1.5]
+"6309" = [45, 100, 25, 1.5]
+"6310" = [50, 110, 27, 2.0]
 
 # NEMA ICS 16 frame sizes (mm). Body lengths and holding torques are typical catalogue values.
 # holes: "tapped" (M3 in the motor face, depth hole_depth) or "through" (clearance holes in the flange).

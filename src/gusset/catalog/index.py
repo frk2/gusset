@@ -90,6 +90,7 @@ class Entry:
     defaults: dict[str, Any] = field(default_factory=dict)
     params: dict[str, Any] = field(default_factory=dict)  # generator params beyond the family's
     extra: dict[str, Any] = field(default_factory=dict)  # template fields that are not specs
+    hidden: bool = False  # resolvable by id (existing components) but left out of search
 
     @property
     def id(self) -> str:
@@ -156,6 +157,9 @@ class Entry:
         """The params the generator is called with (the family's, the entry's, the length)."""
         chosen = self.choose(choices)
         out = {**(self.fam.get("params") or {}), **self.params}
+        for k in self.fam.get("param_options") or ():
+            if k in chosen:
+                out[k] = chosen[k]
         if "length" in chosen:
             out["length"] = chosen["length"]
         return out
@@ -332,6 +336,17 @@ def _table_entries(fam: dict[str, Any]) -> list[Entry]:
             out.append(Entry(family=fid, size=row["size"], label="", specs=specs, variable={"length": [length]},
                              defaults={"length": length}, extra={"size_text": row["size_text"]},
                              popular=row["size"] == "2020"))
+    elif table == "bearing_iso15":
+        iso = data["bearing_iso15"]
+        popular = set(iso.get("popular", []))
+        options = fam.get("options") or {}
+        for series, rows in iso["series"].items():
+            for designation, (bore, od, width, chamfer) in rows.items():
+                specs = {"bore": bore, "od": od, "width": width, "chamfer": chamfer, "series": series,
+                         "standard": "ISO 15"}
+                out.append(Entry(family=fid, size=designation, label="", specs=specs, popular=designation in popular,
+                                 variable={k: list(v) for k, v in options.items()},
+                                 defaults={k: v[0] for k, v in options.items()}, extra={"base": designation}))
     elif table == "pem":
         from ..processes import data as pdata
 
@@ -353,8 +368,26 @@ def _table_entries(fam: dict[str, Any]) -> list[Entry]:
     return out
 
 
+def _replaced(out: list[Entry]) -> None:
+    """Hide the bd_warehouse sizes a Gusset table replaces (``replaces`` in its table): the same
+    designation, or an alias of it (bd_warehouse's 61800 is ISO 15's 6800)."""
+    data = catalog_data()
+    for fam in catalog_data()["family"]:
+        table = data.get(fam.get("table", ""), None)
+        if not isinstance(table, dict) or "replaces" not in table:
+            continue
+        rule = table["replaces"]
+        mine = {e.extra.get("base") for e in out if e.family == fam["id"]}
+        aliases = rule.get("aliases", {})
+        for e in out:
+            base = str(e.extra.get("base", ""))
+            if e.family == rule["family"] and (base in mine or aliases.get(base) in mine):
+                e.hidden = True
+
+
 @functools.cache
-def entries() -> tuple[Entry, ...]:
+def all_entries() -> tuple[Entry, ...]:
+    """Every entry, including the hidden ones (still resolvable by id)."""
     out: list[Entry] = []
     for fam in catalog_data()["family"]:
         if fam["source"] == "bd_warehouse" and "sizes" not in fam:
@@ -365,19 +398,26 @@ def entries() -> tuple[Entry, ...]:
             out += _table_entries(fam)
     for e in out:
         e.label = e.title()
+    _replaced(out)
     return tuple(out)
+
+
+@functools.cache
+def entries() -> tuple[Entry, ...]:
+    """The entries search sees."""
+    return tuple(e for e in all_entries() if not e.hidden)
 
 
 def entry(entry_id: str, size: str | None = None) -> Entry:
     """An entry by id (``family/size``), or by family and size."""
     if size is not None and "/" not in entry_id:
         entry_id = f"{entry_id}/{size}"
-    for e in entries():
+    for e in all_entries():
         if e.id == entry_id:
             return e
     fam, _, sz = entry_id.partition("/")
     if fam in families():
-        sizes = [e.size for e in entries() if e.family == fam]
+        sizes = [e.size for e in entries() if e.family == fam] or [e.size for e in all_entries() if e.family == fam]
         raise CatalogError(f"{fam} has no size {sz!r}; sizes: {', '.join(sizes[:40])}"
                            + (" ..." if len(sizes) > 40 else ""))
     raise CatalogError(f"no catalog entry {entry_id!r}; catalog_search finds entries (ids look like "

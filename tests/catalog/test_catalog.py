@@ -25,6 +25,8 @@ from tests.conftest import REPO
 REPRESENTATIVE = {
     "bearing_deep_groove/M10-26-8": ("bore", "outer", "top", "bottom"),
     "bearing_deep_groove/M8-22-7": ("bore", "outer"),
+    "deep_groove/6205": ("bore", "outer", "top", "bottom", "center"),
+    "deep_groove/623": ("bore", "outer", "top", "bottom"),
     "bearing_angular/M12-32-10": ("bore", "outer"),
     "bearing_roller/M15-35-11": ("bore", "outer"),
     "bearing_tapered/M15-42-14.25": ("bore", "outer"),
@@ -69,9 +71,15 @@ REPRESENTATIVE = {
 
 # query -> the id that must come first (and, optionally, the choices search reads from it)
 QUERIES = [
-    ("deep groove bearing 10 mm bore sealed", "bearing_deep_groove/M10-26-8", {"seal": "2RS"}),
-    ("6000-2RS", "bearing_deep_groove/M10-26-8", {"seal": "2RS"}),
-    ("608 bearing", "bearing_deep_groove/M8-22-7", {}),
+    ("deep groove bearing 10 mm bore sealed", "deep_groove/6000", {"seal": "2RS"}),
+    ("6000-2RS", "deep_groove/6000", {"seal": "2RS"}),
+    ("608 bearing", "deep_groove/608", {}),
+    ("6205", "deep_groove/6205", {}),
+    ("6205-2RS bearing 25 mm bore", "deep_groove/6205", {"seal": "2RS"}),
+    ("6001 bearing 12 mm bore", "deep_groove/6001", {}),
+    ("6804 2z", "deep_groove/6804", {"seal": "2Z"}),
+    ("7201", "bearing_angular/M12-32-10", {}),
+    ("7201 bearing", "bearing_angular/M12-32-10", {}),
     ("M4 x 12 socket head", "shcs/M4-0.7", {"length": 12}),
     ("M4x12 button head", "button_head/M4-0.7", {"length": 12}),
     ("flat head M5 x 16", "countersunk/M5-0.8", {"length": 16}),
@@ -167,9 +175,9 @@ def test_search_ranks_the_expected_entries(evidence_dir):
     shaft = search("8 mm shaft", limit=2)
     assert {r["family"] for r in shaft} == {"shaft_round", "shaft_dcut"} and all(r["specs"]["diameter"] == 8 for r in shaft)
     # something the built-in catalog does not have: the nearest come back marked unmatched
-    miss = search("6205-2RS bearing 25 mm bore", limit=2)
+    miss = search("6215-2RS bearing 75 mm bore", limit=2)
     assert miss[0].get("unmatched")
-    out["6205-2RS bearing 25 mm bore"] = [{"id": r["id"], "unmatched": r.get("unmatched")} for r in miss]
+    out["6215-2RS bearing 75 mm bore"] = [{"id": r["id"], "unmatched": r.get("unmatched")} for r in miss]
     _save(evidence_dir, "catalog-search.json", out)
 
 

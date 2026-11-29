@@ -101,7 +101,7 @@ def parse(text: str) -> Query:
             q.seal = SEAL_WORDS[w]
         if re.fullmatch(NUM, w):
             q.numbers.append(_f(w))
-        if re.search(r"\d", w) and len(w) >= 3 or re.fullmatch(r"[a-z]{2,4}-m\d+(?:-\d+)?", w):
+        if w not in SEAL_WORDS and (re.search(r"\d", w) and len(w) >= 3 or re.fullmatch(r"[a-z]{2,4}-m\d+(?:-\d+)?", w)):
             q.designations.append(w)
             dm = re.fullmatch(r"(\d{3,5})-?(2rs|2z|zz|rs)", w)
             if dm:
@@ -144,6 +144,18 @@ def _series_bonus(base: str) -> float:
         if digits.startswith(prefix) and (len(digits) - len(prefix) in (1, 2) or prefix in ("6", "7", "3")):
             return 2.0 * (len(order) - i) / len(order)
     return 0.0
+
+
+def _designation_types(q: Query) -> list[list[str]]:
+    rules = catalog_data()["ranking"].get("designations", [])
+    out = []
+    for d in q.designations:
+        head = re.sub(r"-?(2rs|2z|zz|rs)$", "", d)
+        for rule in rules:
+            if re.fullmatch(rule["pattern"], head):
+                out.append(rule["families"])
+                break
+    return out[:1]
 
 
 def unmatched(e: Entry, q: Query, why: list[str]) -> list[str]:
@@ -195,11 +207,16 @@ def score(e: Entry, q: Query) -> tuple[float, dict[str, Any], list[str]]:
         elif len(w) >= 4 and any(x.startswith(w) for x in words):
             s += 1
     # designations: 6000, 608, 6000-2rs, 2020, cls-m4-1, 012
-    names = {e.size.lower(), e.label.lower(), str(e.extra.get("base", "")).lower()}
+    base = str(e.extra.get("base", "")).lower()
+    names = {e.size.lower(), e.label.lower(), base, base.split(" ")[0]} - {""}
     for d in q.designations:
         if d in names or d.replace("-", "") in {n.replace("-", "") for n in names}:
             s += 16
             why.append(f"designation {d}")
+    # a bearing designation names its type: 6205 is a deep groove bearing, 7201 an angular contact one
+    if cat == "bearing":
+        for fams in _designation_types(q):
+            s += 8 if e.family in fams else -8
     # thread
     if q.thread:
         if specs.get("thread"):

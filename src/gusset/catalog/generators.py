@@ -1,5 +1,6 @@
-"""Gusset's own component generators, for what bd_warehouse lacks: NEMA stepper motors, round and
-D-profile shafts, rigid shaft couplings, PEM-style self-clinching hardware and T-slot extrusions.
+"""Gusset's own component generators, for what bd_warehouse lacks: ISO 15 deep groove bearings
+(bd_warehouse's stop at a 10 mm bore), NEMA stepper motors, round and D-profile shafts, rigid
+shaft couplings, PEM-style self-clinching hardware and T-slot extrusions.
 
 Runs in the kernel worker (build123d). Dimensions come from ``data/catalog.toml`` (and PEM holes
 from ``data/pem.toml``), never from code. Each generator returns a build123d ``Part`` with a
@@ -76,6 +77,69 @@ def NemaStepper(size: str, **_: Any):  # noqa: N802 - named like the generator c
         frames[f"hole_{i}"] = make_frame((x, y, 0), (0, 0, 1), "axis", x=(1, 0, 0),
                                          source=f"{src} mounting hole {i} ({data['hole_thread']})")
     return _part(shape, frames, f"NEMA {frame} x {L:g}")
+
+
+# --------------------------------------------------------------------------- bearings
+
+
+def _iso15(designation: str) -> list[float]:
+    for rows in catalog_data()["bearing_iso15"]["series"].values():
+        if str(designation) in rows:
+            return rows[str(designation)]
+    names = [d for rows in catalog_data()["bearing_iso15"]["series"].values() for d in rows]
+    raise CatalogError(f"no ISO 15 deep groove bearing {designation!r}; designations: {', '.join(names)}")
+
+
+def DeepGrooveBearing(size: str, seal: str = "2RS", **_: Any):  # noqa: N802
+    """An ISO 15 deep groove ball bearing along +Z from z = 0 (bore d, OD D, width B and the edge
+    chamfer from ``data/catalog.toml`` ``[bearing_iso15]``). One solid: the inner and outer rings
+    with seals (2RS) or shields (2Z) recessed between them, or for an open bearing the balls
+    bridging the rings. The envelope is the standard's; the ring sections are representative.
+
+    Frames: ``bore`` and ``outer`` (the axis, origin on the bottom face, z up), ``bottom`` (the z = 0
+    face, z out = -Z), ``top`` (the far face, z out), ``center`` (the axis at mid-width)."""
+    import math
+
+    from build123d import Align, Cylinder, GeomType, Pos, Sphere, chamfer
+
+    d, D, B, r = (float(v) for v in _iso15(size))
+    if seal not in ("2RS", "2Z", "open"):
+        raise CatalogError(f"seal must be 2RS, 2Z or open, got {seal!r}")
+    a = (Align.CENTER, Align.CENTER, Align.MIN)
+    section = (D - d) / 2
+    wall = 0.3 * section
+    inner_od, outer_id = d + 2 * wall, D - 2 * wall
+    outer = Cylinder(D / 2, B, align=a) - Cylinder(outer_id / 2, B, align=a)
+    inner = Cylinder(inner_od / 2, B, align=a) - Cylinder(d / 2, B, align=a)
+    c = min(r, 0.4 * wall, 0.2 * B)
+
+    def rim(shape, radius):
+        return [e for e in shape.edges().filter_by(GeomType.CIRCLE) if abs(e.radius - radius) < 1e-6]
+
+    outer = chamfer(rim(outer, D / 2), c)
+    inner = chamfer(rim(inner, d / 2), c)
+    shape = outer + inner
+    if seal == "open":
+        gap = (outer_id - inner_od) / 2
+        ball = gap * 1.12  # the balls overlap both rings a little, so the bearing is one solid
+        pitch = (inner_od + outer_id) / 4
+        n = max(6, int(2 * math.pi * pitch / (ball * 1.45)))
+        for i in range(n):
+            ang = 2 * math.pi * i / n
+            shape += Pos(pitch * math.cos(ang), pitch * math.sin(ang), B / 2) * Sphere(ball / 2)
+    else:
+        recess = min(0.5, 0.08 * B) if seal == "2RS" else min(0.35, 0.06 * B)
+        web = Cylinder(outer_id / 2, B - 2 * recess, align=a) - Cylinder(inner_od / 2, B - 2 * recess, align=a)
+        shape += Pos(0, 0, recess) * web
+    text = {"2RS": "sealed", "2Z": "shielded", "open": "open"}[seal]
+    frames = {
+        "bore": make_frame((0, 0, 0), (0, 0, 1), "axis", x=(1, 0, 0), source=f"bore Ø{d:g} axis, origin on the bottom face"),
+        "outer": make_frame((0, 0, 0), (0, 0, 1), "axis", x=(1, 0, 0), source=f"outer ring Ø{D:g} axis, origin on the bottom face"),
+        "bottom": make_frame((0, 0, 0), (0, 0, -1), "plane", source="bearing bottom face"),
+        "top": make_frame((0, 0, B), (0, 0, 1), "plane", source="bearing top face"),
+        "center": make_frame((0, 0, B / 2), (0, 0, 1), "axis", x=(1, 0, 0), source="bearing axis at mid-width"),
+    }
+    return _part(shape, frames, f"bearing {size} {text}")
 
 
 # --------------------------------------------------------------------------- shafts

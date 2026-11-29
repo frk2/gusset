@@ -1,0 +1,134 @@
+# Materials Gusset knows, and the family each belongs to.
+#
+# Families group materials that share DFM limits (machining walls, bar stock and so on);
+# the process data files (sheet_metal.toml, tube.toml, machining.toml, turning.toml,
+# printing.toml) give the limits per family or per material.
+#
+# Every material in a stock file (stock_oshcut.toml: OSH Cut's sheet and tube catalog) is a
+# material too, by its vendor name ("Aluminum 5052 H32"), its code ("AL-5052") or its alloy
+# when that is unique. `stock` below links a Gusset material to vendor materials, so
+# "5052-H32" gets every OSH Cut 5052 gauge. A project adds or extends materials in its own
+# materials.toml (see docs/design.md). A part may use a material that none of these list:
+# the generic limits apply and DFM reports `common.material` as a warning.
+#
+# `aliases` are other spellings that resolve to the same material (compared in lower case,
+# ignoring spaces, dashes and underscores).
+
+[material."5052-H32"]
+family = "aluminum"
+aliases = ["5052", "al5052", "aluminum 5052", "aluminium 5052", "5052 aluminum"]
+processes = ["sheet_metal"]
+stock = ["Aluminum 5052 H32"]
+
+[material."6061-T6"]
+family = "aluminum"
+aliases = ["6061", "al6061", "aluminum 6061", "aluminium 6061", "aluminium", "aluminum", "6061-t651"]
+processes = ["machined", "turned", "sheet_metal", "tube"]
+stock = ["Aluminum 6061 T6"]
+
+[material."7075-T6"]
+family = "aluminum"
+aliases = ["7075", "al7075"]
+processes = ["machined", "turned", "sheet_metal"]
+stock = ["Aluminum 7075 T6"]
+
+[material."304 stainless"]
+family = "stainless"
+aliases = ["304", "ss304", "304ss", "stainless 304", "304 stainless steel", "304-2b"]
+processes = ["sheet_metal", "tube", "machined", "turned"]
+stock = ["Stainless Steel 304, #2B finish", "Stainless Steel 304, #4 finish, with top film",
+         "Stainless Steel 304, #1 finish", "Stainless Steel 304, #8 finish, with top film",
+         "Stainless Steel 304, mechanical", "Stainless Steel 304, ornamental"]
+
+[material."303 stainless"]
+family = "stainless"
+aliases = ["303", "ss303", "stainless 303", "303 stainless steel"]
+processes = ["machined", "turned"]
+
+[material."316 stainless"]
+family = "stainless"
+aliases = ["316", "316l", "ss316", "stainless 316"]
+processes = ["sheet_metal", "machined", "turned"]
+stock = ["Stainless Steel 316, #2B finish", "Stainless Steel 316, #1 finish"]
+
+[material."1008 CRS"]
+family = "steel"
+aliases = ["crs", "cold rolled steel", "mild steel", "1008", "steel"]
+processes = ["sheet_metal"]
+stock = ["Steel, A1008, CR"]
+
+[material."6063-T52"]
+family = "aluminum"
+aliases = ["6063", "al6063", "aluminum 6063"]
+processes = ["tube"]
+stock = ["Aluminum 6063 T52"]
+
+[material."A36 steel"]
+family = "steel"
+aliases = ["a36", "hot rolled steel", "hrs", "a1011"]
+processes = ["sheet_metal"]
+stock = ["Steel, A36 / A1011, HR Mill Finish", "Steel, A36 / A1011, HR P&O"]
+
+[material."4130 steel"]
+family = "steel"
+aliases = ["4130", "chromoly", "4130 chromoly", "chromoly steel", "4130 chromoly steel"]
+processes = ["sheet_metal", "tube", "machined", "turned"]
+stock = ["Steel, 4130, annealed", "Steel, 4130, cold drawn"]
+
+[material."A500 steel"]
+family = "steel"
+aliases = ["a500", "structural steel tube", "hss"]
+processes = ["tube"]
+stock = ["Steel, A500"]
+
+[material."A513 steel"]
+family = "steel"
+aliases = ["a513", "erw steel tube", "mild steel tube"]
+processes = ["tube"]
+stock = ["Steel, A513"]
+
+[material."DOM steel"]
+family = "steel"
+aliases = ["dom", "1020 dom", "dom tube", "1020 dom steel"]
+processes = ["tube"]
+stock = ["Steel, 1020 DOM tube"]
+
+[material."1018 steel"]
+family = "steel"
+aliases = ["1018", "c1018", "12l14", "12l14 steel", "1045"]
+processes = ["machined", "turned"]
+
+[material."C360 brass"]
+family = "brass"
+aliases = ["brass", "c360", "360 brass"]
+processes = ["machined", "turned"]
+
+[material."Delrin"]
+family = "plastic"
+aliases = ["pom", "acetal", "delrin"]
+processes = ["machined", "turned"]
+
+[material."PLA"]
+family = "plastic"
+aliases = ["pla"]
+processes = ["printed"]
+
+[material."PETG"]
+family = "plastic"
+aliases = ["petg"]
+processes = ["printed"]
+
+[material."ABS"]
+family = "plastic"
+aliases = ["abs", "asa"]
+processes = ["printed", "machined"]
+
+[material."PA12"]
+family = "plastic"
+aliases = ["nylon", "nylon pa12", "pa12", "pa 12", "nylon 12"]
+processes = ["printed"]
+
+[material."Resin"]
+family = "plastic"
+aliases = ["resin", "standard resin", "tough resin", "grey resin"]
+processes = ["printed"]

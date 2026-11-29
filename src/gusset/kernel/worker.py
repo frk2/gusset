@@ -32,6 +32,10 @@ def handle(request: dict) -> dict:
             parts=request.get("parts"),
             components=request.get("components", True),
         )
+    if op == "export":
+        from .runner import export_part
+
+        return export_part(request["project"], request["part"], request.get("kind", "all"), request.get("out"))
     if op == "step_roundtrip":
         from ..geometry import read_brep, step_roundtrip
 

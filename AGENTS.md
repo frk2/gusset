@@ -41,7 +41,11 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 
 ```
 src/gusset/
-  provenance.py     made()/SheetMetal/Machined/Turned/Printed, component.toml schema
+  provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed, component.toml schema
+  processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader
+  data/             DFM limits: materials, OSH Cut sheet/tube stock (stock_oshcut.toml), factors, PEM, tools,
+                    threads, bars, printers
+scripts/oshcut_stock.py  regenerates data/stock_oshcut.toml from OSH Cut's public catalog (run by hand)
   project.py        project folder format, static part-header checks
   geometry.py       BREP/STEP I/O and metrics (OCP only)
   topology.py       selection references (component, topology, index, geometry)
@@ -52,8 +56,9 @@ src/gusset/
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
   verify/run.py     gusset-verify
-examples/demo_bracket/   one part per process + two bd_warehouse components
-tests/              unit, geometry, gl (render), ui (pytest-qt), agent (mock CLI), live
+examples/demo_bracket/   one part per process, all DFM clean, + two bd_warehouse components
+examples/dfm_violations/ every DFM rule fires at least once
+tests/              unit, geometry, dfm, gl (render), ui (pytest-qt), agent (mock CLI), live
 ```
 
 ## Rules
@@ -66,6 +71,12 @@ tests/              unit, geometry, gl (render), ui (pytest-qt), agent (mock CLI
   read or ask for `ANTHROPIC_API_KEY`; Gusset strips it from the CLI's environment.
 - Never fetch mcmaster.com (code, tests, fixtures or agent tools). McMaster parts enter a project
   only as STEP files the user downloaded.
+- A made part's `result` comes from its process's builder (`PART.builder()`); the kernel rejects
+  anything else. Plain build123d is for inputs (sketches, profiles, a printed part's solid).
+- DFM limits live in `src/gusset/data/*.toml` (and a project's `materials.toml`), never as numbers in
+  rule code. Do not edit `stock_oshcut.toml` by hand; rerun `scripts/oshcut_stock.py`. A new rule goes in
+  `processes/rules.py` with a passing and a firing fixture in `tests/dfm/cases.py`, and fires in
+  `examples/dfm_violations`.
 - Part code runs only in the kernel worker process, never in the UI process.
 - Keep the code ready for the later milestones in `docs/design.md` (process builders, joints,
   bridge, catalog, installers), and extend `gusset-verify` with each one.

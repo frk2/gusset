@@ -29,7 +29,8 @@ from ..project import PROJECT_FILE
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
 from .controller import AppController
-from .panels import ModelTree, ProcessPanel
+from .panels import DfmPanel, ModelTree
+from .scene import flat_variant
 from .viewer import OCCViewerWidget
 
 STYLE = """
@@ -42,7 +43,13 @@ QDockWidget::title { background: #efede8; padding: 5px 8px; border-bottom: 1px s
                      font-size: 11px; color: #6b6860; text-transform: uppercase; }
 QTreeWidget#modelTree { background: #faf9f6; border: 0; }
 QTreeWidget#modelTree::item:selected { background: #e6eefc; color: #1d1f24; }
-QTextBrowser#processPanel { background: #ffffff; border: 0; border-top: 1px solid #d8d5cd; padding: 6px 10px; }
+QWidget#processPanel { background: #ffffff; border-top: 1px solid #d8d5cd; }
+QWidget#processPanel QLabel { background: #ffffff; }
+QTreeWidget#dfmFindings { background: #ffffff; border: 1px solid #e6e3dc; font-size: 12px; }
+QTreeWidget#dfmFindings::item { padding: 2px 0; }
+QTreeWidget#dfmFindings::item:selected { background: #e6eefc; color: #1d1f24; }
+QHeaderView::section { background: #f6f5f2; border: 0; border-bottom: 1px solid #e6e3dc; padding: 2px 6px;
+                       font-size: 11px; color: #6b6860; }
 QWidget#agentPanel { background: #fbfcff; }
 QTextBrowser#transcript { background: #fbfcff; border: 0; }
 QFrame#inputBox { background: #ffffff; border: 1px solid #2f6fde; border-radius: 8px; }
@@ -68,6 +75,9 @@ class MainWindow(QMainWindow):
         self.controller = controller or AppController(self)
         self.session = AgentSession(self)
         self.items: dict[str, dict[str, Any]] = {}
+        self.scene_items: list = []
+        self.flat_view: set[str] = set()
+        self.last_highlight: dict[str, Any] | None = None
         self._first_load = True
 
         # viewport + view bar
@@ -81,13 +91,13 @@ class MainWindow(QMainWindow):
         vlayout.addWidget(self.view_bar)
         vlayout.addWidget(self.viewer, 1)
 
-        self.process_panel = ProcessPanel()
+        self.process_panel = DfmPanel()
         self.center = QSplitter(Qt.Orientation.Vertical)
         self.center.addWidget(viewport)
         self.center.addWidget(self.process_panel)
         self.center.setStretchFactor(0, 5)
-        self.center.setStretchFactor(1, 1)
-        self.center.setSizes([700, 170])
+        self.center.setStretchFactor(1, 2)
+        self.center.setSizes([620, 250])
         self.setCentralWidget(self.center)
 
         self.tree = ModelTree()
@@ -114,6 +124,7 @@ class MainWindow(QMainWindow):
         self.viewer.selectionChanged.connect(c.set_selection)
         self.viewer.ready.connect(self._on_viewer_ready)
         self.tree.itemActivated_.connect(self._on_tree_activated)
+        self.process_panel.findingActivated.connect(self.show_finding)
         self.agent.sendRequested.connect(self.send_message)
         self.agent.stopRequested.connect(self.session.stop)
         self.agent.newChatRequested.connect(self.session.reset)
@@ -172,10 +183,19 @@ class MainWindow(QMainWindow):
             self.filter_buttons[kind] = btn
         self.selection_label = QLabel("")
         self.selection_label.setStyleSheet("color:#6b6860; font-size:11px; padding-left:8px")
+        self.selection_label.setMinimumWidth(self.selection_label.fontMetrics().horizontalAdvance("99 selected") + 16)
         layout.addWidget(self.selection_label)
         clear = QToolButton(text="Clear")
         clear.clicked.connect(self.viewer.clear_selection)
+        clear.clicked.connect(self.viewer.clear_highlight)
         layout.addWidget(clear)
+        layout.addSpacing(10)
+        self.flat_button = QToolButton(text="Flat pattern", checkable=True)
+        self.flat_button.setObjectName("flat_toggle")
+        self.flat_button.setToolTip("Show the selected sheet metal part as its flat blank with bend lines")
+        self.flat_button.setEnabled(False)
+        self.flat_button.toggled.connect(self.set_flat_view)
+        layout.addWidget(self.flat_button)
         layout.addStretch(1)
         group = QActionGroup(self)
         for name in ("fit", "iso", "front", "top", "right"):
@@ -228,6 +248,7 @@ class MainWindow(QMainWindow):
         self.session.project_root = service.root
         self.session.reset()
         self.tree.set_items([])
+        self.flat_view.clear()
         self.process_panel.show_item(None)
 
     def _on_results(self, event: dict[str, Any]) -> None:
@@ -235,7 +256,9 @@ class MainWindow(QMainWindow):
         self.items = {i["name"]: i for i in event["items"]}
         self.tree.set_items(event["items"])
         new = set(self.items)
-        self.viewer.set_items(event["scene"], fit=self._first_load or bool(new - old))
+        self.scene_items = event["scene"]
+        self.flat_view &= {n for n, i in self.items.items() if i.get("flat")}
+        self._display(fit=self._first_load or bool(new - old))
         self._first_load = False
         errors = [i for i in event["items"] if not i.get("ok")]
         changed = event.get("changed") or []
@@ -274,7 +297,59 @@ class MainWindow(QMainWindow):
 
     def _show_item(self, name: str) -> None:
         self.process_panel.setProperty("item", name)
-        self.process_panel.show_item(self.items.get(name))
+        item = self.items.get(name)
+        self.process_panel.show_item(item)
+        has_flat = bool(item and item.get("ok") and item.get("flat"))
+        self.flat_button.blockSignals(True)
+        self.flat_button.setEnabled(has_flat)
+        self.flat_button.setChecked(name in self.flat_view)
+        self.flat_button.blockSignals(False)
+
+    # ----------------------------------------------------------- DFM / views
+    def _display(self, fit: bool = False) -> None:
+        items = [flat_variant(i, self.items[i.name]) if i.name in self.flat_view else i for i in self.scene_items]
+        self.viewer.set_items(items, fit=fit)
+        self.last_highlight = None
+
+    def set_flat_view(self, on: bool, name: str | None = None) -> None:
+        """Show (or fold back) a sheet metal part's flat pattern in the viewport."""
+        name = name or self.process_panel.property("item")
+        item = self.items.get(name or "")
+        if not item or not item.get("flat"):
+            return
+        if on:
+            self.flat_view.add(name)
+        else:
+            self.flat_view.discard(name)
+        self._display(fit=not on)
+        if on and self.viewer.core is not None:
+            self.viewer.core.fit_to([name])
+        self._show_item(name)
+        if on:
+            flat = item["flat"]
+            w, h = flat.get("size", [0, 0])
+            self.statusBar().showMessage(f"{name}: flat pattern {w:g} × {h:g} mm, {flat.get('bends', 0)} bend(s) "
+                                         "(dashed lines are bend centre lines)", 8000)
+
+    def show_finding(self, finding: dict[str, Any]) -> int:
+        """Highlight a DFM finding's faces and edges in the viewer."""
+        refs = finding.get("refs") or []
+        parts = sorted({r["component"] for r in refs})
+        if any(p in self.flat_view for p in parts):
+            self.flat_view -= set(parts)
+            self._display()
+            if parts:
+                self._show_item(parts[0])
+        if refs:
+            self.viewer.clear_selection()  # the selection colour would hide the highlight
+        shown = self.viewer.highlight(refs, finding.get("severity", "error"))
+        self.last_highlight = finding
+        rule = finding.get("rule", "")
+        if shown:
+            self.statusBar().showMessage(f"{rule}: {shown} face(s)/edge(s) highlighted", 8000)
+        else:
+            self.statusBar().showMessage(f"{rule}: applies to the whole part (nothing to highlight)", 8000)
+        return shown
 
     # ------------------------------------------------------------------ agent
     def send_message(self, text: str) -> None:

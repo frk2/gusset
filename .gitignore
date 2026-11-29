@@ -9,3 +9,4 @@ target/
 .gusset-verify/
 .pytest_cache/
 .ruff_cache/
+examples/*/exports/

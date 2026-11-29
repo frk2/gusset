@@ -1,0 +1,101 @@
+"""The DFM panel, the tree's DFM counts, highlighting from a finding and the flat-pattern view."""
+
+import pytest
+from PySide6.QtCore import Qt
+
+from gusset.app.capture import capture_window
+from tests.ui.helpers import open_window
+
+pytestmark = pytest.mark.gl
+
+
+def _row_index(w, rule):
+    return next(i for i, f in enumerate(w.process_panel.rows) if f["rule"] == rule and f["refs"])
+
+
+def test_tree_shows_dfm_counts(qtbot, violations_project, fake_cli):
+    w = open_window(qtbot, violations_project, count=11)
+    for name, item in w.items.items():
+        s = item["dfm_summary"]
+        text = w.tree.tag_of(name)
+        assert f"✗ {s['errors']}" in text, (name, text)
+        if s["warnings"]:
+            assert f"⚠ {s['warnings']}" in text
+
+
+def test_panel_lists_results_by_severity(qtbot, violations_project, fake_cli):
+    w = open_window(qtbot, violations_project, count=11)
+    w.tree.setCurrentItem(w.tree.rows["sheet_bends"])
+    panel = w.process_panel
+    severities = [f["severity"] for f in panel.rows]
+    assert severities == sorted(severities, key=["error", "warning", "info"].index)
+    assert severities[0] == "error" and "warning" in severities and "info" in severities
+    text = panel.toPlainText()
+    assert "DFM: 9 error(s)" in text and "sheet.hole_to_bend" in text and "1.9 / 4.625 mm" in text
+    assert panel.findings.topLevelItem(0).text(0).startswith("✗")
+
+
+def test_clicking_a_result_highlights_its_faces(qtbot, violations_project, fake_cli, evidence_dir):
+    w = open_window(qtbot, violations_project, count=11)
+    w.tree.setCurrentItem(w.tree.rows["sheet_bends"])
+    panel = w.process_panel
+    i = _row_index(w, "sheet.hole_to_bend")
+    finding = panel.rows[i]
+    row = panel.findings.topLevelItem(i)
+    panel.findings.scrollToItem(row)  # small screens (CI) show only a few rows
+    qtbot.wait(50)
+    rect = panel.findings.visualItemRect(row)
+    assert rect.isValid() and panel.findings.viewport().rect().contains(rect.center())
+    qtbot.mouseClick(panel.findings.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    core = w.viewer.core
+    assert [ref for ref, _ in core.highlights] == [r["id"] for r in finding["refs"]]
+    assert len(core.highlights) == 3  # the hole and the bend's two cylinders
+    assert w.controller.selection == []  # the selection colour would hide the highlight
+    assert "3 face(s)/edge(s) highlighted" in w.statusBar().currentMessage()
+    core.fit_to(["sheet_bends"])
+    capture_window(w, w.viewer, evidence_dir / "ui-dfm-highlight.png")
+    # a machined finding with edges
+    w.tree.setCurrentItem(w.tree.rows["machined_block"])
+    i = next(k for k, f in enumerate(w.process_panel.rows) if f["refs"] and f["refs"][0]["topology"] == "edge")
+    w.process_panel.activate(i)
+    assert core.highlights and all("/edge/" in ref for ref, _ in core.highlights)
+    core.fit_to(["machined_block"])
+    capture_window(w, w.viewer, evidence_dir / "ui-dfm-highlight-edges.png")
+    # a tube finding: the bend that crowds a laser-cut hole
+    w.tree.setCurrentItem(w.tree.rows["tube_rail"])
+    assert "4130 steel · round tube Ø25.4 × 1.651 wall" in w.process_panel.toPlainText()
+    i = _row_index(w, "tube.hole_to_bend")
+    w.process_panel.activate(i)
+    refs = w.process_panel.rows[i]["refs"]
+    assert [ref for ref, _ in core.highlights] == [r["id"] for r in refs] and len(refs) >= 2
+    core.fit_to(["tube_rail"])
+    capture_window(w, w.viewer, evidence_dir / "ui-dfm-highlight-tube.png")
+    # a regeneration clears stale highlights
+    w.viewer.set_items(w.scene_items)
+    assert core.highlights == []
+
+
+def test_flat_pattern_toggle(qtbot, demo_project, fake_cli, evidence_dir):
+    w = open_window(qtbot, demo_project)
+    w.tree.setCurrentItem(w.tree.rows["knob"])
+    assert not w.flat_button.isEnabled()
+    w.tree.setCurrentItem(w.tree.rows["bracket"])
+    assert w.flat_button.isEnabled() and not w.flat_button.isChecked()
+    folded = w.viewer.core.items["bracket"]
+    assert not folded.flat
+    w.flat_button.click()
+    flat = w.viewer.core.items["bracket"]
+    assert flat.flat and flat.overlay is not None and len(w.viewer.core.overlays) == 1
+    from gusset.geometry import bbox
+
+    size = bbox(flat.shape)["size"]
+    want = w.items["bracket"]["flat"]["size"]
+    assert size[0] == pytest.approx(want[0], abs=1e-3) and size[1] == pytest.approx(want[1], abs=1e-3)
+    assert size[2] == pytest.approx(1.6, abs=1e-6)
+    assert "flat pattern" in w.statusBar().currentMessage()
+    capture_window(w, w.viewer, evidence_dir / "ui-flat-pattern.png")
+    # selecting the flat part picks the body only, marked as the flat view
+    w.viewer.select_body("bracket")
+    assert w.controller.selection[0]["topology"] == "body"
+    w.flat_button.click()
+    assert not w.viewer.core.items["bracket"].flat and w.viewer.core.overlays == []

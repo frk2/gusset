@@ -10,6 +10,8 @@ Steps (each one a pytest group or a direct check):
   unit        provenance, project format, stream parsing, CLI detection, kernel, service
   geometry    golden volume/area/bbox/topology of the example, STEP and BREP round-trips
   provenance  validates every example project (static + kernel build) and the negative fixture
+  dfm         every DFM rule's passing and firing fixture, flat pattern vs hand-computed bend
+              allowance, export files, builder enforcement, the example projects' DFM results
   render      offscreen OCCT render snapshots (GL; --gpu adds the hardware-GPU check)
   ui          pytest-qt smoke tests of the main window, selection and chips (GL)
   agent       scripted agent scenarios with the mock CLI, and the standalone MCP server
@@ -36,12 +38,13 @@ from typing import Any
 PYTEST_STEPS = {
     "unit": ["tests/unit"],
     "geometry": ["tests/geometry"],
+    "dfm": ["tests/dfm"],
     "render": ["tests/gl"],
     "ui": ["tests/ui"],
     "agent": ["tests/agent"],
     "live": ["tests/live"],
 }
-ORDER = ["unit", "geometry", "provenance", "render", "ui", "agent", "live"]
+ORDER = ["unit", "geometry", "provenance", "dfm", "render", "ui", "agent", "live"]
 GL_STEPS = {"render", "ui", "agent", "live"}
 
 
@@ -128,8 +131,10 @@ def run_provenance(root: Path, out: Path, env: dict[str, str]) -> dict[str, Any]
     cases = []
     for rep in reports:
         for e in rep["items"]:
+            dfm = e.get("dfm")
+            note = f" DFM {dfm['errors']}E/{dfm['warnings']}W/{dfm['info']}I" if dfm else ""
             cases.append({"name": f"{Path(rep['project']).name}::{e['name']}", "status": "passed" if e["ok"] else "failed",
-                          "seconds": 0, "message": f"{e.get('tag', '')} {e.get('error', '')}".strip()})
+                          "seconds": 0, "message": f"{e.get('tag', '')} {e.get('error', '')}{note}".strip()})
     cases.append({"name": "bad_project::every item rejected", "status": "passed" if neg_errors == neg_total and neg.returncode == 1 else "failed",
                   "seconds": 0, "message": f"{neg_errors}/{neg_total} items rejected"})
     failed = sum(1 for c in cases if c["status"] == "failed")
@@ -165,7 +170,7 @@ def write_report(out: Path, meta: dict[str, Any], steps: list[dict[str, Any]]) -
         lines += [f"## {s['step']}", "", f"`{s['command']}`" if s.get("command") else "", ""]
         for c in s.get("cases", []):
             mark = {"passed": "✓", "failed": "✗", "skipped": "–"}[c["status"]]
-            msg = f" — {c['message']}" if c["message"] and c["status"] != "passed" else ""
+            msg = f" — {c['message']}" if c["message"] and (c["status"] != "passed" or s["step"] == "provenance") else ""
             lines.append(f"- {mark} {c['name']}{msg}")
         if s.get("reason"):
             lines.append(f"- {s['reason']}")
@@ -182,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", help="report folder (default .gusset-verify/<timestamp>)")
     parser.add_argument("--gpu", action="store_true", help="include checks that need a hardware GPU")
     parser.add_argument("--live", action="store_true", help="include a real agent turn over the Claude Code subscription")
-    parser.add_argument("--no-gl", action="store_true", help="skip steps that need OpenGL (render, ui, agent)")
+    parser.add_argument("--no-gl", action="store_true", help="skip steps that need OpenGL (render, ui, agent, live)")
     parser.add_argument("--only", help="comma-separated steps to run")
     args = parser.parse_args(argv)
 

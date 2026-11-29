@@ -1,0 +1,31 @@
+# Sheet metal DFM limits.
+#
+# The stock gauges (thickness, tolerance, the inside radius and K-factor the press brake makes,
+# minimum flange, minimum hole, bendable or not) come from the stock files (stock_oshcut.toml,
+# generated from OSH Cut's catalog) and from a project's own materials.toml. The factors below
+# apply where a gauge row gives no value, for example a thickness a project defines itself.
+# Factors multiply the sheet thickness t. Order: [defaults], then [family.<family>], then
+# [material."<canonical name>"].
+
+[defaults]
+k_factor = 0.44                 # neutral axis position / t, used for bend allowance
+min_bend_radius_factor = 1.0    # inside bend radius >= factor * t
+min_flange_factor = 4.0         # flange length >= factor * t + inside radius
+obtuse_flange_factor = 1.6      # flanges of bends > 90 deg: min flange * factor
+hole_to_bend_factor = 2.5       # hole or cut-out edge to bend line >= factor * t
+hole_to_edge_factor = 1.0       # hole edge to part edge >= factor * t
+min_hole_factor = 1.0           # hole diameter >= factor * t (when the gauge gives no laser minimum)
+relief_width_factor = 1.0       # bend relief width >= factor * t
+gauge_tolerance = 0.03          # mm; when a gauge row has no tolerance, a thickness within this matches it
+
+[family.aluminum]
+k_factor = 0.4
+
+[family.stainless]
+k_factor = 0.45
+
+[family.steel]
+k_factor = 0.42
+
+[material."6061-T6"]
+min_bend_radius_factor = 2.5    # T6 cracks on tight bends

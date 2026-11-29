@@ -3,13 +3,13 @@ from __future__ import annotations
 from gusset.app.window import MainWindow
 
 
-def open_window(qtbot, project, wait_ms: int = 60000) -> MainWindow:
+def open_window(qtbot, project, wait_ms: int = 60000, count: int = 7) -> MainWindow:
     window = MainWindow()
     qtbot.addWidget(window)
     window.show()
     qtbot.waitExposed(window)
     window.open_project(project)
-    qtbot.waitUntil(lambda: len(window.items) >= 6 and window.viewer.core is not None and bool(window.viewer.core.ais), timeout=wait_ms)
+    qtbot.waitUntil(lambda: len(window.items) >= count and window.viewer.core is not None and bool(window.viewer.core.ais), timeout=wait_ms)
     return window
 
 

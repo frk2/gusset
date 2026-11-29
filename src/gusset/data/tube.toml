@@ -1,0 +1,18 @@
+# Tube DFM limits: bent and laser-cut round, square and rectangular tube.
+#
+# The stock tubes (profile, size, wall, stick length, weld seam and the rotary-draw bend tooling
+# for each: centreline radius and minimum straight between bends) come from the stock files
+# (stock_oshcut.toml, generated from OSH Cut's catalog) and from a project's own materials.toml.
+# The factors here apply where a stock row gives no value. Lengths are mm; factors multiply the
+# tube's outside size D (the diameter, or the larger side of a rectangle) or its wall w.
+
+[limits]
+size_tolerance = 0.05           # mm; a profile size or wall within this matches a stock tube
+radius_tolerance = 0.5          # mm; a bend's centreline radius within this matches a tooling radius
+default_bend_radius_factor = 3.0  # centreline radius when the stock has no tooling: 3 D
+min_straight_factor = 1.5       # straight between bends and at the ends >= factor * D without tooling data
+feature_to_bend_factor = 1.0    # holes and cuts keep >= factor * D from a bend's tangent line
+min_hole_factor = 1.0           # laser-cut hole diameter >= factor * w
+corner_radius_factor = 2.0      # outside corner radius of square/rectangular tube without stock data: 2 w
+max_bend_angle = 180.0          # degrees
+default_stick = 6096.0          # mm (20 ft) stick length when the stock row gives none

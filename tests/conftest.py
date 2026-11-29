@@ -21,6 +21,7 @@ prepare_qt_platform()
 
 REPO = Path(__file__).resolve().parents[1]
 EXAMPLE = REPO / "examples" / "demo_bracket"
+VIOLATIONS = REPO / "examples" / "dfm_violations"
 BAD_PROJECT = REPO / "tests" / "fixtures" / "bad_project"
 FAKE_CLAUDE = REPO / "tests" / "fake_claude.py"
 
@@ -52,7 +53,14 @@ def evidence_dir(tmp_path_factory) -> Path:
 @pytest.fixture
 def demo_project(tmp_path) -> Path:
     dest = tmp_path / "demo_bracket"
-    shutil.copytree(EXAMPLE, dest, ignore=shutil.ignore_patterns(".gusset"))
+    shutil.copytree(EXAMPLE, dest, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    return dest
+
+
+@pytest.fixture
+def violations_project(tmp_path) -> Path:
+    dest = tmp_path / "dfm_violations"
+    shutil.copytree(VIOLATIONS, dest, ignore=shutil.ignore_patterns(".gusset", "exports"))
     return dest
 
 

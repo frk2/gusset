@@ -22,6 +22,7 @@ __all__ = [
     "Process",
     "ProvenanceError",
     "SheetMetal",
+    "Tube",
     "Turned",
     "made",
     "parse_bought",
@@ -55,7 +56,8 @@ def _text(name: str, value: Any) -> None:
 
 @dataclass(frozen=True)
 class Process:
-    """Base class of the four manufacturing processes."""
+    """Base class of the manufacturing processes (sheet metal, tube, machined, turned, printed).
+    Every process names its material."""
 
     tag: ClassVar[str] = ""
     kind: ClassVar[str] = ""
@@ -77,14 +79,84 @@ class SheetMetal(Process):
 
     material: str
     thickness: float
-    bend_radius: float | None = None
-    k_factor: float = 0.44
+    bend_radius: float | None = None  # default inside radius; None = the material minimum
+    k_factor: float | None = None  # None = the material's K-factor from sheet_metal.toml
 
     def validate(self) -> None:
         _text("SheetMetal.material", self.material)
         _positive("SheetMetal.thickness", self.thickness)
         _positive("SheetMetal.bend_radius", self.bend_radius, optional=True)
-        _require(0 < self.k_factor < 1, f"SheetMetal.k_factor must be in (0, 1), got {self.k_factor!r}")
+        _require(
+            self.k_factor is None
+            or (isinstance(self.k_factor, (int, float)) and not isinstance(self.k_factor, bool) and 0 < self.k_factor < 1),
+            f"SheetMetal.k_factor must be in (0, 1), got {self.k_factor!r}",
+        )
+
+
+TUBE_PROFILES = ("round", "square", "rectangular", "custom")
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+@dataclass(frozen=True)
+class Tube(Process):
+    """Bent and laser-cut tube: a profile swept along straights and bends, plus laser cuts.
+
+    ``profile`` is "round" (``size`` = outside diameter), "square" (``size`` = side),
+    "rectangular" (``size`` = (x, y)) or "custom" (the builder's ``section()`` gives any
+    cross-section; ``size`` and ``wall`` are optional then).
+    """
+
+    tag: ClassVar[str] = "TUBE"
+    kind: ClassVar[str] = "tube"
+
+    material: str
+    profile: str = "round"
+    size: float | tuple[float, float] | None = None
+    wall: float | None = None
+    corner_radius: float | None = None  # outside corner radius of square/rectangular tube; None = stock's
+    bend_radius: float | None = None  # default centreline bend radius; None = the stock tooling's
+
+    def validate(self) -> None:
+        _text("Tube.material", self.material)
+        _require(self.profile in TUBE_PROFILES,
+                 f"Tube.profile must be one of {', '.join(TUBE_PROFILES)}, got {self.profile!r}")
+        if self.profile == "custom":
+            if self.size is not None:
+                _require(_number(self.size) and self.size > 0, "Tube.size of a custom profile is its largest "
+                         "outside dimension (a positive number) or None")
+            _positive("Tube.wall", self.wall, optional=True)
+        else:
+            if self.profile == "rectangular":
+                _require(isinstance(self.size, (tuple, list)) and len(self.size) == 2
+                         and all(_number(v) and v > 0 for v in self.size),
+                         f"Tube.size of rectangular tube must be (x, y) in mm, got {self.size!r}")
+            else:
+                _require(_number(self.size) and self.size > 0,
+                         f"Tube.size of {self.profile} tube must be a positive number "
+                         f"({'outside diameter' if self.profile == 'round' else 'side'}), got {self.size!r}")
+            _positive("Tube.wall", self.wall)
+            smallest = min(self.size) if isinstance(self.size, (tuple, list)) else self.size
+            _require(self.wall < smallest / 2, f"Tube.wall {self.wall} must be less than half of the size {smallest}")
+        _positive("Tube.corner_radius", self.corner_radius, optional=True)
+        _positive("Tube.bend_radius", self.bend_radius, optional=True)
+
+    @property
+    def outer(self) -> tuple[float, float] | None:
+        """Outside size (x, y) of the profile, or None for a custom profile without ``size``."""
+        if self.size is None:
+            return None
+        if isinstance(self.size, (tuple, list)):
+            return (float(self.size[0]), float(self.size[1]))
+        return (float(self.size), float(self.size))
+
+    def to_dict(self) -> dict[str, Any]:
+        out = super().to_dict()
+        if isinstance(self.size, (tuple, list)):
+            out["size"] = list(self.size)
+        return out
 
 
 @dataclass(frozen=True)
@@ -155,7 +227,7 @@ class Printed(Process):
 
 
 PROCESSES: dict[str, type[Process]] = {
-    cls.kind: cls for cls in (SheetMetal, Machined, Turned, Printed)
+    cls.kind: cls for cls in (SheetMetal, Tube, Machined, Turned, Printed)
 }
 TAGS = {cls.kind: cls.tag for cls in PROCESSES.values()}
 
@@ -174,6 +246,14 @@ class MadePart:
     def to_dict(self) -> dict[str, Any]:
         return {"kind": "made", "description": self.description, **self.process.to_dict()}
 
+    def builder(self):
+        """The builder of this part's process (``SheetMetalBuilder``, ``TubeBuilder``,
+        ``MachinedBuilder``, ``TurnedBuilder`` or ``PrintedBuilder``). A made part's ``result``
+        must come from it."""
+        from .processes import builder_for
+
+        return builder_for(self)
+
 
 def made(process: Process, description: str = "") -> MadePart:
     """Declare a made part. Call it at the top of a part file::
@@ -182,7 +262,7 @@ def made(process: Process, description: str = "") -> MadePart:
     """
     _require(
         isinstance(process, Process) and type(process) is not Process,
-        "made(process=...) needs SheetMetal(...), Machined(...), Turned(...) or Printed(...)",
+        "made(process=...) needs SheetMetal(...), Tube(...), Machined(...), Turned(...) or Printed(...)",
     )
     process.validate()
     _require(isinstance(description, str), "made(description=...) must be a string")

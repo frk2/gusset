@@ -1,0 +1,52 @@
+# Machining DFM limits and the tool set.
+#
+# Walls and floors are minimum thicknesses (mm) per material family. Depth ratios compare an
+# operation's depth with the diameter of the tool that cuts it: above `*_warn` DFM warns
+# (long-reach tooling, chatter), above `*_error` it is an error.
+
+[defaults]
+min_wall = 1.0
+min_floor = 0.8
+pocket_depth_ratio_warn = 4.0
+pocket_depth_ratio_error = 8.0
+drill_depth_ratio_warn = 8.0
+drill_depth_ratio_error = 15.0
+
+[family.aluminum]
+min_wall = 0.8
+min_floor = 0.6
+
+[family.brass]
+min_wall = 0.8
+min_floor = 0.6
+
+[family.steel]
+min_wall = 0.8
+min_floor = 0.8
+
+[family.stainless]
+min_wall = 1.0
+min_floor = 0.8
+
+[family.plastic]
+min_wall = 1.5
+min_floor = 1.0
+
+[endmills]
+# Flat end mills in the shop's tool set (diameter, mm). The smallest tool a part may use is
+# Machined(min_tool_diameter=...); pocket corners must be at least that tool's radius.
+diameters = [1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0]
+
+[drills]
+# Metric jobber drills: 0.1 mm steps up to `fine_max`, then 0.5 mm steps up to `max`.
+min = 0.5
+fine_step = 0.1
+fine_max = 13.0
+coarse_step = 0.5
+max = 32.0
+
+[tapping]
+min_depth_factor = 1.0          # thread depth below factor * D: weak thread (warning)
+max_depth_factor = 3.0          # thread depth above factor * D: no extra strength, tap breakage (warning)
+blind_extra_pitches = 3.0       # blind tap drill depth >= thread depth + this many pitches (error)
+drill_tolerance = 0.05          # mm; tap drill within this of the table counts as correct

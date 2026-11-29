@@ -13,6 +13,7 @@ from ..geometry import bbox
 # Tag colours follow the design mockups (Scratchpad "Gusset — design & mockups").
 TAG_COLORS = {
     "SHEET": "#5b6b86",
+    "TUBE": "#46748c",
     "MACHINED": "#6c5a8a",
     "TURNED": "#3d7a6a",
     "PRINTED": "#8a6a2e",
@@ -21,6 +22,7 @@ TAG_COLORS = {
 # Body colours in the viewport: lighter versions of the tag colours.
 BODY_COLORS = {
     "SHEET": (0.55, 0.65, 0.82),
+    "TUBE": (0.50, 0.72, 0.84),
     "MACHINED": (0.70, 0.64, 0.84),
     "TURNED": (0.50, 0.76, 0.66),
     "PRINTED": (0.93, 0.68, 0.35),
@@ -32,7 +34,7 @@ LAYOUT_GAP = 15.0
 
 
 def tag_group(tag: str) -> str:
-    return tag if tag in ("SHEET", "MACHINED", "TURNED", "PRINTED") else "BOUGHT"
+    return tag if tag in ("SHEET", "TUBE", "MACHINED", "TURNED", "PRINTED") else "BOUGHT"
 
 
 @dataclass
@@ -43,6 +45,8 @@ class SceneItem:
     shape: TopoDS_Shape
     provenance: dict[str, Any] = field(default_factory=dict)
     offset: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    flat: bool = False  # showing a sheet metal part's flat pattern instead of the folded part
+    overlay: TopoDS_Shape | None = None  # extra lines drawn on top (the flat pattern's bend lines)
 
     def trsf(self) -> gp_Trsf:
         t = gp_Trsf()
@@ -84,3 +88,15 @@ def items_from_results(results: list[dict[str, Any]]) -> list[SceneItem]:
             )
         )
     return out
+
+
+def flat_variant(item: SceneItem, result: dict[str, Any]) -> SceneItem:
+    """The flat-pattern view of a sheet metal part (its blank and bend lines), or the item itself."""
+    from ..geometry import read_brep
+
+    flat = result.get("flat") or {}
+    if not flat.get("brep"):
+        return item
+    overlay = read_brep(flat["bend_lines"]) if flat.get("bend_lines") else None
+    return SceneItem(name=item.name, kind=item.kind, tag=item.tag, shape=read_brep(flat["brep"]),
+                     provenance=item.provenance, flat=True, overlay=overlay)

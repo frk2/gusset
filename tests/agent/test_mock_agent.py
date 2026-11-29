@@ -46,7 +46,7 @@ def test_selection_is_sent_with_message_and_via_tool(qtbot, demo_project, fake_c
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: w.session.status is not None, timeout=20000)
     click_point(w, "base_plate", (25, 0, 8))
-    click_point(w, "bracket", (1.5, 0, 20), toggle=True)
+    click_point(w, "bracket", (0, 10, 20), toggle=True)  # outer face of the wall
     ids = [r["id"] for r in w.controller.selection]
     assert len(ids) == 2
     run_turn(qtbot, w, "what is my selection?")
@@ -76,3 +76,30 @@ def test_part_without_provenance_is_rejected(qtbot, demo_project, fake_cli):
     assert "missing provenance header" in log["tool_calls"][0]["result"]
     assert "bad" not in w.items
     assert "rejected" in w.agent.transcript_text()
+
+
+def test_sheet_bracket_fixes_dfm_and_exports_dxf(qtbot, demo_project, fake_cli, evidence_dir):
+    """The agent loop sees DFM errors in new_part's result, reads dfm(), fixes the part, exports the DXF."""
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    run_turn(qtbot, w, "make a 2 mm 5052 sheet metal L-bracket, 40 mm flanges, two Ø5.5 holes on each flange")
+    qtbot.waitUntil(lambda: "l_bracket" in w.items, timeout=30000)
+    log = read_log(fake_cli)[-1]
+    calls = [c["tool"] for c in log["tool_calls"]]
+    assert calls == ["list_project", "new_part", "dfm", "edit_part", "export"], calls
+    assert not any(c["is_error"] for c in log["tool_calls"])
+    first = log["tool_calls"][1]["result"]["part"]["dfm"]
+    assert first["errors"] == 2 and {f["rule"] for f in first["findings"]} >= {"sheet.hole_to_bend"}
+    dfm = log["tool_calls"][2]["result"]
+    assert {r["rule"] for r in dfm["rules"]} >= {"sheet.bend_radius", "sheet.hole_to_bend", "sheet.flat_pattern"}
+    assert any(f["refs"] and f["refs"][0]["geometry"]["type"] == "cylinder" for f in dfm["findings"])
+    fixed = log["tool_calls"][3]["result"]["part"]
+    assert fixed["dfm"]["errors"] == 0 and fixed["provenance"]["tag"] == "SHEET"
+    export = log["tool_calls"][4]["result"]
+    assert [f["path"] for f in export["files"]] == ["exports/l_bracket-flat.dxf"]
+    assert (demo_project / "exports" / "l_bracket-flat.dxf").is_file()
+    item = w.items["l_bracket"]
+    assert item["dfm_summary"]["errors"] == 0 and "✓ DFM" in w.tree.tag_of("l_bracket")
+    assert "DFM clean" in w.agent.transcript_text()
+    w.tree.setCurrentItem(w.tree.rows["l_bracket"])
+    capture_window(w, w.viewer, evidence_dir / "agent-mock-bracket.png")

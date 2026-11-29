@@ -4,22 +4,17 @@ from build123d import *
 from gusset import SheetMetal, made
 
 PART = made(
-    process=SheetMetal(material="5052-H32", thickness=1.5, bend_radius=1.5),
+    process=SheetMetal(material="5052-H32", thickness=1.6),  # 0.063" gauge; R1.6 and K 0.4 from stock
     description="L bracket, one 90 degree bend",
 )
 
-T, R, W = 1.5, 1.5, 30
-BASE, HEIGHT = 40, 30
+W, BASE, HEIGHT = 30, 40, 30
 
-with BuildPart() as bracket:
-    Box(BASE, W, T, align=(Align.MIN, Align.CENTER, Align.MIN))
-    Box(T, W, HEIGHT, align=(Align.MIN, Align.CENTER, Align.MIN))
-    y_edges = bracket.edges().filter_by(Axis.Y)
-    inner = y_edges.filter_by_position(Axis.X, T - 0.01, T + 0.01).filter_by_position(Axis.Z, T - 0.01, T + 0.01)
-    fillet(inner, radius=R)
-    outer = bracket.edges().filter_by(Axis.Y).filter_by_position(Axis.X, -0.01, 0.01).filter_by_position(Axis.Z, -0.01, 0.01)
-    fillet(outer, radius=R + T)
-    with Locations((28, -8, 0), (28, 8, 0)):
-        Cylinder(2.75, T, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
+sm = PART.builder()
+# base flange: 40 x 30 in XY, the bend edge on +X at x = 0 (outside mold line)
+base = sm.base_flange(Rectangle(BASE, W, align=(Align.MAX, Align.CENTER)))
+wall = sm.edge_flange(base, "+x", length=HEIGHT)  # 30 mm tall outside, 90 degrees up, r = 1.6
+sm.hole(5.5, at=[(-28, -8), (-28, 8)], on=base)  # two M5 clearance holes in the base
+sm.hole(8.5, at=(0, 18), on=wall)  # shaft clearance in the wall, 18 mm above the base
 
-result = bracket.part
+result = sm.part()

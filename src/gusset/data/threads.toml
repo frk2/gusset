@@ -1,0 +1,73 @@
+# ISO metric threads: major diameter, pitch and tap drill (mm), used for tapped holes on
+# machined parts and threads on turned parts. "M5" is the coarse thread; fine threads are
+# written "M8x1".
+
+["M2"]
+major = 2.0
+pitch = 0.4
+tap_drill = 1.6
+
+["M2.5"]
+major = 2.5
+pitch = 0.45
+tap_drill = 2.05
+
+["M3"]
+major = 3.0
+pitch = 0.5
+tap_drill = 2.5
+
+["M4"]
+major = 4.0
+pitch = 0.7
+tap_drill = 3.3
+
+["M5"]
+major = 5.0
+pitch = 0.8
+tap_drill = 4.2
+
+["M6"]
+major = 6.0
+pitch = 1.0
+tap_drill = 5.0
+
+["M8"]
+major = 8.0
+pitch = 1.25
+tap_drill = 6.8
+
+["M8x1"]
+major = 8.0
+pitch = 1.0
+tap_drill = 7.0
+
+["M10"]
+major = 10.0
+pitch = 1.5
+tap_drill = 8.5
+
+["M10x1.25"]
+major = 10.0
+pitch = 1.25
+tap_drill = 8.8
+
+["M12"]
+major = 12.0
+pitch = 1.75
+tap_drill = 10.2
+
+["M12x1.5"]
+major = 12.0
+pitch = 1.5
+tap_drill = 10.5
+
+["M16"]
+major = 16.0
+pitch = 2.0
+tap_drill = 14.0
+
+["M20"]
+major = 20.0
+pitch = 2.5
+tap_drill = 17.5

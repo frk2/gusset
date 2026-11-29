@@ -3,7 +3,9 @@
 Checks gusset.toml, every part file's provenance header and every component's
 ``component.toml`` without running part code. With ``--build`` it also builds
 everything in the kernel worker, which validates the declared process
-parameters and that each part produces a shape. Exit code 1 on any error.
+parameters, that each part's result comes from its process's builder, and
+reports each part's DFM counts. Exit code 1 on any provenance or build error
+(DFM findings are reported, not failures here).
 """
 
 from __future__ import annotations
@@ -48,6 +50,8 @@ def validate_project(root: str | Path, build: bool = False) -> dict[str, Any]:
         for entry in report["items"]:
             item = built.get(entry["name"], {})
             entry["tag"] = (item.get("provenance") or {}).get("tag", entry.get("tag"))
+            if item.get("dfm_summary") is not None:
+                entry["dfm"] = item["dfm_summary"]
             if not item.get("ok"):
                 entry.update(ok=False, error=item.get("error", "not built"))
     report["ok"] = all(e["ok"] for e in report["items"])
@@ -68,7 +72,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{'OK ' if rep['ok'] else 'ERR'} {rep['project']}" + (f": {rep['error']}" if rep.get("error") else ""))
             for e in rep["items"]:
                 mark = "ok " if e["ok"] else "ERR"
-                print(f"  {mark} {e['kind']:9} {e['name']:16} {e.get('tag', '')}  {e.get('error', '')}")
+                dfm = e.get("dfm")
+                note = f"DFM {dfm['errors']} error(s), {dfm['warnings']} warning(s)" if dfm else ""
+                print(f"  {mark} {e['kind']:9} {e['name']:16} {e.get('tag', ''):9} {note}  {e.get('error', '')}")
     return 0 if all(r["ok"] for r in reports) else 1
 
 

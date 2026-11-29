@@ -15,16 +15,18 @@ from pathlib import Path
 from typing import Any
 
 from .kernel.client import KernelClient, KernelError
+from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
 from .provenance import ProvenanceError
 
 PART_TEMPLATE_HINT = (
-    "A part file starts with its provenance header, then build123d code, and assigns the final "
-    "shape to `result`:\n\n"
+    "A part file starts with its provenance header, builds with its process's builder "
+    "(PART.builder()) and assigns the builder's part to `result`:\n\n"
     "from build123d import *\n"
     "from gusset import made, Machined\n\n"
-    'PART = made(process=Machined(material="6061-T6"))\n\n'
-    "with BuildPart() as p:\n    Box(60, 40, 5)\n\nresult = p.part\n"
+    'PART = made(process=Machined(material="6061-T6", stock=(60, 40, 6), min_tool_diameter=6))\n\n'
+    "m = PART.builder()\nm.stock()\ntop = m.setup(\"top\", \"+Z\")\ntop.face(1)\n"
+    "top.drill(5.5, through=True, at=[(-24, -14), (24, 14)])\n\nresult = m.part()\n"
 )
 
 
@@ -49,8 +51,21 @@ def item_summary(item: dict[str, Any]) -> dict[str, Any]:
             out["traceback"] = item["traceback"]
     if item.get("warnings"):
         out["warnings"] = item["warnings"]
+    if "dfm_summary" in item:
+        out["dfm"] = {**item["dfm_summary"], "findings": [compact_finding(f) for f in item.get("dfm", [])]}
+        if item.get("dfm_error"):
+            out["dfm"]["error"] = item["dfm_error"]
+    if item.get("process_info"):
+        out["process_info"] = item["process_info"]
     if item.get("log"):
         out["log"] = item["log"][-2000:]
+    return out
+
+
+def compact_finding(f: dict[str, Any]) -> dict[str, Any]:
+    """A DFM finding without the geometry signatures (refs become ids)."""
+    out = {k: f[k] for k in ("rule", "severity", "message", "measured", "limit", "unit") if k in f}
+    out["refs"] = [r["id"] for r in f.get("refs", [])]
     return out
 
 
@@ -62,6 +77,7 @@ class ProjectService:
         self.listeners: list[Callable[[dict[str, Any]], None]] = []
         self._lock = threading.RLock()
         self.project = load_project(self.root)
+        data.set_project(self.root)
 
     # ----------------------------------------------------------------- build
     def regen(self, parts: list[str] | None = None) -> dict[str, Any]:
@@ -158,6 +174,105 @@ class ProjectService:
         shutil.move(str(path), history / f"{name}.{time.strftime('%Y%m%d-%H%M%S')}.deleted.py")
         self.regen([])
         return {"deleted": name}
+
+    def dfm(self, part: str) -> dict[str, Any]:
+        """The DFM results of a part's last build, rule by rule."""
+        from .processes.rules import SEVERITY_RANK, rules_for
+
+        self._part_path(part, must_exist=True)
+        item = self.results.get(part)
+        if item is None:
+            self.regen([part])
+            item = self.results.get(part)
+        if item is None or not item.get("ok"):
+            raise ServiceError(f"part {part!r} does not build: {(item or {}).get('error', 'not built')}")
+        prov = item.get("provenance") or {}
+        findings = item.get("dfm", [])
+        rules = []
+        for rule in rules_for(prov.get("process", "")):
+            mine = [f for f in findings if f["rule"] == rule.id]
+            worst = min((f["severity"] for f in mine), key=lambda s: SEVERITY_RANK[s], default=None)
+            rules.append({"rule": rule.id, "title": rule.title, "status": worst or "pass"})
+        return {
+            "part": part,
+            "process": prov.get("process"),
+            "tag": prov.get("tag"),
+            "summary": item.get("dfm_summary", {}),
+            "findings": findings,
+            "rules": rules,
+            "process_info": item.get("process_info", {}),
+            **({"error": item["dfm_error"]} if item.get("dfm_error") else {}),
+        }
+
+    def export(self, part: str, kind: str = "all") -> dict[str, Any]:
+        """Write a part's manufacturing files to exports/ (kind: all, step, dxf, bend_table,
+        setup_sheet, drawing, 3mf, stl)."""
+        self._part_path(part, must_exist=True)
+        try:
+            out = self.kernel.export(self.root, part, kind)
+        except KernelError as exc:
+            raise ServiceError(str(exc)) from exc
+        for f in out["files"]:
+            path = Path(f["path"]).resolve()
+            f["path"] = path.relative_to(self.root).as_posix() if path.is_relative_to(self.root) else str(path)
+        return out
+
+    def materials(self, query: str = "", process: str | None = None) -> dict[str, Any]:
+        """Materials and their stock (sheet gauges, tubes) for a process: Gusset's materials, the
+        OSH Cut stock catalog and the project's materials.toml. ``query`` filters by name, alias,
+        code or family."""
+        if process is not None and process not in data.PROCESS_KINDS:
+            raise ServiceError(f"process must be one of {', '.join(data.PROCESS_KINDS)}")
+        try:
+            found = data.find_materials(query, process)
+        except ProvenanceError as exc:
+            raise ServiceError(str(exc)) from exc
+        out = []
+        for m in found:
+            entry: dict[str, Any] = {"name": m["name"], "family": m["family"], "processes": m["processes"]}
+            if m["aliases"]:
+                entry["aliases"] = m["aliases"][:6]
+            if m.get("code"):
+                entry["code"] = m["code"]
+            entry["source"] = "project" if m.get("project") else (m["vendor"] or "gusset")
+            if process in (None, "sheet_metal") and m["sheet"]:
+                entry["sheet"] = [{k: r[k] for k in ("t", "label", "bend", "radius", "k", "flange", "min_hole")
+                                   if r.get(k) is not None} for r in m["sheet"]]
+            if process in (None, "tube") and m["tube"]:
+                entry["tube"] = [{k: r[k] for k in ("shape", "size", "wall", "label", "bends", "max_length")
+                                  if r.get(k) is not None} for r in m["tube"]]
+            if process in (None, "turned") and m["bars"]:
+                entry["bars"] = m["bars"]
+            out.append(entry)
+        return {"count": len(out), "materials": out,
+                "note": "sizes are mm; tube size is [od] or [x, y]; tube bends list the tooling's centreline "
+                        "radius and minimum straight. define_material adds your own."}
+
+    def define_material(self, name: str, family: str | None = None, processes: list[str] | None = None,
+                        aliases: list[str] | None = None, sheet: list[dict[str, Any]] | None = None,
+                        tube: list[dict[str, Any]] | None = None, bars: list[float] | None = None) -> dict[str, Any]:
+        """Add or replace a material in the project's materials.toml (any material, sheet thickness
+        or tube profile the user can source), then rebuild every part."""
+        import tomllib
+
+        if not (isinstance(name, str) and name.strip()):
+            raise ServiceError("define_material needs a name")
+        path = self.root / data.PROJECT_FILE
+        try:
+            doc = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except tomllib.TOMLDecodeError as exc:
+            raise ServiceError(f"{data.PROJECT_FILE}: {exc}") from exc
+        mats = dict(doc.get("material", {}))
+        entry = {k: v for k, v in (("family", family), ("processes", processes), ("aliases", aliases),
+                                   ("sheet", sheet), ("tube", tube), ("bars", bars)) if v is not None}
+        mats[name.strip()] = entry
+        try:
+            data.validate_materials({"material": {k: dict(v) for k, v in mats.items()}})
+        except ProvenanceError as exc:
+            raise ServiceError(str(exc)) from exc
+        path.write_text(data.dump_materials(mats), encoding="utf-8")
+        built = self.regen()
+        return {"material": name.strip(), "path": data.PROJECT_FILE, "definition": entry, **built}
 
     # --------------------------------------------------------------- helpers
     def _part_path(self, name: str, must_exist: bool) -> Path:

@@ -12,4 +12,9 @@ with BuildPart() as knob:
     with PolarLocations(15, 12):
         Cylinder(1.5, 12, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
 
-result = knob.part
+p = PART.builder()
+p.solid(knob.part)
+p.orient("+Z")  # printed flat face down, the shaft bore opening on the bed
+p.settings(supports=False, printer="generic_fdm")
+
+result = p.part()

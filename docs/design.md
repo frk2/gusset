@@ -406,7 +406,10 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
 - **Search** (`catalog/search.py`, offline): the query is read for a thread (`M4`), a length (`x 12`),
   `10 mm bore`, `26 mm OD`, `NEMA 17`, `5 mm shaft`, a designation (`6000-2RS`, `608`, `CLS-M4-1`,
   `2020`), seal words and category nouns; every entry is scored on them and on keywords, with the
-  common series first. A result that misses what was asked is marked `unmatched`. Agent tool
+  common series first. A result that misses what was asked is marked `unmatched`; a stated size the
+  catalog has nothing near (more than 15 % and 2 mm away, e.g. a 75 mm bore when ISO 15 stops at 50) ranks
+  the nearest size first and is marked `far`, and the panel then says "Not in the built-in catalog: search
+  McMaster in Gusset" and puts the vendor sections first. Agent tool
   `catalog_search`; the Components panel.
 - **Drop in** (`place`): the component (a catalog entry, a My library entry `lib:<name>` or a
   component the project has; an identical catalog component is reused), an instance and, with a
@@ -485,7 +488,9 @@ Code: `src/gusset/vendors/` (`base.py` the interface, `registry.py`, `settings.p
   (`/components/<name>/model.step`; `component.toml` stays committed), and a project opened without it
   (a clone) offers a re-fetch by part number, through the API when configured, else in the in-app
   browser at the product page (the download goes back into the same component, frames and spec
-  unchanged). `may_cache_globally = false`: nothing outside the project (API data in
+  unchanged). Until then the component is a state, not an error: "model not downloaded" in amber in the
+  tree, the DFM panel and IN THIS PROJECT; its instance is placed from its `[frames]` (joints and DOF
+  count) and left out of the interference checks. `may_cache_globally = false`: nothing outside the project (API data in
   `.gusset/vendors/<id>/`, the STEP cache in `.gusset/cache/`). `agent_may_fetch = false`: the agent's
   vendor_lookup/vendor_fetch_cad are refused (the user's own Get STEP is not).
 - **In-app browser** (`app/vendor_browser.py`, Qt WebEngine): a dock with back, forward, reload, the

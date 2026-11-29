@@ -176,8 +176,15 @@ def test_search_ranks_the_expected_entries(evidence_dir):
     shaft = search("8 mm shaft", limit=2)
     assert {r["family"] for r in shaft} == {"shaft_round", "shaft_dcut"} and all(r["specs"]["diameter"] == 8 for r in shaft)
     # something the built-in catalog does not have: the nearest come back marked unmatched
-    miss = search("6215-2RS bearing 75 mm bore", limit=2)
+    miss = search("6215-2RS bearing 75 mm bore", limit=4)
     assert miss[0].get("unmatched")
+    # nothing near a 75 mm bore (ISO 15 stops at 50): the nearest bore first, marked far
+    assert [r["specs"]["bore"] for r in miss] == [50, 50, 50, 50], miss
+    assert all(r["far"] == "bore 75 mm (the nearest here is 50 mm)" for r in miss)
+    near = search("bearing 26 mm bore", limit=2)  # 1 mm off: nearest first, not far
+    assert near[0]["specs"]["bore"] == 25 and not near[0].get("far")
+    od = search("bearing 33 mm od", limit=1)
+    assert od[0]["specs"]["od"] in (32, 35) and not od[0].get("far")
     out["6215-2RS bearing 75 mm bore"] = [{"id": r["id"], "unmatched": r.get("unmatched")} for r in miss]
     _save(evidence_dir, "catalog-search.json", out)
 
@@ -396,6 +403,8 @@ def test_catalog_search_tool_gives_the_vendor_paths(service):
     mc = {v["vendor"]: v for v in miss["vendors"]}["mcmaster"]
     assert mc["browse_url_text"] == "https://www.mcmaster.com/6215-2RS%20bearing%2075%20mm%20bore/"
     assert mc["api"].startswith("API not configured") and "results" not in mc
+    assert miss["not_in_catalog"] == "Not in the built-in catalog: nothing near bore 75 mm (the nearest here is 50 mm)."
+    assert miss["note"].startswith(miss["not_in_catalog"])
 
 
 def test_mcmaster_helpers_build_text_only():

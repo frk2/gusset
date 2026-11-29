@@ -3,7 +3,7 @@ from __future__ import annotations
 from gusset.app.window import MainWindow
 
 
-def open_window(qtbot, project, wait_ms: int = 60000, count: int = 6) -> MainWindow:
+def open_window(qtbot, project, wait_ms: int = 60000, count: int = 7) -> MainWindow:
     window = MainWindow()
     qtbot.addWidget(window)
     window.show()

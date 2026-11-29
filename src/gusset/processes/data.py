@@ -1,7 +1,10 @@
-"""DFM data: materials, sheet gauges, bend radii, tool sets, threads, bar stock, printers.
+"""DFM data: materials, stock (sheet gauges and tubes), tool sets, threads, bar stock, printers.
 
 The limits that the DFM rules check live in TOML files in ``gusset/data``, not in code.
-This module only reads them (no build123d), so the UI and the agent prompt can use it too.
+Stock comes from vendor stock files (``stock_<vendor>.toml``, generated from the vendor's
+catalog) and from the open project's own ``materials.toml``, where a user defines any
+material, sheet thickness or tube profile. This module only reads them (no build123d), so
+the UI and the agent prompt can use it too.
 """
 
 from __future__ import annotations
@@ -11,15 +14,26 @@ import math
 import re
 import tomllib
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
-FILES = ("materials", "sheet_metal", "pem", "machining", "threads", "turning", "printing")
+from ..provenance import ProvenanceError
+
+FILES = ("materials", "sheet_metal", "tube", "pem", "machining", "threads", "turning", "printing")
+STOCK_FILES = ("stock_oshcut",)
+PROJECT_FILE = "materials.toml"
+PROCESS_KINDS = ("sheet_metal", "tube", "machined", "turned", "printed")
+TUBE_SHAPES = ("round", "square", "rectangular", "custom")
+
+
+class MaterialError(ProvenanceError):
+    """A project's materials.toml is invalid."""
 
 
 @functools.cache
 def load(name: str) -> dict[str, Any]:
     """The parsed ``gusset/data/<name>.toml``."""
-    if name not in FILES:
+    if name not in FILES + STOCK_FILES:
         raise KeyError(f"unknown data file {name!r}")
     text = resources.files("gusset.data").joinpath(f"{name}.toml").read_text(encoding="utf-8")
     return tomllib.loads(text)
@@ -29,61 +43,381 @@ def _norm(name: str) -> str:
     return re.sub(r"[\s_\-]+", "", str(name).strip().lower())
 
 
+# ------------------------------------------------------------- project materials
+
+_project_root: Path | None = None
+
+
+def set_project(root: str | Path | None) -> None:
+    """Use ``<root>/materials.toml`` (if any) on top of Gusset's data. The kernel calls this
+    before it runs a project's parts; ``None`` goes back to Gusset's data alone."""
+    global _project_root
+    _project_root = Path(root).resolve() if root is not None else None
+
+
+def project_root() -> Path | None:
+    return _project_root
+
+
+def _project_key() -> tuple[str, int] | None:
+    if _project_root is None:
+        return None
+    path = _project_root / PROJECT_FILE
+    try:
+        return (str(path), path.stat().st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _number(where: str, v: Any, *, positive: bool = True) -> float:
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or (positive and v <= 0):
+        raise MaterialError(f"{where} must be a positive number, got {v!r}")
+    return float(v)
+
+
+_SHEET_KEYS = {"t", "label", "tol", "bend", "radius", "k", "flange", "flange_obtuse", "tap", "countersink",
+               "min_hole", "min_hole_rec", "max"}
+_TUBE_KEYS = {"shape", "size", "wall", "label", "corner_radius", "max_length", "seam", "bends"}
+_MATERIAL_KEYS = {"family", "aliases", "processes", "sheet", "tube", "bars", "stock"}
+
+
+def validate_materials(doc: dict[str, Any], where: str = PROJECT_FILE) -> dict[str, dict[str, Any]]:
+    """Check a project's materials.toml (parsed) and return its ``[material.*]`` tables.
+    Anything invalid is a ``MaterialError``, never ignored."""
+    extra = set(doc) - {"material"}
+    if extra:
+        raise MaterialError(f"{where}: unknown table(s) {', '.join(sorted(extra))}; use [material.\"<name>\"]")
+    mats = doc.get("material", {})
+    if not isinstance(mats, dict):
+        raise MaterialError(f"{where}: [material] must be a table of materials")
+    for name, info in mats.items():
+        w = f"{where}: material {name!r}"
+        if not isinstance(info, dict):
+            raise MaterialError(f"{w} must be a table")
+        bad = set(info) - _MATERIAL_KEYS
+        if bad:
+            raise MaterialError(f"{w}: unknown key(s) {', '.join(sorted(bad))}")
+        for key in ("family",):
+            if key in info and not (isinstance(info[key], str) and info[key].strip()):
+                raise MaterialError(f"{w}: {key} must be a non-empty string")
+        for key in ("aliases", "stock"):
+            if key in info and not (isinstance(info[key], list) and all(isinstance(a, str) for a in info[key])):
+                raise MaterialError(f"{w}: {key} must be a list of strings")
+        procs = info.get("processes", [])
+        if not isinstance(procs, list) or any(p not in PROCESS_KINDS for p in procs):
+            raise MaterialError(f"{w}: processes must be a list of {', '.join(PROCESS_KINDS)}")
+        for i, row in enumerate(info.get("sheet", [])):
+            rw = f"{w} sheet[{i}]"
+            if not isinstance(row, dict) or "t" not in row:
+                raise MaterialError(f"{rw} needs t (thickness, mm)")
+            bad = set(row) - _SHEET_KEYS
+            if bad:
+                raise MaterialError(f"{rw}: unknown key(s) {', '.join(sorted(bad))}")
+            for key in ("t", "radius", "flange", "flange_obtuse", "min_hole", "min_hole_rec"):
+                if key in row:
+                    _number(f"{rw}.{key}", row[key])
+            if "k" in row and not (0 < _number(f"{rw}.k", row["k"]) < 1):
+                raise MaterialError(f"{rw}.k must be in (0, 1)")
+        for i, row in enumerate(info.get("tube", [])):
+            rw = f"{w} tube[{i}]"
+            if not isinstance(row, dict):
+                raise MaterialError(f"{rw} must be a table")
+            bad = set(row) - _TUBE_KEYS
+            if bad:
+                raise MaterialError(f"{rw}: unknown key(s) {', '.join(sorted(bad))}")
+            if row.get("shape") not in TUBE_SHAPES[:3]:
+                raise MaterialError(f"{rw}.shape must be round, square or rectangular")
+            size = row.get("size")
+            size = [size] if isinstance(size, (int, float)) and not isinstance(size, bool) else size
+            if not isinstance(size, list) or len(size) != (1 if row["shape"] == "round" else 2):
+                raise MaterialError(f"{rw}.size must be [od] for round tube or [x, y] otherwise")
+            for v in size:
+                _number(f"{rw}.size", v)
+            row["size"] = [float(v) for v in size]
+            _number(f"{rw}.wall", row.get("wall"))
+            for key in ("corner_radius", "max_length"):
+                if key in row:
+                    _number(f"{rw}.{key}", row[key])
+            for j, b in enumerate(row.get("bends", [])):
+                if not isinstance(b, dict) or set(b) - {"radius", "min_straight"}:
+                    raise MaterialError(f"{rw}.bends[{j}] must be {{ radius = <clr>, min_straight = <mm> }}")
+                _number(f"{rw}.bends[{j}].radius", b.get("radius"))
+                _number(f"{rw}.bends[{j}].min_straight", b.get("min_straight"))
+        for v in info.get("bars", []):
+            _number(f"{w} bars", v)
+    return mats
+
+
+def _toml_value(v: Any) -> str:
+    import json
+
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(float(v)) if not float(v).is_integer() else f"{float(v):.1f}"
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{k} = {_toml_value(x)}" for k, x in v.items() if x is not None) + " }"
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    raise MaterialError(f"cannot write {v!r} to {PROJECT_FILE}")
+
+
+def dump_materials(mats: dict[str, dict[str, Any]]) -> str:
+    """A project materials.toml for ``mats`` (canonical name -> table)."""
+    import json
+
+    lines = ["# Project materials and stock: Gusset reads this on top of its own data and the OSH Cut",
+             "# stock catalog. Lengths are mm. See docs/design.md (Materials and stock).", ""]
+    for name, info in mats.items():
+        lines.append(f"[material.{json.dumps(name, ensure_ascii=False)}]")
+        for key in ("family", "aliases", "processes", "stock", "bars"):
+            if info.get(key) not in (None, []):
+                lines.append(f"{key} = {_toml_value(info[key])}")
+        for key in ("sheet", "tube"):
+            if info.get(key):
+                lines.append(f"{key} = [")
+                lines += [f"  {_toml_value(r)}," for r in info[key]]
+                lines.append("]")
+        lines.append("")
+    return "\n".join(lines)
+
+
+@functools.lru_cache(maxsize=8)
+def _project_materials(key: tuple[str, int] | None) -> dict[str, dict[str, Any]]:
+    if key is None:
+        return {}
+    path = Path(key[0])
+    try:
+        doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise MaterialError(f"{PROJECT_FILE}: {e}") from e
+    return validate_materials(doc)
+
+
+def project_materials() -> dict[str, dict[str, Any]]:
+    """The open project's ``[material.*]`` tables (validated), or ``{}``."""
+    return _project_materials(_project_key())
+
+
 # ------------------------------------------------------------------ materials
 
 
-@functools.cache
-def _material_index() -> dict[str, str]:
-    index: dict[str, str] = {}
-    for canonical, info in load("materials")["material"].items():
-        index[_norm(canonical)] = canonical
-        for alias in info.get("aliases", []):
-            index.setdefault(_norm(alias), canonical)
-    return index
+def _rows(info: dict[str, Any], key: str, source: str) -> list[dict[str, Any]]:
+    return [{**r, "stock": source} for r in info.get(key, [])]
+
+
+@functools.lru_cache(maxsize=8)
+def _materials(key: tuple[str, int] | None) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    """All materials (canonical name -> merged info) and the name/alias index."""
+    mats: dict[str, dict[str, Any]] = {}
+    names: dict[str, str] = {}  # normalized name -> canonical (names win over aliases)
+    aliases: dict[str, str] = {}
+
+    def new(name: str, info: dict[str, Any], vendor: str | None = None) -> dict[str, Any]:
+        m = {"name": name, "family": info.get("family"), "aliases": list(info.get("aliases", [])),
+             "processes": list(info.get("processes", [])), "sheet": [], "tube": [], "bars": [],
+             "stock": list(info.get("stock", [])), "vendor": vendor, "code": info.get("code")}
+        mats[name] = m
+        names.setdefault(_norm(name), name)
+        return m
+
+    for name, info in load("materials")["material"].items():
+        new(name, info)
+    linked: dict[str, list[str]] = {}
+    for name, m in mats.items():
+        for vendor_name in m["stock"]:
+            linked.setdefault(vendor_name, []).append(name)
+
+    alloy_count: dict[str, int] = {}
+    for stock_file in STOCK_FILES:
+        for info in load(stock_file)["material"].values():
+            a = _norm(info.get("alloy", ""))
+            alloy_count[a] = alloy_count.get(a, 0) + 1
+    for stock_file in STOCK_FILES:
+        doc = load(stock_file)
+        vendor = doc.get("source", {}).get("vendor", stock_file)
+        for name, info in doc["material"].items():
+            procs = [p for p, k in (("sheet_metal", "sheet"), ("tube", "tube")) if info.get(k)]
+            m = mats.get(name) or new(name, {**info, "processes": procs}, vendor)
+            for k in ("sheet", "tube"):
+                m[k] += _rows(info, k, name)
+            for target in linked.get(name, []):
+                t = mats[target]
+                for k in ("sheet", "tube"):
+                    t[k] += _rows(info, k, name)
+                for p in procs:
+                    if p not in t["processes"]:
+                        t["processes"].append(p)
+                t["vendor"] = t["vendor"] or vendor
+            if info.get("code"):
+                aliases.setdefault(_norm(info["code"]), name)
+            if info.get("alloy") and alloy_count.get(_norm(info["alloy"])) == 1:
+                aliases.setdefault(_norm(info["alloy"]), name)
+
+    for name, m in list(mats.items()):
+        for a in m["aliases"]:
+            aliases.setdefault(_norm(a), name)
+
+    if key is not None:
+        for name, info in _project_materials(key).items():
+            target = names.get(_norm(name)) or aliases.get(_norm(name))
+            m = mats[target] if target else new(name, info)
+            if target:
+                if info.get("family"):
+                    m["family"] = info["family"]
+                m["processes"] += [p for p in info.get("processes", []) if p not in m["processes"]]
+            m["project"] = True
+            for k in ("sheet", "tube"):
+                m[k] = _rows(info, k, "project") + m[k]
+            m["bars"] = [float(v) for v in info.get("bars", [])] + m["bars"]
+            for k in ("sheet", "tube"):
+                if m[k] and {"sheet": "sheet_metal", "tube": "tube"}[k] not in m["processes"]:
+                    m["processes"].append({"sheet": "sheet_metal", "tube": "tube"}[k])
+            for a in info.get("aliases", []):
+                names[_norm(a)] = m["name"]
+            names[_norm(name)] = m["name"]
+    index = {**aliases, **names}
+    return mats, index
+
+
+def materials() -> dict[str, dict[str, Any]]:
+    """Every known material: canonical name -> info (family, processes, aliases, sheet and tube
+    stock rows, bar sizes)."""
+    return _materials(_project_key())[0]
 
 
 def material(name: str) -> tuple[str | None, dict[str, Any]]:
-    """``(canonical name, info)`` of a material, or ``(None, {})`` when it is not listed."""
-    canonical = _material_index().get(_norm(name))
+    """``(canonical name, info)`` of a material, or ``(None, {})`` when no data lists it."""
+    mats, index = _materials(_project_key())
+    canonical = index.get(_norm(name))
     if canonical is None:
         return None, {}
-    return canonical, dict(load("materials")["material"][canonical])
+    return canonical, mats[canonical]
 
 
 def family(name: str) -> str | None:
     return material(name)[1].get("family")
 
 
-def known_materials(process: str | None = None) -> list[str]:
-    mats = load("materials")["material"]
-    return [k for k, v in mats.items() if process is None or process in v.get("processes", [])]
+def known_materials(process: str | None = None, *, vendor: bool = True) -> list[str]:
+    """Canonical names of the materials for ``process``. ``vendor=False`` leaves out the
+    vendor-named stock materials that are not linked to a Gusset material."""
+    mats = materials()
+    return [k for k, v in mats.items()
+            if (process is None or process in v["processes"])
+            and (vendor or not v["vendor"] or v["name"] in load("materials")["material"] or v.get("project"))]
+
+
+def find_materials(query: str = "", process: str | None = None) -> list[dict[str, Any]]:
+    """Materials whose name, alias, code or family contains ``query`` (all when empty)."""
+    q = _norm(query)
+    out = []
+    for name, m in materials().items():
+        if process and process not in m["processes"]:
+            continue
+        hay = [name, m.get("family") or "", m.get("code") or "", *m["aliases"]]
+        if q and not any(q in _norm(h) for h in hay):
+            continue
+        out.append(m)
+    return out
 
 
 # ---------------------------------------------------------------- sheet metal
 
 
+def _sheet_factors(canonical: str | None, fam: str | None) -> dict[str, Any]:
+    data = load("sheet_metal")
+    out: dict[str, Any] = dict(data["defaults"])
+    out.update(data.get("family", {}).get(fam or "", {}))
+    out.update(data.get("material", {}).get(canonical or "", {}))
+    return out
+
+
+def _gauge_match(rows: list[dict[str, Any]], t: float, default_tol: float) -> dict[str, Any] | None:
+    best = None
+    for r in rows:
+        plus, minus = (r["tol"] if r.get("tol") else (default_tol, default_tol))
+        d = t - r["t"]
+        if -minus - 1e-9 <= d <= plus + 1e-9 and (best is None or abs(d) < abs(t - best["t"])):
+            best = r
+    return best
+
+
 def sheet_limits(material_name: str, thickness: float) -> dict[str, Any]:
     """Limits for one sheet material and thickness.
 
-    Returns the factors from ``[defaults]`` (overridden per material) plus ``gauge`` (the
-    matching stock row or None), ``gauges`` (the material's stock thicknesses),
-    ``min_radius`` and ``min_flange`` for this thickness.
+    Returns the factors (``[defaults]``, then the family's, then the material's) plus
+    ``gauge`` (the matching stock row, or None), ``gauges`` (the material's stock thicknesses),
+    ``bendable``, ``k_factor``, ``min_radius``, ``min_flange``, ``min_flange_obtuse``,
+    ``min_hole`` and ``min_hole_rec`` for this thickness.
     """
-    data = load("sheet_metal")
-    out: dict[str, Any] = dict(data["defaults"])
-    canonical, _ = material(material_name)
-    mat = data.get("material", {}).get(canonical or "", {})
-    out.update({k: v for k, v in mat.items() if k != "gauges"})
-    rows = mat.get("gauges", [])
-    out["gauges"] = [r["t"] for r in rows]
-    tol = out["gauge_tolerance"]
-    row = next((r for r in rows if abs(r["t"] - thickness) <= tol), None)
+    canonical, info = material(material_name)
+    out = _sheet_factors(canonical, info.get("family"))
+    rows = sorted(info.get("sheet", []), key=lambda r: r["t"])
+    t = float(thickness)
+    row = _gauge_match(rows, t, out["gauge_tolerance"])
+    out["gauges"] = sorted({r["t"] for r in rows})
+    out["gauge_rows"] = rows
     out["gauge"] = row
-    t = thickness
-    out["min_radius"] = row["min_radius"] if row else round(out["min_bend_radius_factor"] * t, 3)
-    out["min_flange"] = row["min_flange"] if row else round(out["min_flange_factor"] * t + out["min_radius"], 3)
     out["material"] = canonical
+    row = row or {}
+    out["bendable"] = bool(row.get("bend", True))
+    if row.get("k"):
+        out["k_factor"] = float(row["k"])
+    out["min_radius"] = float(row["radius"]) if row.get("radius") else round(out["min_bend_radius_factor"] * t, 3)
+    out["min_flange"] = (float(row["flange"]) if row.get("flange")
+                         else round(out["min_flange_factor"] * t + out["min_radius"], 3))
+    out["min_flange_obtuse"] = (float(row["flange_obtuse"]) if row.get("flange_obtuse")
+                                else round(out["min_flange"] * out["obtuse_flange_factor"], 3))
+    if row.get("min_hole"):
+        out["min_hole"] = float(row["min_hole"])
+        out["min_hole_rec"] = float(row.get("min_hole_rec") or row["min_hole"])
+    else:
+        out["min_hole"] = out["min_hole_rec"] = round(out["min_hole_factor"] * t, 3)
+    out["max_blank"] = tuple(row["max"]) if row.get("max") else None
     return out
+
+
+# ----------------------------------------------------------------------- tube
+
+
+def tube_limits() -> dict[str, Any]:
+    return dict(load("tube")["limits"])
+
+
+def _size_list(shape: str, size: Any) -> list[float]:
+    if isinstance(size, (int, float)):
+        return [float(size)] if shape == "round" else [float(size), float(size)]
+    vals = [float(v) for v in size]
+    if shape == "square" and len(vals) == 1:
+        vals = vals * 2
+    return vals
+
+
+def tube_label(shape: str, size: Any, wall: float) -> str:
+    vals = _size_list(shape, size)
+    if shape == "round":
+        return f"Ø{vals[0]:g} x {wall:g} wall"
+    return f"{vals[0]:g} x {vals[1]:g} x {wall:g} wall"
+
+
+def tube_stock(material_name: str, shape: str, size: Any, wall: float) -> dict[str, Any]:
+    """The stock tube matching a profile: ``{"row": <stock row or None>, "rows": [...same
+    shape...], "material": canonical}``. Square tubes compare as rectangles either way round."""
+    canonical, info = material(material_name)
+    tol = tube_limits()["size_tolerance"]
+    want = sorted(_size_list(shape, size)) if shape != "custom" else []
+    rows = [r for r in info.get("tube", []) if r["shape"] == shape]
+    row = None
+    for r in rows:
+        got = sorted(_size_list(r["shape"], r["size"]))
+        if len(got) == len(want) and all(abs(a - b) <= tol for a, b in zip(got, want, strict=True)) \
+                and abs(r["wall"] - wall) <= tol:
+            row = r
+            break
+    return {"row": row, "rows": rows, "material": canonical}
 
 
 def pem(part_number: str) -> tuple[str, dict[str, Any]] | None:
@@ -144,8 +478,14 @@ def turning() -> dict[str, Any]:
     return {**data["limits"], "bars": list(data["bar"]["diameters"])}
 
 
-def is_stock_bar(diameter: float) -> bool:
-    return any(math.isclose(diameter, d, abs_tol=1e-6) for d in load("turning")["bar"]["diameters"])
+def bar_sizes(material_name: str | None = None) -> list[float]:
+    """Stocked bar diameters: turning.toml's plus the material's own ``bars`` (materials.toml)."""
+    extra = material(material_name)[1].get("bars", []) if material_name else []
+    return sorted({*load("turning")["bar"]["diameters"], *extra})
+
+
+def is_stock_bar(diameter: float, material_name: str | None = None) -> bool:
+    return any(math.isclose(diameter, d, abs_tol=1e-6) for d in bar_sizes(material_name))
 
 
 # -------------------------------------------------------------------- printing

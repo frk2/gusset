@@ -5,5 +5,6 @@ units = "mm"
 [defaults]
 machined = "6061-T6"
 sheet_metal = "5052-H32"
+tube = "6063-T52"
 turned = "303 stainless"
 printed = "PETG"

@@ -96,7 +96,7 @@ def test_invalid_operation_is_a_builder_error(kernel, project):
 def test_demo_project_is_dfm_clean(kernel, demo_project):
     items = kernel.build(demo_project)["items"]
     parts = [i for i in items if i["kind"] == "part"]
-    assert len(parts) == 4
+    assert len(parts) == 5
     for item in parts:
         assert item["ok"], item.get("error")
         assert item["dfm_summary"]["errors"] == 0, (item["name"], item["dfm"])
@@ -119,3 +119,51 @@ def test_violations_project_fires_every_rule(kernel, tmp_path, evidence_dir):
     report = {i["name"]: [{k: f.get(k) for k in ("rule", "severity", "message", "measured", "limit")}
                           | {"refs": [r["id"] for r in f["refs"]]} for f in i["dfm"]] for i in items}
     (evidence_dir / "dfm-violations.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+
+
+TUBE = 'from build123d import *\nfrom gusset import made, Tube\nPART = made(process=Tube({params}))\ntb = PART.builder()\n{body}\nresult = tb.part()\n'
+CHROMOLY = 'material="4130", profile="round", size=25.4, wall=1.651'
+
+
+def test_tube_developed_length_and_corner_points(kernel, project):
+    """A 3D centreline: two 90 degree bends, the second out of plane. The developed length is the
+    corner-to-corner length minus 2 tangents per bend plus the arcs: L = sum(legs) - 4 R + pi R."""
+    body = "tb.centerline([(0, 0, 0), (0, 0, 300), (300, 0, 300), (300, 300, 300)])"
+    item = build(kernel, project, "rail", TUBE.format(params=CHROMOLY, body=body))
+    assert item["ok"], item.get("error")
+    info = item["process_info"]
+    r = 76.2  # the stock's tooling radius
+    import math
+
+    assert info["cut_length"] == pytest.approx(900 - 4 * r + math.pi * r, abs=1e-3)
+    assert [(b["angle"], b["rotate"]) for b in info["bends"]] == [(90.0, 0.0), (90.0, 90.0)]
+    assert info["stock"] == '1" OD x 0.065" wall'
+    bb = item["metrics"]["bbox"]
+    assert bb["max"][0] == pytest.approx(300 + 12.7, abs=1e-3) and bb["max"][1] == pytest.approx(300, abs=1e-3)
+    # volume: annulus area times the developed length (Pappus holds for the torus sections)
+    area = math.pi / 4 * (25.4**2 - (25.4 - 2 * 1.651) ** 2)
+    assert item["metrics"]["volume"] == pytest.approx(area * info["cut_length"], rel=1e-6)
+    assert item["dfm_summary"]["errors"] == 0, item["dfm"]
+
+
+def test_tube_bend_frame_carries_square_profile(kernel, project):
+    """Square tube keeps its faces square to the bend plane through an out-of-plane bend."""
+    body = "tb.straight(100)\ntb.bend(90, radius=80)\ntb.straight(100)\ntb.bend(90, rotate=90, radius=80)\ntb.straight(100)"
+    item = build(kernel, project, "sq", TUBE.format(params='material="6063-T52", profile="square", size=25.4, wall=1.5748', body=body))
+    assert item["ok"], item.get("error")
+    import math
+
+    w = 1.5748
+    r = 2 * w  # no stock corner radius for this tube: tube.toml's 2 w outside, r - w inside
+    area = (25.4**2 - (4 - math.pi) * r**2) - ((25.4 - 2 * w) ** 2 - (4 - math.pi) * (r - w) ** 2)
+    assert item["metrics"]["solids"] == 1 and item["metrics"]["valid"]
+    # Pappus: the section's centroid is on the centreline, so volume = area x developed length
+    assert item["metrics"]["volume"] == pytest.approx(area * item["process_info"]["cut_length"], rel=1e-6)
+    assert any(f["rule"] == "tube.bend_tooling" for f in item["dfm"])  # square tube is not bent
+
+
+def test_tube_operation_errors(kernel, project):
+    item = build(kernel, project, "bad", TUBE.format(params=CHROMOLY, body="tb.straight(100)\ntb.hole(5, at=150)"))
+    assert not item["ok"] and item["error_kind"] == "builder" and "outside the tube" in item["error"]
+    item = build(kernel, project, "bad2", TUBE.format(params=CHROMOLY, body="tb.straight(100)\ntb.bend(90, radius=10)"))
+    assert not item["ok"] and "more than half the tube" in item["error"]

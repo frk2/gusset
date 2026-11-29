@@ -16,7 +16,7 @@ SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}
 @dataclass(frozen=True)
 class Rule:
     id: str
-    process: str  # sheet_metal | machined | turned | printed | common
+    process: str  # sheet_metal | tube | machined | turned | printed | common
     title: str
     severity: str  # the highest severity the rule reports
     check: str  # what it checks, for the agent and the DFM panel
@@ -24,14 +24,19 @@ class Rule:
 
 _RULES = [
     Rule("common.material", "common", "Known material", "warning",
-         "The material is in Gusset's material data, so its limits apply (otherwise generic limits are used)."),
+         "The material is in Gusset's material data (materials.toml, the OSH Cut stock catalog or the "
+         "project's materials.toml), so its limits apply (otherwise generic limits are used)."),
     # sheet metal
     Rule("sheet.uniform_thickness", "sheet_metal", "Uniform thickness", "error",
          "Every flat face of the folded part is exactly the declared sheet thickness from its opposite face."),
     Rule("sheet.gauge", "sheet_metal", "Stock gauge", "warning",
-         "The thickness is a stock gauge of the material (sheet_metal.toml)."),
+         "The thickness is a stock gauge of the material, within the gauge's tolerance (OSH Cut stock or the "
+         "project's materials.toml)."),
+    Rule("sheet.bendable", "sheet_metal", "Gauge can be bent", "error",
+         "A part with bends uses a gauge the press brake bends (OSH Cut does not bend every gauge, for example "
+         "armor plate or the thickest aluminum)."),
     Rule("sheet.bend_radius", "sheet_metal", "Minimum bend radius", "error",
-         "Each bend's inside radius is at least the material minimum for the thickness (>= t by default)."),
+         "Each bend's inside radius is at least the radius the gauge's tooling makes (>= t without gauge data)."),
     Rule("sheet.bend_relief", "sheet_metal", "Bend relief", "error",
          "A bend that ends inside the sheet has a relief cut at that end, at least t wide and past the bend line."),
     Rule("sheet.hole_to_bend", "sheet_metal", "Hole to bend distance", "error",
@@ -39,15 +44,32 @@ _RULES = [
     Rule("sheet.hole_to_edge", "sheet_metal", "Hole to edge distance", "warning",
          "Holes keep >= 1 t from the part's outer edge."),
     Rule("sheet.flange_length", "sheet_metal", "Minimum flange length", "error",
-         "Each flange is long enough for the press brake die (>= 4 t + inside radius, per gauge)."),
+         "Each flange is long enough for the press brake die (the gauge's minimum flange; >= 4 t + inside "
+         "radius without gauge data; longer for bends past 90 deg)."),
     Rule("sheet.hole_diameter", "sheet_metal", "Minimum hole diameter", "error",
-         "Punched or laser-cut holes are at least t in diameter."),
+         "Laser-cut holes are at least the gauge's minimum (error) and recommended (warning) diameter; >= t "
+         "without gauge data."),
     Rule("sheet.pem", "sheet_metal", "PEM hardware", "error",
          "Self-clinching hardware is a known part, the sheet is thick enough for it and its hole keeps the "
          "minimum centreline-to-edge distance."),
     Rule("sheet.flat_pattern", "sheet_metal", "Flat pattern", "error",
          "The flat blank, unfolded from the bends and K-factor, does not overlap itself; its size and bend "
          "deductions are reported as a note."),
+    # tube
+    Rule("tube.stock", "tube", "Stock tube", "warning",
+         "The profile, size and wall are a stock tube of the material (OSH Cut stock or the project's "
+         "materials.toml); a custom section is noted."),
+    Rule("tube.bend_tooling", "tube", "Bend tooling", "error",
+         "Each bend uses a centreline radius the stock tube has rotary-draw tooling for (round tube only)."),
+    Rule("tube.bend_spacing", "tube", "Straight between bends", "error",
+         "Straights between bends and at both ends are at least the tooling's minimum (1.5 D without tooling "
+         "data), so the bender can clamp."),
+    Rule("tube.length", "tube", "Fits the stick", "error",
+         "The developed cut length fits the stock stick length."),
+    Rule("tube.hole_to_bend", "tube", "Cut to bend distance", "error",
+         "Laser-cut holes and slots keep at least 1 D from every bend's tangent line."),
+    Rule("tube.hole_size", "tube", "Minimum cut size", "error",
+         "Laser-cut holes and slots are at least the wall thickness wide."),
     # machined
     Rule("machined.internal_radius", "machined", "Internal corner radius", "error",
          "Internal corners along a setup's tool axis have a radius >= the smallest tool's radius "

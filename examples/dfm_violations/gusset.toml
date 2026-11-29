@@ -6,5 +6,6 @@ description = "Every DFM rule fires at least once here. Each part's docstring li
 [defaults]
 machined = "6061-T6"
 sheet_metal = "5052-H32"
+tube = "4130 steel"
 turned = "303 stainless"
 printed = "PETG"

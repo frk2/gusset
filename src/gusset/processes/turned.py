@@ -414,7 +414,7 @@ class TurnedBuilder(ProcessBuilder):
             out.append(Finding("turned.bar_stock", "error",
                                f"largest diameter Ø{fmt(dmax)} does not fit the Ø{fmt(p.bar_diameter)} bar",
                                measured=dmax, limit=p.bar_diameter, faces=self._cyl_faces(R)))
-        if not data.is_stock_bar(p.bar_diameter):
+        if not data.is_stock_bar(p.bar_diameter, p.material):
             bars = lim["bars"]
             up = [b for b in bars if b >= p.bar_diameter]
             out.append(Finding("turned.bar_size", "warning",

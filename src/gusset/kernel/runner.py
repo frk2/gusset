@@ -170,6 +170,9 @@ def export_part(root: str, name: str, kind: str, out_dir: str | None = None) -> 
     if builder.process.kind == "sheet_metal":
         out["flat_size"] = list(builder.flat_size())
         out["bends"] = builder.bend_table()
+    elif builder.process.kind == "tube":
+        out["cut_length"] = round(builder.length, 3)
+        out["bends"] = builder.bend_table()
     return out
 
 
@@ -210,6 +213,9 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
 
 
 def _prepare(project: Project) -> None:
+    from ..processes import data
+
+    data.set_project(project.root)  # the project's own materials.toml, if any
     sys_path_entry = str(project.root)
     if sys_path_entry not in sys.path:
         sys.path.insert(0, sys_path_entry)

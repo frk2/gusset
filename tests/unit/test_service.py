@@ -13,7 +13,7 @@ def service(kernel, demo_project):
 
 def test_list_project(service):
     out = service.list_project()
-    assert [p["name"] for p in out["parts"]] == ["base_plate", "bracket", "knob", "shaft"]
+    assert [p["name"] for p in out["parts"]] == ["base_plate", "bracket", "handle", "knob", "shaft"]
     assert all(p["ok"] for p in out["parts"] + out["components"])
     assert out["parts"][0]["provenance"]["tag"] == "MACHINED"
 
@@ -59,3 +59,40 @@ def test_delete_part(service, demo_project):
     service.delete_part("plate")
     assert "plate" not in service.results
     assert not (demo_project / "parts" / "plate.py").exists()
+
+
+def test_materials_lookup(service):
+    out = service.materials("chromoly", "tube")
+    assert [m["name"] for m in out["materials"]] == ["4130 steel"]
+    tubes = out["materials"][0]["tube"]
+    assert any(t["label"] == '1" OD x 0.065" wall' and t["bends"] for t in tubes)
+    assert "sheet" not in out["materials"][0]  # only the asked process's stock
+    sheet = service.materials("5052", "sheet_metal")["materials"]
+    assert sheet[0]["sheet"][0]["t"] == pytest.approx(0.508)
+    with pytest.raises(ServiceError, match="process must be"):
+        service.materials("", "welded")
+
+
+TI_PART = '''from build123d import *
+from gusset import made, SheetMetal
+PART = made(process=SheetMetal(material="ti64", thickness=1.0))
+sm = PART.builder()
+base = sm.base_flange(Rectangle(40, 30, align=(Align.MAX, Align.CENTER)))
+sm.edge_flange(base, "+x", length=20)
+result = sm.part()
+'''
+
+
+def test_define_material_writes_materials_toml_and_rebuilds(service, demo_project):
+    out = service.new_part("ti_bracket", TI_PART)
+    rules = {f["rule"] for f in out["part"]["dfm"]["findings"]}
+    assert "common.material" in rules  # unknown until the project defines it
+    out = service.define_material("Ti 6Al-4V", family="titanium", aliases=["ti64"], processes=["sheet_metal"],
+                                  sheet=[{"t": 1.0, "radius": 3.0, "k": 0.45, "flange": 8.0}])
+    assert out["path"] == "materials.toml" and (demo_project / "materials.toml").is_file()
+    part = next(i for i in out["built"] if i["name"] == "ti_bracket")
+    assert part["dfm"]["errors"] == part["dfm"]["warnings"] == 0, part["dfm"]
+    assert part["process_info"]["bends"][0]["inside_radius"] == 3.0
+    with pytest.raises(ServiceError, match="shape must be"):
+        service.define_material("Bad", tube=[{"shape": "hex", "size": [10], "wall": 1}])
+    assert "Bad" not in (demo_project / "materials.toml").read_text(encoding="utf-8")

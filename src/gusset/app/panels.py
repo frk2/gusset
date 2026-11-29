@@ -32,6 +32,16 @@ def provenance_detail(prov: dict[str, Any]) -> str:
     if process == "sheet_metal":
         text = f"{mat} · {prov.get('thickness')} mm"
         return text + (f" · r{prov['bend_radius']}" if prov.get("bend_radius") else "")
+    if process == "tube":
+        size = prov.get("size")
+        if prov.get("profile") == "round":
+            dims = f"Ø{size:g}"
+        elif isinstance(size, list):
+            dims = " × ".join(f"{v:g}" for v in size)
+        else:
+            dims = f"{size:g} sq" if size else "custom"
+        wall = f" × {prov['wall']:g} wall" if prov.get("wall") else ""
+        return f"{mat} · {prov.get('profile')} tube {dims}{wall}"
     if process == "machined":
         text = f"{mat} · {prov.get('axes', 3)}-axis · Ø{prov.get('min_tool_diameter')} tool"
         return text
@@ -157,9 +167,15 @@ def process_info_line(prov: dict[str, Any], info: dict[str, Any]) -> str:
         w, h = info.get("flat_size", [0, 0])
         hw = info.get("hardware") or []
         text = f"flat {w:.2f} × {h:.2f} mm · {len(info.get('bends', []))} bend(s) · K {info.get('k_factor', 0):g}"
+        if info.get("gauge"):
+            text += f" · gauge {info['gauge']}"
         if hw:
             text += " · " + ", ".join(f"{x['quantity']}× {x['part_number']}" for x in hw)
         return text
+    if kind == "tube":
+        stock = info.get("stock") or "not a stock tube"
+        return (f"cut length {info.get('cut_length', 0):.1f} mm · {len(info.get('bends', []))} bend(s) · "
+                f"{len(info.get('features', []))} laser cut(s) · {stock}")
     if kind == "machined":
         setups = ", ".join(f"{s['name']} {s['approach']}" for s in info.get("setups", []))
         stock = " × ".join(f"{v:g}" for v in info.get("stock", []))

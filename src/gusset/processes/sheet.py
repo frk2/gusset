@@ -608,6 +608,8 @@ class SheetMetalBuilder(ProcessBuilder):
             "thickness": self.t,
             "k_factor": self.k,
             "default_inside_radius": self.default_radius,
+            "gauge": (self.limits["gauge"] or {}).get("label"),
+            "stock": (self.limits["gauge"] or {}).get("stock"),
             "regions": [r.name for r in self.regions],
             "flat_size": [w, h],
             "bends": self.bend_table(),
@@ -753,10 +755,24 @@ class SheetMetalBuilder(ProcessBuilder):
 
         # stock gauge
         if lim["gauges"] and lim["gauge"] is None:
-            near = min(lim["gauges"], key=lambda g: abs(g - t))
+            near = min(lim["gauge_rows"], key=lambda g: abs(g["t"] - t))
+            label = f" ({near['label']})" if near.get("label") else ""
             out.append(Finding("sheet.gauge", "warning",
-                               f"{fmt(t)} mm is not a stock gauge of {lim['material']}; nearest is {fmt(near)} mm",
-                               measured=t, limit=near))
+                               f"{fmt(t)} mm is not a stock gauge of {lim['material']}; nearest is "
+                               f"{fmt(near['t'])} mm{label}", measured=t, limit=near["t"]))
+        elif lim["material"] and not lim["gauges"]:
+            out.append(Finding("sheet.gauge", "warning",
+                               f"{lim['material']} has no sheet stock in Gusset's data (OSH Cut and the project's "
+                               "materials.toml); define the gauge in materials.toml if you can source it",
+                               measured=t, unit="mm"))
+
+        if self.bends and not lim["bendable"]:
+            g = lim["gauge"]
+            out.append(Finding("sheet.bendable", "error",
+                               f"{g.get('label') or fmt(g['t']) + ' mm'} {g.get('stock', lim['material'])} is not bent "
+                               f"on the press brake; make the part flat or choose a gauge that bends",
+                               measured=t, limit="bendable", unit="mm",
+                               faces=geom.unique([f for b in self.bends for f in self._bend_faces(b)])))
 
         min_r = float(lim["min_radius"])
         for bend in self.bends:
@@ -789,7 +805,7 @@ class SheetMetalBuilder(ProcessBuilder):
                                        f"before the bend line ({fmt(bend.setback)} mm from the edge)",
                                        measured=bend.relief_depth, limit=bend.setback, faces=faces))
             # flange length
-            need = float(lim["min_flange"])
+            need = float(lim["min_flange"] if bend.angle <= 90 + 1e-6 else lim["min_flange_obtuse"])
             if bend.length < need - 1e-6 and bend.child is not None:
                 out.append(Finding("sheet.flange_length", "error",
                                    f"{bend.child.name}: flange is {fmt(bend.length)} mm long; the press brake needs at "
@@ -797,7 +813,7 @@ class SheetMetalBuilder(ProcessBuilder):
                                    measured=bend.length, limit=need, faces=self._skin_faces(bend.child) + faces))
 
         # holes
-        min_hole = lim["min_hole_factor"] * t
+        min_hole, min_hole_rec = float(lim["min_hole"]), float(lim["min_hole_rec"])
         h2b = lim["hole_to_bend_factor"] * t
         h2e = lim["hole_to_edge_factor"] * t
         for region in self.regions:
@@ -816,9 +832,14 @@ class SheetMetalBuilder(ProcessBuilder):
                     out += self._pem_findings(region, hole, outer_edges, hole_faces)
                 if hole.diameter < min_hole - 1e-6:
                     out.append(Finding("sheet.hole_diameter", "error",
-                                       f"{region.name}: Ø{fmt(hole.diameter)} hole is smaller than the sheet thickness "
-                                       f"({fmt(t)} mm); it cannot be punched or cut cleanly",
+                                       f"{region.name}: Ø{fmt(hole.diameter)} hole is below the {fmt(min_hole)} mm "
+                                       f"minimum for {fmt(t)} mm sheet; it cannot be cut cleanly",
                                        measured=hole.diameter, limit=min_hole, faces=hole_faces))
+                elif hole.diameter < min_hole_rec - 1e-6:
+                    out.append(Finding("sheet.hole_diameter", "warning",
+                                       f"{region.name}: Ø{fmt(hole.diameter)} hole is below the recommended "
+                                       f"{fmt(min_hole_rec)} mm for {fmt(t)} mm sheet",
+                                       measured=hole.diameter, limit=min_hole_rec, faces=hole_faces))
                 for bend, p0, p1 in lines:
                     line = Edge.make_line((*p0, 0), (*p1, 0))
                     dist = circle.distance_to(line)

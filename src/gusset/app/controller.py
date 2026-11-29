@@ -17,7 +17,8 @@ from ..kernel.client import KernelClient
 from ..service import ProjectService, ServiceError
 from .scene import items_from_results
 
-AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export")
+AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
+               "define_material")
 
 
 class _Job(QRunnable):

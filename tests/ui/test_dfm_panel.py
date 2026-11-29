@@ -14,7 +14,7 @@ def _row_index(w, rule):
 
 
 def test_tree_shows_dfm_counts(qtbot, violations_project, fake_cli):
-    w = open_window(qtbot, violations_project, count=7)
+    w = open_window(qtbot, violations_project, count=11)
     for name, item in w.items.items():
         s = item["dfm_summary"]
         text = w.tree.tag_of(name)
@@ -24,19 +24,19 @@ def test_tree_shows_dfm_counts(qtbot, violations_project, fake_cli):
 
 
 def test_panel_lists_results_by_severity(qtbot, violations_project, fake_cli):
-    w = open_window(qtbot, violations_project, count=7)
+    w = open_window(qtbot, violations_project, count=11)
     w.tree.setCurrentItem(w.tree.rows["sheet_bends"])
     panel = w.process_panel
     severities = [f["severity"] for f in panel.rows]
     assert severities == sorted(severities, key=["error", "warning", "info"].index)
     assert severities[0] == "error" and "warning" in severities and "info" in severities
     text = panel.toPlainText()
-    assert "DFM: 9 error(s)" in text and "sheet.hole_to_bend" in text and "2.05 / 4.25 mm" in text
+    assert "DFM: 9 error(s)" in text and "sheet.hole_to_bend" in text and "1.9 / 4.625 mm" in text
     assert panel.findings.topLevelItem(0).text(0).startswith("✗")
 
 
 def test_clicking_a_result_highlights_its_faces(qtbot, violations_project, fake_cli, evidence_dir):
-    w = open_window(qtbot, violations_project, count=7)
+    w = open_window(qtbot, violations_project, count=11)
     w.tree.setCurrentItem(w.tree.rows["sheet_bends"])
     panel = w.process_panel
     i = _row_index(w, "sheet.hole_to_bend")
@@ -61,6 +61,15 @@ def test_clicking_a_result_highlights_its_faces(qtbot, violations_project, fake_
     assert core.highlights and all("/edge/" in ref for ref, _ in core.highlights)
     core.fit_to(["machined_block"])
     capture_window(w, w.viewer, evidence_dir / "ui-dfm-highlight-edges.png")
+    # a tube finding: the bend that crowds a laser-cut hole
+    w.tree.setCurrentItem(w.tree.rows["tube_rail"])
+    assert "4130 steel · round tube Ø25.4 × 1.651 wall" in w.process_panel.toPlainText()
+    i = _row_index(w, "tube.hole_to_bend")
+    w.process_panel.activate(i)
+    refs = w.process_panel.rows[i]["refs"]
+    assert [ref for ref, _ in core.highlights] == [r["id"] for r in refs] and len(refs) >= 2
+    core.fit_to(["tube_rail"])
+    capture_window(w, w.viewer, evidence_dir / "ui-dfm-highlight-tube.png")
     # a regeneration clears stale highlights
     w.viewer.set_items(w.scene_items)
     assert core.highlights == []
@@ -82,7 +91,7 @@ def test_flat_pattern_toggle(qtbot, demo_project, fake_cli, evidence_dir):
     size = bbox(flat.shape)["size"]
     want = w.items["bracket"]["flat"]["size"]
     assert size[0] == pytest.approx(want[0], abs=1e-3) and size[1] == pytest.approx(want[1], abs=1e-3)
-    assert size[2] == pytest.approx(1.5, abs=1e-6)
+    assert size[2] == pytest.approx(1.6, abs=1e-6)
     assert "flat pattern" in w.statusBar().currentMessage()
     capture_window(w, w.viewer, evidence_dir / "ui-flat-pattern.png")
     # selecting the flat part picks the body only, marked as the flat view

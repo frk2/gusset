@@ -7,10 +7,10 @@ from tests.conftest import BAD_PROJECT
 def test_example_builds(kernel, demo_project):
     out = kernel.build(demo_project)
     items = {i["name"]: i for i in out["items"]}
-    assert set(items) == {"base_plate", "bracket", "knob", "shaft", "bearing_6000", "screw_m5x12"}
+    assert set(items) == {"base_plate", "bracket", "handle", "knob", "shaft", "bearing_6000", "screw_m5x12"}
     assert all(i["ok"] for i in items.values()), [i.get("error") for i in items.values()]
     tags = {k: v["provenance"]["tag"] for k, v in items.items()}
-    assert tags == {"base_plate": "MACHINED", "bracket": "SHEET", "knob": "PRINTED", "shaft": "TURNED",
+    assert tags == {"base_plate": "MACHINED", "bracket": "SHEET", "handle": "TUBE", "knob": "PRINTED", "shaft": "TURNED",
                     "bearing_6000": "BOUGHT", "screw_m5x12": "BOUGHT"}
 
 

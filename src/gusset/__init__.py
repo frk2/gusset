@@ -9,8 +9,8 @@ builder::
     ...
     result = m.part()
 
-The builder classes (``SheetMetalBuilder``, ``MachinedBuilder``, ``TurnedBuilder``,
-``PrintedBuilder``) load on first use, since they need build123d.
+The builder classes (``SheetMetalBuilder``, ``TubeBuilder``, ``MachinedBuilder``,
+``TurnedBuilder``, ``PrintedBuilder``) load on first use, since they need build123d.
 """
 
 from .provenance import (
@@ -20,6 +20,7 @@ from .provenance import (
     Printed,
     ProvenanceError,
     SheetMetal,
+    Tube,
     Turned,
     made,
 )
@@ -28,6 +29,7 @@ __version__ = "0.1.0"
 
 _LAZY = {
     "SheetMetalBuilder": "gusset.processes.sheet",
+    "TubeBuilder": "gusset.processes.tube",
     "MachinedBuilder": "gusset.processes.machined",
     "TurnedBuilder": "gusset.processes.turned",
     "PrintedBuilder": "gusset.processes.printed",
@@ -54,6 +56,8 @@ __all__ = [
     "ProvenanceError",
     "SheetMetal",
     "SheetMetalBuilder",
+    "Tube",
+    "TubeBuilder",
     "Turned",
     "TurnedBuilder",
     "made",

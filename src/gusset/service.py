@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .kernel.client import KernelClient, KernelError
+from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
 from .provenance import ProvenanceError
 
@@ -76,6 +77,7 @@ class ProjectService:
         self.listeners: list[Callable[[dict[str, Any]], None]] = []
         self._lock = threading.RLock()
         self.project = load_project(self.root)
+        data.set_project(self.root)
 
     # ----------------------------------------------------------------- build
     def regen(self, parts: list[str] | None = None) -> dict[str, Any]:
@@ -214,6 +216,63 @@ class ProjectService:
             path = Path(f["path"]).resolve()
             f["path"] = path.relative_to(self.root).as_posix() if path.is_relative_to(self.root) else str(path)
         return out
+
+    def materials(self, query: str = "", process: str | None = None) -> dict[str, Any]:
+        """Materials and their stock (sheet gauges, tubes) for a process: Gusset's materials, the
+        OSH Cut stock catalog and the project's materials.toml. ``query`` filters by name, alias,
+        code or family."""
+        if process is not None and process not in data.PROCESS_KINDS:
+            raise ServiceError(f"process must be one of {', '.join(data.PROCESS_KINDS)}")
+        try:
+            found = data.find_materials(query, process)
+        except ProvenanceError as exc:
+            raise ServiceError(str(exc)) from exc
+        out = []
+        for m in found:
+            entry: dict[str, Any] = {"name": m["name"], "family": m["family"], "processes": m["processes"]}
+            if m["aliases"]:
+                entry["aliases"] = m["aliases"][:6]
+            if m.get("code"):
+                entry["code"] = m["code"]
+            entry["source"] = "project" if m.get("project") else (m["vendor"] or "gusset")
+            if process in (None, "sheet_metal") and m["sheet"]:
+                entry["sheet"] = [{k: r[k] for k in ("t", "label", "bend", "radius", "k", "flange", "min_hole")
+                                   if r.get(k) is not None} for r in m["sheet"]]
+            if process in (None, "tube") and m["tube"]:
+                entry["tube"] = [{k: r[k] for k in ("shape", "size", "wall", "label", "bends", "max_length")
+                                  if r.get(k) is not None} for r in m["tube"]]
+            if process in (None, "turned") and m["bars"]:
+                entry["bars"] = m["bars"]
+            out.append(entry)
+        return {"count": len(out), "materials": out,
+                "note": "sizes are mm; tube size is [od] or [x, y]; tube bends list the tooling's centreline "
+                        "radius and minimum straight. define_material adds your own."}
+
+    def define_material(self, name: str, family: str | None = None, processes: list[str] | None = None,
+                        aliases: list[str] | None = None, sheet: list[dict[str, Any]] | None = None,
+                        tube: list[dict[str, Any]] | None = None, bars: list[float] | None = None) -> dict[str, Any]:
+        """Add or replace a material in the project's materials.toml (any material, sheet thickness
+        or tube profile the user can source), then rebuild every part."""
+        import tomllib
+
+        if not (isinstance(name, str) and name.strip()):
+            raise ServiceError("define_material needs a name")
+        path = self.root / data.PROJECT_FILE
+        try:
+            doc = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except tomllib.TOMLDecodeError as exc:
+            raise ServiceError(f"{data.PROJECT_FILE}: {exc}") from exc
+        mats = dict(doc.get("material", {}))
+        entry = {k: v for k, v in (("family", family), ("processes", processes), ("aliases", aliases),
+                                   ("sheet", sheet), ("tube", tube), ("bars", bars)) if v is not None}
+        mats[name.strip()] = entry
+        try:
+            data.validate_materials({"material": {k: dict(v) for k, v in mats.items()}})
+        except ProvenanceError as exc:
+            raise ServiceError(str(exc)) from exc
+        path.write_text(data.dump_materials(mats), encoding="utf-8")
+        built = self.regen()
+        return {"material": name.strip(), "path": data.PROJECT_FILE, "definition": entry, **built}
 
     # --------------------------------------------------------------- helpers
     def _part_path(self, name: str, must_exist: bool) -> Path:

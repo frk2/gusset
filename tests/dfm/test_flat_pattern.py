@@ -23,9 +23,13 @@ def hand_flat(legs, t, r, k, angle=90.0):
     return sum(legs) - 2 * sb * n + ba * n, ba, sb
 
 
+# OSH Cut's 0.080" (2.032 mm) 5052-H32 gauge: the press brake makes R0.084" (2.1336 mm) at K 0.4.
+# A 2.0 mm part is within that gauge's tolerance, so it takes those values.
+STOCK_R, STOCK_K = 2.1336, 0.4
+
 CASES = [
     # t, r, k, angle, base A, flange B
-    (2.0, 2.0, None, 90, 40, 40),   # 5052-H32 K = 0.44 from the data file
+    (2.0, 2.0, None, 90, 40, 40),   # K = 0.4 from the stock gauge
     (1.5, 1.5, 0.40, 90, 40, 30),
     (3.0, 4.5, 0.50, 90, 60, 25),
     (2.0, 2.0, 0.44, 45, 50, 30),
@@ -53,7 +57,7 @@ def built(kernel, tmp_path_factory):
 def test_l_bracket_flat_length_matches_hand_calculation(built, i):
     _root, items = built
     t, r, k, angle, a, b = CASES[i]
-    k = k or 0.44
+    k = k or STOCK_K
     expect, ba, sb = hand_flat([a, b], t, r, k, angle)
     item = items[f"l{i}"]
     assert item["ok"], item.get("error")
@@ -74,7 +78,7 @@ def test_l_bracket_flat_length_matches_hand_calculation(built, i):
 def test_channel_flat_and_dxf(built, kernel):
     root, items = built
     item = items["channel"]
-    expect, _, _ = hand_flat([20, 40, 20], 2.0, 2.0, 0.44)
+    expect, _, _ = hand_flat([20, 40, 20], 2.0, STOCK_R, STOCK_K)  # radius and K from the gauge
     assert item["flat"]["size"] == pytest.approx([50, expect], abs=1e-3)
     out = kernel.export(root, "channel", "all")
     names = {f["name"] for f in out["files"]}
@@ -97,15 +101,15 @@ def test_channel_flat_and_dxf(built, kernel):
         assert abs(line.dxf.end.x - line.dxf.start.x) == pytest.approx(50, abs=1e-3)
     rows = list(csv.DictReader((root / "exports" / "channel-bends.csv").open()))
     assert [r["direction"] for r in rows] == ["up", "down"]
-    assert all(float(r["bend_allowance"]) == pytest.approx(math.pi / 2 * (2 + 0.44 * 2), abs=1e-3) for r in rows)
+    assert all(float(r["bend_allowance"]) == pytest.approx(math.pi / 2 * (STOCK_R + STOCK_K * 2), abs=1e-3) for r in rows)
 
 
 def test_evidence(built, evidence_dir):
     _root, items = built
     rows = []
     for i, (t, r, k, angle, a, b) in enumerate(CASES):
-        expect, ba, _ = hand_flat([a, b], t, r, k or 0.44, angle)
-        rows.append({"case": f"l{i}", "t": t, "r": r, "k": k or 0.44, "angle": angle, "legs": [a, b],
+        expect, ba, _ = hand_flat([a, b], t, r, k or STOCK_K, angle)
+        rows.append({"case": f"l{i}", "t": t, "r": r, "k": k or STOCK_K, "angle": angle, "legs": [a, b],
                      "hand_flat": round(expect, 4), "gusset_flat": items[f"l{i}"]["flat"]["size"][0],
                      "bend_allowance": round(ba, 4)})
     (evidence_dir / "flat-pattern-check.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")

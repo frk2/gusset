@@ -17,9 +17,9 @@ def test_standalone_server_tools(demo_project):
         async with Client(params) as client:
             names = {t.name for t in (await client.list_tools()).tools}
             assert {"list_project", "get_selection", "read_part", "new_part", "edit_part", "regen", "render_view",
-                    "dfm", "export"} <= names
+                    "dfm", "export", "materials", "define_material"} <= names
             listing = (await client.call_tool("list_project", {})).structured_content
-            assert len(listing["parts"]) == 4 and all(p["ok"] for p in listing["parts"])
+            assert len(listing["parts"]) == 5 and all(p["ok"] for p in listing["parts"])
             made = (await client.call_tool("new_part", {"name": "plate", "code": PLATE_CODE})).structured_content
             assert made["part"]["provenance"]["tag"] == "MACHINED"
             assert made["part"]["dfm"]["errors"] == 0
@@ -28,6 +28,13 @@ def test_standalone_server_tools(demo_project):
             assert all(r["status"] in ("pass", "info") for r in report["rules"])
             exported = (await client.call_tool("export", {"part": "bracket", "kind": "dxf"})).structured_content
             assert exported["files"][0]["path"] == "exports/bracket-flat.dxf"
+            tube = (await client.call_tool("dfm", {"part": "handle"})).structured_content
+            assert tube["tag"] == "TUBE" and tube["summary"]["errors"] == 0
+            assert {r["rule"] for r in tube["rules"]} >= {"tube.bend_tooling", "tube.bend_spacing"}
+            bends = (await client.call_tool("export", {"part": "handle", "kind": "bends"})).structured_content
+            assert [f["path"] for f in bends["files"]] == ["exports/handle-bends.csv", "exports/handle-bends.md"]
+            mats = (await client.call_tool("materials", {"query": "chromoly", "process": "tube"})).structured_content
+            assert mats["materials"][0]["name"] == "4130 steel" and mats["materials"][0]["tube"]
             bad_kind = await client.call_tool("export", {"part": "bracket", "kind": "3mf"})
             assert bad_kind.is_error
             sel = (await client.call_tool("get_selection", {})).structured_content

@@ -27,6 +27,7 @@ workspace Scratchpad "Gusset — design & mockups".
 ```
 my-mechanism/
   gusset.toml            # project name, units, default materials
+  materials.toml         # optional: the project's own materials, sheet gauges, tubes, bars
   assembly.py            # components, placements and joints
   parts/<name>.py        # made parts: provenance header + build123d code
   components/<name>/     # bought parts: component.toml + model.step (+ specs)
@@ -43,12 +44,13 @@ Made parts declare the process in the part file, before any geometry:
 ```python
 from gusset import made, SheetMetal
 PART = made(
-    process=SheetMetal(material="5052-H32", thickness=1.5, bend_radius=1.5),
+    process=SheetMetal(material="5052-H32", thickness=1.6),
 )
 ```
 
-`process` is one of `SheetMetal`, `Machined`, `Turned`, `Printed`. Each carries
-its own parameters (material, stock, machine/axes, smallest tool, printer
+`process` is one of `SheetMetal`, `Tube`, `Machined`, `Turned`, `Printed`. Every
+process names its `material` (required). Each carries its own parameters (sheet
+thickness, tube profile/size/wall, stock, machine/axes, smallest tool, printer
 technology, layer height and so on) and selects the builder and DFM rules for
 that part.
 
@@ -71,17 +73,17 @@ order_as = { vendor = "mcmaster", search = "6000-2RS" }
 ```
 
 The model tree, the BOM export and the agent all show provenance: process tag
-(SHEET / MACHINED / TURNED / PRINTED) for made parts, vendor and part number for
+(SHEET / TUBE / MACHINED / TURNED / PRINTED) for made parts, vendor and part number for
 bought parts.
 
 ## Processes
 
-| | Sheet metal | Machined | Turned | 3D printed |
-|---|---|---|---|---|
-| Builder | Flat blank + bends, flanges, tabs, PEM hardware | Stock block minus operations from named setups | Revolved profile on one axis + cross holes, flats, threads | Free solid + print orientation + settings |
-| Hard rules | Uniform thickness, bend radius ≥ t, bend relief, hole-to-bend ≥ 2.5t | Tool reach per setup, internal radius ≥ tool radius, min wall, tap depth | Max diameter ≤ bar stock, min groove width, undercut access | Overhang ≤ 45° or support, min wall, bridging span, hole compensation |
-| Outputs | STEP, flat-pattern DXF, bend table | STEP, setup sheet | STEP, turned-profile drawing | 3MF/STL in orientation |
-| Outside checks | OSH Cut / RMFG DFM and quote | later | later | slicer preview |
+| | Sheet metal | Tube | Machined | Turned | 3D printed |
+|---|---|---|---|---|---|
+| Builder | Flat blank + bends, flanges, tabs, PEM hardware | Round/square/rectangular/custom section along straights and bends (LRA) + laser cuts | Stock block minus operations from named setups | Revolved profile on one axis + cross holes, flats, threads | Free solid + print orientation + settings |
+| Hard rules | Uniform thickness, gauge's bend radius, bend relief, hole-to-bend ≥ 2.5t | Bend tooling radius, straight between bends, stick length, cuts ≥ 1 D from bends | Tool reach per setup, internal radius ≥ tool radius, min wall, tap depth | Max diameter ≤ bar stock, min groove width, undercut access | Overhang ≤ 45° or support, min wall, bridging span, hole compensation |
+| Outputs | STEP, flat-pattern DXF, bend table | STEP, LRA bend table + cut length | STEP, setup sheet | STEP, turned-profile drawing | 3MF/STL in orientation |
+| Outside checks | OSH Cut / RMFG DFM and quote | OSH Cut tube laser + bender | later | later | slicer preview |
 
 ## Process builders and DFM (M2)
 
@@ -95,6 +97,7 @@ from a builder, or from a builder of another process or other parameters, with
 | | Builder | Exports |
 |---|---|---|
 | Sheet metal | `base_flange(profile)`, `edge_flange(on, side, length=, angle=, inside_radius=, direction=, width=/inset=, relief=)`, `tab`, `cutout`, `hole`, `pem("CLS-M4-1", ...)`. A tree of flats joined by bends; the folded solid (bends are cylindrical shells r .. r + t) and the flat pattern (each bend becomes a strip one bend allowance long, `BA = angle (r + K t)`) both come from that construction. Flange `length` is the outside dimension from the parent's outer mold line. | `step`, `dxf` (CUT and dashed BEND layers), `bend_table` (CSV + Markdown) |
+| Tube | `straight(L)`, `bend(angle, rotate=, radius=)` (LRA: feed, rotation of the bend plane from the previous bend, angle; a rotary-draw bender's program) or `centerline(points, radius=)`; `place(loc)`. Laser cuts: `hole(d, at=, angle=, through=)`, `slot`, `cope(end, diameter, angle=, rotate=, offset=)` (fishmouth), `miter(end, angle)`, `cut(solid)`. Straights are extrusions and bends revolutions of the section in a material frame that the bend rotates, so square tube stays square through out-of-plane bends. `profile="custom"` takes `section(sketch)`. | `step`, `bends` (LRA CSV + Markdown with stock, cut length, cuts, corner points) |
 | Machined | `stock()`, `setup(name, approach)` with a work plane on the stock face the tool sees, then `face`, `pocket`, `profile`, `bore`, `drill`, `tap`, `chamfer`, `fillet`, `cut(solid)`. The part is the stock minus the operations; each operation keeps its setup. | `step`, `setup_sheet` (Markdown + JSON) |
 | Turned | Half-section in (r, z) about Z: `profile`/`steps`, `groove`, `bore`, `internal_groove`, `chamfer_end`, `thread` (metadata); then `cross_hole` and `flat` cut from the revolution. | `step`, `drawing` (SVG), `dxf` |
 | Printed | `solid(shape)`, `orient(build_direction)`, `settings(supports=, printer=, nozzle=)`. | `3mf`, `stl` (both in print orientation, on the bed), `step` |
@@ -104,11 +107,19 @@ DFM runs on every regeneration. A finding has a rule id, severity
 as selection references (the same `component/topology/index` the viewer uses).
 The rules (`processes/rules.py`):
 
-- **Sheet**: uniform thickness (ray-cast through every flat face), stock gauge,
-  inside bend radius ≥ material minimum (≥ t by default), relief where a bend ends
-  inside the sheet, hole/cut-out to bend line ≥ 2.5 t, hole to edge ≥ t, flange
-  length ≥ 4 t + r, hole diameter ≥ t, PEM sheet thickness and edge distance,
-  flat pattern does not overlap itself (its size and bend deductions are a note).
+- **Sheet**: uniform thickness (ray-cast through every flat face), stock gauge
+  (within the gauge's tolerance), gauge can be bent (OSH Cut does not bend every
+  gauge), inside bend radius ≥ the gauge's tooling radius (≥ t without gauge data),
+  relief where a bend ends inside the sheet, hole/cut-out to bend line ≥ 2.5 t,
+  hole to edge ≥ t, flange length ≥ the gauge's minimum flange (≥ 4 t + r without
+  data; longer past 90°), hole diameter ≥ the gauge's laser minimum (warning below
+  the recommended size), PEM sheet thickness and edge distance, flat pattern does
+  not overlap itself (its size and bend deductions are a note).
+- **Tube**: stock tube (profile, size and wall; a custom section is a note), bend
+  tooling (each bend's centreline radius has rotary-draw tooling for that stock;
+  only round tube has any), straight between bends and at the ends ≥ the tooling's
+  minimum (1.5 D without data), developed cut length ≤ the stick, laser-cut holes
+  and slots ≥ 1 D from every bend's tangent line, cut size ≥ the wall.
 - **Machined**: internal corners along a tool axis ≥ smallest tool radius, every
   machined face reachable from a declared setup (faces the tool and nothing in
   the way), minimum wall and floor, depth / tool diameter, tap drill and blind tap
@@ -123,17 +134,47 @@ The rules (`processes/rules.py`):
 - **All**: the material is in the data (else generic limits, warning).
 
 Limits come from data files in `src/gusset/data/`: `materials.toml` (families,
-aliases), `sheet_metal.toml` (K-factor, stock gauges with minimum inside radius
-and flange per material and thickness, factors), `pem.toml`, `machining.toml`
+aliases, links to vendor stock), `stock_oshcut.toml` (below), `sheet_metal.toml`
+(K-factor and factors for thicknesses without gauge data), `tube.toml` (factors
+for tubes without stock data), `pem.toml`, `machining.toml`
 (walls, floors, depth ratios, end mills, drill series, tapping), `threads.toml`,
 `turning.toml` (bar sizes, slenderness, groove insert), `printing.toml`
 (per-technology limits, printers' build volumes).
+
+### Materials and stock
+
+Every process names a material, and any material, sheet thickness or tube profile
+is allowed. Stock comes from three layers, merged by `processes/data.py`:
+
+1. `materials.toml`: Gusset's materials (family, aliases, processes) and `stock`
+   links to vendor materials, so `"5052-H32"` gets every OSH Cut 5052 gauge and
+   `"304 stainless"` the #2B, #4, #1, #8, mechanical and ornamental stock.
+2. `stock_oshcut.toml`: everything OSH Cut offers today (52 materials, 289 sheet
+   gauges, 354 round/square/rectangular tubes and pipes), generated by
+   `scripts/oshcut_stock.py` from OSH Cut's public material list and converted to
+   mm. A sheet row has the thickness and tolerance, whether the press brake bends
+   it, the inside radius and K-factor its tooling makes, minimum flanges and holes
+   and the largest blank; a tube row has the profile, size, wall, stick length,
+   weld seam and its bend tooling (centreline radius and minimum straight). Every
+   vendor material is also a material by its own name, code or unique alloy.
+   Tests and the app never fetch; rerun the script when the catalog changes.
+3. The project's `materials.toml` (same schema: `[material."<name>"]` with
+   `family`, `aliases`, `processes`, `sheet = [...]`, `tube = [...]`, `bars = [...]`).
+   A new name adds a material; an existing name or alias extends it. The kernel
+   reads it before building (`data.set_project`); an invalid file is an error on
+   every part. The agent's `define_material` tool writes it, and `materials(query,
+   process)` lists materials with their stock.
+
+A thickness, tube or bar that no layer lists is allowed but gets the process's
+stock warning (`sheet.gauge`, `tube.stock`, `turned.bar_size`); a material no layer
+knows gets `common.material` and the generic factors.
 
 The UI's DFM panel (under the viewport) lists the active part's results by
 severity with measured value and limit; clicking one highlights its faces and
 edges on top of the scene. The tree shows each part's error and warning counts.
 Sheet metal parts can switch to their flat pattern (blank plus dashed bend
-lines). The agent gets `dfm(part)` and `export(part, kind)`; `new_part`,
+lines). The agent gets `dfm(part)`, `export(part, kind)`, `materials(query,
+process)` and `define_material(...)`; `new_part`,
 `edit_part` and `regen` return the DFM summary; the system prompt carries the
 builder APIs and every rule, and tells the agent to settle the process before
 geometry and to fix DFM errors before reporting done.
@@ -192,7 +233,8 @@ Each is its own task and pull request.
 1. **M1** Window (layout A), OCCT viewer with selection, kernel worker,
    project folder + provenance schema, agent loop over the Claude Code
    subscription, `gusset-verify` v1, CI on Ubuntu and Windows.
-2. **M2** The four process builders and their DFM rules (see "Process builders and DFM").
+2. **M2** The process builders (sheet metal, tube, machined, turned, printed), their DFM rules
+   and the OSH Cut stock catalog (see "Process builders and DFM").
 3. **M3** Components and joints, kinematic preview.
 4. **M4** Bridge.
 5. **M5** Catalog: bd_warehouse library, McMaster user-download import, own STEP library.

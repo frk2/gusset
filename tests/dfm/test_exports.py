@@ -1,5 +1,6 @@
 """Each process's export files: written, readable and right for the part."""
 
+import csv
 import json
 import xml.etree.ElementTree as ET
 import zipfile
@@ -106,3 +107,18 @@ def test_unknown_export_kind_is_refused(kernel, demo):
     root, _ = demo
     with pytest.raises(KernelError, match="sheet metal parts export"):
         kernel.export(root, "bracket", "3mf")
+
+
+def test_tube_exports(kernel, demo, evidence_dir):
+    root, built = demo
+    out = kernel.export(root, "handle", "all", evidence_dir / "exports")
+    assert {f["name"] for f in out["files"]} == {"handle.step", "handle-bends.csv", "handle-bends.md"}
+    _step_matches(evidence_dir / "exports" / "handle.step", built["handle"])
+    # cut length: two 80 mm legs, a 150 mm span and two 90 degree bends at R76.2
+    expect = 80 + 150 + 80 + 2 * (3.141592653589793 / 2) * 76.2
+    assert out["cut_length"] == pytest.approx(expect, abs=1e-3)
+    rows = list(csv.DictReader((evidence_dir / "exports" / "handle-bends.csv").open(encoding="utf-8")))
+    assert [(r["feed"], r["rotate"], r["angle"], r["radius"]) for r in rows] == [
+        ("80.0", "0.0", "90.0", "76.2"), ("150.0", "0.0", "90.0", "76.2"), ("80.0", "", "", "")]
+    md = (evidence_dir / "exports" / "handle-bends.md").read_text(encoding="utf-8")
+    assert '1" OD x 0.125" wall' in md and "Aluminum 6063 T52" in md and "hole 1" in md

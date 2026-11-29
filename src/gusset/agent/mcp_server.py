@@ -144,8 +144,30 @@ def build_server(backend=None) -> MCPServer:
     def export(part: str, kind: str = "all") -> dict[str, Any]:
         """Write a part's manufacturing files to exports/. kind: all, or per process -
         sheet metal: step, dxf (flat pattern), bend_table; machined: step, setup_sheet;
-        turned: step, drawing (SVG), dxf (profile); printed: 3mf, stl (print orientation), step."""
+        tube: step, bends (LRA bend table and cut length); turned: step, drawing (SVG), dxf
+        (profile); printed: 3mf, stl (print orientation), step."""
         return call("export", part=part, kind=kind)
+
+    @server.tool(structured_output=True)
+    def materials(query: str = "", process: str | None = None) -> dict[str, Any]:
+        """Look up materials and their stock before you pick a thickness or tube size. process:
+        sheet_metal, tube, machined, turned or printed. Returns each material's name (use it in the
+        process), family and, for sheet metal and tube, its stock: OSH Cut's sheet gauges (thickness,
+        bendable, bend radius, K-factor, minimum flange) and tubes (round/square/rectangular size,
+        wall, bend tooling radius and minimum straight), plus anything the project defines."""
+        return call("materials", query=query, process=process)
+
+    @server.tool(structured_output=True)
+    def define_material(name: str, family: str | None = None, processes: list[str] | None = None,
+                        aliases: list[str] | None = None, sheet: list[dict[str, Any]] | None = None,
+                        tube: list[dict[str, Any]] | None = None, bars: list[float] | None = None) -> dict[str, Any]:
+        """Add a material, sheet thickness or tube profile the user can source to the project's
+        materials.toml (naming an existing material extends it), then rebuild. sheet rows:
+        {t, radius?, k?, flange?, bend?}; tube rows: {shape: round|square|rectangular, size: [od] or
+        [x, y], wall, corner_radius?, max_length?, bends?: [{radius, min_straight}]}; bars: turned bar
+        diameters. Only do this when the user says they can get the material."""
+        return call("define_material", name=name, family=family, processes=processes, aliases=aliases,
+                    sheet=sheet, tube=tube, bars=bars)
 
     @server.tool(structured_output=False)
     def render_view(view: str = "current", width: int = 800, height: int = 600) -> Image:

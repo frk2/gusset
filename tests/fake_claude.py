@@ -37,7 +37,7 @@ BRACKET_CODE = '''\
 from build123d import *
 from gusset import made, SheetMetal
 
-PART = made(process=SheetMetal(material="5052-H32", thickness=2.0, bend_radius=2.0),
+PART = made(process=SheetMetal(material="5052-H32", thickness=2.0),
             description="L bracket, 40 mm flanges, two M5 clearance holes on each")
 
 sm = PART.builder()
@@ -155,7 +155,7 @@ def main() -> int:
     emit({"type": "system", "subtype": "init", "session_id": session, "model": "fake-claude",
           "mcp_servers": [{"name": "gusset", "status": "connected"}],
           "tools": [f"mcp__gusset__{t}" for t in ("list_project", "get_selection", "read_part", "new_part", "edit_part", "regen", "dfm",
-                                                    "export", "render_view")]})
+                                                    "export", "materials", "define_material", "render_view")]})
     try:
         reply = asyncio.run(run_turn(argv, prompt, record))
         say(reply)

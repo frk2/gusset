@@ -13,6 +13,7 @@ from ..geometry import bbox
 # Tag colours follow the design mockups (Scratchpad "Gusset — design & mockups").
 TAG_COLORS = {
     "SHEET": "#5b6b86",
+    "TUBE": "#46748c",
     "MACHINED": "#6c5a8a",
     "TURNED": "#3d7a6a",
     "PRINTED": "#8a6a2e",
@@ -21,6 +22,7 @@ TAG_COLORS = {
 # Body colours in the viewport: lighter versions of the tag colours.
 BODY_COLORS = {
     "SHEET": (0.55, 0.65, 0.82),
+    "TUBE": (0.50, 0.72, 0.84),
     "MACHINED": (0.70, 0.64, 0.84),
     "TURNED": (0.50, 0.76, 0.66),
     "PRINTED": (0.93, 0.68, 0.35),
@@ -32,7 +34,7 @@ LAYOUT_GAP = 15.0
 
 
 def tag_group(tag: str) -> str:
-    return tag if tag in ("SHEET", "MACHINED", "TURNED", "PRINTED") else "BOUGHT"
+    return tag if tag in ("SHEET", "TUBE", "MACHINED", "TURNED", "PRINTED") else "BOUGHT"
 
 
 @dataclass

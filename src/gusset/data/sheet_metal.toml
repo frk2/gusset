@@ -1,122 +1,31 @@
-# Sheet metal DFM limits and stock.
+# Sheet metal DFM limits.
 #
-# `gauges` lists the stock thicknesses (mm) of each material with the minimum inside bend
-# radius and the minimum flange length (outside dimension, from the outer mold line of the
-# neighbouring flat to the free edge) for that thickness. The defaults apply to materials or
-# thicknesses that have no row. Factors multiply the sheet thickness t.
+# The stock gauges (thickness, tolerance, the inside radius and K-factor the press brake makes,
+# minimum flange, minimum hole, bendable or not) come from the stock files (stock_oshcut.toml,
+# generated from OSH Cut's catalog) and from a project's own materials.toml. The factors below
+# apply where a gauge row gives no value, for example a thickness a project defines itself.
+# Factors multiply the sheet thickness t. Order: [defaults], then [family.<family>], then
+# [material."<canonical name>"].
 
 [defaults]
 k_factor = 0.44                 # neutral axis position / t, used for bend allowance
 min_bend_radius_factor = 1.0    # inside bend radius >= factor * t
 min_flange_factor = 4.0         # flange length >= factor * t + inside radius
+obtuse_flange_factor = 1.6      # flanges of bends > 90 deg: min flange * factor
 hole_to_bend_factor = 2.5       # hole or cut-out edge to bend line >= factor * t
 hole_to_edge_factor = 1.0       # hole edge to part edge >= factor * t
-min_hole_factor = 1.0           # hole diameter >= factor * t
+min_hole_factor = 1.0           # hole diameter >= factor * t (when the gauge gives no laser minimum)
 relief_width_factor = 1.0       # bend relief width >= factor * t
-gauge_tolerance = 0.03          # mm; a thickness within this of a stock gauge counts as that gauge
+gauge_tolerance = 0.03          # mm; when a gauge row has no tolerance, a thickness within this matches it
 
-[material."5052-H32"]
-k_factor = 0.44
-min_bend_radius_factor = 1.0
-gauges = [
-  { t = 0.5, min_radius = 0.5, min_flange = 2.5 },
-  { t = 0.8, min_radius = 0.8, min_flange = 4.0 },
-  { t = 1.0, min_radius = 1.0, min_flange = 5.0 },
-  { t = 1.27, min_radius = 1.27, min_flange = 6.3 },
-  { t = 1.5, min_radius = 1.5, min_flange = 7.5 },
-  { t = 1.6, min_radius = 1.6, min_flange = 8.0 },
-  { t = 2.0, min_radius = 2.0, min_flange = 10.0 },
-  { t = 2.29, min_radius = 2.29, min_flange = 11.4 },
-  { t = 2.5, min_radius = 2.5, min_flange = 12.5 },
-  { t = 3.0, min_radius = 3.0, min_flange = 15.0 },
-  { t = 3.18, min_radius = 3.18, min_flange = 15.9 },
-  { t = 4.0, min_radius = 4.0, min_flange = 20.0 },
-  { t = 4.83, min_radius = 4.83, min_flange = 24.1 },
-  { t = 5.0, min_radius = 5.0, min_flange = 25.0 },
-  { t = 6.0, min_radius = 6.0, min_flange = 30.0 },
-  { t = 6.35, min_radius = 6.35, min_flange = 31.8 },
-]
+[family.aluminum]
+k_factor = 0.4
+
+[family.stainless]
+k_factor = 0.45
+
+[family.steel]
+k_factor = 0.42
 
 [material."6061-T6"]
-k_factor = 0.4
-min_bend_radius_factor = 2.5
-gauges = [
-  { t = 0.8, min_radius = 2.0, min_flange = 5.2 },
-  { t = 1.0, min_radius = 2.5, min_flange = 6.5 },
-  { t = 1.27, min_radius = 3.17, min_flange = 8.2 },
-  { t = 1.6, min_radius = 4.0, min_flange = 10.4 },
-  { t = 2.0, min_radius = 5.0, min_flange = 13.0 },
-  { t = 2.5, min_radius = 6.25, min_flange = 16.2 },
-  { t = 3.0, min_radius = 7.5, min_flange = 19.5 },
-  { t = 3.18, min_radius = 7.95, min_flange = 20.7 },
-  { t = 4.0, min_radius = 10.0, min_flange = 26.0 },
-  { t = 4.83, min_radius = 12.07, min_flange = 31.4 },
-  { t = 6.35, min_radius = 15.88, min_flange = 41.3 },
-]
-
-[material."304 stainless"]
-k_factor = 0.45
-min_bend_radius_factor = 1.0
-gauges = [
-  { t = 0.5, min_radius = 0.5, min_flange = 2.5 },
-  { t = 0.6, min_radius = 0.6, min_flange = 3.0 },
-  { t = 0.8, min_radius = 0.8, min_flange = 4.0 },
-  { t = 0.9, min_radius = 0.9, min_flange = 4.5 },
-  { t = 1.0, min_radius = 1.0, min_flange = 5.0 },
-  { t = 1.2, min_radius = 1.2, min_flange = 6.0 },
-  { t = 1.5, min_radius = 1.5, min_flange = 7.5 },
-  { t = 1.6, min_radius = 1.6, min_flange = 8.0 },
-  { t = 1.9, min_radius = 1.9, min_flange = 9.5 },
-  { t = 2.0, min_radius = 2.0, min_flange = 10.0 },
-  { t = 2.5, min_radius = 2.5, min_flange = 12.5 },
-  { t = 2.7, min_radius = 2.7, min_flange = 13.5 },
-  { t = 3.0, min_radius = 3.0, min_flange = 15.0 },
-  { t = 3.2, min_radius = 3.2, min_flange = 16.0 },
-  { t = 4.0, min_radius = 4.0, min_flange = 20.0 },
-  { t = 4.8, min_radius = 4.8, min_flange = 24.0 },
-  { t = 5.0, min_radius = 5.0, min_flange = 25.0 },
-  { t = 6.0, min_radius = 6.0, min_flange = 30.0 },
-  { t = 6.35, min_radius = 6.35, min_flange = 31.8 },
-]
-
-[material."316 stainless"]
-k_factor = 0.45
-min_bend_radius_factor = 1.0
-gauges = [
-  { t = 0.8, min_radius = 0.8, min_flange = 4.0 },
-  { t = 0.9, min_radius = 0.9, min_flange = 4.5 },
-  { t = 1.0, min_radius = 1.0, min_flange = 5.0 },
-  { t = 1.2, min_radius = 1.2, min_flange = 6.0 },
-  { t = 1.5, min_radius = 1.5, min_flange = 7.5 },
-  { t = 1.6, min_radius = 1.6, min_flange = 8.0 },
-  { t = 1.9, min_radius = 1.9, min_flange = 9.5 },
-  { t = 2.0, min_radius = 2.0, min_flange = 10.0 },
-  { t = 2.5, min_radius = 2.5, min_flange = 12.5 },
-  { t = 3.0, min_radius = 3.0, min_flange = 15.0 },
-  { t = 3.2, min_radius = 3.2, min_flange = 16.0 },
-  { t = 4.0, min_radius = 4.0, min_flange = 20.0 },
-  { t = 4.8, min_radius = 4.8, min_flange = 24.0 },
-  { t = 6.35, min_radius = 6.35, min_flange = 31.8 },
-]
-
-[material."1008 CRS"]
-k_factor = 0.42
-min_bend_radius_factor = 1.0
-gauges = [
-  { t = 0.6, min_radius = 0.6, min_flange = 3.0 },
-  { t = 0.8, min_radius = 0.8, min_flange = 4.0 },
-  { t = 0.9, min_radius = 0.9, min_flange = 4.5 },
-  { t = 1.0, min_radius = 1.0, min_flange = 5.0 },
-  { t = 1.2, min_radius = 1.2, min_flange = 6.0 },
-  { t = 1.5, min_radius = 1.5, min_flange = 7.5 },
-  { t = 1.6, min_radius = 1.6, min_flange = 8.0 },
-  { t = 1.9, min_radius = 1.9, min_flange = 9.5 },
-  { t = 2.0, min_radius = 2.0, min_flange = 10.0 },
-  { t = 2.5, min_radius = 2.5, min_flange = 12.5 },
-  { t = 2.7, min_radius = 2.7, min_flange = 13.5 },
-  { t = 3.0, min_radius = 3.0, min_flange = 15.0 },
-  { t = 3.4, min_radius = 3.4, min_flange = 17.0 },
-  { t = 4.0, min_radius = 4.0, min_flange = 20.0 },
-  { t = 4.8, min_radius = 4.8, min_flange = 24.0 },
-  { t = 6.0, min_radius = 6.0, min_flange = 30.0 },
-]
+min_bend_radius_factor = 2.5    # T6 cracks on tight bends

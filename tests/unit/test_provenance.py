@@ -1,6 +1,6 @@
 import pytest
 
-from gusset import Machined, Printed, ProvenanceError, SheetMetal, Turned, made
+from gusset import Machined, Printed, ProvenanceError, SheetMetal, Tube, Turned, made
 from gusset.provenance import parse_bought
 
 
@@ -9,6 +9,19 @@ def test_made_parts_carry_process_tag():
     assert made(process=Machined(material="6061-T6")).tag == "MACHINED"
     assert made(process=Turned(material="303", bar_diameter=12)).tag == "TURNED"
     assert made(process=Printed(material="PETG")).tag == "PRINTED"
+    assert made(process=Tube(material="4130", profile="round", size=25.4, wall=1.651)).tag == "TUBE"
+    assert made(process=Tube(material="A500", profile="rectangular", size=(76.2, 50.8), wall=3.048)).tag == "TUBE"
+    assert made(process=Tube(material="Ti 6Al-4V", profile="custom")).tag == "TUBE"
+
+
+def test_every_process_names_its_material():
+    import dataclasses
+
+    from gusset.provenance import PROCESSES
+
+    for cls in PROCESSES.values():
+        field = next(f for f in dataclasses.fields(cls) if f.name == "material")
+        assert field.default is dataclasses.MISSING, f"{cls.__name__}.material must be required"
 
 
 def test_made_to_dict_has_process_parameters():
@@ -30,6 +43,11 @@ def test_made_to_dict_has_process_parameters():
         lambda: Turned(material="303", bar_diameter=-3),
         lambda: Printed(material="PLA", technology="laser"),
         lambda: Printed(material="PLA", infill=2),
+        lambda: Tube(material="4130", profile="hex", size=25, wall=1),
+        lambda: Tube(material="4130", profile="round", size=25.4),
+        lambda: Tube(material="4130", profile="round", size=25.4, wall=13),
+        lambda: Tube(material="4130", profile="rectangular", size=50, wall=2),
+        lambda: Tube(material="", profile="round", size=25.4, wall=1.651),
     ],
 )
 def test_invalid_process_parameters_are_errors(process):

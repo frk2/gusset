@@ -26,12 +26,12 @@ def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
 
 def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli):
     w = open_window(qtbot, demo_project)
-    expect = {"base_plate": "MACHINED", "bracket": "SHEET", "knob": "PRINTED", "shaft": "TURNED",
+    expect = {"base_plate": "MACHINED", "bracket": "SHEET", "handle": "TUBE", "knob": "PRINTED", "shaft": "TURNED",
               "bearing_6000": "BOUGHT", "screw_m5x12": "BOUGHT"}
     for name, tag in expect.items():
         assert tag in w.tree.tag_of(name), name
     assert "order mcmaster 6000-2RS" in w.tree.tag_of("bearing_6000")
-    assert w.tree.parts_root.childCount() == 4 and w.tree.components_root.childCount() == 2
+    assert w.tree.parts_root.childCount() == 5 and w.tree.components_root.childCount() == 2
 
 
 def test_face_selection_becomes_chips(qtbot, demo_project, evidence_dir, fake_cli):

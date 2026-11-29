@@ -22,6 +22,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 BUILDERS = {
     "sheet_metal": ("gusset.processes.sheet", "SheetMetalBuilder"),
+    "tube": ("gusset.processes.tube", "TubeBuilder"),
     "machined": ("gusset.processes.machined", "MachinedBuilder"),
     "turned": ("gusset.processes.turned", "TurnedBuilder"),
     "printed": ("gusset.processes.printed", "PrintedBuilder"),

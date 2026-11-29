@@ -9,6 +9,7 @@ from __future__ import annotations
 
 HEADERS = {
     "sheet": ("SheetMetal", "sm"),
+    "tube": ("Tube", "tb"),
     "machined": ("Machined", "m"),
     "turned": ("Turned", "t"),
     "printed": ("Printed", "p"),
@@ -31,6 +32,9 @@ S2 = 'material="5052-H32", thickness=2.0'
 M = 'material="6061-T6", stock=(60, 40, 20), min_tool_diameter=6'
 T = 'material="303 stainless", bar_diameter=12, max_length=60'
 P = 'material="PETG", technology="FDM"'
+# 1" x 0.065" 4130: stock, bends at R76.2 with 57.15 mm minimum straights
+TB = 'material="4130 steel", profile="round", size=25.4, wall=1.651'
+TUBE_U = "tb.straight(60)\ntb.bend(90)\ntb.straight(100)\ntb.bend(90)\ntb.straight(60)"
 
 SHEET_L = """
 base = sm.base_flange(Rectangle(40, 30, align=(Align.MAX, Align.CENTER)))
@@ -46,7 +50,11 @@ CASES: dict[str, tuple[str, str, str, str] | tuple[tuple[str, str, str], tuple[s
         ("sheet", S2, "sm.base_flange(Box(30, 20, 2, align=(Align.CENTER, Align.CENTER, Align.MIN))"
                       " + Pos(0, 0, 2) * Box(6, 6, 1, align=(Align.CENTER, Align.CENTER, Align.MIN)))")),
     "sheet.gauge": (("sheet", S2, "sm.base_flange(Rectangle(20, 20))"),
-                    ("sheet", 'material="5052-H32", thickness=1.7', "sm.base_flange(Rectangle(20, 20))")),
+                    ("sheet", 'material="5052-H32", thickness=1.85', "sm.base_flange(Rectangle(20, 20))")),
+    "sheet.bendable": (("sheet", S2, SHEET_L),
+                       ("sheet", 'material="Steel, AR500", thickness=6.35',
+                        'base = sm.base_flange(Rectangle(80, 40, align=(Align.MAX, Align.CENTER)))\n'
+                        'sm.edge_flange(base, "+x", length=40)')),
     "sheet.bend_radius": (("sheet", S2, SHEET_L),
                           ("sheet", S2, SHEET_L.replace("length=30)", "length=30, inside_radius=0.5)"))),
     "sheet.bend_relief": (
@@ -59,7 +67,7 @@ CASES: dict[str, tuple[str, str, str, str] | tuple[tuple[str, str, str], tuple[s
     "sheet.flange_length": (("sheet", S2, SHEET_L),
                             ("sheet", S2, SHEET_L.replace("length=30", "length=8"))),
     "sheet.hole_diameter": (("sheet", S2, SHEET_L + "sm.hole(2, at=(-25, 0), on=base)"),
-                            ("sheet", S2, SHEET_L + "sm.hole(1.5, at=(-25, 0), on=base)")),
+                            ("sheet", S2, SHEET_L + "sm.hole(0.4, at=(-25, 0), on=base)")),
     "sheet.pem": (("sheet", S2, SHEET_L + 'sm.pem("CLS-M4-1", at=(-25, 0), on=base)'),
                   ("sheet", S2, SHEET_L + 'sm.pem("CLS-M6-2", at=(-25, 0), on=base)')),
     "sheet.flat_pattern": (
@@ -67,6 +75,18 @@ CASES: dict[str, tuple[str, str, str, str] | tuple[tuple[str, str, str], tuple[s
         ("sheet", 'material="5052-H32", thickness=1.5',
          "b = sm.base_flange(Rectangle(60, 60) - Pos(15, 15) * Rectangle(30, 30))\n"
          "sm.edge_flange(b, ((0, 0), (0, 30)), length=25)\nsm.edge_flange(b, ((0, 0), (30, 0)), length=25)")),
+    # tube
+    "tube.stock": (("tube", TB, "tb.straight(200)"),
+                   ("tube", TB.replace("wall=1.651", "wall=1.5"), "tb.straight(200)")),
+    "tube.bend_tooling": (("tube", TB, TUBE_U),
+                          ("tube", TB, TUBE_U.replace("tb.bend(90)\ntb.straight(60)", "tb.bend(90, radius=60)\ntb.straight(60)"))),
+    "tube.bend_spacing": (("tube", TB, TUBE_U.replace("straight(100)", "straight(57.2)")),
+                          ("tube", TB, TUBE_U.replace("straight(100)", "straight(57.0)"))),
+    "tube.length": (("tube", TB, "tb.straight(5969)"), ("tube", TB, "tb.straight(5970)")),
+    "tube.hole_to_bend": (("tube", TB, TUBE_U + "\ntb.hole(6.5, at=60 - 25.4 - 3.25, angle=90)"),
+                          ("tube", TB, TUBE_U + "\ntb.hole(6.5, at=60 - 25.4 - 3.0, angle=90)")),
+    "tube.hole_size": (("tube", TB, "tb.straight(200)\ntb.hole(1.7, at=100)"),
+                       ("tube", TB, "tb.straight(200)\ntb.hole(1.6, at=100)")),
     # machined
     "machined.internal_radius": (
         ("machined", M, 'm.stock()\ntop = m.setup("top", "+Z")\ntop.pocket(Rectangle(20, 12), depth=5, corner_radius=3)'),

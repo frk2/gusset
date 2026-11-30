@@ -99,6 +99,10 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return (not result.is_error), (data if isinstance(data, dict) else text)
 
         low = prompt.lower()
+        if low.startswith("changes requested on task"):
+            return await revise_task(call, prompt)
+        if "cable hole" in low:
+            return await cable_hole_task(call)
         if "nema 17" in low:
             return await stepper_and_coupler(call)
         if "bearing in this bore" in low:
@@ -161,6 +165,53 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return f"new_part failed: {out}"
         await call("list_project", {})
         return "The project is loaded."
+
+
+async def cable_hole_task(call) -> str:
+    """Tasks: an edit is staged, checked and proposed with a note per change; the user reviews it."""
+    ok, part = await call("read_part", {"name": "bracket"})
+    if not ok or "sm.hole(8.5, at=(0, 18)" not in part["source"]:
+        return f"unexpected bracket: {part}"
+    ok, out = await call("edit_part", {"name": "bracket", "find": "sm.hole(8.5, at=(0, 18)",
+                                       "replace": "sm.hole(10.5, at=(0, 18)"})
+    if not ok:
+        return f"edit_part failed: {out}"
+    ok, dfm = await call("dfm", {"part": "bracket"})
+    ok, rep = await call("propose_task", {
+        "title": "Bigger cable hole in the bracket", "summary": "Ø10.5 clears an M8 cable gland; DFM stays clean.",
+        "changes": [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5", "why": "fits an M8 gland"}]})
+    if not ok:
+        return f"propose_task failed: {rep}"
+    return (f"Staged {rep['task']}: the bracket's cable hole goes from Ø8.5 to Ø10.5 for an M8 gland "
+            f"(DFM {dfm['summary'].get('errors', 0)} errors). Approve to apply it, or Request changes and mark "
+            "what to change.")
+
+
+async def revise_task(call, prompt: str) -> str:
+    """Tasks: the user requested changes with marks; look at them and revise the same task."""
+    tid = prompt.split()[4].strip(".()")
+    ok, task = await call("get_task", {"task": tid})
+    if not ok:
+        return f"get_task failed: {task}"
+    marks = (task["revisions"][-1].get("feedback") or {}).get("marks", [])
+    if marks:
+        ok, _img = await call("view_markup", {"task": tid})
+        if not ok:
+            return f"view_markup failed: {_img}"
+    under = sorted({r["component"] for m in marks for r in m.get("refs", [])})
+    ok, out = await call("edit_part", {"name": "bracket", "find": "sm.hole(10.5, at=(0, 18)",
+                                       "replace": "sm.hole(12.5, at=(0, 18)"})
+    if not ok:
+        return f"edit_part failed: {out}"
+    changes = [{"part": "bracket", "what": "Cable hole Ø10.5 → Ø12.5", "why": "room for the gland's nut"}]
+    if marks:
+        changes[0]["mark"] = marks[0]["label"]
+    ok, rep = await call("propose_task", {"title": task["title"], "summary": "Made the hole bigger again.",
+                                          "changes": changes})
+    if not ok:
+        return f"propose_task failed: {rep}"
+    return (f"Revised {tid} as rev {rep['rev']}: the hole you marked ({', '.join(m['label'] for m in marks) or 'none'} "
+            f"on {', '.join(under) or 'nothing'}) is now Ø12.5.")
 
 
 async def bridge(call, low: str) -> str:

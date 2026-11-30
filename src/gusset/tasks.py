@@ -1,0 +1,638 @@
+"""Agent tasks: a request that changes the project, staged and reviewed like a pull request.
+
+When the agent's first tool call in a turn would change the project, Gusset opens a *task*. The
+task's *sandbox* (``.gusset/staging/tasks/<id>/``) is a copy of the project's files. The agent's
+edits go there, and the sandbox has its own service, build cache and history. That history starts
+from the project's, so the agent can also undo applied steps inside a task.
+``propose_task`` turns what is staged into a revision. A revision holds the files and parts that
+changed and the agent's note per change, with before/after numbers and pictures. The user then
+approves it, requests changes (the agent revises the same task) or rejects it. Applying a task is
+one history step in the project. Nothing changes the project's files before that.
+
+Layout (local only, not in git)::
+
+    .gusset/tasks/T-<n>/task.json        the task, its revisions and the user's feedback
+    .gusset/tasks/T-<n>/*.png            the report's pictures and the user's markup
+    .gusset/staging/tasks/T-<n>/         the sandbox while the task is open
+
+Pure Python: the app adds pictures through ``renderer`` and runs it on its own thread.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import os
+import shutil
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+TASKS_DIR = Path(".gusset") / "tasks"
+STAGING_DIR = Path(".gusset") / "staging" / "tasks"
+SKIP_TOP = {".gusset", ".git", "exports", ".gusset-verify", ".venv"}
+SKIP_ANY = {"__pycache__"}
+OPEN = ("open", "proposed", "changes")  # a task whose sandbox is live
+STATUSES = ("open", "proposed", "changes", "applied", "undone", "rejected", "failed")
+
+# Agent tools that only read the project (or act outside its files). Every other tool changes the
+# project, so its first call in a turn opens a task.
+READ_TOOLS = frozenset({
+    "list_project", "get_selection", "read_part", "regen", "dfm", "materials", "list_assembly",
+    "joint_frames", "check_assembly", "bridge_context", "propose_bridge", "history", "catalog_search",
+    "my_library", "vendor_lookup", "vendor_browse", "makers", "compare_makers", "maker_quote", "mocks",
+    "render_view",
+})
+# Exports write manufacturing files for the user (exports/, not a project file): in a task they are written from
+# its staged parts and copied to the project's exports/ when it is applied.
+EXPORT_TOOLS = frozenset({"export", "export_bom"})
+# Tools that act on the user's setup rather than the project: always the project's service.
+PROJECT_TOOLS = frozenset({"maker_stock"})
+TASK_TOOLS = frozenset({"propose_task", "get_task", "view_markup"})
+
+
+class TaskError(RuntimeError):
+    pass
+
+
+def _now() -> str:
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def project_files(root: Path) -> dict[str, str]:
+    """Every project file under ``root`` (not .gusset/, exports/ or caches), as rel path -> sha256."""
+    out: dict[str, str] = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = Path(dirpath).relative_to(root)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_ANY and not (rel_dir == Path(".") and d in SKIP_TOP))
+        for name in filenames:
+            if name.endswith((".gusset-tmp", ".pyc")):
+                continue
+            rel = (rel_dir / name).as_posix()
+            out[rel] = _sha((Path(dirpath) / name).read_bytes())
+    return out
+
+
+def copy_project(src: Path, dst: Path) -> dict[str, str]:
+    """Copy the project's files (``project_files``) to ``dst``; returns their manifest."""
+    manifest = project_files(src)
+    for rel in manifest:
+        target = dst / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src / rel, target)
+    return manifest
+
+
+def is_mutating(tool: str, args: dict[str, Any] | None = None) -> bool:
+    """Whether an agent tool call changes the project's files (and so belongs in a task)."""
+    if tool in READ_TOOLS or tool in PROJECT_TOOLS or tool in TASK_TOOLS or tool in EXPORT_TOOLS:
+        return False
+    if tool == "component_frames":
+        a = args or {}
+        return any(a.get(k) for k in ("frames", "spec", "remove")) or bool(a.get("propose"))
+    return True
+
+
+def what_changed(files: list[dict[str, str]]) -> dict[str, Any]:
+    """The parts, components and other files a list of changed files touches."""
+    parts: dict[str, str] = {}
+    comps: dict[str, str] = {}
+    other: list[str] = []
+    assembly = False
+    for f in files:
+        p = Path(f["path"])
+        if p.parts[0] == "parts" and len(p.parts) == 2 and p.suffix in (".py", ".step", ".stp"):
+            # a part's .py decides added/deleted; its imported STEP only modifies it
+            if p.suffix == ".py" or p.stem not in parts:
+                parts[p.stem] = f["status"] if p.suffix == ".py" else "modified"
+        elif p.parts[0] == "components" and len(p.parts) >= 3:
+            name = p.parts[1]
+            if p.name == "component.toml" or name not in comps:
+                comps[name] = f["status"] if p.name == "component.toml" else "modified"
+        elif f["path"] == "assembly.py":
+            assembly = True
+        else:
+            other.append(f["path"])
+    return {"parts": parts, "components": comps, "assembly": assembly, "other": other}
+
+
+def snapshot(item: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What a report compares for one build of a part or component."""
+    if not item:
+        return None
+    prov = item.get("provenance") or {}
+    out: dict[str, Any] = {"ok": bool(item.get("ok")), "tag": prov.get("tag"), "maker": prov.get("maker"),
+                           "process": prov.get("process"), "material": prov.get("material")}
+    if not item.get("ok"):
+        out["error"] = str(item.get("error") or "")[:300]
+        return out
+    m = item.get("metrics") or {}
+    out["volume"] = round(float(m.get("volume") or 0.0), 1)
+    size = (m.get("bbox") or {}).get("size")
+    if size:
+        out["size"] = [round(float(v), 2) for v in size]
+    try:
+        from .bridge.context import mass_of
+
+        out["mass_g"] = mass_of(item)["grams"]
+    except Exception:  # noqa: BLE001 - a material without a density: no mass
+        pass
+    if "dfm_summary" in item:
+        s = item["dfm_summary"]
+        out["dfm"] = {"errors": s.get("errors", 0), "warnings": s.get("warnings", 0)}
+    return out
+
+
+def assembly_snapshot(asm: dict[str, Any] | None) -> dict[str, Any] | None:
+    if asm is None:
+        return None
+    if not asm.get("ok"):
+        return {"ok": False, "error": str(asm.get("error") or "")[:300]}
+    return {"ok": True, "instances": len(asm.get("instances", [])), "joints": len(asm.get("joints", [])),
+            "dof": asm.get("dof", {}).get("total"), "floating": list(asm.get("floating") or []),
+            "errors": asm.get("summary", {}).get("errors", 0), "warnings": asm.get("summary", {}).get("warnings", 0)}
+
+
+class TaskManager:
+    """The project's tasks and the open one's sandbox.
+
+    ``service`` is the project's ``ProjectService``. ``renderer(entries)`` (set by the app) returns
+    before/after PNG bytes per part: ``{name: {"before": bytes | None, "after": bytes | None}}``.
+    ``listeners`` get ``(kind, task)`` with kind opened, proposed, applied, rejected, changed or discarded.
+    """
+
+    def __init__(self, service, auto_apply: bool = False):
+        self.service = service
+        self.root: Path = service.root
+        self.dir = self.root / TASKS_DIR
+        self.auto_apply = auto_apply
+        self.renderer: Callable[[list[dict[str, Any]]], dict[str, dict[str, bytes | None]]] | None = None
+        self.listeners: list[Callable[[str, dict[str, Any]], None]] = []
+        self.sandbox_listeners: list[Callable[[Any], None]] = []  # told when a sandbox service is created
+        self.request: str = ""  # the user's message of the turn in progress
+        self.turn_active = False
+        self.pending_markup: dict[str, Any] | None = None  # marks sent before any task opened
+        self._lock = threading.RLock()
+        self._sandbox = None
+        self._open: str | None = next((t["id"] for t in self.tasks() if t["status"] in OPEN), None)
+        if self._open and not self.sandbox_root(self._open).is_dir():
+            self._set_status(self.get(self._open), "failed", error="its staged files are gone")
+            self._open = None
+        service.history_listeners.append(self.sync_history)
+
+    # ---------------------------------------------------------------- storage
+    def task_dir(self, task_id: str) -> Path:
+        return self.dir / task_id
+
+    def sandbox_root(self, task_id: str) -> Path:
+        return self.root / STAGING_DIR / task_id
+
+    def _load(self, task_id: str) -> dict[str, Any]:
+        path = self.task_dir(task_id) / "task.json"
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise TaskError(f"no task {task_id!r}") from exc
+
+    def _save(self, task: dict[str, Any]) -> None:
+        d = self.task_dir(task["id"])
+        d.mkdir(parents=True, exist_ok=True)
+        task["updated"] = _now()
+        tmp = d / "task.json.tmp"
+        tmp.write_text(json.dumps(task, indent=1), encoding="utf-8")
+        os.replace(tmp, d / "task.json")
+
+    def tasks(self) -> list[dict[str, Any]]:
+        """Every task, newest first."""
+        out = []
+        if self.dir.is_dir():
+            for d in self.dir.iterdir():
+                f = d / "task.json"
+                if f.is_file():
+                    try:
+                        out.append(json.loads(f.read_text(encoding="utf-8")))
+                    except (OSError, json.JSONDecodeError):
+                        continue
+        return sorted(out, key=lambda t: -int(t.get("n", 0)))
+
+    def get(self, task_id: str | None = None) -> dict[str, Any]:
+        task_id = task_id or self._open or next((t["id"] for t in self.tasks()), None)
+        if task_id is None:
+            raise TaskError("there are no tasks yet")
+        return self._load(task_id)
+
+    def public(self, task: dict[str, Any]) -> dict[str, Any]:
+        """A task as the agent and the UI read it (without the base manifest)."""
+        return {k: v for k, v in task.items() if k != "base"}
+
+    @property
+    def open_id(self) -> str | None:
+        return self._open
+
+    def _emit(self, kind: str, task: dict[str, Any]) -> None:
+        for fn in list(self.listeners):
+            fn(kind, self.public(task))
+
+    def _set_status(self, task: dict[str, Any], status: str, **extra: Any) -> dict[str, Any]:
+        task["status"] = status
+        task.update(extra)
+        self._save(task)
+        self._emit("changed", task)
+        return task
+
+    # ---------------------------------------------------------------- sandbox
+    def sandbox(self):
+        """The open task's service (created, seeded from the project's builds, on first use)."""
+        with self._lock:
+            if self._open is None:
+                return None
+            if self._sandbox is None:
+                self._sandbox = self._make_sandbox(self._open)
+            return self._sandbox
+
+    def _make_sandbox(self, task_id: str):
+        from .processes import data
+        from .service import ProjectService
+
+        main = self.service
+        root = self.sandbox_root(task_id)
+        sb = ProjectService(root, main.kernel)
+        data.set_project(main.root)  # the UI's materials stay the project's
+        sb.history.blobs = main.history.blobs  # content-addressed and shared: undo reaches applied steps
+        sb.selection_provider = main.selection_provider
+        for fn in list(self.sandbox_listeners):
+            fn(sb)
+        seeded = main.kernel.request("seed", src=str(main.root), dst=str(root))
+        with sb._lock:
+            sb.results = {i["name"]: i for i in seeded["items"]}
+        changed = [f["path"] for f in self.changed_files(task_id)]
+        if not seeded["items"]:
+            sb.regen()  # a new kernel worker has no builds to share
+        elif changed:
+            sb._rebuild_paths(changed)
+        else:
+            sb.regen([])
+        return sb
+
+    def current(self):
+        """The service the agent works on: the open task's sandbox, else the project."""
+        return self.sandbox() or self.service
+
+    def ensure_open(self) -> Any:
+        """Open a task for a change (the first change of a turn), or reuse the open one."""
+        with self._lock:
+            if self._open is not None:
+                task = self._load(self._open)
+                if task["status"] != "open":
+                    self._set_status(task, "open")
+                return self.sandbox()
+            n = max((int(t.get("n", 0)) for t in self.tasks()), default=0) + 1
+            task_id = f"T-{n}"
+            root = self.sandbox_root(task_id)
+            if root.exists():
+                shutil.rmtree(root)
+            base = copy_project(self.root, root)
+            for sub in ("makers",):  # the user's maker consent and live caches
+                src = self.root / ".gusset" / sub
+                if src.is_dir():
+                    shutil.copytree(src, root / ".gusset" / sub)
+            log = self.service.history.log_path
+            if log.is_file():
+                (root / ".gusset" / "history").mkdir(parents=True, exist_ok=True)
+                shutil.copy2(log, root / ".gusset" / "history" / "log.json")
+            request = self.request.strip()
+            title = request.splitlines()[0][:80] if request else f"Task {n}"
+            task = {"id": task_id, "n": n, "title": title, "request": request, "status": "open",
+                    "created": _now(), "base": base, "revisions": [], "step": None}
+            if self.pending_markup:
+                task["request_markup"] = self.pending_markup
+                self.pending_markup = None
+            self._save(task)
+            self._open, self._sandbox = task_id, None
+            sb = self.sandbox()
+            self._emit("opened", task)
+            return sb
+
+    def changed_files(self, task_id: str | None = None) -> list[dict[str, str]]:
+        """The sandbox's files that differ from the project's when the task opened."""
+        task_id = task_id or self._open
+        if task_id is None:
+            return []
+        task = self._load(task_id)
+        root = self.sandbox_root(task_id)
+        if not root.is_dir():
+            return []
+        now = project_files(root)
+        base = task.get("base", {})
+        out = [{"path": p, "status": "added"} for p in now if p not in base]
+        out += [{"path": p, "status": "modified"} for p in now if p in base and now[p] != base[p]]
+        out += [{"path": p, "status": "deleted"} for p in base if p not in now]
+        return sorted(out, key=lambda f: f["path"])
+
+    def _fingerprint(self, files: list[dict[str, str]]) -> str:
+        root = self.sandbox_root(self._open or "")
+        h = hashlib.sha256()
+        for f in files:
+            h.update(f["path"].encode())
+            p = root / f["path"]
+            h.update(_sha(p.read_bytes()).encode() if p.is_file() else b"-")
+        return h.hexdigest()
+
+    def _drop_sandbox(self, task_id: str) -> None:
+        root = self.sandbox_root(task_id)
+        try:
+            self.service.kernel.drop_overlay(root)
+        except Exception:  # noqa: BLE001 - a dead kernel forgets everything anyway
+            pass
+        shutil.rmtree(root, ignore_errors=True)
+        if self._open == task_id:
+            self._open, self._sandbox = None, None
+
+    # ---------------------------------------------------------------- propose
+    def propose(self, title: str | None = None, summary: str = "", changes: list[dict[str, Any]] | None = None,
+                auto: bool = False) -> dict[str, Any]:
+        """Make what is staged the task's next revision: the changed files and parts, before and after,
+        the agent's notes per change and the report's pictures. Then it waits for the user."""
+        with self._lock:
+            if self._open is None:
+                raise TaskError("no task is open: make a change first (it opens a task), then propose it")
+            task = self._load(self._open)
+            sb = self.sandbox()
+            files = self.changed_files()
+            if not files:
+                raise TaskError(f"{task['id']} has no changes to propose")
+            touched = what_changed(files)
+            names = sorted(n for n, s in {**touched["parts"], **touched["components"]}.items() if s != "deleted")
+            built = {}
+            if names:
+                parts = [n for n in names if n in touched["parts"]]
+                sb.regen(parts, components=[n for n in names if n in touched["components"]] or None)
+                built = dict(sb.results)
+            main = self.service
+            entries = []
+            notes = [dict(c) for c in (changes or []) if isinstance(c, dict)]
+            for kind, group in (("part", touched["parts"]), ("component", touched["components"])):
+                for name, status in sorted(group.items()):
+                    mine = [c for c in notes if c.get("part") == name]
+                    entries.append({"name": name, "kind": kind, "status": status,
+                                    "before": snapshot(main.results.get(name)) if status != "added" else None,
+                                    "after": snapshot(built.get(name)) if status != "deleted" else None,
+                                    "changes": [{k: c[k] for k in ("what", "why", "mark", "where") if c.get(k)}
+                                                for c in mine]})
+            names_known = {e["name"] for e in entries}
+            unmatched = [c for c in notes if c.get("part") and c["part"] not in names_known
+                         and c["part"] not in ("assembly", "project")]
+            undescribed = [e["name"] for e in entries if not e["changes"]] if notes or not auto else []
+            rev = len(task["revisions"]) + 1
+            marks_open = []
+            prev = task["revisions"][-1] if task["revisions"] else None
+            feedback = (prev or {}).get("feedback") or task.get("request_markup")
+            if feedback:
+                used = {str(c.get("mark", "")).upper() for c in notes if c.get("mark")}
+                marks_open = [m["label"] for m in feedback.get("marks", []) if m["label"].upper() not in used]
+            revision = {
+                "rev": rev, "when": _now(), "title": (title or task["title"]).strip()[:120],
+                "summary": summary.strip(), "files": files, "parts": entries,
+                "assembly": {"changed": touched["assembly"],
+                             "before": assembly_snapshot(main.assembly),
+                             "after": assembly_snapshot(sb.assembly)},
+                "other": touched["other"],
+                "assembly_notes": [c["what"] for c in notes if c.get("part") in ("assembly", "project") and c.get("what")],
+                "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open},
+                "auto": auto, "images": {}, "feedback": None,
+                "fingerprint": self._fingerprint(files),
+            }
+            task["title"] = revision["title"]
+            task["revisions"].append(revision)
+            self._save(task)
+        self._render(task, revision, built)
+        with self._lock:
+            task = self._load(task["id"])
+            task["status"] = "proposed"
+            self._save(task)
+        self._emit("proposed", task)
+        if self.auto_apply and not self.turn_active:
+            return self.apply(task["id"])
+        return self.report(task)
+
+    def _render(self, task: dict[str, Any], revision: dict[str, Any], built: dict[str, dict[str, Any]]) -> None:
+        if self.renderer is None:
+            return
+        jobs = []
+        for e in revision["parts"]:
+            before = self.service.results.get(e["name"]) if e["status"] != "added" else None
+            after = built.get(e["name"]) if e["status"] != "deleted" else None
+            if (before and before.get("brep")) or (after and after.get("brep")):
+                jobs.append({"name": e["name"], "before": before, "after": after})
+        if not jobs:
+            return
+        try:
+            pictures = self.renderer(jobs)
+        except Exception as exc:  # noqa: BLE001 - a report without pictures is still a report
+            pictures, revision["render_error"] = {}, str(exc)
+        d = self.task_dir(task["id"])
+        images: dict[str, dict[str, str]] = {}
+        for name, pair in pictures.items():
+            for side in ("before", "after"):
+                if pair.get(side):
+                    fname = f"r{revision['rev']}-{name}-{side}.png"
+                    (d / fname).write_bytes(pair[side])
+                    images.setdefault(name, {})[side] = fname
+        with self._lock:
+            task = self._load(task["id"])
+            for r in task["revisions"]:
+                if r["rev"] == revision["rev"]:
+                    r["images"] = images
+                    if revision.get("render_error"):
+                        r["render_error"] = revision["render_error"]
+            self._save(task)
+
+    def report(self, task: dict[str, Any] | str) -> dict[str, Any]:
+        """What the agent gets back from propose_task: the revision's summary, without pictures."""
+        task = self._load(task) if isinstance(task, str) else task
+        r = task["revisions"][-1]
+        return {"task": task["id"], "rev": r["rev"], "status": task["status"], "title": r["title"],
+                "files": r["files"], "parts": r["parts"], "assembly": r["assembly"], "checks": r["checks"],
+                "note": ("Shown to the user as a card with before/after pictures. Wait for them to approve, ask "
+                         "for changes or reject it; never apply it yourself.") if task["status"] == "proposed" else
+                        f"{task['id']} is {task['status']}"}
+
+    def end_turn(self) -> dict[str, Any] | None:
+        """The agent's turn ended: propose what it staged but did not propose (or changed after
+        proposing); forget a task that staged nothing."""
+        with self._lock:
+            self.turn_active = False
+            if self._open is None:
+                return None
+            task = self._load(self._open)
+            files = self.changed_files()
+            last = task["revisions"][-1] if task["revisions"] else None
+            stale = bool(files) and not (last and last.get("fingerprint") == self._fingerprint(files))
+            if not files and not task["revisions"]:
+                tid = task["id"]
+                self._drop_sandbox(tid)
+                shutil.rmtree(self.task_dir(tid), ignore_errors=True)
+                self._emit("discarded", task)
+                return None
+            if not stale and task["status"] != "proposed":
+                self._set_status(task, "proposed")
+        if stale:
+            self.propose(summary="The agent staged these changes but did not describe them.", auto=True)
+        task = self._load(task["id"])
+        if self.auto_apply and task["status"] == "proposed" and self._open == task["id"]:
+            try:
+                self.apply(task["id"])
+            except TaskError as exc:
+                self._set_status(task, "proposed", error=str(exc))
+            task = self._load(task["id"])
+        return task
+
+    # ------------------------------------------------------------------ apply
+    def _require_open(self, task_id: str) -> dict[str, Any]:
+        if self.turn_active:
+            raise TaskError("the agent is still working on it: wait for its turn to end (or stop it)")
+        task = self._load(task_id)
+        if task["status"] not in OPEN or self._open != task_id:
+            raise TaskError(f"{task_id} is {task['status']}, not open for review")
+        return task
+
+    def apply(self, task_id: str) -> dict[str, Any]:
+        """Write the task's staged files into the project as one history step, rebuild, and roll it
+        back if anything that built in the sandbox fails to build here. Only the user's click (or
+        auto-apply, which the user turned on) calls this."""
+        main = self.service
+        with self._lock:
+            task = self._require_open(task_id)
+            files = self.changed_files(task_id)
+            if not files:
+                raise TaskError(f"{task_id} has no changes to apply")
+            base = task.get("base", {})
+            conflicts = []
+            for f in files:
+                p = self.root / f["path"]
+                cur = _sha(p.read_bytes()) if p.is_file() else None
+                if cur != base.get(f["path"]):
+                    conflicts.append(f["path"])
+            if conflicts:
+                raise TaskError(f"{', '.join(conflicts)} changed in the project since {task_id} opened; reject it "
+                                "and ask again")
+            sb_root = self.sandbox_root(task_id)
+            rev = task["revisions"][-1]["rev"] if task["revisions"] else 0
+            title = f"{task_id}: {task['title']}"
+            paths = [f["path"] for f in files]
+            touched = what_changed(files)
+            sandbox = self._sandbox
+            with main._lock:
+                tx = main.history.transaction(title, kind="task", info={"task": task_id, "rev": rev})
+                for f in files:
+                    if f["status"] == "deleted":
+                        tx.delete(f["path"])
+                    else:
+                        tx.write(f["path"], (sb_root / f["path"]).read_bytes())
+                try:
+                    main._rebuild_paths(paths)
+                except Exception as exc:
+                    tx.rollback()
+                    main._rebuild_paths(paths)
+                    raise TaskError(f"{task_id} was rolled back: {exc}") from exc
+                staged_ok = {n for n, i in (sandbox.results.items() if sandbox else []) if i.get("ok")}
+                names = set(touched["parts"]) | set(touched["components"])
+                failed = [n for n in names if n in staged_ok and not (main.results.get(n) or {}).get("ok")]
+                sb_asm_ok = bool(sandbox and (sandbox.assembly or {}).get("ok"))
+                if failed or (sb_asm_ok and not (main.assembly or {}).get("ok")):
+                    tx.rollback()
+                    main._rebuild_paths(paths)
+                    why = ", ".join(failed) or "assembly.py"
+                    raise TaskError(f"{task_id} was rolled back (no files changed): {why} did not build in the project")
+                step = tx.commit()
+            exported = self._copy_exports(sb_root)
+            self._drop_sandbox(task_id)
+            task = self._load(task_id)
+            task.update(status="applied", step=step["id"] if step else None, applied_rev=rev, applied=_now())
+            self._save(task)
+        self._emit("applied", task)
+        return {"task": task_id, "applied": True, "rev": rev, "step": task["step"], "files": paths,
+                "exports": exported, "assembly": assembly_snapshot(main.assembly)}
+
+    def _copy_exports(self, sb_root: Path) -> list[str]:
+        """Manufacturing files the agent exported from the staged parts go to the project's exports/."""
+        src = sb_root / "exports"
+        out = []
+        if src.is_dir():
+            for f in sorted(src.rglob("*")):
+                if f.is_file():
+                    rel = f.relative_to(sb_root)
+                    (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(f, self.root / rel)
+                    out.append(rel.as_posix())
+        return out
+
+    def reject(self, task_id: str) -> dict[str, Any]:
+        with self._lock:
+            task = self._require_open(task_id)
+            self._drop_sandbox(task_id)
+            task = self._set_status(task, "rejected", rejected=_now())
+        self._emit("rejected", task)
+        return {"task": task_id, "rejected": True}
+
+    def request_changes(self, task_id: str | None, note: str, marks: list[dict[str, Any]] | None = None,
+                        image: bytes | None = None, camera: dict[str, Any] | None = None) -> dict[str, Any]:
+        """The user's feedback: a note and marks drawn on the view (each with a label, its kind,
+        note and the faces under it), with the marked-up picture. On an open task it goes on its latest
+        revision and the agent revises the task; without one it goes with the next request."""
+        feedback = {"when": _now(), "note": (note or "").strip(), "marks": list(marks or []),
+                    "camera": camera, "image": None}
+        with self._lock:
+            if task_id is None:
+                if image:
+                    self.dir.mkdir(parents=True, exist_ok=True)
+                    (self.dir / "markup-pending.png").write_bytes(image)
+                    feedback["image"] = "../markup-pending.png"
+                self.pending_markup = feedback
+                return feedback
+            task = self._require_open(task_id)
+            rev = task["revisions"][-1] if task["revisions"] else None
+            if image:
+                fname = f"r{rev['rev'] if rev else 0}-markup.png"
+                (self.task_dir(task_id) / fname).write_bytes(image)
+                feedback["image"] = fname
+            if rev is not None:
+                rev["feedback"] = feedback
+            else:
+                task["request_markup"] = feedback
+            self._set_status(task, "changes")
+        return feedback
+
+    def markup_image(self, task_id: str | None = None) -> bytes:
+        """The latest marked-up picture of a task (or the one sent before any task opened)."""
+        if task_id is None and self.pending_markup and self.pending_markup.get("image"):
+            return (self.dir / "markup-pending.png").read_bytes()
+        task = self.get(task_id)
+        candidates = [r.get("feedback") for r in reversed(task["revisions"])] + [task.get("request_markup")]
+        for fb in candidates:
+            if fb and fb.get("image"):
+                return (self.task_dir(task["id"]) / fb["image"]).read_bytes()
+        raise TaskError(f"{task['id']} has no markup")
+
+    # ---------------------------------------------------------------- history
+    def sync_history(self) -> None:
+        """After an undo or redo in the project: an applied task whose step is undone is undone, and
+        applied again when it is redone."""
+        try:
+            steps = {s["id"]: s for s in self.service.history.steps()}
+        except Exception:  # noqa: BLE001 - an unreadable log: leave the tasks as they are
+            return
+        for task in self.tasks():
+            if task.get("step") is None or task["status"] not in ("applied", "undone"):
+                continue
+            step = steps.get(task["step"])
+            live = bool(step and step.get("applied") and (step.get("info") or {}).get("task") == task["id"])
+            status = "applied" if live else "undone"
+            if status != task["status"]:
+                self._set_status(task, status)

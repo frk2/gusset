@@ -52,6 +52,10 @@ def handle(request: dict) -> dict:
         from .runner import drop_overlay
 
         return drop_overlay(request["overlay"])
+    if op == "seed":
+        from .runner import seed_project
+
+        return seed_project(request["src"], request["dst"])
     if op == "export":
         from .runner import export_part
 

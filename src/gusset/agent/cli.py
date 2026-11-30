@@ -18,6 +18,9 @@ from typing import Any
 
 from .prompt import SYSTEM_PROMPT
 
+# Gusset's built-in skills (gusset:gusset-task), a Claude Code plugin loaded with --plugin-dir for each turn
+PLUGIN_DIR = Path(__file__).resolve().parent / "plugin"
+
 ENV_CLI = "GUSSET_CLAUDE"  # override the CLI (tests point it at a mock)
 STRIPPED_ENV = ("ANTHROPIC_API_KEY",)
 INSTALL_HINT = "Install Claude Code (https://claude.com/claude-code), then run `claude auth login`."
@@ -224,10 +227,13 @@ def turn_args(
         "--mcp-config",
         str(mcp_config_path),
         "--strict-mcp-config",
+        "--plugin-dir",
+        str(PLUGIN_DIR),
         "--tools",
-        "",
+        "Skill",
         "--allowedTools",
         "mcp__gusset",
+        "Skill",
         "--permission-mode",
         "dontAsk",
         "--append-system-prompt",

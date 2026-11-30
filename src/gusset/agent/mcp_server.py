@@ -39,7 +39,9 @@ INSTRUCTIONS = (
     "vendor_fetch_cad through a configured vendor API, vendor_browse opens the vendor in Gusset's browser for "
     "the user. Never browse or fetch a vendor's site yourself. A part whose source is not decided yet is a mock: "
     "new_mock (PART = mock(...), plain build123d, joined at its attach points), mocks, lock_mock (to a bought "
-    "component). Every change "
+    "component). In the Gusset app every change is staged as a task the user reviews: your first change opens it, "
+    "the tools then work on its staged copy, and propose_task(title, summary, changes) shows the user a before/after "
+    "card to approve; only the user applies it (follow the gusset:gusset-task skill). Every applied change "
     "is one history step; undo restores the files byte-for-byte. "
     "Call list_project first for the file format and the current parts, list_assembly for the assembly."
 )
@@ -67,6 +69,9 @@ class StandaloneBackend:
         s = self.service
         if tool == "get_selection":
             return {"selection": [], "note": "no Gusset window is attached; selection is empty"}
+        if tool in ("propose_task", "get_task", "view_markup"):
+            raise RuntimeError("tasks need the Gusset app: without a window, each change is applied to the project "
+                               "directly as one undoable history step")
         if tool == "render_view":
             ghost = s.ghost(args["ghost"]) if args.get("ghost") else None
             return render_offscreen(s.root, args.get("view") or "iso", args.get("width", 800), args.get("height", 600),
@@ -382,6 +387,32 @@ def build_server(backend=None) -> MCPServer:
         the assembly checks (interference now and over motion, DOF, floating) and the BOM. Rolls everything
         back if any file fails to run."""
         return call("apply_bridge", variant=variant, bridge=bridge)
+
+    # -------------------------------------------------------------------- tasks
+    @server.tool(structured_output=True)
+    def propose_task(title: str, summary: str = "", changes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """Propose the open task (everything you changed since the user's request, staged in the task's copy of the
+        project) for the user's review. Gusset shows it as a card in the chat with before/after pictures of each
+        changed part, your notes and the change in mass, size, DFM and the assembly; the user approves, asks for
+        changes or rejects it. You never apply it. title: short and imperative. summary: one or two sentences.
+        changes: one entry per change the user should see: {"part": <part or component, or "assembly">, "what":
+        "<from -> to, with numbers>", "why": "<short reason>", "mark": "<the letter of the user's mark it answers>"}.
+        Returns the revision with what changed per part and Gusset's checks: parts you did not describe, notes about
+        parts that did not change, and the user's marks no change answers."""
+        return call("propose_task", title=title, summary=summary, changes=changes)
+
+    @server.tool(structured_output=True)
+    def get_task(task: str | None = None) -> dict[str, Any]:
+        """A task (default: the open one, else the newest): its request, status, revisions with their parts and
+        notes, and the user's feedback on each (their note and marks with the faces under each mark)."""
+        return call("get_task", task=task)
+
+    @server.tool(structured_output=False)
+    def view_markup(task: str | None = None) -> Image:
+        """The picture the user marked up for a task (default: the open one, or the marks sent with a new request):
+        the view as they saw it with their circles, arrows, strokes and pins, each labelled with its letter."""
+        result = call("view_markup", task=task)
+        return Image(data=base64.b64decode(result["png_base64"]), format="png")
 
     @server.tool(structured_output=True)
     def undo(steps: int = 1, force: bool = False) -> dict[str, Any]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
@@ -279,6 +280,7 @@ class AgentPanel(QWidget):
     newChatRequested = Signal()
     chipRemoved = Signal(str)  # reference id
     turnOptionsChanged = Signal(str, str)  # model, effort (empty means Claude's default)
+    taskAction = Signal(str, str)  # a task card's link: action (approve, changes, reject, preview, show), task id
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -301,7 +303,9 @@ class AgentPanel(QWidget):
 
         self.transcript = QTextBrowser()
         self.transcript.setObjectName("transcript")
-        self.transcript.setOpenExternalLinks(True)
+        self.transcript.setOpenLinks(False)  # task cards' links come back as actions; others open outside
+        self.transcript.anchorClicked.connect(self._on_link)
+        self.task_root: Path | None = None  # .gusset/tasks of the open project (the cards' pictures)
 
         self.chips = ChipArea()
         self.chips.setObjectName("chips")
@@ -373,7 +377,19 @@ class AgentPanel(QWidget):
             self.add_entry("error", message)
 
     def set_busy(self, busy: bool) -> None:
+        if busy and not self._busy:
+            self._turn_start = len(self.entries)
+        elif not busy and self._busy:
+            # a task card shown during the turn moves below the agent's reply, where the user reads on
+            start = getattr(self, "_turn_start", len(self.entries))
+            cards = [e for e in self.entries[start:] if e["role"] == "task"]
+            if cards:
+                rest = [e for e in self.entries[start:] if e["role"] != "task"]
+                self.entries[start:] = rest + cards
+                self._streaming_index = None
         self._busy = busy
+        if any(e["role"] == "task" for e in self.entries):
+            self._render_timer.start()  # review links wait for the turn to end
         self._update_turn_options()
         self.send_button.setText("Stop" if busy else "Send")
         self.send_button.setProperty("busy", busy)
@@ -446,6 +462,37 @@ class AgentPanel(QWidget):
         self.entries.append({"role": role, "text": text, **extra})
         self._render_timer.start()
 
+    def show_task(self, task: dict[str, Any]) -> None:
+        """Add a task's card for its latest revision, or update the card already there. A new revision gets
+        its own card; the earlier ones say they were revised."""
+        revs = task.get("revisions") or []
+        rev = revs[-1]["rev"] if revs else 0
+        mine = [e for e in self.entries if e["role"] == "task" and e["task"]["id"] == task["id"]]
+        for e in mine:
+            if e["rev"] == 0:
+                e["rev"] = rev  # the card shown while the agent staged becomes the first revision's
+        for e in mine:
+            e["superseded"] = e["rev"] != rev
+        current = next((e for e in mine if e["rev"] == rev), None)
+        if current is None:
+            self.entries.append({"role": "task", "text": f"{task['id']}: {task['title']}", "task": task, "rev": rev})
+        else:
+            current.update(task=task, text=f"{task['id']}: {task['title']}")
+        for e in mine:
+            if e["rev"] != rev:
+                e["task"] = task
+        self._streaming_index = None
+        self._render_timer.start()
+
+    def _on_link(self, url) -> None:
+        from .task_panel import handle_link
+
+        handle_link(url, self.taskAction.emit)
+
+    def scroll_to_task(self, task_id: str) -> None:
+        self._render()
+        self.transcript.scrollToAnchor(f"task-{task_id}")
+
     def _on_send(self) -> None:
         if self.send_button.property("busy"):
             self.stopRequested.emit()
@@ -509,7 +556,8 @@ class AgentPanel(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        if any("|" in e["text"] for e in self.entries if e["role"] == "assistant"):
+        if any("|" in e["text"] for e in self.entries if e["role"] == "assistant") or any(
+                e["role"] == "task" for e in self.entries):
             self._render_timer.start()  # tables become lists (or tables again) at the new width
 
     def _render(self) -> None:
@@ -540,6 +588,8 @@ class AgentPanel(QWidget):
                     f'<div style="color:{MUTE}; font-family:monospace; font-size:11px; margin-top:4px">'
                     f'<span style="color:{color}">{mark}</span> {html.escape(text)}{detail}</div>'
                 )
+            elif role == "task":
+                parts.append(self._task_html(e, width))
             elif role == "error":
                 parts.append(f'<div style="color:{ERROR}; margin-top:6px">{html.escape(text).replace(chr(10), "<br>")}</div>')
             else:
@@ -547,6 +597,21 @@ class AgentPanel(QWidget):
         self.transcript.setHtml("".join(parts))
         bar = self.transcript.verticalScrollBar()
         bar.setValue(bar.maximum())
+
+    def _task_html(self, e: dict[str, Any], width: int) -> str:
+        from .task_report import task_card_html
+
+        task = e["task"]
+        anchor = f'<a name="task-{html.escape(task["id"])}"></a>'
+        if self.task_root is None:
+            return anchor
+        revs = task.get("revisions") or []
+        if e.get("superseded"):
+            later = revs[-1]["rev"] if revs else "?"
+            return (f'{anchor}<div style="color:{MUTE}; margin-top:6px">▸ {html.escape(task["id"])} rev {e["rev"]}: '
+                    f'{html.escape(task["title"])} · revised as rev {later} below</div>')
+        idx = next((i for i, r in enumerate(revs) if r["rev"] == e["rev"]), -1)
+        return anchor + task_card_html(task, self.task_root / task["id"], width, busy=self._busy, rev_index=idx)
 
     def transcript_text(self) -> str:
         return "\n".join(f"{e['role']}: {e['text']}" for e in self.entries)

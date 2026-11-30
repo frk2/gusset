@@ -10,7 +10,7 @@ import os
 import pytest
 
 from gusset.app.capture import capture_window
-from tests.ui.helpers import open_window
+from tests.ui.helpers import approve_if_open, approve_task, open_window
 
 pytestmark = [pytest.mark.live, pytest.mark.gl]
 
@@ -27,6 +27,7 @@ def test_live_plate_turn(qtbot, demo_project, evidence_dir, monkeypatch):
     w.agent._on_send()
     qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
     qtbot.waitUntil(lambda: not w.session.busy, timeout=600000)
+    approve_if_open(qtbot, w)  # the agent's change is a task: approve it as the user would
     qtbot.wait(1500)
     new = [n for n in w.items if n not in DEMO]
     transcript = w.agent.transcript_text()
@@ -59,6 +60,7 @@ def test_live_sheet_bracket_is_dfm_clean_with_dxf(qtbot, demo_project, evidence_
     w.agent._on_send()
     qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
     qtbot.waitUntil(lambda: not w.session.busy, timeout=900000)
+    approve_if_open(qtbot, w)  # the agent's change is a task: approve it as the user would
     qtbot.wait(1500)
     new = [n for n in w.items if n not in DEMO]
     transcript = w.agent.transcript_text()
@@ -104,6 +106,7 @@ def test_live_tube_handle_is_dfm_clean_with_bend_table(qtbot, demo_project, evid
     w.agent._on_send()
     qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
     qtbot.waitUntil(lambda: not w.session.busy, timeout=900000)
+    approve_if_open(qtbot, w)  # the agent's change is a task: approve it as the user would
     qtbot.wait(1500)
     new = [n for n in w.items if n not in DEMO]
     transcript = w.agent.transcript_text()
@@ -148,6 +151,7 @@ def test_live_bearing_and_shaft_assembly(qtbot, demo_project, evidence_dir, monk
     w.agent._on_send()
     qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
     qtbot.waitUntil(lambda: not w.session.busy, timeout=900000)
+    approve_if_open(qtbot, w)  # the agent's change is a task: approve it as the user would
     qtbot.wait(1500)
     transcript = w.agent.transcript_text()
     (evidence_dir / "agent-live-assembly-transcript.txt").write_text(transcript, encoding="utf-8")
@@ -207,6 +211,7 @@ def test_live_bridge_bearing_above_plate(qtbot, bridge_project, evidence_dir, mo
     w.selection_bar.bridge.click()
     qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
     qtbot.waitUntil(lambda: not w.session.busy, timeout=1500000)
+    approve_if_open(qtbot, w)  # the agent's change is a task: approve it as the user would
     qtbot.wait(1500)
     transcript = w.agent.transcript_text()
     (evidence_dir / "agent-live-bridge-transcript.txt").write_text(transcript, encoding="utf-8")
@@ -260,6 +265,7 @@ def _live_turn(qtbot, w, text, timeout=900000):
     w.agent._on_send()
     qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
     qtbot.waitUntil(lambda: not w.session.busy, timeout=timeout)
+    approve_if_open(qtbot, w)  # the agent's change is a task: approve it as the user would
     qtbot.wait(1500)
 
 
@@ -371,3 +377,38 @@ def test_live_part_not_in_catalog_offers_mcmaster_in_gusset(qtbot, plate_project
     assert "browser" in reply or "open" in reply, reply
     assert "mcmaster" not in w.vendor_browsers and vb.BLOCKED == []
     assert not [c for c in (plate_project / "components").iterdir()] if (plate_project / "components").exists() else True
+
+
+TASK_PROMPT = "make the bracket's cable hole bigger so an M8 cable gland fits"
+
+
+def test_live_change_is_a_proposed_task(qtbot, demo_project, evidence_dir, monkeypatch):
+    """Tasks: the real agent loads the gusset-task skill, stages the edit, checks it and proposes it with a note
+    per change; nothing reaches the project until the user approves."""
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None, timeout=60000)
+    assert w.session.status.ok, w.session.status.message
+    source = (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")
+    w.agent.input.setPlainText(TASK_PROMPT)
+    w.agent._on_send()
+    qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=900000)
+    tasks = w.controller.tasks
+    qtbot.waitUntil(lambda: not tasks.turn_active and tasks.open_id is not None
+                    and tasks.get(tasks.open_id)["status"] == "proposed", timeout=120000)
+    transcript = w.agent.transcript_text()
+    (evidence_dir / "agent-live-task-transcript.txt").write_text(transcript, encoding="utf-8")
+    task = tasks.get(tasks.open_id)
+    (evidence_dir / "agent-live-task.json").write_text(json.dumps(tasks.public(task), indent=1), encoding="utf-8")
+    capture_window(w, w.viewer, evidence_dir / "agent-live-task.png")
+    assert (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8") == source  # staged, not applied
+    assert "Skill(" in transcript and "gusset-task" in transcript, transcript
+    assert "propose_task(" in transcript, transcript
+    rev = task["revisions"][-1]
+    assert not rev["auto"], "the agent did not propose its task"
+    bracket = next(e for e in rev["parts"] if e["name"] == "bracket")
+    assert bracket["changes"] and all(c.get("what") for c in bracket["changes"])
+    assert bracket["after"]["dfm"]["errors"] == 0
+    approve_task(qtbot, w)
+    assert (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8") != source

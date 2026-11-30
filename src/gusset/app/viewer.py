@@ -627,6 +627,47 @@ class ViewerCore:
             self.fit(redraw=False)
         return True
 
+    def pick_refs(self, points: list[tuple[int, int]], limit: int = 8) -> list[dict[str, Any]]:
+        """What lies under each pixel (physical pixels in the current view): the faces of the
+        bodies there (a body where it shows no faces), each once, with the 3D point of the first pick
+        in world coordinates. The view does not change; the selection filters come back as they were."""
+        refs: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for name, ais in self.ais.items():
+            if not self.items[name].flat:
+                self.context.Activate(ais, MODE_FACE, False)
+        try:
+            for x, y in points:
+                self.context.MoveTo(int(x), int(y), self.view, False)
+                if not self.context.HasDetected():
+                    continue
+                interactive = self.context.DetectedInteractive()
+                name = self._name_of(interactive) if interactive is not None else None
+                if name is None:
+                    continue
+                item = self.items[name]
+                sub = self.context.DetectedShape() if self.context.HasDetectedShape() else None
+                if sub is not None and sub.ShapeType() == TopAbs_FACE and not item.flat:
+                    ref = topology.reference(name, item.kind, "face", item.shape, sub, item.trsf())
+                else:
+                    ref = topology.reference(name, item.kind, "body", item.shape)
+                if ref["id"] in seen:
+                    continue
+                seen.add(ref["id"])
+                if item.source != name:
+                    ref["source"] = item.source
+                selector = self.context.MainSelector()
+                if selector.NbPicked() > 0:
+                    p = selector.PickedPoint(1)
+                    ref["point"] = [round(p.X(), 3), round(p.Y(), 3), round(p.Z(), 3)]
+                refs.append(ref)
+                if len(refs) >= limit:
+                    break
+        finally:
+            self.context.MoveTo(-10000, -10000, self.view, False)
+            self.apply_filters()
+        return refs
+
     # ----------------------------------------------------------------- output
     def render_png(self, path: str | Path, width: int, height: int) -> Path:
         """Render the current view offscreen at the given size and save it as PNG."""
@@ -847,6 +888,17 @@ class OCCViewerWidget(QWidget):
         x, y = self.ensure_core().project(name, xyz)
         r = self.devicePixelRatioF()
         return QPoint(round(x / r), round(y / r))
+
+    def frame_png(self) -> tuple[bytes, float]:
+        """The view as it is now, at the window's physical size, as PNG bytes, and the device pixel
+        ratio (marks drawn on the frame are picked with ``pick_refs`` in the frame's pixels)."""
+        import tempfile
+
+        core = self.ensure_core()
+        w, h = core.window.Size()
+        with tempfile.TemporaryDirectory() as tmp:
+            data = core.render_png(Path(tmp) / "frame.png", int(w), int(h)).read_bytes()
+        return data, self.devicePixelRatioF()
 
     def click_at(self, x: int, y: int, toggle: bool = False) -> None:
         """Programmatic click in logical pixels (used by tests and scripted evidence)."""

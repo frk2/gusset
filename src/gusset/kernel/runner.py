@@ -329,14 +329,22 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
     return out
 
 
+_ROOTS: set[Path] = set()  # every project root this worker has built (a project and its task sandboxes)
+
+
 def _prepare(project: Project) -> None:
     from ..processes import data
 
     data.set_project(project.root)  # the project's own materials.toml, if any
+    # This project's folder comes first on sys.path, and no module of another project (a task's sandbox is a
+    # copy of the project, with the same module names) stays imported.
     sys_path_entry = str(project.root)
-    if sys_path_entry not in sys.path:
-        sys.path.insert(0, sys_path_entry)
-    _purge_project_modules(project.root)
+    while sys_path_entry in sys.path:
+        sys.path.remove(sys_path_entry)
+    sys.path.insert(0, sys_path_entry)
+    _ROOTS.add(project.root)
+    for root in _ROOTS:
+        _purge_project_modules(root)
 
 
 def build_assembly(project: Project, *, motion: bool = True,
@@ -434,3 +442,40 @@ def drop_overlay(overlay: str) -> dict[str, Any]:
     """Forget a staging overlay's builds (after a bridge is applied or discarded)."""
     key = str(Path(overlay).resolve())
     return {"dropped": _BUILT.pop(key, None) is not None}
+
+
+def seed_project(src: str, dst: str) -> dict[str, Any]:
+    """Start a task's sandbox (``dst``, a copy of the project ``src``) from the project's last builds: each
+    source's build is shared, and the files it names in the project's cache are copied into the sandbox's
+    cache, so the sandbox only builds what its task changes. Returns the copied build results."""
+    import copy
+    import shutil
+
+    src_p, dst_p = load_project(src), load_project(dst)
+    base = _BUILT.get(src_p.cache_key, {})
+    mine = _BUILT.setdefault(dst_p.cache_key, {})
+    old, new = str(src_p.cache_dir), str(dst_p.cache_dir)
+    dst_p.cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def move(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: move(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [move(v) for v in value]
+        if isinstance(value, str) and value.startswith(old):
+            target = new + value[len(old):]
+            source, dest = Path(value), Path(target)
+            if source.is_file() and not dest.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, dest)
+            elif source.is_dir() and not dest.exists():
+                shutil.copytree(source, dest)
+            return target
+        return value
+
+    items = []
+    for name, (item, shape, frames) in base.items():
+        moved = move(copy.deepcopy(item))
+        mine[name] = (moved, shape, frames)
+        items.append(moved)
+    return {"items": items}

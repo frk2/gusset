@@ -1,0 +1,137 @@
+"""Agent tasks (gusset.tasks): staged in a sandbox, proposed, applied as one step, rejected, undone."""
+
+import pytest
+
+from gusset.service import ProjectService
+from gusset.tasks import TaskError, TaskManager, is_mutating, what_changed
+from tests.fake_claude import PLATE_CODE
+
+
+@pytest.fixture
+def setup(kernel, demo_project):
+    service = ProjectService(demo_project, kernel)
+    service.regen()
+    tasks = TaskManager(service)
+    return service, tasks
+
+
+def bigger_hole(sb) -> None:
+    src = sb.read_part("bracket")["source"]
+    assert "sm.hole(8.5, at=(0, 18)" in src
+    sb.edit_part("bracket", find="sm.hole(8.5, at=(0, 18)", replace="sm.hole(10.5, at=(0, 18)")
+
+
+def test_tool_classification():
+    assert not is_mutating("list_project") and not is_mutating("dfm") and not is_mutating("propose_bridge")
+    assert is_mutating("edit_part") and is_mutating("apply_bridge") and is_mutating("undo")
+    assert not is_mutating("component_frames", {"component": "x"})
+    assert is_mutating("component_frames", {"component": "x", "frames": {"a": "face/1"}})
+    assert not is_mutating("export") and not is_mutating("propose_task")
+    got = what_changed([{"path": "parts/a.py", "status": "added"}, {"path": "parts/b.step", "status": "modified"},
+                        {"path": "components/m/component.toml", "status": "deleted"},
+                        {"path": "assembly.py", "status": "modified"}, {"path": "materials.toml", "status": "added"}])
+    assert got == {"parts": {"a": "added", "b": "modified"}, "components": {"m": "deleted"}, "assembly": True,
+                   "other": ["materials.toml"]}
+
+
+def test_edit_is_staged_until_applied(setup, demo_project):
+    service, tasks = setup
+    events = []
+    tasks.listeners.append(lambda kind, task: events.append((kind, task["id"], task["status"])))
+    before = (demo_project / "parts" / "bracket.py").read_bytes()
+    tasks.request = "Make the cable hole bigger\nfor the M8 gland"
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    assert tasks.open_id == "T-1" and sb is tasks.current() and sb.root != service.root
+    assert set(sb.results) == set(service.results)  # seeded from the project's builds
+    bigger_hole(sb)
+    assert (demo_project / "parts" / "bracket.py").read_bytes() == before  # the project is untouched
+    vol = service.results["bracket"]["metrics"]["volume"]
+    assert sb.results["bracket"]["metrics"]["volume"] < vol
+    assert tasks.changed_files() == [{"path": "parts/bracket.py", "status": "modified"}]
+
+    out = tasks.propose(title="Bigger cable hole", summary="Ø10.5 for an M8 gland",
+                        changes=[{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5", "why": "M8 gland"},
+                                 {"part": "knob", "what": "nothing really"}])
+    assert out["status"] == "proposed" and out["rev"] == 1
+    (entry,) = out["parts"]
+    assert entry["name"] == "bracket" and entry["status"] == "modified"
+    assert entry["before"]["volume"] > entry["after"]["volume"]
+    assert entry["before"]["mass_g"] > entry["after"]["mass_g"]
+    assert entry["changes"] == [{"what": "Cable hole Ø8.5 → Ø10.5", "why": "M8 gland"}]
+    assert out["checks"]["unmatched"] == [{"part": "knob", "what": "nothing really"}]
+    assert out["checks"]["undescribed"] == []
+    with pytest.raises(TaskError, match="still working"):
+        tasks.apply("T-1")  # not while the agent's turn runs
+    assert tasks.end_turn()["status"] == "proposed"
+
+    applied = tasks.apply("T-1")
+    assert applied["files"] == ["parts/bracket.py"] and tasks.open_id is None
+    assert b"sm.hole(10.5" in (demo_project / "parts" / "bracket.py").read_bytes()
+    assert service.results["bracket"]["metrics"]["volume"] < vol
+    assert not tasks.sandbox_root("T-1").exists()
+    step = service.history.steps()[-1]
+    assert step["title"] == "T-1: Bigger cable hole" and step["kind"] == "task" and step["info"]["task"] == "T-1"
+    assert tasks.get("T-1")["status"] == "applied"
+    assert [e[0] for e in events] == ["opened", "proposed", "applied"]
+
+    service.undo()
+    assert tasks.get("T-1")["status"] == "undone"
+    assert b"sm.hole(8.5" in (demo_project / "parts" / "bracket.py").read_bytes()
+    service.redo()
+    assert tasks.get("T-1")["status"] == "applied"
+
+
+def test_unproposed_changes_are_proposed_at_turn_end_and_empty_tasks_vanish(setup, demo_project):
+    service, tasks = setup
+    tasks.turn_active = True
+    tasks.ensure_open()
+    tasks.end_turn()  # nothing staged: the task is forgotten
+    assert tasks.open_id is None and tasks.tasks() == []
+
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    sb.new_part("plate", PLATE_CODE)
+    task = tasks.end_turn()
+    assert task["id"] == "T-1" and task["status"] == "proposed"
+    rev = task["revisions"][0]
+    assert rev["auto"] and rev["parts"][0]["name"] == "plate" and rev["parts"][0]["status"] == "added"
+    assert not (demo_project / "parts" / "plate.py").exists()
+
+
+def test_reject_conflict_and_changes(setup, demo_project):
+    service, tasks = setup
+    tasks.turn_active = True
+    bigger_hole(tasks.ensure_open())
+    tasks.end_turn()
+    fb = tasks.request_changes("T-1", "and round the corners", [{"label": "A", "kind": "circle", "note": "here"}],
+                               image=b"\x89PNG fake")
+    assert tasks.get("T-1")["status"] == "changes" and fb["image"] == "r1-markup.png"
+    assert tasks.markup_image("T-1") == b"\x89PNG fake"
+    # the agent revises: the next revision lists mark A as not addressed
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    sb.edit_part("bracket", find="sm.hole(10.5", replace="sm.hole(9.5")
+    rev2 = tasks.propose(changes=[{"part": "bracket", "what": "Ø9.5"}])
+    assert rev2["rev"] == 2 and rev2["checks"]["marks_open"] == ["A"]
+    tasks.end_turn()
+    # the user edits the same file in the project: applying would overwrite it
+    path = demo_project / "parts" / "bracket.py"
+    path.write_text(path.read_text() + "\n# by hand\n")
+    with pytest.raises(TaskError, match="changed in the project"):
+        tasks.apply("T-1")
+    tasks.reject("T-1")
+    assert tasks.get("T-1")["status"] == "rejected" and tasks.open_id is None
+    assert "# by hand" in path.read_text() and "sm.hole(8.5" in path.read_text()
+
+
+def test_open_task_survives_a_restart(setup, kernel, demo_project):
+    service, tasks = setup
+    tasks.turn_active = True
+    bigger_hole(tasks.ensure_open())
+    tasks.end_turn()
+    again = TaskManager(ProjectService(demo_project, kernel))
+    assert again.open_id == "T-1"
+    sb = again.sandbox()
+    assert "sm.hole(10.5" in sb.read_part("bracket")["source"]
+    assert sb.results["bracket"]["metrics"]["volume"] < service.results["bracket"]["metrics"]["volume"]

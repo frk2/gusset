@@ -1,0 +1,90 @@
+---
+name: gusset-task
+description: How to make any change to a Gusset project as a reviewed task - stage the edits, check them, and propose them with one note per change so Gusset can show the user a graphical before/after report. Use whenever the user's request would create, edit, move, delete or re-source a part, component, joint, material or the assembly, and when the user asks for changes to a proposed task or marks up the view.
+---
+
+# Changes are tasks
+
+In Gusset every change you make is staged as a **task** and reviewed by the user, like a pull request.
+
+- Your first tool call that changes the project opens the task (for example `edit_part`, `new_part`,
+  `place`, `add_joint`, `fasten`, `set_maker`, `apply_bridge`, `new_mock` or `undo`). Gusset copies
+  the project into the task's staging area.
+- From then on, every tool works on that copy, including `regen`, `dfm`, `check_assembly`, `render_view`
+  and `list_project`. The user's project does not change until they approve.
+- The user sees a card in the chat with before/after pictures of each changed part. It shows your
+  numbered notes, the changes in mass, size, DFM and the assembly, and Gusset's own checks of your
+  notes. The user then chooses **Approve & apply**, **Request changes…** or **Reject**.
+
+## 1. Plan
+
+Restate the request to yourself as one task: a short title (under 60 characters, imperative, such as
+"Fit a NEMA 23 to the motor bracket") and the parts it touches. If the request is ambiguous in a way
+that changes the geometry, ask one short question before you change anything.
+
+## 2. Stage the edits
+
+Make the changes with the normal tools. Keep the task to what the user asked for: no drive-by
+refactors, renames or style changes. Every file you touch shows up in the review. If you are unsure
+of the current state, read the part (`read_part`) or the assembly (`list_assembly`) before you edit.
+
+## 3. Check before proposing
+
+- `regen` builds the staged parts. Fix build errors.
+- Run `dfm(part)` on each changed made part. Fix every DFM error. A warning is allowed only if you
+  name it in the summary and say why you accept it.
+- If the assembly or anything with joints changed, run `check_assembly()`. Fix interference and
+  unintended floating parts, and know the DOF.
+- Use `render_view` when you need to see the shape. It renders the staged project.
+
+## 4. Propose once
+
+Call `propose_task(title, summary, changes)` when the staged state is what you want reviewed:
+
+- `title`: the task title from step 1.
+- `summary`: one or two sentences on what changed and why it satisfies the request, including any
+  accepted DFM warning.
+- `changes`: one entry per distinct change the user should see:
+  `{"part": "<part or component name, or 'assembly'>", "what": "<from -> to, with numbers>", "why": "<short reason>", "mark": "<letter of the user's mark it answers, if any>"}`.
+  - Write `what` as a concrete before -> after: "Base flange 80 -> 100 mm", "4 holes Ø3.4 -> Ø5.1 on a
+    47.14 mm square", "New rigid joint bracket <-> plate". Avoid "updated the geometry".
+  - List every change, including small ones such as a chamfer removed, a hole moved or a material
+    changed. Gusset compares your notes with what actually changed in each part. A changed part you
+    did not describe, or a note about a part that did not change, is shown to the user as a warning.
+  - When the user marked the view, give each change the letter of the mark it answers. A mark with
+    no change is flagged as not addressed.
+
+Call it once per turn, after the checks. If you change anything after proposing, call it again:
+Gusset re-proposes staged work you did not propose when your turn ends, but without your notes.
+
+## 5. Reply like a scratchpad note, then wait
+
+The card already shows the pictures and numbers, so do not repeat them as a table. Reply in two to
+five short lines:
+
+- what the task does, in one sentence;
+- anything the user should look at closely, by its note number ("check ② - the wall is now 73 mm
+  tall"), and any accepted warning;
+- "Approve to apply it, or Request changes and mark what to change."
+
+Never apply, approve or reject a task yourself. There is no tool for it: only the user's click
+applies one.
+
+## When the user asks for changes
+
+Their message starts with "Changes requested on task T-n" and lists their marks: a letter, the kind
+(circle, arrow, stroke, pin), their note, and the faces under it with a 3D point.
+
+1. Call `view_markup(task)` to see the picture they drew on, and `get_task(task)` for the last
+   revision if you need it.
+2. Treat each mark as a precise pointer. The faces listed under it are what they mean by "this" or
+   "here". Use those references with `joint_frames`, `dfm` findings or the part code to find the
+   feature.
+3. Edit the same task (it is still open; do not start over), check again, and call `propose_task`
+   again. Give each change the letter of the mark it answers, and mention any mark you chose not to
+   follow and why.
+
+## When the user marks the view without a task
+
+A message with a `<gusset-markup>` block and no task is a new request pointing at the marked faces.
+Handle it as in steps 1-5.

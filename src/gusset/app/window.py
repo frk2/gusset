@@ -4,6 +4,7 @@ panel under it, agent panel docked right."""
 from __future__ import annotations
 
 import tomllib
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from .. import runtime, vendors
 from ..agent.cli import setup_help
-from ..agent.prompt import compose_message
+from ..agent.prompt import compose_feedback, compose_message
 from ..assembly import pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
@@ -42,6 +43,7 @@ from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
+from .task_panel import TasksPanel
 from .theme import CURRENT, MUTE, Theme, qss
 from .viewer import OCCViewerWidget
 
@@ -76,6 +78,16 @@ QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: 
 QWidget#viewBar { background: $surface_alt; border-bottom: 1px solid $border; }
 QWidget#viewBar QToolButton { font-size: 11px; padding: 1px 7px; border: 1px solid $border; background: $surface; }
 QWidget#viewBar QToolButton:checked { border-color: $accent; color: $accent; }
+QWidget#taskBanner { background: $accent_tint; border-bottom: 1px solid $accent_soft; }
+QWidget#taskBanner[previewing="true"] { background: $notice_bg; border-bottom: 1px solid $notice_border; }
+QWidget#taskBanner QLabel { background: transparent; font-size: 12px; }
+QWidget#taskBanner QToolButton { font-size: 11px; padding: 1px 8px; border: 1px solid $accent; color: $accent;
+                                 background: $surface; border-radius: ${radius_sm}px; }
+QWidget#tasksPanel { background: $agent_bg; }
+QTextBrowser#taskDetail { background: $agent_bg; border: 0; }
+QListWidget#taskList { background: $surface; border: 1px solid $border_soft; font-size: 12px; }
+QListWidget#taskList::item { padding: 4px 6px; border-bottom: 1px solid $border_soft; }
+QListWidget#taskList::item:selected { background: $accent_soft; color: $text; }
 QStatusBar { background: $chrome; color: $mute; }
 QSplitter::handle { background: $border; }
 QTabWidget#bottomTabs::pane { border: 0; border-top: 1px solid $border; background: $surface; }
@@ -191,6 +203,8 @@ class MainWindow(QMainWindow):
         vlayout.setContentsMargins(0, 0, 0, 0)
         vlayout.setSpacing(0)
         vlayout.addWidget(self.view_bar)
+        self.task_banner = self._build_task_banner()
+        vlayout.addWidget(self.task_banner)
         vlayout.addWidget(sel_row)
         vlayout.addWidget(self.mate_bar)
         vlayout.addWidget(self.viewer, 1)
@@ -216,10 +230,14 @@ class MainWindow(QMainWindow):
         self.tree_dock = self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea, 260)
         self.agent = AgentPanel()
         self.agent_dock = self._dock("Agent", self.agent, Qt.DockWidgetArea.RightDockWidgetArea, 380)
+        self.tasks_panel = TasksPanel()
+        self.tasks_dock = self._dock("Tasks", self.tasks_panel, Qt.DockWidgetArea.RightDockWidgetArea, 380)
         self.components = ComponentsPanel()
         self.components_dock = self._dock("Components", self.components, Qt.DockWidgetArea.RightDockWidgetArea, 380)
-        self.tabifyDockWidget(self.agent_dock, self.components_dock)
+        self.tabifyDockWidget(self.agent_dock, self.tasks_dock)
+        self.tabifyDockWidget(self.tasks_dock, self.components_dock)
         self.agent_dock.raise_()
+        QTimer.singleShot(0, self._unelide_dock_tabs)
         self.resizeDocks([self.tree_dock, self.agent_dock], [260, 380], Qt.Orientation.Horizontal)
         self.setAcceptDrops(True)  # STEP files dropped anywhere on the window are imported
 
@@ -277,6 +295,15 @@ class MainWindow(QMainWindow):
         c.consent_prompt = self.ask_live_consent
         self.agent.variants.previewChanged.connect(self.preview_variant)
         self.agent.variants.applyRequested.connect(self.apply_variant)
+        c.taskEvent.connect(self._on_task_event)
+        c.previewChanged.connect(self._on_preview_changed)
+        self.agent.taskAction.connect(self.task_action)
+        self.tasks_panel.actionRequested.connect(self.task_action)
+        self.tasks_panel.autoApplyChanged.connect(self._save_auto_apply)
+        auto = QSettings("Gusset", "Gusset").value("agent/auto_apply", False, type=bool)
+        self.tasks_panel.auto_apply.setChecked(auto)
+        c.set_auto_apply(auto)
+        self.session.busyChanged.connect(self._on_agent_busy)
         self.agent.sendRequested.connect(self.send_message)
         self.agent.stopRequested.connect(self.session.stop)
         self.agent.newChatRequested.connect(self.session.reset)
@@ -290,6 +317,15 @@ class MainWindow(QMainWindow):
         self.session.refresh_status()
 
     # --------------------------------------------------------------- building
+    def _unelide_dock_tabs(self) -> None:
+        """The tabbed docks' titles (Agent, Tasks, Components) in full: the tab bar sizes its tabs with the
+        style sheet's smaller font and would otherwise cut them to "Ag…"."""
+        from PySide6.QtWidgets import QTabBar
+
+        for bar in self.findChildren(QTabBar):
+            if bar.parent() is self:
+                bar.setElideMode(Qt.TextElideMode.ElideNone)
+
     def _dock(self, title: str, widget: QWidget, area, width: int) -> QDockWidget:
         dock = QDockWidget(title, self)
         dock.setObjectName(f"dock_{title.lower()}")
@@ -410,6 +446,13 @@ class MainWindow(QMainWindow):
         self.glyph_button.setChecked(True)
         self.glyph_button.toggled.connect(lambda on: self.viewer.core and self.viewer.core.set_glyphs_visible(on))
         layout.addWidget(self.glyph_button)
+        layout.addSpacing(10)
+        self.markup_button = QToolButton(text="✎ Mark up")
+        self.markup_button.setObjectName("markupButton")
+        self.markup_button.setToolTip("Freeze the view, circle or point at what you mean and ask the agent (on an open "
+                                      "task: request changes)")
+        self.markup_button.clicked.connect(lambda: self.mark_up())
+        layout.addWidget(self.markup_button)
         layout.addStretch(1)
         group = QActionGroup(self)
         for name in ("fit", "iso", "front", "top", "right"):
@@ -573,6 +616,12 @@ class MainWindow(QMainWindow):
         self.viewer.set_ghost(None)
         self._vendor_parts = None
         self._refresh_history()
+        self.agent.task_root = self._task_root()
+        self._refresh_tasks()
+        task = self._open_task()  # a task left open by an earlier session: its card, ready for review
+        if task is not None:
+            self.agent.show_task(task)
+        self._update_task_banner()
 
     def _on_results(self, event: dict[str, Any]) -> None:
         old = set(self.items)
@@ -1184,7 +1233,7 @@ class MainWindow(QMainWindow):
         self.agent.input.clear()
         shown = "Bridge: " + (text or "bridge the selected components with a new part")
         self.agent.add_entry("user", shown, refs=refs)
-        self.session.send(compose_message(text, refs, bridge=True))
+        self._send(compose_message(text, refs, bridge=True, task=self._open_task()), shown)
         self.statusBar().showMessage("asked the agent to bridge the selection", 6000)
 
     # ------------------------------------------------------------------- mock
@@ -1205,7 +1254,7 @@ class MainWindow(QMainWindow):
         self.agent.input.clear()
         message = dialog.message()
         self.agent.add_entry("user", "Mock: " + message, refs=refs)
-        self.session.send(compose_message(message, refs, mock=True))
+        self._send(compose_message(message, refs, mock=True, task=self._open_task()), "Mock: " + message)
         self.statusBar().showMessage("asked the agent for a mock part at the selection", 6000)
 
     def show_lock_down(self, part: str) -> None:
@@ -1224,7 +1273,7 @@ class MainWindow(QMainWindow):
         if dialog.choice == "made":
             message = dialog.made_message()
             self.agent.add_entry("user", message)
-            self.session.send(message)
+            self._send(message, message)
             return
 
         def done(out: dict[str, Any]) -> None:
@@ -1383,7 +1432,183 @@ class MainWindow(QMainWindow):
     def send_message(self, text: str) -> None:
         refs = list(self.controller.selection)
         self.agent.add_entry("user", text, refs=refs)
-        self.session.send(compose_message(text, refs))
+        self._send(compose_message(text, refs, task=self._open_task()), text)
+
+    def _send(self, message: str, request: str) -> bool:
+        """Start an agent turn; ``request`` is what the user asked (a task opened in this turn is titled after it)."""
+        self.controller.begin_turn(request)
+        ok = self.session.send(message)
+        if not ok and self.controller.tasks is not None:
+            self.controller.tasks.turn_active = False
+        return ok
+
+    def _on_agent_busy(self, busy: bool) -> None:
+        self.tasks_panel.set_busy(busy)
+        self.markup_button.setEnabled(not busy)
+        if not busy:
+            self.controller.end_turn()
+        self._update_task_banner()
+
+    # ------------------------------------------------------------------ tasks
+    def _open_task(self) -> dict[str, Any] | None:
+        tasks = self.controller.tasks
+        if tasks is None or tasks.open_id is None:
+            return None
+        try:
+            return tasks.public(tasks.get(tasks.open_id))
+        except Exception:  # noqa: BLE001 - a task file being rewritten: no note this time
+            return None
+
+    def _task_root(self) -> Path | None:
+        service = self.controller.project_service
+        return service.root / ".gusset" / "tasks" if service else None
+
+    def _refresh_tasks(self, select: str | None = None) -> None:
+        tasks = self.controller.tasks
+        self.tasks_panel.set_tasks([tasks.public(t) for t in tasks.tasks()] if tasks else [], self._task_root(),
+                                   select=select)
+
+    def _build_task_banner(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("taskBanner")
+        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(10, 3, 10, 3)
+        self.task_banner_label = QLabel("")
+        self.task_banner_label.setObjectName("taskBannerLabel")
+        self.task_preview_button = QToolButton(objectName="taskPreviewToggle")
+        self.task_preview_button.clicked.connect(lambda: self.controller.set_preview(not self.controller.previewing))
+        self.task_review_button = QToolButton(text="Review", objectName="taskReview")
+        self.task_review_button.clicked.connect(lambda: self.task_action("chat", self.controller.tasks.open_id or ""))
+        layout.addWidget(self.task_banner_label, 1)
+        layout.addWidget(self.task_preview_button)
+        layout.addWidget(self.task_review_button)
+        bar.hide()
+        return bar
+
+    def _update_task_banner(self) -> None:
+        task = self._open_task()
+        if task is None:
+            self.task_banner.hide()
+            return
+        previewing = self.controller.previewing
+        what = {"open": "the agent is staging it", "proposed": "waiting for your review",
+                "changes": "you asked for changes"}.get(task["status"], task["status"])
+        if previewing:
+            text = f"<b>Previewing {task['id']}</b> · {html_escape(task['title'])} · not applied ({what})"
+        else:
+            text = f"<b>{task['id']}</b> is open · {html_escape(task['title'])} · {what}"
+        self.task_banner_label.setText(text)
+        self.task_preview_button.setText("Show project" if previewing else f"Preview {task['id']}")
+        self.task_banner.setProperty("previewing", previewing)
+        self.task_banner.style().unpolish(self.task_banner)
+        self.task_banner.style().polish(self.task_banner)
+        self.task_banner.show()
+
+    def _on_preview_changed(self, on: bool) -> None:
+        self._update_task_banner()
+        self._refresh_history()
+        self.statusBar().showMessage("Showing the task's staged project: edits here join the task" if on else
+                                     "Showing the project", 6000)
+
+    def _on_task_event(self, kind: str, task: dict[str, Any]) -> None:
+        self.agent.task_root = self._task_root()
+        if kind == "discarded":
+            self.agent.entries = [e for e in self.agent.entries
+                                  if not (e["role"] == "task" and e["task"]["id"] == task["id"])]
+            self.agent._render_timer.start()
+        else:
+            self.agent.show_task(task)
+        self._refresh_tasks(select=task["id"])
+        self._update_task_banner()
+        msg = {"opened": f"{task['id']}: staging the agent's changes in a copy of the project",
+               "proposed": f"{task['id']} is ready for your review",
+               "applied": f"Applied {task['id']} as one step (Ctrl+Z undoes it)",
+               "rejected": f"Rejected {task['id']}: the project did not change"}.get(kind)
+        if kind == "changed" and task["status"] in ("applied", "undone"):
+            msg = f"{task['id']} {task['status']}"
+        if msg:
+            self.statusBar().showMessage(msg, 8000)
+
+    def task_action(self, action: str, task_id: str) -> None:
+        """A task card's link or the Tasks tab's: approve, changes, reject, preview, show, chat."""
+        tasks = self.controller.tasks
+        if tasks is None or not task_id:
+            return
+        if action == "approve":
+            self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…")
+        elif action == "reject":
+            self.controller.run_async(tasks.reject, task_id, busy=f"Rejecting {task_id}…")
+        elif action == "changes":
+            self.request_changes(task_id)
+        elif action == "preview":
+            self.controller.set_preview(True)
+        elif action == "show":
+            self.tasks_dock.show()
+            self.tasks_dock.raise_()
+            self.tasks_panel.select(task_id)
+        elif action == "chat":
+            self.agent_dock.show()
+            self.agent_dock.raise_()
+            self.agent.scroll_to_task(task_id)
+
+    def request_changes(self, task_id: str) -> None:
+        """Request changes on a proposed task: preview it, then mark up the view and send the marks and
+        the note to the agent, which revises the task."""
+        if self.session.busy:
+            self.statusBar().showMessage("The agent is working; request changes when its turn ends", 6000)
+            return
+        if not self.controller.previewing:
+            self.controller.set_preview(True)
+            QTimer.singleShot(250, lambda: self.mark_up(task_id))
+            return
+        self.mark_up(task_id)
+
+    def mark_up(self, task_id: str | None = None) -> dict[str, Any] | None:
+        """Freeze the view, let the user draw on it and say what should change, find what lies under each
+        mark, then send it all to the agent: as changes to ``task_id`` (or the open task), or as a new
+        request. Returns the feedback sent (None when cancelled)."""
+        from PySide6.QtWidgets import QDialog
+
+        from .markup import MarkupDialog, sample_points
+
+        if self.viewer.core is None or self.session.busy:
+            return None
+        tasks = self.controller.tasks
+        task_id = task_id or (tasks.open_id if tasks else None)
+        png, _ratio = self.viewer.frame_png()
+        if task_id:
+            title, intro, send = (f"Request changes on {task_id}", "Circle, point or draw on the staged part; give each "
+                                  "mark a note.", "Send changes to agent")
+        else:
+            title, intro, send = "Mark up the view", "Circle, point or draw on the model; give each mark a note.", "Ask the agent"
+        dialog = MarkupDialog(png, title, intro, self, send_text=send)
+        self.markup_dialog = dialog
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        data = dialog.result_data()
+        for m in data["marks"]:
+            m["refs"] = self.viewer.core.pick_refs(sample_points(m))
+        try:
+            feedback = tasks.request_changes(task_id, data["note"], data["marks"], data["image"]) if tasks else None
+        except Exception as exc:  # noqa: BLE001 - the task closed meanwhile
+            self.statusBar().showMessage(str(exc), 8000)
+            return None
+        task = self._open_task() if task_id else None
+        message = compose_feedback(feedback or data, task)
+        shown = (f"Changes requested on {task_id}" if task_id else "Marked up the view") + (
+            f": {data['note']}" if data["note"] else "")
+        marks = ", ".join(f"{m['label']} {m.get('note') or m['kind']}" for m in data["marks"])
+        self.agent.add_entry("user", shown + (f"\n[marks] {marks}" if marks else ""))
+        if task is not None:
+            self.agent.show_task(task)
+            self._refresh_tasks(select=task["id"])
+        self._send(message, data["note"] or shown)
+        return feedback
+
+    def _save_auto_apply(self, on: bool) -> None:
+        QSettings("Gusset", "Gusset").setValue("agent/auto_apply", bool(on))
+        self.controller.set_auto_apply(on)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         for browser in self.vendor_browsers.values():

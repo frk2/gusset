@@ -1,5 +1,6 @@
 import json
 import sys
+from pathlib import Path
 
 from gusset.agent import cli
 from tests.conftest import FAKE_CLAUDE
@@ -46,8 +47,14 @@ def test_api_key_is_never_passed(monkeypatch):
 
 def test_turn_args_restrict_tools(tmp_path):
     args = cli.turn_args(tmp_path / "mcp.json", "sess")
-    assert args[args.index("--tools") + 1] == ""
-    assert args[args.index("--allowedTools") + 1] == "mcp__gusset"
+    assert args[args.index("--tools") + 1] == "Skill"  # no built-in tool but Skill, for Gusset's own skills
+    i = args.index("--allowedTools")
+    assert args[i + 1 : i + 3] == ["mcp__gusset", "Skill"] and args[i + 3].startswith("--")
+    plugin = Path(args[args.index("--plugin-dir") + 1])
+    assert plugin == cli.PLUGIN_DIR and (plugin / ".claude-plugin" / "plugin.json").is_file()
+    skill = (plugin / "skills" / "gusset-task" / "SKILL.md").read_text(encoding="utf-8")
+    assert skill.startswith("---\nname: gusset-task\n") and "propose_task" in skill
+    assert "gusset:gusset-task" in cli.SYSTEM_PROMPT
     assert "--strict-mcp-config" in args and args[args.index("--resume") + 1] == "sess"
     cfg = cli.mcp_config(tmp_path, {"GUSSET_CONTROL": "127.0.0.1:1"})
     assert cfg["mcpServers"]["gusset"]["command"] == sys.executable

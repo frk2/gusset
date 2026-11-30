@@ -332,6 +332,16 @@ Other rules:
   set_maker, the material, thickness or setups with edit_part, never the shape (import the file again).
   A STEP of something bought stays import_step.
 
+TASKS (every change is reviewed like a pull request)
+Your first change in a turn opens a task: Gusset copies the project into the task's staging area and
+every tool you call works on that copy until the user approves it. Nothing in the user's project
+changes before then. Follow the gusset:gusset-task skill (load it with the Skill tool) whenever a request changes the
+project: stage, check, then propose_task(title, summary, changes=[{part, what, why, mark}]) once,
+with one short note per change. Gusset shows it as a card with before/after pictures. Never apply a task:
+only the user's click does. When the user asks for changes, their message names the task and the marks
+they drew (view_markup shows the picture); revise the same task and propose it again. Use only Gusset's
+skills (gusset:*), never another skill.
+
 Working style:
 - Start with `list_project` when you need context. `new_part` creates a part and `edit_part`
   changes one; both rebuild it and return errors, metrics and the DFM summary. `dfm(part)` lists
@@ -361,16 +371,63 @@ SELECTION_OPEN = "<gusset-selection>"
 SELECTION_CLOSE = "</gusset-selection>"
 
 
-def compose_message(text: str, selection: list[dict[str, Any]], bridge: bool = False, mock: bool = False) -> str:
+def task_note(task: dict[str, Any] | None) -> str:
+    """A line about the open task, so the agent continues it rather than starting over."""
+    if not task:
+        return ""
+    revs = task.get("revisions") or []
+    rev = f", rev {revs[-1]['rev']}" if revs else ""
+    return (f'\n\n<gusset-task id="{task["id"]}" status="{task["status"]}">Task {task["id"]} "{task["title"]}" is open '
+            f"({task['status']}{rev}). Your changes continue it; propose_task again when they are done.</gusset-task>")
+
+
+def compose_message(text: str, selection: list[dict[str, Any]], bridge: bool = False, mock: bool = False,
+                    task: dict[str, Any] | None = None) -> str:
     """The user's text plus their selection as structured references. ``bridge`` marks a
     request from the Bridge button ("Bridge: ..."), ``mock`` one from the Mock button ("Mock: ...",
-    the selection being its attach points)."""
+    the selection being its attach points); ``task`` is the open task, if any."""
     text = text.strip()
     if bridge:
         text = "Bridge: " + (text or "bridge the selected components with a new part")
     elif mock:
         text = "Mock: " + (text or "a mock part attached at the selection")
+    text += task_note(task)
     if not selection:
         return text
     refs = json.dumps(selection, indent=1)
     return f"{text}\n\n{SELECTION_OPEN}\n{refs}\n{SELECTION_CLOSE}"
+
+
+def _ref_brief(ref: dict[str, Any]) -> dict[str, Any]:
+    out = {k: ref[k] for k in ("component", "topology", "index", "source", "point") if k in ref}
+    geo = ref.get("geometry") or {}
+    if geo:
+        out["geometry"] = {k: geo[k] for k in ("type", "radius", "normal", "axis", "center", "area") if k in geo}
+    return out
+
+
+def compose_feedback(feedback: dict[str, Any], task: dict[str, Any] | None) -> str:
+    """The user's Request changes (or Mark up) as the agent's next message: their note, each mark with
+    its note and what lies under it, and where to see the picture."""
+    note = feedback.get("note") or ""
+    marks = feedback.get("marks") or []
+    if task:
+        revs = task.get("revisions") or []
+        head = f"Changes requested on task {task['id']}" + (f" (rev {revs[-1]['rev']})" if revs else "") + "."
+    else:
+        head = "Look at what I marked on the view."
+    lines = [head + (f" {note}" if note else "")]
+    if marks:
+        tid = task["id"] if task else None
+        lines.append(f'\n<gusset-markup{f" task={json.dumps(tid)}" if tid else ""}>')
+        lines.append("I drew on the view; view_markup" + (f'(task="{tid}")' if tid else "()") +
+                     " shows the picture. Each mark, its note and what lies under it (faces in the component's "
+                     "own coordinates, point in world coordinates):")
+        for m in marks:
+            under = [_ref_brief(r) for r in m.get("refs", [])]
+            lines.append(f"{m['label']} ({m['kind']}): {json.dumps(m.get('note') or '')} -> "
+                         + (json.dumps(under) if under else "nothing of the model under it"))
+        lines.append("</gusset-markup>")
+        if task:
+            lines.append("In propose_task, give the mark's letter (mark) on the change that answers it.")
+    return "\n".join(lines) + (task_note(task) if task else "")

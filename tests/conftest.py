@@ -217,6 +217,8 @@ def vendor_sandbox(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GUSSET_CONFIG", str(tmp_path_factory.mktemp("config")))
     monkeypatch.delenv("GUSSET_MCMASTER_API", raising=False)
     monkeypatch.delenv("GUSSET_MCMASTER_CA", raising=False)
+    monkeypatch.delenv("GUSSET_OSHCUT_API", raising=False)  # live makers: only the mocks below
+    monkeypatch.delenv("GUSSET_RMFG_API", raising=False)
     previous = keyring.get_keyring()
     keyring.set_keyring(_Backend())
     vendors.reload()
@@ -295,3 +297,26 @@ def standin_mcmaster(monkeypatch, step_files):
     monkeypatch.setenv("GUSSET_BROWSER_REWRITE", f"https://www.mcmaster.com={site.url}")
     yield site
     site.close()
+
+
+@pytest.fixture
+def oshcut_api(monkeypatch):
+    """The mock OSH Cut MCP endpoint (tests/fixtures/mock_makers.py); Gusset's OSH Cut client points at it."""
+    from tests.fixtures.mock_makers import MockOshCut
+
+    mock = MockOshCut()
+    monkeypatch.setenv("GUSSET_OSHCUT_API", mock.url)
+    yield mock
+    mock.close()
+
+
+@pytest.fixture
+def rmfg_api(monkeypatch):
+    """The mock RMFG REST API; Gusset's RMFG client points at it and polls without waiting."""
+    from tests.fixtures.mock_makers import MockRmfg
+
+    mock = MockRmfg()
+    monkeypatch.setenv("GUSSET_RMFG_API", mock.url)
+    monkeypatch.setenv("GUSSET_LIVE_POLL", "0.01")
+    yield mock
+    mock.close()

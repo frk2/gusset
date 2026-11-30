@@ -12,12 +12,13 @@ step and rebuilds.
 from __future__ import annotations
 
 import ast
+import json
 import shutil
 from pathlib import Path
 from typing import Any
 
 from . import compare as cmp
-from . import registry
+from . import live, registry
 from .base import MakerError
 
 STAGING = Path(".gusset") / "staging" / "makers"
@@ -110,11 +111,30 @@ class MakerToolsMixin:
                                      r["kind"] == "homegrown"))
         for r in rows:
             r["current"] = r["maker"] == current if current else False
+            if part is not None and r.get("quote") == "live":
+                r["live"] = self._live_summary(part, r["maker"])
         return {"part": part, "process": process, "material": material, "ship_to": settings.get("ship_to"),
                 "makers": rows,
                 "note": "verdict ok = makes it; check = makes it, read the notes; no = cannot. Prices: OSH Cut "
-                        "and RMFG quote live (coming); the others quote on their site (Get quote). Change a "
-                        "part's maker with set_maker once the user agrees."}
+                        "and RMFG check and quote live (maker_quote, once the user allows it for the project; a "
+                        "row's live is the last result, stale when the part changed since); the others quote on "
+                        "their site (the user's Get quote). Change a part's maker with set_maker once the user "
+                        "agrees."}
+
+    def _live_summary(self, part: str, maker: str) -> dict[str, Any] | None:
+        m = registry.get(maker)
+        try:
+            prov = self._built_prov(part)
+            got = self._cached(part, m, self._live_spec(part, m, prov, 1)) if m else None
+        except Exception:  # noqa: BLE001 - only a summary
+            return None
+        if not got:
+            return None
+        price = got.get("price") or {}
+        std = next((o for o in price.get("options") or [] if str(o.get("name", "")).lower() == "standard"),
+                   (price.get("options") or [None])[0])
+        return {"at": got.get("at"), "stale": got["stale"], "qty": got.get("qty"), "dfm": got.get("dfm"),
+                "price": std, "note": got.get("note")}
 
     def _dfm_at_makers(self, part: str, rows: list[dict[str, Any]], current: str | None) -> None:
         src = self._part_path(part, must_exist=True).read_text(encoding="utf-8")
@@ -227,3 +247,213 @@ class MakerToolsMixin:
                 raise self._error(f"could not update {m.name}'s catalog: {exc}") from exc
             return {**info, **self.regen()}
         raise self._error(f"no updater for {m.name}")
+
+    # ------------------------------------------------------------------ live
+    # OSH Cut and RMFG check and price a part through their APIs once the user allows it for the
+    # project (live.py). The agent may ask for a quote (maker_quote); only the user prepares a cart
+    # (prepare_cart is not an agent tool), and nothing checks out or pays.
+
+    def _built_prov(self, part: str) -> dict[str, Any]:
+        item = self.results.get(part)
+        if item is None:
+            self.regen([part])
+            item = self.results.get(part)
+        prov = (item or {}).get("provenance") or {}
+        if not prov or not (item or {}).get("ok", True):
+            raise self._error(f"part {part!r} does not build: {(item or {}).get('error', 'not built')}")
+        return prov
+
+    def _stock_row(self, prov: dict[str, Any], maker: str) -> dict[str, Any] | None:
+        from ..processes import data
+
+        try:
+            if prov.get("process") == "sheet_metal":
+                return data.sheet_limits(prov["material"], prov["thickness"], maker).get("gauge")
+            if prov.get("process") == "tube":
+                return data.tube_stock(prov["material"], prov.get("profile"), prov.get("size"), prov.get("wall"),
+                                       maker).get("row")
+        except Exception:  # noqa: BLE001 - an unknown material is the DFM's to report
+            return None
+        return None
+
+    def _live_maker(self, part: str, maker: str | None, prov: dict[str, Any]):
+        m = registry.get(maker or prov.get("maker"))
+        if m is None:
+            raise self._error(f"no maker {maker!r}; makers: {', '.join(registry.ids())}")
+        if m.quote != "live" or live.client(m) is None:
+            how = f"it quotes on its site: {m.upload_url}" if m.quote == "upload" and m.upload_url else "it has no quote"
+            raise self._error(f"{m.name} has no live check or quote ({how}). Live makers: "
+                              + ", ".join(x.name for x in registry.makers().values() if x.quote == "live"))
+        if not m.offers(prov.get("process", "")):
+            raise self._error(f"{m.name} does not make {str(prov.get('process')).replace('_', ' ')} parts")
+        return m
+
+    def _live_spec(self, part: str, m, prov: dict[str, Any], qty: int) -> dict[str, Any]:
+        src = self._part_path(part, must_exist=True).read_text(encoding="utf-8")
+        row = self._stock_row(prov, m.id)
+        return {"part": part, "qty": int(qty), "provenance": prov, "stock": row,
+                "hash": live.part_hash(src, prov, (row or {}).get("id"))}
+
+    def _with_file(self, spec: dict[str, Any], m) -> dict[str, Any]:
+        out_dir = live.maker_dir(self.root, m.id) / "upload" / spec["part"]
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+        try:
+            out = self.kernel.export(self.root, spec["part"], "step", out=out_dir)
+        except Exception as exc:  # noqa: BLE001 - the kernel's text goes to the user
+            raise self._error(f"could not export {spec['part']} as STEP: {exc}") from exc
+        step = next((f["path"] for f in out["files"] if f["path"].endswith(".step")), None)
+        if step is None:
+            raise self._error(f"{spec['part']} exported no STEP file")
+        return {**spec, "file": step}
+
+    def _check_consent(self, m, part: str | None) -> None:
+        state = live.consent(self.root, m.id)
+        if state is None:
+            raise live.ConsentNeeded(m.id, m.name, part)
+        if state is False:
+            raise self._error(f"the user turned off live checks at {m.name} for this project; they can turn them on "
+                              "in the maker dialog (Check live). Use the built-in DFM meanwhile.")
+
+    def live_consent(self) -> dict[str, Any]:
+        """Which live makers this project may send geometry to (None: never asked)."""
+        return {m.id: live.consent(self.root, m.id) for m in registry.makers().values() if m.quote == "live"}
+
+    def set_live_consent(self, maker: str, allowed: bool | None) -> dict[str, Any]:
+        """The user's answer (the app's question, never the agent's): send this project's parts to the maker's
+        API or not. Kept in .gusset/makers/consent.json (git-ignored: consent is the user's)."""
+        m = registry.get(maker)
+        if m is None or m.quote != "live":
+            raise self._error(f"{maker!r} has no live check")
+        live.set_consent(self.root, m.id, allowed)
+        return self.live_consent()
+
+    def _cached(self, part: str, m, spec: dict[str, Any]) -> dict[str, Any] | None:
+        got = live.read_cached(self.root, m.id, part)
+        if not got:
+            return None
+        return {**got, "stale": got.get("hash") != spec["hash"]}
+
+    def maker_quote(self, part: str, maker: str | None = None, quantity: int = 1,
+                    refresh: bool = False) -> dict[str, Any]:
+        """A live manufacturability check and price for a part at OSH Cut or RMFG (default: the part's maker).
+        Sends the part's STEP to the maker's API, only after the user allowed it for this project; the
+        result is cached until the part changes. Never orders: carts are the user's to prepare."""
+        quantity = max(1, int(quantity or 1))
+        prov = self._built_prov(part)
+        m = self._live_maker(part, maker, prov)
+        spec = self._live_spec(part, m, prov, quantity)
+        cached = self._cached(part, m, spec)
+        if cached and not refresh and not cached["stale"] and cached.get("qty") == quantity:
+            return {**cached, "cached": True}
+        self._check_consent(m, part)
+        item = self._with_file(spec, m)
+        try:
+            got = live.client(m).quote(self.root, item)
+        except MakerError as exc:
+            raise self._error(f"{m.name}: {exc}") from exc
+        findings = got.get("findings", [])
+        result = {"maker": m.id, "maker_name": m.name, "part": part, "qty": quantity, "hash": spec["hash"],
+                  "at": live.now(), "stock": (spec["stock"] or {}).get("label"), **got,
+                  "dfm": live.summarize(findings), "stale": False, "cached": False}
+        if prov.get("maker") != m.id:
+            result["built_at"] = prov.get("maker")
+            result.setdefault("note", f"geometry as built for {prov.get('maker_name', prov.get('maker'))}; "
+                                      f"{m.name} checks it with its own tooling")
+        live.write_cached(self.root, m.id, part, result)
+        return result
+
+    def live_results(self, part: str) -> dict[str, Any]:
+        """The cached live checks of a part at each live maker, each marked stale when the part has changed
+        since (no network)."""
+        prov = self._built_prov(part)
+        out = []
+        for m in registry.makers().values():
+            if m.quote != "live" or not m.offers(prov.get("process", "")):
+                continue
+            spec = self._live_spec(part, m, prov, 1)
+            got = self._cached(part, m, spec)
+            if got:
+                out.append(got)
+        return {"part": part, "results": out, "consent": self.live_consent()}
+
+    def _quantities(self) -> dict[str, int]:
+        try:
+            from ..assembly import bom
+
+            return {r["name"]: int(r["qty"]) for r in bom.rows(self._solved(), self._hardware())
+                    if r.get("kind") == "part"}
+        except Exception:  # noqa: BLE001 - no assembly: one of each
+            return {}
+
+    def cart_parts(self, maker: str) -> dict[str, Any]:
+        """The parts the maker makes in this project with their quantity in the assembly (for "Prepare cart")."""
+        m = registry.get(maker)
+        if m is None:
+            raise self._error(f"no maker {maker!r}")
+        qty = self._quantities()
+        parts = [{"part": n, "qty": qty.get(n, 1)} for n, it in sorted(self.results.items())
+                 if (it.get("provenance") or {}).get("maker") == m.id and it.get("kind", "part") == "part"
+                 and it.get("ok")]
+        return {"maker": m.id, "maker_name": m.name, "parts": parts}
+
+    def prepare_cart(self, maker: str, parts: dict[str, int] | list[str] | None = None) -> dict[str, Any]:
+        """Put parts in a cart at OSH Cut or RMFG and return its link, for the user to review and check out on
+        the maker's site. Only the user's click calls this (it is not an agent tool); Gusset never checks
+        out or pays."""
+        m = registry.get(maker)
+        if m is None or m.quote != "live" or live.client(m) is None:
+            raise self._error(f"{maker!r} has no cart Gusset can prepare; its quote is on its site")
+        if parts is None:
+            wanted = {p["part"]: p["qty"] for p in self.cart_parts(m.id)["parts"]}
+        elif isinstance(parts, dict):
+            wanted = {k: int(v) for k, v in parts.items() if int(v) > 0}
+        else:
+            wanted = dict.fromkeys(parts, 1)
+        if not wanted:
+            raise self._error(f"no parts to put in a {m.name} cart")
+        self._check_consent(m, None)
+        items = []
+        for part, qty in wanted.items():
+            prov = self._built_prov(part)
+            if not m.offers(prov.get("process", "")):
+                raise self._error(f"{m.name} does not make {part} ({str(prov.get('process')).replace('_', ' ')})")
+            items.append(self._with_file(self._live_spec(part, m, prov, qty), m))
+        try:
+            out = live.client(m).cart(self.root, items)
+        except MakerError as exc:
+            raise self._error(f"{m.name}: {exc}") from exc
+        result = {"maker": m.id, "maker_name": m.name, "at": live.now(), **out}
+        d = live.maker_dir(self.root, m.id)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "cart.json").write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
+        return result
+
+    def quote_files(self, part: str, maker: str | None = None) -> dict[str, Any]:
+        """For a maker that quotes on its own site (SendCutSend, JLCCNC, JLC3DP): export the files it takes into
+        exports/<maker>/ and return them with its upload page, which the app opens for the user."""
+        prov = self._built_prov(part)
+        m = registry.get(maker or prov.get("maker"))
+        if m is None:
+            raise self._error(f"no maker {maker!r}")
+        if m.quote != "upload" or not m.upload_url:
+            raise self._error(f"{m.name} has no upload page" + (" (it quotes live: use maker_quote)"
+                                                                 if m.quote == "live" else ""))
+        process = prov.get("process", "")
+        if not m.offers(process):
+            raise self._error(f"{m.name} does not make {process.replace('_', ' ')} parts")
+        kinds = list((m.table.get("upload_files") or {}).get(process) or ["step"])
+        out_dir = self.root / "exports" / m.id
+        files: list[dict[str, Any]] = []
+        for kind in kinds:
+            try:
+                got = self.kernel.export(self.root, part, kind, out=out_dir)
+            except Exception as exc:  # noqa: BLE001 - the kernel's text goes to the user
+                raise self._error(f"could not export {part} as {kind}: {exc}") from exc
+            for f in got["files"]:
+                p = Path(f["path"]).resolve()
+                files.append({"name": p.name, "path": p.relative_to(self.root).as_posix()
+                              if p.is_relative_to(self.root) else str(p), "bytes": f.get("bytes")})
+        return {"part": part, "maker": m.id, "maker_name": m.name, "url": m.upload_url, "folder": str(out_dir),
+                "files": files, "account": m.account or None,
+                "note": f"Upload these on {m.name}'s site for a price. Gusset sends nothing to {m.name}."}

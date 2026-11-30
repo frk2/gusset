@@ -89,7 +89,9 @@ def table(d: dict) -> str:
             continue
         if isinstance(v, bool):
             parts.append(f"{k} = {'true' if v else 'false'}")
-        elif isinstance(v, (int, float)):
+        elif isinstance(v, int):
+            parts.append(f"{k} = {v}")
+        elif isinstance(v, float):
             parts.append(f"{k} = {num(v)}")
         elif isinstance(v, str):
             parts.append(f"{k} = {q(v)}")
@@ -123,7 +125,7 @@ def main() -> int:
             "flange_obtuse": mm(s["flgt"]) if s["bending"] else None,
             "tap": bool(s["tapping"]), "countersink": bool(s["countersinking"]),
             "min_hole": mm(s["min_hole"]), "min_hole_rec": mm(s["min_hole_rec"]),
-            "max": [mm(s["max_x"], 1), mm(s["max_y"], 1)],
+            "max": [mm(s["max_x"], 1), mm(s["max_y"], 1)], "id": s["id"],
         })
     for u in sorted(tubes, key=lambda u: (u["shape"], u["x"], u["y"], u["wall"])):
         shape = SHAPES[u["shape"]]
@@ -138,7 +140,7 @@ def main() -> int:
             "shape": shape, "size": size, "wall": mm(u["wall"]), "label": label,
             "corner_radius": mm(u["cr"]) if shape != "round" and u["cr"] else None,
             "max_length": mm(u["max_len"], 1), "seam": bool(u["seam"]),
-            "bends": tooling.get(u["id"]) or None,
+            "bends": tooling.get(u["id"]) or None, "id": u["id"],
         })
 
     lines = [
@@ -149,10 +151,10 @@ def main() -> int:
         "# sheet rows: t, label, tol = [plus, minus], bend (press brake bending offered), radius (inside",
         "#   bend radius the tooling makes), k (K-factor), flange (min flange, bends <= 90 deg),",
         "#   flange_obtuse (bends > 90 deg), tap, countersink, min_hole, min_hole_rec (recommended),",
-        "#   max (largest blank, x by y).",
+        "#   max (largest blank, x by y), id (OSH Cut's material_sheet_id, for its live DFM check and cart).",
         "# tube rows: shape (round | square | rectangular), size ([od] or [x, y]), wall, label,",
         "#   corner_radius (outside), max_length (stick), seam (welded), bends (rotary-draw tooling:",
-        "#   centreline radius and the minimum straight between bends; round tube only).",
+        "#   centreline radius and the minimum straight between bends; round tube only), id (material_tube_id).",
         "",
         "[source]",
         'vendor = "OSH Cut"',

@@ -556,9 +556,9 @@ a McMaster search term or part number as plain text for ordering.
 
 Researched and decided with Faraz on 2026-11-29 (the Scratchpad "Gusset manufacturers — design" has
 the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the interface,
-`registry.py`, `homegrown.py`, `compare.py`, `sendcutsend.py`, `tools.py` the service operations,
-`__main__.py` the CLI), data `data/makers.toml`, `data/machines.toml` and the stock files, UI
-`app/maker_dialog.py`.
+`registry.py`, `homegrown.py`, `compare.py`, `sendcutsend.py`, `live.py` with `oshcut_api.py` and
+`rmfg_api.py` the live checks, `tools.py` the service operations, `__main__.py` the CLI), data
+`data/makers.toml`, `data/machines.toml` and the stock files, UI `app/maker_dialog.py`.
 
 - **The maker controls the part.** `made(by=...)` is required (D1): a part without it, with an
   unknown maker or with a maker that does not make its process is a provenance error, and the static
@@ -571,8 +571,8 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
 
   | | makes | data | price |
   |---|---|---|---|
-  | `oshcut` OSH Cut (US) | sheet, tube (round tube bending) | `stock_oshcut.toml` (its public MCP, `scripts/oshcut_stock.py`) | live API (PR 2) |
-  | `rmfg` RMFG (Fort Worth, US) | sheet, straight tube | `stock_rmfg.toml` (its public manufacturing rules, `scripts/rmfg_stock.py`): per gauge radius, K, flange, hole-to-bend (2 t + r from the tangent), max angle (120 deg, 95 deg from 2.54 mm), max bend length (tonnage); blank 1524 x 1206.5 | live API (PR 2) |
+  | `oshcut` OSH Cut (US) | sheet, tube (round tube bending) | `stock_oshcut.toml` (its public MCP, `scripts/oshcut_stock.py`; each row's `id` is OSH Cut's material_sheet_id / material_tube_id) | live API |
+  | `rmfg` RMFG (Fort Worth, US) | sheet, straight tube | `stock_rmfg.toml` (its public manufacturing rules, `scripts/rmfg_stock.py`): per gauge radius, K, flange, hole-to-bend (2 t + r from the tangent), max angle (120 deg, 95 deg from 2.54 mm), max bend length (tonnage); blank 1524 x 1206.5; each row's `id` is RMFG's catalog id | live API |
   | `sendcutsend` SendCutSend (US, ships US/CA) | sheet, 6061 billet machining (7 x 7 x 12 in) | downloaded on the user's machine (below) | upload on its site |
   | `jlccnc` JLCCNC (China) | machined, turned, sheet | `stock_jlccnc.toml`, numeric limits curated from its public guidelines (11 thicknesses, flange and hole-to-bend per thickness, 800 mm parts); machining envelope 1100 x 600 x 500, 5 axes, walls 0.8 metal / 1.5 plastic, its material list | upload on its site; account needed |
   | `jlc3dp` JLC3DP (China) | printed: SLA, MJF, SLS, FDM | build volume, wall and hole minimums and materials per technology | upload on its site; account needed |
@@ -629,14 +629,43 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   lists the makers with their data (built in with its date, downloaded, not downloaded) and edits the
   Homegrown shop. The BOM has a maker column, groups made parts by maker and names the maker that presses
   PEM hardware.
-- **Agent tools**: `makers`, `compare_makers`, `set_maker`, and `materials(query, process, maker=)`.
-
-PR 2 (live): OSH Cut's DFM check and cart quote and RMFG's quote through their public APIs, behind a
-per-project opt-in asked on first use (D4: geometry leaves the machine only then); results cached in
-`.gusset/makers/<maker>/` by the part's hash and marked stale when it changes; "Prepare cart" only on
-the user's click, opening the maker's cart page (Gusset never checks out or pays; RMFG's project key in
-the OS keyring); "Get quote ↗" for SendCutSend and JLC exports the file they take and opens their upload
-page for the user (D5). Mock servers in tests.
+- **Agent tools**: `makers`, `compare_makers`, `set_maker`, `maker_quote`, and `materials(query, process, maker=)`.
+- **Live checks and quotes (D4, PR 2).** OSH Cut and RMFG (`quote = "live"`, their `api_url` in
+  makers.toml) check and price a built part themselves. `maker_quote(part, maker=None, quantity=1,
+  refresh=False)` exports the part's STEP into `.gusset/makers/<maker>/upload/` and sends it:
+  - **Opt-in.** Nothing leaves the machine until the user allows that maker for the project, asked the
+    first time it is needed: the app's question ("Send geometry to OSH Cut?", Allow for this project /
+    Not now), from the maker dialog's Check live or when the agent's `maker_quote` needs it (the
+    controller asks on the main thread and waits). The answer lives in the project's git-ignored
+    `.gusset/makers/consent.json` (consent is the user's, not the repository's); the agent cannot set it
+    (`set_live_consent` is not an agent tool). "Not now" is remembered, so the agent is told and nothing
+    asks again until the user clicks Check live; the dialog can turn it off.
+  - **OSH Cut** (its public MCP endpoint, JSON-RPC over HTTP, no account): a sheet part is checked with
+    `check_manufacturability` in its OSH Cut sheet (no save); OSH Cut prices only carts, so Gusset keeps
+    one quote cart per project (a draft nobody checks out), puts only the part in it and reads
+    `quote_cart`: a total per lead time with ship dates. A tube's findings come from the cart. DFM errors
+    stop before pricing.
+  - **RMFG** (its public REST API): a temporary project per Gusset project (no signup, seven days; its key
+    only in the OS keyring, `gusset/maker/rmfg`; a 410 starts a new one), `POST /v1/analyze` (polled),
+    `POST /v1/quotes` in the stock row's catalog id. Every finding is reported (blocking as errors);
+    Gusset never accepts a risk or substitutes a material.
+  - **Cache.** `.gusset/makers/<maker>/<part>.json` keeps the last result with the part's hash (its
+    source, built provenance and the maker's stock row) and quantity. The same part and quantity is not
+    sent again; a changed part keeps its result marked `stale` (the dialog's Price column, the
+    compare_makers row's `live`, `live_results`).
+  - **Prepare cart, the user's click only** (`prepare_cart` is not an agent tool): the maker dialog's
+    "Prepare <maker> cart…" lists the maker's parts with their assembly quantities, puts them in a cart
+    and opens its page in the user's browser. OSH Cut: one cart per project; Gusset replaces the parts it
+    put there and keeps what the user added on the site. RMFG: `POST /v1/carts`, with its $32 minimum
+    shown. Gusset never checks out, pays (RMFG's `/pay`), places an order, connects an account or
+    accepts terms.
+  - **Get quote ↗ (D5)** for SendCutSend, JLCCNC and JLC3DP: `quote_files` exports the files the maker
+    takes (`upload_files` per process in makers.toml: SendCutSend STEP and flat DXF, JLCCNC STEP, JLC3DP
+    STL and STEP) into `exports/<maker>/` and the app opens that folder and the maker's upload page.
+    Gusset sends nothing to them.
+  - `live.request()` is the only code that reaches a live maker; with `GUSSET_NO_NETWORK` (tests, CI) it
+    refuses every host but the loopback. Tests run against `tests/fixtures/mock_makers.py` (shapes from
+    OSH Cut's real answers for a synthetic plate and RMFG's OpenAPI schema).
 
 ## Architecture
 
@@ -664,4 +693,4 @@ Each is its own task and pull request.
    (McMaster-Carr in-app browser and API), STEP import, own STEP library.
 6. **M6** Windows packaging and installers; release CI.
 7. **M7** Manufacturers: `made(by=...)`, maker data and DFM, Homegrown, compare and set maker (PR 1);
-   live checks, quotes and carts with OSH Cut and RMFG, Get quote for the others (PR 2).
+   live checks, quotes and carts with OSH Cut and RMFG, Get quote for the others (PR 2, done).

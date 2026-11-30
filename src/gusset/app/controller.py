@@ -22,7 +22,7 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "set_joint_value", "remove", "fasten", "check_assembly", "export_bom", "bridge_context",
                "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
                "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
-               "set_maker")
+               "set_maker", "maker_quote")
 ALIASES = {"history": "history_summary"}
 
 
@@ -71,6 +71,9 @@ class AppController(QObject):
         self.viewer = None  # OCCViewerWidget, set by the window
         # opens the in-app vendor browser (set by the window): vendor_browse(vendor, query, part_number)
         self.vendor_browser: Callable[..., dict[str, Any]] | None = None
+        # asks the user whether this project may send geometry to a maker's API (set by the window):
+        # consent_prompt(maker_name, part) -> bool. The agent's maker_quote waits for the answer.
+        self.consent_prompt: Callable[[str, str | None], bool] | None = None
         self._invoker = _MainThreadInvoker()
         self._main_thread = threading.current_thread()
         self.control = ControlServer(self.call_tool).start()
@@ -166,8 +169,30 @@ class AppController(QObject):
             return self.run_on_main(lambda: self.vendor_browser(**clean))
         if tool in AGENT_TOOLS:
             clean = {k: v for k, v in args.items() if v is not None or tool == "regen"}
-            return getattr(service, ALIASES.get(tool, tool))(**clean)
+            fn = getattr(service, ALIASES.get(tool, tool))
+            if tool == "maker_quote":
+                return self._with_consent(service, lambda: fn(**clean))
+            return fn(**clean)
         raise ServiceError(f"unknown tool {tool!r}")
+
+    def _with_consent(self, service: ProjectService, fn: Callable[[], Any]) -> Any:
+        """Run a live maker call; the first time a project would send geometry to a maker, ask the user (on the
+        main thread) and record their answer. The agent never answers for them."""
+        from ..makers.live import ConsentNeeded
+
+        try:
+            return fn()
+        except ConsentNeeded as exc:
+            if self.consent_prompt is None:
+                raise
+            maker_id, name, part = exc.maker_id, exc.maker_name, exc.part
+            prompt = self.consent_prompt
+            allowed = bool(self.run_on_main(lambda: prompt(name, part), timeout=3600.0))
+            service.set_live_consent(maker_id, allowed)
+            if not allowed:
+                raise ServiceError(f"the user did not allow sending geometry to {name} for this project; "
+                                   "use the built-in DFM (dfm, compare_makers) instead") from exc
+            return fn()
 
     def render_view(self, view: str = "current", width: int = 800, height: int = 600,
                     joints: dict[str, Any] | None = None, ghost: str | None = None) -> dict[str, Any]:

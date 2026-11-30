@@ -10,7 +10,9 @@
 #   stock       the stock file with its sheet gauges and tubes (stock_<id>.toml); `runtime = true`
 #               when Gusset downloads it on the user's machine instead of shipping it
 #   ships_to    ISO country codes; location and lead_time are text for the comparison
-#   quote       live (an API prices a part; PR 2) | upload (the user uploads on the maker's site)
+#   quote       live (an API checks and prices a part: api_url, after the user allows it for the project)
+#               | upload (the user uploads on the maker's site, upload_url; upload_files are the files
+#               Gusset exports for it per process, the "Get quote" button)
 #   duty        US import duty by process and material family, as a fraction of the price
 # Per process tables give limits that are not per gauge: machine envelopes (mm), axes, the
 # materials a maker machines or prints (Gusset material names), the print technologies.
@@ -24,6 +26,7 @@ ships_to = ["US"]
 processes = ["sheet_metal", "tube"]
 stock = "stock_oshcut"
 quote = "live"
+api_url = "https://app.oshcut.com/api/mcp"  # its public MCP endpoint (JSON-RPC over HTTP, no account)
 upload_url = "https://app.oshcut.com/"
 lead_time = "priced per lead time in the cart"
 services = ["laser cutting", "bending", "tapping", "countersinking", "PEM hardware", "round tube bending",
@@ -42,6 +45,7 @@ ships_to = ["US"]
 processes = ["sheet_metal", "tube"]
 stock = "stock_rmfg"
 quote = "live"
+api_url = "https://api.rmfg.com"  # its public REST API; a temporary project, no signup
 upload_url = "https://www.rmfg.com/"
 lead_time = "sheet 5 d (+3 bending, +1 tapping, +5 powder); tube 13 d"
 minimum_order = 32.0
@@ -65,6 +69,7 @@ catalog_url = "https://app.sendcutsend.com/sendcutsend-catalog.json"
 specs_url = "https://app.sendcutsend.com/sendcutsend-specs.json"
 quote = "upload"
 upload_url = "https://app.sendcutsend.com/"
+upload_files = { sheet_metal = ["step", "dxf"], machined = ["step"] }
 lead_time = "2-4 d cutting (+1-2 d per service); CNC 2-5 d"
 services = ["laser cutting", "waterjet", "CNC routing", "bending", "tapping", "countersinking", "PEM hardware",
             "dimple forming", "laser welding", "anodize", "powder coat", "plating", "CNC machining (6061)"]
@@ -87,6 +92,7 @@ processes = ["machined", "turned", "sheet_metal"]
 stock = "stock_jlccnc"
 quote = "upload"
 upload_url = "https://jlccnc.com/cnc-machining-quote"
+upload_files = { machined = ["step"], turned = ["step"], sheet_metal = ["step"] }
 lead_time = "CNC from 3 d; sheet 2-5 d; plus shipping from China"
 account = "A JLCPCB account is needed to see a price."
 services = ["3/4/5-axis milling", "turning", "wire EDM", "sheet laser", "punching", "bending", "PEM hardware",
@@ -122,6 +128,7 @@ ships_to = ["US", "CA", "GB", "DE", "FR", "AU", "JP"]
 processes = ["printed"]
 quote = "upload"
 upload_url = "https://jlc3dp.com/3d-printing-quote"
+upload_files = { printed = ["stl", "step"] }
 lead_time = "2-5 d; plus shipping from China"
 account = "A JLCPCB account is needed to see a price; the 3D Printing API needs an approved partner account."
 services = ["SLA", "MJF", "SLS", "FDM", "SLM metal", "binder jet", "full-colour WJP", "sanding", "dyeing",

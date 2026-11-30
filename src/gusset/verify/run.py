@@ -29,8 +29,11 @@ Steps (each one a pytest group or a direct check):
   makers      every maker's data loads (OSH Cut, RMFG, JLCCNC built in; SendCutSend converted from a
               synthetic fixture, never fetched); each maker's own tooling for one gauge; the ranking of
               compare_makers; a part built at every maker in staging; set_maker as one undoable step;
-              Homegrown shops (user and project); made(by=) required and checked; no code but the
-              SendCutSend updater reaches a maker
+              Homegrown shops (user and project); made(by=) required and checked; live checks, quotes
+              and carts at OSH Cut and RMFG against local mocks (nothing sent before the user allows it,
+              cached by the part's hash and stale when it changes, carts only by the user, never a
+              checkout); Get quote exports; no code but the SendCutSend updater and live.request()
+              reaches a maker, and that one refuses every host but the loopback offline
   vendors     the vendor addon interface: a second vendor registers through the gusset.vendors entry
               point and searches, looks up and fetches CAD end to end; its policy drives My library and
               .gitignore; a git-ignored model is re-fetched; McMaster's API client against a mock with

@@ -57,3 +57,13 @@ def test_worker_crash_recovers(demo_project):
             k.request("crash")
         assert k.request("ping")["pid"] > 0
         assert k.restarts == 1
+
+
+def test_a_closed_client_starts_no_new_worker():
+    """A request after close() (a background job that outlived the window) fails; it never spawns a worker."""
+    k = KernelClient()
+    k.request("ping")
+    k.close()
+    with pytest.raises(KernelError, match="shut down"):
+        k.request("ping")
+    assert not k.alive

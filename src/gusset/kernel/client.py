@@ -32,6 +32,7 @@ class KernelClient:
         self._lock = threading.RLock()
         self._next_id = 1
         self.restarts = 0
+        self.closed = False  # after close(): no new worker for a late request
 
     # ------------------------------------------------------------------ process
     def _spawn(self) -> None:
@@ -110,6 +111,8 @@ class KernelClient:
     # ------------------------------------------------------------------ requests
     def request(self, op: str, timeout: float | None = None, **params: Any) -> Any:
         with self._lock:
+            if self.closed:
+                raise KernelError("the kernel worker was shut down")
             if not self.alive:
                 self._spawn()
             rid = self._next_id
@@ -172,6 +175,7 @@ class KernelClient:
                 except Exception:
                     self._kill()
             self._proc = None
+            self.closed = True
 
     def __enter__(self) -> KernelClient:
         return self

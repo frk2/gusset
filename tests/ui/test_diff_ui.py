@@ -154,3 +154,34 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     (evidence_dir / "diff-versions.json").write_text(json.dumps({"versions": vers, "part_diff": pd}, indent=1),
                                                     encoding="utf-8")
     w.exit_diff()
+
+
+def test_background_jobs_after_the_window_closed_are_quiet(qtbot):
+    """A job still running when the window closes (a task's report, now slower with its diffs) finishes without
+    emitting into the deleted window, and asks nothing of the main thread."""
+    import threading
+
+    from gusset.app.controller import AppController
+    from gusset.service import ServiceError
+
+    c = AppController()
+    seen = []
+    c.errorRaised.connect(seen.append)
+    gate, done = threading.Event(), threading.Event()
+
+    def job():
+        gate.wait(10)
+        try:
+            c.run_on_main(lambda: None)
+        except ServiceError as exc:
+            seen.append(("refused", str(exc)))
+        c._on_task("proposed", {"id": "T-1"})
+        done.set()
+        raise RuntimeError("too late")
+
+    c.run_async(job)
+    c.shutdown()
+    gate.set()
+    assert done.wait(10)
+    qtbot.wait(200)
+    assert seen == [("refused", "Gusset is closing")]  # no error reached the closed window

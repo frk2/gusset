@@ -83,6 +83,7 @@ class AppController(QObject):
         # asks the user whether this project may send geometry to a maker's API (set by the window):
         # consent_prompt(maker_name, part) -> bool. The agent's maker_quote waits for the answer.
         self.consent_prompt: Callable[[str, str | None], bool] | None = None
+        self.closed = False  # shut down: late background jobs stop reporting (the window may be gone)
         self._invoker = _MainThreadInvoker()
         self._main_thread = threading.current_thread()
         self.control = ControlServer(self.call_tool).start()
@@ -129,11 +130,16 @@ class AppController(QObject):
 
     # ------------------------------------------------------------------ tasks
     def _on_task(self, kind: str, task: dict[str, Any]) -> None:
-        if kind == "opened":
-            self.set_preview(True)
-        elif kind in ("applied", "rejected", "discarded"):
-            self.set_preview(False)
-        self.taskEvent.emit(kind, task)
+        if self.closed:
+            return
+        try:
+            if kind == "opened":
+                self.set_preview(True)
+            elif kind in ("applied", "rejected", "discarded"):
+                self.set_preview(False)
+            self.taskEvent.emit(kind, task)
+        except RuntimeError:  # the window closed while a task's job ran: nobody to tell
+            pass
 
     def set_preview(self, on: bool) -> None:
         """Show the open task's staged project (and act on it from the UI) or the project. The sandbox
@@ -235,11 +241,11 @@ class AppController(QObject):
             try:
                 result = fn(*args, **kwargs)
                 if on_done is not None:
-                    self.jobDone.emit(on_done, result)
+                    self._report(self.jobDone, on_done, result)
             except Exception as exc:  # report every failure in the UI
-                self.errorRaised.emit(str(exc) or type(exc).__name__)
+                self._report(self.errorRaised, str(exc) or type(exc).__name__)
             finally:
-                self.busyChanged.emit(False, "")
+                self._report(self.busyChanged, False, "")
 
         QThreadPool.globalInstance().start(_Job(job))
 
@@ -252,9 +258,20 @@ class AppController(QObject):
         self.set_selection([r for r in self.selection if r.get("id") != ref_id])
 
     # ----------------------------------------------------------- agent tools
+    def _report(self, signal, *args: Any) -> None:
+        """Emit a background job's result, unless the app closed while it ran (its signals are gone)."""
+        if self.closed:
+            return
+        try:
+            signal.emit(*args)
+        except RuntimeError:  # deleted with the window between the check and the emit
+            pass
+
     def run_on_main(self, fn: Callable[[], Any], timeout: float = 120.0) -> Any:
         if threading.current_thread() is self._main_thread:
             return fn()
+        if self.closed:
+            raise ServiceError("Gusset is closing")
         future: Future = Future()
         self._invoker.call.emit((fn, future))
         return future.result(timeout=timeout)
@@ -403,6 +420,7 @@ class AppController(QObject):
         return saved
 
     def shutdown(self) -> None:
+        self.closed = True
         if self.report_renderer is not None:
             self.report_renderer.close()
         self.control.close()

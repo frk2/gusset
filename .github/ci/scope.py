@@ -5,48 +5,57 @@ import os
 import subprocess
 from pathlib import Path
 
-VERIFY = frozenset({"lint", "verify"})
+UBUNTU = "ubuntu-latest"
+VERIFY_RUNNERS = frozenset({UBUNTU, "windows-latest"})
+LINT = frozenset({"lint"})
+VERIFY = LINT | VERIFY_RUNNERS
 LINUX = frozenset({"linux"})
 WINDOWS = frozenset({"windows"})
 INSTALLERS = LINUX | WINDOWS
 ALL = VERIFY | INSTALLERS
 
 
-def path_scope(path: str) -> frozenset[str]:
+def path_scope(path: str, *, pull_request: bool = False) -> frozenset[str]:
+    # Shared inputs get Ubuntu feedback on PRs. Main still verifies both
+    # platforms, and release tags/manual runs still build both installers.
+    verify = LINT | {UBUNTU} if pull_request else VERIFY
+    installers = LINUX if pull_request else INSTALLERS
+    shared = verify | installers
+
     # These are direct inputs to the installers and to tests/unit/test_runtime.py.
     if path in {"LICENSE", "docs/licenses.md", "packaging/check_bundle.py", "packaging/entry.py", "packaging/licenses.py"}:
-        return ALL
+        return shared
     if path == "CHANGELOG.md":  # also shipped in the .deb
-        return VERIFY | LINUX
+        return verify | LINUX
 
     if path in {"AGENTS.md", "CLAUDE.md", "README.md"} or (
         path.startswith(("docs/", ".claude/skills/")) and path.endswith(".md")
     ):
         return frozenset()
 
-    if path == ".github/workflows/release.yml":
+    if path == ".github/workflows/release.yml":  # defines both platform-specific installer jobs
         return INSTALLERS
     # the installed-app smoke test downloads every maker's stock from this local stand-in of the makers' sources
     if path == "tests/fixtures/stock_server.py" or path.startswith(
             ("tests/fixtures/stock/sources/", "tests/fixtures/makers/sendcutsend/")):
-        return ALL
+        return shared
     if path == ".github/workflows/ci.yml" or path.startswith(("tests/", "scripts/", "src/gusset/verify/")):
-        return VERIFY
+        return verify
     if path.startswith("src/gusset/data/stock_") and path.endswith(".toml"):  # never shipped: the bundle check fails
-        return ALL
+        return shared
 
     if path.startswith("packaging/windows/") or path == "packaging/icons/gusset.ico":
-        return WINDOWS | {"lint"}
+        return WINDOWS | LINT
     if path.startswith("packaging/linux/") or path in {
         f"packaging/icons/gusset-{size}.png" for size in (16, 24, 48, 128, 256)
     }:
-        return LINUX | {"lint"}
+        return LINUX | LINT
     if path.startswith("packaging/"):
-        return INSTALLERS | {"lint"}
+        return installers | LINT
 
     # App code/data, bundled examples, dependency and Python pins, CI routing,
     # and anything new that hasn't been classified yet are shared by default.
-    return ALL
+    return shared
 
 
 def changed_paths(base: str) -> list[str]:
@@ -83,7 +92,7 @@ def event_scope(event: str, payload: dict) -> frozenset[str]:
         except (OSError, UnicodeError):
             print("README.md is missing or unreadable as build metadata. Running all checks.")
             return ALL
-    return frozenset().union(*(path_scope(path) for path in paths))
+    return frozenset().union(*(path_scope(path, pull_request=event == "pull_request") for path in paths))
 
 
 def main() -> None:
@@ -95,7 +104,8 @@ def main() -> None:
         scope = ALL
     else:
         scope = event_scope(event, payload)
-    outputs = "".join(f"{job}={str(job in scope).lower()}\n" for job in sorted(ALL))
+    outputs = "".join(f"{job}={str(job in scope).lower()}\n" for job in sorted(LINT | INSTALLERS))
+    outputs += f"verify_os={json.dumps(sorted(scope & VERIFY_RUNNERS))}\n"
     print(outputs, end="")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
         out.write(outputs)

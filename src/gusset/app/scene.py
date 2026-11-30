@@ -19,6 +19,7 @@ TAG_COLORS = {
     "TURNED": "#3d7a6a",
     "PRINTED": "#8a6a2e",
     "BOUGHT": "#6b6860",
+    "MOCK": "#5c5f9e",  # a mock part: its source is not decided yet
 }
 # Body colours in the viewport: lighter versions of the tag colours.
 BODY_COLORS = {
@@ -28,6 +29,7 @@ BODY_COLORS = {
     "TURNED": (0.50, 0.76, 0.66),
     "PRINTED": (0.93, 0.68, 0.35),
     "BOUGHT": (0.62, 0.61, 0.58),
+    "MOCK": (0.62, 0.64, 0.82),
 }
 ACCENT = CURRENT.select  # selected bodies, faces and edges
 HOVER = CURRENT.hover
@@ -35,7 +37,7 @@ LAYOUT_GAP = 15.0
 
 
 def tag_group(tag: str) -> str:
-    return tag if tag in ("SHEET", "TUBE", "MACHINED", "TURNED", "PRINTED") else "BOUGHT"
+    return tag if tag in ("SHEET", "TUBE", "MACHINED", "TURNED", "PRINTED", "MOCK") else "BOUGHT"
 
 
 @dataclass

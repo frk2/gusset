@@ -11,18 +11,23 @@ builder::
 
 The builder classes (``SheetMetalBuilder``, ``TubeBuilder``, ``MachinedBuilder``,
 ``TurnedBuilder``, ``PrintedBuilder``) load on first use, since they need build123d.
+
+A part whose source is not decided yet is a mock: ``PART = mock("what it is", becomes="bought")``,
+modelled in plain build123d with at least one attach point in ``FRAMES``.
 """
 
 from .provenance import (
     BoughtSource,
     Machined,
     MadePart,
+    MockPart,
     Printed,
     ProvenanceError,
     SheetMetal,
     Tube,
     Turned,
     made,
+    mock,
 )
 
 __version__ = "0.6.0"
@@ -51,6 +56,7 @@ __all__ = [
     "Machined",
     "MachinedBuilder",
     "MadePart",
+    "MockPart",
     "Printed",
     "PrintedBuilder",
     "ProvenanceError",
@@ -61,4 +67,5 @@ __all__ = [
     "Turned",
     "TurnedBuilder",
     "made",
+    "mock",
 ]

@@ -111,6 +111,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
                     if ok else f"vendor_browse failed: {out}")
         if low.startswith("bridge:") or "hold this bearing" in low:
             return await bridge(call, low)
+        if low.startswith("mock:"):
+            return await mock_at_selection(call)
         if low.startswith("apply variant"):
             letter = low.split()[2].strip(".").upper()
             ok, rep = await call("apply_bridge", {"variant": letter})
@@ -181,6 +183,36 @@ async def bridge(call, low: str) -> str:
             f"{ctx['process']['default']} ({ctx['process']['why']}). Load: {prop['context']['load']['text']}.\n\n"
             "| | variant | mass | flex | DFM | interference |\n|---|---|---|---|---|---|\n" + "\n".join(rows)
             + "\n\nPick one on its card and press Apply.")
+
+
+SENSOR_MOCK = '''"""A distance sensor not chosen yet: a mock on its mounting face."""
+from build123d import *
+from gusset import mock
+
+PART = mock("Distance sensor, about 20 x 12 x 10 mm on its mounting face; model not chosen", becomes="bought",
+            mass=0.01)
+
+result = Box(20, 12, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+FRAMES = {"mount": Plane(origin=(0, 0, 0), x_dir=(1, 0, 0), z_dir=(0, 0, -1))}
+'''
+
+
+async def mock_at_selection(call) -> str:
+    """Mock parts: "Mock: ..." with the attach points selected: a mock part joined at the first one."""
+    ok, sel = await call("get_selection", {})
+    refs = sel.get("selection", []) if ok and isinstance(sel, dict) else []
+    if not refs:
+        return "Select where the mock attaches first."
+    r = refs[0]
+    to = {"component": r["component"], "topology": r["topology"], "index": r.get("index")}
+    ok, out = await call("new_mock", {"name": "sensor", "code": SENSOR_MOCK,
+                                      "attach": [{"frame": "mount", "to": to}]})
+    if not ok:
+        return f"new_mock failed: {out}"
+    return (f"Added the mock `sensor` ({out['description']}) on {r['component']}: "
+            f"{' x '.join(f'{v:g}' for v in out['size'])} mm, attach point mount. "
+            f"Assembly: {out['assembly']['summary']['errors']} errors. Lock it down when you choose the sensor.")
 
 
 async def _selected_face(call, kind: str) -> dict | None:

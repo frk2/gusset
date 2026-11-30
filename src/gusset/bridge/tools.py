@@ -324,8 +324,10 @@ class BridgeToolsMixin:
             part = e.get("part")
             inst_src = instances.get(part, {}).get("source", part)
             item = self.results.get(inst_src) or {}
-            if (item.get("provenance") or {}).get("kind") != "made":
-                raise BridgeError(f"edit {part!r}: a variant never changes a bought component (it attaches to its own "
+            kind = (item.get("provenance") or {}).get("kind")
+            if kind != "made":
+                what = "a mock part (its source is not decided)" if kind == "mock" else "a bought component"
+                raise BridgeError(f"edit {part!r}: a variant never changes {what} (it attaches to its own "
                                   "frames and holes, or clamps or seats it); only made parts can get features")
             text = edited.get(inst_src) or (self.root / "parts" / f"{inst_src}.py").read_text(encoding="utf-8")
             if e.get("code"):
@@ -343,7 +345,8 @@ class BridgeToolsMixin:
         screws_spec = []
         if holes:
             if support_prov.get("kind") != "made":
-                raise BridgeError(f"{support['name']} is bought, so Gusset cannot add holes to it; use its own holes "
+                what = "a mock part" if support_prov.get("kind") == "mock" else "bought"
+                raise BridgeError(f"{support['name']} is {what}, so Gusset cannot add holes to it; use its own holes "
                                   "(write the variant with code and joints) or a seat")
             process = support_prov.get("process")
             sizes = {h.get("size", "M4") for h in holes}

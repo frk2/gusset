@@ -54,7 +54,8 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 
 ```
 src/gusset/
-  provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed, component.toml schema
+  provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed, mock(), component.toml schema
+  mocks.py          mock parts (source not decided): new_mock at attach points, mocks, lock_mock to a component
   processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader, made
                     parts from a STEP file (imported.py: PART.imported, DFM on the file's geometry)
   data/             DFM limits: materials, makers (makers.toml), JLCCNC's curated sheet limits (jlccnc.toml; no
@@ -104,6 +105,7 @@ examples/joints_zoo/     all five joint types
 examples/assembly_problems/ every assembly check fires
 examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a swinging lever: bridge it
 examples/catalog_demo/   a NEMA 17 on a sheet bracket, coupling, shaft in two 608s, 2020 rail, an imported STEP
+examples/mock_demo/      a mock gear pump (vendor not chosen) on the rail, driven through the coupler: two attach points
 tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, test shop, mock OSH Cut and RMFG
                     APIs), stock (downloaders against the local stand-in of the makers' sources), assembly,
                     bridge, catalog, vendors (mock McMaster API, fake addon), gl (render), ui (pytest-qt), agent
@@ -116,7 +118,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   `PART = made(by="<maker>", process=...)` before any geometry and assigns its shape to `result`; a
   component has `components/<name>/component.toml` with a `[source]` table. Missing or invalid
   provenance (no maker, an unknown maker, a maker that does not make the process) is an error, never a
-  warning.
+  warning. The one part without a maker is a mock (`PART = mock("what it is", becomes=...)`, `mocks.py`): a
+  stand-in whose source is not decided, plain build123d with at least one attach point in `FRAMES`, no DFM,
+  quote or maker until it is locked down; every maker tool refuses it and the BOM lists it as to be decided.
 - Makers are addons too (`src/gusset/makers/`, the `gusset.makers` entry point group); built-ins live in
   `data/makers.toml`. A maker's stock, tooling and limits are data (its stock file and makers.toml),
   never numbers in rule code. No maker's stock ships: each maker's `stock_<maker>.toml` is downloaded on the

@@ -6,7 +6,8 @@ thickness, tube size, bar, stock block), grouped by maker so each maker's lines 
 bought parts show the vendor, the part number or library generator and size, and the
 order reference (``order_as``: a McMaster part number or search term as plain text). Hardware
 that a shop presses into a made part (PEM nuts, studs, standoffs) gets its own line, its
-quantity per part times that part's instances.
+quantity per part times that part's instances. Mock parts (source not decided yet) come last, in their
+own "to be decided" group with what they will become, their size and stated mass.
 """
 
 from __future__ import annotations
@@ -45,9 +46,18 @@ def stock_text(prov: dict[str, Any]) -> str:
     return ""
 
 
-def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | None = None) -> list[dict[str, Any]]:
+def _mock_size(size: Any) -> str:
+    if isinstance(size, (list, tuple)) and len(size) == 3:
+        return "about " + " x ".join(f"{float(v):.0f}" for v in size) + " mm"
+    return ""
+
+
+def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | None = None,
+         sizes: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """BOM rows from the kernel's assembly result (instances carry their source's provenance);
-    ``hardware`` maps a made part to the hardware pressed into it (its process summary)."""
+    ``hardware`` maps a made part to the hardware pressed into it (its process summary) and ``sizes``
+    a mock part to its bounding box size (mm)."""
+    sizes = sizes or {}
     groups: dict[str, dict[str, Any]] = {}
     for inst in assembly.get("instances", []):
         src = inst["source"]
@@ -58,13 +68,23 @@ def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | N
     made = sorted((g for g in groups.values() if (g["provenance"].get("kind") == "made")),
                   key=lambda g: (str(g["provenance"].get("maker_name") or g["provenance"].get("maker") or "~"),
                                  g["source"]))
-    bought = sorted((g for g in groups.values() if g["provenance"].get("kind") != "made"), key=lambda g: g["source"])
-    for n, g in enumerate(made + bought, start=1):
+    bought = sorted((g for g in groups.values() if g["provenance"].get("kind") not in ("made", "mock")),
+                    key=lambda g: g["source"])
+    mocks = sorted((g for g in groups.values() if g["provenance"].get("kind") == "mock"), key=lambda g: g["source"])
+    for n, g in enumerate(made + bought + mocks, start=1):
         prov = g["provenance"]
         row = {c: "" for c in COLUMNS}
         row.update(item=n, qty=len(g["instances"]), name=g["source"], tag=prov.get("tag", ""),
                    description=prov.get("description", ""), instances=" ".join(g["instances"]))
-        if prov.get("kind") == "made":
+        if prov.get("kind") == "mock":
+            becomes = prov.get("becomes") or "either"
+            row.update(kind="mock", process="" if becomes in ("either", "bought") else PROCESS_NAMES.get(becomes, becomes),
+                       stock=_mock_size(sizes.get(g["source"])),
+                       order_ref="to be decided: " + {"either": "bought or made", "bought": "bought part"}.get(
+                           becomes, f"made ({PROCESS_NAMES.get(becomes, becomes)})"))
+            if prov.get("mass"):
+                row["stock"] = f"{row['stock']} · {_g(prov['mass'])} kg".strip(" ·")
+        elif prov.get("kind") == "made":
             row.update(kind="made", process=PROCESS_NAMES.get(prov.get("process"), prov.get("process", "")),
                        material=prov.get("material", ""), stock=stock_text(prov),
                        maker=prov.get("maker_name") or prov.get("maker") or "")
@@ -120,6 +140,8 @@ def to_markdown(table: list[dict[str, Any]], title: str = "Bill of materials") -
             detail = f"{r['material']}" + (f" · {r['stock']}" if r["stock"] else "")
         elif r["kind"] == "hardware":
             src, what, detail = f"hardware in {r['instances']}", r["vendor"], r["part_number"]
+        elif r["kind"] == "mock":
+            src, what, detail = "mock · MOCK", r["process"] or "undecided", r["stock"]
         else:
             src, what = "bought", r["vendor"]
             detail = r["part_number"] or r["generator"]
@@ -131,6 +153,10 @@ def to_markdown(table: list[dict[str, Any]], title: str = "Bill of materials") -
             by_maker.setdefault(r.get("maker") or "no maker", []).append(f"{r['qty']} x {r['name']}")
     if by_maker:
         lines += ["", "Made parts by maker: " + "; ".join(f"{m}: {', '.join(v)}" for m, v in by_maker.items())]
+    mocks = [r["name"] for r in table if r["kind"] == "mock"]
+    if mocks:
+        lines += ["", f"{len(mocks)} part(s) not decided yet (mock): {', '.join(mocks)}. Lock them down before "
+                      "ordering."]
     lines += ["", f"{len(table)} line(s), {total} component(s). Instances: "
               + "; ".join(f"{r['name']}: {r['instances']}" for r in table)]
     return "\n".join(lines) + "\n"

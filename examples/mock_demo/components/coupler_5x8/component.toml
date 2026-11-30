@@ -1,0 +1,20 @@
+[source]
+kind = "bought"
+vendor = "library"
+description = "Flexible shaft coupling, 5 mm to 8 mm bores, 20 mm OD, 25 mm long (OpenBuilds)"
+cad_origin = "parametric"
+retrieved = "2026-11-29"
+
+[library]
+generator = "bd_warehouse.open_builds.FlexibleCoupler"
+size = "8mm"
+family = "flexible_coupler"
+order_as = { vendor = "mcmaster", search = "flexible shaft coupling 5 mm to 8 mm bore" }
+
+[spec]
+bore_a = 5
+bore_b = 8
+bore_b_text = "8 mm"
+od = 20
+length = 25
+depth_a = 12.5

@@ -519,8 +519,15 @@ class AssemblyToolsMixin:
         if kind not in ("all", "csv", "md", "markdown"):
             raise self._error("kind must be all, csv or md")
         asm = self._solved()
-        table = bom.rows(asm, self._hardware())
+        sizes = {n: ((r.get("metrics") or {}).get("bbox") or {}).get("size") for n, r in self.results.items()
+                 if (r.get("provenance") or {}).get("kind") == "mock"}
+        table = bom.rows(asm, self._hardware(), sizes)
         files = bom.write(table, self.root / "exports", "bom", f"{self.project.name}: bill of materials", kind)
-        return {"rows": table, "files": [{"path": p.relative_to(self.root).as_posix(), "bytes": p.stat().st_size}
-                                         for p in files],
-                "lines": len(table), "components": sum(int(r["qty"]) for r in table)}
+        out = {"rows": table, "files": [{"path": p.relative_to(self.root).as_posix(), "bytes": p.stat().st_size}
+                                        for p in files],
+               "lines": len(table), "components": sum(int(r["qty"]) for r in table)}
+        mocks = [r["name"] for r in table if r["kind"] == "mock"]
+        if mocks:
+            out["not_decided"] = mocks
+            out["note"] = f"{len(mocks)} mock part(s) not decided yet: lock them down before ordering"
+        return out

@@ -48,6 +48,8 @@ RULES = {
     "assembly.motion_interference": ("No interference over motion", "no two components overlap anywhere in "
                                      "each joint's range of motion (sampled)"),
     "assembly.dof": ("Degrees of freedom", "the mechanism's mobility, joint by joint"),
+    "assembly.mock_unattached": ("Mock parts attached", "every mock part (source not decided yet) is joined to the "
+                                 "assembly at one of its attach points at least"),
 }
 
 
@@ -447,6 +449,17 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                 f"{c['angle']:.2f}° off. There is no loop solver yet; fix the frames, offsets or values so the "
                 "loop closes.", joint=name, measured=c["distance"], limit=pose.TOL_LENGTH, unit="mm",
                 angle=c["angle"]))
+
+    # a mock stands in for a part not chosen yet: it means something only where it attaches
+    joined = {getattr(r, "instance", None) for j in asm.joints.values() for r in (j.a, j.b)}
+    for n, e in instances.items():
+        if e["ok"] and (e.get("provenance") or {}).get("kind") == "mock" and n not in joined:
+            attach = ", ".join(e.get("frames") or []) or "none"
+            findings.append(_finding(
+                "assembly.mock_unattached", "error",
+                f"{n} is a mock part with no joint: join it to the assembly at one of its attach points ({attach}), "
+                "the places where the part it stands in for meets the rest",
+                refs=[{"component": n, "kind": "instance", "topology": "body", "id": f"{n}/body"}]))
 
     floating = [n for n, e in instances.items() if e["ok"] and n not in placements]
     for n in floating:

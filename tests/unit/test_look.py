@@ -25,6 +25,7 @@ from gusset.processes import data
     ({"kind": "bought", "library": {"generator": "bd_warehouse.fastener.SocketHeadCapScrew",
                                     "params": {"fastener_type": "iso4762", "length": 12}}}, "black_oxide"),
     ({"kind": "bought", "vendor": "own"}, "steel"),  # an imported STEP
+    ({"kind": "mock", "becomes": "machined"}, "mock"),  # a mock part: its own see-through look
     ({}, "steel"),
 ])
 def test_finish_for_provenance(provenance, expected):
@@ -37,7 +38,8 @@ def test_appearance_data_is_consistent():
     for name, spec in fins.items():
         assert len(spec["color"]) == 3 and all(0 <= c <= 1 for c in spec["color"]), name
         assert 0 <= spec["metallic"] <= 1 and 0 <= spec["roughness"] <= 1, name
-    named = [doc["default"], *doc["family"].values(), *doc["material"].values(), *doc["catalog"].values()]
+    assert 0 < fins[doc["mock"]]["transparency"] < 1
+    named = [doc["default"], doc["mock"], *doc["family"].values(), *doc["material"].values(), *doc["catalog"].values()]
     assert set(named) <= set(fins), set(named) - set(fins)
     # every material family has a finish, and the material overrides name real materials
     assert {m["family"] for m in data.load("materials")["material"].values()} <= set(doc["family"])

@@ -20,9 +20,10 @@ PROCESS_NAMES = {"sheet_metal": "Sheet metal", "machined": "Machined", "printed"
 
 
 class SelectionBar(QFrame):
-    """Shown while something is selected: how many, and Bridge / Mate / Ask… for it."""
+    """Shown while something is selected: how many, and Bridge / Mate / Mock… / Ask… for it."""
 
     bridgeRequested = Signal()
+    mockRequested = Signal()
     mateRequested = Signal()
     askRequested = Signal()
 
@@ -49,11 +50,16 @@ class SelectionBar(QFrame):
         self.mate.setObjectName("selMateButton")
         self.mate.setToolTip("Joint the two selected faces or edges")
         self.mate.clicked.connect(self.mateRequested)
+        self.mock = QPushButton("Mock…")
+        self.mock.setObjectName("mockButton")
+        self.mock.setToolTip("Ask the agent for a mock part here: a stand-in, designed around the selected attach "
+                             "points, for a part whose vendor or maker is not chosen yet")
+        self.mock.clicked.connect(self.mockRequested)
         self.ask = QPushButton("Ask…")
         self.ask.setObjectName("askButton")
         self.ask.setToolTip("Ask the agent about the selection")
         self.ask.clicked.connect(self.askRequested)
-        for b in (self.bridge, self.mate, self.ask):
+        for b in (self.bridge, self.mate, self.mock, self.ask):
             layout.addWidget(b)
         self.why = QLabel()
         self.why.setStyleSheet(f"color:{MUTE}; font-size:11px")
@@ -61,7 +67,8 @@ class SelectionBar(QFrame):
         self.refs: list[dict[str, Any]] = []
         self.hide()
 
-    def show_for(self, refs: list[dict[str, Any]], can_bridge: bool, why: str, can_mate: bool) -> None:
+    def show_for(self, refs: list[dict[str, Any]], can_bridge: bool, why: str, can_mate: bool,
+                 can_mock: bool = False) -> None:
         self.refs = list(refs)
         if not refs:
             self.hide()
@@ -69,11 +76,13 @@ class SelectionBar(QFrame):
         self.count.setText(f"<b>{len(refs)} selected</b>")
         self.bridge.setEnabled(can_bridge)
         self.mate.setEnabled(can_mate)
+        self.mock.setEnabled(can_mock)
         self.why.setText(html.escape(why))
         self.show()
 
     def text(self) -> str:
-        return f"{self.count.text()} · Bridge{'' if self.bridge.isEnabled() else ' (off)'} · Mate · Ask… {self.why.text()}"
+        return (f"{self.count.text()} · Bridge{'' if self.bridge.isEnabled() else ' (off)'} · Mate · "
+                f"Mock…{'' if self.mock.isEnabled() else ' (off)'} · Ask… {self.why.text()}")
 
 
 def _fmt_mass(g: float | None) -> str:

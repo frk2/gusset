@@ -12,7 +12,7 @@ from typing import Any
 
 from ..geometry import metrics, write_brep
 from ..project import ComponentDir, PartFile, Project, check_part_source, load_project
-from ..provenance import MadePart, ProvenanceError
+from ..provenance import MadePart, MockPart, ProvenanceError
 
 LOG_LIMIT = 8000
 
@@ -91,7 +91,8 @@ def _check_builder(prov: MadePart, value: Any, where: str):
 
 
 def run_part(project: Project, part: PartFile, log: io.StringIO | None = None) -> tuple[MadePart, Any, dict]:
-    """Execute a part file; returns its provenance, its builder and its namespace."""
+    """Execute a made part's file; returns its provenance, its builder and its namespace. A mock
+    has no builder: ``MockError`` says so."""
     where = f"parts/{part.name}.py"
     namespace: dict[str, Any] = {"__name__": f"gusset_part_{part.name}", "__file__": str(part.path)}
     source = part.path.read_text(encoding="utf-8")
@@ -100,10 +101,52 @@ def run_part(project: Project, part: PartFile, log: io.StringIO | None = None) -
     with contextlib.redirect_stdout(log or io.StringIO()):
         exec(code, namespace)  # noqa: S102 - running the project's own part code is the point
     prov = namespace.get("PART")
+    if isinstance(prov, MockPart):
+        raise MockError(f"{where} is a mock part: it has no process, maker or manufacturing files until it is "
+                        "locked down (lock_mock to a bought component, or rewrite it as made(by=..., process=...))")
     if not isinstance(prov, MadePart):
         raise ProvenanceError(f"{where}: PART must be made(by=..., process=...)")
     builder = _check_builder(prov, namespace.get("result"), where)
     return prov, builder, namespace
+
+
+class MockError(ProvenanceError):
+    """A mock part was asked for something only a made part has (a builder, DFM exports)."""
+
+
+MOCK_FINDING = {
+    "rule": "mock.undecided", "severity": "warning", "title": "Mock part not locked down",
+    "refs": [],
+}
+
+
+def _build_mock(project: Project, part: PartFile, prov: MockPart, namespace: dict[str, Any],
+                out: dict[str, Any], where: str):
+    """A mock part's build: any build123d solid, at least one attach point, no DFM rules."""
+    from ..assembly.library import part_frames
+
+    shape = _to_topods(namespace.get("result"), where)
+    frames = part_frames(namespace, where)
+    if not frames:
+        raise MockError(f"{where}: a mock part needs at least one attach point: name it in FRAMES = "
+                        "{\"mount\": Location(...), ...} (where it meets the rest of the assembly)")
+    out["frames"] = frames
+    m = metrics(shape)
+    brep = write_brep(shape, project.cache_dir / f"part-{part.name}.brep")
+    out.update(ok=True, brep=str(brep), metrics=m)
+    if not m["valid"]:
+        out["warnings"] = ["shape is not a valid solid (BRepCheck failed)"]
+    becomes = {"either": "a bought component or a made part", "bought": "a bought component"}.get(
+        prov.becomes, f"a made {prov.becomes.replace('_', ' ')} part")
+    finding = {**MOCK_FINDING, "message": (
+        f"{part.name} is a mock: its source is not decided, so it has no maker, DFM rules or quote and the BOM lists "
+        f"it as to be decided. Lock it down to {becomes} when it is chosen.")}
+    out["dfm"] = [finding]
+    out["dfm_summary"] = {"errors": 0, "warnings": 1, "info": 0}
+    size = (m.get("bbox") or {}).get("size")
+    out["process_info"] = {"mock": True, "becomes": prov.becomes, "attach": sorted(frames),
+                           **({"size": size} if size else {}), **({"mass": prov.mass} if prov.mass else {})}
+    return shape
 
 
 def build_part(project: Project, part: PartFile) -> dict[str, Any]:
@@ -122,8 +165,12 @@ def build_part(project: Project, part: PartFile) -> dict[str, Any]:
         with contextlib.redirect_stdout(log):
             exec(code, namespace)  # noqa: S102 - running the project's own part code is the point
         prov = namespace.get("PART")
+        if isinstance(prov, MockPart):
+            out["provenance"] = prov.to_dict()
+            shape = _build_mock(project, part, prov, namespace, out, where)
+            return out
         if not isinstance(prov, MadePart):
-            raise ProvenanceError(f"{where}: PART must be made(by=..., process=...)")
+            raise ProvenanceError(f"{where}: PART must be made(by=..., process=...) or mock(...)")
         out["provenance"] = prov.to_dict()
         builder = _check_builder(prov, namespace.get("result"), where)
         imported = getattr(builder, "source", None)  # PART.imported: the STEP file the geometry comes from
@@ -159,6 +206,9 @@ def build_part(project: Project, part: PartFile) -> dict[str, Any]:
         out["error"] = str(exc) if str(exc).startswith("parts/") else f"{where}: {exc}"
         out["error_kind"] = "builder"
         out["traceback"] = _short_traceback(exc, part.path)
+    except MockError as exc:
+        out["error"] = str(exc)
+        out["error_kind"] = "mock"
     except ProvenanceError as exc:
         out["error"] = str(exc)
         out["error_kind"] = "provenance"
@@ -168,7 +218,7 @@ def build_part(project: Project, part: PartFile) -> dict[str, Any]:
         out["traceback"] = _short_traceback(exc, part.path)
     finally:
         prov = namespace.get("PART")
-        if "provenance" not in out and isinstance(prov, MadePart):
+        if "provenance" not in out and isinstance(prov, (MadePart, MockPart)):
             out["provenance"] = prov.to_dict()
         out["log"] = log.getvalue()[-LOG_LIMIT:]
         out["seconds"] = round(time.perf_counter() - t0, 3)
@@ -183,8 +233,11 @@ def export_part(root: str, name: str, kind: str, out_dir: str | None = None) -> 
     part = next((p for p in project.parts if p.name == name), None)
     if part is None:
         raise ValueError(f"no part named {name!r}")
-    _prov, builder, _ns = run_part(project, part)
     target = Path(out_dir) if out_dir else project.root / "exports"
+    mocked = _export_mock(project, part, kind, target)
+    if mocked is not None:
+        return mocked
+    _prov, builder, _ns = run_part(project, part)
     files = builder.export(kind, target, name)
     out = {"part": name, "kind": kind, "process": builder.process.kind, "kinds": list(builder.export_kinds),
            "files": [{"path": str(f), "name": f.name, "bytes": f.stat().st_size} for f in files]}
@@ -198,6 +251,30 @@ def export_part(root: str, name: str, kind: str, out_dir: str | None = None) -> 
         out["cut_length"] = round(builder.length, 3)
         out["bends"] = builder.bend_table()
     return out
+
+
+def _export_mock(project: Project, part: PartFile, kind: str, target: Path) -> dict[str, Any] | None:
+    """A mock exports only its STEP (to share the stand-in); None when the part is not a mock."""
+    from ..geometry import write_step
+    from ..project import part_header_kind
+
+    if part_header_kind(part.path.read_text(encoding="utf-8")) != "mock":
+        return None
+    where = f"parts/{part.name}.py"
+    if kind not in ("step", "all"):
+        raise MockError(f"{where} is a mock part: it exports only its STEP until it is locked down (asked for "
+                        f"{kind!r})")
+    namespace: dict[str, Any] = {"__name__": f"gusset_part_{part.name}", "__file__": str(part.path)}
+    with contextlib.redirect_stdout(io.StringIO()):
+        exec(compile(part.path.read_text(encoding="utf-8"), str(part.path), "exec"), namespace)  # noqa: S102
+    if not isinstance(namespace.get("PART"), MockPart):
+        return None
+    shape = _to_topods(namespace.get("result"), where)
+    target.mkdir(parents=True, exist_ok=True)
+    f = write_step(shape, target / f"{part.name}.step")
+    return {"part": part.name, "kind": "step", "process": None, "mock": True, "kinds": ["step"],
+            "files": [{"path": str(f), "name": f.name, "bytes": f.stat().st_size}],
+            "note": "a mock exports only its STEP; lock it down for manufacturing files"}
 
 
 class _MissingModel(Exception):

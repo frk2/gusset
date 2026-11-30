@@ -22,6 +22,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
 | Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
+| Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators) and vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. The agent never browses a vendor's site. See "Vendors" and "McMaster-Carr rules". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
 | License | GPL-3.0-or-later (decided 2026-11-29 with the gmsh question): releases bundle gmsh (GPL-2.0-or-later) and carry their source. See `docs/licenses.md`. |
@@ -41,7 +42,8 @@ my-mechanism/
 
 ## Provenance metadata (required on every part)
 
-Every component in an assembly is either **made** or **bought**.
+Every component in an assembly is either **made** or **bought**, or a **mock** standing in for
+one of them until its source is decided (see "Mock parts").
 
 Made parts declare the process in the part file, before any geometry:
 
@@ -78,7 +80,7 @@ order_as = { vendor = "mcmaster", search = "6000-2RS" }
 
 The model tree, the BOM export and the agent all show provenance: process tag
 (SHEET / TUBE / MACHINED / TURNED / PRINTED) and maker for made parts, vendor and part number for
-bought parts.
+bought parts, MOCK and "undecided" for mock parts.
 
 ## Processes
 
@@ -758,6 +760,53 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
     refuses every host but the loopback. Tests run against `tests/fixtures/mock_makers.py` (shapes from
     OSH Cut's real answers for a synthetic plate and RMFG's OpenAPI schema).
 
+## Mock parts
+
+Decided with Faraz on 2026-11-30 (the Scratchpad "Gusset Mock parts — design" has the mockups). Code:
+`provenance.py` (`mock()`, `MockPart`), `kernel/runner.py` (the build), `mocks.py` (`new_mock`, `mocks`,
+`lock_mock`), `assembly/solve.py` (`assembly.mock_unattached`), `app/mock_dialog.py`. `examples/mock_demo` is a
+gear pump not chosen yet, on the 2020 rail and driven by the NEMA 17 through the coupler.
+
+- **What it is.** A part whose vendor or maker is not decided yet: the pump, sensor, motor or bracket the user
+  wants in the mechanism before choosing it. A part file in `parts/` whose header is
+  `PART = mock("what it is: role, rough size, interfaces", becomes=..., mass=None)`; `becomes` is `"bought"`, a
+  process (`"sheet_metal"` …) or `"either"` (not sure, the default); `mass` (kg) is optional. The agent models it
+  from scratch in plain build123d (no builder): real interfaces (mounting face and holes, a shaft, ports), a
+  simple envelope for the rest.
+- **Attach points.** A mock names at least one in `FRAMES`: the static check refuses a mock file without
+  `FRAMES`, the kernel one whose `FRAMES` is empty (`error_kind = "mock"`). Each attach point is joined to the
+  assembly by an ordinary joint: the first places the mock, each further one closes a loop that `assembly.loop`
+  verifies. A mock instance that no joint uses is `assembly.mock_unattached` (error).
+- **Provenance and makers (D1).** A mock is the one part without `made(by=...)`: it is not a made part yet.
+  Its provenance (`kind = "mock"`, tag MOCK) says the source is undecided. No process DFM runs: its build
+  reports one warning, `mock.undecided` (not a process rule). `set_maker`, `maker_quote`, `quote_files`,
+  `prepare_cart`, `live_results` and `compare_makers(part=...)` refuse it with "lock it down first";
+  `compare_makers(process=..., material=...)` still helps choose a maker before it is locked down. It exports
+  only its STEP. Nothing about a mock is sent to a maker.
+- **Assembly, bridge, BOM.** It is posed, checked for interference and motion and can be bridged to, never
+  edited by a bridge; its stated mass (else volume × the bought density) sets the default load. The BOM lists
+  mocks last, "to be decided: bought part / made (<process>)", with their size and mass, and says how many are
+  not decided. `python -m gusset.validate` lists mocks as warnings; `--strict` fails on any (a release check).
+- **Look.** Tag MOCK in slate; in the viewport a matte, see-through slate finish (`appearance.toml`'s `mock`),
+  so a render never passes it off as the real part. The tree's assembly header counts the mocks.
+- **Creating one.** The selection bar's **Mock…** (enabled when the selection is on components of the
+  assembly) asks what goes there, what it becomes (Bought part, Made part + process, Not sure) and its mass,
+  and sends the agent "Mock: …" with the selection as its attach points. The agent's `new_mock(name, code,
+  attach=[{frame, to, type, offset, …}])` writes the part, its instance and a joint per attach point as one
+  history step, builds and solves it, and rolls everything back if it does not build or the assembly fails.
+- **Locking down.** The process panel shows a mock's description, attach points, "Undecided ▾", **Lock down…**
+  and **Ask agent to revise**.
+  - *Bought*: Lock down lists the project's bought components with their size against the mock's (largest side
+    to largest side) and maps each attach point to a frame of the chosen one (same names preselected); "Find a
+    part…" opens Components searched for the description (drop it in or import its STEP, then Lock down again).
+    `lock_mock(part, component, frame_map)` makes every instance of the mock an instance of the component,
+    renames the frames in its joints, removes the mock's file and reports each instance's size change, as one
+    history step (undo brings the mock back). Joints on a mock's faces or edges, not its named frames, are
+    refused.
+  - *Made*: the agent compares makers for the process, the user picks, and the agent rewrites the file as
+    `made(by=..., process=...)` through the builder with the same `FRAMES`, so the joints hold; from then on it
+    is an ordinary made part with its maker's DFM and quotes.
+
 ## Architecture
 
 - **UI process**: PySide6 window, panels, agent chat, OCCT viewer.
@@ -791,3 +840,4 @@ Each is its own task and pull request.
 6. **M6** Windows packaging and installers; release CI.
 7. **M7** Manufacturers: `made(by=...)`, maker data and DFM, Homegrown, compare and set maker (PR 1);
    live checks, quotes and carts with OSH Cut and RMFG, Get quote for the others (PR 2, done).
+8. **Mock parts**: `mock()`, the agent's `new_mock` / `lock_mock`, Mock… and Lock down… in the app.

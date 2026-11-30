@@ -200,6 +200,10 @@ def mass_of(item: dict[str, Any]) -> dict[str, Any]:
     """Mass (g) of a built part or component from its volume and material density."""
     vol = float((item.get("metrics") or {}).get("volume") or 0.0)
     prov = item.get("provenance") or {}
+    if prov.get("kind") == "mock" and prov.get("mass"):
+        grams = float(prov["mass"]) * 1000.0
+        return {"grams": round(grams, 2), "volume": round(vol, 1), "density": round(grams * 1000.0 / vol, 4) if vol else 0,
+                "density_source": "mock: its stated mass"}
     if prov.get("kind") == "made":
         mech = data.mechanics(prov.get("material"), prov.get("process"), prov.get("infill"))
         density, source = mech["density"], mech["source"]

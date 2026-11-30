@@ -4,7 +4,8 @@
 # app/look.py). A made part takes the finish of its material (`[material]` by canonical name,
 # else `[family]` by the material's family from materials.toml); a bought part takes the finish
 # of its catalog family (`[catalog]` by family id, else by the family's category); anything else
-# (an imported STEP, a material no data lists) takes `default`.
+# (an imported STEP, a material no data lists) takes `default`. A mock part (its source not decided
+# yet) takes `mock`: a flat, slightly see-through slate, so nobody takes it for a real part.
 #
 # color: base colour, linear RGB 0..1 (for a metal, its reflectance). metallic: 0 for a
 # dielectric (plastic, paint, rubber), 1 for a bare metal. roughness: 0 is a mirror, 1 is fully
@@ -12,6 +13,7 @@
 # usually arrives (mill finish sheet, machined stock, plated hardware).
 
 default = "steel"
+mock = "mock"
 
 [finish.aluminum]  # mill finish sheet, machined 6061
 color = [0.91, 0.92, 0.92]
@@ -82,6 +84,12 @@ roughness = 0.40
 color = [0.03, 0.03, 0.03]
 metallic = 0.0
 roughness = 0.75
+
+[finish.mock]  # a mock part: matte slate, see-through (transparency 0 = opaque .. 1 = invisible)
+color = [0.42, 0.44, 0.62]
+metallic = 0.0
+roughness = 0.85
+transparency = 0.3
 
 # Material family (materials.toml) -> finish.
 [family]

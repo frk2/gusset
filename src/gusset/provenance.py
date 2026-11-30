@@ -1,9 +1,11 @@
 """Provenance metadata: every part and component says where it comes from.
 
 A component is either **made** (a build123d part file that declares its
-manufacturing process with ``PART = made(process=...)``) or **bought** (a
-``components/<name>/component.toml`` with a ``[source]`` table). Missing or
-invalid provenance is an error; see ``docs/design.md``.
+manufacturing process with ``PART = made(process=...)``), **bought** (a
+``components/<name>/component.toml`` with a ``[source]`` table) or a **mock** (a part file
+with ``PART = mock(...)``: a stand-in whose source is not decided yet, locked down later to a
+bought component or a made part). Missing or invalid provenance is an error; see
+``docs/design.md``.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ __all__ = [
     "LibrarySpec",
     "Machined",
     "MadePart",
+    "MockPart",
     "Printed",
     "Process",
     "ProvenanceError",
@@ -25,6 +28,7 @@ __all__ = [
     "Tube",
     "Turned",
     "made",
+    "mock",
     "parse_bought",
 ]
 
@@ -300,6 +304,56 @@ def made(process: Process, description: str = "", *, by: str | None = None) -> M
              f"made(by={by!r}): {maker.name} does not make {process.kind.replace('_', ' ')} parts; "
              f"{process.kind} makers: {', '.join(makers_for)}")
     return MadePart(process=process, description=description, maker=maker.id)
+
+
+# --------------------------------------------------------------------------- mock
+
+# What a mock may become when it is locked down: a bought component, a made part of a process, or
+# either (not decided).
+MOCK_BECOMES = ("either", "bought", *PROCESSES)
+
+
+@dataclass(frozen=True)
+class MockPart:
+    """Provenance of a mock part: a stand-in whose source (vendor or maker) is not decided yet.
+
+    The agent models it from scratch in plain build123d around its attach points (``FRAMES``, at
+    least one). It takes space, mass and joints in the assembly, but has no maker, no DFM and no
+    quote until it is locked down to a bought component or a made part."""
+
+    description: str
+    becomes: str = "either"
+    mass: float | None = None  # kg; None = volume x a generic density (data/mechanics.toml)
+
+    tag: ClassVar[str] = "MOCK"
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"kind": "mock", "tag": self.tag, "description": self.description,
+                               "becomes": self.becomes}
+        if self.mass is not None:
+            out["mass"] = self.mass
+        return out
+
+
+def mock(description: str, *, becomes: str = "either", mass: float | None = None) -> MockPart:
+    """Declare a mock part: a stand-in whose vendor or maker is not decided yet. Call it at the top
+    of a part file, before any geometry::
+
+        PART = mock("Gear pump, about 40 x 40 x 62 mm, 8 mm shaft", becomes="bought", mass=0.35)
+        ...                      # plain build123d
+        result = body
+        FRAMES = {"mount": Location((0, 0, 0))}   # at least one attach point
+
+    ``becomes`` says what it will be when it is locked down: ``"bought"``, a process
+    (``"sheet_metal"``, ``"tube"``, ``"machined"``, ``"turned"``, ``"printed"``) or ``"either"``.
+    ``mass`` (kg) is optional.
+    """
+    _require(isinstance(description, str) and description.strip() != "",
+             "mock(description) is required: say what the part is (what it does, its rough size, its interfaces)")
+    _require(becomes in MOCK_BECOMES, f"mock(becomes=...) must be one of {', '.join(MOCK_BECOMES)}, got {becomes!r}")
+    _positive("mock(mass=...)", mass, optional=True)
+    return MockPart(description=description.strip(), becomes=becomes,
+                    mass=float(mass) if mass is not None else None)
 
 
 # ------------------------------------------------------------------------- bought

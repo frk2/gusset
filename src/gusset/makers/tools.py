@@ -96,6 +96,7 @@ class MakerToolsMixin:
             prov = (item or {}).get("provenance") or {}
             if not prov:
                 raise self._error(f"part {part!r} does not build: {(item or {}).get('error', 'not built')}")
+            self._refuse_mock(part, prov, "compare makers for it")
             process, material = prov.get("process"), prov.get("material")
             thickness, profile, size = prov.get("thickness"), prov.get("profile"), prov.get("size")
             wall, technology = prov.get("wall"), prov.get("technology")
@@ -186,6 +187,10 @@ class MakerToolsMixin:
         old = path.read_text(encoding="utf-8")
         before = self.results.get(part) or {}
         prov = before.get("provenance") or {}
+        from ..project import part_header_kind
+
+        if part_header_kind(old) == "mock":
+            self._refuse_mock(part, {"kind": "mock"}, "set its maker")
         if prov.get("process") and not m.offers(prov["process"]):
             raise self._error(f"{m.name} does not make {prov['process'].replace('_', ' ')} parts; makers for it: "
                               f"{', '.join(x.id for x in registry.for_process(prov['process']))}")
@@ -343,7 +348,17 @@ class MakerToolsMixin:
         prov = (item or {}).get("provenance") or {}
         if not prov or not (item or {}).get("ok", True):
             raise self._error(f"part {part!r} does not build: {(item or {}).get('error', 'not built')}")
+        self._refuse_mock(part, prov, "check, quote or order it")
         return prov
+
+    def _refuse_mock(self, part: str, prov: dict[str, Any], what: str) -> None:
+        """A mock part has no maker, DFM or quote until it is locked down."""
+        if prov.get("kind") == "mock":
+            raise self._error(
+                f"{part} is a mock part (its source is not decided), so Gusset cannot {what}. Lock it down first: "
+                "lock_mock(part, component=...) for a bought component, or rewrite it as "
+                "made(by=..., process=...) with its process's builder (compare_makers(process=..., material=...) "
+                "helps choose the maker before geometry)")
 
     def _stock_row(self, prov: dict[str, Any], maker: str) -> dict[str, Any] | None:
         from ..processes import data

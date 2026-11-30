@@ -272,6 +272,9 @@ class ViewerCore:
             ais = AIS_Shape(item.shape)
             ais.SetLocalTransformation(item.trsf())
             ais.SetMaterial(self._material(item.provenance))
+            see_through = float(look.finish(item.provenance).get("transparency") or 0.0)
+            if see_through:
+                ais.SetTransparency(see_through)  # a mock part: not the real thing yet
             drawer = ais.Attributes()
             drawer.SetFaceBoundaryDraw(True)
             drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(_color(EDGE_LINE), Aspect_TOL_SOLID, 1.0))

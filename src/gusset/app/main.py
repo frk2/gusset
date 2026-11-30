@@ -16,6 +16,7 @@ def main(argv: list[str] | None = None) -> int:
     prepare_qt_platform()
 
     from PySide6.QtCore import QSettings
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
     from ..project import find_project_root
@@ -24,6 +25,8 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Gusset")
     app.setOrganizationName("Gusset")
+    app.setDesktopFileName("gusset")
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name("gusset.svg"))))
     app.setStyle("Fusion")
     window = MainWindow()
     window.show()

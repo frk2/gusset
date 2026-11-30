@@ -21,6 +21,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
 | Catalog | Built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators) and vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. The agent never browses a vendor's site. See "Vendors" and "McMaster-Carr rules". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
+| License | GPL-3.0-or-later (decided 2026-11-29 with the gmsh question): releases bundle gmsh (GPL-2.0-or-later) and carry their source. See `docs/licenses.md`. |
 
 ## Project folder
 
@@ -548,6 +549,35 @@ modules reach McMaster: `vendors/mcmaster_api.py` (the API) and `app/vendor_brow
 browsing). Tests use a mock API with client-certificate TLS and a local stand-in site, a guard fails
 any lookup of mcmaster.com, and the browser blocks McMaster's hosts in tests. Library parts may carry
 a McMaster search term or part number as plain text for ordering.
+
+## Installers and releases (M6)
+
+Details, sizes and the Windows hand checks: `docs/packaging.md`; licenses: `docs/licenses.md`.
+
+- **Frozen app.** PyInstaller onedir (`packaging/gusset.spec`, `packaging/build.py`): PyInstaller has maintained
+  hooks for PySide6 and Qt WebEngine (the `QtWebEngineProcess` helper, resources, locales) and builds both
+  platforms from the same spec; Nuitka would compile 1 GB of extension-heavy dependencies for little gain and
+  Briefcase does not handle the native OCCT/gmsh libraries. One executable runs the app and, with `-m MODULE`, the
+  kernel worker, offscreen renders and the MCP server (`gusset.runtime.module_command`; Windows adds a console
+  `gusset-cli.exe` beside the windowed `Gusset.exe`). The agent's MCP config names that command.
+- **Version** in one place, `gusset.__version__` (pyproject reads it): About, the window title, the installers'
+  names and version resources, release tags (`v<version>`). `CHANGELOG.md` per milestone.
+- **Windows**: Inno Setup, per user, no admin; Start menu, "Open in Gusset" on folders, Open with for `.toml`;
+  the uninstaller keeps projects, My library and settings and says so. Authenticode signing when CI secrets
+  exist, else unsigned (SmartScreen warning documented).
+- **Ubuntu**: a `.deb` for 24.04+ (`/opt/gusset`, launcher entry, icons, the `gusset.toml` MIME type, Depends
+  computed from the bundle; no system library is bundled), an AppArmor profile so the in-app browser keeps
+  Chromium's namespace sandbox, and an AppImage.
+- **First run without Claude Code**: the agent panel shows how to install and sign in, with the links as text
+  that open in the user's browser, and Check again; Help ▸ Set up Claude Code. Never an API key. The rest of the
+  app works without it. File ▸ Open example copies a bundled example to Documents/Gusset/examples.
+- **OSH Cut's stock list** is not redistributed (its terms neither allow nor forbid it): an installed build
+  downloads it on first use and on demand (`gusset/processes/oshcut.py`); a checkout keeps the snapshot.
+- **Release CI** (`.github/workflows/release.yml`): builds both, installs each on a fresh runner, smoke-tests the
+  installed app (`gusset/smoke.py`: catalog_demo builds in the worker, an offscreen render, Qt WebEngine on a
+  local page and its sandbox, the MCP server's tools, the stock download), uninstalls, and attaches the
+  installers with checksums to a draft release. `gusset-verify --package` runs the smoke test and the bundle
+  check on the local build.
 
 ## Architecture
 

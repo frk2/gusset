@@ -37,6 +37,12 @@ def test_version_is_single_sourced():
     assert f"## {__version__} " in (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
+def test_gusset_is_gpl3_or_later():
+    assert 'license = "GPL-3.0-or-later"' in (REPO / "pyproject.toml").read_text(encoding="utf-8")
+    text = (REPO / "LICENSE").read_text(encoding="utf-8")
+    assert "GNU GENERAL PUBLIC LICENSE" in text and "Version 3, 29 June 2007" in text
+
+
 def test_module_command_from_a_checkout():
     assert runtime.module_command("gusset.kernel.worker") == [sys.executable, "-m", "gusset.kernel.worker"]
     env = runtime.child_env({"PATH": "/usr/bin"})

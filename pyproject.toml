@@ -3,6 +3,8 @@ name = "gusset"
 dynamic = ["version"]
 description = "Agent-first CAD for functional mechanisms, built on build123d"
 readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "build123d==0.13.*",
@@ -48,6 +50,7 @@ markers = [
     "gl: needs an OpenGL context (hardware GPU, or software GL such as Mesa llvmpipe in CI)",
     "gpu: needs a hardware GPU; skipped unless --gpu",
     "live: drives the real Claude Code subscription; skipped unless --live",
+    "package: runs the frozen (installed) build; skipped unless --package",
 ]
 timeout = 600
 qt_api = "pyside6"

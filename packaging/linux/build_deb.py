@@ -122,7 +122,10 @@ def stage(root: Path) -> None:
     (doc / "copyright").write_text(
         "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n"
         "Upstream-Name: Gusset\nSource: https://github.com/frk2/gusset\n\n"
-        "Files: *\nCopyright: Gusset contributors\nLicense: see /opt/gusset/_internal/licenses/licenses.md\n"
+        "Files: *\nCopyright: Gusset contributors\nLicense: GPL-3.0-or-later\n"
+        " Gusset is free software under the GNU General Public License, version 3 or later; the full text is in\n"
+        " /usr/share/common-licenses/GPL-3 and /opt/gusset/_internal/licenses/LICENSE. Its source and gmsh's\n"
+        " are in /opt/gusset/_internal/licenses/source/.\n .\n"
         " Gusset bundles third-party components under their own licenses (LGPL-3.0 Qt and PySide6, LGPL-2.1\n"
         " with exception Open CASCADE, GPL-2.0-or-later gmsh, and others). The inventory and every license text\n"
         " are in /opt/gusset/_internal/licenses/.\n", encoding="utf-8")

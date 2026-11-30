@@ -21,7 +21,11 @@ uv run gusset examples/demo_bracket        # the app
 uv run python -m gusset.render examples/demo_bracket --out view.png   # offscreen render
 uv run python -m gusset.validate examples/demo_bracket --build        # provenance check
 uv run gusset-mcp                          # MCP server alone (uses GUSSET_PROJECT or cwd)
+uv run --group package python packaging/build.py   # the installed (frozen) app in dist/gusset
 ```
+
+Installers (Windows Inno Setup, Ubuntu .deb and AppImage), the release workflow and the frozen app's rules:
+`docs/packaging.md`. Licenses of everything the installers ship: `docs/licenses.md`.
 
 On Linux the app uses Qt's xcb platform (OCCT renders into an X11 window), so
 under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
@@ -33,6 +37,8 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
   Add `--gpu` on a machine with a GPU and `--live` to run a real agent turn over the signed-in
   Claude Code subscription. See `.claude/skills/gusset-verify/SKILL.md`.
 - Linux without a display: `xvfb-run -a -s "-screen 0 1920x1080x24" uv run gusset-verify`.
+- `uv run gusset-verify --only package --package` - the frozen build's smoke test and bundle check (Linux;
+  builds dist/gusset with `uv sync --group package` when missing).
 - `uv run ruff check .` - lint.
 - Geometry goldens live in `tests/golden/`; after an intended change regenerate with
   `GUSSET_UPDATE_GOLDEN=1 uv run pytest tests/geometry` and say so in the PR.
@@ -70,7 +76,12 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     vendor browser (Qt WebEngine) and Settings → Vendors, agent panel, controller
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
+  runtime.py        checkout vs installed (frozen) build: child-process commands (-m), the user's environment
+                    for other programs, bundled examples and licenses
+  smoke.py          smoke test of a build (the release workflow runs it on each installed app)
   verify/run.py     gusset-verify
+packaging/          PyInstaller spec and build (build.py), entry point, bundle check, licenses, icons,
+                    linux/ (.deb, AppImage, AppArmor profile), windows/ (Inno Setup, signing)
 examples/demo_bracket/   one part per process, all DFM clean, + two bd_warehouse components, as an assembly
 examples/dfm_violations/ every DFM rule fires at least once
 examples/joints_zoo/     all five joint types
@@ -78,7 +89,7 @@ examples/assembly_problems/ every assembly check fires
 examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a swinging lever: bridge it
 examples/catalog_demo/   a NEMA 17 on a sheet bracket, coupling, shaft in two 608s, 2020 rail, an imported STEP
 tests/              unit, geometry, dfm, assembly, bridge, catalog, vendors (mock McMaster API, fake addon), gl
-                    (render), ui (pytest-qt), agent (mock CLI), live
+                    (render), ui (pytest-qt), agent (mock CLI), live, package (the frozen build)
 ```
 
 ## Rules
@@ -117,5 +128,11 @@ tests/              unit, geometry, dfm, assembly, bridge, catalog, vendors (moc
 - A bridge variant builds in `.gusset/staging/` only and never changes a bought component. Bridge
   defaults (load, processes, screws) live in `data/bridge.toml`, material densities and moduli in
   `data/mechanics.toml`.
-- Keep the code ready for the later milestones in `docs/design.md` (process builders, joints,
-  bridge, catalog, installers), and extend `gusset-verify` with each one.
+- A child process of Gusset starts with `runtime.module_command(...)` and `runtime.child_env()`, never
+  `sys.executable -m` (an installed build has no Python); a program that is not Gusset (the `claude` CLI, the
+  user's browser) gets `runtime.external_env()`. A new Gusset module run that way needs nothing else; a new
+  dependency with data files or native libraries may need `packaging/gusset.spec`.
+- The installers never ship McMaster CAD or data or a vendor stock snapshot (`packaging/check_bundle.py`), and
+  every bundled package is listed in `docs/licenses.md` (a unit test checks it).
+- Version: `src/gusset/__init__.py` only; add a `CHANGELOG.md` entry with each release.
+- Keep the code ready for the later milestones in `docs/design.md`, and extend `gusset-verify` with each one.

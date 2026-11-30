@@ -78,6 +78,12 @@ def check_resources() -> tuple[bool, dict[str, Any]]:
               "license_files": len(list(lic.rglob("*"))) if lic else 0}
     # an installed build carries no OSH Cut stock snapshot (it downloads on first use); a checkout does
     stock_ok = ("stock_oshcut.toml" not in names) if runtime.frozen() else ("stock_oshcut.toml" in names)
+    if runtime.frozen():  # the GPL: Gusset's license and the corresponding source ship with the build
+        sources = sorted(p.name for p in (lic / "source").glob("*")) if lic else []
+        detail["license"] = bool(lic and (lic / "LICENSE").is_file())
+        detail["sources"] = sources
+        stock_ok = stock_ok and detail["license"] and any(s.startswith("gusset-") for s in sources) \
+            and any(s.startswith("gmsh-") for s in sources)
     ok = ("catalog_demo" in examples and stock_ok and "catalog.toml" in names
           and lic is not None and len(fams) > 20 and bool(bd_sizes))
     return ok, detail

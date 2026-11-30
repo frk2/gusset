@@ -93,7 +93,7 @@ def licenses_dir() -> Path | None:
     for d in (resource_root() / "licenses", resource_root() / "docs"):
         if d.is_dir() and (d / "licenses.md").is_file():
             return d
-    return None
+    return None  # a checkout: docs/licenses.md (Gusset's own LICENSE is at the repository root)
 
 
 def documents_dir() -> Path:

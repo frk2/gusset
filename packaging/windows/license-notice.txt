@@ -1,4 +1,12 @@
 Gusset - agent-first CAD for functional mechanisms
+Copyright (C) Gusset contributors
+
+Gusset is free software: you can redistribute it and/or modify it under the terms of the GNU General
+Public License as published by the Free Software Foundation, either version 3 of the License, or (at
+your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+The full text is installed as _internal\licenses\LICENSE, and Gusset's source and gmsh's source as
+_internal\licenses\source\.
 
 Gusset bundles third-party software, each under its own license. The full inventory is in
 docs/licenses.md (installed as _internal\licenses\licenses.md, also in the Start menu as

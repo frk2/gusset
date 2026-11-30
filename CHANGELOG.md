@@ -17,7 +17,11 @@ About box, the window title and the installers read it. A release is a `v<versio
 - Release workflow on `v*` tags and manual dispatch: builds both installers, installs and smoke-tests
   each one (catalog demo build, offscreen render, Qt WebEngine on a local page, MCP server tools),
   uninstalls, and attaches them with SHA-256 checksums to a draft release.
-- `docs/licenses.md`: every bundled component and its license; the texts ship in the installers.
+- Gusset is licensed GPL-3.0-or-later (`LICENSE`). Releases bundle gmsh (GPL-2.0-or-later) as a combined GPL work
+  and carry Gusset's and gmsh's source. `docs/licenses.md` lists every bundled component and its license; the
+  texts ship in the installers. About shows the license.
+- OSH Cut's stock list is not redistributed: an installed Gusset downloads it on first use and on demand
+  (Settings ▸ Refresh OSH Cut stock); a checkout keeps the snapshot for development.
 - `gusset-verify` gains a `package` step (the frozen build's smoke test and the McMaster bundle check).
 
 ## 0.5.0 — M5: catalog

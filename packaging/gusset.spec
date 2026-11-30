@@ -90,8 +90,15 @@ a = Analysis(
 # the Python wheels (Qt, OCCT, NumPy/SciPy, gmsh, ...) and Python itself are bundled.
 if sys.platform.startswith("linux"):
     SYSTEM_DIRS = ("/lib/", "/lib64/", "/usr/lib/", "/usr/lib64/", "/usr/local/lib/")
-    system = [b for b in a.binaries if b[1].startswith(SYSTEM_DIRS)]
-    a.binaries = [b for b in a.binaries if not b[1].startswith(SYSTEM_DIRS)]
+
+    def from_system(entry) -> bool:
+        dest, src = entry[0], entry[1]
+        if os.path.basename(src).startswith("libpython") or "/python3" in src or "lib-dynload" in dest:
+            return False  # Python itself and its extension modules, even from a system Python
+        return src.startswith(SYSTEM_DIRS)
+
+    system = [b for b in a.binaries if from_system(b)]
+    a.binaries = [b for b in a.binaries if not from_system(b)]
     BUILD.mkdir(parents=True, exist_ok=True)
     (BUILD / "system-libs-left-out.txt").write_text("\n".join(sorted(f"{d}  <- {src}" for d, src, _ in system)) + "\n")
     print(f"spec: left out {len(system)} system libraries (see build/system-libs-left-out.txt)")

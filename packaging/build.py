@@ -270,6 +270,12 @@ def main(argv: list[str] | None = None) -> int:
         pruned = prune_qt(APP)
         print(f"build: pruned Qt {pruned['files']} paths, {pruned['bytes'] / 1e6:.1f} MB")
         print(f"build: removed McMaster-Carr columns from {scrub_vendor_data(APP)}")
+    exe = APP / ("gusset-cli.exe" if sys.platform == "win32" else "gusset")
+    started = subprocess.run([str(exe), "version"], capture_output=True, text=True, timeout=120)
+    if started.returncode != 0 or __version__ not in started.stdout:
+        print(started.stdout + started.stderr)
+        raise SystemExit(f"build: the frozen app does not start ({exe} version)")
+    print(f"build: {started.stdout.strip()} starts")
     report = size_report(APP, DIST)
     print(f"build: {APP} is {report['total_mb']} MB ({report['file_count']} files)")
     from check_bundle import check  # packaging/check_bundle.py

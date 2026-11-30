@@ -377,7 +377,7 @@ class MainWindow(QMainWindow):
         gl = getattr(self, "gl_info", {}) or {}
         where = runtime.install_dir()
         lic = runtime.licenses_dir()
-        rows = [("Version", runtime.VERSION),
+        rows = [("Version", runtime.VERSION), ("License", "GPL-3.0-or-later"),
                 ("Build", "installed" if runtime.frozen() else "from source"),
                 ("Location", str(where) if where else str(runtime.resource_root())),
                 ("OpenGL", f"{gl.get('GLdevice', 'not started yet')} · {gl.get('GLversion', '')}".strip(" ·")),
@@ -388,8 +388,13 @@ class MainWindow(QMainWindow):
         lic_line = (f"<p>Third-party components and their licenses: "
                     f"<a href='{(lic / 'licenses.md').as_uri()}'>{_html.escape(str(lic / 'licenses.md'))}</a></p>"
                     if lic else "")
+        own = (lic / "LICENSE") if lic and (lic / "LICENSE").is_file() else runtime.resource_root() / "LICENSE"
+        gpl = ("<p>Gusset is free software under the GNU General Public License, version 3 or (at your option) any "
+               "later version (GPL-3.0-or-later), and comes with ABSOLUTELY NO WARRANTY. "
+               + (f"<a href='{own.as_uri()}'>License text</a>. " if own.is_file() else "")
+               + "Its source ships with the installers (licenses/source).</p>")
         return (f"<h3>Gusset {runtime.VERSION}</h3><p>Agent-first CAD for functional mechanisms, built on "
-                f"build123d and Open CASCADE.</p><table>{body}</table>{lic_line}"
+                f"build123d and Open CASCADE.</p><table>{body}</table>{gpl}{lic_line}"
                 "<p>The agent is your own Claude Code subscription; Gusset never asks for an API key.</p>")
 
     def show_about(self) -> None:

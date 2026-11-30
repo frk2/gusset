@@ -3,7 +3,7 @@ name: gusset-verify
 description: Verify Gusset end to end and write an evidence report. Use before opening or updating a pull request, after changing the kernel, viewer, project format, provenance, agent loop or MCP tools, and whenever someone asks to "verify", "run the checks" or "prove it works". Runs unit tests, geometry goldens, provenance validation, offscreen render snapshots, pytest-qt UI smoke tests and scripted agent scenarios (mock CLI; real subscription with --live).
 ---
 
-# gusset-verify (v5.1, milestone M5 round 2)
+# gusset-verify (v6, milestone M6)
 
 One command runs every check and writes a report with its evidence.
 
@@ -12,6 +12,7 @@ uv sync --locked
 uv run gusset-verify                    # headless set, as CI runs it
 uv run gusset-verify --gpu --live       # on a workstation: + hardware-GPU check + a real agent turn
 uv run gusset-verify --only unit,geometry   # a subset while iterating
+uv run gusset-verify --only package --package   # the installed (frozen) build, Linux
 ```
 
 Linux without a display: `xvfb-run -a -s "-screen 0 1920x1080x24" uv run gusset-verify` (Mesa llvmpipe).
@@ -33,6 +34,8 @@ Linux without a display: `xvfb-run -a -s "-screen 0 1920x1080x24" uv run gusset-
 | agent | mock CLI catalog scenarios: "put a 6000 bearing in this bore" (catalog_search, place on the selected bore, rigid, nothing floating), "add a NEMA 17 to this plate face and a 5 mm shaft coupler on its shaft" (two places, revolute coupling, 1 DOF), a 6215-2RS not in the catalog (the search term and an offer to open McMaster in Gusset, nothing fetched; on "yes, open McMaster" vendor_browse opens the in-app browser); standalone MCP server with the bridge tools (bridge_context, propose_bridge, render_view(ghost=...), apply_bridge, history, undo); mock CLI (`tests/fake_claude.py`) drives the real MCP server through the window: "mount the bearing in the base plate's bore and put the shaft through it so it can spin" builds the assembly with the assembly tools (rigid bearing, revolute shaft, 1 DOF, no interference); standalone MCP server with the assembly tools; "make a 60×40×5 machined plate" appears with MACHINED; the sheet metal L-bracket scenario sees DFM errors, calls `dfm`, fixes the part and exports the DXF; selection reaches the agent, sessions resume, parts without provenance are rejected; standalone MCP server with `dfm`, `export` and `materials` | OpenGL |
 | live | real turns over the user's Claude Code subscription: the machined plate, and "make a 2 mm 5052 sheet metal L-bracket, 40 mm flanges, two Ø5.5 holes on each flange", which must be DFM clean with a DXF flat pattern, and a 1" x 0.065" 4130 tube U handle, which must be DFM clean on OSH Cut's stock and tooling with a STEP and bend table, and "mount the bearing in the base plate's bore and put the shaft through it so it can spin", which must come out with a revolute joint, 1 DOF and no interference over the full turn, and on `bridge_demo` with the bearing and the plate's top selected, Bridge with "hold this bearing 58 mm above the plate; it has to be stiff": at least 2 variants on different processes with mass and flex; applying one gives a made part with provenance, rigid joints to both components, screws in the BOM, nothing floating, no interference and the catalog scenarios: "put a 6000 bearing in this bore" with the bore selected (catalog_search, place, a rigid joint, nothing floating), "add a NEMA 17 to this plate face and a 5 mm shaft coupler on its shaft" (both placed and mated, no interference), "put a 6205 bearing in this bore" with no API configured (the built-in ISO 15 6205, rigid, no interference), a 6215-2RS the catalog lacks (the search term and an offer to open McMaster in Gusset's browser; no vendor API call, no import, no browse) (opt-in, `--live`) | signed-in `claude`, OpenGL |
 
+| package | the frozen build in `dist/gusset` (built with PyInstaller when missing, `--package-build` to rebuild; `GUSSET_FROZEN_APP` for an installed or unpacked one): `gusset -m gusset.runtime` reports frozen with the examples and licenses; `gusset smoke --fetch-stock` (frozen resources and `gusset.data` through importlib.resources, no OSH Cut snapshot in the bundle and the first-use download, the kernel worker building `catalog_demo` at 1 DOF, an offscreen render in its own process, Qt WebEngine's helper on a local page and `chrome://sandbox`, the MCP server started from the MCP config's command listing its tools); the bundle check (no McMaster CAD or data outside Gusset's URL templates and search terms, no vendor stock snapshot). Unit tests cover the frozen paths without a build (`tests/unit/test_runtime.py`: `-m` commands, `gusset-cli.exe` on Windows, the user's environment for the CLI and the browser, the stock source, the bundle check's findings, the license inventory) and the UI the first run (`tests/ui/test_first_run.py`: Claude Code missing or signed out, About, the title, Open example) (opt-in, `--package`) | Linux, OpenGL |
+
 ## Output
 
 `.gusset-verify/<timestamp>/` (ignored by git): `report.md`, `report.json`, `junit-<step>.xml`,
@@ -49,7 +52,8 @@ Linux without a display: `xvfb-run -a -s "-screen 0 1920x1080x24" uv run gusset-
 `bridge-tube-strut.json`, `bridge-stiffness-cantilever.json`, `ui-bridge-selection.png`, `ui-bridge-cards.png`,
 `ui-bridge-ghost-A.png`/`-B`/`-C`, `ui-bridge-applied.png`, `ui-bridge-undo.png`, `ui-not-in-assembly.png`,
 `agent-mcp-bridge-ghost.png`, `agent-mcp-bridge.json`, `agent-live-bridge-cards.png`, `agent-live-bridge-ghost.png`,
-`agent-live-bridge-applied.png`, `agent-live-bridge-*.json`). Exit code 1 if
+`agent-live-bridge-applied.png`, `agent-live-bridge-*.json`, `ui-first-run-no-claude.png`, and with `--package`
+`package/smoke.json`, `package-catalog_demo.png`, `bundle-check.json`, `size-report.md`). Exit code 1 if
 any step failed. When you report results, name the commit from the report, which steps ran where (CI vs.
 workstation GPU), and attach the screenshots.
 
@@ -64,7 +68,8 @@ workstation GPU), and attach the screenshots.
   otherwise) and must fire in `examples/dfm_violations`.
 - A new assembly check needs a passing and a firing case in `tests/assembly/cases.py` and must fire in
   `examples/assembly_problems`.
-- Later milestones add steps here (installers in M6).
+- The release workflow (`.github/workflows/release.yml`) runs the same smoke test on each installed build on
+  ubuntu-24.04 and windows-latest; `gusset-verify --package` is its local twin.
 - Never commit McMaster CAD; STEP fixtures are generated (`tests/fixtures/step_fixtures.py`).
 - After a bd_warehouse upgrade or a change to its catalog families, rerun `scripts/catalog_index.py`.
   Keep the step table above current.

@@ -1,6 +1,9 @@
 """Collect the license texts the installed build ships: ``build/licenses/``.
 
+    licenses/LICENSE                      Gusset's own license (GPL-3.0-or-later)
     licenses/licenses.md                  docs/licenses.md (the inventory: component, license, notes)
+    licenses/source/                      the corresponding source the GPL asks for: Gusset at this commit
+                                          (git archive) and gmsh's release tarball
     licenses/python-packages/<dist>/      every bundled Python distribution's own license files
     licenses/third-party/                 texts a wheel does not carry (Qt/PySide6 LGPL-3.0, OCCT LGPL-2.1 +
                                           exception, gmsh GPL-2.0+, FreeImage, GPL texts), from packaging/licenses
@@ -12,16 +15,21 @@ Only distributions in gusset's runtime dependency closure are listed (no dev or 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
+import subprocess
 import sys
+import urllib.request
 from importlib import metadata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VENDORED = ROOT / "packaging" / "licenses"
 # Packages the frozen build leaves out (see gusset.spec's excludes) although a dependency names them.
+GMSH_SOURCE = ("https://gmsh.info/src/gmsh-4.15.2-source.tgz",
+               "be3f66f225d27ba9fa014f07e83169285da8a051b0e8ab7103d88066b39bdd3e")
 EXCLUDED = {"jedi", "parso", "prompt-toolkit", "pexpect", "ptyprocess", "pyinstaller", "pyinstaller-hooks-contrib",
             "altgraph", "setuptools", "packaging"}
 
@@ -82,11 +90,51 @@ def license_files(dist: metadata.Distribution) -> list[Path]:
     return out
 
 
-def collect(dest: Path) -> dict:
+def _gmsh_source(cache: Path) -> Path:
+    """gmsh's source release (GPL-2.0-or-later: the installers carry the source of the gmsh they ship),
+    downloaded once into build/cache and checked against its pinned SHA-256."""
+    import gmsh
+
+    url, sha = GMSH_SOURCE
+    if gmsh.__version__ not in url:
+        raise SystemExit(f"licenses: gmsh is {gmsh.__version__}; update GMSH_SOURCE in packaging/licenses.py")
+    path = cache / url.rsplit("/", 1)[1]
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+        cache.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(url, headers={"User-Agent": "gusset-build"})
+        path.write_bytes(urllib.request.urlopen(req, timeout=300).read())
+    if hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+        raise SystemExit(f"licenses: {url} does not match its pinned SHA-256")
+    return path
+
+
+def _gusset_source(dest: Path) -> Path:
+    """Gusset's own source at the commit being built (``git archive``)."""
+    from gusset import __version__
+
+    out = dest / f"gusset-{__version__}-source.tar.gz"
+    subprocess.run(["git", "archive", "--format=tar.gz", f"--prefix=gusset-{__version__}/", "-o", str(out), "HEAD"],
+                   cwd=ROOT, check=True)
+    return out
+
+
+def collect(dest: Path, sources: bool = True) -> dict:
     if dest.exists():
         shutil.rmtree(dest)
     (dest / "python-packages").mkdir(parents=True)
+    shutil.copy2(ROOT / "LICENSE", dest / "LICENSE")
     shutil.copy2(ROOT / "docs" / "licenses.md", dest / "licenses.md")
+    if sources:
+        (dest / "source").mkdir()
+        shutil.copy2(_gmsh_source(ROOT / "build" / "cache"), dest / "source")
+        _gusset_source(dest / "source")
+        (dest / "source" / "README.txt").write_text(
+            "Corresponding source for this build of Gusset (GPL-3.0-or-later; a combined work with gmsh, "
+            "GPL-2.0-or-later):\n"
+            "  gusset-<version>-source.tar.gz   Gusset at the commit this build was made from\n"
+            "  gmsh-<version>-source.tgz        gmsh, as released at https://gmsh.info\n"
+            "Qt, PySide6 and the other libraries are unmodified releases; licenses.md says where their source is.\n",
+            encoding="utf-8")
     shutil.copytree(VENDORED, dest / "third-party")
     inventory = []
     for dist in runtime_closure():

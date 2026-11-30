@@ -348,7 +348,7 @@ class AgentPanel(QWidget):
         color = "#3d7a3a" if ok else "#b3261e"
         self.status.setText(f'<span style="color:{color}">●</span> {html.escape(message)}')
         self.setup.show_help(help_)
-        if not ok and not (self.entries and self.entries[-1].get("text") == message):
+        if not ok and help_ is None and not (self.entries and self.entries[-1].get("text") == message):
             self.add_entry("error", message)
 
     def set_busy(self, busy: bool) -> None:

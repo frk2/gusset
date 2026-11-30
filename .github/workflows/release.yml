@@ -47,6 +47,8 @@ concurrency:
 env:
   PYTHONIOENCODING: utf-8
   GUSSET_COMMIT: ${{ github.sha }}
+  # build with uv's own Python (python-build-standalone), as on a workstation, never the runner's system Python
+  UV_PYTHON_PREFERENCE: only-managed
 
 jobs:
   version:

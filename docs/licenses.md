@@ -1,6 +1,13 @@
 # Licenses of what the installers redistribute
 
-Checked 2026-11-29 for Gusset 0.6.0 (M6). The installers (Windows `Gusset-<version>-windows-x64-setup.exe`,
+Checked 2026-11-29 for Gusset 0.6.0 (M6).
+
+**Gusset is licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later)**: `LICENSE`
+in the repository and in every installer (`_internal/licenses/LICENSE`). Releases are a combined work with gmsh
+(GPL-2.0-or-later) under the GPL; each installer carries the corresponding source
+(`_internal/licenses/source/`: Gusset at the release commit and gmsh's release tarball). GPL-3.0-or-later is
+compatible with gmsh's GPL-2.0-or-later (used under version 3), Qt's and PySide6's LGPL-3.0, OCCT's LGPL-2.1
+("or any later version" through LGPL-3.0's GPL-3.0 conversion) and the permissive licenses below. The installers (Windows `Gusset-<version>-windows-x64-setup.exe`,
 Ubuntu `gusset_<version>_amd64.deb` and the AppImage) ship a PyInstaller build of Gusset with everything below.
 Every license text ships with them in `_internal/licenses/` (Linux: `/opt/gusset/_internal/licenses/`; Windows:
 `%LOCALAPPDATA%\Programs\Gusset\_internal\licenses\`, also "Gusset licenses" in the Start menu):
@@ -13,11 +20,11 @@ Not redistributed: the `claude` CLI (the user installs Claude Code themselves), 
 (`packaging/check_bundle.py` fails the build on any), OSH Cut's stock list (see below), and system libraries on
 Linux (the `.deb` depends on the distribution's packages: X11/xcb, Mesa/GL/EGL, NSS, fontconfig, ALSA and so on).
 
-## Flags: what matters for distributing Gusset as a closed binary
+## Flags: what the licenses require of a binary release
 
 | # | Component | License | Issue | Status |
 |---|---|---|---|---|
-| 1 | **gmsh** 4.15.2 (`libgmsh`, the bridge's FE stiffness mesher) | **GPL-2.0-or-later** (with exceptions for linking Netgen, METIS, OCCT, ParaView only) | A build that bundles gmsh and the Gusset code that calls it is a combined work under the GPL: the installers can only be distributed under GPL terms (Gusset's own source offered under GPL-compatible terms). This **conflicts with a closed binary.** | **Decision needed from Faraz** (options below). Shipped as-is in 0.6.0 test builds; no public release until decided. |
+| 1 | **gmsh** 4.15.2 (`libgmsh`, the bridge's FE stiffness mesher) | **GPL-2.0-or-later** (with exceptions for linking Netgen, METIS, OCCT, ParaView only) | A build that bundles gmsh and the Gusset code that calls it is a combined work under the GPL, which would conflict with a closed binary. | **Decided (Faraz, 2026-11-29): option 1.** gmsh stays bundled; Gusset is GPL-3.0-or-later and releases are under the GPL. The installers ship gmsh's source tarball and license, and Gusset's source. |
 | 2 | **Qt 6.12, PySide6, shiboken6, Qt WebEngine** | LGPL-3.0 (or GPL-2.0/3.0) | LGPL-3.0 allows a closed app if Qt is dynamically linked and replaceable: the user may swap in their own Qt build, the license text and a notice ship, and Qt's source (or an offer) is available. The installed app loads Qt and PySide6 as separate shared libraries from `_internal/PySide6/` (unmodified wheels), so a user can replace them. See "Qt and PySide6 relinking notice". No Qt commercial-only modules are used. | OK with the notice; Qt source is at download.qt.io (`qt-everywhere-src-6.12.0`) and PySide6's at code.qt.io/pyside. |
 | 3 | **Chromium** (inside Qt WebEngine) | BSD-3-Clause plus many third-party licenses (MPL, LGPL, ...) | Chromium's notices must be reproduced. They are compiled into `qtwebengine_resources.pak` and shown at `chrome://credits` in Qt WebEngine. | OK: shipped inside the pak; `licenses.md` points to it. |
 | 4 | **Open CASCADE Technology 8.0** (in the OCP wheel, `cadquery_ocp_novtk.libs/libTK*`) | LGPL-2.1 with the OCCT exception | Dynamically linked shared libraries, unmodified: fine for a closed app with the license text and exception shipped. | OK |
@@ -26,13 +33,14 @@ Linux (the `.deb` depends on the distribution's packages: X11/xcb, Mesa/GL/EGL, 
 | 7 | **libraw** (OCP wheel) | LGPL-2.1 or CDDL-1.0 | Dynamically linked, unmodified. | OK |
 | 8 | **certifi** | MPL-2.0 | File-level copyleft; shipped unmodified. | OK |
 | 9 | **PyInstaller bootloader** (the `gusset`/`Gusset.exe` launcher) | GPL-2.0-or-later with the PyInstaller bootloader exception | The exception allows distributing frozen apps under any license. | OK |
+| 12 | **Gusset** | GPL-3.0-or-later | Releases carry the license text and the corresponding source (`licenses/source/gusset-<version>-source.tar.gz`, from `git archive` of the built commit). | OK |
 | 10 | **Python 3.12** runtime | PSF License 2.0 | Permissive. | OK |
 | 11 | Everything else | MIT, BSD, Apache-2.0, ISC, PSF, MIT-CMU, MPL-2.0 | Permissive; notices ship. | OK |
 
 No AGPL component and no other GPL component is bundled: the PySide6 GPL options are alternatives to its LGPL-3.0,
 and PyInstaller's GPL applies to the build tool, not the frozen app (bootloader exception).
 
-### gmsh: the options
+### gmsh: the options (decided: option 1)
 
 gmsh (GPL-2.0-or-later) is used only by `gusset/bridge/stiffness.py` to tetrahedral-mesh a bridge variant for its
 FE deflection estimate (scikit-fem solves it; scikit-fem is BSD). The options:
@@ -49,8 +57,8 @@ FE deflection estimate (scikit-fem solves it; scikit-fem is BSD). The options:
    directly) or TetGen (AGPL: not suitable). Keeps full FE accuracy in a closed binary; Netgen's wheel is large
    (it carries its own OCCT build) and the bridge's stiffness goldens need regenerating. Roughly two days.
 
-**Recommendation: option 3 (Netgen)** if releases may ever be closed source; otherwise option 1 is free. Option 2
-is the fallback if Netgen's wheel or its OCCT copy causes trouble. Until Faraz decides, release builds stay drafts.
+The recommendation was option 3 if releases might ever be closed source, otherwise option 1. **Faraz chose option 1
+(2026-11-29): Gusset is open source under GPL-3.0-or-later, gmsh stays bundled, and no mesher change follows.**
 
 ## OSH Cut stock list
 
@@ -209,4 +217,4 @@ IPython, are left out of the build where Gusset never imports them):
 | webcolors | 24.8.0 | BSD-3-Clause |
 | wrapt | 2.5.2 | BSD-2-Clause |
 
-Gusset itself: © Gusset contributors; its license for releases depends on the gmsh decision above.
+Gusset itself: © Gusset contributors, GPL-3.0-or-later (`LICENSE`).

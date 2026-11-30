@@ -1,0 +1,37 @@
+name: CI scope
+
+on:
+  workflow_call:
+    outputs:
+      lint:
+        value: ${{ jobs.classify.outputs.lint }}
+      verify:
+        value: ${{ jobs.classify.outputs.verify }}
+      linux:
+        value: ${{ jobs.classify.outputs.linux }}
+      windows:
+        value: ${{ jobs.classify.outputs.windows }}
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    name: Classify changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      lint: ${{ steps.diff.outputs.lint }}
+      verify: ${{ steps.diff.outputs.verify }}
+      linux: ${{ steps.diff.outputs.linux }}
+      windows: ${{ steps.diff.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test routing rules
+        run: python3 -m unittest discover -s .github/ci -v
+      - name: Select affected jobs
+        id: diff
+        run: python3 .github/ci/scope.py

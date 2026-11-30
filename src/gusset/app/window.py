@@ -33,6 +33,7 @@ from ..assembly import pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
 from ..vendors.base import ORIGIN_IN_APP, VendorError
+from . import motion
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar
@@ -41,46 +42,109 @@ from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
+from .theme import CURRENT, MUTE, Theme, qss
 from .viewer import OCCViewerWidget
 
-STYLE = """
-QMainWindow, QWidget { background: #f6f5f2; color: #1d1f24; font-size: 13px; }
-QToolBar { background: #efede8; border: 0; border-bottom: 1px solid #d8d5cd; spacing: 4px; padding: 3px; }
-QToolButton { border: 1px solid transparent; border-radius: 5px; padding: 3px 8px; background: transparent; }
-QToolButton:hover { border-color: #d8d5cd; background: #ffffff; }
-QToolButton:checked { border-color: #2f6fde; color: #2f6fde; background: #ffffff; }
-QDockWidget::title { background: #efede8; padding: 5px 8px; border-bottom: 1px solid #d8d5cd;
-                     font-size: 11px; color: #6b6860; text-transform: uppercase; }
-QTreeWidget#modelTree { background: #faf9f6; border: 0; }
-QTreeWidget#modelTree::item:selected { background: #e6eefc; color: #1d1f24; }
-QWidget#processPanel { background: #ffffff; border-top: 1px solid #d8d5cd; }
-QWidget#processPanel QLabel { background: #ffffff; }
-QTreeWidget#dfmFindings { background: #ffffff; border: 1px solid #e6e3dc; font-size: 12px; }
+STYLE_TEMPLATE = """
+QMainWindow, QWidget { background: $window; color: $text; font-size: 13px; }
+QToolBar { background: $chrome; border: 0; border-bottom: 1px solid $border; spacing: 4px; padding: 3px; }
+QToolBar QLabel#brand { color: $brand; }
+QToolButton { border: 1px solid transparent; border-radius: ${radius}px; padding: 3px 8px; background: transparent; }
+QToolButton:hover { border-color: $border; background: $surface; }
+QToolButton:checked { border-color: $accent; color: $accent; background: $surface; }
+QDockWidget::title { background: $chrome; padding: 5px 8px; border-bottom: 1px solid $border;
+                     font-size: 11px; color: $mute; text-transform: uppercase; }
+QTreeWidget#modelTree { background: $surface_alt; border: 0; }
+QTreeWidget#modelTree::item:selected { background: $accent_soft; color: $text; }
+QWidget#processPanel { background: $surface; border-top: 1px solid $border; }
+QWidget#processPanel QLabel { background: $surface; }
+QTreeWidget#dfmFindings { background: $surface; border: 1px solid $border_soft; font-size: 12px; }
 QTreeWidget#dfmFindings::item { padding: 2px 0; }
-QTreeWidget#dfmFindings::item:selected { background: #e6eefc; color: #1d1f24; }
-QHeaderView::section { background: #f6f5f2; border: 0; border-bottom: 1px solid #e6e3dc; padding: 2px 6px;
-                       font-size: 11px; color: #6b6860; }
-QWidget#agentPanel { background: #fbfcff; }
-QTextBrowser#transcript { background: #fbfcff; border: 0; }
-QFrame#inputBox { background: #ffffff; border: 1px solid #2f6fde; border-radius: 8px; }
-QPlainTextEdit#agentInput { background: #ffffff; border: 0; }
-QToolButton#chip { border: 1px solid #2f6fde; color: #2f6fde; background: #eef3fd; border-radius: 9px;
+QTreeWidget#dfmFindings::item:selected { background: $accent_soft; color: $text; }
+QHeaderView::section { background: $window; border: 0; border-bottom: 1px solid $border_soft; padding: 2px 6px;
+                       font-size: 11px; color: $mute; }
+QWidget#agentPanel { background: $agent_bg; }
+QTextBrowser#transcript { background: $agent_bg; border: 0; }
+QFrame#inputBox { background: $surface; border: 1px solid $accent; border-radius: 8px; }
+QPlainTextEdit#agentInput { background: $surface; border: 0; }
+QToolButton#chip { border: 1px solid $accent; color: $accent; background: $accent_tint; border-radius: 9px;
                    padding: 1px 8px; font-size: 11px; }
-QPushButton#sendButton { border: 1px solid #2f6fde; color: #2f6fde; background: #fff; border-radius: 6px;
+QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: $surface; border-radius: 6px;
                          padding: 3px 14px; font-weight: 600; }
-QWidget#viewBar { background: #faf9f6; border-bottom: 1px solid #d8d5cd; }
-QWidget#viewBar QToolButton { font-size: 11px; padding: 1px 7px; border: 1px solid #d8d5cd; background: #fff; }
-QWidget#viewBar QToolButton:checked { border-color: #2f6fde; color: #2f6fde; }
-QStatusBar { background: #efede8; color: #6b6860; }
-QSplitter::handle { background: #d8d5cd; }
-QTabWidget#bottomTabs::pane { border: 0; border-top: 1px solid #d8d5cd; background: #ffffff; }
-QTabBar::tab { background: #efede8; border: 1px solid #d8d5cd; border-bottom: 0; padding: 3px 12px; font-size: 11px;
-               color: #6b6860; margin-right: 2px; border-top-left-radius: 5px; border-top-right-radius: 5px; }
-QTabBar::tab:selected { background: #ffffff; color: #1d1f24; }
-QWidget#assemblyPanel, QWidget#jointsPanel { background: #ffffff; }
-QTreeWidget#assemblyFindings { background: #ffffff; border: 1px solid #e6e3dc; font-size: 12px; }
-QTreeWidget#assemblyFindings::item:selected { background: #e6eefc; color: #1d1f24; }
+QWidget#viewBar { background: $surface_alt; border-bottom: 1px solid $border; }
+QWidget#viewBar QToolButton { font-size: 11px; padding: 1px 7px; border: 1px solid $border; background: $surface; }
+QWidget#viewBar QToolButton:checked { border-color: $accent; color: $accent; }
+QStatusBar { background: $chrome; color: $mute; }
+QSplitter::handle { background: $border; }
+QTabWidget#bottomTabs::pane { border: 0; border-top: 1px solid $border; background: $surface; }
+QTabBar::tab { background: $chrome; border: 1px solid $border; border-bottom: 0; padding: 3px 12px; font-size: 11px;
+               color: $mute; margin-right: 2px; border-top-left-radius: 5px; border-top-right-radius: 5px; }
+QTabBar::tab:selected { background: $surface; color: $text; }
+QWidget#assemblyPanel, QWidget#jointsPanel { background: $surface; }
+QTreeWidget#assemblyFindings { background: $surface; border: 1px solid $border_soft; font-size: 12px; }
+QTreeWidget#assemblyFindings::item:selected { background: $accent_soft; color: $text; }
 """
+# The Ubuntu theme's additions (Yaru-like): rounder corners, soft hover tints, flat menus, thin
+# scroll bars, an orange primary action and an orange line on the selected tab.
+UBUNTU_TEMPLATE = """
+QMenuBar { background: $chrome; border-bottom: 1px solid $border_soft; }
+QMenuBar::item { padding: 4px 10px; border-radius: ${radius_sm}px; background: transparent; }
+QMenuBar::item:selected { background: $accent_soft; }
+QMenu { background: $surface; border: 1px solid $border; padding: 4px; }
+QMenu::item { padding: 5px 22px 5px 14px; border-radius: ${radius_sm}px; }
+QMenu::item:selected { background: $accent_soft; color: $text; }
+QMenu::item:disabled { color: $disabled; }
+QMenu::separator { height: 1px; background: $border_soft; margin: 4px 6px; }
+QToolTip { background: $surface; color: $text; border: 1px solid $border; padding: 4px 6px; }
+QToolBar { padding: 4px; }
+QToolBar QLabel, QWidget#viewBar QLabel, QStatusBar QLabel { background: transparent; }
+QToolBar QLabel#brand { letter-spacing: 1px; }
+QToolButton { padding: 3px 9px; }
+QToolButton:pressed { background: $accent_soft; }
+QPushButton { border: 1px solid $border; border-radius: ${radius}px; padding: 3px 12px; background: $surface; }
+QPushButton:hover { border-color: $accent; }
+QPushButton:pressed { background: $accent_soft; }
+QPushButton:disabled { color: $disabled; border-color: $border_soft; }
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { border: 1px solid $border; border-radius: ${radius}px; padding: 2px 6px;
+                                                 background: $surface; selection-background-color: $accent; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-color: $accent; }
+QSlider::groove:horizontal { height: 4px; background: $border; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: $accent; border-radius: 2px; }
+QSlider::handle:horizontal { background: $surface; border: 1px solid $accent; width: 14px; margin: -6px 0; border-radius: 8px; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background: $border; border-radius: 3px; min-height: 24px;
+                                                             min-width: 24px; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: $mute; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QDockWidget::title { padding: 6px 8px; }
+QTreeWidget#modelTree::item:hover, QTreeWidget#dfmFindings::item:hover,
+QTreeWidget#assemblyFindings::item:hover { background: $accent_tint; }
+QTreeWidget#dfmFindings, QTreeWidget#assemblyFindings { border-radius: ${radius}px; }
+QFrame#inputBox { border-radius: ${radius_lg}px; }
+QPlainTextEdit#agentInput { selection-background-color: $accent; }
+QPushButton#sendButton { color: $on_accent; background: $accent; border-radius: ${radius}px; }
+QPushButton#sendButton:hover { background: $accent_hover; border-color: $accent_hover; }
+QPushButton#sendButton:disabled { color: $disabled; background: $surface; border-color: $border_soft; }
+QWidget#viewBar QToolButton { padding: 1px 8px; }
+QWidget#viewBar QToolButton:hover { border-color: $accent; }
+QWidget#viewBar QToolButton:checked { background: $accent_tint; }
+QTabBar::tab { padding: 4px 12px; border-top-left-radius: ${radius}px; border-top-right-radius: ${radius}px; }
+QTabBar::tab:hover { color: $text; }
+QTabBar::tab:selected { border-top: 2px solid $accent; }
+"""
+
+
+def style_sheet(theme: Theme | None = None) -> str:
+    theme = theme or CURRENT
+    out = qss(STYLE_TEMPLATE, theme)
+    if theme.name == "ubuntu":
+        out += qss(UBUNTU_TEMPLATE, theme)
+    return out
+
+
+STYLE = style_sheet()
 
 
 class MainWindow(QMainWindow):
@@ -119,6 +183,8 @@ class MainWindow(QMainWindow):
         sel_layout.addStretch(1)
         self.selection_row = sel_row
         sel_row.hide()
+        motion.fade_on_show(sel_row)
+        motion.fade_on_show(self.mate_bar)
         viewport = QWidget()
         vlayout = QVBoxLayout(viewport)
         vlayout.setContentsMargins(0, 0, 0, 0)
@@ -136,6 +202,7 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.addTab(self.process_panel, "Process / DFM")
         self.bottom_tabs.addTab(self.assembly_panel, "Assembly checks")
         self.bottom_tabs.addTab(self.joints_panel, "Joints")
+        motion.fade_tabs(self.bottom_tabs)
         self.center = QSplitter(Qt.Orientation.Vertical)
         self.center.addWidget(viewport)
         self.center.addWidget(self.bottom_tabs)
@@ -230,6 +297,7 @@ class MainWindow(QMainWindow):
         bar.setMovable(False)
         self.addToolBar(bar)
         title = QLabel("  <b>GUSSET</b>  ")
+        title.setObjectName("brand")
         bar.addWidget(title)
         self.project_label = QLabel("")
         bar.addWidget(self.project_label)
@@ -307,7 +375,7 @@ class MainWindow(QMainWindow):
             layout.addWidget(btn)
             self.filter_buttons[kind] = btn
         self.selection_label = QLabel("")
-        self.selection_label.setStyleSheet("color:#6b6860; font-size:11px; padding-left:8px")
+        self.selection_label.setStyleSheet(f"color:{MUTE}; font-size:11px; padding-left:8px")
         self.selection_label.setMinimumWidth(self.selection_label.fontMetrics().horizontalAdvance("99 selected") + 16)
         layout.addWidget(self.selection_label)
         clear = QToolButton(text="Clear")
@@ -333,9 +401,9 @@ class MainWindow(QMainWindow):
             btn = QToolButton(text=name.capitalize() if name != "iso" else "ISO")
             btn.setObjectName(f"view_{name}")
             if name == "fit":
-                btn.clicked.connect(lambda: self.viewer.core and self.viewer.core.fit())
+                btn.clicked.connect(lambda: self.viewer.core and self.viewer.fit())
             else:
-                btn.clicked.connect(lambda _=False, n=name: self.viewer.core and self.viewer.core.set_view(n))
+                btn.clicked.connect(lambda _=False, n=name: self.viewer.core and self.viewer.set_view(n))
             layout.addWidget(btn)
         del group
         return bar
@@ -383,7 +451,7 @@ class MainWindow(QMainWindow):
                 ("OpenGL", f"{gl.get('GLdevice', 'not started yet')} · {gl.get('GLversion', '')}".strip(" ·")),
                 ("System", f"{platform.system()} {platform.release()}"),
                 ("Claude Code", self.session.status.message if self.session.status else "checking…")]
-        body = "".join(f"<tr><td style='color:#6b6860; padding-right:10px'>{_html.escape(k)}</td>"
+        body = "".join(f"<tr><td style='color:{MUTE}; padding-right:10px'>{_html.escape(k)}</td>"
                        f"<td>{_html.escape(v)}</td></tr>" for k, v in rows)
         lic_line = (f"<p>Third-party components and their licenses: "
                     f"<a href='{(lic / 'licenses.md').as_uri()}'>{_html.escape(str(lic / 'licenses.md'))}</a></p>"
@@ -552,7 +620,7 @@ class MainWindow(QMainWindow):
             self.loose_shown = {name}  # open it beside the assembly
             self._display()
             if self.viewer.core is not None:
-                self.viewer.core.fit_to([name])
+                self.viewer.fit_to([name])
             self.statusBar().showMessage(f"{name} is not in the assembly; shown beside it", 6000)
         self._show_item(name)
         self.viewer.select_body(name)
@@ -1109,7 +1177,7 @@ class MainWindow(QMainWindow):
             self.flat_view.discard(name)
         self._display(fit=not on)
         if on and self.viewer.core is not None:
-            self.viewer.core.fit_to([name])
+            self.viewer.fit_to([name])
         self._show_item(name)
         if on:
             flat = item["flat"]

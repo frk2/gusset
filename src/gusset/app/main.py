@@ -30,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from ..project import find_project_root
+    from . import theme
     from .window import MainWindow
 
     app = QApplication(sys.argv[:1])
@@ -39,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setDesktopFileName("gusset")  # the .desktop entry's name (Wayland app id, X11 class)
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("gusset.svg"))))  # an installed build carries it too
     app.setStyle("Fusion")
+    theme.apply(app)
     from .external import install as install_link_opener
 
     install_link_opener()  # an installed Linux build opens links with the user's own environment

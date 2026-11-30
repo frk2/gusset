@@ -43,14 +43,15 @@ from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_AsciiString
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCP.V3d import V3d_TypeOfOrientation, V3d_View, V3d_Viewer
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPoint, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
 from .. import topology
 from ..geometry import indexed_map
-from . import look
+from . import look, motion
 from .scene import ACCENT, BODY_COLORS, HOVER, SceneItem, arrange, tag_group
+from .theme import CURRENT
 
 VIEWS = {
     "iso": V3d_TypeOfOrientation.V3d_XposYnegZpos,
@@ -65,10 +66,10 @@ MODE_BODY = 0
 MODE_FACE = AIS_Shape.SelectionMode_s(TopAbs_FACE)
 MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
 CLICK_SLOP = 4
-HIGHLIGHT = {"error": (0.86, 0.16, 0.12), "warning": (0.96, 0.55, 0.10), "info": (0.18, 0.44, 0.87)}
+HIGHLIGHT = CURRENT.highlight
 BEND_LINE = (0.80, 0.20, 0.15)
 EDGE_LINE = (0.22, 0.22, 0.25)
-BACKGROUND = ((0.984, 0.984, 0.980), (0.900, 0.898, 0.882))  # gradient, top to bottom
+BACKGROUND = (CURRENT.view_top, CURRENT.view_bottom)  # gradient, top to bottom (the theme's)
 GHOST_FASTENER = (0.42, 0.41, 0.38)
 GHOST_CHANGED = (0.95, 0.50, 0.08)  # new holes in a bridged part
 GLYPH_COLORS = {
@@ -123,6 +124,39 @@ def glyph_shape(joint_type: str, size: float):
         circle(0.35 * s, normal=(1, 0, 0))
         circle(0.35 * s, normal=(0, 1, 0))
     return comp
+
+
+def _orientation(cam):
+    """The camera's orientation as a quaternion (its frame: right, up, back)."""
+    from OCP.gp import gp_Mat, gp_Quaternion, gp_Vec
+
+    d = gp_Vec(cam.Direction())
+    up = gp_Vec(cam.OrthogonalizedUp())
+    right = d.Crossed(up)
+    back = d.Reversed()
+    m = gp_Mat(right.X(), up.X(), back.X(), right.Y(), up.Y(), back.Y(), right.Z(), up.Z(), back.Z())
+    return gp_Quaternion(m)
+
+
+def blend_cameras(start, end, t: float, out) -> None:
+    """Set ``out`` to the camera a fraction ``t`` (0-1) of the way from ``start`` to ``end``:
+    the orientation turns along the shortest arc, the centre and distance move linearly and the
+    zoom (scale) changes geometrically, so a glide feels even at any size."""
+    from OCP.gp import gp_Dir, gp_Pnt, gp_QuaternionSLerp, gp_Vec
+
+    t = min(max(t, 0.0), 1.0)
+    q = gp_QuaternionSLerp.Interpolate_s(_orientation(start), _orientation(end), t)
+    up = q.Multiply(gp_Vec(0, 1, 0))
+    back = q.Multiply(gp_Vec(0, 0, 1))
+    c0, c1 = start.Center(), end.Center()
+    centre = gp_Pnt(c0.X() + (c1.X() - c0.X()) * t, c0.Y() + (c1.Y() - c0.Y()) * t, c0.Z() + (c1.Z() - c0.Z()) * t)
+    dist = start.Distance() + (end.Distance() - start.Distance()) * t
+    s0, s1 = start.Scale(), end.Scale()
+    scale = s0 * (s1 / s0) ** t if s0 > 0 and s1 > 0 else s0 + (s1 - s0) * t
+    out.Copy(end)
+    out.SetEyeAndCenter(centre.Translated(back.Multiplied(dist)), centre)
+    out.SetUp(gp_Dir(up))
+    out.SetScale(scale)
 
 
 def _color(rgb) -> Quantity_Color:
@@ -409,14 +443,33 @@ class ViewerCore:
             if self.filters["edge"]:
                 self.context.Activate(ais, MODE_EDGE, False)
 
-    def fit(self) -> None:
+    def fit(self, redraw: bool = True) -> None:
         self.view.FitAll(0.08, False)
         self.view.ZFitAll()
-        self.view.Redraw()
+        if redraw:
+            self.view.Redraw()
 
-    def set_view(self, name: str) -> None:
+    def set_view(self, name: str, redraw: bool = True) -> None:
         self.view.SetProj(VIEWS[name])
-        self.fit()
+        self.fit(redraw)
+
+    # ----------------------------------------------------------------- camera
+    def camera(self):
+        """A copy of the current camera."""
+        from OCP.Graphic3d import Graphic3d_Camera
+
+        cam = Graphic3d_Camera()
+        cam.Copy(self.view.Camera())
+        return cam
+
+    def show_camera(self, start, end, t: float) -> None:
+        """Show the camera a fraction ``t`` of the way from ``start`` to ``end`` and redraw."""
+        if t >= 1.0:
+            self.view.Camera().Copy(end)
+        else:
+            blend_cameras(start, end, t, self.view.Camera())
+        self.view.ZFitAll()
+        self.view.Redraw()
 
     # -------------------------------------------------------------- highlight
     def highlight(self, refs: list[dict[str, Any]], severity: str = "error") -> int:
@@ -479,7 +532,7 @@ class ViewerCore:
         if redraw:
             self.view.Redraw()
 
-    def fit_to(self, names: list[str]) -> None:
+    def fit_to(self, names: list[str], redraw: bool = True) -> None:
         """Fit the view around the named items (or all when none are given)."""
         from OCP.Bnd import Bnd_Box
         from OCP.BRepBndLib import BRepBndLib
@@ -490,11 +543,12 @@ class ViewerCore:
             for item in self.items_for(name):
                 BRepBndLib.Add_s(item.shape.Moved(TopLoc_Location(item.trsf())), box)
         if box.IsVoid():
-            self.fit()
+            self.fit(redraw)
             return
         self.view.FitAll(box, 0.15, False)
         self.view.ZFitAll()
-        self.view.Redraw()
+        if redraw:
+            self.view.Redraw()
 
     # -------------------------------------------------------------- selection
     def _name_of(self, interactive) -> str | None:
@@ -549,7 +603,8 @@ class ViewerCore:
         self.context.MoveTo(x, y, self.view, True)
 
     def click(self, x: int, y: int, toggle: bool) -> bool:
-        """Select what is under (x, y); returns True if the view cube was clicked."""
+        """Select what is under (x, y); returns True if the view cube was clicked (the camera then
+        holds the cube's view, not yet redrawn: the widget glides to it)."""
         self.context.MoveTo(x, y, self.view, False)
         if self.context.HasDetected():
             detected = self.context.DetectedInteractive()
@@ -566,7 +621,7 @@ class ViewerCore:
         owner = self.context.DetectedOwner()
         if isinstance(owner, AIS_ViewCubeOwner):
             self.view.SetProj(owner.MainOrientation())
-            self.fit()
+            self.fit(redraw=False)
         return True
 
     # ----------------------------------------------------------------- output
@@ -642,6 +697,7 @@ class OCCViewerWidget(QWidget):
         self._press: QPoint | None = None
         self._button = Qt.MouseButton.NoButton
         self._dragging = False
+        self._glide: QVariantAnimation | None = None
 
     # --------------------------------------------------------------- lifecycle
     def paintEngine(self):  # noqa: N802 - Qt API; OCCT paints this window itself
@@ -669,6 +725,7 @@ class OCCViewerWidget(QWidget):
         super().closeEvent(event)
 
     def release(self) -> None:
+        self.stop_glide()
         if self.core is not None:
             self.core.close()
             self.core = None
@@ -681,6 +738,59 @@ class OCCViewerWidget(QWidget):
         super().resizeEvent(event)
         if self.core is not None:
             self.core.view.MustBeResized()
+
+    # ----------------------------------------------------------------- camera
+    def glide(self, change) -> None:
+        """Apply a camera change as an eased glide: ``change(core)`` moves the camera without
+        redrawing (``core.set_view(name, redraw=False)``, ``core.fit_to(names, redraw=False)``)."""
+        core = self.ensure_core()
+        self.stop_glide()
+        start = core.camera()
+        change(core)
+        self._glide_from(start)
+
+    def fit(self) -> None:
+        self.glide(lambda c: c.fit(redraw=False))
+
+    def set_view(self, name: str) -> None:
+        self.glide(lambda c: c.set_view(name, redraw=False))
+
+    def fit_to(self, names: list[str]) -> None:
+        self.glide(lambda c: c.fit_to(names, redraw=False))
+
+    def stop_glide(self) -> None:
+        if self._glide is not None:
+            self._glide.stop()
+            self._glide = None
+
+    @property
+    def gliding(self) -> bool:
+        return self._glide is not None
+
+    def _glide_from(self, start) -> None:
+        """Glide from ``start`` to where the camera is now (set but not drawn yet)."""
+        core = self.core
+        end = core.camera()
+        if not motion.enabled() or not self.isVisible():
+            core.show_camera(start, end, 1.0)
+            return
+        core.view.Camera().Copy(start)
+        anim = QVariantAnimation(self)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setDuration(motion.CAMERA_MS)
+        anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        anim.valueChanged.connect(lambda v: self.core is not None and self.core.show_camera(start, end, float(v)))
+
+        def done() -> None:
+            if self.core is not None:
+                self.core.show_camera(start, end, 1.0)
+            if self._glide is anim:
+                self._glide = None
+
+        anim.finished.connect(done)
+        self._glide = anim
+        anim.start()
 
     # ------------------------------------------------------------------ scene
     def set_items(self, items: list[SceneItem], fit: bool = False) -> None:
@@ -739,7 +849,10 @@ class OCCViewerWidget(QWidget):
         """Programmatic click in logical pixels (used by tests and scripted evidence)."""
         core = self.ensure_core()
         r = self.devicePixelRatioF()
-        if not core.click(int(x * r), int(y * r), toggle):
+        start = core.camera()
+        if core.click(int(x * r), int(y * r), toggle):
+            self._glide_from(start)  # the view cube
+        else:
             self.selectionChanged.emit(core.selection())
 
     # ------------------------------------------------------------------ mouse
@@ -750,6 +863,7 @@ class OCCViewerWidget(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self.core is None:
             return
+        self.stop_glide()  # the user takes the camera
         self._press = event.position().toPoint()
         self._button = event.button()
         self._dragging = False
@@ -782,7 +896,10 @@ class OCCViewerWidget(QWidget):
         if not self._dragging and self._button == Qt.MouseButton.LeftButton and self._press is not None:
             toggle = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
             x, y = self._px(self._press)
-            if not self.core.click(x, y, toggle):
+            start = self.core.camera()
+            if self.core.click(x, y, toggle):
+                self._glide_from(start)  # the view cube
+            else:
                 self.selectionChanged.emit(self.core.selection())
         self._press = None
         self._dragging = False
@@ -791,6 +908,7 @@ class OCCViewerWidget(QWidget):
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         if self.core is None:
             return
+        self.stop_glide()
         x, y = self._px(event.position())
         step = int(event.angleDelta().y() / 8)
         self.core.view.StartZoomAtPoint(x, y)
@@ -798,7 +916,7 @@ class OCCViewerWidget(QWidget):
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_F and self.core:
-            self.core.fit()
+            self.fit()
         elif event.key() == Qt.Key.Key_Escape:
             self.clear_selection()
         else:

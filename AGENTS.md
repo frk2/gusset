@@ -75,7 +75,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
                     panel (Ctrl+Shift+K), in-app vendor browser (Qt WebEngine) and Settings → Vendors, agent panel,
-                    controller
+                    controller, theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere) and transitions
+                    (motion.py)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
   runtime.py        checkout vs installed (frozen) build: child-process commands (-m), the user's environment
@@ -137,4 +138,7 @@ tests/              unit, geometry, dfm, assembly, bridge, catalog, vendors (moc
 - The installers never ship McMaster CAD or data or a vendor stock snapshot (`packaging/check_bundle.py`), and
   every bundled package is listed in `docs/licenses.md` (a unit test checks it).
 - Version: `src/gusset/__init__.py` only; add a `CHANGELOG.md` entry with each release.
+- Colours come from `app/theme.py` (its constants such as `ACCENT` and `MUTE`, or `$token` placeholders
+  filled by `qss()`), never as literals in widget code; `tests/unit/test_theme.py` checks it. Fade only widgets without a
+  native window (never the OCCT viewport or the vendor browser).
 - Keep the code ready for the later milestones in `docs/design.md`, and extend `gusset-verify` with each one.

@@ -50,6 +50,9 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName("Gusset")
     app.setDesktopFileName("gusset")
     app.setStyle("Fusion")
+    from . import theme
+
+    theme.apply(app)
     install_link_opener()
     w, h = (int(v) for v in args.size.split("x"))
     window = MainWindow()

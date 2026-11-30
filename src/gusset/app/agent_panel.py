@@ -25,8 +25,7 @@ from PySide6.QtWidgets import (
 
 from .. import topology
 from ..agent.stream import AgentEvent, short_tool_name
-
-MUTE = "#6b6860"
+from .theme import ACCENT, BORDER, CHROME, ERROR, MUTE, NOTICE_BG, NOTICE_BORDER, OK, SURFACE_ALT
 
 
 class FlowLayout(QLayout):
@@ -180,12 +179,12 @@ def table_html(header: list[str], rows: list[list[str]], width: int | None, adva
             return 7 * len(s)
     cols = [max(advance(re.sub(r"[*`]", "", row[c])) for row in [header, *rows]) + 14 for c in range(ncol)]
     if width is None or sum(cols) <= width:
-        head = "".join(f'<th align="left" style="white-space:nowrap; background:#efede8">{_inline(h)}</th>'
+        head = "".join(f'<th align="left" style="white-space:nowrap; background:{CHROME}">{_inline(h)}</th>'
                        for h in header)
         body = "".join("<tr>" + "".join(f'<td style="white-space:nowrap">{_inline(c)}</td>' for c in r) + "</tr>"
                        for r in rows)
         return (f'<table cellspacing="0" cellpadding="4" border="1" style="border-collapse:collapse; '
-                f'border-color:#d8d5cd; margin:4px 0">{"<tr>" + head + "</tr>" if any(header) else ""}{body}</table>',
+                f'border-color:{BORDER}; margin:4px 0">{"<tr>" + head + "</tr>" if any(header) else ""}{body}</table>',
                 "table")
     items = []
     for r in rows:
@@ -216,7 +215,7 @@ def setup_html(help_: dict[str, Any]) -> str:
     for n, step in enumerate(help_.get("steps", []), 1):
         out.append(f"<div style='margin-top:6px'>{n}. {html.escape(step['text'])}</div>")
         if step.get("command"):
-            out.append("<div style='font-family:monospace; background:#f1efe9; padding:3px 6px'>"
+            out.append(f"<div style='font-family:monospace; background:{SURFACE_ALT}; padding:3px 6px'>"
                        f"{html.escape(step['command'])}</div>")
     links = help_.get("links") or []
     if links:
@@ -236,7 +235,8 @@ class SetupCard(QFrame):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("claudeSetup")
-        self.setStyleSheet("QFrame#claudeSetup { background:#fbf7ee; border:1px solid #e6dcc3; border-radius:6px; }")
+        self.setStyleSheet(f"QFrame#claudeSetup {{ background:{NOTICE_BG}; border:1px solid {NOTICE_BORDER}; "
+                           "border-radius:6px; }")
         self.text = QLabel()
         self.text.setObjectName("claudeSetupText")
         self.text.setWordWrap(True)
@@ -345,7 +345,7 @@ class AgentPanel(QWidget):
 
     # --------------------------------------------------------------- status
     def set_status(self, ok: bool, message: str, help_: dict[str, Any] | None = None) -> None:
-        color = "#3d7a3a" if ok else "#b3261e"
+        color = OK if ok else ERROR
         self.status.setText(f'<span style="color:{color}">●</span> {html.escape(message)}')
         self.setup.show_help(help_)
         if not ok and help_ is None and not (self.entries and self.entries[-1].get("text") == message):
@@ -455,26 +455,26 @@ class AgentPanel(QWidget):
             role, text = e["role"], e["text"]
             if role == "user":
                 chips = "".join(
-                    f'<span style="color:#2f6fde">[{html.escape(topology.label(r))}]</span> ' for r in e.get("refs", [])
+                    f'<span style="color:{ACCENT}">[{html.escape(topology.label(r))}]</span> ' for r in e.get("refs", [])
                 )
                 parts.append(
-                    '<table width="100%" cellpadding="7" style="background:#f2f1ed; margin-top:8px"><tr><td>'
+                    f'<table width="100%" cellpadding="7" style="background:{CHROME}; margin-top:8px"><tr><td>'
                     f"{chips}{html.escape(text).replace(chr(10), '<br>')}</td></tr></table>"
                 )
             elif role == "assistant":
                 parts.append(f'<div style="margin-top:6px">{markdown_html(text, width, fm.horizontalAdvance)}</div>')
             elif role == "tool":
                 mark = {"ok": "✓", "error": "✗"}.get(e.get("result", ""), "…")
-                color = {"ok": "#3d7a3a", "error": "#b3261e"}.get(e.get("result", ""), MUTE)
+                color = {"ok": OK, "error": ERROR}.get(e.get("result", ""), MUTE)
                 detail = ""
                 if e.get("result") == "error" and e.get("detail"):
-                    detail = f'<br><span style="color:#b3261e">{html.escape(e["detail"])}</span>'
+                    detail = f'<br><span style="color:{ERROR}">{html.escape(e["detail"])}</span>'
                 parts.append(
                     f'<div style="color:{MUTE}; font-family:monospace; font-size:11px; margin-top:4px">'
                     f'<span style="color:{color}">{mark}</span> {html.escape(text)}{detail}</div>'
                 )
             elif role == "error":
-                parts.append(f'<div style="color:#b3261e; margin-top:6px">{html.escape(text).replace(chr(10), "<br>")}</div>')
+                parts.append(f'<div style="color:{ERROR}; margin-top:6px">{html.escape(text).replace(chr(10), "<br>")}</div>')
             else:
                 parts.append(f'<div style="color:{MUTE}; font-size:11px; margin-top:4px">{html.escape(text)}</div>')
         self.transcript.setHtml("".join(parts))

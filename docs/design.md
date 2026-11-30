@@ -815,6 +815,9 @@ Every agent request that changes the project is a **task**, reviewed like a pull
 stages its changes and Gusset reports them graphically in the chat. Nothing reaches the project's files
 until the user approves.
 
+Tool calls in the Agent chat start collapsed to their name and status. Click a call to see its
+arguments and a result preview, or click again to collapse it.
+
 - **Opening** (`src/gusset/tasks.py`). The first tool call of a turn that would change the project
   opens task `T-<n>`, titled after the user's request. Every agent tool except the read-only ones,
   exports and `maker_stock` counts as such a change (`is_mutating`). Opening copies the project's files,

@@ -91,13 +91,15 @@ def check_resources() -> tuple[bool, dict[str, Any]]:
 
 def check_stock(fetch: bool, tmp: Path) -> tuple[bool, dict[str, Any]]:
     """OSH Cut's stock list: where it comes from now and, with ``fetch``, a first-use download into a
-    scratch folder (``GUSSET_STOCK_DIR``, which the kernel worker started afterwards reads too)."""
+    scratch maker data folder (``GUSSET_MAKER_DATA``, which the kernel worker started afterwards reads too)."""
     from .processes import data, oshcut
 
     before = data.stock_status()
     if not fetch:
         return True, {"before": before}
-    os.environ[oshcut.ENV_DIR] = str(tmp / "stock")
+    os.environ[data.MAKER_DATA_ENV] = str(tmp / "makers")
+    os.environ[data.OSHCUT_RUNTIME_ENV] = "1"  # a checkout behaves as an installed build here
+    data.clear_caches()
     fetched = oshcut.refresh()
     after = data.stock_status()
     return after["state"] == "downloaded" and after["materials"] > 20, {"before": before, "fetched": fetched,

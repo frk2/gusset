@@ -6,7 +6,7 @@ Fires: sheet.flat_pattern (the flat pattern overlaps itself, so it cannot be cut
 from build123d import *
 from gusset import SheetMetal, made
 
-PART = made(process=SheetMetal(material="5052-H32", thickness=1.5))
+PART = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=1.5))
 
 sm = PART.builder()
 blank = Rectangle(60, 60) - Pos(15, 15) * Rectangle(30, 30)  # an L: the +x/+y quadrant is cut away

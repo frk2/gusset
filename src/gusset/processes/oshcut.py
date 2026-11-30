@@ -7,7 +7,8 @@ No account or user data is sent.
 
 OSH Cut's published terms neither grant nor forbid redistributing this list (checked 2026-11-29, see
 docs/licenses.md), so Gusset's installers do not ship it: an installed Gusset downloads it on first use
-and on demand (Settings > Refresh OSH Cut stock) into ``stock_dir()``. A checkout keeps the generated
+and on demand (Settings > Refresh OSH Cut stock, or Settings > Manufacturers > Update) into Gusset's maker
+data folder, the same place as SendCutSend's downloaded catalog (``data.runtime_stock``). A checkout keeps the generated
 snapshot in ``gusset/data`` for development and tests (``scripts/oshcut_stock.py`` refreshes it).
 """
 
@@ -24,7 +25,6 @@ from typing import Any
 from .. import __version__
 
 FILE = "stock_oshcut.toml"
-ENV_DIR = "GUSSET_STOCK_DIR"
 
 
 class StockError(RuntimeError):
@@ -32,20 +32,18 @@ class StockError(RuntimeError):
 
 
 def stock_dir() -> Path:
-    """Where a downloaded stock list lives: ``GUSSET_STOCK_DIR``, else Linux
-    ``$XDG_DATA_HOME/gusset/stock``, Windows ``%APPDATA%\\Gusset\\stock``."""
-    if os.environ.get(ENV_DIR):
-        return Path(os.environ[ENV_DIR]).expanduser()
-    if sys.platform == "win32":
-        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "Gusset" / "stock"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Gusset" / "stock"
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "gusset" / "stock"
+    """Where the downloaded list lives: Gusset's maker data folder (``data.maker_data_dir()``,
+    ``GUSSET_MAKER_DATA`` overrides), next to SendCutSend's."""
+    from .data import maker_data_dir
+
+    return maker_data_dir()
 
 
 def refresh(dest: Path | None = None) -> dict[str, Any]:
     """Download the stock list and write it atomically to ``dest`` (default ``stock_dir()/FILE``)."""
     import tomllib
+
+    from . import data
 
     text, counts = generate()
     tomllib.loads(text)  # never write a file the loader cannot read
@@ -54,6 +52,7 @@ def refresh(dest: Path | None = None) -> dict[str, Any]:
     tmp = dest.with_suffix(".toml.part")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, dest)
+    data.clear_caches()
     return {"path": str(dest), "fetched": dt.date.today().isoformat(), **counts}
 
 

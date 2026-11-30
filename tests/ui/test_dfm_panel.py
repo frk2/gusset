@@ -31,7 +31,9 @@ def test_panel_lists_results_by_severity(qtbot, violations_project, fake_cli):
     assert severities == sorted(severities, key=["error", "warning", "info"].index)
     assert severities[0] == "error" and "warning" in severities and "info" in severities
     text = panel.toPlainText()
-    assert "DFM: 9 error(s)" in text and "sheet.hole_to_bend" in text and "1.9 / 4.625 mm" in text
+    # 1.85 mm is not an OSH Cut gauge: at a vendor that is an error (sheet.gauge), so 10 errors
+    assert "DFM: 10 error(s)" in text and "sheet.hole_to_bend" in text and "1.9 / 4.625 mm" in text
+    assert any(f["rule"] == "sheet.gauge" and f["severity"] == "error" for f in panel.rows)
     assert panel.findings.topLevelItem(0).text(0).startswith("✗")
 
 

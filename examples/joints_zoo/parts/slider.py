@@ -3,7 +3,7 @@
 from build123d import *
 from gusset import Machined, made
 
-PART = made(process=Machined(material="Delrin", stock=(22, 22, 16), min_tool_diameter=6))
+PART = made(by="jlccnc", process=Machined(material="Delrin", stock=(22, 22, 16), min_tool_diameter=6))
 
 m = PART.builder()
 m.stock()

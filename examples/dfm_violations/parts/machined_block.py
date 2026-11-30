@@ -10,7 +10,7 @@ cut with a Ø6 tool), machined.tap (wrong tap drill, blind drill too shallow), m
 from build123d import *
 from gusset import Machined, made
 
-PART = made(process=Machined(material="6061-T6", stock=(90, 60, 30), min_tool_diameter=6))
+PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(90, 60, 30), min_tool_diameter=6))
 
 m = PART.builder()
 m.stock()

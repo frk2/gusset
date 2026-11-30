@@ -97,6 +97,7 @@ class ProcessBuilder:
             )
         process.validate()
         self.process = process
+        self.maker_id: str | None = part.maker if isinstance(part, MadePart) else None
         self._shape = None  # cached build123d shape of the finished part
         self.notes: list[str] = []
 
@@ -130,14 +131,116 @@ class ProcessBuilder:
         """Run this process's DFM rules on the finished part."""
         self.part()
         findings = self._material_findings()
+        findings += self._maker_findings()
         findings += self._dfm()
         return findings
+
+    # -------------------------------------------------------------- maker
+    @property
+    def maker(self):
+        """The part's ``Maker`` (``made(by=...)``), or None for a builder made from a bare process."""
+        if not self.maker_id:
+            return None
+        from ..makers import registry
+
+        return registry.get(self.maker_id)
+
+    @property
+    def strict(self) -> bool:
+        """Stock the maker lacks is an error (a vendor), not a warning (Homegrown, no maker)."""
+        m = self.maker
+        return bool(m and m.strict)
+
+    def stock_severity(self) -> str:
+        return "error" if self.strict else "warning"
+
+    def stock_missing(self) -> str | None:
+        """The message when the maker's stock is downloaded on demand and is not here yet."""
+        m = self.maker
+        if m is None or not m.stock or not data.maker_stock_source(m.id).get("missing"):
+            return None
+        return (f"{m.name}'s catalog is not downloaded on this machine; update it in Settings -> Manufacturers "
+                f"(or `python -m gusset.makers update {m.id}`) so Gusset can check its stock")
+
+    def maker_label(self) -> str:
+        m = self.maker
+        return m.name if m else "Gusset's data"
+
+    def _maker_findings(self) -> list[Finding]:
+        """``maker.capability`` and ``maker.size``: what the maker (or a Homegrown shop) can make."""
+        m = self.maker
+        if m is None:
+            return []
+        from ..makers.base import MakerError
+
+        try:
+            if m.kind == "homegrown":
+                return self._shop_checks(m)
+            return self._vendor_checks(m)
+        except MakerError as e:
+            return [Finding("maker.capability", "error", str(e), measured=m.id, unit="")]
+
+    def _vendor_checks(self, maker) -> list[Finding]:
+        """Process-specific vendor checks (envelope, axes, technologies); default none."""
+        return []
+
+    def _shop_checks(self, maker) -> list[Finding]:
+        """Process-specific Homegrown checks: the shop needs a machine for the process."""
+        from ..makers.base import PROCESS_MACHINES
+
+        if not maker.machines_for(self.process.kind):
+            kinds = " or ".join(PROCESS_MACHINES.get(self.process.kind, ()))
+            return [Finding("maker.capability", "error",
+                            f"your Homegrown shop has no {kinds} for {self.name} parts; add one in Settings -> "
+                            "Manufacturers -> Homegrown (or [[homegrown.machine]] in gusset.toml), or choose "
+                            "another maker", measured="no machine", unit="")]
+        return []
+
+    def _bbox_size(self) -> list[float]:
+        from .. import geometry
+
+        shape = self.part()
+        wrapped = shape.wrapped if hasattr(shape, "wrapped") else shape
+        return [float(v) for v in geometry.bbox(wrapped)["size"]]
+
+    @staticmethod
+    def _fits(size: list[float], envelope: list[float]) -> bool:
+        """Whether a box fits an envelope in some axis-aligned orientation (sorted sides)."""
+        return all(a <= b + 1e-6 for a, b in zip(sorted(size), sorted(envelope), strict=False))
+
+    def _envelope_findings(self, maker, size: list[float], envelope, min_size=None, what: str = "part") -> list[Finding]:
+        out: list[Finding] = []
+        dims = " x ".join(fmt(v) for v in size)
+        if envelope and not self._fits(size, list(envelope)):
+            out.append(Finding("maker.size", "error",
+                               f"the {what} ({dims} mm) does not fit {maker.name}'s "
+                               f"{' x '.join(fmt(float(v)) for v in envelope)} mm envelope",
+                               measured=dims, limit=" x ".join(fmt(float(v)) for v in envelope)))
+        if min_size and not self._fits(list(min_size), size):
+            out.append(Finding("maker.size", "error",
+                               f"the {what} ({dims} mm) is smaller than {maker.name}'s smallest part "
+                               f"({' x '.join(fmt(float(v)) for v in min_size)} mm)",
+                               measured=dims, limit=">= " + " x ".join(fmt(float(v)) for v in min_size)))
+        return out
 
     def _dfm(self) -> list[Finding]:  # pragma: no cover - overridden
         return []
 
+    def _maker_materials(self) -> list[str] | None:
+        """The Gusset materials the maker uses for this part (None: its stock or nothing decides)."""
+        m = self.maker
+        return m.materials(self.process.kind) if m is not None and m.kind != "homegrown" else None
+
     def _material_findings(self) -> list[Finding]:
         canonical, info = data.material(self.process.material)
+        allowed = self._maker_materials()
+        if allowed is not None:
+            names = {data.material(a)[0] or a for a in allowed}
+            if (canonical or self.process.material) not in names:
+                return [Finding("maker.capability", "error",
+                                f"{self.maker.name} does not offer {canonical or self.process.material!r} for "
+                                f"{self.name} parts; it offers {', '.join(allowed)}",
+                                measured=canonical or self.process.material, unit="")]
         if canonical is None:
             known = ", ".join(data.known_materials(self.process.kind))
             return [Finding("common.material", "warning",

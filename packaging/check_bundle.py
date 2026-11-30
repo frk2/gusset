@@ -1,7 +1,7 @@
 """Check a built bundle for McMaster-Carr content: ``python packaging/check_bundle.py dist/gusset``.
 
-It also fails on a vendor stock snapshot (``stock_*.toml``): OSH Cut's terms do not clearly allow
-redistributing its stock list, so an installed Gusset downloads it on first use.
+It also fails on a stock snapshot an installed build downloads instead (OSH Cut's, whose terms do not clearly
+allow redistribution, and SendCutSend's, whose terms bar it).
 
 McMaster's CAD and API data may not be redistributed (docs/design.md, "McMaster-Carr rules"). Only
 Gusset's own text may name McMaster: the URL templates in ``gusset/data/vendors.toml``, the search terms
@@ -43,6 +43,9 @@ ALLOWED_DATA = {
     "licenses/licenses.md": re.compile(r".*"),
 }
 ALLOWED_MODULE_PREFIX = "gusset."
+# Stock files an installed build downloads instead of shipping (gusset.processes.data RUNTIME_STOCK and
+# INSTALLED_RUNTIME_STOCK): their makers' terms do not (clearly) allow redistribution.
+RUNTIME_STOCK_FILES = {"stock_oshcut.toml", "stock_sendcutsend.toml"}
 # Third-party modules that name McMaster without carrying its data, and why that is allowed.
 ALLOWED_MODULES = {
     "bd_warehouse.fastener": "names 'McMaster-Carr' as a heat-set insert type; its table's McMaster columns are "
@@ -110,8 +113,9 @@ def check(app: Path, out: Path | None = None) -> dict:
             continue
         scanned += 1
         rel = f.relative_to(internal if f.is_relative_to(internal) else app).as_posix()
-        if f.name.startswith("stock_") and f.suffix == ".toml":
-            findings.append({"file": rel, "why": "a vendor stock snapshot (OSH Cut's list downloads on first use)"})
+        if f.name in RUNTIME_STOCK_FILES:
+            findings.append({"file": rel, "why": "a vendor stock snapshot that is downloaded on the user's machine "
+                             "(OSH Cut, SendCutSend)"})
         if ".gusset/" in rel or rel.startswith(".gusset"):
             findings.append({"file": rel, "why": "a project's .gusset folder (caches, vendor data) is in the bundle"})
         if f.suffix.lower() in CAD_SUFFIXES:

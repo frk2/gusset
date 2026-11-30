@@ -105,6 +105,15 @@ class Plan:
     def material(self, process: str, params: dict[str, Any]) -> str:
         return params.get("material") or self.ctx["materials"].get(process) or data.bridge_data()["materials"][process]
 
+    def maker(self, process: str, params: dict[str, Any], material: str, **kw: Any) -> str:
+        """Who makes the bridge part: the variant's ``maker`` param, else the project's default for the
+        process, else the first maker that makes it in this material (see makers.compare)."""
+        if params.get("maker"):
+            return str(params["maker"])
+        from ..makers.compare import default_maker
+
+        return default_maker(process, material, self.ctx.get("makers") or project_makers(), **kw) or "homegrown"
+
     def score(self, boxes: list[list[list[float]]]) -> float:
         """How badly a footprint collides with the keep-out and hangs off the support face."""
         hit = sum(overlap(b, k, self.clear) for b in boxes for k in self.keepout)
@@ -118,6 +127,19 @@ class Plan:
     def colliders(self, boxes) -> list[str]:
         return sorted({n for b in boxes for k, n in zip(self.keepout, self.keepout_names, strict=True)
                        if overlap(b, k, self.clear) > 0})
+
+
+def project_makers() -> dict[str, Any]:
+    """The open project's [makers] settings (``{}`` when there is none or it is invalid)."""
+    root = data.project_root()
+    if root is None:
+        return {}
+    from ..project import ProjectError, load_project
+
+    try:
+        return dict(load_project(root).makers)
+    except (ProjectError, OSError, ValueError):
+        return {}
 
 
 def _sheet_gauge(material: str, target: float) -> float:
@@ -208,8 +230,9 @@ def sheet_z_bracket(plan: Plan, p: dict[str, Any]) -> Draft:
         holes = [(-width / 4, uy * hx), (width / 4, uy * hx)]
     desc = f"Sheet metal Z-bracket, {_g(t)} mm {mat}, 2 bends"
     proc = f'SheetMetal(material={_q(mat)}, thickness={_g(t)})'
+    by = plan.maker("sheet_metal", p, mat, thickness=t)
     code = _header(proc, desc, "sheet_z_bracket", plan)
-    code += (f"PART = made(process={proc}, description={_q(desc)})\n\n"
+    code += (f"PART = made(by={_q(by)}, process={proc}, description={_q(desc)})\n\n"
              f"FOOT, WEB, TOP, WIDTH = {_g(foot)}, {_g(H)}, {_g(top_len)}, {_g(width)}  # outside dimensions\n\n"
              "sm = PART.builder()\n"
              f"foot = sm.base_flange(Pos({_g(cx)}, {_g(cy)}) * {rect})  # on the support, z = 0 .. t\n"
@@ -264,8 +287,9 @@ def machined_block(plan: Plan, p: dict[str, Any]) -> Draft:
     holes = [(-off, 0.0), (off, 0.0)] if axis == "x" else [(0.0, -off), (0.0, off)]
     desc = "Machined 6061 block, bored seat" if mat == "6061-T6" else f"Machined {mat} block, bored seat"
     proc = f'Machined(material={_q(mat)}, stock={_pt(stock)}, axes=3, min_tool_diameter={_g(tool)})'
+    by = plan.maker("machined", p, mat)
     code = _header(proc, desc, "machined_block", plan)
-    code += (f"PART = made(process={proc}, description={_q(desc)})\n\n"
+    code += (f"PART = made(by={_q(by)}, process={proc}, description={_q(desc)})\n\n"
              "m = PART.builder()\n"
              "m.stock()  # centred on X/Y, bottom on the support (z = 0)\n"
              "top = m.setup(\"top\", \"+Z\")\n"
@@ -325,8 +349,9 @@ def printed_tower(plan: Plan, p: dict[str, Any]) -> Draft:
     box = f"Box({_g(length)}, {_g(width)}, {_g(foot_t)}" if axis == "x" else f"Box({_g(width)}, {_g(length)}, {_g(foot_t)}"
     desc = f"Printed {mat} tower, no supports"
     proc = f'Printed(material={_q(mat)}, technology="FDM", infill={_g(infill)})'
+    by = plan.maker("printed", p, mat, technology="FDM")
     code = _header(proc, desc, "printed_tower", plan)
-    code += (f"PART = made(process={proc}, description={_q(desc)})\n\n"
+    code += (f"PART = made(by={_q(by)}, process={proc}, description={_q(desc)})\n\n"
              "BOTTOM = (Align.CENTER, Align.CENTER, Align.MIN)\n"
              "with BuildPart() as body:\n"
              f"    {box}, align=BOTTOM)  # the foot\n"
@@ -374,8 +399,9 @@ def tube_strut(plan: Plan, p: dict[str, Any]) -> Draft:
     H = plan.gap
     desc = f"Tube strut, Ø{_g(size)} x {_g(wall)} {mat}, welded"
     proc = f'Tube(material={_q(mat)}, profile="round", size={_g(size)}, wall={_g(wall)})'
+    by = plan.maker("tube", p, mat, profile="round", size=size, wall=wall)
     code = _header(proc, desc, "tube_strut", plan)
-    code += (f"PART = made(process={proc}, description={_q(desc)})\n\n"
+    code += (f"PART = made(by={_q(by)}, process={proc}, description={_q(desc)})\n\n"
              "tb = PART.builder()  # from the support face (z = 0) along +Z, ends cut square\n"
              f"tb.straight({_g(H)})\n\nresult = tb.part()\n")
     return Draft("tube_strut", p.get("name", ""), "tube", mat, desc, code, holes=[],

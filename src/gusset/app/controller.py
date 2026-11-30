@@ -21,7 +21,8 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "define_material", "list_assembly", "joint_frames", "add_component", "add_joint", "edit_joint",
                "set_joint_value", "remove", "fasten", "check_assembly", "export_bom", "bridge_context",
                "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
-               "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad")
+               "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
+               "set_maker")
 ALIASES = {"history": "history_summary"}
 
 

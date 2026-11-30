@@ -73,11 +73,17 @@ AI crawlers disallowed). **Nothing grants or forbids redistributing the list: it
 
 So, as the M6 brief says for that case: **the installers do not ship the snapshot.** An installed Gusset downloads
 the list from OSH Cut on first use (in the background at first start) and on demand (Settings ▸ Refresh OSH Cut
-stock) into the user's data folder (Linux `~/.local/share/gusset/stock/`, Windows `%APPDATA%\Gusset\stock\`),
-with the same code as the script (`gusset/processes/oshcut.py`). Until it has downloaded, the DFM rules use their
-generic limits and the stock findings say the list is not downloaded yet. A checkout keeps the snapshot in
-`gusset/data` for development and tests. `packaging/check_bundle.py` fails a build that contains a `stock_*.toml`.
-If OSH Cut confirms in writing that the list may ship, re-include it by removing the exclude in `packaging/gusset.spec`.
+stock, or Settings ▸ Manufacturers ▸ Update) into Gusset's maker data folder (Linux `~/.config/gusset/makers/`,
+Windows `%APPDATA%\Gusset\makers\`, next to SendCutSend's downloaded catalog), with the same code as the script
+(`gusset/processes/oshcut.py`). In an installed build `stock_oshcut` is runtime stock like SendCutSend's
+(`data.runtime_stock()`); until it has downloaded, OSH Cut's stock findings say its catalog is not downloaded. A
+checkout keeps the snapshot in `gusset/data` for development and tests. `packaging/check_bundle.py` fails a build that
+contains `stock_oshcut.toml` or `stock_sendcutsend.toml`. If OSH Cut confirms in writing that the list may ship,
+remove `stock_oshcut` from `INSTALLED_RUNTIME_STOCK` and its exclude in `packaging/gusset.spec`.
+
+The Manufacturers milestone (PR #10) ships stock snapshots for RMFG (`stock_rmfg.toml`, from its public manufacturing
+rules) and JLCCNC (`stock_jlccnc.toml`, numeric limits curated from its public guidelines); their redistribution
+terms were not part of this check (see that PR's notes), and SendCutSend's catalog is downloaded, never shipped.
 
 ## McMaster-Carr
 

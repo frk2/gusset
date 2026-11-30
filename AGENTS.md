@@ -51,10 +51,15 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 src/gusset/
   provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed, component.toml schema
   processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader
-  data/             DFM limits: materials, OSH Cut sheet/tube stock (stock_oshcut.toml), factors, PEM, tools,
+  data/             DFM limits: materials, makers (makers.toml) and their stock (stock_oshcut.toml, stock_rmfg.toml,
+                    stock_jlccnc.toml), Homegrown machine templates (machines.toml), factors, PEM, tools,
                     threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws);
                     viewer finishes (appearance.toml)
+  makers/           manufacturers: the Maker interface (base.py), registry (built-ins + entry points), Homegrown
+                    shops (homegrown.py), compare_makers (compare.py), SendCutSend's runtime catalog
+                    (sendcutsend.py), service tools (tools.py), CLI (python -m gusset.makers)
 scripts/oshcut_stock.py  regenerates data/stock_oshcut.toml from OSH Cut's public catalog (run by hand)
+scripts/rmfg_stock.py    regenerates data/stock_rmfg.toml from RMFG's public manufacturing rules (run by hand)
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
   project.py        project folder format (and staging overlays), static part-header checks
   history.py        project history: undoable steps over several files, byte-for-byte
@@ -74,9 +79,9 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
-                    panel (Ctrl+Shift+K), in-app vendor browser (Qt WebEngine) and Settings → Vendors, agent panel,
-                    controller, theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere) and transitions
-                    (motion.py)
+                    panel (Ctrl+Shift+K), in-app vendor browser (Qt WebEngine) and Settings → Vendors, maker dialog and
+                    Settings → Manufacturers (maker_dialog.py), agent panel, controller, theme (theme.py: Ubuntu
+                    orange on Linux, classic blue elsewhere) and transitions (motion.py)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
   runtime.py        checkout vs installed (frozen) build: child-process commands (-m), the user's environment
@@ -91,16 +96,26 @@ examples/joints_zoo/     all five joint types
 examples/assembly_problems/ every assembly check fires
 examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a swinging lever: bridge it
 examples/catalog_demo/   a NEMA 17 on a sheet bracket, coupling, shaft in two 608s, 2020 rail, an imported STEP
-tests/              unit, geometry, dfm, assembly, bridge, catalog, vendors (mock McMaster API, fake addon), gl
+tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, test shop), assembly, bridge,
+                    catalog, vendors (mock McMaster API, fake addon), gl
                     (render), ui (pytest-qt), agent (mock CLI), live, package (the frozen build)
 ```
 
 ## Rules
 
 - Every part and component carries provenance. A part file starts with
-  `PART = made(process=...)` before any geometry and assigns its shape to `result`; a component has
-  `components/<name>/component.toml` with a `[source]` table. Missing or invalid provenance is an
-  error, never a warning.
+  `PART = made(by="<maker>", process=...)` before any geometry and assigns its shape to `result`; a
+  component has `components/<name>/component.toml` with a `[source]` table. Missing or invalid
+  provenance (no maker, an unknown maker, a maker that does not make the process) is an error, never a
+  warning.
+- Makers are addons too (`src/gusset/makers/`, the `gusset.makers` entry point group); built-ins live in
+  `data/makers.toml`. A maker's stock, tooling and limits are data (its stock file and makers.toml),
+  never numbers in rule code. Do not edit `stock_rmfg.toml` by hand; rerun `scripts/rmfg_stock.py`.
+  SendCutSend's catalog is never committed or shipped: it is downloaded on the user's machine only when
+  they ask (`makers/sendcutsend.py`, the only code that fetches from a maker); tests use the synthetic
+  fixture. Nothing places an order, checks out or pays. Homegrown checks the user's machines
+  (`<config>/homegrown.toml`, or a project's `[[homegrown.machine]]`); tests use
+  `tests/fixtures/makers/homegrown.toml`.
 - The agent is the user's Claude Code subscription through the installed `claude` CLI. Never set,
   read or ask for `ANTHROPIC_API_KEY`; Gusset strips it from the CLI's environment.
 - Vendors are addons (`src/gusset/vendors/`, the `gusset.vendors` entry point group); Gusset's core

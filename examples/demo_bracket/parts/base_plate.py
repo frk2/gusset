@@ -4,7 +4,7 @@ from build123d import *
 from gusset import Machined, made
 
 PART = made(
-    process=Machined(material="6061-T6", stock=(85, 65, 10), axes=3, min_tool_diameter=6),
+    by="jlccnc", process=Machined(material="6061-T6", stock=(85, 65, 10), axes=3, min_tool_diameter=6),
     description="Base plate with a bearing pocket",
 )
 

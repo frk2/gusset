@@ -3,7 +3,7 @@
 from build123d import *
 from gusset import Printed, made
 
-PART = made(process=Printed(material="PETG", technology="FDM", layer_height=0.2, infill=0.4))
+PART = made(by="homegrown", process=Printed(material="PETG", technology="FDM", layer_height=0.2, infill=0.4))
 
 with BuildPart() as knob:
     Cylinder(15, 12, align=(Align.CENTER, Align.CENTER, Align.MIN))
@@ -15,6 +15,6 @@ with BuildPart() as knob:
 p = PART.builder()
 p.solid(knob.part)
 p.orient("+Z")  # printed flat face down, the shaft bore opening on the bed
-p.settings(supports=False, printer="generic_fdm")
+p.settings(supports=False)
 
 result = p.part()

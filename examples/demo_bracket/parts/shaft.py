@@ -3,7 +3,7 @@
 from build123d import *
 from gusset import Turned, made
 
-PART = made(process=Turned(material="303 stainless", bar_diameter=12, max_length=60))
+PART = made(by="homegrown", process=Turned(material="303 stainless", bar_diameter=12, max_length=60))
 
 t = PART.builder()
 t.steps([(10, 40), (8, 12)])  # (diameter, length) along +Z from z = 0

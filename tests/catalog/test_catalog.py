@@ -450,7 +450,8 @@ PAGE_SCRIPTING = re.compile(r"runJavaScript|QWebEngineScript|scripts\(\)|toHtml|
 
 def test_grep_mcmaster_network_only_in_the_api_client_and_the_browser():
     """Over the source: the McMaster API client (vendors/mcmaster_api.py) and the control channel
-    (localhost) are the only modules with a network client; Qt WebEngine (the in-app browser) is
+    (localhost) are the only modules with a network client, besides SendCutSend's catalog updater
+    (makers/sendcutsend.py, run only when the user asks; tests/makers guards it); Qt WebEngine (the in-app browser) is
     only in app/vendor_browser.py, which never scripts or reads the page; McMaster's URLs are data
     (data/vendors.toml), not code."""
     src = REPO / "src" / "gusset"
@@ -463,9 +464,11 @@ def test_grep_mcmaster_network_only_in_the_api_client_and_the_browser():
             sockets.append(rel)
         if WEBENGINE.search(text):
             engines.append(rel)
-    # besides: OSH Cut's public stock list (processes/oshcut.py) and the installed-build smoke test, which
-    # loads a page it serves on 127.0.0.1 and chrome://sandbox in Qt WebEngine (smoke.py); neither names McMaster
-    assert sorted(sockets) == ["agent/control.py", "processes/oshcut.py", "vendors/mcmaster_api.py"], sockets
+    # besides: SendCutSend's and OSH Cut's public stock data (makers/sendcutsend.py, processes/oshcut.py) and the
+    # installed-build smoke test, which loads a page it serves on 127.0.0.1 and chrome://sandbox in Qt WebEngine
+    # (smoke.py); none of them names McMaster
+    assert sorted(sockets) == ["agent/control.py", "makers/sendcutsend.py", "processes/oshcut.py",
+                               "vendors/mcmaster_api.py"], sockets
     assert sorted(engines) == ["app/vendor_browser.py", "smoke.py"], engines
     for other in ("processes/oshcut.py", "smoke.py"):
         assert "mcmaster" not in (src / other).read_text(encoding="utf-8").lower(), other

@@ -1,0 +1,127 @@
+# Machine templates for the Homegrown maker: your own shop. A shop lists machines by template and
+# may override any value (Settings -> Manufacturers -> Homegrown writes <config>/homegrown.toml; a
+# project's gusset.toml can carry its own [[homegrown.machine]] list, which replaces the user's).
+#
+# kind      mill | lathe | printer | brake | cutter | tube_bender
+# mill      travel [x, y, z] (mm), axes, cnc, min_tool_diameter (smallest end mill you use)
+# lathe     swing (largest diameter over the bed), between_centers (longest part), spindle_bore
+#           (largest bar through the spindle)
+# printer   technology (FDM | SLA | SLS | MJF), volume [x, y, z], nozzle
+# brake     width (longest bend), max_thickness (mild steel), radius (inside radius it makes)
+# cutter    process (laser | plasma | waterjet | router), bed [x, y], max_thickness
+# tube_bender  max_od, radii (centreline radii of its dies), min_straight
+# Sizes are the makers' published specifications; edit your shop if yours differ.
+
+[machine.bridgeport_series_i]
+kind = "mill"
+name = "Bridgeport Series I (manual knee mill)"
+travel = [762.0, 305.0, 406.0]  # 30 x 12 in table travel, 16 in knee
+axes = 3
+cnc = false
+min_tool_diameter = 1.5
+
+[machine.tormach_pcnc_1100]
+kind = "mill"
+name = "Tormach PCNC 1100"
+travel = [457.2, 241.3, 412.75]  # 18 x 9.5 x 16.25 in
+axes = 3
+cnc = true
+min_tool_diameter = 1.0
+
+[machine.tormach_1500mx]
+kind = "mill"
+name = "Tormach 1500MX"
+travel = [762.0, 381.0, 508.0]
+axes = 3
+cnc = true
+min_tool_diameter = 1.0
+
+[machine.jet_ghb_1340a]
+kind = "lathe"
+name = "JET GHB-1340A (13 x 40)"
+swing = 330.2
+between_centers = 1016.0
+spindle_bore = 38.1
+
+[machine.jet_bdb_1340a]
+kind = "lathe"
+name = "JET BDB-1340A (13 x 40)"
+swing = 330.2
+between_centers = 1016.0
+spindle_bore = 38.1
+
+[machine.jet_bd_920n]
+kind = "lathe"
+name = "JET BD-920N (9 x 20)"
+swing = 228.6
+between_centers = 508.0
+spindle_bore = 20.0
+
+[machine.voron_2_4_250]
+kind = "printer"
+name = "Voron 2.4 (250)"
+technology = "FDM"
+volume = [250.0, 250.0, 230.0]
+nozzle = 0.4
+
+[machine.voron_2_4_300]
+kind = "printer"
+name = "Voron 2.4 (300)"
+technology = "FDM"
+volume = [300.0, 300.0, 280.0]
+nozzle = 0.4
+
+[machine.voron_2_4_350]
+kind = "printer"
+name = "Voron 2.4 (350)"
+technology = "FDM"
+volume = [350.0, 350.0, 340.0]
+nozzle = 0.4
+
+[machine.voron_trident_300]
+kind = "printer"
+name = "Voron Trident (300)"
+technology = "FDM"
+volume = [300.0, 300.0, 250.0]
+nozzle = 0.4
+
+[machine.bambu_x1]
+kind = "printer"
+name = "Bambu Lab X1"
+technology = "FDM"
+volume = [256.0, 256.0, 256.0]
+nozzle = 0.4
+
+[machine.prusa_mk4]
+kind = "printer"
+name = "Prusa MK4"
+technology = "FDM"
+volume = [250.0, 210.0, 220.0]
+nozzle = 0.4
+
+[machine.formlabs_form_3]
+kind = "printer"
+name = "Formlabs Form 3"
+technology = "SLA"
+volume = [145.0, 145.0, 185.0]
+
+[machine.box_brake_48]
+kind = "brake"
+name = "Box and pan brake (48 in, 16 ga)"
+width = 1219.0
+max_thickness = 1.6
+radius = 1.0
+
+[machine.plasma_table_4x4]
+kind = "cutter"
+name = "CNC plasma table (4 x 4 ft)"
+process = "plasma"
+bed = [1219.0, 1219.0]
+max_thickness = 12.7
+
+[machine.tube_bender_manual]
+kind = "tube_bender"
+name = "Manual rotary-draw tube bender"
+max_od = 50.8
+radii = [101.6, 127.0, 152.4]
+min_straight = 50.8

@@ -67,7 +67,7 @@ def test_open_example_copies_it_to_documents(qtbot, demo_project, fake_cli, monk
 
 
 def test_stock_refresh_is_offered_only_where_a_download_is_read(qtbot, demo_project, fake_cli, monkeypatch):
-    monkeypatch.delenv("GUSSET_STOCK_DIR", raising=False)
+    monkeypatch.delenv("GUSSET_OSHCUT_RUNTIME", raising=False)
     w = open_window(qtbot, demo_project)
     assert not w.act_refresh_stock.isEnabled()  # a checkout reads the development snapshot
     assert not w.stock.running

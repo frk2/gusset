@@ -42,12 +42,9 @@ class StockRefresher(QObject):
 
     @staticmethod
     def refreshable() -> bool:
-        """A downloaded list is read by an installed build (or with GUSSET_STOCK_DIR); a checkout
+        """A downloaded list is read by an installed build (or with GUSSET_OSHCUT_RUNTIME=1); a checkout
         reads the development snapshot, refreshed with scripts/oshcut_stock.py."""
-        import os
-        import sys
-
-        return bool(getattr(sys, "frozen", False) or os.environ.get(oshcut.ENV_DIR))
+        return "stock_oshcut" in data.runtime_stock()
 
     @staticmethod
     def needed() -> bool:

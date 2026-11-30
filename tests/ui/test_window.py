@@ -124,7 +124,12 @@ def test_model_tree_section_and_full_row_selection(qtbot, demo_project, fake_cli
 
     heading = tree.visualItemRect(root)
     assert root.font(0).bold()
-    assert pixel(viewport.width() - 2, heading.center().y()) == QColor(theme.CHROME)
+    assert heading.height() >= tree.iconSize().height() + 16
+    assert all(not tree.topLevelItem(i).icon(0).isNull() for i in range(tree.topLevelItemCount()))
+    assert pixel(viewport.width() - 2, heading.top() + 1) == QColor(theme.SURFACE_ALT)
+    assert pixel(viewport.width() - 2, heading.center().y()) == QColor(theme.ACCENT_TINT)
+    assert QColor(theme.ACCENT_SOFT) in [pixel(x, heading.center().y())
+                                         for x in range(heading.left(), heading.left() + tree.iconSize().width())]
     qtbot.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=QPoint(heading.left() // 2, heading.center().y()))
     assert not root.isExpanded() and tree.currentItem() is row
     qtbot.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=QPoint(heading.left() // 2, heading.center().y()))

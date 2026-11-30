@@ -87,7 +87,7 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     assert all(core.ais[n].Transparency() == pytest.approx(0.85, abs=0.01) for n, i in core.items.items()
                if i.source != "bracket")
     assert [p["label"] for p in core.diff_spec["pins"]] == ["1"]
-    assert w.diff_side.changes.item(0).text().startswith("1  hole Ø8.5 → Ø10.5")
+    assert w.diff_side.changes.isHidden()
     capture_window(w, w.viewer, evidence_dir / "diff-viewer-overlay.png")
     w.diff_bar.mode_buttons["side"].click()
     assert core.diff_spec["mode"] == "side"

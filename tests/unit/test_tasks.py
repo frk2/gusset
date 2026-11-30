@@ -3,7 +3,7 @@
 import pytest
 
 from gusset.service import ProjectService
-from gusset.tasks import TaskError, TaskManager, is_mutating, what_changed
+from gusset.tasks import TaskError, TaskManager, diff_view, is_mutating, what_changed
 from tests.fake_claude import PLATE_CODE
 
 
@@ -19,6 +19,20 @@ def bigger_hole(sb) -> None:
     src = sb.read_part("bracket")["source"]
     assert "sm.hole(8.5, at=(0, 18)" in src
     sb.edit_part("bracket", find="sm.hole(8.5, at=(0, 18)", replace="sm.hole(10.5, at=(0, 18)")
+
+
+def test_part_diff_keeps_two_distinct_notes_on_the_same_feature_group(tmp_path):
+    points = [[10, -20, 0], [10, 20, 0]]
+    entry = {"name": "bracket", "changes": [
+        {"n": 1, "group": "G1", "what": "Left mount hole"},
+        {"n": 2, "group": "G1", "what": "Right mount hole"},
+    ], "diff": {
+        "groups": [{"id": "G1", "pin": 1, "points": points, "kind": "removed"}],
+        "match": {"points": points},
+    }}
+    pins = diff_view(tmp_path, entry)["pins"]
+    assert [(p["label"], p["text"], p["point"]) for p in pins] == [
+        ("1", "Left mount hole", points[0]), ("2", "Right mount hole", points[1])]
 
 
 def test_tool_classification():

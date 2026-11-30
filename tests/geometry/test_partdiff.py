@@ -74,13 +74,13 @@ def test_notes_match_changes_and_the_rest_is_unexplained(plates):
     groups, regs = d["groups"], d["regions"]
     # a note that names the holes' sizes takes the holes; the boss is unexplained
     m = partdiff.match_notes(groups, regs, [{"what": "Holes Ø6 -> Ø8 for M8"}])
-    assert m == {"notes": ["G1"], "unexplained": ["G2"], "no_change": []}
+    assert m == {"notes": ["G1"], "unexplained": ["G2"], "no_change": [], "points": [None]}
     # a located note takes the change at its point; one far from any change found nothing
     m = partdiff.match_notes(groups, regs, [{"what": "boss", "where": [0, 0, 7]}, {"what": "x", "where": [90, 0, 0]}])
     assert m["notes"] == ["G2", None] and m["no_change"] == [1] and m["unexplained"] == ["G1"]
     # a face of the after build locates a note too
     m = partdiff.match_notes(groups, regs, [{"what": "y", "where": "face/3"}], faces={"3": [10, 0, 0]})
-    assert m["notes"] == ["G1"]
+    assert m["notes"] == ["G1"] and m["points"] == [[10, 0, 0]]
     # vague notes take the largest changes left, one each
     m = partdiff.match_notes(groups, regs, [{"what": "tidied up"}, {"what": "and more"}])
     assert sorted(m["notes"]) == ["G1", "G2"] and m["unexplained"] == []

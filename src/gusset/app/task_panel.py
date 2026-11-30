@@ -13,11 +13,11 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QSplitter,
-    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
+from .task_buttons import TaskReviewBrowser
 from .task_report import STATUS_COLOR, STATUS_TEXT, task_card_html
 from .theme import MUTE
 
@@ -50,9 +50,10 @@ class TasksPanel(QWidget):
         self.empty.setStyleSheet(f"color:{MUTE}; padding:8px")
         self.list = QListWidget(objectName="taskList")
         self.list.currentRowChanged.connect(self._show_current)
-        self.detail = QTextBrowser(objectName="taskDetail")
+        self.detail = TaskReviewBrowser(objectName="taskDetail")
         self.detail.setOpenLinks(False)
         self.detail.anchorClicked.connect(lambda url: handle_link(url, self.actionRequested.emit))
+        self.detail.reviewAction.connect(self.actionRequested)
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(self.list)
         split.addWidget(self.detail)
@@ -110,12 +111,13 @@ class TasksPanel(QWidget):
         tid = self.current_id()
         task = next((t for t in self.tasks if t["id"] == tid), None)
         if task is None or self.task_dir is None:
-            self.detail.setHtml("")
+            self.detail.set_report_html("")
             return
         width = max(240, self.detail.viewport().width() - 16)
-        card = task_card_html(task, self.task_dir / task["id"], width, busy=self.busy, history=True)
+        card = task_card_html(task, self.task_dir / task["id"], width, busy=self.busy, history=True,
+                              buttons=self.detail.review_buttons)
         chat = f'<p><a href="task:chat:{html.escape(tid)}">Show in chat</a></p>'
-        self.detail.setHtml(card + chat)
+        self.detail.set_report_html(card + chat)
 
     def detail_text(self) -> str:
         return self.detail.toPlainText()

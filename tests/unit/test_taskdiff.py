@@ -110,6 +110,16 @@ def test_numbers_follow_the_parts_notes_and_names_pick_the_note():
     assert [c["pin"] for c in changes] == [1, "?", "?", "?", "?"]
 
 
+def test_task_diff_does_not_repeat_an_assembly_note_that_explains_two_changes(tmp_path):
+    changes = assembly_changes(BEFORE, AFTER)
+    notes = number_changes(changes, [{"part": "assembly", "what": "Swapped screw_2 for screw_3"}], first=1)
+    assert [c["pin"] for c in changes].count(1) == 2
+    spec = task_spec(tmp_path, {"id": "T-1", "revisions": [
+        {"rev": 1, "assembly": {"changes": changes, "notes": notes}}]})
+    explained = [p for p in spec["pins"] if not p["unexplained"]]
+    assert [(p["label"], p["text"]) for p in explained] == [("1", "Swapped screw_2 for screw_3")]
+
+
 def test_task_spec_places_every_part_and_numbers_every_pin(tmp_path):
     entry = {"name": "knob", "kind": "part", "status": "modified", "changes": [{"what": "x", "n": 1}],
              "before": {"tag": "PRINTED"}, "after": {"tag": "PRINTED", "maker": "homegrown"},

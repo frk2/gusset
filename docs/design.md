@@ -375,7 +375,7 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
   touches four). Undo restores every file byte-for-byte (removing files and folders the step
   created) and rebuilds; redo replays; a new step after undo drops the redo steps; undo refuses
   when a file changed since the step (unless forced). Part edits, assembly edits and material
-  definitions are steps too. UI: the tree's History section, Edit ▸ Undo/Redo, Ctrl+Z /
+  definitions are steps too. UI: the tree's History section, the Tasks tab (Revert to), Edit ▸ Undo/Redo, Ctrl+Z /
   Ctrl+Shift+Z; agent tools `undo`, `redo`, `history`.
 - **Not in assembly**: with a solved assembly, parts and components that are not instanced are
   hidden from the assembly view and listed in the tree's "Not in assembly" group. Opening one
@@ -860,10 +860,21 @@ until the user approves.
   `view_markup` returns the picture and `get_task` returns the record. The agent revises the same task,
   and `mark` on each note links a change to the mark it answers. Mark up on the view bar works without a
   task: the marks go with a new request.
-- **Tasks tab.** It sits next to Agent and lists every task, newest first, with its status: Staging,
-  Proposed, Changes requested, Applied, Undone, Rejected or Failed. The selected task shows the request,
-  every revision with its pictures and the user's feedback, and its links (View task diff among them). The
-  auto-apply switch is here too.
+- **Tasks tab.** It sits next to Agent and is the project's history: every task, newest first, one row each
+  at the Model tree's text size. A row shows the task's number and title (wrapped to the panel), its status
+  (Staging, Proposed, Changes requested, Applied, Undone, Reverted, Rejected or Failed), when it started
+  ("Today 1:55 PM", "Nov 28, 9:14 AM") and the parts it touched, and the buttons **Diff** (the whole-task
+  diff) and **Revert to…**. Clicking a row highlights every part, component and instance the task touched in
+  the viewport. The selected task shows the request, every revision with its pictures and the user's
+  feedback, and its links. The auto-apply switch is here too.
+- **Revert to.** On an applied (or reverted) task, when the project is not as it was right after it: it puts
+  the project back to just after that task, keeping the task's own change. After a confirmation that names
+  the later tasks and steps it takes back and the files it writes (and any changed outside Gusset since,
+  which it overwrites), it writes those files back as one new history step (`kind="revert"`,
+  `info = {revert_to, step}`, `History.revert_plan`, `ProjectService.revert_to`) and rebuilds. Nothing is
+  deleted: the later tasks stay in the list marked Reverted (`History.live_steps`, `sync_history`), the
+  revert gets a row of its own, and Ctrl+Z takes the revert back. It is disabled while the agent works or a
+  task waits for review, and only the user's click reverts (`TaskManager.revert_to` is not an agent tool).
 - **The skill.** Gusset ships a Claude Code plugin (`src/gusset/agent/plugin/`) with the skill
   `gusset:gusset-task` and loads it on every turn with `--plugin-dir`, with `--tools Skill`. It tells
   the agent to plan one task, stage and check (`regen`, `dfm`, `check_assembly`), propose once with one

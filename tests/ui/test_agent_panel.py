@@ -3,6 +3,7 @@ when it fits, a list when the panel is narrow (the M4 live run's variant table w
 per line). The prompt tells the agent the cards show the variants."""
 
 import pytest
+from PySide6.QtCore import Qt
 
 from gusset.agent.prompt import SYSTEM_PROMPT
 from gusset.agent.stream import AgentEvent
@@ -58,6 +59,80 @@ def test_narrow_panel_shows_a_list_wide_panel_a_table(qtbot, evidence_dir):
     panel.resize(1100, 700)
     qtbot.waitUntil(lambda: "Flex: 0.19" not in panel.transcript.toPlainText(), timeout=5000)
     capture_window(panel, None, evidence_dir / "ui-agent-table-wide.png")
+
+
+def test_tool_calls_start_collapsed_and_expand_independently(qtbot):
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    panel.resize(430, 550)
+    panel.show()
+
+    def transcript():
+        return panel.transcript.toPlainText()
+
+    def toggle(name):
+        cursor = panel.transcript.document().find(name)
+        assert not cursor.isNull()
+        cursor.setPosition(cursor.selectionStart() + 1)
+        point = panel.transcript.cursorRect(cursor).center()
+        assert panel.transcript.anchorAt(point).startswith("gusset-tool:")
+        qtbot.mouseClick(panel.transcript.viewport(), Qt.MouseButton.LeftButton, pos=point)
+
+    panel.on_event(AgentEvent("tool_use", "mcp__gusset__dfm", {"id": "a", "input": {"part": "bracket"}}))
+    panel.on_event(AgentEvent("tool_use", "mcp__gusset__joint_frames", {
+        "id": "b", "input": {"component": "<unknown>"},
+    }))
+    panel.on_event(AgentEvent("tool_result", "No instance named <unknown>.", {"id": "b", "is_error": True}))
+    qtbot.waitUntil(lambda: "✗ ▸ joint_frames" in transcript())
+    assert "… ▸ dfm" in transcript()
+    assert "bracket" not in transcript() and "<unknown>" not in transcript()
+
+    toggle("dfm")
+    assert "… ▾ dfm(part='bracket')" in transcript()
+    panel.on_event(AgentEvent("tool_result", "No DFM findings.", {"id": "a"}))
+    panel.on_event(AgentEvent("text_delta", "The bracket is ready."))
+    qtbot.waitUntil(lambda: "The bracket is ready." in transcript())
+    assert "✓ ▾ dfm(part='bracket')" in transcript()
+    assert "No DFM findings." in transcript()
+    assert "<unknown>" not in transcript()
+
+    toggle("joint_frames")
+    assert "✗ ▾ joint_frames(component='<unknown>')" in transcript()
+    assert "No instance named <unknown>." in transcript()
+    toggle("dfm")
+    assert "✓ ▸ dfm" in transcript()
+    assert "part='bracket'" not in transcript() and "No DFM findings." not in transcript()
+    assert "No instance named <unknown>." in transcript()
+    toggle("joint_frames")
+    assert "<unknown>" not in transcript()
+
+
+def test_expanding_an_earlier_tool_call_keeps_the_reading_position(qtbot):
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    panel.resize(420, 320)
+    panel.show()
+    qtbot.waitExposed(panel)
+
+    panel.add_entry("assistant", "Earlier reply\n\n" * 20)
+    panel.on_event(AgentEvent("tool_use", "mcp__gusset__dfm", {"id": "a", "input": {"part": "bracket"}}))
+    panel.add_entry("assistant", "Later reply\n\n" * 20)
+    qtbot.waitUntil(lambda: "Later reply" in panel.transcript.toPlainText())
+
+    cursor = panel.transcript.document().find("dfm")
+    cursor.setPosition(cursor.selectionStart() + 1)
+    panel.transcript.setTextCursor(cursor)
+    bar = panel.transcript.verticalScrollBar()
+    scroll = bar.value()
+    assert 0 < scroll < bar.maximum()
+    point = panel.transcript.cursorRect(cursor).center()
+    qtbot.mouseClick(panel.transcript.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert "dfm(part='bracket')" in panel.transcript.toPlainText()
+    assert bar.value() == scroll
+
+    panel.on_event(AgentEvent("text_delta", "Still working."))
+    qtbot.waitUntil(lambda: "Still working." in panel.transcript.toPlainText())
+    assert bar.value() == scroll
 
 
 def test_prompt_says_the_cards_show_the_variants():

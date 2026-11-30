@@ -2,7 +2,7 @@
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDockWidget
+from PySide6.QtWidgets import QDockWidget, QToolButton
 
 from gusset.app.capture import capture_window
 from tests.ui.helpers import click_point, open_window
@@ -119,3 +119,42 @@ def test_agent_panel_reports_signed_out(qtbot, demo_project, fake_cli, monkeypat
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: w.session.status is not None, timeout=20000)
     assert "not signed in" in w.agent.status.text()
+
+
+def test_view_changes_glide_and_bars_fade_in(qtbot, demo_project, fake_cli, evidence_dir, monkeypatch):
+    """With motion on, a view button eases the camera to the same view the instant change gives,
+    the selection bar and a bottom tab fade in, and no fade effect stays on a widget afterwards."""
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+    w = open_window(qtbot, demo_project)
+    core = w.viewer.core
+    start = core.camera()
+    core.set_view("top", redraw=False)  # where Top lands, computed instantly
+    want = core.camera()
+    core.view.Camera().Copy(start)
+    core.view.Redraw()
+
+    def eye(c):
+        e = c.Eye()
+        return [round(e.X(), 3), round(e.Y(), 3), round(e.Z(), 3), round(c.Scale(), 3)]
+
+    w.findChild(QToolButton, "view_top").click()
+    assert w.viewer.gliding and eye(core.view.Camera()) == eye(start)  # not there yet: it glides
+    seen = []
+    qtbot.waitUntil(lambda: seen.append(eye(core.view.Camera())) or not w.viewer.gliding, timeout=5000)
+    assert eye(core.view.Camera()) == eye(want)
+    assert len({tuple(s) for s in seen}) > 2  # passed through views in between
+    # a press on the viewport stops a glide where it is
+    w.findChild(QToolButton, "view_iso").click()
+    qtbot.mouseMove(w.viewer, w.viewer.rect().center())
+    qtbot.mousePress(w.viewer, Qt.MouseButton.MiddleButton, pos=w.viewer.rect().center())
+    assert not w.viewer.gliding
+    qtbot.mouseRelease(w.viewer, Qt.MouseButton.MiddleButton, pos=w.viewer.rect().center())
+
+    w.viewer.select_body("bracket")
+    qtbot.waitUntil(w.selection_row.isVisible, timeout=5000)
+    assert w.selection_row.graphicsEffect() is not None  # fading in
+    qtbot.waitUntil(lambda: w.selection_row.graphicsEffect() is None, timeout=3000)
+    w.bottom_tabs.setCurrentWidget(w.joints_panel)
+    assert w.joints_panel.graphicsEffect() is not None
+    qtbot.waitUntil(lambda: w.joints_panel.graphicsEffect() is None, timeout=3000)
+    capture_window(w, w.viewer, evidence_dir / "ui-theme-after-glide.png")

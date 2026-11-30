@@ -49,6 +49,19 @@ from ..catalog import library
 from ..catalog.search import search
 from ..vendors.base import ORIGIN_DROPPED, ORIGIN_IN_APP, Vendor
 from .panels import MUTE
+from .theme import (
+    ACCENT,
+    ACCENT_SOFT,
+    ACCENT_TINT,
+    BORDER_SOFT,
+    DISABLED,
+    ERROR,
+    NOTICE_BG,
+    NOTICE_BORDER,
+    OK,
+    ON_ACCENT,
+    WARN,
+)
 
 STEP_SUFFIXES = (".step", ".stp")
 SETTING_WATCH = "catalog/watch_downloads"
@@ -101,7 +114,7 @@ class ResultRow(QFrame):
         super().__init__(parent)
         self.result = result
         self.setObjectName("resultRow")
-        self.setStyleSheet("QFrame#resultRow { border-bottom:1px solid #e6e3dc; } QLabel { background:transparent; }")
+        self.setStyleSheet(f"QFrame#resultRow {{ border-bottom:1px solid {BORDER_SOFT}; }} QLabel {{ background:transparent; }}")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 4, 0, 4)
         outer.setSpacing(2)
@@ -166,8 +179,8 @@ class DropZone(QFrame):
         super().__init__(parent)
         self.setObjectName("dropZone")
         self.setAcceptDrops(True)
-        self.setStyleSheet("QFrame#dropZone { border:1.5px dashed #2f6fde; border-radius:8px; background:#f7f9fe; }"
-                           "QFrame#dropZone[hover=\"true\"] { background:#e6eefc; } QLabel { background:transparent; }")
+        self.setStyleSheet(f"QFrame#dropZone {{ border:1.5px dashed {ACCENT}; border-radius:8px; background:{ACCENT_TINT}; }}"
+                           f"QFrame#dropZone[hover=\"true\"] {{ background:{ACCENT_SOFT}; }} QLabel {{ background:transparent; }}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 8, 10, 8)
         lab = QLabel("Drop a STEP here, or Gusset picks it up from Downloads.<br><span style='font-size:11px'>"
@@ -175,7 +188,7 @@ class DropZone(QFrame):
         lab.setTextFormat(Qt.TextFormat.RichText)
         lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lab.setWordWrap(True)
-        lab.setStyleSheet("color:#2f6fde")
+        lab.setStyleSheet(f"color:{ACCENT}")
         lay.addWidget(lab)
 
     @staticmethod
@@ -268,7 +281,7 @@ class ImportDialog(QDialog):
         form.addRow("Product page", self.url)
         form.addRow(self.note)
         self.error = QLabel()
-        self.error.setStyleSheet("color:#b3261e")
+        self.error.setStyleSheet(f"color:{ERROR}")
         form.addRow(self.error)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Import")
@@ -345,8 +358,8 @@ class VendorSection(QWidget):
         self.browse_button = QPushButton("Search in Gusset ↗")
         self.browse_button.setObjectName(f"browse_{vendor.id}")
         self.browse_button.setFlat(True)
-        self.browse_button.setStyleSheet("QPushButton { color:#2f6fde; text-align:left; padding:2px 0; border:0; }"
-                                         " QPushButton:disabled { color:#b8b5ad; }")
+        self.browse_button.setStyleSheet(f"QPushButton {{ color:{ACCENT}; text-align:left; padding:2px 0; border:0; }}"
+                                         f" QPushButton:disabled {{ color:{DISABLED}; }}")
         self.browse_button.setToolTip(f"Opens {vendor.name} in Gusset's browser at the search for this. You browse and "
                                       "download; the STEP you download is imported into this project.")
         self.browse_button.clicked.connect(lambda: self.browseRequested.emit(vendor.id))
@@ -368,7 +381,7 @@ class VendorSection(QWidget):
         api.addWidget(self.api_status, 1)
         self.settings_button = QPushButton("Settings…")
         self.settings_button.setFlat(True)
-        self.settings_button.setStyleSheet("QPushButton { color:#2f6fde; padding:0; border:0; font-size:11px; }")
+        self.settings_button.setStyleSheet(f"QPushButton {{ color:{ACCENT}; padding:0; border:0; font-size:11px; }}")
         self.settings_button.clicked.connect(lambda: self.settingsRequested.emit(vendor.id))
         api.addWidget(self.settings_button)
         self.api_row = QWidget()
@@ -405,9 +418,9 @@ class VendorSection(QWidget):
         lay.addWidget(self.message)
         self.refresh()
 
-    LINK = ("QPushButton { color:#2f6fde; text-align:left; padding:2px 0; border:0; }"
-            " QPushButton:disabled { color:#b8b5ad; }")
-    PRIMARY = ("QPushButton { color:#fff; background:#2f6fde; text-align:left; padding:4px 10px; border:0; "
+    LINK = (f"QPushButton {{ color:{ACCENT}; text-align:left; padding:2px 0; border:0; }}"
+            f" QPushButton:disabled {{ color:{DISABLED}; }}")
+    PRIMARY = (f"QPushButton {{ color:{ON_ACCENT}; background:{ACCENT}; text-align:left; padding:4px 10px; border:0; "
                "border-radius:4px; font-weight:600; }")
 
     def set_leading(self, on: bool) -> None:
@@ -435,7 +448,7 @@ class VendorSection(QWidget):
             self.fetchRequested.emit(self.vendor.id, pn)
 
     def show_message(self, text: str, error: bool = False) -> None:
-        self.message.setStyleSheet(f"font-size:11px; color:{'#b3261e' if error else '#3d7a3a'}")
+        self.message.setStyleSheet(f"font-size:11px; color:{ERROR if error else OK}")
         self.message.setText(text)
         self.message.setVisible(bool(text))
 
@@ -571,7 +584,7 @@ class ComponentsPanel(QWidget):
         lay.addWidget(self.watch)
         self.offer = QFrame()
         self.offer.setObjectName("downloadOffer")
-        self.offer.setStyleSheet("QFrame#downloadOffer { background:#fff6e5; border:1px solid #e7b98a; border-radius:6px; }"
+        self.offer.setStyleSheet(f"QFrame#downloadOffer {{ background:{NOTICE_BG}; border:1px solid {NOTICE_BORDER}; border-radius:6px; }}"
                                  " QLabel { background:transparent; }")
         orow = QHBoxLayout(self.offer)
         orow.setContentsMargins(8, 4, 8, 4)
@@ -599,7 +612,7 @@ class ComponentsPanel(QWidget):
         self.library_message = QLabel()
         self.library_message.setObjectName("libraryMessage")
         self.library_message.setWordWrap(True)
-        self.library_message.setStyleSheet("font-size:11px; color:#b3261e")
+        self.library_message.setStyleSheet(f"font-size:11px; color:{ERROR}")
         self.library_message.hide()
         lay.addWidget(self.library_message)
 
@@ -778,7 +791,7 @@ class ComponentsPanel(QWidget):
         self.clear_notice(key)
         box = QFrame()
         box.setObjectName("vendorNotice")
-        box.setStyleSheet("QFrame#vendorNotice { background:#fff6e5; border:1px solid #e7b98a; border-radius:6px; }"
+        box.setStyleSheet(f"QFrame#vendorNotice {{ background:{NOTICE_BG}; border:1px solid {NOTICE_BORDER}; border-radius:6px; }}"
                           " QLabel { background:transparent; }")
         col = QVBoxLayout(box)
         col.setContentsMargins(8, 4, 8, 4)
@@ -876,7 +889,7 @@ class ComponentsPanel(QWidget):
             vend = vendors.get(prov.get("vendor"))
             who = f"{vend.name if vend else prov.get('vendor')} {prov.get('part_number') or ''}".strip()
             spec = spec_text(prov.get("spec") or {}, 3)
-            state = ("<br><span style='color:#c96f1c'>⚠ model not downloaded · Re-fetch above</span>"
+            state = (f"<br><span style='color:{WARN}'>⚠ model not downloaded · Re-fetch above</span>"
                      if item.get("missing_model") else "")
             lab = QLabel(f"<b>{html.escape(item['name'])}</b> <span style='color:{MUTE}'>"
                          f"{html.escape(who)}{' · ' + html.escape(spec) if spec else ''}</span>{state}")
@@ -908,7 +921,7 @@ class ComponentsPanel(QWidget):
         self.relayout()
 
     def show_library_message(self, text: str, error: bool = True) -> None:
-        self.library_message.setStyleSheet(f"font-size:11px; color:{'#b3261e' if error else '#3d7a3a'}")
+        self.library_message.setStyleSheet(f"font-size:11px; color:{ERROR if error else OK}")
         self.library_message.setText(text)
         self.library_message.setVisible(bool(text))
         self.relayout()

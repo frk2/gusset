@@ -34,9 +34,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import theme
 from .panels import AMBER, ERROR_COLOR, MUTE
 
-OK_COLOR = "#3d7a3a"
+OK_COLOR = theme.OK
 VERDICT = {"ok": ("makes it", OK_COLOR), "check": ("check notes", AMBER), "no": ("cannot", ERROR_COLOR)}
 QUOTE = {"live": "live quote (API)", "upload": "quote on its site", "none": "—"}
 

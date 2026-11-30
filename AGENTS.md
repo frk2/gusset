@@ -74,7 +74,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
                     panel (Ctrl+Shift+K), in-app vendor browser (Qt WebEngine) and Settings → Vendors, maker dialog and
-                    Settings → Manufacturers (maker_dialog.py), agent panel, controller
+                    Settings → Manufacturers (maker_dialog.py), agent panel, controller, theme (theme.py: Ubuntu
+                    orange on Linux, classic blue elsewhere) and transitions (motion.py)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
   verify/run.py     gusset-verify
@@ -134,5 +135,8 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
 - A bridge variant builds in `.gusset/staging/` only and never changes a bought component. Bridge
   defaults (load, processes, screws) live in `data/bridge.toml`, material densities and moduli in
   `data/mechanics.toml`.
+- Colours come from `app/theme.py` (its constants such as `ACCENT` and `MUTE`, or `$token` placeholders
+  filled by `qss()`), never as literals in widget code; `tests/unit/test_theme.py` checks it. Fade only widgets without a
+  native window (never the OCCT viewport or the vendor browser).
 - Keep the code ready for the later milestones in `docs/design.md` (process builders, joints,
   bridge, catalog, installers), and extend `gusset-verify` with each one.

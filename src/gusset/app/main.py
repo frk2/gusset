@@ -20,6 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from ..project import find_project_root
+    from . import theme
     from .window import MainWindow
 
     app = QApplication(sys.argv[:1])
@@ -28,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setDesktopFileName("gusset")
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("gusset.svg"))))
     app.setStyle("Fusion")
+    theme.apply(app)
     window = MainWindow()
     window.show()
     root = None

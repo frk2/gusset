@@ -44,7 +44,10 @@ Debug symbols are stripped (PyInstaller `strip` on Linux).
 **Not in the build:** McMaster-Carr CAD or data (`packaging/check_bundle.py` fails the build on any: see
 docs/licenses.md), and OSH Cut's stock list: an installed Gusset downloads it from OSH Cut's public endpoint on
 first start and on demand (Settings ▸ Refresh OSH Cut stock), into `~/.local/share/gusset/stock` or
-`%APPDATA%\Gusset\stock`. Until then the DFM checks use their generic limits and say so.
+`%APPDATA%\Gusset\stock`. Until then the DFM checks use their generic limits and say so, and sheet parts bend with
+the generic inside radius instead of the OSH Cut gauge's tooling radius (in `catalog_demo` the bracket moves
+0.08 mm and a joint frame reports "moved"); the app regenerates the project once the list arrives. The download
+retries once and otherwise waits for Settings ▸ Refresh OSH Cut stock.
 
 ## Sizes (0.6.0)
 

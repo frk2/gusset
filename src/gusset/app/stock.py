@@ -14,11 +14,20 @@ class _Job(QRunnable):
         self.owner = owner
 
     def run(self) -> None:
+        import time
+
+        for attempt in range(2):  # one retry: a slow TLS handshake to OSH Cut happens
+            try:
+                ok, out = True, oshcut.refresh()
+                break
+            except Exception as exc:  # noqa: BLE001 - network, OSH Cut's endpoint or the disk
+                ok, out = False, {"error": f"{type(exc).__name__}: {exc}"}
+                if attempt == 0:
+                    time.sleep(5)
         try:
-            out = oshcut.refresh()
-            self.owner._done.emit(True, out)
-        except Exception as exc:  # noqa: BLE001 - network, OSH Cut's endpoint or the disk
-            self.owner._done.emit(False, {"error": f"{type(exc).__name__}: {exc}"})
+            self.owner._done.emit(ok, out)
+        except RuntimeError:
+            pass  # the window closed while the download ran; the file (if any) is used next time
 
 
 class StockRefresher(QObject):

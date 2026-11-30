@@ -73,6 +73,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   history.py        project history: undoable steps over several files, byte-for-byte
   versions.py       part versions: each part's BREP per change, linked to its history step (task or edit)
   partdiff.py       the part diff (kernel): added and removed regions, round features, change groups, notes matched
+  taskdiff.py       the whole-task diff: the assembly's changes (joints, fasteners, instances added, removed, moved),
+                    their note numbers, the viewer's spec of every part a task touched
   tasks.py          agent tasks: a change staged in a sandbox copy, proposed with notes, applied as one step
   bridge/           bridge context (context.py), part templates (templates.py), FE stiffness (stiffness.py,
                     kernel only, load cases from data/bridge.toml), propose/apply tools (tools.py)
@@ -93,8 +95,9 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
-                    mode (diff_view.py), markup (markup.py), in-app vendor browser (Qt WebEngine) and Settings →
-                    Vendors, maker dialog and Settings → Manufacturers (maker_dialog.py), agent panel, controller,
+                    mode for a part or a whole task (diff_view.py), markup (markup.py), in-app vendor browser
+                    (Qt WebEngine) and Settings → Vendors, maker dialog and Settings → Manufacturers
+                    (maker_dialog.py), agent panel, controller,
                     theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere) and transitions (motion.py)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI

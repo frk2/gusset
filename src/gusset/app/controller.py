@@ -15,6 +15,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 from ..agent.control import ControlServer
 from ..kernel.client import KernelClient
 from ..service import ProjectService, ServiceError
+from ..taskdiff import TASK_ID
 from ..tasks import PROJECT_TOOLS, TaskError, TaskManager, is_mutating
 from .scene import items_from_results
 
@@ -295,6 +296,15 @@ class AppController(QObject):
             service = tasks.ensure_open() if is_mutating(tool, args) else tasks.current()
         if tool == "get_selection":
             return {"selection": self.run_on_main(lambda: list(self.selection))}
+        if tool == "render_view" and isinstance(args.get("diff"), str) and TASK_ID.match(args["diff"]):
+            if tasks is None:
+                raise ServiceError("render_view(diff=\"T-n\") needs a task")
+            try:
+                spec = tasks.task_diff_spec(args["diff"])
+            except TaskError as exc:
+                raise ServiceError(str(exc)) from exc
+            return self.run_on_main(lambda: self.render_task_diff(spec, args.get("view") or "iso",
+                                                                  args.get("width", 800), args.get("height", 600)))
         if tool == "render_view" and args.get("diff"):
             spec = self.diff_spec_for(args["diff"])
             return self.run_on_main(lambda: self.render_diff(spec, args.get("view") or "iso", args.get("width", 800),
@@ -399,6 +409,31 @@ class AppController(QObject):
         data = self.report_renderer.render_diff(spec, (int(width), int(height)), "iso" if view == "current" else view)
         changes = [{"n": g.get("pin"), "change": g.get("text")} for g in spec.get("groups", [])]
         return {"png_base64": base64.b64encode(data).decode(), "view": view, "diff": spec.get("part"),
+                "changes": changes}
+
+    def render_task_diff(self, spec: dict[str, Any], view: str, width: int, height: int) -> dict[str, Any]:
+        """A whole task's diff rendered from the viewport's scene (the rest of the assembly dimmed); the view and
+        any diff the user is looking at come back as they were."""
+        if self.viewer is None or self.viewer.core is None:
+            raise ServiceError("the viewport is not ready")
+        from OCP.Graphic3d import Graphic3d_Camera
+
+        core = self.viewer.core
+        saved = Graphic3d_Camera()
+        saved.Copy(core.view.Camera())
+        shown = core.diff_spec
+        try:
+            core.set_diff(dict(spec, mode="overlay", context=0.85), redraw=False)
+            core.set_view("iso" if view == "current" else view, redraw=False)
+            core.fit_diff(redraw=False, margin=0.08)
+            with tempfile.TemporaryDirectory() as tmp:
+                data = core.render_png(Path(tmp) / "task.png", int(width), int(height)).read_bytes()
+        finally:
+            core.set_diff(shown, redraw=False)
+            core.view.Camera().Copy(saved)
+            core.view.Redraw()
+        changes = [{"n": g.get("pin"), "part": g.get("part"), "change": g.get("text")} for g in spec["groups"]]
+        return {"png_base64": base64.b64encode(data).decode(), "view": view, "diff": spec["task"], "rev": spec["rev"],
                 "changes": changes}
 
     def pose_for_render(self, joints: dict[str, Any]) -> dict[str, Any]:

@@ -172,3 +172,45 @@ def test_a_change_the_agent_did_not_note_is_unexplained(setup):
     out = tasks.propose(changes=[{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"},
                                  {"part": "bracket", "what": "Mounting holes moved 2 mm out", "where": [12, 20, 0.8]}])
     assert out["checks"]["unexplained"] == [] and [f["pin"] for f in out["parts"][0]["found"]] == [1, 2]
+
+
+def test_whole_task_diff_numbers_the_assembly_changes(setup):
+    """Two parts and the assembly in one task: the assembly's changes are found, numbered after the parts' notes by
+    the joint or component a note names, and a change no note explains is flagged; the whole-task spec places every
+    part and instance the task touched."""
+    service, tasks = setup
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    bigger_hole(sb)
+    sb.edit_part("knob", find="radius=3)", replace="radius=1.5)")
+    sb.set_joint_value("shaft_spin", 90)
+    sb.remove("screw_2")
+    notes = [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"}, {"part": "knob", "what": "Top fillet R3 → R1.5"},
+             {"part": "assembly", "what": "Knob turned to 90°"}]
+    out = tasks.propose(title="Gland, grip and knob", changes=notes)
+    assert [(f["pin"], f["change"]) for f in out["assembly"]["found"]] == [
+        (3, "shaft_spin: angle 0 → 90° (moves shaft, knob)"), ("?", "− fastener screw_2 from bracket")]
+    assert out["checks"]["unexplained"] == [{"part": "assembly", "text": "− fastener screw_2 from bracket",
+                                             "group": "A2"}]
+    rev = tasks.get("T-1")["revisions"][-1]
+    assert rev["assembly_notes"] == ["Knob turned to 90°"] and rev["assembly"]["notes"][0]["n"] == 3
+    assert rev["scene"]["before"]["screw_2"]["source"] == "screw_m5x12" and "screw_2" not in rev["scene"]["after"]
+    d = tasks.task_dir("T-1")
+    removed = rev["assembly"]["changes"][1]["bodies"][0]
+    assert removed["instance"] == "screw_2" and (d / removed["file"]).is_file()  # kept with the task
+
+    spec = tasks.task_diff_spec("T-1")
+    assert [p["name"] for p in spec["parts"]] == ["bracket", "knob"]
+    assert [(g["part"], g["pin"]) for g in spec["groups"]] == [("bracket", 1), ("knob", 2), ("assembly", 3),
+                                                              ("assembly", "?")]
+    assert [p["label"] for p in spec["pins"]] == ["3", "?"]
+    placed = {(b["instance"], b.get("ghost", False)): b for b in spec["bodies"]}
+    assert placed[("bracket", False)]["placement"][3::4] == [-40.0, 0.0, 8.0]
+    assert set(placed) == {("bracket", False), ("knob", False), ("shaft", False), ("shaft", True),
+                           ("screw_2", False)}
+    assert set(spec["hide"]) == {"bracket", "knob", "shaft", "screw_2"}
+
+    # naming the fastener explains it; a later revision is numbered again
+    out = tasks.propose(changes=notes + [{"part": "assembly", "what": "Dropped screw_2"}])
+    assert [f["pin"] for f in out["assembly"]["found"]] == [3, 4] and out["checks"]["unexplained"] == []
+    assert tasks.task_diff_spec("T-1")["rev"] == 2 and tasks.task_diff_spec("T-1", rev=1)["rev"] == 1

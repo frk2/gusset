@@ -24,6 +24,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..runtime import child_env, module_command
+from ..taskdiff import TASK_ID, load_spec
 from .control import ENV_ADDRESS, ENV_TOKEN, ControlClient
 
 INSTRUCTIONS = (
@@ -72,6 +73,12 @@ class StandaloneBackend:
         if tool in ("propose_task", "get_task", "view_markup"):
             raise RuntimeError("tasks need the Gusset app: without a window, each change is applied to the project "
                                "directly as one undoable history step")
+        if tool == "render_view" and isinstance(args.get("diff"), str) and TASK_ID.match(args["diff"]):
+            spec = load_spec(s.root, args["diff"])  # a task the app proposed: its record is in the project
+            out = render_offscreen(s.root, args.get("view") or "iso", args.get("width", 800), args.get("height", 600),
+                                   task=args["diff"])
+            out["changes"] = [{"n": g["pin"], "part": g.get("part"), "change": g["text"]} for g in spec["groups"]]
+            return out
         if tool == "render_view" and args.get("diff"):
             from ..versions import version_spec
 
@@ -91,12 +98,14 @@ class StandaloneBackend:
 
 def render_offscreen(root: Path, view: str, width: int, height: int,
                      joints: dict[str, Any] | None = None, ghost: dict[str, Any] | None = None,
-                     diff: dict[str, Any] | None = None) -> dict[str, Any]:
+                     diff: dict[str, Any] | None = None, task: str | None = None) -> dict[str, Any]:
     import json
 
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "view.png"
         extra = ["--joints", json.dumps(joints)] if joints else []
+        if task:
+            extra += ["--task", task]
         if diff:
             spec = Path(tmp) / "diff.json"
             spec.write_text(json.dumps(diff), encoding="utf-8")
@@ -277,7 +286,10 @@ def build_server(backend=None) -> MCPServer:
         draws that proposed part, its screws and the changed features as a translucent ghost.
         diff: a part name renders that part's diff alone, material added in green and removed in red, with a
         numbered pin on each change: in a task, the project's build against your staged one (what the user's
-        report will show); otherwise its last change. {"part", "from", "to"} compares two of its versions."""
+        report will show); otherwise its last change. {"part", "from", "to"} compares two of its versions.
+        A task id ("T-3") renders that task's last revision whole: every part it changed where the assembly puts it,
+        the instances it added, removed or moved, a pin on each change numbered as in the report (the assembly's
+        too), the rest of the assembly dimmed (in the Gusset app only)."""
         result = call("render_view", view=view, width=width, height=height, joints=joints, ghost=ghost, diff=diff)
         return Image(data=base64.b64decode(result["png_base64"]), format="png")
 
@@ -414,12 +426,15 @@ def build_server(backend=None) -> MCPServer:
         project) for the user's review. Gusset shows it as a card in the chat with before/after pictures of each
         changed part, your notes and the change in mass, size, DFM and the assembly; the user approves, asks for
         changes or rejects it. You never apply it. title: short and imperative. summary: one or two sentences.
-        changes: one entry per change the user should see: {"part": <part or component, or "assembly">, "what":
+        changes: one entry per change the user should see: {"part": <part or component, or "assembly" for a joint,
+        fastener or component added, removed or moved: name it in "what">, "what":
         "<from -> to, with numbers>", "why": "<short reason>", "mark": "<the letter of the user's mark it answers>",
         "where": <optional: [x, y, z] in the part's own coordinates, or "face/<n>" of the staged part>}. Gusset diffs
         each part's geometry, pins every change it finds on the report's pictures with your note's number, and lists
-        any change no note explains as Unexplained. Returns the revision with what changed per part ("found": the
-        changes Gusset measured and the note number each got, "?" for none) and Gusset's checks: parts you did not
+        any change no note explains as Unexplained; it also finds the assembly's changes and matches them to your
+        "assembly" notes by the joint or component they name. Returns the revision with what changed per part and in
+        the assembly ("found": the changes Gusset measured and the note number each got, "?" for none) and Gusset's
+        checks: parts you did not
         describe, unexplained changes, notes with no change where they say, notes about parts that did not change,
         and the user's marks no change answers."""
         return call("propose_task", title=title, summary=summary, changes=changes)

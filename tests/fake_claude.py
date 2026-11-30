@@ -101,6 +101,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
         low = prompt.lower()
         if low.startswith("changes requested on task"):
             return await revise_task(call, prompt)
+        if "gland, grip and knob" in low:
+            return await whole_task(call)
         if "cable hole" in low:
             return await cable_hole_task(call)
         if "nema 17" in low:
@@ -188,6 +190,33 @@ async def cable_hole_task(call) -> str:
     return (f"Staged {rep['task']}: the bracket's cable hole goes from Ø8.5 to Ø10.5 for an M8 gland "
             f"(DFM {dfm['summary'].get('errors', 0)} errors). Approve to apply it, or Request changes and mark "
             "what to change.")
+
+
+async def whole_task(call) -> str:
+    """The whole-task diff: two parts and the assembly change in one task (a joint's value, a fastener removed)."""
+    for name, find, replace in (("bracket", "sm.hole(8.5, at=(0, 18)", "sm.hole(10.5, at=(0, 18)"),
+                                ("knob", "radius=3)", "radius=1.5)")):
+        ok, out = await call("edit_part", {"name": name, "find": find, "replace": replace})
+        if not ok:
+            return f"edit_part failed: {out}"
+    for tool, args in (("set_joint_value", {"name": "shaft_spin", "value": 90}), ("remove", {"name": "screw_2"})):
+        ok, out = await call(tool, args)
+        if not ok:
+            return f"{tool} failed: {out}"
+    ok, check = await call("check_assembly", {"motion": False})
+    ok, rep = await call("propose_task", {
+        "title": "Gland, grip and knob", "summary": "A bigger cable hole, a softer knob edge, the knob turned.",
+        "changes": [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"},
+                    {"part": "knob", "what": "Top fillet R3 → R1.5"},
+                    {"part": "assembly", "what": "Knob turned to 90° on shaft_spin"},
+                    {"part": "assembly", "what": "Dropped screw_2: one screw holds the bracket"}]})
+    if not ok:
+        return f"propose_task failed: {rep}"
+    ok, pic = await call("render_view", {"diff": rep["task"], "width": 400, "height": 300})
+    if not ok:
+        return f"render_view failed: {pic}"
+    found = "; ".join(f"{f['pin']} {f['change']}" for f in rep["assembly"].get("found", []))
+    return f"Staged {rep['task']}: two parts and the assembly ({found}). Approve to apply it."
 
 
 async def revise_task(call, prompt: str) -> str:

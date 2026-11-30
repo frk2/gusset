@@ -3,7 +3,7 @@
 ``ReportRenderer`` draws each part alone, before and after, with one camera for both, in a hidden
 OCCT view. ``task_card_html`` is the card the agent panel and the Tasks tab show: the revision's
 parts with their pictures and the agent's notes, the numbers that changed, Gusset's checks and the
-review links (``task:<action>:<id>``).
+review links (``task:<action>:<id>``), and View task diff (the whole task in the viewer).
 """
 
 from __future__ import annotations
@@ -222,9 +222,24 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
                        + " · ".join(_esc(x) if "<" not in x else x for x in bits) + "</p>")
         else:
             out.append(f'<p style="color:{ERROR}">assembly.py fails: {_esc(aa.get("error"))}</p>')
-    for note in rev.get("assembly_notes") or []:
+    changes = {c["id"]: c for c in asm.get("changes") or []}
+    notes = asm.get("notes") or [{"what": w} for w in rev.get("assembly_notes") or []]
+    rows = []
+    for note in notes:
         n += 1
-        out.append(f"<p>{_pin(n)} {_esc(note)}</p>")
+        num = note.get("n", n)
+        why = f' <span style="color:{MUTE}">({_esc(note["why"])})</span>' if note.get("why") else ""
+        found = [changes[i]["text"] for i in note.get("changes", []) if i in changes]
+        seen = (f'<br><span style="color:{MUTE}; font-size:11px">found: {_esc("; ".join(found))}</span>'
+                if found else "")
+        rows.append(f'<tr><td valign="top">{_pin(num)}</td><td>{_esc(note.get("what", ""))}{why}{seen}</td></tr>')
+    for c in changes.values():
+        if c.get("pin") == "?":
+            lead = "Unexplained" if notes else "Found"
+            rows.append(f'<tr><td valign="top">{_pin("?", WARN)}</td><td style="color:{WARN}">{lead}: '
+                        f'{_esc(c["text"])}</td></tr>')
+    if rows:
+        out.append('<table cellspacing="0" cellpadding="2">' + "".join(rows) + "</table>")
     if rev.get("other"):
         out.append(f'<p style="color:{MUTE}; font-size:11px">Also: {_esc(", ".join(rev["other"]))}</p>')
     checks = rev.get("checks") or {}
@@ -236,8 +251,9 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
     for c in checks.get("unmatched") or []:
         warn.append(f"The agent noted a change to {c.get('part')} ({c.get('what', '')}), but that part did not change.")
     for u in checks.get("unexplained") or []:
+        found = "the assembly" if u["part"] == "assembly" else "the geometric diff"
         warn.append(f"Unexplained change in {u['part']}: {u['text']}. The agent did not list it; Gusset found it "
-                    "in the geometric diff.")
+                    f"in {found}.")
     for c in checks.get("no_change") or []:
         warn.append(f"Note {c.get('n', '')} on {c['part']} ({c.get('what', '')}): no geometric change where the agent "
                     "said.")
@@ -311,6 +327,8 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
         else:
             links += [link("approve", tid, "Approve & apply", primary=True), link("changes", tid, "Request changes…"),
                       link("reject", tid, "Reject")]
+    if rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
+        links.append(link("taskdiff", tid, "View task diff"))
     if status in ("open", "proposed", "changes"):
         links.append(link("preview", tid, "Preview"))
     elif status == "applied":

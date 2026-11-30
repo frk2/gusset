@@ -1,0 +1,142 @@
+"""The whole-task diff's assembly side (gusset.taskdiff): what a task changed in the assembly, the note numbers its
+pins get, and the viewer's spec. Pure Python, synthetic solver results."""
+
+import math
+
+import pytest
+
+from gusset.taskdiff import assembly_changes, movement, number_changes, task_spec
+
+ID = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+
+
+def at(x=0.0, y=0.0, z=0.0, turn=0.0):
+    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    return [c, -s, 0, x, s, c, 0, y, 0, 0, 1, z]
+
+
+def inst(name, source=None, placement=ID, kind="component"):
+    return {"name": name, "source": source or name, "ok": True, "placement": placement, "brep": f"/cache/{source or name}.brep",
+            "kind": kind, "provenance": {"tag": "BOUGHT"}}
+
+
+def joint(name, a, b, type_="rigid", values=None, origin=(0, 0, 0), fasten=None):
+    j = {"name": name, "type": type_, "a": {"instance": a, "label": f"{a} · face 1"},
+         "b": {"instance": b, "label": f"{b} · head"}, "values": values or {}, "offset": [0, 0, 0],
+         "offset_rotate": [0, 0, 0], "limits": {}, "world": {"origin": list(origin)}}
+    if fasten:
+        j["fasten"] = {"screw": fasten}
+    return j
+
+
+def asm(instances, joints, tree=()):
+    return {"ok": True, "instances": instances, "joints": joints, "tree": list(tree)}
+
+
+BEFORE = asm([inst("plate", kind="part"), inst("bearing"), inst("shaft", kind="part"), inst("knob", kind="part"),
+              inst("screw_1", "screw"), inst("screw_2", "screw"), inst("lever", kind="part", placement=at(50))],
+             [joint("in_bore", "plate", "bearing"),
+              joint("spin", "bearing", "shaft", "revolute", {"angle": 0.0}, (0, 0, 2)),
+              joint("knob_on", "shaft", "knob", origin=(0, 0, 40)),
+              joint("fasten_screw_1", "plate", "screw_1", fasten="screw_1", origin=(-30, -20, 8)),
+              joint("fasten_screw_2", "plate", "screw_2", fasten="screw_2", origin=(-30, 20, 8))])
+
+AFTER = asm([inst("plate", kind="part"), inst("bearing"), inst("shaft", kind="part", placement=at(turn=90)),
+             inst("knob", kind="part", placement=at(turn=90)), inst("screw_1", "screw"),
+             inst("lever", kind="part", placement=at(60)), inst("screw_3", "screw", at(30, 20, 8)),
+             inst("washer", placement=at(0, 0, 9))],
+            [joint("in_bore", "plate", "bearing"),
+             joint("spin", "bearing", "shaft", "revolute", {"angle": 90.0}, (0, 0, 2)),
+             joint("knob_on", "shaft", "knob", origin=(0, 0, 40)),
+             joint("fasten_screw_1", "plate", "screw_1", fasten="screw_1", origin=(-30, -20, 8)),
+             joint("fasten_screw_3", "plate", "screw_3", fasten="screw_3", origin=(30, 20, 8))],
+            tree=[{"parent": "plate", "child": "bearing", "joint": "in_bore"},
+                  {"parent": "bearing", "child": "shaft", "joint": "spin"},
+                  {"parent": "shaft", "child": "knob", "joint": "knob_on"}])
+
+
+def test_movement():
+    assert movement(ID, at(3, 4)) == pytest.approx((5.0, 0.0))
+    assert movement(ID, at(turn=90)) == pytest.approx((0.0, 90.0))
+    assert movement(None, ID) == (0.0, 0.0)
+
+
+def test_assembly_changes_name_joints_fasteners_and_components():
+    changes = assembly_changes(BEFORE, AFTER, centers={"washer": [0, 0, 1], "lever": [5, 0, 0]})
+    texts = {c["id"]: c["text"] for c in changes}
+    assert list(texts.values()) == [
+        "+ fastener screw_3 in plate",
+        "spin: angle 0 → 90° (moves shaft, knob)",
+        "− fastener screw_2 from plate",
+        "+ washer",
+        "lever moved 10.0 mm",
+    ]
+    fasten = changes[0]
+    assert fasten["kind"] == "fastener" and fasten["point"] == [30, 20, 8]
+    assert [b["instance"] for b in fasten["bodies"]] == ["screw_3"] and fasten["bodies"][0]["kind"] == "added"
+    spin = changes[1]
+    assert spin["change"] == "changed" and spin["instances"] == ["bearing", "shaft", "knob"]
+    assert [(b["instance"], b["kind"], b["far"]) for b in spin["bodies"]] == [("shaft", "moved", False),
+                                                                             ("knob", "moved", False)]
+    removed = changes[2]
+    assert removed["change"] == "removed" and removed["bodies"][0]["instance"] == "screw_2"
+    assert changes[3]["point"] == [0, 0, 10] and changes[3]["kind"] == "component"  # its centre, where it sits
+    lever = changes[4]
+    assert lever["kind"] == "moved" and lever["point"] == [65, 0, 0] and lever["bodies"][0]["far"]
+    assert [c["id"] for c in changes] == ["A1", "A2", "A3", "A4", "A5"]
+
+
+def test_a_changed_part_draws_itself_and_a_new_part_is_its_own_entry():
+    changes = assembly_changes(BEFORE, AFTER, touched={"knob": "modified", "washer": "added"})
+    spin = next(c for c in changes if c["name"] == "spin")
+    assert [b["instance"] for b in spin["bodies"]] == ["shaft"]  # the knob's own entry draws it
+    assert not any(c["name"] == "washer" for c in changes)  # the new part's entry shows it, all green
+    assert assembly_changes(BEFORE, {"ok": False}) == [] and assembly_changes(None, AFTER) == []
+
+
+def test_numbers_follow_the_parts_notes_and_names_pick_the_note():
+    changes = assembly_changes(BEFORE, AFTER)
+    notes = [{"part": "assembly", "what": "Lever slides out 10 mm"},
+             {"part": "assembly", "what": "Turned the knob to 90°"},
+             {"part": "assembly", "what": "Swapped screw_2 for screw_3"}]
+    numbered = number_changes(changes, notes, first=3)
+    assert [(c["text"].split(" (")[0], c["pin"]) for c in changes] == [
+        ("+ fastener screw_3 in plate", 5), ("spin: angle 0 → 90°", 4), ("− fastener screw_2 from plate", 5),
+        ("+ washer", "?"), ("lever moved 10.0 mm", 3)]
+    assert [(n["n"], n["changes"]) for n in numbered] == [(3, ["A5"]), (4, ["A2"]), (5, ["A1", "A3"])]
+    # a note that names nothing takes the first change left; with no notes every change is "?"
+    changes = assembly_changes(BEFORE, AFTER)
+    number_changes(changes, [{"part": "assembly", "what": "Tidied up"}], first=1)
+    assert [c["pin"] for c in changes] == [1, "?", "?", "?", "?"]
+
+
+def test_task_spec_places_every_part_and_numbers_every_pin(tmp_path):
+    entry = {"name": "knob", "kind": "part", "status": "modified", "changes": [{"what": "x", "n": 1}],
+             "before": {"tag": "PRINTED"}, "after": {"tag": "PRINTED", "maker": "homegrown"},
+             "diff": {"before": "r1-knob-before.brep", "after": "r1-knob-after.brep", "added": "r1-knob-added.brep",
+                      "removed": None, "regions": [{"id": "R1", "centroid": [0, 0, 11]}],
+                      "groups": [{"id": "G1", "kind": "added", "regions": ["R1"], "text": "+9 mm³ added", "pin": 1}]}}
+    changes = assembly_changes(BEFORE, AFTER, touched={"knob": "modified"})
+    number_changes(changes, [{"part": "assembly", "what": "Turned the knob"}], first=2)
+    for c in changes:
+        for b in c["bodies"]:
+            b["file"] = f"r1-{b.pop('source', b['instance'])}.brep"
+    task = {"id": "T-4", "versions": {"knob": [2, 3]},
+            "revisions": [{"rev": 1, "parts": [entry], "assembly": {"changes": changes},
+                           "scene": {"before": {"knob": {"source": "knob", "placement": ID}},
+                                     "after": {"knob": {"source": "knob", "placement": at(turn=90)}}}}]}
+    spec = task_spec(tmp_path, task)
+    assert spec["task"] == "T-4" and spec["rev"] == 1 and spec["scope"] == "task"
+    knob = spec["bodies"][0]
+    assert knob["instance"] == "knob" and knob["placement"] == at(turn=90) and knob["before_placement"] == ID
+    assert knob["label"] == "knob v2 → v3" and knob["after"] == str(tmp_path / "r1-knob-after.brep")
+    assert [p["label"] for p in knob["pins"]] == ["1"]
+    kinds = [(b["instance"], [k for k in ("before", "after", "added", "removed") if b.get(k)]) for b in spec["bodies"][1:]]
+    assert ("screw_3", ["after", "added"]) in kinds and ("screw_2", ["before", "removed"]) in kinds
+    assert ("shaft", ["after"]) in kinds and ("shaft", ["before"]) in kinds  # turned in place: no red ghost
+    assert ("lever", ["before", "removed"]) in kinds  # moved 10 mm: its old place see-through red
+    assert {"knob", "shaft", "screw_2", "screw_3", "lever", "washer"} <= set(spec["hide"])
+    assert [(g["part"], g["pin"]) for g in spec["groups"]][:3] == [("knob", 1), ("assembly", "?"), ("assembly", 2)]
+    assert [p["label"] for p in spec["pins"]] == ["?", "2", "?", "?", "?"]
+    with pytest.raises(ValueError):
+        task_spec(tmp_path, {"id": "T-5", "revisions": []})

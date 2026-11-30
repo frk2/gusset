@@ -51,7 +51,7 @@ def evaluate(maker: Maker, process: str, material: str, *, thickness: float | No
             problems.append(f"no {technology} printer in your shop")
     elif process in ("sheet_metal", "tube"):
         if data.maker_stock_source(maker.id).get("missing"):
-            cautions.append(f"{maker.name}'s catalog is not downloaded yet (Settings -> Manufacturers)")
+            cautions.append(f"{maker.name}: catalog not downloaded yet (Settings ▸ Manufacturers ▸ Refresh)")
         elif process == "sheet_metal" and thickness is not None:
             lim = data.sheet_limits(material, thickness, maker.id)
             g = lim["gauge"]

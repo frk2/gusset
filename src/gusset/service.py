@@ -90,6 +90,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
         self.root = Path(root).resolve()
         self.kernel = kernel
         self.results: dict[str, dict[str, Any]] = {}
+        self.stock_notes: dict[str, str] = {}  # part -> a maker stock change it rebuilt with (refresh_stock)
         self.assembly: dict[str, Any] | None = None
         self.listeners: list[Callable[[dict[str, Any]], None]] = []
         self._lock = threading.RLock()
@@ -124,6 +125,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
                 "changed": [i["name"] for i in raw["items"]],
                 "seconds": round(time.perf_counter() - t0, 3),
                 "assembly": self.assembly,
+                "stock_notes": dict(self.stock_notes),
             }
         for listener in list(self.listeners):
             listener(event)

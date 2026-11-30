@@ -66,11 +66,10 @@ def test_open_example_copies_it_to_documents(qtbot, demo_project, fake_cli, monk
     qtbot.waitUntil(lambda: w.controller.service is not None and w.controller.service.root == dest, timeout=30000)
 
 
-def test_stock_refresh_is_offered_only_where_a_download_is_read(qtbot, demo_project, fake_cli, monkeypatch):
-    monkeypatch.delenv("GUSSET_OSHCUT_RUNTIME", raising=False)
+def test_settings_offers_refresh_all_maker_stock(qtbot, demo_project, fake_cli):
     w = open_window(qtbot, demo_project)
-    assert not w.act_refresh_stock.isEnabled()  # a checkout reads the development snapshot
-    assert not w.stock.running
+    assert w.act_refresh_stock.isEnabled() and w.act_refresh_stock.text() == "Refresh all maker stock"
+    assert not w.stock.running  # tests turn the refresh on start off (GUSSET_STOCK_AUTO=0)
 
 
 def test_links_open_with_the_users_environment(qtbot, monkeypatch):

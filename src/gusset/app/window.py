@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
@@ -244,6 +244,7 @@ class MainWindow(QMainWindow):
         self.tree.jointActivated.connect(self._on_joint_activated)
         self.process_panel.findingActivated.connect(self.show_finding)
         self.process_panel.makerChangeRequested.connect(self.show_maker_dialog)
+        self.process_panel.stockRefreshRequested.connect(lambda m: self.refresh_stock([m]))
         self.assembly_panel.findingActivated.connect(self.show_assembly_finding)
         self.joints_panel.previewChanged.connect(self.preview_joint)
         self.joints_panel.committed.connect(self.commit_joint)
@@ -347,15 +348,16 @@ class MainWindow(QMainWindow):
         settings_menu.addAction(self.act_maker_settings)
         from .stock import StockRefresher
 
-        self.stock = StockRefresher(self)
-        self.stock.started.connect(lambda: self.statusBar().showMessage("Downloading OSH Cut's stock list…", 60000))
+        self.stock = StockRefresher(self, service_getter=lambda: self.controller.service)
+        self.stock.started.connect(self._on_stock_started)
         self.stock.finished.connect(self._on_stock_refreshed)
-        self.act_refresh_stock = QAction("Refresh OSH Cut stock", self, triggered=self.stock.start)
-        self.act_refresh_stock.setToolTip("Download OSH Cut's current sheet and tube stock for the DFM checks")
-        self.act_refresh_stock.setEnabled(self.stock.refreshable())
+        self.act_refresh_stock = QAction("Refresh all maker stock", self, triggered=lambda: self.refresh_stock(None))
+        self.act_refresh_stock.setObjectName("refreshAllStock")
+        self.act_refresh_stock.setToolTip("Download every maker's current sheet and tube stock for the DFM checks "
+                                          "(OSH Cut, RMFG, SendCutSend), from their public sources")
         settings_menu.addAction(self.act_refresh_stock)
-        if self.stock.refreshable() and self.stock.needed():
-            self.stock.start()  # first use of an installed build: the installers do not ship the list
+        # first start (no stock yet) or stock older than the setting: in the background, never blocking the window
+        QTimer.singleShot(0, self.stock.start_due)
         help_menu = self.menuBar().addMenu("&Help")
         self.act_claude_setup = QAction("Set up Claude Code…", self, triggered=self.show_claude_setup)
         self.act_about = QAction("About Gusset", self, triggered=self.show_about)
@@ -418,16 +420,34 @@ class MainWindow(QMainWindow):
         self.controller.open_project(root)
         QSettings("Gusset", "Gusset").setValue("last_project", str(root.resolve()))
 
-    def _on_stock_refreshed(self, ok: bool, info: dict) -> None:
-        if ok:
-            self.statusBar().showMessage(f"OSH Cut stock list updated: {info['materials']} materials, "
-                                         f"{info['sheet']} sheet gauges, {info['tube']} tubes", 15000)
-            if self.controller.service is not None:
+    def refresh_stock(self, makers: list[str] | None = None) -> bool:
+        """Refresh makers' stock in the background (every maker when None)."""
+        if self.stock.running:
+            self.statusBar().showMessage("Maker stock is already being refreshed…", 5000)
+            return False
+        return self.stock.start(makers)
+
+    def _on_stock_started(self, makers: list[str]) -> None:
+        from ..processes import data
+
+        names = ", ".join(data.maker_table(m).get("name", m) for m in makers)
+        self.statusBar().showMessage(f"Refreshing maker stock ({names})…", 120000)
+        for dlg in self.findChildren(QDialog, "manufacturerSettings"):
+            dlg.refresh()
+
+    def _on_stock_refreshed(self, info: dict) -> None:
+        from .stock import summary
+
+        self.statusBar().showMessage(summary(info), 30000)
+        changed = {m for m, r in info.get("stock", {}).items() if r.get("changed")}
+        service = self.controller.service
+        if changed and service is not None and "regenerated" not in info:
+            # the download ran before the project was open: rebuild with the new stock now
+            used = {(i.get("provenance") or {}).get("maker") for i in service.results.values()}
+            if changed & used or not service.results:
                 self.controller.regen_async()
-        else:
-            self.statusBar().showMessage(f"Could not download OSH Cut's stock list ({info.get('error', '')}); "
-                                         "the DFM checks use the generic limits until Settings ▸ Refresh OSH Cut "
-                                         "stock succeeds", 30000)
+        for dlg in self.findChildren(QDialog, "manufacturerSettings"):
+            dlg.refresh()
 
     def _on_cli_status(self, status) -> None:
         self.agent.set_status(status.ok, status.message, setup_help(status))
@@ -565,6 +585,9 @@ class MainWindow(QMainWindow):
         self._first_load = False
         self._update_checks_tab()
         errors = [i for i in event["items"] if not i.get("ok") and not i.get("missing_model")]
+        notes = dict(event.get("stock_notes") or {})
+        new_notes = {p: m for p, m in notes.items() if self.process_panel.stock_notes.get(p) != m}
+        self.process_panel.stock_notes = notes
         current = self.process_panel.property("item")
         focus = changed[0] if len(changed) == 1 else current
         if focus in self.items:
@@ -583,7 +606,10 @@ class MainWindow(QMainWindow):
                     f"{asm['summary']['errors']} error(s)")
         elif asm:
             msg += " · assembly.py failed"
-        self.statusBar().showMessage(msg, 8000)
+        if new_notes:  # a maker's stock refresh changed a gauge a part uses
+            part, note = next(iter(new_notes.items()))
+            msg += f" · {part}: {note}" + (f" (+{len(new_notes) - 1} more)" if len(new_notes) > 1 else "")
+        self.statusBar().showMessage(msg, 20000 if new_notes else 8000)
 
     def _drop_stale_selection(self) -> None:
         """After a rebuild (an undo or redo, an edit), forget selected faces and bodies of

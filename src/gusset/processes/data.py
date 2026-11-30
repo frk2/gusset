@@ -1,8 +1,8 @@
 """DFM data: materials, stock (sheet gauges and tubes), tool sets, threads, bar stock, printers.
 
 The limits that the DFM rules check live in TOML files in ``gusset/data``, not in code.
-Stock comes from vendor stock files (``stock_<vendor>.toml``, generated from the vendor's
-catalog) and from the open project's own ``materials.toml``, where a user defines any
+Stock comes from the makers' stock files (``stock_<maker>.toml``, downloaded on the user's machine
+from each maker's public source by ``gusset.makers.stock``) and from the open project's own ``materials.toml``, where a user defines any
 material, sheet thickness or tube profile. This module only reads them (no build123d), so
 the UI and the agent prompt can use it too.
 """
@@ -21,18 +21,10 @@ from ..provenance import ProvenanceError
 
 FILES = ("materials", "sheet_metal", "tube", "pem", "machining", "threads", "turning", "printing", "mechanics",
          "bridge", "appearance", "makers", "machines")
-# Stock files and the maker each belongs to. A runtime stock file is not shipped with Gusset: it is
-# downloaded on the user's machine into ``maker_data_dir()`` (SendCutSend's terms bar redistribution).
-STOCK_FILES = ("stock_oshcut", "stock_rmfg", "stock_jlccnc", "stock_sendcutsend")
-STOCK_MAKERS = {"stock_oshcut": "oshcut", "stock_rmfg": "rmfg", "stock_jlccnc": "jlccnc",
-                "stock_sendcutsend": "sendcutsend"}
-RUNTIME_STOCK = ("stock_sendcutsend",)
-# Shipped in a checkout (the development snapshot) but downloaded in an installed build: OSH Cut's published
-# terms neither allow nor forbid redistributing its stock list, so the installers leave it out
-# (gusset/processes/oshcut.py downloads it on first start; docs/licenses.md). GUSSET_OSHCUT_RUNTIME=1 makes
-# a checkout behave the same way (tests, the smoke test).
-INSTALLED_RUNTIME_STOCK = ("stock_oshcut",)
-OSHCUT_RUNTIME_ENV = "GUSSET_OSHCUT_RUNTIME"
+# No maker's stock ships with Gusset: every stock file (makers.toml's ``stock``) is downloaded on the user's
+# machine into ``maker_data_dir()`` by its maker's downloader (gusset.makers.stock), except a maker Gusset
+# curates (its numeric limits are Gusset's own facts, packaged under another name: docs/licenses.md).
+CURATED_STOCK = {"stock_jlccnc": "jlccnc"}
 MAKER_DATA_ENV = "GUSSET_MAKER_DATA"
 PROJECT_FILE = "materials.toml"
 PROCESS_KINDS = ("sheet_metal", "tube", "machined", "turned", "printed")
@@ -43,15 +35,24 @@ class MaterialError(ProvenanceError):
     """A project's materials.toml is invalid."""
 
 
-def runtime_stock() -> tuple[str, ...]:
-    """The stock files read from ``maker_data_dir()`` here: SendCutSend's always, OSH Cut's in an installed
-    build."""
-    import os
-    import sys
+@functools.cache
+def _stock_table() -> dict[str, str]:
+    """Stock file -> its maker, in makers.toml order."""
+    return {t["stock"]: mid for mid, t in _load_packaged("makers")["maker"].items() if t.get("stock")}
 
-    if getattr(sys, "frozen", False) or os.environ.get(OSHCUT_RUNTIME_ENV):
-        return RUNTIME_STOCK + INSTALLED_RUNTIME_STOCK
-    return RUNTIME_STOCK
+
+def stock_files() -> tuple[str, ...]:
+    """Every maker's stock file (``stock_<maker>``)."""
+    return tuple(_stock_table())
+
+
+def stock_maker(name: str) -> str | None:
+    return _stock_table().get(name)
+
+
+def runtime_stock() -> tuple[str, ...]:
+    """The stock files downloaded into ``maker_data_dir()``: all of them but the curated ones."""
+    return tuple(n for n in stock_files() if n not in CURATED_STOCK)
 
 
 def maker_data_dir() -> Path:
@@ -78,7 +79,10 @@ def _runtime_key(name: str) -> tuple[str, int]:
 def _load_runtime(key: tuple[str, int]) -> dict[str, Any]:
     if key[1] == 0:
         return {"material": {}, "source": {"missing": True}}
-    return tomllib.loads(Path(key[0]).read_text(encoding="utf-8"))
+    try:
+        return tomllib.loads(Path(key[0]).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:  # edited by hand: as if not downloaded
+        return {"material": {}, "source": {"missing": True, "broken": str(exc)}}
 
 
 @functools.cache
@@ -88,18 +92,21 @@ def _load_packaged(name: str) -> dict[str, Any]:
 
 
 def load(name: str) -> dict[str, Any]:
-    """The parsed ``gusset/data/<name>.toml`` (a runtime stock file: from ``maker_data_dir()``, empty
-    with ``[source] missing = true`` until it is downloaded)."""
-    if name not in FILES + STOCK_FILES:
-        raise KeyError(f"unknown data file {name!r}")
-    if name in runtime_stock():
+    """The parsed ``gusset/data/<name>.toml``; a maker's stock file comes from ``maker_data_dir()`` (empty, with
+    ``[source] missing = true``, until it is downloaded)."""
+    if name in CURATED_STOCK:
+        return _load_packaged(CURATED_STOCK[name])
+    if name in stock_files():
         return _load_runtime(_runtime_key(name))
+    if name not in FILES:
+        raise KeyError(f"unknown data file {name!r}")
     return _load_packaged(name)
 
 
 def clear_caches() -> None:
     """Forget cached data (after maker data was downloaded, or a shop changed)."""
     _load_runtime.cache_clear()
+    _stock_table.cache_clear()
     _materials.cache_clear()
 
 
@@ -306,16 +313,16 @@ def _materials(key: tuple[str, int] | None,
             linked.setdefault(vendor_name, []).append(name)
 
     alloy_count: dict[str, int] = {}
-    for stock_file in STOCK_FILES:
+    for stock_file in stock_files():
         for info in load(stock_file)["material"].values():
             if info.get("link"):  # linked rows join a Gusset material; their alloy names nothing new
                 continue
             a = _norm(info.get("alloy", ""))
             alloy_count[a] = alloy_count.get(a, 0) + 1
-    for stock_file in STOCK_FILES:
+    for stock_file in stock_files():
         doc = load(stock_file)
         vendor = doc.get("source", {}).get("vendor", stock_file)
-        maker = STOCK_MAKERS.get(stock_file)
+        maker = stock_maker(stock_file)
         for name, info in doc["material"].items():
             procs = [p for p, k in (("sheet_metal", "sheet"), ("tube", "tube")) if info.get(k)]
             m = mats.get(name) or new(name, {**info, "processes": procs}, vendor)
@@ -506,30 +513,30 @@ def maker_table(maker: str | None) -> dict[str, Any]:
 def maker_stock_limits(maker: str | None) -> dict[str, Any]:
     """The ``[limits]`` table of a maker's stock file (blank size, bend angle and length, ...)."""
     stock = maker_table(maker).get("stock")
-    if not stock or stock not in STOCK_FILES:
+    if not stock or stock not in stock_files():
         return {}
     return dict(load(stock).get("limits", {}))
 
 
 def maker_stock_source(maker: str | None) -> dict[str, Any]:
-    """The ``[source]`` table of a maker's stock file (``missing = true`` before a runtime download)."""
+    """The ``[source]`` table of a maker's stock file (``missing = true`` before its first download)."""
     stock = maker_table(maker).get("stock")
-    if not stock or stock not in STOCK_FILES:
+    if not stock or stock not in stock_files():
         return {}
     return dict(load(stock).get("source", {}))
 
 
 def stock_source(name: str = "stock_oshcut") -> tuple[str, Path | None]:
-    """Where a stock file comes from here: ``("downloaded", path)``, ``("missing", None)`` (a runtime stock
-    file not downloaded yet) or ``("bundled", None)`` (shipped with Gusset)."""
-    if name in runtime_stock():
-        path = maker_data_dir() / f"{name}.toml"
-        return ("downloaded", path) if path.is_file() else ("missing", None)
-    return "bundled", None
+    """Where a stock file comes from here: ``("downloaded", path)``, ``("missing", None)`` (not downloaded
+    yet) or ``("curated", None)`` (Gusset's own curated facts, shipped with Gusset)."""
+    if name in CURATED_STOCK:
+        return "curated", None
+    path = maker_data_dir() / f"{name}.toml"
+    return ("downloaded", path) if path.is_file() else ("missing", None)
 
 
 def stock_status(name: str = "stock_oshcut") -> dict[str, Any]:
-    """``{"state": downloaded | bundled | missing, "path", "fetched", "materials"}`` for the UI and tools."""
+    """``{"state": downloaded | curated | missing, "path", "fetched", "materials"}``."""
     kind, path = stock_source(name)
     doc = load(name)
     return {"state": kind, "path": str(path) if path else None, "fetched": doc.get("source", {}).get("fetched"),

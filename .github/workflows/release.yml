@@ -22,6 +22,8 @@ on:
       - "uv.lock"
       - "src/gusset/runtime.py"
       - "src/gusset/smoke.py"
+      - "src/gusset/makers/stock/**"
+      - "tests/fixtures/stock_server.py"
       - "src/gusset/qtenv.py"
       - "src/gusset/kernel/**"
       - "src/gusset/agent/**"
@@ -115,6 +117,12 @@ jobs:
           test -f /usr/share/icons/hicolor/256x256/apps/gusset.png
           test -f /etc/apparmor.d/gusset
           sudo aa-status 2>/dev/null | grep gusset || echo "AppArmor profiles not loaded on this runner"
+
+      - name: Serve the makers' saved stock sources (no CI step reaches a maker)
+        run: |
+          nohup python3 tests/fixtures/stock_server.py --port-file "$RUNNER_TEMP/stock-origin" > "$RUNNER_TEMP/stock-server.log" 2>&1 &
+          for i in $(seq 1 20); do test -s "$RUNNER_TEMP/stock-origin" && break; sleep 0.5; done
+          echo "GUSSET_STOCK_ORIGIN=$(cat "$RUNNER_TEMP/stock-origin")" >> "$GITHUB_ENV"
 
       - name: Smoke test the installed app (Xvfb, Mesa llvmpipe)
         env:
@@ -229,6 +237,14 @@ jobs:
           7z x "$env:RUNNER_TEMP\mesa3d-26.2.6-release-mingw.7z" -o"$env:RUNNER_TEMP\mesa" | Out-Null
           "GALLIUM_DRIVER=llvmpipe" | Out-File -FilePath $env:GITHUB_ENV -Append
           "GUSSET_OPENGL_DLL=$env:RUNNER_TEMP\mesa\x64\opengl32.dll" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Serve the makers' saved stock sources (no CI step reaches a maker)
+        shell: pwsh
+        run: |
+          $origin = Join-Path $env:RUNNER_TEMP "stock-origin"
+          Start-Process -FilePath python -ArgumentList "tests/fixtures/stock_server.py", "--port-file", $origin -WindowStyle Hidden
+          for ($i = 0; $i -lt 20 -and -not (Test-Path $origin); $i++) { Start-Sleep -Milliseconds 500 }
+          "GUSSET_STOCK_ORIGIN=$(Get-Content $origin)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Smoke test the installed app
         shell: pwsh

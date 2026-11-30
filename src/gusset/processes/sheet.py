@@ -794,7 +794,7 @@ class SheetMetalBuilder(ProcessBuilder):
                                  if m != self.maker_id})
                 where += f" (stocked by: {', '.join(others)})" if others else ""
             where = self.stock_missing() or where
-            out.append(Finding("sheet.gauge", sev, where, measured=t, unit="mm"))
+            out.append(Finding("sheet.gauge", sev, where, measured=t, unit="mm", action=self.stock_action()))
 
         if self.bends and not lim["bendable"]:
             g = lim["gauge"]

@@ -22,6 +22,12 @@ PROCESS_MACHINES = {"machined": ("mill",), "turned": ("lathe",), "printed": ("pr
                     "sheet_metal": ("brake", "cutter"), "tube": ("tube_bender", "saw", "cutter")}
 
 
+def _curated() -> dict[str, str]:
+    from .stock import CURATED
+
+    return CURATED
+
+
 class MakerError(ValueError):
     """A maker id, a maker's data or a shop is invalid; the text is for the user or the agent."""
 
@@ -52,11 +58,8 @@ class Maker:
         self.terms: str = t.get("terms", "")
         self.account: str = t.get("account", "")
         self.stock: str | None = t.get("stock")
-        self.runtime: bool = bool(t.get("runtime", False))
-        if not self.runtime and self.stock:  # OSH Cut's list is downloaded in an installed build
-            from ..processes import data
-
-            self.runtime = self.stock in data.runtime_stock()
+        # every maker's stock is downloaded on the user's machine, except the data Gusset curates
+        self.runtime: bool = bool(self.stock) and self.id not in _curated()
         self.minimum_order: float | None = t.get("minimum_order")
 
     # ----------------------------------------------------------------- facts
@@ -106,15 +109,22 @@ class Maker:
             return None
         return country.upper() in {c.upper() for c in self.ships_to}
 
+    def stock_source(self):
+        """An addon maker's downloader (a ``gusset.makers.stock.StockSource``), or None. Built-in makers'
+        downloaders are registered in ``gusset.makers.stock.SOURCES``."""
+        return None
+
     def stock_status(self) -> dict[str, Any]:
-        """Where the maker's stock data comes from and when it was fetched."""
+        """The maker's stock: its state (up to date, stale, not downloaded, failed, curated), source URL,
+        when it was last updated and its counts (``gusset.makers.stock.status``)."""
         if not self.stock:
             return {"stock": None}
-        from ..processes import data
+        from . import stock
 
-        src = data.maker_stock_source(self.id)
-        return {"stock": self.stock, "runtime": self.runtime, "missing": bool(src.get("missing")),
-                "fetched": src.get("fetched"), "url": src.get("url")}
+        st = stock.status(self.id)
+        return {"stock": self.stock, "runtime": self.runtime, "missing": st.get("state") == "not downloaded",
+                **{k: st.get(k) for k in ("state", "url", "updated", "age", "age_days", "error", "materials",
+                                          "sheet", "tube", "curated")}}
 
     def to_dict(self) -> dict[str, Any]:
         out = {"id": self.id, "name": self.name, "kind": self.kind, "processes": self.processes,

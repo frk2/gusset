@@ -42,13 +42,22 @@ the `.deb` depends on the distribution's packages, so the GPU driver's GL stack 
 Debug symbols are stripped (PyInstaller `strip` on Linux).
 
 **Not in the build:** McMaster-Carr CAD or data (`packaging/check_bundle.py` fails the build on any: see
-docs/licenses.md), and OSH Cut's stock list: an installed Gusset downloads it from OSH Cut's public endpoint on
-first start and on demand (Settings ▸ Refresh OSH Cut stock, or Settings ▸ Manufacturers ▸ Update) into Gusset's
-maker data folder (`~/.config/gusset/makers`, `%APPDATA%\Gusset\makers`), where SendCutSend's downloaded catalog
-also lives. Until then OSH Cut is a maker whose catalog is not downloaded: its parts' stock findings say so, and
-sheet parts bend with the generic inside radius instead of the OSH Cut gauge's tooling radius (in `catalog_demo`
-the bracket moves 0.08 mm and a joint frame reports "moved"). The app regenerates the project once the list
-arrives. The download retries once and otherwise waits for the user.
+docs/licenses.md), and any maker's stock: `check_bundle.py` fails a build with a `stock_*.toml` (the spec also
+excludes them). Gusset downloads every maker's stock (OSH Cut, RMFG, SendCutSend) from its public source on first
+start, in the background, into the maker data folder (`~/.config/gusset/makers`, `%APPDATA%\Gusset\makers`), and
+refreshes stock older than 7 days on start (Settings ▸ Manufacturers ▸ Stock, where each maker also has Refresh;
+Settings ▸ Refresh all maker stock). JLCCNC's sheet limits are Gusset's curated data (`gusset/data/jlccnc.toml`).
+
+**What changes before the first download:** a maker without stock yet is one whose catalog is not downloaded: its
+parts' stock findings say "catalog not downloaded" with Refresh in the Process / DFM panel, and sheet parts bend
+with the generic inside radius instead of the gauge's tooling radius (in `catalog_demo` the bracket moves 0.08 mm
+and a joint frame reports "moved"). When the download lands, the app rebuilds the open project if its parts use
+that maker, so the "moved" joint goes away without a manual Regenerate. Offline, the first start keeps trying at
+each start and on Refresh; it never retries in a loop.
+
+**The smoke test's stock check** (`gusset smoke --fetch-stock`) downloads every maker's stock into a scratch
+folder with the installed app's own downloaders. In the release workflow and `gusset-verify --package` the sources
+are the local stand-in (`tests/fixtures/stock_server.py`, `GUSSET_STOCK_ORIGIN`), so CI never contacts a maker.
 
 ## Sizes (0.6.0)
 

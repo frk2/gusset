@@ -2,9 +2,9 @@
 ``packaging/build.py``) or ``GUSSET_FROZEN_APP`` (for example an unpacked or installed .deb's /opt/gusset).
 
 The smoke test is the same one the release workflow runs on each installed build: frozen resources load,
-OSH Cut's stock list downloads on first use, the kernel worker spawns and builds examples/catalog_demo, an
+every maker's stock downloads on first use (from the local stand-in of the makers' sources), the kernel worker spawns and builds examples/catalog_demo, an
 offscreen render, Qt WebEngine's helper on a local page, and Gusset's MCP server started the way the agent's
-MCP config says. Then the bundle check: no McMaster CAD or data, no vendor stock snapshot."""
+MCP config says. Then the bundle check: no McMaster CAD or data, no maker's stock."""
 
 from __future__ import annotations
 
@@ -45,11 +45,14 @@ def test_frozen_runtime(app):
 
 
 def test_frozen_smoke(app, evidence_dir, tmp_path):
+    from tests.fixtures.stock_server import StockServer
+
     out = evidence_dir / "package"
-    env = dict(os.environ, XDG_DATA_HOME=str(tmp_path / "xdg"), APPDATA=str(tmp_path / "appdata"),
-               GUSSET_DOCUMENTS=str(tmp_path / "docs"))
-    proc = subprocess.run([_exe(app), "smoke", "--out", str(out), "--fetch-stock"], capture_output=True, text=True,
-                          timeout=1500, env=env)
+    with StockServer() as server:  # the frozen app's own downloaders and HTTP client, against saved copies
+        env = dict(os.environ, XDG_DATA_HOME=str(tmp_path / "xdg"), APPDATA=str(tmp_path / "appdata"),
+                   GUSSET_DOCUMENTS=str(tmp_path / "docs"), GUSSET_STOCK_ORIGIN=server.url)
+        proc = subprocess.run([_exe(app), "smoke", "--out", str(out), "--fetch-stock"], capture_output=True,
+                              text=True, timeout=1500, env=env)
     report = json.loads((out / "smoke.json").read_text(encoding="utf-8"))
     checks = {c["check"]: c for c in report["checks"]}
     failed = {k: c["error"][:400] for k, c in checks.items() if not c["ok"]}
@@ -58,6 +61,11 @@ def test_frozen_smoke(app, evidence_dir, tmp_path):
     assert set(checks) >= {"resources", "stock", "kernel", "render", "webengine", "mcp"}
     assert checks["mcp"]["detail"]["command"][0].startswith(str(app))
     assert checks["kernel"]["detail"]["dof"]["total"] == 1
+    after = checks["stock"]["detail"]["after"]
+    assert {m: s["state"] for m, s in after.items()} == {"oshcut": "up to date", "rmfg": "up to date",
+                                                         "sendcutsend": "up to date", "jlccnc": "curated"}
+    assert {r["path"].split("?")[0] for r in server.requests} >= {"/api/mcp", "/docs/manufacturing-rules.txt",
+                                                                    "/sendcutsend-catalog.json"}
     if (out / "catalog_demo.png").is_file():
         shutil.copy2(out / "catalog_demo.png", evidence_dir / "package-catalog_demo.png")
 

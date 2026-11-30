@@ -615,8 +615,9 @@ class TubeBuilder(ProcessBuilder):
                 near = sorted(rows, key=dist)[:3]
                 msg = (f"{self.label} is not a stock {material} {p.profile} tube{at}; nearest: "
                        + "; ".join(f"{data.tube_label(r['shape'], r['size'], r['wall'])} ({r['label']})" for r in near))
-            msg = (self.stock_missing() if not rows else None) or msg
-            out.append(Finding("tube.stock", self.stock_severity(), msg, measured=self.label, unit=""))
+            missing = self.stock_missing() if not rows else None
+            out.append(Finding("tube.stock", self.stock_severity(), missing or msg, measured=self.label, unit="",
+                               action=self.stock_action() if missing else None))
 
         # bend tooling
         for b in bends:

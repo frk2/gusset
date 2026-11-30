@@ -212,6 +212,8 @@ class CatalogToolsMixin:
                     return {}, name, None, f"{name} (My library)"
                 name = self._free_component_name(name, comps)
             return ({f"components/{name}/{k}": v for k, v in files.items()}, name, None, f"{name} (My library)")
+        if component in {x.name for x in project.parts} and component not in comps:
+            return {}, component, None, component  # a made part (an imported STEP part)
         if component in comps and "/" not in component:
             if comps[component].error:
                 raise self._error(comps[component].error)

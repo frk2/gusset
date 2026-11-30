@@ -44,6 +44,10 @@ def handle(request: dict) -> dict:
         from ..catalog.stepfile import inspect
 
         return inspect(request["path"], request.get("cache_dir"))
+    if op == "inspect_part_step":
+        from ..processes.imported import inspect
+
+        return inspect(request["path"])
     if op == "drop_overlay":
         from .runner import drop_overlay
 

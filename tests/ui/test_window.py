@@ -1,9 +1,11 @@
 """pytest-qt smoke tests of the main window (needs OpenGL for the viewport)."""
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QDockWidget, QToolButton
 
+from gusset.app import theme
 from gusset.app.capture import capture_window
 from tests.ui.helpers import click_point, open_window
 
@@ -44,6 +46,7 @@ def test_face_selection_becomes_chips(qtbot, demo_project, evidence_dir, fake_cl
     w = open_window(qtbot, demo_project)
     click_point(w, "base_plate", (25, 0, 8))
     assert [r["id"] for r in w.controller.selection] == ["base_plate/face/" + str(w.controller.selection[0]["index"])]
+    assert w.tree.instance_rows["base_plate"].isSelected()
     ref = w.controller.selection[0]
     assert ref["topology"] == "face" and ref["geometry"]["type"] == "plane"
     assert ref["geometry"]["normal"] == [0.0, 0.0, 1.0] and ref["geometry"]["center"][2] == 8.0
@@ -90,6 +93,47 @@ def test_tree_click_selects_body(qtbot, demo_project, fake_cli):
     w.tree.setCurrentItem(w.tree.rows["knob"])
     assert [r["id"] for r in w.controller.selection] == ["knob/body"]
     assert "knob" in w.process_panel.toPlainText() and "PRINTED" in w.process_panel.toPlainText()
+
+
+def test_model_tree_section_and_full_row_selection(qtbot, demo_project, fake_cli):
+    w = open_window(qtbot, demo_project)
+    tree = w.tree
+    viewport = tree.viewport()
+    root = tree.joints_root
+    row = tree.instance_rows["bracket"]
+
+    position = tree.visualItemRect(row).center()
+    qtbot.mouseMove(viewport, position)
+    qtbot.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=position)
+    assert tree.currentItem() is row and row.isSelected()
+    assert [r["id"] for r in w.controller.selection] == ["bracket/body"]
+
+    # QWidget.grab includes the actual rich-text label, which used to obscure the highlight.
+    snapshot = viewport.grab()
+    image = snapshot.toImage()
+    scale = snapshot.devicePixelRatio()
+
+    def pixel(x, y):
+        return image.pixelColor(round(x * scale), round(y * scale))
+
+    rect = tree.visualItemRect(row)
+    assert pixel(1, rect.center().y()) == QColor(theme.ACCENT)
+    y = rect.bottom() - 1  # inside the label, below the secondary text
+    assert pixel(rect.left() + 6, y) == QColor(theme.ACCENT_SOFT)
+    assert pixel(viewport.width() - 2, y) == QColor(theme.ACCENT_SOFT)
+
+    heading = tree.visualItemRect(root)
+    assert root.font(0).bold()
+    assert heading.height() >= tree.iconSize().height() + 16
+    assert all(not tree.topLevelItem(i).icon(0).isNull() for i in range(tree.topLevelItemCount()))
+    assert pixel(viewport.width() - 2, heading.top() + 1) == QColor(theme.SURFACE_ALT)
+    assert pixel(viewport.width() - 2, heading.center().y()) == QColor(theme.ACCENT_TINT)
+    assert QColor(theme.ACCENT_SOFT) in [pixel(x, heading.center().y())
+                                         for x in range(heading.left(), heading.left() + tree.iconSize().width())]
+    qtbot.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=QPoint(heading.left() // 2, heading.center().y()))
+    assert not root.isExpanded() and tree.currentItem() is row
+    qtbot.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=QPoint(heading.left() // 2, heading.center().y()))
+    assert root.isExpanded()
 
 
 def test_part_error_is_shown_not_crashing(qtbot, demo_project, fake_cli):

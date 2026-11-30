@@ -143,6 +143,11 @@ class KernelClient:
         return self.request("inspect_step", timeout=max(self.timeout, 600.0), path=str(path),
                             cache_dir=str(cache_dir) if cache_dir else None)
 
+    def inspect_part_step(self, path: str | Path) -> dict:
+        """Read a STEP file meant to be a made part (one solid): its size, its sheet thickness and its
+        turned size (``gusset.processes.imported.inspect``)."""
+        return self.request("inspect_part_step", timeout=max(self.timeout, 600.0), path=str(path))
+
     def drop_overlay(self, overlay: str | Path) -> dict:
         return self.request("drop_overlay", overlay=str(overlay))
 

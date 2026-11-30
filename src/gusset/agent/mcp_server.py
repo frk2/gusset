@@ -34,7 +34,8 @@ INSTRUCTIONS = (
     "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only. "
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
-    "downloaded), component_frames, my_library; vendors (McMaster-Carr, addons): vendor_lookup and "
+    "downloaded), component_frames, my_library; a part the user designed elsewhere becomes a made part with "
+    "import_part_step; vendors (McMaster-Carr, addons): vendor_lookup and "
     "vendor_fetch_cad through a configured vendor API, vendor_browse opens the vendor in Gusset's browser for "
     "the user. Never browse or fetch a vendor's site yourself. A part whose source is not decided yet is a mock: "
     "new_mock (PART = mock(...), plain build123d, joined at its attach points), mocks, lock_mock (to a bought "
@@ -476,6 +477,22 @@ def build_server(backend=None) -> MCPServer:
         them with component_frames. The file stays in this project. Then place(name, target=...) adds it."""
         return call("import_step", path=path, name=name, vendor=vendor, part_number=part_number,
                     description=description, url=url)
+
+    @server.tool(structured_output=True)
+    def import_part_step(path: str, process: str, maker: str | None = None, material: str | None = None,
+                         name: str | None = None, description: str | None = None, thickness: float | None = None,
+                         bar_diameter: float | None = None, technology: str | None = None,
+                         setups: list[str] | None = None, orient: str | None = None) -> dict[str, Any]:
+        """Import a STEP file the user designed (a local path; never a URL) as a MADE part of this project, not a
+        bought component: parts/<name>.step and parts/<name>.py with the provenance header and PART.imported(...).
+        process (ask the user): sheet_metal, printed, machined or turned. maker and material default to the
+        project's; a sheet's thickness is measured from the file, a turned part's bar is the smallest stock bar
+        that fits; machined setups default to ["+Z", "-Z"]; orient is a printed part's build direction. The file
+        must be one solid. Builds it with DFM on the file's geometry and adds it to the assembly beside the
+        others; one history step."""
+        return call("import_part_step", path=path, process=process, maker=maker, material=material, name=name,
+                    description=description, thickness=thickness, bar_diameter=bar_diameter,
+                    technology=technology, setups=setups, orient=orient, place={})
 
     @server.tool(structured_output=True)
     def component_frames(component: str, frames: dict[str, Any] | None = None, spec: dict[str, Any] | None = None,

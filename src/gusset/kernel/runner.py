@@ -173,6 +173,9 @@ def build_part(project: Project, part: PartFile) -> dict[str, Any]:
             raise ProvenanceError(f"{where}: PART must be made(by=..., process=...) or mock(...)")
         out["provenance"] = prov.to_dict()
         builder = _check_builder(prov, namespace.get("result"), where)
+        imported = getattr(builder, "source", None)  # PART.imported: the STEP file the geometry comes from
+        if isinstance(imported, dict) and imported.get("file"):
+            out["provenance"]["imported"] = imported["file"]
         shape_obj = builder.part()
         shape = _to_topods(shape_obj, where)
         from ..assembly.library import part_frames
@@ -239,8 +242,11 @@ def export_part(root: str, name: str, kind: str, out_dir: str | None = None) -> 
     out = {"part": name, "kind": kind, "process": builder.process.kind, "kinds": list(builder.export_kinds),
            "files": [{"path": str(f), "name": f.name, "bytes": f.stat().st_size} for f in files]}
     if builder.process.kind == "sheet_metal":
-        out["flat_size"] = list(builder.flat_size())
+        if builder.flat_size():  # an imported bent part is not unfolded
+            out["flat_size"] = list(builder.flat_size())
         out["bends"] = builder.bend_table()
+    if not files:
+        out["note"] = f"{name} has no {kind} file (an imported bent sheet part has no flat pattern: the maker unfolds it)"
     elif builder.process.kind == "tube":
         out["cut_length"] = round(builder.length, 3)
         out["bends"] = builder.bend_table()

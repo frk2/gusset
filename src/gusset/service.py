@@ -20,6 +20,7 @@ from .history import History, HistoryError
 from .kernel.client import KernelClient, KernelError
 from .makers.tools import MakerToolsMixin
 from .mocks import MockToolsMixin
+from .part_import import PartImportMixin
 from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
 from .provenance import ProvenanceError
@@ -89,7 +90,7 @@ def assembly_summary(asm: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, VendorToolsMixin, MakerToolsMixin,
-                     MockToolsMixin):
+                     MockToolsMixin, PartImportMixin):
     def __init__(self, root: str | Path, kernel: KernelClient):
         self.root = Path(root).resolve()
         self.kernel = kernel
@@ -231,10 +232,13 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
                     "process_info": item.get("process_info", {}),
                     "note": "a mock has no process, maker or DFM rules until it is locked down"}
         rules = []
+        # an imported part (PART.imported): rules that need the part's operations do not run on the file
+        skipped = set(((item.get("process_info") or {}).get("imported") or {}).get("not_checked") or ())
         for rule in rules_for(prov.get("process", "")):
             mine = [f for f in findings if f["rule"] == rule.id]
             worst = min((f["severity"] for f in mine), key=lambda s: SEVERITY_RANK[s], default=None)
-            rules.append({"rule": rule.id, "title": rule.title, "status": worst or "pass"})
+            rules.append({"rule": rule.id, "title": rule.title,
+                          "status": worst or ("not checked" if rule.id in skipped else "pass")})
         return {
             "part": part,
             "process": prov.get("process"),

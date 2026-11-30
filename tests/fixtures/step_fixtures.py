@@ -53,6 +53,68 @@ def mounting_plate():
     return plate
 
 
+# ----------------------------------------------------------- the user's own designs, to be made (made parts)
+
+
+def sheet_bracket():
+    """A 2.03 mm aluminium L bracket (60 x 40 base, a 30 mm wall) bent at the stock radius, with two
+    Ø5.5 holes and a Ø5.5 hole 2.5 mm from the bend line (too close): designed in Gusset, as if exported
+    from another CAD program."""
+    from build123d import Rectangle
+
+    from gusset.provenance import SheetMetal, made
+
+    part = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.03))
+    sm = part.builder()
+    base = sm.base_flange(Rectangle(60, 40))
+    sm.edge_flange(base, "+x", length=30)
+    sm.hole(5.5, at=[(-15, 0), (10, 10), (20, -10)], on=base)
+    return sm.part()
+
+
+def sharp_l():
+    """A 2 mm L extruded from its profile, with no inside bend radius (a common naive design)."""
+    from build123d import BuildPart, BuildSketch, Plane, Polygon, extrude
+
+    with BuildPart() as bp:
+        with BuildSketch(Plane.XZ):
+            Polygon((0, 0), (40, 0), (40, 2), (2, 2), (2, 30), (0, 30), align=None)
+        extrude(amount=-30)
+    return bp.part
+
+
+def boss_plate():
+    """A 2 mm plate with a boss on it: not one sheet thickness."""
+    from build123d import Box, Cylinder, Pos
+
+    return Box(60, 40, 2) + Pos(0, 0, 3) * Cylinder(5, 4)
+
+
+def pocket_block():
+    """A 60 x 40 x 20 block with a 30 x 20 pocket (r1 corners) and two Ø5 through holes, from the top."""
+    from build123d import Align, Box, Cylinder, Pos, Rectangle, extrude, fillet, Axis
+
+    a = (Align.CENTER, Align.CENTER, Align.MIN)
+    block = Box(60, 40, 20, align=a)
+    pocket = fillet(extrude(Rectangle(30, 20), 8).edges().filter_by(Axis.Z), 1)
+    block -= Pos(0, 0, 12) * pocket
+    for x, y in ((-24, -14), (24, 14)):
+        block -= Pos(x, y, 0) * Cylinder(2.5, 20, align=a)
+    return block
+
+
+def turned_pin():
+    """A stepped pin (Ø20 x 30 then Ø12 x 25), a Ø6 bore 10 deep and a Ø4 cross hole, on a tilted axis away
+    from the origin (as another CAD program might place it)."""
+    from build123d import Align, Cylinder, Location, Pos, Rot
+
+    a = (Align.CENTER, Align.CENTER, Align.MIN)
+    pin = Cylinder(10, 30, align=a) + Pos(0, 0, 30) * Cylinder(6, 25, align=a)
+    pin -= Cylinder(3, 10, align=a)
+    pin -= Pos(0, 0, 40) * Rot(0, 90, 0) * Cylinder(2, 30)
+    return Location((5, 6, 7), (30, 50, 0)) * pin
+
+
 def write_all(folder: Path) -> dict[str, Path]:
     from build123d import Compound, Pos
 
@@ -65,4 +127,10 @@ def write_all(folder: Path) -> dict[str, Path]:
         "two_solids": _write(Compound([b, Pos(40, 0, 0) * b]), folder / "bushing_pair.stp"),
         "end_cap": _write(end_cap(), folder / "rail_end_cap.step"),
         "plate": _write(mounting_plate(), folder / "mounting_plate.step"),
+        "sheet_bracket": _write(sheet_bracket(), folder / "sheet_bracket.step"),
+        "sheet_bracket_inch": _write(sheet_bracket(), folder / "sheet_bracket_inch.step", unit="INCH"),
+        "sharp_l": _write(sharp_l(), folder / "sharp_l.step"),
+        "boss_plate": _write(boss_plate(), folder / "boss_plate.step"),
+        "pocket_block": _write(pocket_block(), folder / "pocket_block.step"),
+        "turned_pin": _write(turned_pin(), folder / "turned_pin.step"),
     }

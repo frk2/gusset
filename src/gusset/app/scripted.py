@@ -82,7 +82,8 @@ def main(argv: list[str] | None = None) -> int:
             "gl": getattr(window, "gl_info", {}), "items": {n: bool(i.get("ok")) for n, i in window.items.items()},
             "claude": window.session.status.message if window.session.status else None,
             "assembly_findings": [(f["severity"], f["rule"], f["message"]) for f in (window.assembly or {}).get("findings", [])],
-            "stock": __import__("gusset.processes.data", fromlist=["stock_status"]).stock_status(),
+            "stock": {st["maker"]: st["state"] for st in
+                      __import__("gusset.makers.stock", fromlist=["statuses"]).statuses()},
             "mcp_command": [mcp_config(root, {})["mcpServers"]["gusset"]["command"],
                             *mcp_config(root, {})["mcpServers"]["gusset"]["args"]]}
     if args.about:

@@ -42,13 +42,22 @@ the `.deb` depends on the distribution's packages, so the GPU driver's GL stack 
 Debug symbols are stripped (PyInstaller `strip` on Linux).
 
 **Not in the build:** McMaster-Carr CAD or data (`packaging/check_bundle.py` fails the build on any: see
-docs/licenses.md), and OSH Cut's stock list: an installed Gusset downloads it from OSH Cut's public endpoint on
-first start and on demand (Settings ▸ Refresh OSH Cut stock, or Settings ▸ Manufacturers ▸ Update) into Gusset's
-maker data folder (`~/.config/gusset/makers`, `%APPDATA%\Gusset\makers`), where SendCutSend's downloaded catalog
-also lives. Until then OSH Cut is a maker whose catalog is not downloaded: its parts' stock findings say so, and
-sheet parts bend with the generic inside radius instead of the OSH Cut gauge's tooling radius (in `catalog_demo`
-the bracket moves 0.08 mm and a joint frame reports "moved"). The app regenerates the project once the list
-arrives. The download retries once and otherwise waits for the user.
+docs/licenses.md), and any maker's stock: `check_bundle.py` fails a build with a `stock_*.toml` (the spec also
+excludes them). Gusset downloads every maker's stock (OSH Cut, RMFG, SendCutSend) from its public source on first
+start, in the background, into the maker data folder (`~/.config/gusset/makers`, `%APPDATA%\Gusset\makers`), and
+refreshes stock older than 7 days on start (Settings ▸ Manufacturers ▸ Stock, where each maker also has Refresh;
+Settings ▸ Refresh all maker stock). JLCCNC's sheet limits are Gusset's curated data (`gusset/data/jlccnc.toml`).
+
+**What changes before the first download:** a maker without stock yet is one whose catalog is not downloaded: its
+parts' stock findings say "catalog not downloaded" with Refresh in the Process / DFM panel, and sheet parts bend
+with the generic inside radius instead of the gauge's tooling radius (in `catalog_demo` the bracket moves 0.08 mm
+and a joint frame reports "moved"). When the download lands, the app rebuilds the open project if its parts use
+that maker, so the "moved" joint goes away without a manual Regenerate. Offline, the first start keeps trying at
+each start and on Refresh; it never retries in a loop.
+
+**The smoke test's stock check** (`gusset smoke --fetch-stock`) downloads every maker's stock into a scratch
+folder with the installed app's own downloaders. In the release workflow and `gusset-verify --package` the sources
+are the local stand-in (`tests/fixtures/stock_server.py`, `GUSSET_STOCK_ORIGIN`), so CI never contacts a maker.
 
 ## Sizes (0.6.0)
 
@@ -118,8 +127,15 @@ runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
 
 ## Release workflow
 
-`.github/workflows/release.yml`, on a `v*` tag, on manual dispatch, and on pull requests that change the
-packaging or the code the installed app needs to start:
+`.github/workflows/release.yml` builds both installers on a `v*` tag or manual dispatch. For a pull
+request, a lightweight check selects the affected installers using `.github/ci/scope.py`:
+
+- Shared app code, bundled data or examples, dependencies, and shared packaging inputs run both installers.
+- A change confined to one platform's packaging inputs runs that installer only.
+- Ordinary documentation and changes confined to source tests or the verification runner skip both installers.
+- If the comparison is unavailable or a path is unclassified, both installers run.
+
+For the selected platforms:
 
 1. **version**: reads `__version__`; a tag must equal `v<version>`.
 2. **linux** (ubuntu-24.04): freeze, build the `.deb` and the AppImage, `apt install` the `.deb`, check the
@@ -131,7 +147,7 @@ packaging or the code the installed app needs to start:
 4. **release** (tags, or a dispatch with `draft_release` and a tag name): a **draft** GitHub Release with the
    installers and `SHA256SUMS.txt`. Publishing it is a manual step.
 
-Each run keeps the installers (`gusset-linux`, `gusset-windows`) and the evidence (smoke reports, the render, size
+Each build keeps its installer artifacts (`gusset-linux` or `gusset-windows`) and the evidence (smoke reports, the render, size
 report, bundle check, Depends) as artifacts. GitHub can dispatch a workflow only once it is on the default branch.
 
 The smoke test (`src/gusset/smoke.py`) on an installed build: frozen resources (`gusset.data` through

@@ -64,7 +64,8 @@ def test_manufacturer_settings(qtbot, demo_project, fake_cli, evidence_dir, tmp_
     dlg.show()
     assert dlg.overview.rowCount() == 6
     rows = {dlg.overview.item(i, 0).text(): dlg.overview.item(i, 4).text() for i in range(6)}
-    assert rows["SendCutSend"] == "not downloaded: Update" and rows["RMFG"].startswith("built in · 2026-")
+    assert rows["SendCutSend"] == "not downloaded: Stock ▸ Refresh" and rows["RMFG"].startswith("up to date · 20")
+    assert rows["JLCCNC"] == "curated · 2026-11-29"
     assert dlg.tabs.currentWidget() is dlg.shop and dlg.shop.table.rowCount() == 6
     dlg.shop.add_machine("voron_2_4_350", "Voron")
     assert dlg.shop.table.rowCount() == 7 and "350 × 350 × 340" in dlg.shop.table.item(6, 2).text()

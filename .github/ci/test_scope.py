@@ -1,0 +1,131 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from scope import ALL, INSTALLERS, LINUX, VERIFY, WINDOWS, path_scope
+
+
+class PathsTest(unittest.TestCase):
+    def test_paths(self):
+        cases = {
+            "README.md": set(),
+            "docs/packaging.md": set(),
+            ".claude/skills/gusset-verify/SKILL.md": set(),
+            "CHANGELOG.md": VERIFY | LINUX,
+            "LICENSE": ALL,
+            "docs/licenses.md": ALL,
+            "examples/catalog_demo/parts/bracket.py": ALL,
+            "src/gusset/data/mechanics.toml": ALL,
+            "src/gusset/app/viewer.py": ALL,
+            "src/gusset/data/stock_oshcut.toml": ALL,
+            "tests/fixtures/stock/stock_oshcut.toml": VERIFY,
+            "tests/fixtures/stock_server.py": ALL,
+            "tests/fixtures/stock/sources/oshcut_mcp.json": ALL,
+            "src/gusset/verify/run.py": VERIFY,
+            "tests/conftest.py": VERIFY,
+            "tests/ui/test_vendor_browser.py": VERIFY,
+            "scripts/catalog_index.py": VERIFY,
+            "packaging/linux/build_deb.py": LINUX | {"lint"},
+            "packaging/icons/gusset-256.png": LINUX | {"lint"},
+            "packaging/windows/gusset.iss": WINDOWS | {"lint"},
+            "packaging/icons/gusset.ico": WINDOWS | {"lint"},
+            "packaging/gusset.spec": INSTALLERS | {"lint"},
+            "packaging/check_bundle.py": ALL,
+            ".github/workflows/ci.yml": VERIFY,
+            ".github/workflows/release.yml": INSTALLERS,
+            ".github/workflows/ci-scope.yml": ALL,
+            ".github/ci/scope.py": ALL,
+            ".python-version": ALL,
+            "uv.lock": ALL,
+            "pyproject.toml": ALL,
+            "new-config.toml": ALL,
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                self.assertEqual(path_scope(path), expected)
+
+
+class GitEventTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "CI Test")
+        self.git("config", "user.email", "ci@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        self.base = self.commit("README.md", "src/gusset/old.py")
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+
+    def commit(self, *files):
+        for path in files:
+            dest = self.root / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with dest.open("a", encoding="utf-8") as out:
+                out.write(f"{path}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "test changes")
+        return self.git("rev-parse", "HEAD")
+
+    def select(self, event, payload):
+        event_file = self.root / ".git/event.json"
+        output_file = self.root / ".git/outputs"
+        event_file.write_text(json.dumps(payload), encoding="utf-8")
+        output_file.write_text("", encoding="utf-8")
+        cmd = [sys.executable, str(Path(__file__).with_name("scope.py").resolve())]
+        env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file))
+        subprocess.check_output(cmd, cwd=self.root, env=env, text=True)
+        outputs = dict(line.split("=", 1) for line in output_file.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(outputs.keys(), ALL)
+        self.assertTrue(set(outputs.values()) <= {"true", "false"})
+        return {job for job, enabled in outputs.items() if enabled == "true"}
+
+    def pr(self, base=None):
+        return self.select("pull_request", {"pull_request": {"base": {"sha": base or self.base}}})
+
+    def push(self, before=None):
+        return self.select("push", {"ref": "refs/heads/main", "before": before or self.base})
+
+    def test_pr_compares_tested_merge_to_its_base(self):
+        self.git("switch", "-qc", "topic")
+        self.commit("README.md", "docs/a note\nwith newline.md")
+        self.git("switch", "-q", "main")
+        new_base = self.commit("src/gusset/shared.py")
+        self.git("merge", "--no-ff", "-qm", "test merge", "topic")
+        self.assertEqual(self.pr(new_base), set())
+
+    def test_main_push_compares_the_entire_range(self):
+        self.commit("packaging/linux/build_deb.py")
+        self.commit("packaging/windows/gusset.iss", "docs/packaging.md")
+        self.assertEqual(self.push(), INSTALLERS | {"lint"})
+
+    def test_a_rename_counts_source_and_destination(self):
+        self.git("mv", "src/gusset/old.py", "CLAUDE.md")
+        self.commit()
+        self.assertEqual(self.pr(), ALL)
+
+    def test_a_deletion_counts(self):
+        self.commit("packaging/windows/settings.iss")
+        old_head = self.git("rev-parse", "HEAD")
+        self.git("rm", "-q", "packaging/windows/settings.iss")
+        self.commit()
+        self.assertEqual(self.push(old_head), WINDOWS | {"lint"})
+
+    def test_deleted_readme_is_a_missing_build_input(self):
+        self.git("rm", "-q", "README.md")
+        self.commit()
+        self.assertEqual(self.pr(), ALL)
+
+    def test_missing_baseline_and_full_release_triggers(self):
+        self.assertEqual(self.pr("bogus"), ALL)
+        self.assertEqual(self.pr("a" * 40), ALL)
+        self.assertEqual(self.push("0" * 40), ALL)
+        self.assertEqual(self.select("push", {"ref": "refs/tags/v0.6.0"}), ALL)
+        self.assertEqual(self.select("workflow_dispatch", {}), ALL)
+
+    def test_no_changed_files(self):
+        self.assertEqual(self.push(), set())

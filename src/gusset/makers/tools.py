@@ -1,6 +1,6 @@
 """Maker operations of the project service, shared by the agent tools and the app: ``makers``,
-``compare_makers``, ``set_maker`` and, for the app, ``homegrown_shop``, ``save_homegrown_shop`` and
-``update_maker_data``. Mixed into ``gusset.service.ProjectService``.
+``compare_makers``, ``set_maker``, ``maker_stock`` (each maker's stock and its refresh) and, for the app,
+``homegrown_shop``, ``save_homegrown_shop`` and ``refresh_stock``. Mixed into ``gusset.service.ProjectService``.
 
 ``compare_makers`` without a part reads each maker's data for a process and material (before
 geometry). With a part it also builds the part at every maker in ``.gusset/staging/makers/<maker>/``
@@ -233,28 +233,102 @@ class MakerToolsMixin:
         data.clear_caches()
         return {"path": str(path), "machines": len(machines), **self.regen()}
 
-    def update_maker_data(self, maker: str) -> dict[str, Any]:
-        """Download a maker's catalog on this machine (SendCutSend), when the user asks for it."""
-        m = registry.get(maker)
-        if m is None or not m.runtime:
-            raise self._error(f"{maker!r} has no data to download; its data ships with Gusset")
-        if m.id == "sendcutsend":
-            from . import sendcutsend
+    # ------------------------------------------------------------- stock
+    def maker_stock(self, action: str = "status", maker: str | None = None,
+                    user_asked: bool = False) -> dict[str, Any]:
+        """Each maker's stock (state, source, last updated, age) and, with ``action="refresh"``, a download.
+        The agent refreshes only when the user asked (``user_asked``) or when stock is not downloaded."""
+        from . import stock
 
-            try:
-                info = sendcutsend.update()
-            except Exception as exc:  # noqa: BLE001 - network or format problems go to the user
-                raise self._error(f"could not update {m.name}'s catalog: {exc}") from exc
-            return {**info, **self.regen()}
-        if m.id == "oshcut":
-            from ..processes import oshcut
+        if action == "status":
+            return {"makers": stock.statuses(), "settings": stock.settings()}
+        if action != "refresh":
+            raise self._error("action must be status or refresh")
+        if maker is not None and registry.get(maker) is None:
+            raise self._error(f"unknown maker {maker!r}")
+        sts = {s["maker"]: s for s in stock.statuses()}
+        if maker is not None and not (sts.get(maker) or {}).get("downloadable"):
+            raise self._error(f"{maker!r} has no stock to download"
+                              + ("; its data is curated by Gusset" if maker in stock.CURATED else ""))
+        targets = [maker] if maker else [m for m, s in sts.items() if s.get("downloadable")]
+        if not user_asked:
+            present = [m for m in targets if sts[m]["state"] != "not downloaded"]
+            if maker is None:
+                targets = [m for m in targets if m not in present]
+            if (maker is not None and present) or not targets:
+                raise self._error("refresh maker stock only when the user asks (user_asked=true) or when it is "
+                                  "not downloaded; " + ", ".join(f"{m}: {sts[m]['state']}" for m in present or sts))
+        return self.refresh_stock(targets)
 
+    def stock_gauges(self) -> dict[str, dict[str, Any] | None]:
+        """The stock row each built sheet or tube part uses at its maker now (part -> row facts or None)."""
+        from ..processes import data
+
+        out: dict[str, dict[str, Any] | None] = {}
+        for name, item in list(getattr(self, "results", {}).items()):
+            prov = item.get("provenance") or {}
+            if prov.get("kind") != "made" or not prov.get("maker"):
+                continue
             try:
-                info = oshcut.refresh()
-            except Exception as exc:  # noqa: BLE001 - network or format problems go to the user
-                raise self._error(f"could not update {m.name}'s stock list: {exc}") from exc
-            return {**info, **self.regen()}
-        raise self._error(f"no updater for {m.name}")
+                if prov.get("process") == "sheet_metal":
+                    row = data.sheet_limits(prov["material"], prov["thickness"], prov["maker"])["gauge"]
+                    key = "t"
+                elif prov.get("process") == "tube" and prov.get("profile") != "custom" and prov.get("wall"):
+                    row = data.tube_stock(prov["material"], prov["profile"], prov["size"], prov["wall"],
+                                          prov["maker"])["row"]
+                    key = "wall"
+                else:
+                    continue
+            except (KeyError, TypeError, ValueError, data.MaterialError):
+                continue
+            out[name] = None if row is None else {"maker": prov["maker"], "process": prov["process"],
+                                                  "material": prov["material"], "value": float(row[key]),
+                                                  "size": row.get("size"), "label": row.get("label"),
+                                                  "stock": row.get("stock")}
+        return out
+
+    def refresh_stock(self, makers: list[str] | None = None) -> dict[str, Any]:
+        """Refresh makers' stock (all when None), one attempt each, then rebuild the project when a maker its
+        parts use has new stock, and say which parts' gauges changed."""
+        from . import stock
+
+        before = self.stock_gauges()
+        results = stock.refresh_many(makers)
+        return {"stock": results, **self.after_stock_refresh(results, before)}
+
+    def after_stock_refresh(self, results: dict[str, dict[str, Any]],
+                            before: dict[str, dict[str, Any] | None]) -> dict[str, Any]:
+        """Rebuild when a maker the project's parts use got new stock (its first download fixes a part
+        built with generic limits, e.g. a bend radius that moved a joint), and note changed gauges."""
+        from ..processes import data
+
+        data.clear_caches()
+        changed = {m for m, r in results.items() if r.get("changed")}
+        used = {(i.get("provenance") or {}).get("maker") for i in getattr(self, "results", {}).values()}
+        out: dict[str, Any] = {"changed_makers": sorted(changed), "regenerated": False, "gauge_changes": []}
+        if not changed & used:
+            return out
+        after = self.stock_gauges()
+        notes: dict[str, str] = {}
+        for part, old in before.items():
+            new = after.get(part)
+            if old is None or old["maker"] not in changed:
+                continue
+            what = "gauge" if old["process"] == "sheet_metal" else "tube wall"
+            name = registry.get(old["maker"]).name if registry.get(old["maker"]) else old["maker"]
+            label = f" ({old['label']})" if old.get("label") else ""
+            if new is None:
+                notes[part] = (f"{name} no longer stocks the {old['material']} {what}{label} this part uses "
+                               f"({old['value']:g} mm); see its DFM")
+            elif abs(new["value"] - old["value"]) > 1e-6:
+                notes[part] = (f"{name}'s {old['material']} {what}{label} is now {new['value']:g} mm "
+                               f"(was {old['value']:g} mm): the part rebuilt with the new {what}")
+        kept = {p: m for p, m in getattr(self, "stock_notes", {}).items()
+                if not (before.get(p) and before[p]["maker"] in changed)}
+        self.stock_notes = {**kept, **notes}
+        out["gauge_changes"] = [{"part": p, "message": m} for p, m in notes.items()]
+        out.update(regenerated=True, **self.regen())
+        return out
 
     # ------------------------------------------------------------------ live
     # OSH Cut and RMFG check and price a part through their APIs once the user allows it for the

@@ -213,24 +213,3 @@ def test_a_stock_list_without_oshcut_ids_asks_for_a_refresh(service, oshcut_api,
         service.maker_quote("bracket")
     assert oshcut_api.calls == []
 
-
-def test_the_installed_stock_download_keeps_oshcut_ids(monkeypatch):
-    """processes/oshcut.py (what an installed copy runs on first use) writes each row's OSH Cut id."""
-    from gusset.processes import oshcut
-
-    def fake_paged(array, fields, step=60):
-        if array == "materialTypes":
-            return [{"material_id": 3, "name": "Aluminum 5052 H32", "alloy": "5052 H32", "type": "Aluminum",
-                     "supertype": "Aluminum", "code": "AL-5052", "finish": "Mill"}]
-        if array == "materialSheets":
-            return [{"id": 14, "material_id": 3, "t": 0.063, "name": '0.063"', "enabled": 1, "customer": None,
-                     "bending": 1, "tapping": 1, "countersinking": 1, "min_hole": 0.01, "min_hole_rec": 0.02,
-                     "max_x": 119, "max_y": 59, "k": 0.4, "r": 0.06, "fl90": 0.26, "flgt": 0.41,
-                     "ptol": 0.004, "mtol": 0.004}]
-        return [{"id": 77, "material_id": 3, "shape": "Round Tube", "x": 1.0, "y": 1.0, "wall": 0.065, "cr": None,
-                 "max_len": 235, "seam": 0, "enabled": 1, "customer": None, "nps": None, "sched": None}]
-
-    monkeypatch.setattr(oshcut, "paged", fake_paged)
-    monkeypatch.setattr(oshcut, "call", lambda jmespath: [])
-    text, _counts = oshcut.generate()
-    assert "id = 14 }" in text and "id = 77 }" in text and "material_sheet_id" in text

@@ -1,6 +1,6 @@
 """Makers: the registry, each maker's stock and limits, comparison, Homegrown shops, SendCutSend's
 runtime catalog and the header rewrite. No network: SendCutSend's catalog comes from a synthetic
-fixture (tests/fixtures/makers/sendcutsend), converted the same way update() converts the real one."""
+fixture (tests/fixtures/makers/sendcutsend), converted the same way the downloader converts the real one."""
 
 import json
 from pathlib import Path
@@ -80,11 +80,11 @@ def test_compare_machined_and_printed():
 
 
 def test_sendcutsend_catalog_converts(tmp_path, monkeypatch):
-    from gusset.makers import sendcutsend
+    from gusset.makers.stock import sendcutsend
 
     text = sendcutsend.convert(json.loads((FIX / "sendcutsend" / "catalog.json").read_text()),
                                json.loads((FIX / "sendcutsend" / "specs.json").read_text()), fetched="2026-01-02")
-    (tmp_path / sendcutsend.FILE).write_text(text, encoding="utf-8")
+    (tmp_path / "stock_sendcutsend.toml").write_text(text, encoding="utf-8")
     monkeypatch.setenv("GUSSET_MAKER_DATA", str(tmp_path))
     data.clear_caches()
     try:
@@ -101,11 +101,15 @@ def test_sendcutsend_catalog_converts(tmp_path, monkeypatch):
     assert data.maker_stock_source("sendcutsend").get("missing")
 
 
-def test_sendcutsend_update_never_fetches_in_tests():
-    from gusset.makers import sendcutsend
+def test_stock_refresh_never_reaches_a_maker_in_tests(tmp_path, monkeypatch):
+    from gusset.makers import stock
 
-    with pytest.raises(RuntimeError, match="network access is off"):
-        sendcutsend.update()
+    monkeypatch.setenv("GUSSET_MAKER_DATA", str(tmp_path))
+    monkeypatch.delenv(stock.http.ORIGIN_ENV, raising=False)
+    for maker in ("oshcut", "rmfg", "sendcutsend"):
+        with pytest.raises(stock.Offline, match="network access is off"):
+            stock.refresh(maker)
+        assert stock.status(maker)["state"] == "not downloaded" and "network access is off" in stock.status(maker)["error"]
 
 
 def test_homegrown_shop(tmp_path, monkeypatch):

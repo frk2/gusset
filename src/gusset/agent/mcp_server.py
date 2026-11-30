@@ -30,7 +30,7 @@ INSTRUCTIONS = (
     "Gusset CAD project tools. Parts are build123d files with a provenance header "
     "(PART = made(by=<maker>, process=...)) built with their process's builder (PART.builder()); every build runs "
     "the process's DFM rules with the maker's stock, tooling and limits. Makers: makers, compare_makers, "
-    "set_maker, maker_quote (OSH Cut's and RMFG's live check and price, once the user allows it). assembly.py places component instances and connects them with joints "
+    "set_maker, maker_stock (each maker's stock age; refresh only when the user asks or it is missing), maker_quote (OSH Cut's and RMFG's live check and price, once the user allows it). assembly.py places component instances and connects them with joints "
     "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only. "
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
@@ -210,6 +210,16 @@ def build_server(backend=None) -> MCPServer:
         new maker's stock and tooling define the part, so DFM (and a sheet part's flat pattern) can change:
         report the DFM before and after. Only when the user agreed to the change."""
         return call("set_maker", part=part, maker=maker)
+
+    @server.tool(structured_output=True)
+    def maker_stock(action: str = "status", maker: str | None = None, user_asked: bool = False) -> dict[str, Any]:
+        """Each maker's stock as Gusset has it on this machine: state (up to date, stale, not downloaded,
+        failed with the reason, curated), source URL, last updated and age, counts. action="refresh" downloads
+        it from the maker's public source (maker=<id>, or every maker when omitted), rebuilds the project when a
+        maker its parts use changed, and reports gauges that changed. Refresh ONLY when the user asked you to
+        (then pass user_asked=true) or when a maker's stock is "not downloaded"; never to retry a failure on
+        your own."""
+        return call("maker_stock", action=action, maker=maker, user_asked=user_asked)
 
     @server.tool(structured_output=True)
     def maker_quote(part: str, maker: str | None = None, quantity: int = 1, refresh: bool = False) -> dict[str, Any]:

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from gusset import __version__, runtime
-from gusset.processes import data, oshcut
+from gusset.processes import data
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "packaging"))
@@ -101,30 +101,35 @@ def test_copy_example_leaves_caches_behind(tmp_path):
         runtime.copy_example("no_such_example", tmp_path)
 
 
-def test_stock_source_checkout_frozen_and_downloaded(monkeypatch, tmp_path):
-    """OSH Cut's list ships in a checkout and is downloaded in an installed build (its terms do not clearly
-    allow redistribution), into the maker data folder like SendCutSend's catalog."""
+def test_stock_is_downloaded_in_checkout_and_installed_build_alike(monkeypatch, tmp_path):
+    """No maker's stock ships, in a checkout or an installed build: it is read from the maker data folder (empty
+    until the first download), and only Gusset's curated JLCCNC data is packaged."""
+    from importlib import resources
+
     from gusset.makers import registry
 
-    monkeypatch.delenv(data.OSHCUT_RUNTIME_ENV, raising=False)
+    packaged = [p.name for p in resources.files("gusset.data").iterdir()]
+    assert not [n for n in packaged if n.startswith("stock_")] and "jlccnc.toml" in packaged
+    assert set(data.runtime_stock()) == {"stock_oshcut", "stock_rmfg", "stock_sendcutsend"}
     monkeypatch.setenv(data.MAKER_DATA_ENV, str(tmp_path / "makers"))
-    data.clear_caches()
-    assert data.stock_source()[0] == "bundled" and data.stock_status()["materials"] > 20
-    # an installed build before its first download: no OSH Cut stock, and the maker's data is "missing"
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    data.clear_caches()
-    try:
-        assert "stock_oshcut" in data.runtime_stock()
+    for frozen in (False, True):
+        monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+        data.clear_caches()
         assert data.stock_source()[0] == "missing" and data.load("stock_oshcut")["material"] == {}
-        assert data.maker_stock_source("oshcut").get("missing")
-        assert registry.reload()["oshcut"].runtime  # Settings -> Manufacturers offers Update for it
-        # after the first-use download the downloaded copy is read
-        dest = oshcut.stock_dir() / oshcut.FILE
+        assert data.maker_stock_source("rmfg").get("missing")
+        assert data.stock_source("stock_jlccnc")[0] == "curated" and data.load("stock_jlccnc")["material"]
+    try:
+        assert registry.reload()["oshcut"].runtime and not registry.get("jlccnc").runtime
+        dest = tmp_path / "makers" / "stock_oshcut.toml"
         dest.parent.mkdir(parents=True)
-        dest.write_text((REPO / "src/gusset/data/stock_oshcut.toml").read_text(encoding="utf-8"), encoding="utf-8")
+        dest.write_text((REPO / "tests/fixtures/stock/stock_oshcut.toml").read_text(encoding="utf-8"),
+                        encoding="utf-8")
         data.clear_caches()
         kind, path = data.stock_source()
         assert kind == "downloaded" and path == dest and data.stock_status()["materials"] > 20
+        dest.write_text("not = [toml", encoding="utf-8")  # edited by hand: read as not downloaded, never a crash
+        data.clear_caches()
+        assert data.load("stock_oshcut")["source"].get("broken")
     finally:
         monkeypatch.setattr(sys, "frozen", False, raising=False)
         data.clear_caches()
@@ -132,15 +137,13 @@ def test_stock_source_checkout_frozen_and_downloaded(monkeypatch, tmp_path):
 
 
 def test_bundle_check_flags_mcmaster_content(tmp_path):
-    from check_bundle import RUNTIME_STOCK_FILES, check
-
-    assert RUNTIME_STOCK_FILES == {f"{n}.toml" for n in data.RUNTIME_STOCK + data.INSTALLED_RUNTIME_STOCK}
+    from check_bundle import check
 
     app = tmp_path / "gusset"
     internal = app / "_internal"
     (internal / "gusset/data").mkdir(parents=True)
     (internal / "gusset/data/vendors.toml").write_text('[mcmaster]\nhomepage = "https://www.mcmaster.com"\n')
-    (internal / "gusset/data/stock_rmfg.toml").write_text("[source]\n")  # shipped stock is fine
+    (internal / "gusset/data/jlccnc.toml").write_text("[source]\n")  # Gusset's curated data is fine
     comp = internal / "examples/demo/components/screw"
     comp.mkdir(parents=True)
     (comp / "component.toml").write_text('[source]\nvendor = "library"\n[library]\n'
@@ -150,7 +153,9 @@ def test_bundle_check_flags_mcmaster_content(tmp_path):
     (internal / "somelib").mkdir()
     (internal / "somelib/table.csv").write_text("part,McMaster-Carr part number\n")
     (internal / "91290A115.STEP").write_text("ISO-10303-21;")
-    (internal / "gusset/data/stock_oshcut.toml").write_text("[source]\n")
+    for name in data.stock_files():
+        (internal / f"gusset/data/{name}.toml").write_text("[source]\n")
+    (internal / "gusset/data/stock_rmfg.meta.json").write_text("{}")
     bad = comp.parent / "mc"
     bad.mkdir()
     (bad / "component.toml").write_text('[source]\nvendor = "mcmaster"\n')
@@ -159,8 +164,8 @@ def test_bundle_check_flags_mcmaster_content(tmp_path):
     why = {f["why"].split(" (")[0] for f in findings}
     assert {"names McMaster outside Gusset's own data and modules", "CAD file outside the bundled examples",
             "an example component from McMaster-Carr"} <= why
-    stock = [f["file"] for f in findings if f["why"].startswith("a vendor stock snapshot")]
-    assert stock == ["gusset/data/stock_oshcut.toml"]  # stock_rmfg ships
+    stock = sorted(f["file"] for f in findings if f["why"].startswith("a maker's stock"))
+    assert stock == sorted([f"gusset/data/{n}.toml" for n in data.stock_files()] + ["gusset/data/stock_rmfg.meta.json"])
 
 
 def test_license_inventory_names_every_bundled_package():

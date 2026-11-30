@@ -36,9 +36,9 @@ hiddenimports = (
 )
 
 datas = [
-    # stock_oshcut.toml is left out: OSH Cut's terms do not clearly allow redistributing it, so an installed
-    # Gusset downloads it on first use (gusset/processes/oshcut.py)
-    *collect_data_files("gusset", excludes=["**/__pycache__/**", "**/stock_oshcut.toml"]),
+    # no maker's stock ships (gusset.makers.stock downloads it on first use); the exclude keeps a stray
+    # stock_<maker>.toml in a checkout's src/gusset/data out of the build, and check_bundle.py fails on one
+    *collect_data_files("gusset", excludes=["**/__pycache__/**", "**/stock_*.toml", "**/stock_*.meta.json"]),
     *collect_data_files("build123d"),
     *collect_data_files("bd_warehouse"),
     *collect_data_files("bd_materials"),

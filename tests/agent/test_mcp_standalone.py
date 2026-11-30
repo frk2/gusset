@@ -1,6 +1,7 @@
 """The MCP server without the app (as an interactive Claude Code session would use it)."""
 
 import asyncio
+import os
 import sys
 
 from tests.fake_claude import PLATE_CODE
@@ -12,7 +13,10 @@ def test_standalone_server_tools(demo_project):
 
     async def scenario():
         params = StdioServerParameters(
-            command=sys.executable, args=["-m", "gusset.agent.mcp_server"], env={"GUSSET_PROJECT": str(demo_project)}
+            command=sys.executable, args=["-m", "gusset.agent.mcp_server"],
+            env={"GUSSET_PROJECT": str(demo_project),  # and the tests' maker data (conftest), never the user's
+                 **{k: os.environ[k] for k in ("GUSSET_MAKER_DATA", "GUSSET_NO_NETWORK", "GUSSET_STOCK_AUTO",
+                                               "GUSSET_HOMEGROWN") if k in os.environ}},
         )
         async with Client(params) as client:
             names = {t.name for t in (await client.list_tools()).tools}

@@ -28,6 +28,7 @@ class Finding:
     unit: str = "mm"
     faces: list = field(default_factory=list)  # TopoDS faces of the final shape
     edges: list = field(default_factory=list)  # TopoDS edges of the final shape
+    action: str | None = None  # what the app offers for it: "refresh_stock:<maker>" (catalog not downloaded)
 
     def __post_init__(self) -> None:
         if self.rule not in RULES:
@@ -58,6 +59,8 @@ class Finding:
         if self.measured is not None or self.limit is not None:
             out["unit"] = self.unit
         out["refs"] = refs
+        if self.action:
+            out["action"] = self.action
         return out
 
 
@@ -159,8 +162,12 @@ class ProcessBuilder:
         m = self.maker
         if m is None or not m.stock or not data.maker_stock_source(m.id).get("missing"):
             return None
-        return (f"{m.name}'s catalog is not downloaded on this machine; update it in Settings -> Manufacturers "
-                f"(or `python -m gusset.makers update {m.id}`) so Gusset can check its stock")
+        return (f"{m.name}: catalog not downloaded on this machine, so Gusset cannot check its stock; Refresh it "
+                f"(Settings ▸ Manufacturers, or `python -m gusset.makers refresh {m.id}`)")
+
+    def stock_action(self) -> str | None:
+        """``refresh_stock:<maker>`` while the maker's stock is not downloaded."""
+        return f"refresh_stock:{self.maker.id}" if self.stock_missing() else None
 
     def maker_label(self) -> str:
         m = self.maker

@@ -7,25 +7,14 @@ name: Release
 #
 # A v* tag runs everything and creates the draft release. A manual run builds and tests on any
 # branch and keeps the installers on the run; it creates a draft release only with draft_release.
-# A pull request that changes the packaging or the code the installed app depends on to start runs
-# the same build, install, smoke test and uninstall (no release). GitHub can dispatch a workflow only
-# once it is on the default branch, so this is also how a branch tests a new version of this file.
+# Pull requests run build, install, smoke test and uninstall for affected installers (no release).
+# GitHub can dispatch a workflow only once it is on the default branch, so a PR that edits this
+# file checks both platforms.
 
 on:
   push:
     tags: ["v*"]
   pull_request:
-    paths:
-      - ".github/workflows/release.yml"
-      - "packaging/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - "src/gusset/runtime.py"
-      - "src/gusset/smoke.py"
-      - "src/gusset/qtenv.py"
-      - "src/gusset/kernel/**"
-      - "src/gusset/agent/**"
-      - "src/gusset/app/main.py"
   workflow_dispatch:
     inputs:
       draft_release:
@@ -51,7 +40,13 @@ env:
   UV_PYTHON_PREFERENCE: only-managed
 
 jobs:
+  scope:
+    name: Installer scope
+    uses: ./.github/workflows/ci-scope.yml
+
   version:
+    needs: scope
+    if: needs.scope.outputs.linux == 'true' || needs.scope.outputs.windows == 'true'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -69,7 +64,8 @@ jobs:
 
   linux:
     name: Ubuntu package (.deb, AppImage)
-    needs: version
+    needs: [scope, version]
+    if: needs.scope.outputs.linux == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -115,6 +111,12 @@ jobs:
           test -f /usr/share/icons/hicolor/256x256/apps/gusset.png
           test -f /etc/apparmor.d/gusset
           sudo aa-status 2>/dev/null | grep gusset || echo "AppArmor profiles not loaded on this runner"
+
+      - name: Serve the makers' saved stock sources (no CI step reaches a maker)
+        run: |
+          nohup python3 tests/fixtures/stock_server.py --port-file "$RUNNER_TEMP/stock-origin" > "$RUNNER_TEMP/stock-server.log" 2>&1 &
+          for i in $(seq 1 20); do test -s "$RUNNER_TEMP/stock-origin" && break; sleep 0.5; done
+          echo "GUSSET_STOCK_ORIGIN=$(cat "$RUNNER_TEMP/stock-origin")" >> "$GITHUB_ENV"
 
       - name: Smoke test the installed app (Xvfb, Mesa llvmpipe)
         env:
@@ -174,7 +176,8 @@ jobs:
 
   windows:
     name: Windows installer (Inno Setup)
-    needs: version
+    needs: [scope, version]
+    if: needs.scope.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -229,6 +232,14 @@ jobs:
           7z x "$env:RUNNER_TEMP\mesa3d-26.2.6-release-mingw.7z" -o"$env:RUNNER_TEMP\mesa" | Out-Null
           "GALLIUM_DRIVER=llvmpipe" | Out-File -FilePath $env:GITHUB_ENV -Append
           "GUSSET_OPENGL_DLL=$env:RUNNER_TEMP\mesa\x64\opengl32.dll" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Serve the makers' saved stock sources (no CI step reaches a maker)
+        shell: pwsh
+        run: |
+          $origin = Join-Path $env:RUNNER_TEMP "stock-origin"
+          Start-Process -FilePath python -ArgumentList "tests/fixtures/stock_server.py", "--port-file", $origin -WindowStyle Hidden
+          for ($i = 0; $i -lt 20 -and -not (Test-Path $origin); $i++) { Start-Sleep -Milliseconds 500 }
+          "GUSSET_STOCK_ORIGIN=$(Get-Content $origin)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Smoke test the installed app
         shell: pwsh

@@ -113,8 +113,7 @@ class Maker:
         from ..processes import data
 
         src = data.maker_stock_source(self.id)
-        return {"stock": self.stock, "runtime": self.runtime or bool(src.get("downloaded")),
-                "missing": bool(src.get("missing")),
+        return {"stock": self.stock, "runtime": self.runtime, "missing": bool(src.get("missing")),
                 "fetched": src.get("fetched"), "url": src.get("url")}
 
     def to_dict(self) -> dict[str, Any]:

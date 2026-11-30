@@ -236,7 +236,7 @@ class MakerToolsMixin:
     def update_maker_data(self, maker: str) -> dict[str, Any]:
         """Download a maker's catalog on this machine (SendCutSend), when the user asks for it."""
         m = registry.get(maker)
-        if m is None or not (m.runtime or m.table.get("catalog_url")):
+        if m is None or not m.runtime:
             raise self._error(f"{maker!r} has no data to download; its data ships with Gusset")
         if m.id == "sendcutsend":
             from . import sendcutsend

@@ -11,7 +11,7 @@ does). For the makers that quote on their own site, "Get quote ↗" exports the 
 (``quote_files``) and opens their upload page.
 
 ``ManufacturerSettingsDialog`` lists the makers (what they make, where their data comes from and
-when it was fetched; a newer SendCutSend catalog is downloaded here, on the user's request) and edits the
+when it was fetched; SendCutSend's catalog is downloaded here, on the user's request) and edits the
 Homegrown shop: the user's machines from the templates in ``data/machines.toml``.
 """
 
@@ -606,8 +606,8 @@ class ManufacturerSettingsDialog(QDialog):
         bar.addStretch(1)
         self.update_scs = QPushButton("Update SendCutSend catalog")
         self.update_scs.setObjectName("updateSendCutSend")
-        self.update_scs.setToolTip("Downloads SendCutSend's latest public agent catalog (sendcutsend-catalog.json "
-                                   "and -specs.json) to this machine; it replaces the copy Gusset ships.")
+        self.update_scs.setToolTip("Downloads SendCutSend's public agent catalog (sendcutsend-catalog.json and "
+                                   "-specs.json) to this machine; SendCutSend's terms bar shipping it with Gusset.")
         self.update_scs.clicked.connect(self._update_scs)
         bar.addWidget(self.update_scs)
         pl.addLayout(bar)

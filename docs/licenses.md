@@ -74,8 +74,8 @@ AI crawlers disallowed). **Nothing grants or forbids redistributing the list: it
 So, as the M6 brief says for that case: **the installers do not ship the snapshot.** An installed Gusset downloads
 the list from OSH Cut on first use (in the background at first start) and on demand (Settings ▸ Refresh OSH Cut
 stock, or Settings ▸ Manufacturers ▸ Update) into Gusset's maker data folder (Linux `~/.config/gusset/makers/`,
-Windows `%APPDATA%\Gusset\makers\`, where a newer SendCutSend catalog the user downloads also lives), with the same code as the script
-(`gusset/processes/oshcut.py`). In an installed build `stock_oshcut` is runtime stock
+Windows `%APPDATA%\Gusset\makers\`, next to SendCutSend's downloaded catalog), with the same code as the script
+(`gusset/processes/oshcut.py`). In an installed build `stock_oshcut` is runtime stock like SendCutSend's
 (`data.runtime_stock()`); until it has downloaded, OSH Cut's stock findings say its catalog is not downloaded. A
 checkout keeps the snapshot in `gusset/data` for development and tests. `packaging/check_bundle.py` fails a build that
 contains `stock_oshcut.toml` or `stock_sendcutsend.toml`. If OSH Cut confirms in writing that the list may ship,
@@ -83,9 +83,7 @@ remove `stock_oshcut` from `INSTALLED_RUNTIME_STOCK` and its exclude in `packagi
 
 The Manufacturers milestone (PR #10) ships stock snapshots for RMFG (`stock_rmfg.toml`, from its public manufacturing
 rules) and JLCCNC (`stock_jlccnc.toml`, numeric limits curated from its public guidelines); their redistribution
-terms were not part of this check (see that PR's notes). SendCutSend's catalog (`stock_sendcutsend.toml`,
-converted from its public agent JSON by `scripts/sendcutsend_stock.py`) ships too since M7 PR 2: Faraz decided not
-to ask SendCutSend for written permission first, although its terms bar reproducing the service without it.
+terms were not part of this check (see that PR's notes), and SendCutSend's catalog is downloaded, never shipped.
 
 ## McMaster-Carr
 

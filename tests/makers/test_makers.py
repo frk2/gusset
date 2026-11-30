@@ -63,9 +63,7 @@ def test_compare_ranks_makers_for_sheet():
     assert by["oshcut"]["verdict"] == "ok" and by["oshcut"]["tooling"]["radius"] == pytest.approx(1.6, abs=1e-3)
     assert by["rmfg"]["verdict"] == "check"  # its 1.6 mm tooling is estimated
     assert by["jlccnc"]["verdict"] == "no" and by["jlccnc"]["nearest"] == [1.5, 2.0]
-    # SendCutSend's shipped catalog: its 0.063" 5052 with its own tooling
-    assert by["sendcutsend"]["verdict"] == "ok" and by["sendcutsend"]["stock"] == '0.063"'
-    assert by["sendcutsend"]["tooling"]["radius"] == pytest.approx(0.889) and by["sendcutsend"]["tooling"]["max_angle"] == 130
+    assert by["sendcutsend"]["verdict"] == "check"  # its catalog is not downloaded in tests
     assert by["jlc3dp"]["verdict"] == "no"
     assert [r["verdict"] for r in rows] == sorted((r["verdict"] for r in rows), key=compare.VERDICTS.index)
 
@@ -100,31 +98,7 @@ def test_sendcutsend_catalog_converts(tmp_path, monkeypatch):
     finally:
         monkeypatch.undo()
         data.clear_caches()
-    # without a download: the shipped catalog (scripts/sendcutsend_stock.py), not a downloaded one
-    src = data.maker_stock_source("sendcutsend")
-    assert not src.get("missing") and not src.get("downloaded") and src["generated_at"]
-    assert data.sheet_limits("5052-H32", 1.6, "sendcutsend")["gauge"]["id"] == "ALU-063"
-
-
-def test_a_downloaded_sendcutsend_catalog_replaces_the_shipped_one(tmp_path, monkeypatch):
-    from gusset.makers import registry, sendcutsend
-
-    assert registry.get("sendcutsend").stock_status()["runtime"] is False  # built in
-    text = sendcutsend.convert(json.loads((FIX / "sendcutsend" / "catalog.json").read_text()),
-                               json.loads((FIX / "sendcutsend" / "specs.json").read_text()), fetched="2026-01-02")
-    assert "downloaded = true" in text and "replaces the" in text
-    shipped = sendcutsend.convert(json.loads((FIX / "sendcutsend" / "catalog.json").read_text()),
-                                  json.loads((FIX / "sendcutsend" / "specs.json").read_text()), shipped=True)
-    assert "downloaded = true" not in shipped and "scripts/sendcutsend_stock.py" in shipped
-    (tmp_path / sendcutsend.FILE).write_text(text, encoding="utf-8")
-    monkeypatch.setenv("GUSSET_MAKER_DATA", str(tmp_path))
-    data.clear_caches()
-    try:
-        st = registry.get("sendcutsend").stock_status()
-        assert st["runtime"] is True and st["fetched"] == "2026-01-02"
-    finally:
-        monkeypatch.undo()
-        data.clear_caches()
+    assert data.maker_stock_source("sendcutsend").get("missing")
 
 
 def test_sendcutsend_update_never_fetches_in_tests():

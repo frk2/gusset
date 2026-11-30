@@ -8,7 +8,7 @@ No account or user data is sent.
 OSH Cut's published terms neither grant nor forbid redistributing this list (checked 2026-11-29, see
 docs/licenses.md), so Gusset's installers do not ship it: an installed Gusset downloads it on first use
 and on demand (Settings > Refresh OSH Cut stock, or Settings > Manufacturers > Update) into Gusset's maker
-data folder, where a newer SendCutSend catalog the user downloads also goes (``data.runtime_stock``). A checkout keeps the generated
+data folder, the same place as SendCutSend's downloaded catalog (``data.runtime_stock``). A checkout keeps the generated
 snapshot in ``gusset/data`` for development and tests (``scripts/oshcut_stock.py`` refreshes it).
 """
 
@@ -33,7 +33,7 @@ class StockError(RuntimeError):
 
 def stock_dir() -> Path:
     """Where the downloaded list lives: Gusset's maker data folder (``data.maker_data_dir()``,
-    ``GUSSET_MAKER_DATA`` overrides)."""
+    ``GUSSET_MAKER_DATA`` overrides), next to SendCutSend's."""
     from .data import maker_data_dir
 
     return maker_data_dir()

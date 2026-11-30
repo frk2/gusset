@@ -19,9 +19,9 @@ from PySide6.QtCore import QUrl
 from .theme import ACCENT, ACCENT_TINT, BORDER_SOFT, ERROR, MUTE, OK, ON_ACCENT, WARN
 
 STATUS_TEXT = {"open": "Staging…", "proposed": "Proposed", "changes": "Changes requested", "applied": "Applied",
-               "undone": "Undone", "rejected": "Rejected", "failed": "Failed"}
-STATUS_COLOR = {"open": MUTE, "proposed": ACCENT, "changes": WARN, "applied": OK, "undone": MUTE, "rejected": MUTE,
-                "failed": ERROR}
+               "undone": "Undone", "reverted": "Reverted", "rejected": "Rejected", "failed": "Failed"}
+STATUS_COLOR = {"open": MUTE, "proposed": ACCENT, "changes": WARN, "applied": OK, "undone": MUTE, "reverted": MUTE,
+                "rejected": MUTE, "failed": ERROR}
 PICTURE = (480, 320)  # rendered size; shown at about half that in the chat
 
 
@@ -333,6 +333,9 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
         actions.append(("preview", "Preview"))
     elif status == "applied":
         footer = f'<p style="color:{MUTE}">One undoable step: Edit ▸ Undo (Ctrl+Z) takes it back.</p>'
+    elif status == "reverted":
+        footer = (f'<p style="color:{MUTE}">A later Revert to took this back; undoing that revert brings it '
+                  'back.</p>')
     footer += buttons(tid, actions)
     foot = f'</td></tr><tr><td style="border-top:1px solid {BORDER_SOFT}">{footer}' if footer else ""
     return head + "".join(body) + foot + "</td></tr></table>"

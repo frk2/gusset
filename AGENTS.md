@@ -60,8 +60,9 @@ src/gusset/
                     viewer finishes (appearance.toml)
   makers/           manufacturers: the Maker interface (base.py), registry (built-ins + entry points), Homegrown
                     shops (homegrown.py), compare_makers (compare.py), every maker's stock downloaded on the
-                    user's machine (stock/: one StockSource per maker, the HTTP client, state, refresh), service
-                    tools (tools.py), CLI (python -m gusset.makers)
+                    user's machine (stock/: one StockSource per maker, the HTTP client, state, refresh), live
+                    checks, quotes and carts (live.py: opt-in, cache, the one HTTP request; oshcut_api.py,
+                    rmfg_api.py), service tools (tools.py), CLI (python -m gusset.makers)
 scripts/stock_snapshot.py refreshes the test snapshots in tests/fixtures/stock/ from the makers (run by hand)
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
   project.py        project folder format (and staging overlays), static part-header checks
@@ -99,10 +100,10 @@ examples/joints_zoo/     all five joint types
 examples/assembly_problems/ every assembly check fires
 examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a swinging lever: bridge it
 examples/catalog_demo/   a NEMA 17 on a sheet bracket, coupling, shaft in two 608s, 2020 rail, an imported STEP
-tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, test shop), stock (downloaders
-                    against the local stand-in of the makers' sources), assembly, bridge,
-                    catalog, vendors (mock McMaster API, fake addon), gl
-                    (render), ui (pytest-qt), agent (mock CLI), live, package (the frozen build)
+tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, test shop, mock OSH Cut and RMFG
+                    APIs), stock (downloaders against the local stand-in of the makers' sources), assembly,
+                    bridge, catalog, vendors (mock McMaster API, fake addon), gl (render), ui (pytest-qt), agent
+                    (mock CLI), live, package (the frozen build)
 ```
 
 ## Rules
@@ -119,8 +120,12 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   `tests/fixtures/stock/` (`scripts/stock_snapshot.py`) and serve sources from `tests/fixtures/stock_server.py`.
   A downloader reads only a public source the maker publishes for tools or agents (terms and robots.txt checked);
   otherwise the maker's numbers are Gusset's curated data (`data/jlccnc.toml`, docs/licenses.md).
-  SendCutSend's catalog is never committed: its tests use the synthetic fixture. Only `makers/stock/http.py`
-  fetches from a maker, and no test or CI step does. Nothing places an order, checks out or pays. Homegrown checks the user's machines
+  SendCutSend's catalog is never committed: its tests use the synthetic fixture. Two places reach a maker: `makers/stock/http.py`
+  (stock) and `makers/live.py`'s `request()`, the only way to OSH Cut's and RMFG's APIs, used only after the user
+  allowed that maker for the project (`.gusset/makers/consent.json`; the agent never sets it). Only the user's
+  click prepares a cart (`prepare_cart` is not an agent tool). Nothing places an order, checks out, pays, creates
+  an account or accepts terms; RMFG's project key lives only in the OS keyring. No test or CI step contacts a
+  maker (`tests/fixtures/mock_makers.py`, the stock stand-in, `GUSSET_NO_NETWORK`). Homegrown checks the user's machines
   (`<config>/homegrown.toml`, or a project's `[[homegrown.machine]]`); tests use
   `tests/fixtures/makers/homegrown.toml`.
 - The agent is the user's Claude Code subscription through the installed `claude` CLI. Never set,

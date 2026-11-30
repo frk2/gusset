@@ -70,6 +70,8 @@ def table(d: dict[str, Any]) -> str:
             continue
         if isinstance(v, bool):
             parts.append(f"{k} = {'true' if v else 'false'}")
+        elif k == "id" and isinstance(v, int):
+            parts.append(f"{k} = {v}")  # a maker's own id (OSH Cut's), for its live check and cart
         elif isinstance(v, (int, float)):
             parts.append(f"{k} = {num(v)}")
         elif isinstance(v, str):

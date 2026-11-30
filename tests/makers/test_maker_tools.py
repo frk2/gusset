@@ -1,7 +1,7 @@
 """The maker tools of the project service on the demo project: compare_makers builds a part at every
 maker in staging (parts/ never changes), set_maker is one undoable step that changes the part's DFM,
-and the agent tools and prompt carry makers. Plus the guard that no code reaches a maker's site but
-the SendCutSend updater (run only on the user's request)."""
+and the agent tools and prompt carry makers. Plus the guard that no code reaches a maker but the
+stock client (makers/stock/http.py) and the live request (after the user's OK)."""
 
 import json
 import re
@@ -103,9 +103,11 @@ def test_agent_tools_and_prompt_carry_makers():
     assert all('made(by="' in src for src in EXAMPLES.values())
 
 
-def test_only_the_stock_client_reaches_a_maker():
-    """No code fetches from a maker except the stock downloaders, and they all go through one HTTP client
-    (makers/stock/http.py: a plain User-Agent, conditional requests, GUSSET_NO_NETWORK, the tests' origin)."""
+def test_only_the_stock_client_and_the_live_request_reach_a_maker():
+    """Two places reach a maker: the stock downloaders, all through one HTTP client (makers/stock/http.py: a
+    plain User-Agent, conditional requests, GUSSET_NO_NETWORK, the tests' origin), and makers/live.py's
+    request() (OSH Cut's and RMFG's APIs, after the user allowed it for the project; refused but for the
+    loopback under GUSSET_NO_NETWORK)."""
     hosts = re.compile(r"oshcut\.com|rmfg\.com|sendcutsend\.com|jlccnc\.com|jlc3dp\.com|jlcpcb\.com")
     fetch = re.compile(r"urlopen|requests\.|httpx|QNetworkAccessManager|urllib\.request")
     offenders = []
@@ -113,4 +115,4 @@ def test_only_the_stock_client_reaches_a_maker():
         text = path.read_text(encoding="utf-8")
         if fetch.search(text) and (hosts.search(text) or "makers" in path.parts):
             offenders.append(path.relative_to(REPO).as_posix())
-    assert sorted(offenders) == ["src/gusset/makers/stock/http.py"], offenders
+    assert sorted(offenders) == ["src/gusset/makers/live.py", "src/gusset/makers/stock/http.py"], offenders

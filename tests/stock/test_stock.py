@@ -69,6 +69,11 @@ def test_first_download_of_every_maker(maker_dir, server):
     assert out["oshcut"]["materials"] >= 3 and out["oshcut"]["tube"] >= 2 and out["rmfg"]["sheet"] >= 6
     osh = data.load("stock_oshcut")["material"]
     assert any(t.get("bends") for m in osh.values() for t in m.get("tube", []))  # OSH Cut's bend tooling
+    # OSH Cut's own ids (material_sheet_id, material_tube_id) for its live check and cart (makers/oshcut_api.py)
+    rows = [r for m in osh.values() for key in ("sheet", "tube") for r in m.get(key, [])]
+    assert rows and all(isinstance(r["id"], int) for r in rows)
+    rmfg = [r for m in data.load("stock_rmfg")["material"].values() for r in m.get("sheet", []) + m.get("tube", [])]
+    assert rmfg and all(r.get("id") for r in rmfg)  # RMFG's catalog ids
     assert data.sheet_limits("5052-H32", 1.6, "sendcutsend")["gauge"]["id"] == "ALU-063"
     assert stock.due() == [] and stock.missing() == []
     # a plain User-Agent, nothing else about the user: no cookies, no account, no contact

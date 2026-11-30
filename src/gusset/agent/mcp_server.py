@@ -30,7 +30,7 @@ INSTRUCTIONS = (
     "Gusset CAD project tools. Parts are build123d files with a provenance header "
     "(PART = made(by=<maker>, process=...)) built with their process's builder (PART.builder()); every build runs "
     "the process's DFM rules with the maker's stock, tooling and limits. Makers: makers, compare_makers, "
-    "set_maker, maker_stock (each maker's stock age; refresh only when the user asks or it is missing). assembly.py places component instances and connects them with joints "
+    "set_maker, maker_stock (each maker's stock age; refresh only when the user asks or it is missing), maker_quote (OSH Cut's and RMFG's live check and price, once the user allows it). assembly.py places component instances and connects them with joints "
     "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only. "
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
@@ -220,6 +220,16 @@ def build_server(backend=None) -> MCPServer:
         (then pass user_asked=true) or when a maker's stock is "not downloaded"; never to retry a failure on
         your own."""
         return call("maker_stock", action=action, maker=maker, user_asked=user_asked)
+
+    @server.tool(structured_output=True)
+    def maker_quote(part: str, maker: str | None = None, quantity: int = 1, refresh: bool = False) -> dict[str, Any]:
+        """The maker's own manufacturability check and price for a part, live from OSH Cut's or RMFG's API
+        (default: the part's maker). Gusset sends the part's STEP only once the user has allowed that maker
+        for this project; Gusset asks them itself the first time (outside the app: tell the user). Cached
+        until the part changes (cached, stale). Report every finding (findings, with the maker's wording)
+        and the price per lead time (price.options, US dollars, before shipping and tax). Never orders:
+        carts are the user's to prepare in the maker dialog. Other makers quote on their own site."""
+        return call("maker_quote", part=part, maker=maker, quantity=quantity, refresh=refresh)
 
     @server.tool(structured_output=True)
     def define_material(name: str, family: str | None = None, processes: list[str] | None = None,

@@ -29,8 +29,11 @@ Steps (each one a pytest group or a direct check):
   makers      every maker's data loads (OSH Cut and RMFG from the test snapshots in tests/fixtures/stock,
               JLCCNC curated; SendCutSend converted from a synthetic fixture); each maker's own tooling for
               one gauge; the ranking of compare_makers; a part built at every maker in staging; set_maker as
-              one undoable step; Homegrown shops (user and project); made(by=) required and checked; no code
-              but the stock client reaches a maker
+              one undoable step; Homegrown shops (user and project); made(by=) required and checked; live
+              checks, quotes and carts at OSH Cut and RMFG against local mocks (nothing sent before the user
+              allows it, cached by the part's hash and stale when it changes, carts only by the user, never a
+              checkout); Get quote exports; no code but the stock client and live.request() reaches a maker,
+              and that one refuses every host but the loopback offline
   stock       every maker's stock downloaded from a local stand-in of its public source (never the maker):
               first download, 304 Not Modified, an unchanged source, the stale refresh on start (the age is a
               setting), offline and broken sources keeping the last good copy, the parsers failing loudly, the

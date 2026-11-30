@@ -78,3 +78,99 @@ def test_manufacturer_settings(qtbot, demo_project, fake_cli, evidence_dir, tmp_
     dlg.tabs.setCurrentWidget(dlg.shop)
     dlg.save()
     assert 'template = "voron_2_4_350"' in shop.read_text(encoding="utf-8")
+
+
+def test_maker_dialog_live_check_cart_and_get_quote(qtbot, demo_project, fake_cli, evidence_dir, oshcut_api,
+                                                     rmfg_api, monkeypatch):
+    """Check live asks first (once per project and maker), shows the maker's findings and price; Prepare cart
+    opens the maker's cart page (never checks out); Get quote ↗ exports the files and opens the upload page.
+    The agent's maker_quote asks the user through the same prompt and waits for the answer."""
+    from gusset.app import maker_dialog
+    from tests.fixtures.mock_makers import NARROW
+
+    asked = []
+    monkeypatch.setattr(maker_dialog, "ask_live_consent",
+                        lambda parent, name, part: asked.append((name, part)) or True)
+    oshcut_api.findings = [NARROW]
+    w = open_window(qtbot, demo_project)
+    w.tree.setCurrentItem(w.tree.rows["bracket"])
+    w.process_panel._on_link("maker:change")
+    dlg = w.maker_dialog
+    opened = []
+    dlg.open_url = opened.append
+    qtbot.waitUntil(lambda: dlg.table.rowCount() == 6, timeout=120000)
+    names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(6)]
+    assert dlg.table.item(names.index("OSH Cut"), 6).text() == "live · Check live"
+    assert dlg.check.isVisible() and dlg.cart.isVisible() and not dlg.getquote.isVisible()
+    assert "it asks first" in dlg.detail.text()
+    dlg.check.click()
+    qtbot.waitUntil(lambda: "oshcut" in dlg.live, timeout=60000)
+    assert asked == [("OSH Cut", "bracket")]
+    assert dlg.table.item(names.index("OSH Cut"), 6).text() == "$10.35 standard"
+    assert "Narrow features" in dlg.detail.text() and "Standard $10.35" in dlg.detail.text()
+    assert "are on for this project" in dlg.detail.text()
+    dlg.resize(1280, 560)
+    qtbot.wait(100)
+    dlg.grab().save(str(evidence_dir / "ui-maker-live-oshcut.png"))
+    # RMFG: its own consent, then its quote
+    dlg.table.selectRow(names.index("RMFG"))
+    dlg.check.click()
+    qtbot.waitUntil(lambda: "rmfg" in dlg.live, timeout=60000)
+    assert asked[-1] == ("RMFG", "bracket") and "$18.50" in dlg.table.item(names.index("RMFG"), 6).text()
+    # Prepare cart: the quantities dialog, then the cart page opens; Gusset never checks out
+    dlg.table.selectRow(names.index("OSH Cut"))
+    monkeypatch.setattr(maker_dialog.CartDialog, "exec", lambda self: maker_dialog.QDialog.DialogCode.Accepted)
+    dlg.cart.click()
+    qtbot.waitUntil(lambda: any(u.startswith("https://app.oshcut.com/cart/") for u in opened), timeout=60000)
+    assert "cart ready" in dlg.detail.text() and "never checks out" in dlg.detail.text()
+    assert sorted(p["name"] for g, c in oshcut_api.carts.items() if g == dlg.cart_result["cart"] for p in c) == [
+        "bracket", "handle"]
+    qtbot.wait(50)
+    dlg.grab().save(str(evidence_dir / "ui-maker-cart-oshcut.png"))
+    # Get quote ↗ at SendCutSend: files exported, the folder and the upload page open
+    dlg.table.selectRow(names.index("SendCutSend"))
+    assert dlg.getquote.isVisible() and not dlg.check.isVisible()
+    dlg.getquote.click()
+    qtbot.waitUntil(lambda: "https://app.sendcutsend.com/" in opened, timeout=60000)
+    assert (demo_project / "exports" / "sendcutsend" / "bracket.step").is_file()
+    assert any(u.startswith("file://") and u.endswith("/exports/sendcutsend") for u in opened)
+    qtbot.wait(50)
+    dlg.grab().save(str(evidence_dir / "ui-maker-get-quote.png"))
+    # turn live checks off from the dialog
+    dlg.table.selectRow(names.index("OSH Cut"))
+    dlg._on_link("live:off")
+    assert w.controller.service.live_consent()["oshcut"] is False
+    dlg.reject()
+    # the agent's maker_quote: the app asks the user (the window's prompt) and records the answer
+    w.controller.service.set_live_consent("rmfg", None)
+    w.controller.consent_prompt = lambda name, part: asked.append(("agent", name, part)) or False
+    with pytest.raises(Exception, match="did not allow sending geometry to RMFG"):
+        w.controller.call_tool("maker_quote", {"part": "bracket", "maker": "rmfg", "refresh": True})
+    assert asked[-1] == ("agent", "RMFG", "bracket") and w.controller.service.live_consent()["rmfg"] is False
+
+
+def test_live_consent_prompt(qtbot, evidence_dir):
+    """The question asked once per project and maker before any geometry leaves the machine."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from gusset.app.maker_dialog import ask_live_consent
+
+    seen = {}
+
+    def answer(click: str):
+        box = QApplication.activeModalWidget()
+        if not isinstance(box, QMessageBox):
+            QTimer.singleShot(50, lambda: answer(click))
+            return
+        seen["title"], seen["text"] = box.windowTitle(), box.text() + box.informativeText()
+        if click == "Allow for this project":
+            box.grab().save(str(evidence_dir / "ui-live-consent.png"))
+        next(b for b in box.buttons() if b.text() == click).click()
+
+    QTimer.singleShot(50, lambda: answer("Allow for this project"))
+    assert ask_live_consent(None, "OSH Cut", "bracket") is True
+    assert seen["title"] == "Send geometry to OSH Cut?" and "Nothing is ordered" in seen["text"]
+    assert "the agent cannot change it" in seen["text"]
+    QTimer.singleShot(50, lambda: answer("Not now"))
+    assert ask_live_consent(None, "RMFG", None) is False

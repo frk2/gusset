@@ -270,6 +270,7 @@ class MainWindow(QMainWindow):
         self.vendor_docks: dict[str, QDockWidget] = {}
         self._vendor_parts: set[tuple[str, str, str]] | None = None
         c.vendor_browser = self.open_vendor_browser
+        c.consent_prompt = self.ask_live_consent
         self.agent.variants.previewChanged.connect(self.preview_variant)
         self.agent.variants.applyRequested.connect(self.apply_variant)
         self.agent.sendRequested.connect(self.send_message)
@@ -990,6 +991,11 @@ class MainWindow(QMainWindow):
             return [p.to_dict() for p in v.search(query, 8)]
 
         self.controller.run_async(run, busy=f"Searching {vendor}…", on_done=sec.set_results)
+
+    def ask_live_consent(self, maker_name: str, part: str | None) -> bool:
+        from .maker_dialog import ask_live_consent
+
+        return ask_live_consent(self, maker_name, part)
 
     def show_maker_dialog(self, part: str) -> None:
         """The maker chip's Change…: rank the makers for the part and switch it (one undoable step)."""

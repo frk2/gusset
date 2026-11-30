@@ -16,11 +16,13 @@ from .qtenv import prepare_qt_platform
 
 def render_project(root: str | Path, out: str | Path, view: str = "iso", width: int = 800, height: int = 600,
                    select: list[str] | None = None, joints: dict | None = None, glyphs: bool = True,
-                   ghost: dict | None = None, loose: bool = False) -> dict:
+                   ghost: dict | None = None, loose: bool = False, task: str | None = None,
+                   mode: str = "overlay") -> dict:
     """Render ``root`` to ``out`` with the assembly posed at its joint values (``joints`` poses
-    some at other values: {name: value}), optionally with a bridge variant's ``ghost``. Parts that
-    are not in the assembly are left out unless ``loose``. Must run where a QApplication exists
-    or can be created."""
+    some at other values: {name: value}), optionally with a bridge variant's ``ghost``, or a whole
+    ``task``'s diff ("T-3": its last revision, ``taskdiff.load_spec``) in ``mode`` (overlay, before
+    or after) with the rest dimmed. Parts that are not in the assembly are left out unless ``loose``.
+    Must run where a QApplication exists or can be created."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
@@ -53,6 +55,12 @@ def render_project(root: str | Path, out: str | Path, view: str = "iso", width: 
     if ghost:
         core.set_ghost(ghost)
     core.set_view(view)
+    if task:
+        from .taskdiff import load_spec
+
+        spec = load_spec(root, task)
+        core.set_diff(dict(spec, mode=mode, context=0.85), redraw=False)
+        core.fit_diff(redraw=False, margin=0.08)
     for name in select or []:
         widget.select_body(name, add=True)
     path = core.render_png(out, width, height)
@@ -97,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ghost", help="JSON file with a bridge variant's ghost (propose_bridge)")
     p.add_argument("--loose", action="store_true", help="also show parts that are not in the assembly")
     p.add_argument("--diff", help="JSON file with a part diff to render instead of the project (versions.version_spec)")
+    p.add_argument("--task", help="a task id (T-3): its whole diff over the project, the rest dimmed")
+    p.add_argument("--mode", default="overlay", choices=("overlay", "before", "after"), help="with --task")
     args = p.parse_args(argv)
     if args.diff:
         prepare_qt_platform()
@@ -111,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     prepare_qt_platform()
     ghost = json.loads(Path(args.ghost).read_text(encoding="utf-8")) if args.ghost else None
     info = render_project(args.project, args.out, args.view, args.width, args.height, args.select, joints or None,
-                          not args.no_glyphs, ghost, args.loose)
+                          not args.no_glyphs, ghost, args.loose, args.task, args.mode)
     print(json.dumps({k: v for k, v in info.items() if k != "gl"} | {"renderer": info["gl"].get("GLdevice")}))
     return 0
 

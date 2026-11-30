@@ -1575,6 +1575,8 @@ class MainWindow(QMainWindow):
             self.agent_dock.show()
             self.agent_dock.raise_()
             self.agent.scroll_to_task(task_id)
+        elif action == "taskdiff":
+            self.show_task_diff(task_id)
         elif action in ("diff", "markup") and "/" in task_id:
             tid, part = task_id.split("/", 1)
             then = (lambda: self.mark_up(tid if tasks.open_id == tid else None)) if action == "markup" else None
@@ -1642,6 +1644,9 @@ class MainWindow(QMainWindow):
         bar.modeChanged.connect(self.set_diff_mode)
         bar.contextChanged.connect(self._set_diff_context)
         bar.versionsPicked.connect(lambda a, b: self.diff and self.show_part_diff(self.diff["part"], a=a, b=b))
+        bar.scopeChanged.connect(self._diff_scope)
+        self.diff_side.partClicked.connect(lambda part: self.diff and self.show_part_diff(
+            part, task=self.diff.get("task"), rev=self.diff.get("rev")))
         bar.markupRequested.connect(self._diff_markup)
         bar.exitRequested.connect(self.exit_diff)
         self.diff_side.versionClicked.connect(self._diff_version_clicked)
@@ -1681,7 +1686,8 @@ class MainWindow(QMainWindow):
             if open_task and not self.controller.previewing:
                 self.controller.set_preview(True)
             what = "the project → staged" if open_task else "before → after"
-            self._enter_diff({"part": part, "task": task, "rev": spec.get("rev"), "a": None, "b": None}, spec,
+            self._enter_diff({"part": part, "task": task, "rev": spec.get("rev"), "a": None, "b": None,
+                              "scope": "part"}, spec,
                              f"<b>Diff {html_escape(part)}</b> · {task} rev {spec.get('rev')}: {what}", timeline, then)
             return
         if store is None or (len(timeline) < 2 and a is None):
@@ -1701,6 +1707,40 @@ class MainWindow(QMainWindow):
         self.controller.run_async(store.diff, service.kernel, part, a, b, busy=f"Comparing versions of {part}…",
                                   on_done=done)
 
+    def show_task_diff(self, task: str, rev: int | None = None, then=None) -> None:
+        """Show a whole task's diff: every part it touched before and after where the assembly puts it, the
+        instances the assembly added, removed or moved, and the assembly's changes as pins numbered as in the
+        report; the rest of the assembly dimmed. An open task is previewed, so the rest is its staged project."""
+        tasks = self.controller.tasks
+        if tasks is None or self.viewer.core is None:
+            return
+        try:
+            spec = tasks.task_diff_spec(task, rev)
+            status = tasks.get(task)["status"]
+        except Exception as exc:  # noqa: BLE001 - a task with nothing proposed
+            self.statusBar().showMessage(str(exc), 8000)
+            return
+        open_task = status in ("open", "proposed", "changes") and tasks.open_id == task
+        if open_task and not self.controller.previewing:
+            self.controller.set_preview(True)
+        n = len(spec["parts"])
+        extra = sum(1 for g in spec["groups"] if g.get("part") == "assembly")
+        what = f"{n} part{'s' if n != 1 else ''}" + (f", {extra} in assembly" if extra else "")
+        self._enter_diff({"part": None, "task": task, "rev": spec["rev"], "a": None, "b": None, "scope": "task"},
+                         spec, f"<b>Diff {html_escape(task)}</b> rev {spec['rev']} · {what}", [], then)
+
+    def _diff_scope(self, scope: str) -> None:
+        """The bar's Part and Whole task, on a task's diff."""
+        d = self.diff
+        if d is None or not d.get("task") or scope == d.get("scope"):
+            return
+        if scope == "task":
+            self.show_task_diff(d["task"], d.get("rev"))
+            return
+        parts = (d.get("spec") or {}).get("parts") or []
+        if parts:
+            self.show_part_diff(d.get("last_part") or parts[0]["name"], task=d["task"], rev=d.get("rev"))
+
     def _enter_diff(self, state: dict[str, Any], spec: dict[str, Any], title: str,
                     timeline: list[dict[str, Any]], then=None) -> None:
         core = self.viewer.core
@@ -1710,16 +1750,26 @@ class MainWindow(QMainWindow):
         if first:
             self._diff_camera = core.camera()
         mode = (self.diff or {}).get("mode", "overlay")
+        if mode == "side" and state.get("scope") == "task":
+            mode = "overlay"  # side by side is for one part
         context = (self.diff or {}).get("context", 1.0 - self.diff_bar.context.value() / 100.0)
-        self.diff = dict(state, mode=mode, context=context, spec=spec)
+        last = state.get("part") or (self.diff or {}).get("last_part")
+        self.diff = dict(state, mode=mode, context=context, spec=spec, last_part=last)
         self.diff_bar.set_title(title)
         self.diff_bar.set_mode(mode)
+        self.diff_bar.set_scope(state.get("scope"))
         self.diff_bar.set_versions(timeline, state.get("a"), state.get("b"))
-        self.diff_side.set_versions(timeline, state.get("a"), state.get("b"))
+        if state.get("scope") == "task":
+            self.diff_side.set_parts(spec.get("parts") or [])
+        else:
+            self.diff_side.set_versions(timeline, state.get("a"), state.get("b"))
         noted = bool(state.get("task"))
         groups = [dict(g, noted=noted) for g in spec.get("groups", [])]
         legend = ("Green: material added · red: removed. Numbers are the report's notes; ? is a change the agent did "
                   "not note." if noted else "Green: material added · red: removed.")
+        if state.get("scope") == "task":
+            legend = ("Each part the task touched is outlined; the rest is dimmed. Green: added · red: removed. "
+                      "Numbers are the report's notes; ? is a change the agent did not note.")
         self.diff_side.set_changes(groups, legend)
         self.diff_bar.show()
         self.diff_side.show()

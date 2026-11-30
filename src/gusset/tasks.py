@@ -30,6 +30,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .taskdiff import assembly_changes, number_changes, scene_of, task_spec
+
 TASKS_DIR = Path(".gusset") / "tasks"
 STAGING_DIR = Path(".gusset") / "staging" / "tasks"
 SKIP_TOP = {".gusset", ".git", "exports", ".gusset-verify", ".venv"}
@@ -161,7 +163,7 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
             pins.append({"label": str(g.get("pin", "?")), "point": p, "unexplained": g.get("pin", "?") == "?",
                          "side": "removed" if g.get("kind") == "removed" else "added", "text": g.get("text", "")})
     prov = (entry.get("after") or entry.get("before") or {})
-    out = {"part": entry["name"], "pins": pins, "groups": diff.get("groups", []),
+    out = {"part": entry["name"], "kind": entry.get("kind", "part"), "pins": pins, "groups": diff.get("groups", []),
            "provenance": {k: prov.get(k) for k in ("tag", "maker", "material", "process") if prov.get(k)}}
     for key in ("before", "after", "added", "removed"):
         out[key] = str(task_dir / diff[key]) if diff.get(key) else None
@@ -424,16 +426,30 @@ class TaskManager:
                              "after": snapshot(built.get(name)) if status != "deleted" else None,
                              "changes": [{k: c[k] for k in ("what", "why", "mark", "where") if c.get(k)}
                                          for c in mine]}
-                    if kind == "part":
-                        entry["diff"] = self._diff_part(task["id"], rev, name,
-                                                        main.results.get(name) if status != "added" else None,
-                                                        built.get(name) if status != "deleted" else None, mine)
+                    # parts and components alike: the whole-task diff draws each one before and after
+                    entry["diff"] = self._diff_part(task["id"], rev, name,
+                                                    main.results.get(name) if status != "added" else None,
+                                                    built.get(name) if status != "deleted" else None, mine)
                     entries.append(entry)
             unexplained, no_change = self._number(entries, notes)
             names_known = {e["name"] for e in entries}
+            after_asm = sb.assembly
+            asm_changes = self._assembly_changes(task["id"], rev, main, sb, {**touched["parts"],
+                                                                                **touched["components"]})
+            asm_names = {n for c in asm_changes for n in (c["name"], *c["instances"])}
+            asm_notes = [c for c in notes if c.get("what") and (
+                c.get("part") in ("assembly", "project") or (c.get("part") not in names_known
+                                                             and c.get("part") in asm_names))]
+            first = 1 + sum(len(e["changes"]) for e in entries)
+            numbered = number_changes(asm_changes, asm_notes, first)
+            if asm_notes:
+                unexplained += [{"part": "assembly", "text": c["text"], "group": c["id"]} for c in asm_changes
+                                if c["pin"] == "?"]
             unmatched = [c for c in notes if c.get("part") and c["part"] not in names_known
-                         and c["part"] not in ("assembly", "project")]
+                         and c["part"] not in ("assembly", "project") and not any(c is a for a in asm_notes)]
             undescribed = [e["name"] for e in entries if not e["changes"]] if notes or not auto else []
+            if asm_changes and not asm_notes and (notes or not auto):
+                undescribed.append("assembly")
             marks_open = []
             prev = task["revisions"][-1] if task["revisions"] else None
             feedback = (prev or {}).get("feedback") or task.get("request_markup")
@@ -445,9 +461,13 @@ class TaskManager:
                 "summary": summary.strip(), "files": files, "parts": entries,
                 "assembly": {"changed": touched["assembly"],
                              "before": assembly_snapshot(main.assembly),
-                             "after": assembly_snapshot(sb.assembly)},
+                             "after": assembly_snapshot(after_asm),
+                             "changes": asm_changes,
+                             "notes": [{k: c[k] for k in ("n", "what", "why", "mark", "changes") if c.get(k)}
+                                       for c in numbered]},
+                "scene": {"before": scene_of(main.assembly), "after": scene_of(after_asm)},
                 "other": touched["other"],
-                "assembly_notes": [c["what"] for c in notes if c.get("part") in ("assembly", "project") and c.get("what")],
+                "assembly_notes": [c["what"] for c in asm_notes],
                 "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open,
                            "unexplained": unexplained, "no_change": no_change},
                 "auto": auto, "images": {}, "feedback": None,
@@ -492,6 +512,36 @@ class TaskManager:
         return {**kept, "added": Path(raw["added"]).name if raw.get("added") else None,
                 "removed": Path(raw["removed"]).name if raw.get("removed") else None,
                 "regions": raw["regions"], "features": raw["features"], "groups": raw["groups"], "match": match}
+
+    def _assembly_changes(self, task_id: str, rev: int, main, sb, touched: dict[str, str]) -> list[dict[str, Any]]:
+        """The assembly's changes (``taskdiff.assembly_changes``) with the BREPs of the instances they add, remove or
+        move kept with the task (``file``), as the part diffs' builds are."""
+        centers: dict[str, list[float]] = {}
+        for results in (main.results, sb.results):
+            for name, item in results.items():
+                box = ((item or {}).get("metrics") or {}).get("bbox") or {}
+                if box.get("min") and box.get("max"):
+                    centers[name] = [(a + b) / 2.0 for a, b in zip(box["min"], box["max"], strict=False)]
+        changes = assembly_changes(main.assembly, sb.assembly, centers, touched)
+        d = self.task_dir(task_id)
+        for c in changes:
+            for b in c["bodies"]:
+                brep = b.pop("brep", None)
+                side = "before" if b["kind"] == "removed" else "after"
+                fname = f"r{rev}-{b['source']}-{side}.brep"
+                if brep and Path(brep).is_file():
+                    d.mkdir(parents=True, exist_ok=True)
+                    if not (d / fname).is_file():
+                        shutil.copy2(brep, d / fname)
+                    b["file"] = fname
+        return changes
+
+    def task_diff_spec(self, task_id: str, rev: int | None = None) -> dict[str, Any]:
+        """What the viewer needs to show a whole task's diff (``taskdiff.task_spec``)."""
+        try:
+            return task_spec(self.task_dir(task_id), self._load(task_id), rev)
+        except ValueError as exc:
+            raise TaskError(str(exc)) from exc
 
     @staticmethod
     def _number(entries: list[dict[str, Any]], notes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -601,8 +651,12 @@ class TaskManager:
         """What the agent gets back from propose_task: the revision's summary, without pictures."""
         task = self._load(task) if isinstance(task, str) else task
         r = task["revisions"][-1]
+        asm = {k: v for k, v in r["assembly"].items() if k not in ("changes", "notes")}
+        if r["assembly"].get("changes"):
+            asm["found"] = [{"pin": c.get("pin"), "change": c["text"], "at": c.get("point")}
+                            for c in r["assembly"]["changes"]]
         return {"task": task["id"], "rev": r["rev"], "status": task["status"], "title": r["title"],
-                "files": r["files"], "parts": [compact_entry(e) for e in r["parts"]], "assembly": r["assembly"],
+                "files": r["files"], "parts": [compact_entry(e) for e in r["parts"]], "assembly": asm,
                 "checks": r["checks"],
                 "note": ("Shown to the user as a card with before/after pictures. Wait for them to approve, ask "
                          "for changes or reject it; never apply it yourself.") if task["status"] == "proposed" else

@@ -1,0 +1,333 @@
+"""The diff of a whole task: every part it touched, before and after where the assembly puts it, with the rest of
+the assembly dimmed, and the assembly's own changes (joints, fasteners, components added, removed or moved) as pins.
+
+``assembly_changes`` compares the solved assembly before and after a task. ``number_changes`` gives each change the
+number of the agent's note that explains it, continuing the report's numbers after the parts' notes ("?" where no
+note does). ``task_spec`` is what the viewer shows (``ViewerCore.set_diff`` with ``bodies``) and what
+``render_view(diff="T-n")`` and ``python -m gusset.render --task`` draw.
+
+Pure Python: a placement is the solver's 3 × 4 matrix as a flat list (``assembly.pose.to_list``).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any
+
+MOVE_MM = 0.01  # an instance whose origin moved less than this, and turned less than MOVE_DEG, did not move
+MOVE_DEG = 0.05
+GHOST_MM = 0.5  # a moved instance's old place is drawn only when its centre moved at least this far
+UNITS = {"angle": "°", "rx": "°", "ry": "°", "rz": "°", "position": " mm", "x": " mm", "y": " mm", "z": " mm"}
+TASK_ID = re.compile(r"^T-\d+$")
+
+
+# ------------------------------------------------------------------ placements
+def apply(placement: list[float] | None, point: list[float]) -> list[float]:
+    """A point in an instance's own coordinates, where its placement puts it."""
+    if not placement:
+        return [float(v) for v in point]
+    m, (x, y, z) = placement, point
+    return [m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7],
+            m[8] * x + m[9] * y + m[10] * z + m[11]]
+
+
+def movement(a: list[float] | None, b: list[float] | None) -> tuple[float, float]:
+    """How far one placement is from another: the origin's distance (mm) and the turn between them (degrees)."""
+    if not a or not b:
+        return 0.0, 0.0
+    dist = math.dist((a[3], a[7], a[11]), (b[3], b[7], b[11]))
+    ra = [a[0:3], a[4:7], a[8:11]]
+    rb = [b[0:3], b[4:7], b[8:11]]
+    trace = sum(ra[i][k] * rb[i][k] for i in range(3) for k in range(3))  # trace(Ra^T Rb)
+    angle = math.degrees(math.acos(max(-1.0, min(1.0, (trace - 1.0) / 2.0))))
+    return dist, angle
+
+
+def scene_of(asm: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Where a solved assembly puts each instance that builds: {instance: {source, placement}}."""
+    if not asm or not asm.get("ok"):
+        return {}
+    return {e["name"]: {"source": e.get("source"), "placement": e.get("placement")}
+            for e in asm.get("instances", []) if e.get("ok")}
+
+
+# ---------------------------------------------------------------- the changes
+def _fmt(v: Any) -> str:
+    return f"{float(v):g}" if isinstance(v, (int, float)) else str(v)
+
+
+def _sides(j: dict[str, Any]) -> tuple[str, str]:
+    return (str(j.get("a", {}).get("instance") or j.get("a", {}).get("label", "?")),
+            str(j.get("b", {}).get("instance") or j.get("b", {}).get("label", "?")))
+
+
+def _joint_key(j: dict[str, Any]) -> dict[str, Any]:
+    return {"type": j.get("type"), "a": (j.get("a") or {}).get("label"), "b": (j.get("b") or {}).get("label"),
+            "offset": j.get("offset"), "offset_rotate": j.get("offset_rotate"), "limits": j.get("limits"),
+            "fasten": j.get("fasten")}
+
+
+def _joint_text(change: str, j: dict[str, Any], old: dict[str, Any] | None = None) -> str:
+    a, b = _sides(j)
+    if j.get("fasten"):
+        screw = (j["fasten"] or {}).get("screw") or b
+        hole = a if a != screw else b
+        if change == "added":
+            return f"+ fastener {screw} in {hole}"
+        if change == "removed":
+            return f"− fastener {screw} from {hole}"
+        return f"fastener {screw} in {hole} changed"
+    if change == "added":
+        return f"+ {j.get('type')} joint {a}↔{b}"
+    if change == "removed":
+        return f"− {j.get('type')} joint {a}↔{b}"
+    old = old or {}
+    if old.get("type") != j.get("type"):
+        return f"{j['name']}: {old.get('type')} → {j.get('type')} joint"
+    if _joint_key(old) == _joint_key(j):  # only the values moved
+        vals = [f"{k} {_fmt(old.get('values', {}).get(k, '–'))} → {_fmt(v)}{UNITS.get(k, '')}"
+                for k, v in (j.get("values") or {}).items() if (old.get("values") or {}).get(k) != v]
+        return f"{j['name']}: " + ", ".join(vals)
+    what = [k for k in ("a", "b", "offset", "offset_rotate", "limits") if _joint_key(old)[k] != _joint_key(j)[k]]
+    words = {"a": "side a", "b": "side b", "offset": "offset", "offset_rotate": "offset turn", "limits": "limits"}
+    return f"{j['name']} changed: " + ", ".join(words[k] for k in what)
+
+
+def _move_text(name: str, dist: float, angle: float) -> str:
+    bits = []
+    if dist >= MOVE_MM:
+        bits.append(f"moved {dist:.1f} mm")
+    if angle >= MOVE_DEG:
+        bits.append(f"turned {angle:.0f}°")
+    return f"{name} " + " and ".join(bits)
+
+
+def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None,
+                     centers: dict[str, list[float]] | None = None,
+                     touched: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """What a task changed in the assembly, from the solver's results before and after it: joints and fasteners
+    added, removed or changed (a joint's moved values move what hangs on it, named in ``moves``), instances added or
+    removed (a fastener's own screw goes with its fastener) and instances that moved for another reason.
+
+    ``centers``: each part or component's bounding-box centre in its own coordinates (the pins sit there);
+    ``touched``: the parts and components whose files changed ({name: added | modified | deleted}), whose own entry
+    in the report already covers an instance added with a new part. Each change: ``id`` (A1, A2, …), ``kind``
+    (joint, fastener, component, moved), ``change`` (added, removed, changed, moved), ``name``, ``text``, ``point``
+    (world, where its pin goes), ``instances`` it involves and ``bodies`` the whole-task diff draws for it."""
+    if not (before and before.get("ok")) or not (after and after.get("ok")):
+        return []
+    centers, touched = centers or {}, touched or {}
+    bi = {e["name"]: e for e in before.get("instances", []) if e.get("ok")}
+    ai = {e["name"]: e for e in after.get("instances", []) if e.get("ok")}
+    bj = {j["name"]: j for j in before.get("joints", [])}
+    aj = {j["name"]: j for j in after.get("joints", [])}
+
+    def center(e: dict[str, Any]) -> list[float]:
+        return [round(v, 3) for v in apply(e.get("placement"), centers.get(e.get("source") or "", [0.0, 0.0, 0.0]))]
+
+    def joint_point(j: dict[str, Any], insts: dict[str, dict[str, Any]]) -> list[float] | None:
+        origin = (j.get("world") or {}).get("origin")
+        if origin:
+            return [round(float(v), 3) for v in origin]
+        for side in _sides(j)[::-1]:
+            if side in insts:
+                return center(insts[side])
+        return None
+
+    def body(kind: str, e: dict[str, Any], **extra: Any) -> dict[str, Any]:
+        prov = e.get("provenance") or {}
+        return {"kind": kind, "instance": e["name"], "source": e.get("source"), "brep": e.get("brep"),
+                "placement": e.get("placement"), "item": e.get("kind") or "component",
+                "provenance": {k: prov.get(k) for k in ("tag", "maker", "material", "process") if prov.get(k)},
+                **extra}
+
+    changes: list[dict[str, Any]] = []
+    for name in [n for n in aj if n not in bj] + [n for n in aj if n in bj] + [n for n in bj if n not in aj]:
+        j, old = aj.get(name), bj.get(name)
+        if j is not None and old is not None:
+            if _joint_key(j) == _joint_key(old) and j.get("values") == old.get("values"):
+                continue
+            change = "changed"
+        else:
+            change = "added" if j is not None else "removed"
+        cur = j if j is not None else old
+        insts = ai if j is not None else bi
+        changes.append({"kind": "fastener" if cur.get("fasten") else "joint", "change": change, "name": name,
+                        "text": _joint_text(change, cur, old), "point": joint_point(cur, insts),
+                        "instances": [s for s in _sides(cur) if s in ai or s in bi], "bodies": []})
+    # a fastener added or removed with its own screw: one change
+    screws = {(c["change"], (aj.get(c["name"]) or bj.get(c["name"]) or {}).get("fasten", {}).get("screw")): c
+              for c in changes if c["kind"] == "fastener" and c["change"] in ("added", "removed")}
+    for name in [n for n in ai if n not in bi] + [n for n in bi if n not in ai]:
+        added = name in ai
+        e = ai[name] if added else bi[name]
+        if touched.get(e.get("source") or "") in ("added", "deleted"):
+            continue  # a new or deleted part: its own entry shows it, green or red
+        b = body("added" if added else "removed", e)
+        owner = screws.get(("added" if added else "removed", name))
+        if owner is not None:
+            owner["bodies"].append(b)
+            continue
+        src = e.get("source")
+        text = f"{'+' if added else '−'} {name}" + (f" ({src})" if src and src != name else "")
+        changes.append({"kind": "component", "change": "added" if added else "removed", "name": name, "text": text,
+                        "point": center(e), "instances": [name], "bodies": [b]})
+    # instances that moved: under a joint the task changed (named by that joint's change), or on their own
+    children: dict[str, list[tuple[str, str]]] = {}
+    for s in after.get("tree", []):
+        children.setdefault(s["parent"], []).append((s["child"], s["joint"]))
+    by_joint = {c["name"]: c for c in changes if c["kind"] in ("joint", "fastener") and c["change"] != "removed"}
+
+    def cause(inst: str) -> dict[str, Any] | None:
+        parent = {child: (p, j) for p, kids in children.items() for child, j in kids}
+        cur, seen = inst, set()
+        while cur in parent and cur not in seen:
+            seen.add(cur)
+            p, j = parent[cur]
+            if j in by_joint:
+                return by_joint[j]
+            cur = p
+        return None
+
+    for name, e in ai.items():
+        if name not in bi:
+            continue
+        dist, angle = movement(bi[name].get("placement"), e.get("placement"))
+        if dist < MOVE_MM and angle < MOVE_DEG:
+            continue
+        far = math.dist(center(bi[name]), center(e)) >= GHOST_MM
+        bodies = []
+        if not touched.get(e.get("source") or ""):  # a changed part's own entry draws it, before and after
+            bodies.append(body("moved", e, before_placement=bi[name].get("placement"), far=far))
+        owner = cause(name)
+        if owner is not None:
+            owner.setdefault("moves", []).append(name)
+            owner["bodies"] += bodies
+            if name not in owner["instances"]:
+                owner["instances"].append(name)
+            continue
+        changes.append({"kind": "moved", "change": "moved", "name": name, "text": _move_text(name, dist, angle),
+                        "point": center(e), "instances": [name], "bodies": bodies})
+    for i, c in enumerate(changes, 1):
+        c["id"] = f"A{i}"
+        if c.get("moves"):
+            c["text"] += " (moves " + ", ".join(c["moves"]) + ")"
+    return changes
+
+
+# --------------------------------------------------------------- the numbers
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9_]+", text.lower()))
+
+
+def number_changes(changes: list[dict[str, Any]], notes: list[dict[str, Any]], first: int) -> list[dict[str, Any]]:
+    """Give each assembly change the number of the note that explains it: the agent's assembly notes are numbered
+    from ``first`` (after the parts' notes, as the report numbers them). A note names a change when it names its
+    joint or one of its instances (in ``what`` or as its ``part``); the notes left then take the changes left in
+    order, and a change no note explains gets "?". Returns the notes with their numbers and the changes each one
+    explains."""
+    numbered = [dict(c, n=first + i, changes=[]) for i, c in enumerate(notes)]
+    for c in changes:
+        c["pin"] = "?"
+        keys = {c["name"].lower(), *(i.lower() for i in c.get("instances", []))}
+        for note in numbered:
+            if keys & _words(f"{note.get('part', '')} {note.get('what', '')}"):
+                c["pin"] = note["n"]
+                note["changes"].append(c["id"])
+                break
+    idle = [note for note in numbered if not note["changes"]]
+    for c in changes:
+        if c["pin"] == "?" and idle:
+            note = idle.pop(0)
+            c["pin"] = note["n"]
+            note["changes"].append(c["id"])
+    return numbered
+
+
+# ------------------------------------------------------------- the viewer's spec
+def _rel(task_dir: Path, name: str | None) -> str | None:
+    return str(task_dir / name) if name else None
+
+
+def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> dict[str, Any]:
+    """What the viewer needs to show a whole task's diff (``ViewerCore.set_diff`` with ``bodies``): each part the
+    revision changed where the assembly puts it after the task (before it, for a deleted part), its added and
+    removed material and its pins in part coordinates (``before_placement``: where it was, for Before); the instances the assembly added, removed or moved; the pins
+    of the assembly's changes in world coordinates; ``hide``, the scene's instances the diff draws itself (the rest
+    is dimmed); and ``groups``, every change with its pin for the side list."""
+    from .tasks import diff_view
+
+    revs = [r for r in task.get("revisions") or [] if rev is None or r["rev"] == rev]
+    if not revs:
+        raise ValueError(f"{task['id']} has no revision {rev}" if rev else f"{task['id']} has nothing proposed yet")
+    r = revs[-1]
+    scene = r.get("scene") or {}
+    versions = task.get("versions") or {}
+    bodies: list[dict[str, Any]] = []
+    hide: set[str] = set()
+    hide_sources: set[str] = set()
+    groups: list[dict[str, Any]] = []
+    parts: list[dict[str, Any]] = []
+    word = {"added": "new", "deleted": "removed", "modified": "changed"}
+    for e in r.get("parts", []):
+        diff = e.get("diff") or {}
+        if not (diff.get("before") or diff.get("after")):
+            continue
+        view = diff_view(task_dir, e)
+        vs = versions.get(e["name"])
+        label = f"{e['name']} v{vs[0] or '–'} → v{vs[1] or '–'}" if vs else f"{e['name']} · {word[e['status']]}"
+        side = scene.get("before" if e["status"] == "deleted" else "after") or {}
+        insts = [n for n, i in side.items() if i.get("source") == e["name"]]
+        base = dict(view, kind=e.get("kind", "part"), label=label)
+        if not insts:
+            bodies.append(dict(base, instance=None, placement=None))
+            hide_sources.add(e["name"])
+        was = scene.get("before") or {}
+        for k, n in enumerate(insts):
+            bodies.append(dict(base, instance=n, placement=side[n].get("placement"),
+                               before_placement=(was.get(n) or {}).get("placement"),
+                               pins=view["pins"] if k == 0 else [], label=label if k == 0 else None))
+            hide.add(n)
+        parts.append({"name": e["name"], "status": e["status"], "label": label, "kind": e.get("kind", "part")})
+        groups += [dict(g, part=e["name"]) for g in view["groups"]]
+    pins = []
+    for c in (r.get("assembly") or {}).get("changes") or []:
+        for b in c.get("bodies", []):
+            path = _rel(task_dir, b.get("file"))
+            if not path:
+                continue
+            common = {"part": b.get("source"), "instance": b["instance"], "kind": b.get("item", "component"),
+                      "provenance": b.get("provenance") or {}, "pins": [], "label": None}
+            if b["kind"] == "added":
+                bodies.append(dict(common, after=path, added=path, placement=b.get("placement")))
+            elif b["kind"] == "removed":
+                bodies.append(dict(common, before=path, removed=path, placement=b.get("placement")))
+            else:  # moved: where it is now, and where it was (Before; in the overlay see-through red when far)
+                bodies.append(dict(common, after=path, placement=b.get("placement")))
+                if b.get("before_placement"):
+                    bodies.append(dict(common, before=path, removed=path if b.get("far") else None,
+                                       placement=b["before_placement"], ghost=True))
+            hide.add(b["instance"])
+        pin = c.get("pin", "?")
+        if c.get("point"):
+            pins.append({"label": str(pin), "point": c["point"], "unexplained": pin == "?",
+                         "side": "removed" if c["change"] == "removed" else "added", "text": c["text"]})
+        groups.append({"id": c["id"], "pin": pin, "text": c["text"], "part": "assembly", "kind": c["change"]})
+    title = f"{task['id']} rev {r['rev']}"
+    return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies, "pins": pins,
+            "hide": sorted(hide), "hide_sources": sorted(hide_sources), "groups": groups, "parts": parts}
+
+
+def load_spec(root: Path, task_id: str, rev: int | None = None) -> dict[str, Any]:
+    """``task_spec`` for a task of the project at ``root`` read from its folder (no app needed: the render CLI)."""
+    from .tasks import TASKS_DIR
+
+    d = Path(root) / TASKS_DIR / task_id
+    try:
+        task = json.loads((d / "task.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"no task {task_id!r}") from exc
+    return task_spec(d, task, rev)

@@ -39,7 +39,8 @@ of the current state, read the part (`read_part`) or the assembly (`list_assembl
 - Run `part_diff(part)` on each changed part. It is Gusset's own measurement of what you changed: material
   added and removed, and changed holes and bosses ("hole Ø8.5 → Ø10.5", "hole Ø5.5 moved 2 mm ×2"). Every
   change it lists needs a note in step 4. A change you did not mean to make is a bug: fix it now.
-  `render_view(diff=part)` shows the same diff as a picture.
+  `render_view(diff=part)` shows the same diff as a picture. After proposing, `render_view(diff="T-n")` shows
+  the whole task as the user sees it: every changed part and the assembly's changes, numbered, the rest dimmed.
 
 ## 4. Propose once
 
@@ -62,6 +63,10 @@ Call `propose_task(title, summary, changes)` when the staged state is what you w
     whenever two changes in one part could be confused.
   - When the user marked the view, give each change the letter of the mark it answers. A mark with
     no change is flagged as not addressed.
+  - Assembly changes (a joint added, removed or changed, a fastener, a component added, removed or
+    moved) get notes with `"part": "assembly"`. Name the joint or the component in `what` ("Turned
+    shaft_spin 0 -> 90°", "Removed screw_2 and its fastener"): Gusset finds each assembly change, pins it
+    in the whole-task diff with the number of the note that names it, and flags one no note explains.
 
 Call it once per turn, after the checks. If you change anything after proposing, call it again:
 Gusset re-proposes staged work you did not propose when your turn ends, but without your notes.

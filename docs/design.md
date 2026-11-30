@@ -861,8 +861,8 @@ until the user approves.
   task: the marks go with a new request.
 - **Tasks tab.** It sits next to Agent and lists every task, newest first, with its status: Staging,
   Proposed, Changes requested, Applied, Undone, Rejected or Failed. The selected task shows the request,
-  every revision with its pictures and the user's feedback, and its links. The auto-apply switch is
-  here too.
+  every revision with its pictures and the user's feedback, and its links (View task diff among them). The
+  auto-apply switch is here too.
 - **The skill.** Gusset ships a Claude Code plugin (`src/gusset/agent/plugin/`) with the skill
   `gusset:gusset-task` and loads it on every turn with `--plugin-dir`, with `--tools Skill`. It tells
   the agent to plan one task, stage and check (`regen`, `dfm`, `check_assembly`), propose once with one
@@ -898,8 +898,24 @@ until the user approves.
   flips them; Esc exits). The side list shows the part's versions (click one to compare it with the one
   before, or pick any two in the bar) and the changes with their pins. Mark up works on the diff: marks pick
   faces of the part's shown build. Clicking a report picture opens that part's diff straight into markup.
-- **Later PR.** PR 3 adds the whole-task diff, with every affected part shown before and after and the rest
-  dimmed.
+- **The whole-task diff** (`taskdiff.py`, `ViewerCore.set_diff` with `bodies`). `propose_task` also compares the
+  assembly before and after the task (the solver's results): joints and fasteners added, removed or changed (a
+  joint's moved values name what moves with it, "shaft_spin: angle 0 → 90° (moves shaft, knob)"), instances
+  added or removed (a fastener's screw goes with its fastener; a new part's instance is its own entry), and
+  instances that moved for another reason. Their BREPs are kept with the task, and the revision records where the
+  assembly put each instance before and after (`scene`). Notes with `part: "assembly"` (or naming an instance)
+  are numbered after the parts' notes, as the card numbers them; a change takes the number of the note that names
+  its joint or one of its instances, then the notes left in order, else "?" (Unexplained when the agent wrote
+  assembly notes). Components are diffed like parts. **View task diff** (the card, the Tasks tab, or Whole task on
+  a task's part diff) shows every part the task touched where the assembly puts it, with its own diff colouring and
+  a dashed outline naming it (its versions once applied), the instances added (green), removed (red) or moved (in
+  place; Before shows where they were, the overlay a see-through red where a move is far), a pin on each assembly
+  change at its joint or instance, and the rest of the assembly dimmed (the Assembly slider). Overlay, Before and
+  After (Space); side by side is for one part. The side list shows the task's parts (click one for its own diff)
+  and every change with its number. Marks pick the diffed parts' faces. `render_view(diff="T-n")` draws it, in the
+  app and the standalone server (`python -m gusset.render PROJECT --task T-n`).
+- **Later.** A feature list from the builders themselves (sheet flanges, machined setups) could name more changes
+  than round holes and bosses.
 
 ## Architecture
 

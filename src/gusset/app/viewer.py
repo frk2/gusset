@@ -240,7 +240,8 @@ class ViewerCore:
         self.ghost_spec: dict[str, Any] | None = None
         self._ghost_shapes: dict[str, Any] = {}
         self.diff_ais: list[Any] = []  # a part diff's presentations
-        self.diff_bodies: list[tuple[Any, Any, Any, str]] = []  # (ais, shape, placement, side): marks pick these
+        self.diff_bodies: list[tuple[Any, Any, Any, str, str, str]] = []  # (ais, shape, placement, side, part,
+        # kind): marks pick these
         self.diff_spec: dict[str, Any] | None = None
         self.diff_box = None  # the shown part's world bounding box in diff mode (fit_diff)
 
@@ -310,16 +311,17 @@ class ViewerCore:
 
     # ------------------------------------------------------------------ diff
     def set_diff(self, spec: dict[str, Any] | None, redraw: bool = True) -> None:
-        """Show one part's diff in place, or (None) the scene again. ``spec``: ``part`` (its own items are
-        hidden), ``placement`` (a placement list; default: where the scene shows the part, else its origin),
-        BREP paths ``before``, ``after``, ``added`` and ``removed``, ``pins`` [{label, point (part coordinates),
-        unexplained, side}], ``mode`` (overlay: the part after with added material green and removed red;
-        before; after; side: before and after next to each other), ``context``: how see-through the rest of
-        the scene is (0 solid, 1 hidden), and ``provenance`` for the part's finish. The rest is not pickable."""
-        from OCP.gp import gp_Trsf, gp_Vec
+        """Show one part's diff in place, a whole task's, or (None) the scene again.
 
-        from ..assembly.pose import from_list
-
+        One part: ``part`` (its own items are hidden), ``placement`` (a placement list; default: where the scene
+        shows the part, else its origin), BREP paths ``before``, ``after``, ``added`` and ``removed``, ``pins``
+        [{label, point (part coordinates), unexplained, side}] and ``provenance`` for the part's finish.
+        A whole task (``taskdiff.task_spec``): ``bodies``, each like one part with its ``instance``, ``placement``,
+        ``kind`` and ``label`` (drawn with a dashed outline), ``pins`` in world coordinates (the assembly's
+        changes), and ``hide`` and ``hide_sources``, the scene's instances the diff draws itself.
+        Both: ``mode`` (overlay: after with added material green and removed red; before; after; side: before and
+        after next to each other, one part only) and ``context``: how see-through the rest of the scene is (0
+        solid, 1 hidden). The rest is not pickable."""
         for ais in self.diff_ais:
             self.context.Remove(ais, False)
         self.diff_ais = []
@@ -343,18 +345,34 @@ class ViewerCore:
             if redraw:
                 self.view.Redraw()
             return
-        part = spec.get("part")
-        mine = [i for i in self.items.values() if i.source == part or i.name == part]
-        if spec.get("placement") is not None:
-            trsf = from_list(spec["placement"])
-        elif mine:
-            trsf = mine[0].trsf()
-        else:
-            trsf = gp_Trsf()
+        from OCP.Bnd import Bnd_Box
+        from OCP.gp import gp_Trsf
+
+        task = "bodies" in spec
+        bodies = spec["bodies"] if task else [spec]
+        hidden = set(spec.get("hide") or [])
+        hidden_sources = set(spec.get("hide_sources") or [])
+        placed = []
+        for b in bodies:
+            mine = ([self.items[b["instance"]]] if b.get("instance") in self.items else
+                    [] if b.get("instance") else
+                    [i for i in self.items.values() if i.source == b.get("part") or i.name == b.get("part")])
+            if not b.get("instance"):
+                hidden.update(i.name for i in mine)
+            if b.get("placement") is not None:
+                from ..assembly.pose import from_list
+
+                trsf = from_list(b["placement"])
+            elif mine:
+                trsf = mine[0].trsf()
+            else:
+                trsf = gp_Trsf()
+            placed.append((b, trsf))
         context = float(spec.get("context", 0.85))
         for name, ais in self.ais.items():
             self.context.Deactivate(ais)
-            if self.items[name] in mine or context >= 0.99:
+            item = self.items[name]
+            if name in hidden or item.source in hidden_sources or context >= 0.99:
                 self.context.Erase(ais, False)
             else:
                 if not self.context.IsDisplayed(ais):
@@ -364,6 +382,23 @@ class ViewerCore:
         for ais in self.overlays + list(self.glyphs.values()):
             self.context.Erase(ais, False)
         mode = spec.get("mode") if spec.get("mode") in DIFF_MODES else "overlay"
+        if mode == "side" and len(bodies) > 1:
+            mode = "overlay"  # side by side is for one part
+        box = Bnd_Box()
+        for b, trsf in placed:
+            self._diff_body(b, trsf, mode, box, outline=task)
+        for pin in spec.get("pins") or [] if task else []:
+            self._pin(str(pin["label"]), pin["point"], gp_Trsf(), bool(pin.get("unexplained")))
+        self.diff_box = None if box.IsVoid() else box
+        if redraw:
+            self.view.Redraw()
+
+    def _diff_body(self, spec: dict[str, Any], trsf, mode: str, box, outline: bool = False) -> None:
+        """Draw one part's diff at ``trsf`` (``set_diff``) and add what it shows to ``box``."""
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.gp import gp_Trsf, gp_Vec
+        from OCP.TopLoc import TopLoc_Location
+
         shapes = {k: self._ghost_shape(spec[k]) for k in ("before", "after", "added", "removed") if spec.get(k)}
         side_shift = gp_Trsf()
         if mode == "side" and "before" in shapes and "after" in shapes:
@@ -373,7 +408,13 @@ class ViewerCore:
             width = max(sb["size"][0], sa["size"][0], 1.0)
             side_shift.SetTranslation(gp_Vec(-(sa["min"][0] - sb["min"][0]) - width * (1 + DIFF_GAP), 0, 0))
         before_trsf = trsf.Multiplied(side_shift)
+        if mode == "before" and spec.get("before_placement"):  # a whole task's Before: where the assembly had it
+            from ..assembly.pose import from_list
+
+            trsf = before_trsf = from_list(spec["before_placement"])
         provenance = spec.get("provenance") or {}
+        part = spec.get("part") or ""
+        kind = spec.get("kind") or "part"
 
         def body(key: str, where) -> None:
             ais = AIS_Shape(shapes[key])
@@ -384,7 +425,7 @@ class ViewerCore:
             self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
             self.context.Deactivate(ais)  # pickable only while marks are picked (pick_refs)
             self.diff_ais.append(ais)
-            self.diff_bodies.append((ais, shapes[key], where, key))
+            self.diff_bodies.append((ais, shapes[key], where, key, part, kind))
 
         def change(key: str, where, transparency: float) -> None:
             color = _color(DIFF[key])
@@ -402,6 +443,7 @@ class ViewerCore:
             self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
             self.diff_ais.append(ais)
 
+        ghost = bool(spec.get("ghost"))  # a moved instance's old place: in the overlay only see-through red
         if mode in ("overlay", "after", "side") and "after" in shapes:
             body("after", trsf)
             if "added" in shapes:
@@ -413,25 +455,51 @@ class ViewerCore:
                 change("removed", before_trsf if mode == "side" else trsf, 0.0)
             elif mode == "overlay":
                 change("removed", trsf, 0.45)
-        if mode == "overlay" and "after" not in shapes and "before" in shapes:
+        if mode == "overlay" and "after" not in shapes and "before" in shapes and not ghost:
             body("before", trsf)  # a deleted part: what was there
-        if mode == "after" and "after" not in shapes and "removed" in shapes:
+        if mode == "after" and "after" not in shapes and "removed" in shapes and not ghost:
             change("removed", trsf, 0.45)
         for pin in spec.get("pins") or []:
             where = before_trsf if (mode == "side" and pin.get("side") == "removed") else trsf
             self._pin(str(pin["label"]), pin["point"], where, bool(pin.get("unexplained")))
         from OCP.Bnd import Bnd_Box
-        from OCP.BRepBndLib import BRepBndLib
-        from OCP.TopLoc import TopLoc_Location
 
-        box = Bnd_Box()
+        mine = Bnd_Box()
         for key, shape in shapes.items():
-            BRepBndLib.Add_s(shape.Moved(TopLoc_Location(trsf)), box)
+            BRepBndLib.Add_s(shape.Moved(TopLoc_Location(trsf)), mine)
             if mode == "side" and key in ("before", "removed"):
-                BRepBndLib.Add_s(shape.Moved(TopLoc_Location(before_trsf)), box)
-        self.diff_box = None if box.IsVoid() else box
-        if redraw:
-            self.view.Redraw()
+                BRepBndLib.Add_s(shape.Moved(TopLoc_Location(before_trsf)), mine)
+        if mine.IsVoid():
+            return
+        box.Add(mine)
+        if outline and spec.get("label"):
+            self._outline(mine, str(spec["label"]))
+
+    def _outline(self, box, label: str) -> None:
+        """A whole-task diff's dashed box around a part it touched, with the part's name and versions."""
+        from OCP.AIS import AIS_TextLabel
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+        from OCP.gp import gp_Pnt
+        from OCP.TCollection import TCollection_ExtendedString
+
+        c0, c1 = box.CornerMin(), box.CornerMax()
+        x0, y0, z0, x1, y1, z1 = c0.X(), c0.Y(), c0.Z(), c1.X(), c1.Y(), c1.Z()
+        pad = 0.04 * max(x1 - x0, y1 - y0, z1 - z0, 1.0)
+        lo, hi = gp_Pnt(x0 - pad, y0 - pad, z0 - pad), gp_Pnt(x1 + pad, y1 + pad, z1 + pad)
+        color = _color(DIFF["outline"])
+        frame = AIS_Shape(BRepPrimAPI_MakeBox(lo, hi).Shape())
+        frame.SetColor(color)
+        frame.Attributes().SetWireAspect(Prs3d_LineAspect(color, Aspect_TOL_DASH, 1.0))
+        self.context.Display(frame, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
+        self.diff_ais.append(frame)
+        text = AIS_TextLabel()
+        text.SetText(TCollection_ExtendedString(label, True))
+        text.SetPosition(gp_Pnt(hi.X(), hi.Y(), hi.Z()))
+        text.SetColor(color)
+        text.SetHeight(max(11.0, 12.0 * self.scale))
+        text.SetZLayer(Graphic3d_ZLayerId_Topmost)
+        self.context.Display(text, 0, -1, False)
+        self.diff_ais.append(text)
 
     def _context_material(self) -> Graphic3d_MaterialAspect:
         material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
@@ -807,8 +875,8 @@ class ViewerCore:
         in world coordinates. The view does not change; the selection filters come back as they were."""
         refs: list[dict[str, Any]] = []
         seen: set[str] = set()
-        diff_part = (self.diff_spec or {}).get("part")
-        if diff_part:  # a diff: only the part's own builds are under a mark (faces of the shown side)
+        in_diff = self.diff_spec is not None
+        if in_diff:  # a diff: only the diffed parts' own builds are under a mark (faces of the shown side)
             for ais, *_rest in self.diff_bodies:
                 self.context.Activate(ais, MODE_FACE, False)
         else:
@@ -823,16 +891,16 @@ class ViewerCore:
                 interactive = self.context.DetectedInteractive()
                 sub = self.context.DetectedShape() if self.context.HasDetectedShape() else None
                 body = next((b for b in self.diff_bodies if interactive is not None
-                             and (b[0] == interactive or b[0].This() == interactive.This())), None) if diff_part else None
+                             and (b[0] == interactive or b[0].This() == interactive.This())), None) if in_diff else None
                 if body is not None:
-                    _ais, shape, where, side = body
+                    _ais, shape, where, side, part, item_kind = body
                     kind = "face" if sub is not None and sub.ShapeType() == TopAbs_FACE else "body"
-                    ref = topology.reference(diff_part, "part", kind, shape, sub if kind == "face" else None,
+                    ref = topology.reference(part, item_kind, kind, shape, sub if kind == "face" else None,
                                              where if kind == "face" else None)
                     ref["build"] = side  # faces of the build before or after the change
-                    name, item = diff_part, None
+                    name, item = part, None
                 else:
-                    name = self._name_of(interactive) if interactive is not None and not diff_part else None
+                    name = self._name_of(interactive) if interactive is not None and not in_diff else None
                     if name is None:
                         continue
                     item = self.items[name]

@@ -10,10 +10,20 @@ from ..qtenv import prepare_qt_platform
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .. import __version__
+
     parser = argparse.ArgumentParser(prog="gusset", description="Gusset: agent-first CAD")
-    parser.add_argument("project", nargs="?", help="project folder (with gusset.toml)")
+    parser.add_argument("project", nargs="?", help="project folder (with gusset.toml), or a file in one")
+    parser.add_argument("--version", action="version", version=f"Gusset {__version__}")
     args = parser.parse_args(argv)
     prepare_qt_platform()
+    if sys.platform == "win32":  # group the taskbar button under Gusset's Start menu shortcut
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Gusset.Gusset")
+        except (AttributeError, OSError):
+            pass
 
     from PySide6.QtCore import QSettings
     from PySide6.QtGui import QIcon
@@ -26,10 +36,14 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Gusset")
     app.setOrganizationName("Gusset")
-    app.setDesktopFileName("gusset")
-    app.setWindowIcon(QIcon(str(Path(__file__).with_name("gusset.svg"))))
+    app.setApplicationVersion(__version__)
+    app.setDesktopFileName("gusset")  # the .desktop entry's name (Wayland app id, X11 class)
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name("gusset.svg"))))  # an installed build carries it too
     app.setStyle("Fusion")
     theme.apply(app)
+    from .external import install as install_link_opener
+
+    install_link_opener()  # an installed Linux build opens links with the user's own environment
     window = MainWindow()
     window.show()
     root = None
@@ -44,6 +58,9 @@ def main(argv: list[str] | None = None) -> int:
             root = Path(str(last))
     if root is not None:
         window.open_project(root)
+    else:
+        window.statusBar().showMessage("Open a project (File ▸ Open…), start one (File ▸ New project…) or try "
+                                       "File ▸ Open example ▸ catalog_demo", 60000)
     return app.exec()
 
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A Gusset project is a folder with a gusset.toml; opening that file opens the project. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-gusset-project">
+    <sub-class-of type="application/toml"/>
+    <comment>Gusset project</comment>
+    <icon name="gusset"/>
+    <glob pattern="gusset.toml" weight="80"/>
+  </mime-type>
+</mime-info>

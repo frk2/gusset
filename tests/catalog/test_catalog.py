@@ -464,8 +464,14 @@ def test_grep_mcmaster_network_only_in_the_api_client_and_the_browser():
             sockets.append(rel)
         if WEBENGINE.search(text):
             engines.append(rel)
-    assert sorted(sockets) == ["agent/control.py", "makers/sendcutsend.py", "vendors/mcmaster_api.py"], sockets
-    assert engines == ["app/vendor_browser.py"], engines
+    # besides: SendCutSend's and OSH Cut's public stock data (makers/sendcutsend.py, processes/oshcut.py) and the
+    # installed-build smoke test, which loads a page it serves on 127.0.0.1 and chrome://sandbox in Qt WebEngine
+    # (smoke.py); none of them names McMaster
+    assert sorted(sockets) == ["agent/control.py", "makers/sendcutsend.py", "processes/oshcut.py",
+                               "vendors/mcmaster_api.py"], sockets
+    assert sorted(engines) == ["app/vendor_browser.py", "smoke.py"], engines
+    for other in ("processes/oshcut.py", "smoke.py"):
+        assert "mcmaster" not in (src / other).read_text(encoding="utf-8").lower(), other
     browser = (src / "app" / "vendor_browser.py").read_text(encoding="utf-8")
     code = re.sub(r'"""[\s\S]*?"""', "", browser)  # the docstrings may name what it does not do
     assert PAGE_SCRIPTING.findall(code) == []

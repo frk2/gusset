@@ -226,4 +226,12 @@ class MakerToolsMixin:
             except Exception as exc:  # noqa: BLE001 - network or format problems go to the user
                 raise self._error(f"could not update {m.name}'s catalog: {exc}") from exc
             return {**info, **self.regen()}
+        if m.id == "oshcut":
+            from ..processes import oshcut
+
+            try:
+                info = oshcut.refresh()
+            except Exception as exc:  # noqa: BLE001 - network or format problems go to the user
+                raise self._error(f"could not update {m.name}'s stock list: {exc}") from exc
+            return {**info, **self.regen()}
         raise self._error(f"no updater for {m.name}")

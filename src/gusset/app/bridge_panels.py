@@ -10,8 +10,10 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
 
+from . import motion
 from .panels import ERROR_COLOR, MUTE, tag_html
 from .scene import TAG_COLORS, tag_group
+from .theme import ACCENT, ACCENT_TINT, BORDER, BORDER_SOFT, DISABLED, OK, ON_ACCENT, SURFACE, TEXT, WARN
 
 PROCESS_NAMES = {"sheet_metal": "Sheet metal", "machined": "Machined", "printed": "Printed", "tube": "Tube",
                  "turned": "Turned"}
@@ -28,12 +30,12 @@ class SelectionBar(QFrame):
         super().__init__(parent)
         self.setObjectName("selectionBar")
         self.setStyleSheet(
-            "QFrame#selectionBar { background:#ffffff; border:1px solid #d8d5cd; border-radius:14px; }"
-            " QLabel { background:transparent; color:#1d1f24; }"
-            " QPushButton { border:1px solid #d8d5cd; border-radius:11px; padding:2px 12px; background:#fff; }"
-            " QPushButton:hover { border-color:#2f6fde; }"
-            " QPushButton:disabled { color:#b8b5ad; border-color:#ebe9e4; }"
-            " QPushButton#bridgeButton:enabled { border-color:#2f6fde; color:#fff; background:#2f6fde; font-weight:600; }")
+            f"QFrame#selectionBar {{ background:{SURFACE}; border:1px solid {BORDER}; border-radius:14px; }}"
+            f" QLabel {{ background:transparent; color:{TEXT}; }}"
+            f" QPushButton {{ border:1px solid {BORDER}; border-radius:11px; padding:2px 12px; background:{SURFACE}; }}"
+            f" QPushButton:hover {{ border-color:{ACCENT}; }}"
+            f" QPushButton:disabled {{ color:{DISABLED}; border-color:{BORDER_SOFT}; }}"
+            f" QPushButton#bridgeButton:enabled {{ border-color:{ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; font-weight:600; }}")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 3, 6, 3)
         layout.setSpacing(6)
@@ -120,9 +122,9 @@ class VariantCard(QFrame):
         tag = variant.get("tag") or "BOUGHT"
         color = TAG_COLORS[tag_group(tag)]
         self.setStyleSheet(
-            "QFrame#variantCard { background:#ffffff; border:1px solid #e0ddd5; border-radius:8px; }"
-            "QFrame#variantCard[selected=\"true\"] { border:2px solid #2f6fde; background:#f4f7fe; }"
-            "QFrame#variantCard:hover { border-color:#2f6fde; } QLabel { background:transparent; }")
+            f"QFrame#variantCard {{ background:{SURFACE}; border:1px solid {BORDER_SOFT}; border-radius:8px; }}"
+            f"QFrame#variantCard[selected=\"true\"] {{ border:2px solid {ACCENT}; background:{ACCENT_TINT}; }}"
+            f"QFrame#variantCard:hover {{ border-color:{ACCENT}; }} QLabel {{ background:transparent; }}")
         row = QHBoxLayout(self)
         row.setContentsMargins(8, 6, 8, 6)
         row.setSpacing(8)
@@ -130,7 +132,7 @@ class VariantCard(QFrame):
         badge.setObjectName("variantLetter")
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setFixedSize(26, 26)
-        badge.setStyleSheet(f"background:{color}; color:#fff; border-radius:13px; font-weight:700; font-size:13px")
+        badge.setStyleSheet(f"background:{color}; color:white; border-radius:13px; font-weight:700; font-size:13px")
         row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
         body = QVBoxLayout()
         body.setSpacing(1)
@@ -160,9 +162,9 @@ class VariantCard(QFrame):
         self.flex.setStyleSheet(f"color:{MUTE}; font-size:11px")
         self.apply = QPushButton("Apply")
         self.apply.setObjectName("applyButton")
-        self.apply.setStyleSheet("QPushButton { border:1px solid #2f6fde; color:#2f6fde; background:#fff; border-radius:5px;"
-                                 " padding:2px 10px; font-weight:600; } QPushButton:disabled { color:#b8b5ad;"
-                                 " border-color:#e0ddd5; }")
+        self.apply.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ACCENT}; background:{SURFACE}; border-radius:5px;"
+                                 f" padding:2px 10px; font-weight:600; }} QPushButton:disabled {{ color:{DISABLED};"
+                                 f" border-color:{BORDER_SOFT}; }}")
         self.apply.setMinimumWidth(self.apply.fontMetrics().horizontalAdvance("Applied") + 28)
         self.apply.clicked.connect(lambda: self.applyRequested.emit(self.letter))
         self.apply.setEnabled(bool(variant.get("files")))
@@ -182,18 +184,18 @@ class VariantCard(QFrame):
         elif dfm.get("errors"):
             bits.append(f'<span style="color:{ERROR_COLOR}">✗ DFM {dfm["errors"]} error(s)</span>')
         elif dfm.get("warnings"):
-            bits.append(f'<span style="color:#c96f1c">⚠ DFM {dfm["warnings"]} warning(s)</span>')
+            bits.append(f'<span style="color:{WARN}">⚠ DFM {dfm["warnings"]} warning(s)</span>')
         elif dfm:
-            bits.append('<span style="color:#3d7a3a">✓ DFM</span>')
+            bits.append(f'<span style="color:{OK}">✓ DFM</span>')
         if v.get("interference"):
             bits.append(f'<span style="color:{ERROR_COLOR}">✗ {len(v["interference"])} interference</span>')
         elif v.get("checks"):
-            bits.append('<span style="color:#3d7a3a">✓ no interference</span>')
+            bits.append(f'<span style="color:{OK}">✓ no interference</span>')
         screws = [f for f in v.get("fasteners") or [] if f.get("kind") != "pem"]
         if screws:
             bits.append(html.escape(", ".join(f"{f['qty']}× {f['size']}×{f['length']}" for f in screws)))
         if v.get("applied"):
-            bits.append('<b style="color:#2f6fde">applied</b>')
+            bits.append(f'<b style="color:{ACCENT}">applied</b>')
         self.status.setText(" · ".join(bits))
 
     def set_selected(self, on: bool) -> None:
@@ -253,6 +255,7 @@ class VariantCards(QFrame):
         self.pinned: str | None = None
         self.hovering: str | None = None
         self.hide()
+        motion.fade_on_show(self)
 
     def set_proposal(self, proposal: dict[str, Any] | None) -> None:
         for card in self.cards.values():

@@ -11,6 +11,7 @@ from PySide6.QtCore import QMimeData, Qt, QUrl
 from PySide6.QtWidgets import QDialog
 
 from gusset import topology
+from gusset.app import theme
 from gusset.app.capture import capture_window
 from gusset.app.components_panel import DropZone, ImportDialog
 from gusset.geometry import indexed_map
@@ -93,7 +94,7 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     assert panel.rows[0].result["specs"]["bore"] == 50 and panel.rows[0].result["far"].startswith("bore 75 mm")
     order = assert_panel_reflows(panel)
     assert order.index("vendor:mcmaster") < order.index("builtin"), order
-    assert "background:#2f6fde" in panel.mcmaster_button.styleSheet()
+    assert f"background:{theme.ACCENT}" in panel.mcmaster_button.styleSheet()  # the primary (filled) style
     capture_window(w, w.viewer, evidence_dir / "ui-components-not-in-catalog.png")
     # narrow: the same, reflowed
     wide = panel.scroll.viewport().width()

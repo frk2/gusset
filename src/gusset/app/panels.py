@@ -9,11 +9,11 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QTreeWidget, QTreeWidgetItem, QWidget
 
 from .scene import TAG_COLORS, tag_group
+from .theme import ACCENT, DISABLED, ERROR, MUTE, OK, TEXT, WARN
 
-ERROR_COLOR = "#b3261e"
-AMBER = "#c96f1c"
+ERROR_COLOR = ERROR
+AMBER = WARN
 MISSING_MODEL = "model not downloaded"  # git-ignored vendor CAD on a clone: Re-fetch in the Components panel
-MUTE = "#6b6860"
 
 
 def provenance_detail(prov: dict[str, Any]) -> str:
@@ -181,9 +181,9 @@ class ModelTree(QTreeWidget):
             tag = inst.get("tag") or prov.get("tag", "")
             mark = ""
             if inst.get("ground"):
-                mark = '&nbsp;&nbsp;<span style="color:#3d7a3a">⏚ grounded</span>'
+                mark = f'&nbsp;&nbsp;<span style="color:{OK}">⏚ grounded</span>'
             elif inst.get("floating"):
-                mark = '&nbsp;&nbsp;<span style="color:#c96f1c; font-weight:700">⚠ floating</span>'
+                mark = f'&nbsp;&nbsp;<span style="color:{WARN}; font-weight:700">⚠ floating</span>'
             head = f"<b>{html.escape(inst['name'])}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}{mark}"
             detail = html.escape(inst["source"] + (" · " + provenance_detail(prov) if prov else ""))
             if inst.get("missing_model"):
@@ -200,7 +200,7 @@ class ModelTree(QTreeWidget):
             self.instance_labels[inst["name"]] = self.itemWidget(row, 0)
         for j in asm["joints"]:
             kind = "FASTEN" if j.get("fasten") else JOINT_LABELS.get(j["type"], j["type"].upper())
-            color = "#2f6fde" if j.get("dof") else "#6b6860"
+            color = ACCENT if j.get("dof") else MUTE
             head = (f'<b>{html.escape(j["name"])}</b>&nbsp;&nbsp;<span style="color:{color}; font-size:10px; '
                     f'font-weight:700; letter-spacing:1px">{kind}</span>')
             if j.get("dof"):
@@ -258,7 +258,7 @@ class ModelTree(QTreeWidget):
         self.history_root.setHidden(not steps)
         for st in steps[:12]:
             mark = "⎌" if st["applied"] else "↷"
-            color = "#1d1f24" if st["applied"] else "#b8b5ad"
+            color = TEXT if st["applied"] else DISABLED
             files = ", ".join(st["files"][:3]) + (" …" if len(st["files"]) > 3 else "")
             text = (f'<span style="color:{color}">{mark} <b>{st["id"]}</b> · {html.escape(st["title"])}</span><br>'
                     f'<span style="color:{MUTE}; font-size:10px">{html.escape(files)}'
@@ -330,8 +330,8 @@ class ModelTree(QTreeWidget):
 
 SEVERITY_STYLE = {
     "error": ("✗", ERROR_COLOR),
-    "warning": ("⚠", "#c96f1c"),
-    "info": ("ℹ", "#2f6fde"),
+    "warning": ("⚠", WARN),
+    "info": ("ℹ", ACCENT),
 }
 
 
@@ -343,9 +343,9 @@ def dfm_badge_html(summary: dict[str, int] | None) -> str:
     if summary.get("errors"):
         bits.append(f'<span style="color:{ERROR_COLOR}; font-weight:700">✗ {summary["errors"]}</span>')
     if summary.get("warnings"):
-        bits.append(f'<span style="color:#c96f1c; font-weight:700">⚠ {summary["warnings"]}</span>')
+        bits.append(f'<span style="color:{WARN}; font-weight:700">⚠ {summary["warnings"]}</span>')
     if not bits:
-        bits.append('<span style="color:#3d7a3a; font-weight:700">✓ DFM</span>')
+        bits.append(f'<span style="color:{OK}; font-weight:700">✓ DFM</span>')
     return "&nbsp;&nbsp;".join(bits)
 
 
@@ -459,7 +459,7 @@ class DfmPanel(QWidget):
                 lines.append(f'<span style="color:{ERROR_COLOR}; font-family:monospace">'
                              f'{html.escape(item["traceback"]).replace(chr(10), "<br>")}</span>')
         for warning in item.get("warnings", []):
-            lines.append(f'<span style="color:#c96f1c">⚠ {html.escape(warning)}</span>')
+            lines.append(f'<span style="color:{WARN}">⚠ {html.escape(warning)}</span>')
         if item.get("dfm_error"):
             lines.append(f'<span style="color:{ERROR_COLOR}">✗ {html.escape(item["dfm_error"])}</span>')
         self.header.setText("<br>".join(lines))
@@ -484,7 +484,7 @@ class DfmPanel(QWidget):
             passed = [r.title for r in rules_for(prov["process"]) if r.id not in fired]
             if passed:
                 row = QTreeWidgetItem([f"✓  {len(passed)} rules pass", ", ".join(passed), ""])
-                row.setForeground(0, QBrush(QColor("#3d7a3a")))
+                row.setForeground(0, QBrush(QColor(OK)))
                 row.setForeground(1, QBrush(QColor(MUTE)))
                 row.setToolTip(1, "\n".join(passed))
                 self.findings.addTopLevelItem(row)
@@ -495,9 +495,9 @@ class DfmPanel(QWidget):
         if e:
             lead = f'<b style="color:{ERROR_COLOR}">DFM: {e} error(s)</b>'
         elif w:
-            lead = '<b style="color:#c96f1c">DFM: no errors</b>'
+            lead = f'<b style="color:{WARN}">DFM: no errors</b>'
         else:
-            lead = '<b style="color:#3d7a3a">DFM: clean</b>'
+            lead = f'<b style="color:{OK}">DFM: clean</b>'
         return f'{lead}<span style="color:{MUTE}"> · {w} warning(s) · {i} note(s)</span>'
 
     @staticmethod

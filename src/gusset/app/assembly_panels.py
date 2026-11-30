@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from ..assembly.suggest import JOINT_CHOICES
 from .panels import ERROR_COLOR, MUTE, SEVERITY_STYLE, joint_sides_text, joint_value_text
+from .theme import ACCENT, ACCENT_TINT, BORDER_SOFT, OK, ON_ACCENT, SURFACE_ALT, WARN
 
 CHECK_RULES = [
     ("assembly.joint_target", "Joints connect components"),
@@ -93,7 +94,7 @@ class AssemblyPanel(QWidget):
         moving = [f"{n} {d}" for n, d in dof["joints"].items() if d]
         inter = [f for f in asm["findings"] if f["rule"] in ("assembly.interference", "assembly.motion_interference")]
         lead = (f'<b style="color:{ERROR_COLOR}">{s["errors"]} error(s)</b>' if s["errors"] else
-                '<b style="color:#c96f1c">no errors</b>' if s["warnings"] else '<b style="color:#3d7a3a">all checks pass</b>')
+                f'<b style="color:{WARN}">no errors</b>' if s["warnings"] else f'<b style="color:{OK}">all checks pass</b>')
         self.header.setText(
             f'<b style="font-size:13px">Assembly</b>&nbsp;&nbsp;{len(asm["instances"])} components · '
             f'{len(asm["joints"])} joints · <b>{dof["total"]} DOF</b>'
@@ -114,7 +115,7 @@ class AssemblyPanel(QWidget):
         passed = [title for rule, title in CHECK_RULES if rule not in fired]
         if passed:
             row = QTreeWidgetItem([f"✓  {len(passed)} checks pass", ", ".join(passed), ""])
-            row.setForeground(0, QBrush(QColor("#3d7a3a")))
+            row.setForeground(0, QBrush(QColor(OK)))
             row.setForeground(1, QBrush(QColor(MUTE)))
             row.setToolTip(1, "\n".join(passed))
             self.findings.addTopLevelItem(row)
@@ -250,11 +251,11 @@ class JointsPanel(QWidget):
         for j in movable:
             box = QFrame()
             box.setObjectName(f"joint_{j['name']}")
-            box.setStyleSheet("QFrame { background:#faf9f6; border:1px solid #e6e3dc; border-radius:6px; }"
+            box.setStyleSheet(f"QFrame {{ background:{SURFACE_ALT}; border:1px solid {BORDER_SOFT}; border-radius:6px; }}"
                               " QLabel { border:0; background:transparent; }")
             lay = QGridLayout(box)
             lay.setContentsMargins(8, 4, 8, 4)
-            title = QLabel(f"<b>{html.escape(j['name'])}</b>&nbsp; <span style=\"color:#2f6fde; font-size:10px; "
+            title = QLabel(f"<b>{html.escape(j['name'])}</b>&nbsp; <span style=\"color:{ACCENT}; font-size:10px; "
                            f"font-weight:700\">{j['type'].upper()}</span>&nbsp; <span style=\"color:{MUTE}\">"
                            f"{html.escape(joint_sides_text(j))} · {j['dof']} DOF</span>")
             title.setTextFormat(Qt.TextFormat.RichText)
@@ -377,7 +378,7 @@ class MateBar(QFrame):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("mateBar")
-        self.setStyleSheet("QFrame#mateBar { background:#eef3fd; border-bottom:1px solid #2f6fde; }"
+        self.setStyleSheet(f"QFrame#mateBar {{ background:{ACCENT_TINT}; border-bottom:1px solid {ACCENT}; }}"
                            " QLabel { background:transparent; }")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 4, 10, 4)
@@ -391,7 +392,7 @@ class MateBar(QFrame):
         layout.addWidget(self.combo)
         self.button = QPushButton("Mate")
         self.button.setObjectName("mateButton")
-        self.button.setStyleSheet("QPushButton { border:1px solid #2f6fde; color:#fff; background:#2f6fde; "
+        self.button.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; "
                                   "border-radius:5px; padding:3px 14px; font-weight:600; }")
         self.button.clicked.connect(lambda: self.mateRequested.emit(self.combo.currentData()))
         layout.addWidget(self.button)

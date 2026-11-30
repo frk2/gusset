@@ -42,8 +42,11 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 - `uv run ruff check .` - lint.
 - Geometry goldens live in `tests/golden/`; after an intended change regenerate with
   `GUSSET_UPDATE_GOLDEN=1 uv run pytest tests/geometry` and say so in the PR.
-- CI (`.github/workflows/ci.yml`) runs `gusset-verify` on ubuntu-latest (Xvfb + Mesa llvmpipe) and
-  windows-latest (Mesa llvmpipe `opengl32.dll`). The `gpu` and `live` checks run only on a workstation.
+- CI runs `gusset-verify` on ubuntu-latest (Xvfb + Mesa llvmpipe) and windows-latest (Mesa llvmpipe
+  `opengl32.dll`) when app or verification inputs change. The lightweight scope jobs report what
+  ran or was skipped. The routing rules and their tests live in `.github/ci/`; run
+  `python3 -m unittest discover -s .github/ci -v` after editing them. The `gpu` and `live` checks run
+  only on a workstation.
 
 ## Layout
 

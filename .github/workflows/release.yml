@@ -7,25 +7,14 @@ name: Release
 #
 # A v* tag runs everything and creates the draft release. A manual run builds and tests on any
 # branch and keeps the installers on the run; it creates a draft release only with draft_release.
-# A pull request that changes the packaging or the code the installed app depends on to start runs
-# the same build, install, smoke test and uninstall (no release). GitHub can dispatch a workflow only
-# once it is on the default branch, so this is also how a branch tests a new version of this file.
+# Pull requests run build, install, smoke test and uninstall for affected installers (no release).
+# GitHub can dispatch a workflow only once it is on the default branch, so a PR that edits this
+# file checks both platforms.
 
 on:
   push:
     tags: ["v*"]
   pull_request:
-    paths:
-      - ".github/workflows/release.yml"
-      - "packaging/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - "src/gusset/runtime.py"
-      - "src/gusset/smoke.py"
-      - "src/gusset/qtenv.py"
-      - "src/gusset/kernel/**"
-      - "src/gusset/agent/**"
-      - "src/gusset/app/main.py"
   workflow_dispatch:
     inputs:
       draft_release:
@@ -51,7 +40,13 @@ env:
   UV_PYTHON_PREFERENCE: only-managed
 
 jobs:
+  scope:
+    name: Installer scope
+    uses: ./.github/workflows/ci-scope.yml
+
   version:
+    needs: scope
+    if: needs.scope.outputs.linux == 'true' || needs.scope.outputs.windows == 'true'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -69,7 +64,8 @@ jobs:
 
   linux:
     name: Ubuntu package (.deb, AppImage)
-    needs: version
+    needs: [scope, version]
+    if: needs.scope.outputs.linux == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -174,7 +170,8 @@ jobs:
 
   windows:
     name: Windows installer (Inno Setup)
-    needs: version
+    needs: [scope, version]
+    if: needs.scope.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
     env:

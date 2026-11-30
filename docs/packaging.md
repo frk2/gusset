@@ -117,8 +117,15 @@ runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
 
 ## Release workflow
 
-`.github/workflows/release.yml`, on a `v*` tag, on manual dispatch, and on pull requests that change the
-packaging or the code the installed app needs to start:
+`.github/workflows/release.yml` builds both installers on a `v*` tag or manual dispatch. For a pull
+request, a lightweight check selects the affected installers using `.github/ci/scope.py`:
+
+- Shared app code, bundled data or examples, dependencies, and shared packaging inputs run both installers.
+- A change confined to one platform's packaging inputs runs that installer only.
+- Ordinary documentation and changes confined to source tests or the verification runner skip both installers.
+- If the comparison is unavailable or a path is unclassified, both installers run.
+
+For the selected platforms:
 
 1. **version**: reads `__version__`; a tag must equal `v<version>`.
 2. **linux** (ubuntu-24.04): freeze, build the `.deb` and the AppImage, `apt install` the `.deb`, check the
@@ -130,7 +137,7 @@ packaging or the code the installed app needs to start:
 4. **release** (tags, or a dispatch with `draft_release` and a tag name): a **draft** GitHub Release with the
    installers and `SHA256SUMS.txt`. Publishing it is a manual step.
 
-Each run keeps the installers (`gusset-linux`, `gusset-windows`) and the evidence (smoke reports, the render, size
+Each build keeps its installer artifacts (`gusset-linux` or `gusset-windows`) and the evidence (smoke reports, the render, size
 report, bundle check, Depends) as artifacts. GitHub can dispatch a workflow only once it is on the default branch.
 
 The smoke test (`src/gusset/smoke.py`) on an installed build: frozen resources (`gusset.data` through

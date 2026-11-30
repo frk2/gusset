@@ -216,5 +216,8 @@ IPython, are left out of the build where Gusset never imports them):
 | uvicorn | 0.55.0 | BSD-3-Clause |
 | webcolors | 24.8.0 | BSD-3-Clause |
 | wrapt | 2.5.2 | BSD-2-Clause |
+| colorama (Windows only) | 0.4.6 | BSD-3-Clause |
+| pywin32 (Windows only) | 312 | PSF-2.0 |
+| pywin32-ctypes (Windows only) | 0.2.3 | BSD-3-Clause |
 
 Gusset itself: © Gusset contributors, GPL-3.0-or-later (`LICENSE`).

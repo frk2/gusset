@@ -27,6 +27,12 @@ STOCK_FILES = ("stock_oshcut", "stock_rmfg", "stock_jlccnc", "stock_sendcutsend"
 STOCK_MAKERS = {"stock_oshcut": "oshcut", "stock_rmfg": "rmfg", "stock_jlccnc": "jlccnc",
                 "stock_sendcutsend": "sendcutsend"}
 RUNTIME_STOCK = ("stock_sendcutsend",)
+# Shipped in a checkout (the development snapshot) but downloaded in an installed build: OSH Cut's published
+# terms neither allow nor forbid redistributing its stock list, so the installers leave it out
+# (gusset/processes/oshcut.py downloads it on first start; docs/licenses.md). GUSSET_OSHCUT_RUNTIME=1 makes
+# a checkout behave the same way (tests, the smoke test).
+INSTALLED_RUNTIME_STOCK = ("stock_oshcut",)
+OSHCUT_RUNTIME_ENV = "GUSSET_OSHCUT_RUNTIME"
 MAKER_DATA_ENV = "GUSSET_MAKER_DATA"
 PROJECT_FILE = "materials.toml"
 PROCESS_KINDS = ("sheet_metal", "tube", "machined", "turned", "printed")
@@ -35,6 +41,17 @@ TUBE_SHAPES = ("round", "square", "rectangular", "custom")
 
 class MaterialError(ProvenanceError):
     """A project's materials.toml is invalid."""
+
+
+def runtime_stock() -> tuple[str, ...]:
+    """The stock files read from ``maker_data_dir()`` here: SendCutSend's always, OSH Cut's in an installed
+    build."""
+    import os
+    import sys
+
+    if getattr(sys, "frozen", False) or os.environ.get(OSHCUT_RUNTIME_ENV):
+        return RUNTIME_STOCK + INSTALLED_RUNTIME_STOCK
+    return RUNTIME_STOCK
 
 
 def maker_data_dir() -> Path:
@@ -75,7 +92,7 @@ def load(name: str) -> dict[str, Any]:
     with ``[source] missing = true`` until it is downloaded)."""
     if name not in FILES + STOCK_FILES:
         raise KeyError(f"unknown data file {name!r}")
-    if name in RUNTIME_STOCK:
+    if name in runtime_stock():
         return _load_runtime(_runtime_key(name))
     return _load_packaged(name)
 
@@ -262,7 +279,7 @@ def _rows(info: dict[str, Any], key: str, source: str, maker: str | None = None)
 
 
 def _runtime_keys() -> tuple[tuple[str, int], ...]:
-    return tuple(_runtime_key(n) for n in RUNTIME_STOCK)
+    return tuple(_runtime_key(n) for n in runtime_stock())
 
 
 @functools.lru_cache(maxsize=8)
@@ -500,6 +517,23 @@ def maker_stock_source(maker: str | None) -> dict[str, Any]:
     if not stock or stock not in STOCK_FILES:
         return {}
     return dict(load(stock).get("source", {}))
+
+
+def stock_source(name: str = "stock_oshcut") -> tuple[str, Path | None]:
+    """Where a stock file comes from here: ``("downloaded", path)``, ``("missing", None)`` (a runtime stock
+    file not downloaded yet) or ``("bundled", None)`` (shipped with Gusset)."""
+    if name in runtime_stock():
+        path = maker_data_dir() / f"{name}.toml"
+        return ("downloaded", path) if path.is_file() else ("missing", None)
+    return "bundled", None
+
+
+def stock_status(name: str = "stock_oshcut") -> dict[str, Any]:
+    """``{"state": downloaded | bundled | missing, "path", "fetched", "materials"}`` for the UI and tools."""
+    kind, path = stock_source(name)
+    doc = load(name)
+    return {"state": kind, "path": str(path) if path else None, "fetched": doc.get("source", {}).get("fetched"),
+            "materials": len(doc.get("material", {}))}
 
 
 def machine_templates() -> dict[str, dict[str, Any]]:

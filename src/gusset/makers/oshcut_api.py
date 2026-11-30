@@ -76,8 +76,11 @@ class OshCutClient(LiveClient):
 
     @staticmethod
     def _stock_option(item: dict[str, Any]) -> dict[str, Any]:
-        row = item.get("stock") or {}
-        if row.get("id") is None:
+        row = item.get("stock")
+        if row and row.get("id") is None:  # a stock list downloaded before Gusset kept OSH Cut's ids
+            raise LiveError("this machine's OSH Cut stock list has no OSH Cut ids yet: refresh it (Settings -> "
+                            "Refresh OSH Cut stock), then check again")
+        if not row:
             raise LiveError(f"{item['part']}: OSH Cut does not stock this material and size (see its DFM: "
                             "sheet.gauge / tube.stock), so it cannot check or price it")
         if item["provenance"].get("process") == "tube":

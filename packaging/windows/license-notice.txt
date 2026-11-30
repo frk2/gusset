@@ -1,0 +1,27 @@
+Gusset - agent-first CAD for functional mechanisms
+Copyright (C) Gusset contributors
+
+Gusset is free software: you can redistribute it and/or modify it under the terms of the GNU General
+Public License as published by the Free Software Foundation, either version 3 of the License, or (at
+your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+The full text is installed as _internal\licenses\LICENSE, and Gusset's source and gmsh's source as
+_internal\licenses\source\.
+
+Gusset bundles third-party software, each under its own license. The full inventory is in
+docs/licenses.md (installed as _internal\licenses\licenses.md, also in the Start menu as
+"Gusset licenses"), with every license text in _internal\licenses\.
+
+The main components:
+
+  Qt 6 and PySide6 (Qt for Python) .......... LGPL-3.0 (dynamically linked; see licenses.md for
+                                              how to replace them with your own build)
+  Qt WebEngine / Chromium ................... LGPL-3.0, plus Chromium's BSD-style and other notices
+  Open CASCADE Technology (OCCT), OCP ........ LGPL-2.1 with the OCCT exception; Apache-2.0
+  build123d, bd_warehouse ................... Apache-2.0
+  gmsh ...................................... GPL-2.0-or-later (with exceptions)
+  scikit-fem, NumPy, SciPy and others ....... BSD / MIT / Apache-2.0
+  Python .................................... PSF License
+
+Gusset's agent is your own Claude Code subscription through the claude CLI, which you install
+separately. Gusset never asks for or stores an API key.

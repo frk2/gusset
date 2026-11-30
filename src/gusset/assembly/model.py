@@ -277,14 +277,15 @@ def _describe(v: Any) -> str:
 
 
 def _caller_line() -> int | None:
-    import os
+    """The line of ``assembly.py`` that called into this module. Frames are told apart by their
+    module name, not their file name: a frozen build's own modules carry relative file names."""
     import sys
 
-    here = os.path.dirname(os.path.abspath(__file__))
     frame_ = sys._getframe(2)
     while frame_ is not None:
-        filename = frame_.f_code.co_filename
-        if not os.path.abspath(filename).startswith(here) and not filename.startswith("<"):
+        module = frame_.f_globals.get("__name__", "")
+        own = module == "gusset" or module.startswith("gusset.")
+        if not own and not frame_.f_code.co_filename.startswith("<"):
             return frame_.f_lineno
         frame_ = frame_.f_back
     return None

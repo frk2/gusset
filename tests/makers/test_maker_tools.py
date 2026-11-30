@@ -103,10 +103,12 @@ def test_agent_tools_and_prompt_carry_makers():
     assert all('made(by="' in src for src in EXAMPLES.values())
 
 
-def test_only_the_sendcutsend_updater_and_the_live_request_reach_a_maker():
-    """Two places reach a maker: SendCutSend's catalog is downloaded only by makers/sendcutsend.py when the
-    user asks, and makers/live.py's request() (OSH Cut's and RMFG's APIs, after the user allowed it for the
-    project; refused but for the loopback under GUSSET_NO_NETWORK). The data ships with Gusset."""
+def test_only_the_stock_downloads_and_the_live_request_reach_a_maker():
+    """Three places reach a maker: SendCutSend's catalog is downloaded only by makers/sendcutsend.py when the
+    user asks; OSH Cut's stock list only by processes/oshcut.py (an installed build does not ship it: first
+    start, Settings, or scripts/oshcut_stock.py in a checkout); and makers/live.py's request() (OSH Cut's and
+    RMFG's APIs, after the user allowed it for the project; refused but for the loopback under
+    GUSSET_NO_NETWORK). Everything else ships with Gusset."""
     hosts = re.compile(r"oshcut\.com|rmfg\.com|sendcutsend\.com|jlccnc\.com|jlc3dp\.com|jlcpcb\.com")
     fetch = re.compile(r"urlopen|requests\.|httpx|QNetworkAccessManager|urllib\.request")
     offenders = []
@@ -114,4 +116,5 @@ def test_only_the_sendcutsend_updater_and_the_live_request_reach_a_maker():
         text = path.read_text(encoding="utf-8")
         if fetch.search(text) and (hosts.search(text) or "makers" in path.parts):
             offenders.append(path.relative_to(REPO).as_posix())
-    assert sorted(offenders) == ["src/gusset/makers/live.py", "src/gusset/makers/sendcutsend.py"], offenders
+    assert sorted(offenders) == ["src/gusset/makers/live.py", "src/gusset/makers/sendcutsend.py",
+                                 "src/gusset/processes/oshcut.py"], offenders

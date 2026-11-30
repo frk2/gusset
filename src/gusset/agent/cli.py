@@ -21,6 +21,9 @@ from .prompt import SYSTEM_PROMPT
 ENV_CLI = "GUSSET_CLAUDE"  # override the CLI (tests point it at a mock)
 STRIPPED_ENV = ("ANTHROPIC_API_KEY",)
 INSTALL_HINT = "Install Claude Code (https://claude.com/claude-code), then run `claude auth login`."
+CLAUDE_CODE_URL = "https://claude.com/claude-code"
+SETUP_DOCS_URL = "https://docs.claude.com/en/docs/claude-code/setup"
+PLANS_URL = "https://claude.com/pricing"
 
 
 @dataclass
@@ -42,15 +45,29 @@ def cli_command() -> list[str] | None:
     found = shutil.which("claude")
     if found:
         return [found]
-    home = Path.home()
-    for candidate in (home / ".local/bin/claude", home / ".claude/local/claude"):
+    for candidate in _install_locations():
         if candidate.is_file():
             return [str(candidate)]
     return None
 
 
+def _install_locations() -> list[Path]:
+    """Where Claude Code's installers put the CLI, for an app started from a launcher whose
+    PATH does not have it (or that started before it was installed)."""
+    home = Path.home()
+    if sys.platform == "win32":
+        appdata = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+        return [home / ".local/bin/claude.exe", appdata / "npm" / "claude.cmd", home / ".claude/local/claude.exe"]
+    return [home / ".local/bin/claude", home / ".claude/local/claude", home / ".npm-global/bin/claude",
+            Path("/usr/local/bin/claude")]
+
+
 def cli_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
+    """The CLI's environment: the user's own (an installed build's library paths removed), without
+    ``ANTHROPIC_API_KEY``."""
+    from ..runtime import external_env
+
+    env = {k: v for k, v in external_env().items() if k not in STRIPPED_ENV}
     env.update(extra or {})
     return env
 
@@ -85,13 +102,50 @@ def check_cli(timeout: float = 30.0) -> CliStatus:
     return CliStatus(True, f"Claude Code · {plan} subscription", cmd, info)
 
 
+def setup_help(status: CliStatus) -> dict[str, Any]:
+    """What to show when the agent cannot run: the problem, the steps (each a sentence and maybe a
+    command to type) and the links (shown as their URL; the app opens them in the user's browser).
+    Gusset never asks for, reads or stores an API key: the agent is the user's own Claude
+    subscription through the CLI."""
+    if sys.platform == "win32":
+        terminal, install = "PowerShell", "irm https://claude.ai/install.ps1 | iex"
+    else:
+        terminal, install = "a terminal", "curl -fsSL https://claude.ai/install.sh | bash"
+    sign_in = {"text": f"Sign in: in {terminal}, run this and sign in with your Claude account "
+                       "(a Pro, Max, Team or Enterprise plan).", "command": "claude auth login"}
+    links = [("Claude Code", CLAUDE_CODE_URL), ("Install and sign-in guide", SETUP_DOCS_URL),
+             ("Claude plans", PLANS_URL)]
+    note = ("The rest of Gusset works without it: open, build, check and edit projects, the catalog and "
+            "the McMaster browser. Gusset never asks for an API key.")
+    recheck = {"text": "Then click Check again.", "command": None}
+    if status.command is None:
+        return {"state": "missing", "title": "Claude Code is not installed",
+                "steps": [{"text": f"Install Claude Code: open {terminal} and run", "command": install}, sign_in,
+                          recheck], "links": links, "note": note}
+    if not status.ok:
+        return {"state": "signed_out", "title": "Claude Code is not signed in", "steps": [sign_in, recheck],
+                "links": links, "note": note}
+    method = (status.info or {}).get("authMethod")
+    if method and method != "claude.ai":
+        return {"state": "other_login", "title": f"Claude Code is signed in with {method}",
+                "steps": [{"text": "Gusset is meant for a Claude subscription login. To switch, run",
+                           "command": "claude auth login"}],
+                "links": links, "note": "Gusset never sets or passes ANTHROPIC_API_KEY to Claude Code."}
+    return {"state": "ok", "title": status.message, "steps": [], "links": [], "note": ""}
+
+
 def mcp_config(project_root: Path, control_env: dict[str, str]) -> dict[str, Any]:
+    """The ``--mcp-config`` the CLI loads: Gusset's MCP server, started by this Python or, in an
+    installed build, by the build's own console executable (``runtime.module_command``)."""
+    from ..runtime import module_command
+
+    command, *args = module_command("gusset.agent.mcp_server")
     return {
         "mcpServers": {
             "gusset": {
                 "type": "stdio",
-                "command": sys.executable,
-                "args": ["-m", "gusset.agent.mcp_server"],
+                "command": command,
+                "args": args,
                 "env": {"GUSSET_PROJECT": str(project_root), "PYTHONIOENCODING": "utf-8", **control_env},
             }
         }

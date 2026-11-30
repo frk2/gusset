@@ -53,6 +53,10 @@ class Maker:
         self.account: str = t.get("account", "")
         self.stock: str | None = t.get("stock")
         self.runtime: bool = bool(t.get("runtime", False))
+        if not self.runtime and self.stock:  # OSH Cut's list is downloaded in an installed build
+            from ..processes import data
+
+            self.runtime = self.stock in data.runtime_stock()
         self.minimum_order: float | None = t.get("minimum_order")
 
     # ----------------------------------------------------------------- facts

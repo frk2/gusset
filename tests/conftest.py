@@ -4,6 +4,7 @@ Markers:
   gl    needs an OpenGL context (real GPU, or software GL such as Mesa llvmpipe in CI)
   gpu   needs a hardware GPU; skipped unless --gpu
   live  talks to the real Claude Code subscription; skipped unless --live
+  package  runs the frozen (installed) build in dist/gusset or GUSSET_FROZEN_APP; skipped unless --package
 """
 
 from __future__ import annotations
@@ -43,12 +44,14 @@ FAKE_CLAUDE = REPO / "tests" / "fake_claude.py"
 def pytest_addoption(parser):
     parser.addoption("--gpu", action="store_true", help="run checks that need a hardware GPU")
     parser.addoption("--live", action="store_true", help="run agent scenarios against the real claude CLI")
+    parser.addoption("--package", action="store_true", help="run the frozen build's checks (tests/package)")
 
 
 def pytest_collection_modifyitems(config, items):
     skips = {
         "gpu": (config.getoption("--gpu"), "needs a hardware GPU (pass --gpu)"),
         "live": (config.getoption("--live"), "talks to the real Claude Code subscription (pass --live)"),
+        "package": (config.getoption("--package"), "runs the frozen build (pass --package)"),
     }
     for item in items:
         for marker, (enabled, reason) in skips.items():

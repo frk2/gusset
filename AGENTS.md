@@ -42,9 +42,9 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 - `uv run ruff check .` - lint.
 - Geometry goldens live in `tests/golden/`; after an intended change regenerate with
   `GUSSET_UPDATE_GOLDEN=1 uv run pytest tests/geometry` and say so in the PR.
-- PR CI builds a Python wheel on the affected platforms and runs focused checkout checks for
-  app or test changes. It does not freeze the app or build installers. Full `gusset-verify`
-  and affected installer builds run on `main`; tags and manual release runs always build both
+- PR CI runs focused tests from the checkout for app or test changes on the affected platforms.
+  It builds a Python wheel only when dependency inputs change and never builds installers.
+  Full `gusset-verify` and affected installer builds run on `main`; tags and manual release runs always build both
   installers. See `docs/packaging.md` for the routing. Run
   `python3 -m unittest discover -s .github/ci -v` after editing it. The `gpu` and `live` checks
   run only on a workstation.

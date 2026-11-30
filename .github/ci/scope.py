@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import tomllib
 from pathlib import Path
 
 UBUNTU = "ubuntu-latest"
@@ -14,6 +15,9 @@ LINUX = frozenset({"linux"})
 WINDOWS = frozenset({"windows"})
 INSTALLERS = LINUX | WINDOWS
 ALL = VERIFY | INSTALLERS
+BUILD_WHEEL = frozenset({"build_wheel"})
+DEPENDENCY_FILES = frozenset({".python-version", "uv.lock"})
+PROJECT_DEPENDENCY_KEYS = ("dependencies", "optional-dependencies", "requires-python")
 QUICK_STEPS = frozenset({"unit", "geometry", "provenance"})
 # Match gusset-verify step names for directly edited suites. Hardware,
 # subscription and frozen-build tests keep their existing opt-in behavior.
@@ -64,7 +68,7 @@ def pr_scope(paths: list[str]) -> tuple[frozenset[str], dict[str, frozenset[str]
     for path in paths:
         affected = path_scope(path)
         checks |= affected & VERIFY
-        # Translate installer inputs into quick build runners, never installer jobs.
+        # Translate installer inputs into PR check runners, never installer jobs.
         if affected & LINUX:
             checks |= {UBUNTU}
         if affected & WINDOWS:
@@ -87,6 +91,31 @@ def changed_paths(base: str) -> list[str]:
         stderr=subprocess.PIPE,
     )
     return [os.fsdecode(path) for path in diff.split(b"\0") if path]
+
+
+def dependency_config(config: dict) -> tuple:
+    project = config.get("project", {})
+    return (
+        *(project.get(key) for key in PROJECT_DEPENDENCY_KEYS),
+        config.get("dependency-groups"),
+        config.get("build-system"),
+        config.get("tool", {}).get("uv"),
+    )
+
+
+def dependencies_changed(base: str, paths: list[str]) -> bool:
+    if DEPENDENCY_FILES.intersection(paths):
+        return True
+    if "pyproject.toml" not in paths:
+        return False
+    try:
+        before = subprocess.check_output(["git", "show", f"{base}:pyproject.toml"], stderr=subprocess.PIPE)
+        after = Path("pyproject.toml").read_text(encoding="utf-8")
+        return dependency_config(tomllib.loads(before.decode("utf-8"))) != dependency_config(tomllib.loads(after))
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        # The locked dependency install still validates the current project file.
+        print("Unable to compare pyproject.toml dependency settings. Skipping the explicit wheel build.")
+        return False
 
 
 def fallback_scope(event: str) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
@@ -134,7 +163,10 @@ def event_scope(event: str, payload: dict) -> tuple[frozenset[str], dict[str, fr
             print("README.md is missing or unreadable as build metadata. Checking all platforms for this event.")
             return fallback_scope(event)
     if event == "pull_request":
-        return pr_scope(paths)
+        checks, steps = pr_scope(paths)
+        if dependencies_changed(base, paths):
+            checks |= BUILD_WHEEL
+        return checks, steps
     return frozenset().union(*(path_scope(path) for path in paths)), {}
 
 
@@ -147,7 +179,7 @@ def main() -> None:
         scope, steps = fallback_scope(event)
     else:
         scope, steps = event_scope(event, payload)
-    outputs = "".join(f"{job}={str(job in scope).lower()}\n" for job in sorted(LINT | INSTALLERS))
+    outputs = "".join(f"{job}={str(job in scope).lower()}\n" for job in sorted(LINT | INSTALLERS | BUILD_WHEEL))
     matrix = [{"os": runner, "pr_steps": ",".join(sorted(steps.get(runner, ())))}
               for runner in sorted(scope & VERIFY_RUNNERS)]
     outputs += f"verify_matrix={json.dumps(matrix)}\n"

@@ -5,6 +5,8 @@ on:
     outputs:
       lint:
         value: ${{ jobs.classify.outputs.lint }}
+      build_wheel:
+        value: ${{ jobs.classify.outputs.build_wheel }}
       verify_matrix:
         value: ${{ jobs.classify.outputs.verify_matrix }}
       linux:
@@ -22,6 +24,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       lint: ${{ steps.diff.outputs.lint }}
+      build_wheel: ${{ steps.diff.outputs.build_wheel }}
       verify_matrix: ${{ steps.diff.outputs.verify_matrix }}
       linux: ${{ steps.diff.outputs.linux }}
       windows: ${{ steps.diff.outputs.windows }}

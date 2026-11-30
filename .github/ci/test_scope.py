@@ -6,10 +6,23 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scope import ALL, INSTALLERS, LINT, LINUX, UBUNTU, VERIFY, VERIFY_RUNNERS, WINDOWS, WINDOWS_RUNNER, path_scope
+from scope import (
+    ALL,
+    BUILD_WHEEL,
+    INSTALLERS,
+    LINT,
+    LINUX,
+    UBUNTU,
+    VERIFY,
+    VERIFY_RUNNERS,
+    WINDOWS,
+    WINDOWS_RUNNER,
+    path_scope,
+)
 
 QUICK = "geometry,provenance,unit"
 PR_SHARED = (VERIFY, {UBUNTU: QUICK, WINDOWS_RUNNER: QUICK})
+PR_DEPENDENCIES = (VERIFY | BUILD_WHEEL, PR_SHARED[1])
 
 
 class PathsTest(unittest.TestCase):
@@ -53,6 +66,7 @@ class PathsTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(path_scope(path), expected)
 
+
 class GitEventTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -60,6 +74,8 @@ class GitEventTest(unittest.TestCase):
         self.git("config", "user.name", "CI Test")
         self.git("config", "user.email", "ci@example.invalid")
         self.git("config", "commit.gpgsign", "false")
+        self.project = self.root / "pyproject.toml"
+        self.project.write_text('[project]\nname = "gusset"\n', encoding="utf-8")
         self.base = self.commit("README.md", "src/gusset/old.py")
 
     def git(self, *args):
@@ -84,7 +100,7 @@ class GitEventTest(unittest.TestCase):
         env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file))
         subprocess.check_output(cmd, cwd=self.root, env=env, text=True)
         outputs = dict(line.split("=", 1) for line in output_file.read_text(encoding="utf-8").splitlines())
-        self.assertEqual(outputs.keys(), LINT | INSTALLERS | {"verify_matrix"})
+        self.assertEqual(outputs.keys(), LINT | INSTALLERS | BUILD_WHEEL | {"verify_matrix"})
         matrix = json.loads(outputs.pop("verify_matrix"))
         runners = {row["os"]: row["pr_steps"] for row in matrix}
         self.assertEqual(list(runners), sorted(set(runners) & VERIFY_RUNNERS))
@@ -107,7 +123,7 @@ class GitEventTest(unittest.TestCase):
         self.git("switch", "-qc", "topic")
         pr_head = self.commit("README.md", "docs/a note\nwith newline.md", "packaging/windows/gusset.iss")
         self.git("switch", "-q", "main")
-        self.commit("src/gusset/shared.py", "tests/ui/test_window.py")
+        self.commit("src/gusset/shared.py", "tests/ui/test_window.py", "uv.lock")
         self.git("merge", "--no-ff", "-qm", "test merge", "topic")
         self.assertEqual(self.pr(self.base, pr_head), (LINT | {WINDOWS_RUNNER}, {WINDOWS_RUNNER: ""}))
 
@@ -124,11 +140,42 @@ class GitEventTest(unittest.TestCase):
         self.commit("packaging/windows/gusset.iss", "docs/packaging.md")
         self.assertEqual(self.push(), INSTALLERS | {"lint"})
 
-    def test_shared_app_change_builds_on_both_platforms_without_pr_installers(self):
+    def test_python_only_change_tests_both_platforms_without_building(self):
         self.commit("src/gusset/app/viewer.py")
         self.assertEqual(self.pr(), PR_SHARED)
         self.assertEqual(self.push(), ALL)
         self.assertEqual(self.select("push", {"ref": "refs/tags/v0.6.0"}), ALL)
+
+    def test_pr_builds_for_lockfile_or_python_pin_changes(self):
+        lock_head = self.commit("uv.lock")
+        self.assertEqual(self.pr(), PR_DEPENDENCIES)
+        self.commit(".python-version")
+        self.assertEqual(self.pr(lock_head), PR_DEPENDENCIES)
+        self.assertEqual(self.push(lock_head), ALL)
+
+    def test_pr_builds_for_dependency_config_changes(self):
+        changes = [
+            'dependencies = ["example>=2"]\n',
+            'requires-python = ">=3.12"\n',
+            '[project.optional-dependencies]\nextras = ["example"]\n',
+            '[dependency-groups]\ndev = ["pytest"]\n',
+            '[build-system]\nrequires = ["hatchling"]\n',
+            '[tool.uv.sources]\nexample = { index = "local" }\n',
+        ]
+        base = self.base
+        for change in changes:
+            with self.subTest(change=change):
+                with self.project.open("a", encoding="utf-8") as out:
+                    out.write(change)
+                head = self.commit()
+                self.assertEqual(self.pr(base), PR_DEPENDENCIES)
+                base = head
+
+    def test_pr_skips_build_for_non_dependency_pyproject_edits(self):
+        with self.project.open("a", encoding="utf-8") as out:
+            out.write('description = "New description"\n[tool.ruff]\nline-length = 100\n')
+        self.commit()
+        self.assertEqual(self.pr(), PR_SHARED)
 
     def test_platform_only_package_change_does_not_select_other_platform(self):
         linux_head = self.commit("packaging/linux/build_deb.py")

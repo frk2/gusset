@@ -129,19 +129,23 @@ runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
 
 `.github/ci/scope.py` selects the affected platforms from the tested Git diff.
 
-- **Pull requests** build a Python wheel and check packaging source syntax on Ubuntu, Windows, or both.
-  App and test changes also run a checkout smoke test (kernel, software-GL render, local Qt WebEngine and
-  MCP) and the `unit,geometry,provenance` checks. Edits in a test suite add that suite to the PR run.
+- **Pull requests** run checks on Ubuntu, Windows, or both. App and test changes run a checkout smoke test
+  (kernel, software-GL render, local Qt WebEngine and MCP) and the `unit,geometry,provenance` checks.
+  Edits in a test suite add that suite to the PR run. These jobs install locked dependencies without
+  building or installing Gusset. An explicit wheel build only runs when `uv.lock`, `.python-version`, or
+  dependency settings in `pyproject.toml` change.
   Platform-specific packaging changes run only on their platform, with no app tests for installer-only changes.
-  Edits to shared packaging inputs such as the PyInstaller spec or release workflow select both platforms.
+  Packaging syntax checks do not build the app or its installers. Edits to shared packaging inputs such as
+  the PyInstaller spec or release workflow select both platforms.
 - **Pushes to `main`** run full checkout verification for affected platforms and the full installer checks
   for affected installers. Shared app and dependency changes select both installers. A change confined to
   a platform's packaging inputs selects that installer only. Source-test changes do not build installers.
 - **Tags matching `v*` and manual runs** build and test both installers. Only these events can create a
   draft release. Ordinary documentation changes skip builds, and unclassified paths are treated as shared.
-  If the Git comparison is unavailable, CI checks both platforms using the profile for that event.
+  If the Git comparison is unavailable, CI checks both platforms using the profile for that event,
+  without building a PR wheel unless a dependency change is confirmed.
 
-The PR wheel build does not run PyInstaller, compile installers or test installation and uninstall. In
+PR CI does not run PyInstaller, compile installers or test installation and uninstall. In
 particular, generated package dependencies, frozen resources and Windows installer integration are tested by
 the release workflow, not by the PR smoke test. The installed `.deb` Chromium namespace sandbox assertion
 runs on release tags and manual runs only, not on pushes to `main`.

@@ -33,7 +33,7 @@ jobs:
       - run: uv run --no-sync ruff check .
 
   verify:
-    name: ${{ github.event_name == 'pull_request' && 'quick build' || 'verify' }} (${{ matrix.os }})
+    name: ${{ github.event_name == 'pull_request' && 'PR checks' || 'verify' }} (${{ matrix.os }})
     needs: scope
     if: needs.scope.outputs.verify_matrix != '[]'
     strategy:
@@ -59,15 +59,20 @@ jobs:
           enable-cache: true
 
       - name: Build the Python wheel
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && needs.scope.outputs.build_wheel == 'true'
         run: uv build --wheel --out-dir wheel-out
 
       - name: Check packaging source syntax
         if: github.event_name == 'pull_request'
         shell: bash
         run: |
-          uv run --no-project python -m compileall -q packaging
-          uv run --no-project python -m py_compile packaging/gusset.spec
+          uv run --no-project python - <<'PY'
+          from pathlib import Path
+
+          packaging = Path("packaging")
+          for path in (*packaging.rglob("*.py"), packaging / "gusset.spec"):
+              compile(path.read_bytes(), str(path), "exec")
+          PY
 
       - name: Check Ubuntu package inputs
         if: github.event_name == 'pull_request' && runner.os == 'Linux'
@@ -93,8 +98,12 @@ jobs:
           }
 
       - name: Install dependencies
-        if: github.event_name != 'pull_request' || env.PR_STEPS != ''
+        if: github.event_name != 'pull_request'
         run: uv sync --locked
+
+      - name: Install PR dependencies without building Gusset
+        if: github.event_name == 'pull_request' && env.PR_STEPS != ''
+        run: uv sync --locked --no-install-project
 
       - name: Linux GL and Qt libraries (Xvfb + Mesa llvmpipe)
         if: runner.os == 'Linux' && (github.event_name != 'pull_request' || env.PR_STEPS != '')
@@ -116,7 +125,7 @@ jobs:
         run: |
           gh release download 26.2.6 -R pal1000/mesa-dist-win -p "mesa3d-26.2.6-release-mingw.7z" -D $env:RUNNER_TEMP
           7z x "$env:RUNNER_TEMP\mesa3d-26.2.6-release-mingw.7z" -o"$env:RUNNER_TEMP\mesa" | Out-Null
-          $base = uv run python -c "import sys; print(sys.base_prefix)"
+          $base = uv run --no-sync python -c "import sys; print(sys.base_prefix)"
           $targets = @("$base", "$PWD\.venv\Scripts")
           foreach ($t in $targets) {
             Get-ChildItem "$env:RUNNER_TEMP\mesa\x64\*.dll" | Where-Object { $_.Name -notlike "vulkan*" } | Copy-Item -Destination $t -Force
@@ -141,18 +150,20 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GUSSET_NO_NETWORK: "1"
+          PYTHONPATH: ${{ github.workspace }}/src
         run: |
           xvfb-run -a -s "-screen 0 1920x1080x24" uv run --no-sync python -m gusset.smoke --out verify-out/smoke
-          xvfb-run -a -s "-screen 0 1920x1080x24" uv run --no-sync gusset-verify --only "$PR_STEPS" --out verify-out
+          xvfb-run -a -s "-screen 0 1920x1080x24" uv run --no-sync python -m gusset.verify.run --only "$PR_STEPS" --out verify-out
 
       - name: PR smoke and focused tests (Windows)
         if: github.event_name == 'pull_request' && runner.os == 'Windows' && env.PR_STEPS != ''
         env:
           GUSSET_NO_NETWORK: "1"
+          PYTHONPATH: ${{ github.workspace }}/src
         run: |
           uv run --no-sync python -m gusset.smoke --out verify-out/smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          uv run --no-sync gusset-verify --only "$env:PR_STEPS" --out verify-out
+          uv run --no-sync python -m gusset.verify.run --only "$env:PR_STEPS" --out verify-out
 
       - name: Upload evidence
         if: always() && (github.event_name != 'pull_request' || env.PR_STEPS != '')

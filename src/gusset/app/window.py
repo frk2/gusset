@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 from .. import runtime, vendors
 from ..agent.cli import setup_help
 from ..agent.prompt import compose_feedback, compose_message
-from ..assembly import pose
+from ..assembly import joins, pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
 from ..vendors.base import ORIGIN_IN_APP, VendorError
@@ -823,7 +823,9 @@ class MainWindow(QMainWindow):
         a, b = picks
         ia, ib = self._instance_info(a["component"]), self._instance_info(b["component"])
         joint_type, why = suggest(a, b, ia.get("provenance"), ib.get("provenance"))
-        self.mate_bar.show_for(picks, joint_type, why)
+        pa, pb = ia.get("provenance") or {}, ib.get("provenance") or {}
+        join = None if joins.exempt(pa, pb) else joins.suggest(pa, pb, (a["component"], b["component"]))
+        self.mate_bar.show_for(picks, joint_type, why, join)
 
     def mate(self, joint_type: str) -> None:
         """Add the joint the Mate bar offers between the two selected faces or edges."""
@@ -849,8 +851,11 @@ class MainWindow(QMainWindow):
             self.controller.run_async(service.fasten, screw["component"], side(hole), busy="Fastening…")
             self.statusBar().showMessage(f"fastening {screw['component']} into {hole['component']}", 6000)
             return
-        self.controller.run_async(service.add_joint, joint_type, side(a), side(b), busy="Adding joint…")
-        self.statusBar().showMessage(f"adding a {joint_type} joint {a['component']} ↔ {b['component']}", 6000)
+        join = self.mate_bar.join() if joint_type == "rigid" else None
+        self.controller.run_async(service.add_joint, joint_type, side(a), side(b), busy="Adding joint…",
+                                  **({"join": join} if join else {}))
+        held = f", {join['kind']}" if join else ""
+        self.statusBar().showMessage(f"adding a {joint_type} joint {a['component']} ↔ {b['component']}{held}", 6000)
 
     def preview_joint(self, name: str, values: dict[str, float]) -> None:
         """Pose the viewport at new joint values at once (pose math in this process)."""

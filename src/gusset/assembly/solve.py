@@ -26,6 +26,7 @@ from OCP.TopLoc import TopLoc_Location
 
 from ..geometry import indexed_map
 from ..topology import edge_signature, face_signature
+from . import joins as joins_data
 from . import pose
 from .frames import FrameError, edge_frame, face_frame, find, make_frame, seat_frame
 from .model import JOINT_TYPES, Assembly, Joint, Ref
@@ -48,6 +49,9 @@ RULES = {
     "assembly.motion_interference": ("No interference over motion", "no two components overlap anywhere in "
                                      "each joint's range of motion (sampled)"),
     "assembly.dof": ("Degrees of freedom", "the mechanism's mobility, joint by joint"),
+    "assembly.rigid_join": ("Rigid joints held", "each rigid joint says how it is held and that holds up: "
+                            "fastened (screws into nuts or tapped threads), clamped (by a part), welded (along an "
+                            "edge where the two meet) or pressed (a press-in part)"),
     "assembly.mock_unattached": ("Mock parts attached", "every mock part (source not decided yet) is joined to the "
                                  "assembly at one of its attach points at least"),
 }
@@ -227,6 +231,67 @@ def thread_engagement(common, origin, axis, major_radius: float) -> bool:
     return _volume(common) <= ring * 1.05
 
 
+def _tapped_into(origin, z, major_radius: float, length: float, shape, placement) -> bool:
+    """Does the screw (axis origin under its head, z toward the head, ``length`` to its tip) run
+    along a hole of ``shape`` (placed at ``placement``) that is narrower than its thread but at
+    least a tap drill: a tapped hole it threads into?"""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder
+    from OCP.gp import gp_Dir, gp_Pnt
+    from OCP.TopoDS import TopoDS
+
+    to_local = pose.inv(placement)
+    o = gp_Pnt(*origin).Transformed(to_local)
+    d = gp_Dir(*z).Transformed(to_local)
+    m = indexed_map(shape, TopAbs_FACE)
+    for i in range(1, m.Extent() + 1):
+        face = TopoDS.Face(m.FindKey(i))
+        surf = BRepAdaptor_Surface(face)
+        if surf.GetType() != GeomAbs_Cylinder:
+            continue
+        cyl = surf.Cylinder()
+        r = cyl.Radius()
+        if not (0.7 * major_radius <= r < major_radius - 0.02):
+            continue
+        ax = cyl.Axis()
+        if abs(ax.Direction().Dot(d)) < 0.999:
+            continue
+        loc = ax.Location()
+        v = (o.X() - loc.X(), o.Y() - loc.Y(), o.Z() - loc.Z())
+        dd = (d.X(), d.Y(), d.Z())
+        along = sum(a * b for a, b in zip(v, dd, strict=True))
+        off = sum((v[k] - along * dd[k]) ** 2 for k in range(3)) ** 0.5
+        if off > 0.05:
+            continue
+        # the hole's extent along the screw's axis, from its bounding box, against the shank (tip .. head)
+        box = _bbox(face)
+        lo, hi = box.CornerMin(), box.CornerMax()
+        x0, y0, z0, x1, y1, z1 = lo.X(), lo.Y(), lo.Z(), hi.X(), hi.Y(), hi.Z()
+        ts = [sum((c[k] - p) * dd[k] for k, p in enumerate((o.X(), o.Y(), o.Z())))
+              for c in ((x, y, zz) for x in (x0, x1) for y in (y0, y1) for zz in (z0, z1))]
+        if min(ts) < -0.5 and max(ts) > -length + 0.5:  # at least half a millimetre of thread in it
+            return True
+    return False
+
+
+def _through_pem(origin, z, length: float, hardware: list[dict[str, Any]], placement) -> bool:
+    """Does the screw's shank pass through a threaded PEM (nut or standoff) of a part placed at
+    ``placement``?"""
+    from OCP.gp import gp_Pnt
+
+    for hw in hardware:
+        if hw.get("kind") not in ("nut", "standoff"):
+            continue
+        for at in hw.get("at") or []:
+            p = gp_Pnt(*at["point"]).Transformed(placement)
+            v = (p.X() - origin[0], p.Y() - origin[1], p.Z() - origin[2])
+            along = sum(a * b for a, b in zip(v, z, strict=True))
+            off = sum((v[k] - along * z[k]) ** 2 for k in range(3)) ** 0.5
+            if off < 0.3 and -length - 1.0 <= along <= 1.0:
+                return True
+    return False
+
+
 def _face_refs(instance: str, shape, indices: list[int]) -> list[dict[str, Any]]:
     m = indexed_map(shape, TopAbs_FACE)
     return [_ref_dict(instance, "face", i, m.FindKey(i)) for i in indices[:MAX_REFS]]
@@ -329,6 +394,9 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                               "offset": list(j.offset), "offset_rotate": list(j.offset_rotate), "status": "error"}
         if j.fasten is not None:
             jd["fasten"] = j.fasten
+        if j.join is not None:
+            jd["join"] = j.join.to_dict()
+            jd["join_label"] = j.join.label()
         joints[j.name] = jd
         for key in ("a", "b"):
             r = getattr(j, key)
@@ -505,12 +573,14 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
     shapes = {n: sources[asm.instances[n].source].shape for n in placements
               if sources[asm.instances[n].source].shape is not None}  # not a model that is not downloaded
     interfering: set[tuple[str, str]] = set()
+    engaged: dict[str, set[str]] = {}  # screw -> the components its thread engages
     t1 = time.perf_counter()
     located = {n: _located(shapes[n], placements[n]) for n in placements if n in shapes}
     boxes = {n: _bbox(s) for n, s in located.items()}
     names = sorted(located)
     # fastened library screws: their axis in world coordinates and their major radius
     screws: dict[str, tuple[list[float], list[float], float]] = {}
+    screw_length: dict[str, float] = {}
     for jd in joints.values():
         if jd.get("fasten") and jd["status"] == "ok":
             sname = jd["b"]["instance"]
@@ -520,6 +590,10 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
             if radius and ax and sname in placements:
                 w = pose.trsf_frame(pose.mul(placements[sname], pose.frame_trsf(ax)))
                 screws[sname] = (w["origin"], w["z"], radius)
+                tip = src_s.frames.get("tip")
+                if tip:
+                    screw_length[sname] = abs(sum((t - o) * z for t, o, z in zip(tip["origin"], ax["origin"], ax["z"],
+                                                                                 strict=True)))
     for i, na in enumerate(names):
         for nb in names[i + 1:]:
             if boxes[na].IsOut(boxes[nb]):
@@ -528,6 +602,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
             screw = na if na in screws else nb if nb in screws else None
             if hit and screw and thread_engagement(hit["shape"], *screws[screw]):
                 other = nb if screw == na else na
+                engaged.setdefault(screw, set()).add(other)
                 interfering.add((na, nb))  # not an interference, and not checked over motion either
                 findings.append(_finding(
                     "assembly.interference", "info",
@@ -542,6 +617,23 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                     measured=round(hit["volume"], 3), limit=0, unit="mm³", components=[na, nb],
                     refs=_face_refs(na, shapes[na], hit["faces_a"]) + _face_refs(nb, shapes[nb], hit["faces_b"])))
     interference_seconds = time.perf_counter() - t1
+    # a screw whose shank runs along a hole narrower than its thread (a tap drill) in another component
+    for sname, (origin, z, radius) in screws.items():
+        if sname not in screw_length:
+            continue
+        for other in names:
+            if other != sname and other not in engaged.get(sname, ()) and _tapped_into(
+                    origin, z, radius, screw_length[sname], shapes[other], placements[other]):
+                engaged.setdefault(sname, set()).add(other)
+    # a screw through a PEM nut or standoff pressed into a sheet metal part (its process records them)
+    for sname, (origin, z, _radius) in screws.items():
+        for other in placements:
+            if other == sname or other not in asm.instances or other in engaged.get(sname, ()):
+                continue
+            hw = (sources[asm.instances[other].source].item.get("process_info") or {}).get("hardware") or []
+            if _through_pem(origin, z, screw_length.get(sname, 0.0), hw, placements[other]):
+                engaged.setdefault(sname, set()).add(other)
+    check_joins(asm, instances, joints, sources, placements, set(floating), screws, engaged, findings)
 
     solved = {"instances": [dict(e) for e in instances.values()], "joints": list(joints.values()), "tree": tree}
     motion_report: list[dict[str, Any]] = []
@@ -615,6 +707,158 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         "seconds": {"total": round(time.perf_counter() - t0, 3), "interference": round(interference_seconds, 3),
                     "motion": round(time.perf_counter() - t2, 3)},
     }
+
+
+def _weld_gap(edge_shape, edge_at, other_shape, other_at, samples: int = 9) -> float | None:
+    """How far the weld edge (on one component) strays from the other component: the largest
+    distance over points along it (a point inside the other's solid is 0)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+    from OCP.TopoDS import TopoDS
+
+    curve = BRepAdaptor_Curve(TopoDS.Edge(edge_shape))
+    other = _located(other_shape, other_at)
+    classifier = BRepClass3d_SolidClassifier(other)
+    worst = 0.0
+    u0, u1 = curve.FirstParameter(), curve.LastParameter()
+    for k in range(samples):
+        p = curve.Value(u0 + (u1 - u0) * k / (samples - 1)).Transformed(edge_at)
+        classifier.Perform(p, 1e-6)
+        if classifier.State() in (TopAbs_IN, TopAbs_ON):
+            continue
+        dist = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(p).Vertex(), other)
+        if not dist.IsDone() or dist.NbSolution() == 0:
+            return None
+        worst = max(worst, float(dist.Value()))
+    return worst
+
+
+def check_joins(asm: Assembly, instances: dict[str, dict[str, Any]], joints: dict[str, dict[str, Any]],
+                sources: dict[str, _Src], placements: dict[str, Any], floating: set[str],
+                screws: dict[str, tuple[list[float], list[float], float]], engaged: dict[str, set[str]],
+                findings: list[dict[str, Any]]) -> None:
+    """``assembly.rigid_join``: every rigid joint says how it is held, and that holds up."""
+    prov = {n: e.get("provenance") or {} for n, e in instances.items()}
+    for screw, into in engaged.items():
+        if screw in instances:
+            instances[screw]["threads_into"] = sorted(into)
+    fastened_by: dict[str, dict[str, Any]] = {}  # screw instance -> its fasten joint
+    joined_to: dict[str, set[str]] = {}
+    for j in asm.joints.values():
+        if not (isinstance(j.a, Ref) and isinstance(j.b, Ref)):
+            continue
+        joined_to.setdefault(j.a.instance, set()).add(j.b.instance)
+        joined_to.setdefault(j.b.instance, set()).add(j.a.instance)
+        if j.fasten is not None and j.b.instance in instances:
+            fastened_by[j.b.instance] = joints[j.name]
+    max_gap = float(joins_data.data()["welded"]["max_gap"])
+
+    for j in asm.joints.values():
+        jd = joints[j.name]
+        if j.type != "rigid" or j.fasten is not None or j.error:
+            continue
+        a, b = j.a.instance, j.b.instance
+        if a not in instances or b not in instances:
+            continue  # assembly.joint_target already says so
+        why = joins_data.exempt(prov[a], prov[b])
+        if why:
+            jd["join_exempt"] = why
+            continue
+        problems: list[str] = []
+        warnings: list[str] = []
+        refs: list[dict[str, Any]] = []
+        join = j.join
+        if join is None:
+            problems.append(f"rigid joint {j.name!r} ({a} ↔ {b}) does not say how it is held: give it "
+                            f"join={joins_data.JOIN_HINT}")
+        elif join.kind == "fastened":
+            if not join.screws:
+                problems.append(f"rigid joint {j.name!r} is fastened but names no screws: fasten screws through "
+                                f"{a} and {b} (ASSEMBLY.fasten) and list them in fastened(...)")
+            for screw in join.screws:
+                where = f"rigid joint {j.name!r}: screw {screw}"
+                fj = fastened_by.get(screw)
+                if screw not in instances:
+                    problems.append(f"{where} is not a component of the assembly")
+                    continue
+                if fj is None:
+                    problems.append(f"{where} is not fastened into a hole (ASSEMBLY.fasten({screw!r}, hole=...))")
+                    continue
+                hole = fj["a"].get("instance")
+                if hole not in (a, b):
+                    problems.append(f"{where} is fastened into {hole}, not into {a} or {b}")
+                    continue
+                if fj["status"] != "ok" or screw in floating:
+                    continue  # its fasten joint's own finding says why
+                nut = sorted(n for n in joined_to.get(screw, set()) | engaged.get(screw, set())
+                             if n in instances and joins_data.is_nut(prov[n]))
+                tapped = sorted(engaged.get(screw, set()) & {a, b})
+                if nut or tapped:
+                    continue
+                if screw not in screws:
+                    warnings.append(f"{where}: Gusset cannot tell where its thread ends (not a library screw with "
+                                    "a metric size); add a nut on it or check the tapped hole by hand")
+                    continue
+                other = b if hole == a else a
+                problems.append(f"{where} ends in neither a nut nor a tapped thread: tap the hole in {other} for "
+                                "it, or put a nut on it")
+        elif join.kind == "clamped":
+            if not join.clamps:
+                problems.append(f"rigid joint {j.name!r} is clamped but names no clamp: clamped(\"<the clamp "
+                                "part>\", ...)")
+            for clamp in join.clamps:
+                where = f"rigid joint {j.name!r}: clamp {clamp}"
+                if clamp not in instances:
+                    problems.append(f"{where} is not a component of the assembly")
+                elif clamp in (a, b) and not joins_data.is_self_clamping(prov[clamp]):
+                    problems.append(f"{where} is one of the two clamped components; name the part that clamps "
+                                    "them (only a coupler or collar clamps itself)")
+                elif clamp in floating or not joined_to.get(clamp):
+                    problems.append(f"{where} is not joined to the assembly; join it where it clamps")
+        elif join.kind == "welded":
+            edge = join.edge
+            where = f"rigid joint {j.name!r}: weld edge"
+            if edge.instance not in (a, b):
+                problems.append(f"{where} is on {edge.instance}; it must be an edge of {a} or {b}")
+            elif instances[a]["ok"] and instances[b]["ok"]:
+                other = b if edge.instance == a else a
+                src_e = sources[asm.instances[edge.instance].source]
+                src_o = sources[asm.instances[other].source]
+                found = find(src_e.shape, "edge", edge.index, edge.signature) if src_e.shape is not None else None
+                if found is None:
+                    warnings.append(f"{where}: {edge.instance}'s model is not downloaded, so the weld cannot be "
+                                    "checked")
+                elif found["status"] == "lost":
+                    problems.append(f"{where}: {edge.instance} edge {edge.index} cannot be found (gone after a "
+                                    "rebuild?); select the weld's edge again")
+                else:
+                    refs = [_ref_dict(edge.instance, "edge", found["index"], found["shape"])]
+                    solved = jd["status"] in ("ok", "loop_ok")  # an unsolved joint has no pose to check
+                    if solved and src_o.shape is not None and edge.instance in placements and other in placements:
+                        gap = _weld_gap(found["shape"], placements[edge.instance], src_o.shape, placements[other])
+                        if gap is not None and gap > max_gap:
+                            problems.append(f"{where} ({edge.instance} edge {found['index']}) strays {gap:.2f} mm "
+                                            f"from {other}; a weld runs along where the two meet (within "
+                                            f"{max_gap:g} mm)")
+        elif join.kind == "pressed":
+            if not (joins_data.is_press_in(prov[a]) or joins_data.is_press_in(prov[b])):
+                kinds = ", ".join(joins_data.data()["pressed"]["categories"])
+                problems.append(f"rigid joint {j.name!r} is pressed, but neither {a} nor {b} is a press-in part "
+                                f"({kinds}); fasten, clamp or weld it")
+        jd["join_ok"] = not problems
+        if problems:
+            prefix = f"rigid joint {j.name!r}"
+            first = problems[0]
+            jd["join_error"] = ("not held: say fastened, clamped, welded or pressed" if join is None
+                                else first[len(prefix):].lstrip(": ").strip() if first.startswith(prefix) else first)
+        for msg in problems:
+            findings.append(_finding("assembly.rigid_join", "error", msg, joint=j.name, components=[a, b],
+                                     **({"refs": refs} if refs else {})))
+        for msg in warnings:
+            findings.append(_finding("assembly.rigid_join", "warning", msg, joint=j.name, components=[a, b]))
 
 
 def sources_from(items: dict[str, tuple[dict[str, Any], Any, dict[str, Any]]]) -> dict[str, _Src]:

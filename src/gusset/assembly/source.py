@@ -18,6 +18,7 @@ from .model import JOINT_TYPES
 VAR = "ASSEMBLY"
 JOINT_METHODS = (*JOINT_TYPES, "fasten")
 REF_FUNCS = ("face", "edge", "frame", "origin")
+JOIN_FUNCS = ("fastened", "clamped", "welded", "pressed")
 
 TEMPLATE = '''"""{title} assembly: component instances and the joints between them."""
 
@@ -172,6 +173,39 @@ def references(stmt: Statement, instance: str) -> bool:
     return False
 
 
+def join_of(stmt: Statement) -> dict[str, Any] | None:
+    """The ``join=`` of a rigid joint statement as {"kind", "screws"/"clamps"/"edge" (code)}, or None."""
+    kw = next((k for k in stmt.call.keywords if k.arg == "join"), None)
+    if kw is None:
+        return None
+    node = kw.value
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in JOIN_FUNCS):
+        return {"kind": "unknown"}
+    kind = node.func.id
+    names = [_const(a) for a in node.args]
+    out: dict[str, Any] = {"kind": kind}
+    if kind == "fastened":
+        out["screws"] = [n for n in names if isinstance(n, str)]
+    elif kind == "clamped":
+        out["clamps"] = [n for n in names if isinstance(n, str)]
+    elif kind == "welded" and node.args:
+        out["edge_code"] = ast.unparse(node.args[0])
+    return out
+
+
+def joint_sides(stmt: Statement) -> tuple[str | None, str | None]:
+    """The instances on sides a and b of a joint statement (None where it is not a reference)."""
+    def inst(node: ast.AST) -> str | None:
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in REF_FUNCS
+                and node.args):
+            v = _const(node.args[0])
+            return v if isinstance(v, str) else None
+        return None
+
+    args = stmt.call.args
+    return (inst(args[1]) if len(args) > 1 else None, inst(args[2]) if len(args) > 2 else None)
+
+
 def set_kwargs(source: str, name: str, values: dict[str, str | None]) -> str:
     """Set (or with None, remove) keyword arguments of a statement's call; values are code."""
     s = find(source, name)
@@ -302,10 +336,30 @@ def joint_kwargs(joint_type: str, values: dict[str, Any] | None = None, limits: 
     return out
 
 
-def joint_code(joint_type: str, name: str, a: dict[str, Any], b: dict[str, Any], **kw: Any) -> str:
+def join_code(join: dict[str, Any]) -> str:
+    """``fastened("screw_1", ...)``, ``clamped("clamp")``, ``welded(edge(...))`` or ``pressed()``
+    from {"kind", "screws" | "clamps" | "edge" (a ref dict) | "edge_code"}."""
+    kind = join.get("kind")
+    if kind == "fastened":
+        return f"fastened({', '.join(q(n) for n in join.get('screws') or [])})"
+    if kind == "clamped":
+        return f"clamped({', '.join(q(n) for n in join.get('clamps') or [])})"
+    if kind == "welded":
+        if join.get("edge_code"):
+            return f"welded({join['edge_code']})"
+        return f"welded({ref_code(join['edge'])})"
+    if kind == "pressed":
+        return "pressed()"
+    raise SourceError(f"join must be fastened, clamped, welded or pressed, got {kind!r}")
+
+
+def joint_code(joint_type: str, name: str, a: dict[str, Any], b: dict[str, Any], join: dict[str, Any] | None = None,
+               **kw: Any) -> str:
     if joint_type not in JOINT_TYPES:
         raise SourceError(f"joint type must be one of {', '.join(JOINT_TYPES)}, got {joint_type!r}")
     kwargs = joint_kwargs(joint_type, **kw)
+    if join is not None and joint_type == "rigid":
+        kwargs = {"join": join_code(join), **kwargs}
     args = [q(name), ref_code(a), ref_code(b)] + [f"{k}={v}" for k, v in kwargs.items()]
     return f"{VAR}.{joint_type}({', '.join(args)})"
 

@@ -32,7 +32,8 @@ INSTRUCTIONS = (
     "(PART = made(by=<maker>, process=...)) built with their process's builder (PART.builder()); every build runs "
     "the process's DFM rules with the maker's stock, tooling and limits. Makers: makers, compare_makers, "
     "set_maker, maker_stock (each maker's stock age; refresh only when the user asks or it is missing), maker_quote (OSH Cut's and RMFG's live check and price, once the user allows it). assembly.py places component instances and connects them with joints "
-    "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only. "
+    "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only, and a rigid "
+    "joint says how it is held (join: fastened, clamped, welded or pressed). "
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
     "downloaded), component_frames, my_library; a part the user designed elsewhere becomes a made part with "
@@ -323,7 +324,7 @@ def build_server(backend=None) -> MCPServer:
                   position: float | None = None, angles: list[float] | None = None, limits: Any = None,
                   angle_limits: list[float] | None = None, position_limits: list[float] | None = None,
                   offset: Any = None, offset_rotate: list[float] | None = None,
-                  flip: bool | None = None) -> dict[str, Any]:
+                  flip: bool | None = None, join: Any = None) -> dict[str, Any]:
         """Connect two component instances. type: rigid, revolute (angle, limits deg), linear (position,
         limits mm), cylindrical (angle, position, angle_limits, position_limits) or ball (angles [rx, ry,
         rz], limits [[lo, hi] x3]). a and b are refs on components only: "inst" (origin),
@@ -331,21 +332,29 @@ def build_server(backend=None) -> MCPServer:
         an axis, or a selection reference. Side b is moved so its frame lies on a's frame; the joint
         moves b about/along a's frame z. A cylindrical face gives its axis (z signed +Z, +Y, +X), a planar
         face a frame on it (z out of the material; two planes are flipped to touch). offset (mm along z,
-        or [x, y, z]) and offset_rotate (deg) shift a's frame. Returns the assembly with DOF and checks."""
+        or [x, y, z]) and offset_rotate (deg) shift a's frame. A rigid joint must say how the two are held,
+        join: {"kind": "fastened", "screws": [screw instances]} (screws placed with fasten, each into a nut
+        or a tapped hole; fasten adds its screw to the joint, so start with "fastened"), {"kind":
+        "clamped", "clamps": [the instance(s) that clamp; a coupler or collar may clamp itself]}, {"kind":
+        "welded", "edge": "inst/edge/<n>" (where the weld runs, along where the two meet)} or "pressed"
+        (a press-in part: bearing, bushing, PEM, insert). A nut, washer or set screw on a side, or a mock
+        part, needs none. Returns the assembly with DOF and checks."""
         return call("add_joint", type=type, a=a, b=b, name=name, angle=angle, position=position, angles=angles,
                     limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
-                    offset_rotate=offset_rotate, flip=flip)
+                    offset_rotate=offset_rotate, flip=flip, join=join)
 
     @server.tool(structured_output=True)
     def edit_joint(name: str, type: str | None = None, a: Any = None, b: Any = None,  # noqa: A002
                    angle: float | None = None, position: float | None = None, angles: list[float] | None = None,
                    limits: Any = None, angle_limits: list[float] | None = None,
                    position_limits: list[float] | None = None, offset: Any = None,
-                   offset_rotate: list[float] | None = None, flip: bool | None = None) -> dict[str, Any]:
-        """Change a joint in assembly.py: its type, sides, values, limits, offset or flip."""
+                   offset_rotate: list[float] | None = None, flip: bool | None = None,
+                   join: Any = None) -> dict[str, Any]:
+        """Change a joint in assembly.py: its type, sides, values, limits, offset, flip or a rigid
+        joint's join (how it is held; see add_joint)."""
         return call("edit_joint", name=name, type=type, a=a, b=b, angle=angle, position=position, angles=angles,
                     limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
-                    offset_rotate=offset_rotate, flip=flip)
+                    offset_rotate=offset_rotate, flip=flip, join=join)
 
     @server.tool(structured_output=True)
     def set_joint_value(name: str, value: Any = None, angle: float | None = None, position: float | None = None,
@@ -360,12 +369,17 @@ def build_server(backend=None) -> MCPServer:
         return call("remove", name=name)
 
     @server.tool(structured_output=True)
-    def fasten(screw: str, hole: Any, seat: Any = None, name: str | None = None, depth: float = 0.0) -> dict[str, Any]:
+    def fasten(screw: str, hole: Any, seat: Any = None, name: str | None = None, depth: float = 0.0,
+               holds: str | None = None) -> dict[str, Any]:
         """Put a screw into a hole: the screw's axis on the hole's axis and the underside of its head on
         the seat (a planar face around the hole; default: the hole's end facing out along +z). screw is a
         screw instance, or a screw component (a new instance is added). hole is a cylindrical face or
-        circular edge ref ("bracket/face/10"). depth sinks the head (counterbore). Rigid, 0 DOF."""
-        return call("fasten", screw=screw, hole=hole, seat=seat, name=name, depth=depth)
+        circular edge ref ("bracket/face/10"). depth sinks the head (counterbore). Rigid, 0 DOF. The screw
+        joins the fastened rigid joint it holds: holds=<that joint's name>, or found on its own when the
+        hole's part has one such joint (or the screw threads into the other side of one). Its thread must
+        end in a tapped hole of the other part, or put a nut on it (add_joint rigid from
+        "<screw>/frame/head" to "<nut>/frame/axis", offset = the clamped thickness)."""
+        return call("fasten", screw=screw, hole=hole, seat=seat, name=name, depth=depth, holds=holds)
 
     @server.tool(structured_output=True)
     def check_assembly(motion: bool = True) -> dict[str, Any]:

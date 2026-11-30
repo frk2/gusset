@@ -159,7 +159,10 @@ def test_lock_mock_to_a_bought_component(service, evidence_dir):
     assert out["locked"] == "pump" and out["component"] == "gear_pump" and out["instances"] == ["pump"]
     assert out["frame_map"] == {"mount": "feet", "shaft": "drive"}
     assert out["size"]["pump"]["difference"] == [0.0, 0.0, 0.0]
-    assert out["assembly"]["summary"]["errors"] == 0 and out["assembly"]["floating"] == []
+    assert out["assembly"]["floating"] == []
+    # a real component now: its rigid joint must say how the pump is held (the mock's did not have to)
+    assert out["assembly"]["summary"]["errors"] == 1 and "pump_on_rail" in out["assembly"]["problems"][0]
+    assert "now that pump is a real component, say how it is held" in out["note"] and "pump_on_rail" in out["note"]
     assert service.history_summary()["count"] == steps + 1
     assert not (root / "parts" / "pump.py").exists()
     text = (root / "assembly.py").read_text(encoding="utf-8")

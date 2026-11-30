@@ -266,7 +266,9 @@ class TurnedBuilder(ProcessBuilder):
             cyl = Solid.make_cylinder(h.diameter / 2, length if h.through else R + 1 - start, plane)
             solid = solid - (Location((0, 0, 0), (0, 0, h.angle)) * cyl)
         for f in self.flats:
-            box = Solid.make_box(R + 1, 2 * R + 2, f.z1 - f.z0).moved(Location((R - f.depth, -R - 1, f.z0)))
+            # depth below the outer diameter where the flat is (not the largest diameter of the part)
+            r = max(self.radius_at(z) for z in (f.z0 + 1e-3, (f.z0 + f.z1) / 2, f.z1 - 1e-3))
+            box = Solid.make_box(R + 1, 2 * R + 2, f.z1 - f.z0).moved(Location((r - f.depth, -R - 1, f.z0)))
             solid = solid - (Location((0, 0, 0), (0, 0, f.angle)) * box)
         return solid
 

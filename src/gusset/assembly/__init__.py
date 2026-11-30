@@ -7,16 +7,33 @@ An assembly file starts with ``from gusset.assembly import *`` and builds ``ASSE
     ASSEMBLY = Assembly()
     ASSEMBLY.add("base_plate", ground=True)
     ASSEMBLY.add("bearing", "bearing_6000")
-    ASSEMBLY.rigid("bearing_seat", face("base_plate", 9, type="cylinder", radius=13), frame("bearing", "outer"))
+    ASSEMBLY.rigid("bearing_seat", face("base_plate", 9, type="cylinder", radius=13), frame("bearing", "outer"),
+                   join=pressed())
 
 Joints: ``rigid``, ``revolute``, ``linear``, ``cylindrical``, ``ball`` (build123d's five) and
-``fasten`` (a screw into a hole). They connect components only. See ``model`` for the API,
+``fasten`` (a screw into a hole). They connect components only. A rigid joint says how it is
+held: ``join=fastened(screws...)``, ``clamped(parts...)``, ``welded(edge(...))`` or ``pressed()``. See ``model`` for the API,
 ``pose`` for the math, ``solve`` for the checks (kernel worker), ``source`` for editing the
 file and ``bom`` for the bill of materials.
 """
 
-from .model import JOINT_TYPES, Assembly, AssemblyError, Instance, Ref, edge, face, frame, origin
+from .model import (
+    JOINT_TYPES,
+    Assembly,
+    AssemblyError,
+    Instance,
+    Ref,
+    clamped,
+    edge,
+    face,
+    fastened,
+    frame,
+    origin,
+    pressed,
+    welded,
+)
 
 ASSEMBLY_FILE = "assembly.py"
 
-__all__ = ["Assembly", "AssemblyError", "Instance", "JOINT_TYPES", "Ref", "edge", "face", "frame", "origin"]
+__all__ = ["Assembly", "AssemblyError", "Instance", "JOINT_TYPES", "Ref", "clamped", "edge", "face", "fastened",
+           "frame", "origin", "pressed", "welded"]

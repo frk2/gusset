@@ -592,14 +592,22 @@ class SheetMetalBuilder(ProcessBuilder):
         return [b.table_row() for b in self.bends]
 
     def hardware(self) -> list[dict[str, Any]]:
+        """PEM hardware by part number: quantity, regions, kind (nut, stud, standoff) and where each
+        one sits (``at``: its hole's centre on the flat and the flat's normal, in part coordinates)."""
         out: dict[str, dict[str, Any]] = {}
         for r in self.regions:
             for h in r.holes:
                 if h.pem:
-                    entry = out.setdefault(h.pem, {"part_number": h.pem, "quantity": 0, "regions": []})
+                    row = data.pem(h.pem)
+                    entry = out.setdefault(h.pem, {"part_number": h.pem, "quantity": 0, "regions": [],
+                                                   "kind": row[1].get("kind") if row else None, "at": []})
                     entry["quantity"] += 1
                     if r.name not in entry["regions"]:
                         entry["regions"].append(r.name)
+                    p0 = r.to_world(h.center[0], h.center[1], 0.0)
+                    p1 = r.to_world(h.center[0], h.center[1], 1.0)
+                    entry["at"].append({"point": [round(c, 4) for c in p0],
+                                        "axis": [round(b - a, 6) for a, b in zip(p0, p1, strict=True)]})
         return list(out.values())
 
     def summary(self) -> dict[str, Any]:

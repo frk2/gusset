@@ -67,7 +67,17 @@ def _sides(j: dict[str, Any]) -> tuple[str, str]:
 def _joint_key(j: dict[str, Any]) -> dict[str, Any]:
     return {"type": j.get("type"), "a": (j.get("a") or {}).get("label"), "b": (j.get("b") or {}).get("label"),
             "offset": j.get("offset"), "offset_rotate": j.get("offset_rotate"), "limits": j.get("limits"),
-            "fasten": j.get("fasten")}
+            "fasten": j.get("fasten"), "join": j.get("join")}
+
+
+def _join_follows(old: dict[str, Any], new: dict[str, Any], came_or_went: set[str]) -> bool:
+    """Is the only change to a rigid joint's join a screw or clamp added or removed in the same task
+    (its own change already says so)?"""
+    a, b = old.get("join") or {}, new.get("join") or {}
+    if a.get("kind") != b.get("kind") or a.get("edge") != b.get("edge"):
+        return False
+    key = "screws" if a.get("kind") == "fastened" else "clamps"
+    return set(a.get(key) or []) ^ set(b.get(key) or []) <= came_or_went
 
 
 def _joint_text(change: str, j: dict[str, Any], old: dict[str, Any] | None = None) -> str:
@@ -93,7 +103,10 @@ def _joint_text(change: str, j: dict[str, Any], old: dict[str, Any] | None = Non
         return f"{j['name']}: " + ", ".join(vals)
     what = [k for k in ("a", "b", "offset", "offset_rotate", "limits") if _joint_key(old)[k] != _joint_key(j)[k]]
     words = {"a": "side a", "b": "side b", "offset": "offset", "offset_rotate": "offset turn", "limits": "limits"}
-    return f"{j['name']} changed: " + ", ".join(words[k] for k in what)
+    bits = [words[k] for k in what]
+    if old.get("join") != j.get("join"):
+        bits.append(f"held {j['join_label'] if j.get('join_label') else (j.get('join') or {}).get('kind', 'by nothing')}")
+    return f"{j['name']} changed: " + ", ".join(bits)
 
 
 def _move_text(name: str, dist: float, angle: float) -> str:
@@ -145,10 +158,13 @@ def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None
                 **extra}
 
     changes: list[dict[str, Any]] = []
+    came_or_went = set(ai) ^ set(bi)
     for name in [n for n in aj if n not in bj] + [n for n in aj if n in bj] + [n for n in bj if n not in aj]:
         j, old = aj.get(name), bj.get(name)
         if j is not None and old is not None:
-            if _joint_key(j) == _joint_key(old) and j.get("values") == old.get("values"):
+            same = {**_joint_key(j), "join": None} == {**_joint_key(old), "join": None}
+            if same and j.get("values") == old.get("values") and (
+                    j.get("join") == old.get("join") or _join_follows(old, j, came_or_went)):
                 continue
             change = "changed"
         else:

@@ -58,7 +58,7 @@ def test_standalone_server_tools(demo_project):
             assert bad.is_error
             # assembly tools
             asm = (await client.call_tool("list_assembly", {})).structured_content
-            assert asm["dof"] == 1 and len(asm["instances"]) == 7 and asm["summary"]["errors"] == 0
+            assert asm["dof"] == 1 and len(asm["instances"]) == 8 and asm["summary"]["errors"] == 0
             frames = (await client.call_tool("joint_frames", {"component": "bearing"})).structured_content
             assert "bearing/frame/bore" in {f["ref"] for f in frames["frames"]}
             posed = (await client.call_tool("set_joint_value", {"name": "shaft_spin", "value": 45})).structured_content
@@ -66,7 +66,7 @@ def test_standalone_server_tools(demo_project):
             check = (await client.call_tool("check_assembly", {})).structured_content
             assert check["dof"] == 1 and check["motion_interference"] == [] and check["floating"] == []
             bom = (await client.call_tool("export_bom", {})).structured_content
-            assert bom["components"] == 7 and [f["path"] for f in bom["files"]] == ["exports/bom.csv", "exports/bom.md"]
+            assert bom["components"] == 8 and [f["path"] for f in bom["files"]] == ["exports/bom.csv", "exports/bom.md"]
             refused = await client.call_tool("add_joint", {"type": "rigid", "a": "handle", "b": "base_plate"})
             assert refused.is_error and "not a component of the assembly" in refused.content[0].text
 

@@ -38,7 +38,7 @@ def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli):
         assert tag in w.tree.tag_of(name), name
     assert "catalog · 6000-2RS · order: McMaster &quot;6000-2RS&quot;" in w.tree.tag_of("bearing_6000")
     # parts that are not instanced (handle) sit in their own group and stay out of the assembly view
-    assert w.tree.parts_root.childCount() == 4 and w.tree.components_root.childCount() == 2
+    assert w.tree.parts_root.childCount() == 4 and w.tree.components_root.childCount() == 3
     assert w.tree.loose_root.childCount() == 1 and "handle" in w.tree.loose and not w.tree.loose_root.isHidden()
     assert "handle" not in w.viewer.core.items
 

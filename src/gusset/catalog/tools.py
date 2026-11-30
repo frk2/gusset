@@ -152,6 +152,10 @@ class CatalogToolsMixin:
                     lines = [add_line, jline]
                     text = src.insert(text, add_line, "add")
                     text = src.insert(text, jline, "joint")
+                    if joint_info["type"] == "fasten":  # the screw joins the fastened joint it holds
+                        text, held, tx = self._hold(text, inst, joint_info["target"], None, f"place {label}", tx)
+                        if held:
+                            joint_info["holds"] = held
                 else:
                     where = at if at is not None else (None if not has_instances else self._beside_assembly())
                     add_line = src.add_code(inst, comp, ground=ground or not has_instances, at=where, rotate=rotate)
@@ -324,12 +328,27 @@ class CatalogToolsMixin:
             if "head" not in frames:
                 raise self._error(f"{comp} has no head frame; fasten needs a screw")
             line = src.fasten_code(inst, a, None, jname, 0.0)
-            info = {"name": jname, "type": "fasten", "a": src.ref_code(a), "b": f"{inst} head", "why": why}
+            info = {"name": jname, "type": "fasten", "a": src.ref_code(a), "b": f"{inst} head", "why": why,
+                    "target": tinst}
             return line, info
         b = {"instance": inst, "kind": "frame", "name": fname}
-        line = src.joint_code(jtype, jname, a, b, **({"offset": kw["offset"]} if "offset" in kw else {}),
+        join = None
+        if jtype == "rigid":
+            # how it is held: pressed for a bearing, clamped by a coupler or collar, else fastened (its
+            # screws join it as they are fastened)
+            from ..assembly import joins as joins_data
+
+            prov_t = self._instance(tinst).get("provenance") or {}
+            prov_n = (self.results.get(comp) or {}).get("provenance") or {}
+            if not joins_data.exempt(prov_t, prov_n):
+                join = joins_data.suggest(prov_t, prov_n, (tinst, inst))
+                why += f"; {join['kind']}: {join['why']}"
+        line = src.joint_code(jtype, jname, a, b, join=join, **({"offset": kw["offset"]} if "offset" in kw else {}),
                               **({"flip": kw["flip"]} if "flip" in kw else {}))
-        info = {"name": jname, "type": jtype, "a": src.ref_code(a), "b": src.ref_code(b), "why": why}
+        info = {"name": jname, "type": jtype, "a": src.ref_code(a), "b": src.ref_code(b), "why": why,
+                "target": tinst}
+        if join is not None:
+            info["join"] = {k: v for k, v in join.items() if k != "why"}
         return line, info
 
     @staticmethod

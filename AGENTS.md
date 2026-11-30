@@ -84,7 +84,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   vendors/          vendor addons: the Vendor interface (base.py), registry (built-ins + entry points),
                     settings (keyring), McMaster-Carr (mcmaster.py, API client mcmaster_api.py), tools.py
   assembly/         assembly.py model (model.py), joint frames (frames.py, library.py), pose math (pose.py),
-                    solver and checks (solve.py, kernel only), file edits (source.py), tools (tools.py), BOM, Mate
+                    solver and checks (solve.py, kernel only), how a rigid joint is held (joins.py, data/joins.toml),
+                    file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
   topology.py       selection references (component, topology, index, geometry)
   kernel/           worker process (runner.py, worker.py) and its client
@@ -167,7 +168,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
 - Part code and assembly.py run only in the kernel worker process, never in the UI process. The UI
   may pose instances with `assembly/pose.py` (OCP math only) for slider previews.
 - Joints connect components only: each side is a component instance or a named frame, face or edge
-  of one. A new assembly check goes in `assembly/solve.py` (`RULES`) with a passing and a firing case
+  of one. A rigid joint says how it is held (`join=fastened(...)`, `clamped(...)`, `welded(edge(...))` or
+  `pressed()`; `assembly.rigid_join`): tools never write one without it, unless a side is hardware or a
+  mock. A new assembly check goes in `assembly/solve.py` (`RULES`) with a passing and a firing case
   in `tests/assembly/cases.py`, and fires in `examples/assembly_problems`.
 - Every change to a project's files goes through `ProjectService.history` (a transaction is one
   undoable step); never write project files directly from a tool.

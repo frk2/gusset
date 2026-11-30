@@ -34,11 +34,11 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     assert "exception" not in log, log.get("exception")
     rev = task(w)["revisions"][-1]
     assert [(c["pin"], c["text"]) for c in rev["assembly"]["changes"]] == [
-        (3, "shaft_spin: angle 0 → 90° (moves shaft, knob)"), (4, "− fastener screw_2 from bracket")]
+        (3, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), (4, "− fastener screw_2 from bracket")]
     qtbot.waitUntil(lambda: "View task diff" in w.agent.transcript.toPlainText(), timeout=5000)
     chat = w.agent.transcript.toPlainText()
     assert "Staged T-1" in chat and "3 shaft_spin: angle 0 → 90°" in chat
-    assert "found: shaft_spin: angle 0 → 90° (moves shaft, knob)" in chat
+    assert "found: shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)" in chat
     assert "found: − fastener screw_2 from bracket" in chat
     capture_window(w, w.viewer, evidence_dir / "task-diff-report-card.png")
 
@@ -51,7 +51,7 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     assert w.diff is not None and w.diff["scope"] == "task" and w.diff["task"] == "T-1"
     assert w.controller.previewing  # an open task: the rest is its staged project
     spec = core.diff_spec
-    assert spec["mode"] == "overlay" and set(spec["hide"]) == {"bracket", "knob", "shaft", "screw_2"}
+    assert spec["mode"] == "overlay" and set(spec["hide"]) == {"bracket", "knob", "shaft", "knob_set_screw", "screw_2"}
     assert [p["label"] for p in spec["pins"]] == ["3", "4"]
     assert [b["label"] for b in spec["bodies"] if b.get("label")] == ["bracket · changed", "knob · changed"]
     for name in core.items:
@@ -66,7 +66,7 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
         "bracket · changed", "knob · changed"]
     rows = [w.diff_side.changes.item(i).text() for i in range(w.diff_side.changes.count())]
     assert rows == ["1  bracket: hole Ø8.5 → Ø10.5", "2  knob: +91.8 mm³ added",
-                    "3  assembly: shaft_spin: angle 0 → 90° (moves shaft, knob)",
+                    "3  assembly: shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)",
                     "4  assembly: − fastener screw_2 from bracket"], rows
     assert "Diff T-1</b> rev 1 · 2 parts, 2 in assembly" in w.diff_bar.title.text()
     overlay = evidence_dir / "task-diff-viewer-overlay.png"

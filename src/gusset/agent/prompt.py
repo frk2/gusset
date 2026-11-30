@@ -224,7 +224,18 @@ Part files may name frames: FRAMES = {"mount": Location(...), "pivot": Axis(...)
 (build123d objects in the part's own coordinates). Library components have them already: a bearing
 has bore, outer (axes, origin on its bottom face), top, bottom; a screw has axis, head (underside of
 the head), tip.
-  - fasten(screw, hole, seat=None): screw axis on the hole's axis, head seated on the face around it.
+  - fasten(screw, hole, seat=None, holds=None): screw axis on the hole's axis, head seated on the face
+    around it; the screw joins the fastened rigid joint it holds (holds=<joint>, or found on its own).
+Every rigid joint says how the two are held (join=; check rule assembly.rigid_join, an error):
+  - "fastened": screws placed with fasten, each ending in a tapped hole of the other part (tap it:
+    machined tap("M5", ...)) or a nut joined to it (rigid "<screw>/frame/head" -> "<nut>/frame/axis",
+    offset = the clamped thickness). Add the joint with join "fastened", then fasten its screws.
+  - "clamped": {"kind": "clamped", "clamps": [...]} the part(s) that clamp (a clamp, its halves and
+    screws, a set screw); a coupler or collar clamps itself and may be one of the two sides.
+  - "welded": {"kind": "welded", "edge": "inst/edge/<n>"}, an edge of one side lying along the other.
+  - "pressed": a press-in part on one side (bearing, bushing, PEM, heat-set insert).
+  A nut, washer, set screw or ring on a side, or a mock part, needs no join. Pick what the design
+  really does; when it is not clear, ask the user rather than guess.
   - Limits: revolute default (0, 360) deg, linear (0, 100) mm, ball +-45 deg; set them to the real range.
 After assembly changes, run check_assembly: DOF per joint and in total, floating components (not
 connected to the grounded one), loops (a joint that closes a loop must fit; there is no loop solver),
@@ -279,7 +290,7 @@ part file (a mock, below, is the one exception: a stand-in for a part not chosen
      specs, choices (a screw's length, a bearing's seals) and a McMaster order term (text for the BOM).
   2. place(id, choices=..., target=<a face or frame of another component>): one undoable step that adds
      the component, an instance and the joint its mounting rule suggests (bearing in a bore: rigid on the
-     bore axis; screw in a hole: fasten; stepper on a face: face to face, pilot on the pilot hole; coupling
+     bore axis, pressed; screw in a hole: fasten; stepper on a face: face to face, pilot on the pilot hole; coupling
      or collar onto a shaft from its tip, e.g. target "stepper/frame/shaft_tip"; joint="revolute" lets it
      turn). Use the user's selected face as the target. Then check that nothing floats.
   3. Not in the catalog (catalog_search says exact=false, or the user wants a specific vendor part): use

@@ -368,7 +368,7 @@ async def mount_bearing_and_shaft(call) -> str:
     ok, plate = await call("joint_frames", {"component": "base_plate"})
     bore = max((f for f in plate["faces"] if f["type"] == "cylinder"), key=lambda f: f.get("radius", 0))
     ok, out = await call("add_joint", {"type": "rigid", "a": bore["ref"], "b": "bearing/frame/outer",
-                                       "name": "bearing_in_bore"})
+                                       "name": "bearing_in_bore", "join": "pressed"})
     if not ok:
         return f"add_joint failed: {out}"
     await call("add_component", {"source": "shaft"})

@@ -300,7 +300,10 @@ class ModelTree(QTreeWidget):
             self.instance_labels[inst["name"]] = self.itemWidget(row, 0)
         for j in asm["joints"]:
             kind = "FASTEN" if j.get("fasten") else JOINT_LABELS.get(j["type"], j["type"].upper())
-            color = ACCENT if j.get("dof") else MUTE
+            join, join_error = j.get("join"), j.get("join_error")
+            if j["type"] == "rigid" and not j.get("fasten"):
+                kind += f" · {join['kind'].upper()}" if join else " · NOT HELD" if join_error else ""
+            color = ERROR_COLOR if join_error else ACCENT if j.get("dof") else MUTE
             head = (f'<b>{html.escape(j["name"])}</b>&nbsp;&nbsp;<span style="color:{color}; font-size:10px; '
                     f'font-weight:700; letter-spacing:1px">{kind}</span>')
             if j.get("dof"):
@@ -308,12 +311,18 @@ class ModelTree(QTreeWidget):
             status = j.get("status")
             if status == "error" or j.get("error"):
                 tail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape((j.get("error") or "error")[:60])}</span>'
+            elif join_error:
+                tail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape(join_error[:90])}</span>'
             else:
                 note = {"loop": " · ✗ loop mismatch", "loop_ok": " · closes a loop", "unreached": " · not grounded"}
                 tail = (f'<span style="color:{MUTE}">{html.escape(joint_sides_text(j))} · '
                         f'{html.escape(joint_value_text(j))}{note.get(status, "")}</span>')
-            row = self._add_row(self.joints_root, j["name"], "joint", f"{head}<br>{tail}",
-                                f"{j['a'].get('label')} ↔ {j['b'].get('label')}")
+            tip = f"{j['a'].get('label')} ↔ {j['b'].get('label')}"
+            if j.get("join_label"):
+                tip += f"\n{j['join_label']}"
+            if join_error:
+                tip += f"\n✗ {join_error}"
+            row = self._add_row(self.joints_root, j["name"], "joint", f"{head}<br>{tail}", tip)
             self.joint_rows[j["name"]] = row
             self.joint_labels[j["name"]] = self.itemWidget(row, 0)
         mocks = sum(1 for i in asm["instances"] if (i.get("provenance") or {}).get("kind") == "mock")

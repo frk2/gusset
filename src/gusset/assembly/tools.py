@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ASSEMBLY_FILE, bom
+from . import joins as joins_data
 from . import source as src
 from .model import JOINT_TYPES, NAME_RE
 
@@ -23,7 +24,10 @@ ASSEMBLY_HINT = (
     "angle=0, limits=(0, 360))\n"
     "Joint sides are refs on component instances: \"inst\" (origin), \"inst/frame/<name>\", \"inst/face/<n>\" or "
     "\"inst/edge/<n>\", optionally with @start, @mid or @end (where on an axis the frame sits). "
-    "joint_frames(component) lists a component's named frames and faces."
+    "joint_frames(component) lists a component's named frames and faces.\n"
+    "A rigid joint says how it is held: join=fastened(\"screw_1\", ...) (screws placed with fasten, each into a "
+    "nut or a tapped hole), clamped(\"clamp\") (the part or parts that clamp), welded(edge(...)) (the edge the "
+    "weld runs along) or pressed() (a press-in part such as a bearing)."
 )
 
 
@@ -197,6 +201,107 @@ class AssemblyToolsMixin:
         out["code"] = code
         return out
 
+    # ------------------------------------------------------------------ joins
+    def _provenance(self, name: str) -> dict[str, Any]:
+        return self._instance(name).get("provenance") or {}
+
+    def suggest_join(self, a: str, b: str) -> dict[str, Any]:
+        """The join to offer first for a rigid joint between two instances (pressed for a bearing,
+        clamped for a coupler or collar, otherwise fastened), or {"kind": None} when it needs none."""
+        pa, pb = self._provenance(a), self._provenance(b)
+        why = joins_data.exempt(pa, pb)
+        if why:
+            return {"kind": None, "exempt": why}
+        return joins_data.suggest(pa, pb, (a, b))
+
+    def _join(self, join: Any, ra: dict[str, Any], rb: dict[str, Any], *, required: bool) -> dict[str, Any] | None:
+        """A rigid joint's join from a tool call, checked against the assembly; refuses a missing
+        join unless one side is hardware (a nut, washer, set screw) or a mock part."""
+        try:
+            out = joins_data.normalize(join)
+        except ValueError as exc:
+            raise self._error(str(exc)) from exc
+        sides = (ra["instance"], rb["instance"])
+        if out is None:
+            if not required or joins_data.exempt(self._provenance(sides[0]), self._provenance(sides[1])):
+                return None
+            hint = self.suggest_join(*sides)
+            raise self._error(f"a rigid joint must say how {sides[0]} and {sides[1]} are held: give join = "
+                              f"{joins_data.JOIN_HINT}. Suggested here: {hint['kind']} ({hint['why']}).")
+        names = {i["name"] for i in self._solved()["instances"]}
+        for key in ("screws", "clamps"):
+            for n in out.get(key, []):
+                if n not in names:
+                    raise self._error(f"join {key}: {n!r} is not a component of the assembly")
+        if out["kind"] == "welded":
+            edge = self._ref(out["edge"], what="weld edge")
+            if edge["kind"] != "edge" or edge["instance"] not in sides:
+                raise self._error(f"the weld edge must be an edge of {sides[0]} or {sides[1]} (\"<inst>/edge/<n>\")")
+            out["edge"] = edge
+        return out
+
+    def _set_join(self, text: str, name: str, join: dict[str, Any] | None) -> str:
+        return src.set_kwargs(text, name, {"join": src.join_code(join) if join is not None else None})
+
+    def _link_screw(self, text: str, screw: str, hole_instance: str, holds: str | None,
+                    threads_into: set[str] | None = None) -> tuple[str, str | None]:
+        """Add a fastened screw to the rigid joint it holds: ``holds`` (a rigid joint's name), or
+        the one fastened rigid joint on the hole's component (of several, the one whose other side
+        the screw threads into)."""
+        rigid = [st for st in src.statements(text) if st.kind == "joint" and st.method == "rigid"]
+        if holds is not None:
+            stmt = next((st for st in rigid if st.name == holds), None)
+            if stmt is None:
+                raise self._error(f"holds: assembly.py has no rigid joint named {holds!r}")
+            if hole_instance not in src.joint_sides(stmt):
+                raise self._error(f"holds: {holds} does not join {hole_instance} (the hole's component)")
+            join = src.join_of(stmt)
+            if join is not None and join["kind"] != "fastened":
+                raise self._error(f"holds: {holds} is {join['kind']}, not fastened")
+        else:
+            cands = self._fastened_on(text, hole_instance)
+            if len(cands) > 1 and threads_into:
+                cands = [st for st in cands if (set(src.joint_sides(st)) - {hole_instance}) & threads_into]
+            if len(cands) != 1:
+                return text, None
+            stmt = cands[0]
+            join = src.join_of(stmt)
+        join = join or {"kind": "fastened", "screws": []}
+        if screw not in join["screws"]:
+            join["screws"].append(screw)
+        return self._set_join(text, stmt.name, join), stmt.name
+
+    def _hold(self, text: str, screw: str, hole_instance: str, holds: str | None, title: str, tx=None):
+        """Link a just-fastened screw to the rigid joint it holds (``_link_screw``). When the hole's
+        part has several fastened joints, the new text is written in ``tx`` (a new transaction if
+        none) and solved once to see what the screw threads into. Returns (text, joint or None, tx)."""
+        into: set[str] = set()
+        if holds is None and len(self._fastened_on(text, hole_instance)) > 1:
+            tx = tx or self.history.transaction(title, kind="assembly")
+            tx.write(ASSEMBLY_FILE, text)
+            self.solve(motion=False)
+            inst = next((i for i in (self.assembly or {}).get("instances", []) if i["name"] == screw), {})
+            into = set(inst.get("threads_into") or [])
+        text, held = self._link_screw(text, screw, hole_instance, holds, into)
+        return text, held, tx
+
+    @staticmethod
+    def _fastened_on(text: str, instance: str) -> list[Any]:
+        return [st for st in src.statements(text) if st.kind == "joint" and st.method == "rigid"
+                and instance in src.joint_sides(st) and (src.join_of(st) or {}).get("kind") == "fastened"]
+
+    def _drop_from_joins(self, text: str, gone: set[str]) -> str:
+        """Remove deleted instances from the fastened and clamped lists of the joints that stay."""
+        for st in src.statements(text):
+            if st.kind != "joint" or st.method != "rigid":
+                continue
+            join = src.join_of(st)
+            key = {"fastened": "screws", "clamped": "clamps"}.get((join or {}).get("kind"))
+            if key and gone & set(join[key]):
+                join[key] = [n for n in join[key] if n not in gone]
+                text = self._set_join(text, st.name, join)
+        return text
+
     # ------------------------------------------------------------------ tools
     def list_assembly(self) -> dict[str, Any]:
         """Instances, joints, DOF and the checks' findings."""
@@ -220,7 +325,8 @@ class AssemblyToolsMixin:
                               "material": prov.get("material"), "vendor": prov.get("vendor")})
         joints = []
         for j in asm["joints"]:
-            joints.append({k: j[k] for k in ("name", "type", "dof", "values", "limits", "status") if k in j}
+            joints.append({k: j[k] for k in ("name", "type", "dof", "values", "limits", "status", "join",
+                                             "join_exempt", "join_error") if k in j}
                           | {"a": j["a"].get("label"), "b": j["b"].get("label"),
                              **({"error": j["error"]} if j.get("error") else {}),
                              **({"loop": j["loop"]} if j.get("loop") else {})})
@@ -307,8 +413,9 @@ class AssemblyToolsMixin:
                   position: float | None = None, angles: list[float] | None = None, limits: Any = None,
                   angle_limits: list[float] | None = None, position_limits: list[float] | None = None,
                   offset: Any = None, offset_rotate: list[float] | None = None,
-                  flip: bool | None = None) -> dict[str, Any]:
-        """Connect two components with a joint (rigid, revolute, linear, cylindrical or ball)."""
+                  flip: bool | None = None, join: Any = None) -> dict[str, Any]:
+        """Connect two components with a joint (rigid, revolute, linear, cylindrical or ball). A
+        rigid joint needs ``join``: how the two are held (fastened, clamped, welded or pressed)."""
         if type not in JOINT_TYPES:
             raise self._error(f"type must be one of {', '.join(JOINT_TYPES)}")
         with self._lock:
@@ -318,9 +425,12 @@ class AssemblyToolsMixin:
             name = name or self._unique(f"{rb['instance']}_{type}")
             if name in self._names():
                 raise self._error(f"the name {name!r} is already used in assembly.py")
+            if join is not None and type != "rigid":
+                raise self._error(f"join is for rigid joints; a {type} joint moves")
+            jn = self._join(join, ra, rb, required=type == "rigid")
             values, lims = self._values(type, angle, position, angles), self._limits(type, limits, angle_limits,
                                                                                     position_limits)
-            line = src.joint_code(type, name, ra, rb, values=values, limits=lims, offset=offset,
+            line = src.joint_code(type, name, ra, rb, join=jn, values=values, limits=lims, offset=offset,
                                   offset_rotate=offset_rotate, flip=flip)
             self._write(src.insert(self._source_text(), line, "joint"), f"add {type} joint {name}")
             out = self._result([name], [line])
@@ -358,8 +468,9 @@ class AssemblyToolsMixin:
                    angle: float | None = None, position: float | None = None, angles: list[float] | None = None,
                    limits: Any = None, angle_limits: list[float] | None = None,
                    position_limits: list[float] | None = None, offset: Any = None,
-                   offset_rotate: list[float] | None = None, flip: bool | None = None) -> dict[str, Any]:
-        """Change a joint: its type, sides, values, limits, offset or flip."""
+                   offset_rotate: list[float] | None = None, flip: bool | None = None,
+                   join: Any = None) -> dict[str, Any]:
+        """Change a joint: its type, sides, values, limits, offset, flip or (rigid) join."""
         import ast
 
         with self._lock:
@@ -367,11 +478,20 @@ class AssemblyToolsMixin:
             stmt = src.find(text, name)
             if stmt is None or stmt.kind != "joint":
                 raise self._error(f"assembly.py has no joint named {name!r}")
-            if stmt.method == "fasten" and (type or a or b):
+            if stmt.method == "fasten" and (type or a or b or join is not None):
                 raise self._error("a fasten joint changes with fasten(); remove it and fasten again")
             new_type = type or stmt.method
             if new_type not in JOINT_TYPES and new_type != "fasten":
                 raise self._error(f"type must be one of {', '.join(JOINT_TYPES)}")
+            if join is not None and new_type != "rigid":
+                raise self._error(f"join is for rigid joints; {name} is {new_type}")
+            jn = None
+            if new_type == "rigid" and (join is not None or stmt.method != "rigid" or a is not None or b is not None):
+                sa, sb = src.joint_sides(stmt)
+                ra = self._ref(a, what="side a") if a is not None else {"instance": sa}
+                rb = self._ref(b, what="side b") if b is not None else {"instance": sb}
+                had = src.join_of(stmt) if stmt.method == "rigid" else None
+                jn = self._join(join, ra, rb, required=had is None)
             if type is not None or a is not None or b is not None:
                 def piece(node: ast.AST) -> str:
                     s0 = ast.get_source_segment(text, node)
@@ -387,12 +507,16 @@ class AssemblyToolsMixin:
                                       limits=self._limits(new_type, limits, angle_limits, position_limits),
                                       offset=offset, offset_rotate=offset_rotate, flip=flip)
                 keep.update(kw)
+                if jn is not None:
+                    keep = {"join": src.join_code(jn), **{k: v for k, v in keep.items() if k != "join"}}
                 args = [src.q(name), a_code, b_code] + [f"{k}={v}" for k, v in keep.items()]
                 text = src.replace(text, name, f"{src.VAR}.{new_type}({', '.join(args)})")
             else:
                 kw = src.joint_kwargs(new_type, values=self._values(new_type, angle, position, angles),
                                       limits=self._limits(new_type, limits, angle_limits, position_limits),
                                       offset=offset, offset_rotate=offset_rotate, flip=flip)
+                if jn is not None:
+                    kw["join"] = src.join_code(jn)
                 if not kw:
                     raise self._error("edit_joint: nothing to change")
                 text = src.set_kwargs(text, name, kw)
@@ -448,13 +572,17 @@ class AssemblyToolsMixin:
                         removed.append(s.name)
             for n in removed:
                 text = src.remove(text, n)
+            if stmt.kind == "add":
+                text = self._drop_from_joins(text, {name})
             self._write(text, f"remove {', '.join(removed)}")
             return self._result(removed, [])
 
     def fasten(self, screw: str, hole: Any, seat: Any = None, name: str | None = None,
-               depth: float = 0.0) -> dict[str, Any]:
+               depth: float = 0.0, holds: str | None = None) -> dict[str, Any]:
         """Put a screw into a hole: screw axis on the hole axis, head seated on the face around it.
-        ``screw`` is a screw instance, or a screw component (a new instance is added)."""
+        ``screw`` is a screw instance, or a screw component (a new instance is added). The screw
+        joins the fastened rigid joint it holds: ``holds`` (that joint's name), or the one
+        fastened rigid joint on the hole's component."""
         with self._lock:
             asm = self._solved()
             names = {i["name"] for i in asm["instances"]}
@@ -484,8 +612,16 @@ class AssemblyToolsMixin:
             if jname in {s.name for s in src.statements(text)}:
                 raise self._error(f"the name {jname!r} is already used in assembly.py")
             line = src.fasten_code(screw, rh, rs, jname, depth)
-            self._write(src.insert(text, line, "joint"), f"fasten {screw} in {rh['instance']}")
-            return self._result(added + [jname], [line])
+            text = src.insert(text, line, "joint")
+            title = f"fasten {screw} in {rh['instance']}"
+            text, held, tx = self._hold(text, screw, rh["instance"], holds, title)
+            self._write(text, title, tx=tx)
+            out = self._result(added + [jname] + ([held] if held else []), [line])
+            out["holds"] = held
+            if held is None:
+                out["note"] = ("no fastened rigid joint on " + rh["instance"] + " took this screw; give holds=<the "
+                               "rigid joint it holds> (or set that joint's join to fastened)")
+            return out
 
     def check_assembly(self, motion: bool = True) -> dict[str, Any]:
         """Run every assembly check: DOF per joint and in total, floating components, loop

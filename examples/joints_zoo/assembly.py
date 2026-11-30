@@ -1,6 +1,6 @@
 """Joints zoo: one mechanism per build123d joint type on a grounded base plate.
 
-- stop_block   rigid        face to face on the base's top (0 DOF)
+- stop_block   rigid        face to face on the base's top, welded along its bottom edge (0 DOF)
 - arm          revolute     about the base's "hinge" frame, 0..90 deg (1 DOF)
 - slider       linear       along the base's "rail" frame, 0..40 mm (1 DOF)
 - plunger      cylindrical  in the base's bore: turns 0..360 deg and lifts 0..15 mm (2 DOF)
@@ -21,7 +21,8 @@ ASSEMBLY.add("joystick")
 
 # joints
 ASSEMBLY.rigid("block_on_base", face("base", 1, type="plane", center=(-0.1482, 0.1235, 10), normal=(0, 0, 1)),
-               face("stop_block", 10, type="plane", center=(0, 0, 0), normal=(0, 0, -1)))
+               face("stop_block", 10, type="plane", center=(0, 0, 0), normal=(0, 0, -1)),
+               join=welded(edge("stop_block", 24, type="line", center=(0, -5, 0))))
 ASSEMBLY.revolute("arm_hinge", frame("base", "hinge"),
                   face("arm", 10, type="cylinder", radius=3, center=(-20, 0, 2.5)),
                   angle=30, limits=(0, 90))

@@ -184,7 +184,7 @@ def test_mount_bearing_and_shaft(qtbot, demo_project, fake_cli, evidence_dir):
     assert "REVOLUTE" in w.tree.joint_text("shaft_spin")
     approve_task(qtbot, w)
     text = (demo_project / "assembly.py").read_text(encoding="utf-8")
-    assert 'ASSEMBLY.revolute("shaft_spin", frame("bearing", "bore"), face("shaft", 8' in text
+    assert 'ASSEMBLY.revolute("shaft_spin", frame("bearing", "bore"), face("shaft", 11' in text
     assert "1 DOF; 0 interference" in w.agent.transcript_text()
     w.viewer.core.fit_to(["base_plate", "bearing", "shaft"])
     capture_window(w, w.viewer, evidence_dir / "agent-mock-assembly.png")

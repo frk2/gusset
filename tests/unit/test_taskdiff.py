@@ -140,3 +140,26 @@ def test_task_spec_places_every_part_and_numbers_every_pin(tmp_path):
     assert [p["label"] for p in spec["pins"]] == ["?", "2", "?", "?", "?"]
     with pytest.raises(ValueError):
         task_spec(tmp_path, {"id": "T-5", "revisions": []})
+
+
+def test_a_changed_join_is_a_joint_change():
+    """A rigid joint that now says it is held another way is a changed joint, named by its join."""
+
+    before = joint("seat", "plate", "block")
+    after = dict(before, join={"kind": "fastened", "screws": ["screw_1"]}, join_label="fastened by screw_1")
+    a = asm([inst("plate", kind="part"), inst("block", kind="part")], [before])
+    b = asm([inst("plate", kind="part"), inst("block", kind="part")], [after])
+    changes = assembly_changes(a, b)
+    assert [(c["kind"], c["change"], c["text"]) for c in changes] == [
+        ("joint", "changed", "seat changed: held fastened by screw_1")]
+
+
+def test_a_screw_removed_with_its_fastener_does_not_change_its_joint():
+    """Removing a screw takes it out of its joint's fastened list: the fastener's own change says so."""
+    held = joint("seat", "plate", "block")
+    before = asm([inst("plate", kind="part"), inst("block", kind="part"), inst("screw_1", "screw")],
+                 [dict(held, join={"kind": "fastened", "screws": ["screw_1"]}),
+                  joint("fasten_screw_1", "block", "screw_1", fasten="screw_1")])
+    after = asm([inst("plate", kind="part"), inst("block", kind="part")],
+                [dict(held, join={"kind": "fastened", "screws": []})])
+    assert [(c["kind"], c["change"]) for c in assembly_changes(before, after)] == [("fastener", "removed")]

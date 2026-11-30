@@ -1,4 +1,4 @@
-"""Stop block bolted flat on the base (the rigid joint)."""
+"""Stop block welded flat on the base (the rigid joint, welded along one bottom edge)."""
 
 from build123d import *
 from gusset import Machined, made

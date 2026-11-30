@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..assembly.model import JOIN_KINDS
 from ..assembly.suggest import JOINT_CHOICES
 from .panels import ERROR_COLOR, MUTE, SEVERITY_STYLE, joint_sides_text, joint_value_text
 from .theme import ACCENT, ACCENT_TINT, BORDER_SOFT, OK, ON_ACCENT, SURFACE_ALT, WARN
@@ -390,6 +391,13 @@ class MateBar(QFrame):
         for t in JOINT_CHOICES:
             self.combo.addItem(t.capitalize(), t)
         layout.addWidget(self.combo)
+        # a rigid joint says how it is held; welded needs the weld's edge among the selection
+        self.held = QComboBox()
+        self.held.setObjectName("mateHeld")
+        for kind in JOIN_KINDS:
+            self.held.addItem(f"Held by: {kind.capitalize()}", kind)
+        layout.addWidget(self.held)
+        self.combo.currentIndexChanged.connect(self._sync_held)
         self.button = QPushButton("Mate")
         self.button.setObjectName("mateButton")
         self.button.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; "
@@ -401,22 +409,62 @@ class MateBar(QFrame):
         layout.addWidget(close)
         self.suggested: str | None = None
         self.refs: list[dict[str, Any]] = []
+        self.join_hint: dict[str, Any] | None = None
         self.hide()
 
-    def show_for(self, refs: list[dict[str, Any]], suggestion: str, why: str) -> None:
+    def show_for(self, refs: list[dict[str, Any]], suggestion: str, why: str,
+                 join: dict[str, Any] | None = None) -> None:
+        """``join``: the join to offer for a rigid joint ({"kind", "why", ...}), None when the two
+        need none (a nut, washer or set screw on a side, or a mock part)."""
         from .. import topology
 
         self.refs = list(refs)
         self.suggested = suggestion
+        self.join_hint = join
         idx = self.combo.findData(suggestion)
         self.combo.setCurrentIndex(max(0, idx))
         for i in range(self.combo.count()):
             t = self.combo.itemData(i)
             self.combo.setItemText(i, t.capitalize() + ("  (suggested)" if t == suggestion else ""))
+        has_edge = self._weld_edge() is not None
+        model = self.held.model()
+        for i in range(self.held.count()):
+            kind = self.held.itemData(i)
+            item = model.item(i)
+            item.setEnabled(kind != "welded" or has_edge)
+            item.setToolTip("select the edge the weld runs along as one of the two" if kind == "welded"
+                            and not has_edge else "")
+            self.held.setItemText(i, f"Held by: {kind.capitalize()}"
+                                  + ("  (suggested)" if join and kind == join.get("kind") else ""))
+        if join:
+            self.held.setCurrentIndex(max(0, self.held.findData(join["kind"])))
         a, b = (html.escape(topology.label(r)) for r in refs[:2])
+        held = (f"<br>Held: <b>{html.escape(join['kind'])}</b> — {html.escape(join.get('why', ''))}"
+                if join and suggestion == "rigid" else "")
         self.label.setText(f"<b>Mate</b>&nbsp; {a} ↔ {b}<br><span style=\"color:{MUTE}; font-size:11px\">"
-                           f"Suggested: <b>{suggestion}</b> — {html.escape(why)}</span>")
+                           f"Suggested: <b>{suggestion}</b> — {html.escape(why)}{held}</span>")
+        self._sync_held()
         self.show()
+
+    def _sync_held(self, *_: Any) -> None:
+        self.held.setVisible(self.combo.currentData() == "rigid" and self.join_hint is not None)
+
+    def _weld_edge(self) -> dict[str, Any] | None:
+        return next((r for r in self.refs if r.get("topology") == "edge"), None)
+
+    def join(self) -> dict[str, Any] | None:
+        """The join the bar gives a rigid joint, or None (another joint type, or none needed)."""
+        if self.combo.currentData() != "rigid" or self.join_hint is None:
+            return None
+        kind = self.held.currentData()
+        if kind == "welded":
+            edge = self._weld_edge()
+            return {"kind": "welded", "edge": {"component": edge["component"], "topology": "edge",
+                                                "index": edge.get("index")}} if edge else None
+        if kind == "clamped":
+            hint = self.join_hint if self.join_hint.get("kind") == "clamped" else {}
+            return {"kind": "clamped", "clamps": list(hint.get("clamps") or [])}
+        return {"kind": kind}
 
     def dismiss(self) -> None:
         self.hide()
@@ -430,7 +478,8 @@ class MateBar(QFrame):
 
         doc = QTextDocument()
         doc.setHtml(self.label.text())
-        return doc.toPlainText() + " | " + self.combo.currentText()
+        held = f" | {self.held.currentText()}" if self.held.isVisibleTo(self) else ""
+        return doc.toPlainText() + " | " + self.combo.currentText() + held
 
 
 __all__ = ["AssemblyPanel", "JointsPanel", "MateBar", "Animator", "joint_value_text", "ERROR_COLOR"]

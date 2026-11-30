@@ -519,9 +519,8 @@ class BridgeToolsMixin:
         j_mount = unique(f"{name}_on_{support['name']}")
         j_seat = unique(f"{target['name']}_on_{name}")
         new_ref = {"instance": name, "kind": "frame"}
-        joint_lines = [src.joint_code("rigid", j_mount, mount_ref, {**new_ref, "name": "mount"}, flip=False),
-                       src.joint_code("rigid", j_seat, {**new_ref, "name": "seat"}, seat_ref, flip=False)]
         screw_instances = []
+        fasten_lines: list[str] = []
         for s in screws_spec:
             comp = fasteners[0]["component"]
             k = 1
@@ -533,8 +532,24 @@ class BridgeToolsMixin:
             text = src.insert(text, src.add_code(inst_name, comp), "add")
             hole = {"instance": name, "kind": "face", "index": s["part_hole"]["index"],
                     "signature": s["part_hole"]["signature"]}
-            joint_lines.append(src.fasten_code(inst_name, hole, None, f"fasten_{inst_name}"))
+            fasten_lines.append(src.fasten_code(inst_name, hole, None, f"fasten_{inst_name}"))
             names.add(f"fasten_{inst_name}")
+        # how each rigid joint is held: the part on its support by the screws; the supported
+        # component in the part's seat as its kind suggests (a bearing is pressed in)
+        from ..assembly import joins as joins_data
+
+        prov_target = next((i.get("provenance") or {} for i in (self.assembly or {}).get("instances", [])
+                            if i["name"] == target["name"]), {})
+        seat_join = None if joins_data.exempt(prov_target, {}) else joins_data.suggest({}, prov_target,
+                                                                                       (name, target["name"]))
+        mount_join: dict[str, Any] = {"kind": "fastened", "screws": screw_instances}
+        if meta.get("joining") == "weld":  # welded at both ends: along the part's outer edge at each frame
+            mount_join = _weld_join(name, pshape, mount["origin"])
+            seat_join = _weld_join(name, pshape, seat["origin"])
+        joint_lines = [src.joint_code("rigid", j_mount, mount_ref, {**new_ref, "name": "mount"}, flip=False,
+                                      join=mount_join),
+                       src.joint_code("rigid", j_seat, {**new_ref, "name": "seat"}, seat_ref, flip=False,
+                                      join=seat_join)] + fasten_lines
         for line in joint_lines:
             text = src.insert(text, line, "joint")
         (stage / ASSEMBLY_FILE).write_text(text, encoding="utf-8")
@@ -768,3 +783,29 @@ def screw_component_toml(size: str, row: dict[str, Any], length: int, screws: di
         f'params = {{ length = {length}, fastener_type = "{screws["fastener_type"]}" }}\n'
         f'order_as = {{ vendor = "{screws["order_as"]}", search = "{size} x {length} socket head cap screw" }}\n'
     )
+
+
+def _weld_join(instance: str, shape, origin) -> dict[str, Any]:
+    """A welded join along the new part's outermost circular edge centred on ``origin`` (a tube's
+    end, where it is welded), in the part's own coordinates; fastened (no screws, so the check
+    says so) when there is none."""
+    from OCP.TopAbs import TopAbs_EDGE
+
+    from ..geometry import indexed_map
+    from ..topology import edge_signature
+
+    m = indexed_map(shape, TopAbs_EDGE)
+    best = None
+    for i in range(1, m.Extent() + 1):
+        sig = edge_signature(m.FindKey(i))
+        if sig.get("type") != "circle" or "center" not in sig:
+            continue
+        if sum((a - b) ** 2 for a, b in zip(sig["center"], origin, strict=True)) ** 0.5 > 0.05:
+            continue
+        if best is None or sig["radius"] > best[1]["radius"]:
+            best = (i, sig)
+    if best is None:
+        return {"kind": "fastened", "screws": []}
+    keep = {k: (round(v, 4) if isinstance(v, float) else [round(x, 4) for x in v] if isinstance(v, list) else v)
+            for k, v in best[1].items() if k in ("type", "radius", "center", "axis")}
+    return {"kind": "welded", "edge": {"instance": instance, "kind": "edge", "index": best[0], "signature": keep}}

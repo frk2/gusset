@@ -3,30 +3,34 @@
 import json
 import os
 import subprocess
+import tomllib
 from pathlib import Path
 
 UBUNTU = "ubuntu-latest"
-VERIFY_RUNNERS = frozenset({UBUNTU, "windows-latest"})
+WINDOWS_RUNNER = "windows-latest"
+VERIFY_RUNNERS = frozenset({UBUNTU, WINDOWS_RUNNER})
 LINT = frozenset({"lint"})
 VERIFY = LINT | VERIFY_RUNNERS
 LINUX = frozenset({"linux"})
 WINDOWS = frozenset({"windows"})
 INSTALLERS = LINUX | WINDOWS
 ALL = VERIFY | INSTALLERS
+BUILD_WHEEL = frozenset({"build_wheel"})
+DEPENDENCY_FILES = frozenset({".python-version", "uv.lock"})
+PROJECT_DEPENDENCY_KEYS = ("dependencies", "optional-dependencies", "requires-python")
+QUICK_STEPS = frozenset({"unit", "geometry", "provenance"})
+# Match gusset-verify step names for directly edited suites. Hardware,
+# subscription and frozen-build tests keep their existing opt-in behavior.
+PR_TEST_STEPS = frozenset({"unit", "geometry", "dfm", "assembly", "bridge", "catalog", "makers", "stock",
+                           "vendors", "render", "ui", "agent"})
 
 
-def path_scope(path: str, *, pull_request: bool = False) -> frozenset[str]:
-    # Shared inputs get Ubuntu feedback on PRs. Main still verifies both
-    # platforms, and release tags/manual runs still build both installers.
-    verify = LINT | {UBUNTU} if pull_request else VERIFY
-    installers = LINUX if pull_request else INSTALLERS
-    shared = verify | installers
-
+def path_scope(path: str) -> frozenset[str]:
     # These are direct inputs to the installers and to tests/unit/test_runtime.py.
     if path in {"LICENSE", "docs/licenses.md", "packaging/check_bundle.py", "packaging/entry.py", "packaging/licenses.py"}:
-        return shared
+        return ALL
     if path == "CHANGELOG.md":  # also shipped in the .deb
-        return verify | LINUX
+        return VERIFY | LINUX
 
     if path in {"AGENTS.md", "CLAUDE.md", "README.md"} or (
         path.startswith(("docs/", ".claude/skills/")) and path.endswith(".md")
@@ -38,24 +42,46 @@ def path_scope(path: str, *, pull_request: bool = False) -> frozenset[str]:
     # the installed-app smoke test downloads every maker's stock from this local stand-in of the makers' sources
     if path == "tests/fixtures/stock_server.py" or path.startswith(
             ("tests/fixtures/stock/sources/", "tests/fixtures/makers/sendcutsend/")):
-        return shared
+        return ALL
+    if path in {"scripts/install_desktop_launcher.py", "tests/unit/test_desktop_launcher.py"}:
+        return LINT | {UBUNTU}
     if path == ".github/workflows/ci.yml" or path.startswith(("tests/", "scripts/", "src/gusset/verify/")):
-        return verify
+        return VERIFY
     if path.startswith("src/gusset/data/stock_") and path.endswith(".toml"):  # never shipped: the bundle check fails
-        return shared
+        return ALL
 
     if path.startswith("packaging/windows/") or path == "packaging/icons/gusset.ico":
         return WINDOWS | LINT
-    if path.startswith("packaging/linux/") or path in {
-        f"packaging/icons/gusset-{size}.png" for size in (16, 24, 48, 128, 256)
-    }:
+    if path.startswith("packaging/linux/") or (path.startswith("packaging/icons/") and path.endswith(".png")):
         return LINUX | LINT
     if path.startswith("packaging/"):
-        return installers | LINT
+        return INSTALLERS | LINT
 
     # App code/data, bundled examples, dependency and Python pins, CI routing,
     # and anything new that hasn't been classified yet are shared by default.
-    return shared
+    return ALL
+
+
+def pr_scope(paths: list[str]) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+    checks = frozenset()
+    steps: dict[str, frozenset[str]] = {}
+    for path in paths:
+        affected = path_scope(path)
+        checks |= affected & VERIFY
+        # Translate installer inputs into PR check runners, never installer jobs.
+        if affected & LINUX:
+            checks |= {UBUNTU}
+        if affected & WINDOWS:
+            checks |= {WINDOWS_RUNNER}
+        wanted = QUICK_STEPS
+        folder = path.split("/", 2)
+        if len(folder) == 3 and folder[0] == "tests":
+            step = "render" if folder[1] == "gl" else folder[1]
+            if step in PR_TEST_STEPS:
+                wanted |= {step}
+        for runner in affected & VERIFY_RUNNERS:
+            steps[runner] = steps.get(runner, frozenset()) | wanted
+    return checks, steps
 
 
 def changed_paths(base: str) -> list[str]:
@@ -67,32 +93,81 @@ def changed_paths(base: str) -> list[str]:
     return [os.fsdecode(path) for path in diff.split(b"\0") if path]
 
 
-def event_scope(event: str, payload: dict) -> frozenset[str]:
+def dependency_config(config: dict) -> tuple:
+    project = config.get("project", {})
+    return (
+        *(project.get(key) for key in PROJECT_DEPENDENCY_KEYS),
+        config.get("dependency-groups"),
+        config.get("build-system"),
+        config.get("tool", {}).get("uv"),
+    )
+
+
+def dependencies_changed(base: str, paths: list[str]) -> bool:
+    if DEPENDENCY_FILES.intersection(paths):
+        return True
+    if "pyproject.toml" not in paths:
+        return False
+    try:
+        before = subprocess.check_output(["git", "show", f"{base}:pyproject.toml"], stderr=subprocess.PIPE)
+        after = Path("pyproject.toml").read_text(encoding="utf-8")
+        return dependency_config(tomllib.loads(before.decode("utf-8"))) != dependency_config(tomllib.loads(after))
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        # The locked dependency install still validates the current project file.
+        print("Unable to compare pyproject.toml dependency settings. Skipping the explicit wheel build.")
+        return False
+
+
+def fallback_scope(event: str) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+    return (VERIFY, dict.fromkeys(VERIFY_RUNNERS, QUICK_STEPS)) if event == "pull_request" else (ALL, {})
+
+
+def pull_request_base(pull: dict) -> str | None:
+    head = pull.get("head", {}).get("sha")
+    if head:
+        commit = subprocess.check_output(
+            ["git", "rev-list", "--parents", "-n", "1", "HEAD"], stderr=subprocess.PIPE, text=True,
+        ).split()
+        # checkout tests a synthetic merge. Its first parent can be newer than
+        # the event's base SHA. Confirm the second parent is the PR head first.
+        if len(commit) == 3 and commit[2] == head:
+            return commit[1]
+    return pull.get("base", {}).get("sha")
+
+
+def event_scope(event: str, payload: dict) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
     if event == "pull_request":
-        # checkout uses GitHub's test merge commit on PRs. Compare the tested
-        # tree with the PR base, so changes already on the base don't count.
-        base = payload.get("pull_request", {}).get("base", {}).get("sha")
+        try:
+            base = pull_request_base(payload.get("pull_request", {}))
+        except subprocess.CalledProcessError:
+            print("Unable to inspect the tested commit. Checking all platforms for this event.")
+            return fallback_scope(event)
     elif event == "push" and payload.get("ref") == "refs/heads/main":
         base = payload.get("before")
     else:  # tag builds, manual builds and any new trigger always run in full
-        return ALL
+        return fallback_scope(event)
 
     if not isinstance(base, str) or len(base) != 40 or any(c not in "0123456789abcdef" for c in base):
-        print("Missing or invalid comparison base. Running all checks.")
-        return ALL
+        print("Missing or invalid comparison base. Checking all platforms for this event.")
+        return fallback_scope(event)
     try:
         paths = changed_paths(base)
     except subprocess.CalledProcessError:
-        print("Comparison base or diff unavailable. Running all checks.")
-        return ALL
+        print("Comparison base or diff unavailable. Checking all platforms for this event.")
+        return fallback_scope(event)
     if "README.md" in paths:
         # Prose edits are docs-only, but Hatch reads this file as project metadata.
         try:
             Path("README.md").read_text(encoding="utf-8")
         except (OSError, UnicodeError):
-            print("README.md is missing or unreadable as build metadata. Running all checks.")
-            return ALL
-    return frozenset().union(*(path_scope(path, pull_request=event == "pull_request") for path in paths))
+            print("README.md is missing or unreadable as build metadata. Checking all platforms for this event.")
+            return fallback_scope(event)
+    if event == "pull_request":
+        checks, steps = pr_scope(paths)
+        if dependencies_changed(base, paths):
+            checks |= BUILD_WHEEL
+        return checks, steps
+    return frozenset().union(*(path_scope(path) for path in paths)), {}
 
 
 def main() -> None:
@@ -100,12 +175,14 @@ def main() -> None:
     try:
         payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        print("GitHub event payload unreadable. Running all checks.")
-        scope = ALL
+        print("GitHub event payload unreadable. Checking all platforms for this event.")
+        scope, steps = fallback_scope(event)
     else:
-        scope = event_scope(event, payload)
-    outputs = "".join(f"{job}={str(job in scope).lower()}\n" for job in sorted(LINT | INSTALLERS))
-    outputs += f"verify_os={json.dumps(sorted(scope & VERIFY_RUNNERS))}\n"
+        scope, steps = event_scope(event, payload)
+    outputs = "".join(f"{job}={str(job in scope).lower()}\n" for job in sorted(LINT | INSTALLERS | BUILD_WHEEL))
+    matrix = [{"os": runner, "pr_steps": ",".join(sorted(steps.get(runner, ())))}
+              for runner in sorted(scope & VERIFY_RUNNERS)]
+    outputs += f"verify_matrix={json.dumps(matrix)}\n"
     print(outputs, end="")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
         out.write(outputs)

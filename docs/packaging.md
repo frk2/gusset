@@ -115,9 +115,9 @@ code-signing certificate) removes the publisher warning; SmartScreen reputation 
   profile, which Chromium's namespace sandbox needs. The package installs `/etc/apparmor.d/gusset` (like Ubuntu's
   own profiles for Chrome and the system QtWebEngineProcess: unconfined, `userns`) for `/opt/gusset/gusset`, whose
   browser process creates the sandboxed zygote, and for the bundled `QtWebEngineProcess`, and loads it.
-  `gusset smoke --require-sandbox` reads Chromium's `chrome://sandbox` report; the release workflow requires
-  the namespace and seccomp-BPF layers on the installed `.deb`. Without the profile (an unpacked package, the
-  AppImage, or a run from a checkout) Chromium runs with seccomp-BPF only.
+  `gusset smoke --require-sandbox` reads Chromium's `chrome://sandbox` report. Only manual builds and release
+  tags require the namespace and seccomp-BPF layers on the installed `.deb`. Without the profile (an unpacked
+  package, the AppImage, or a run from a checkout) Chromium runs with seccomp-BPF only.
 - Removing the package leaves projects, My library (`~/.local/share/gusset/library`) and settings
   (`~/.config/gusset`, `~/.config/Gusset`, the keyring) in place, and says so.
 
@@ -125,24 +125,38 @@ code-signing certificate) removes the publisher warning; SmartScreen reputation 
 (`fuse3`) or `--appimage-extract-and-run`; no AppArmor profile can name its mount point, so the in-app browser
 runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
 
-## Release workflow
+## Pull request and release CI
 
-`.github/workflows/release.yml` builds both installers on a `v*` tag or manual dispatch. For a pull
-request, a lightweight check selects the affected installers using `.github/ci/scope.py`:
+`.github/ci/scope.py` selects the affected platforms from the tested Git diff.
 
-- Shared app code, bundled data or examples, dependencies, and shared packaging inputs run the Ubuntu
-  installer. The Windows installer gets this coverage on tagged or manual release builds.
-- A change confined to one platform's packaging inputs runs that installer only.
-- Edits to the release workflow itself run both installers because it defines both jobs.
-- Ordinary documentation and changes confined to source tests or the verification runner skip both installers.
-- Unclassified files are treated as shared inputs. If the comparison is unavailable, both installers run.
+- **Pull requests** run checks on Ubuntu, Windows, or both. App and test changes run a checkout smoke test
+  (kernel, software-GL render, local Qt WebEngine and MCP) and the `unit,geometry,provenance` checks.
+  Edits in a test suite add that suite to the PR run. These jobs install locked dependencies without
+  building or installing Gusset. An explicit wheel build only runs when `uv.lock`, `.python-version`, or
+  dependency settings in `pyproject.toml` change.
+  Platform-specific packaging changes run only on their platform, with no app tests for installer-only changes.
+  Packaging syntax checks do not build the app or its installers. Edits to shared packaging inputs such as
+  the PyInstaller spec or release workflow select both platforms.
+- **Pushes to `main`** run full checkout verification for affected platforms and the full installer checks
+  for affected installers. Shared app and dependency changes select both installers. A change confined to
+  a platform's packaging inputs selects that installer only. Source-test changes do not build installers.
+- **Tags matching `v*` and manual runs** build and test both installers. Only these events can create a
+  draft release. Ordinary documentation changes skip builds, and unclassified paths are treated as shared.
+  If the Git comparison is unavailable, CI checks both platforms using the profile for that event,
+  without building a PR wheel unless a dependency change is confirmed.
+
+PR CI does not run PyInstaller, compile installers or test installation and uninstall. In
+particular, generated package dependencies, frozen resources and Windows installer integration are tested by
+the release workflow, not by the PR smoke test. The installed `.deb` Chromium namespace sandbox assertion
+runs on release tags and manual runs only, not on pushes to `main`.
 
 For the selected platforms:
 
 1. **version**: reads `__version__`; a tag must equal `v<version>`.
 2. **linux** (ubuntu-24.04): freeze, build the `.deb` and the AppImage, `apt install` the `.deb`, check the
-   launcher entry, icon and AppArmor profile, run `gusset smoke --require-sandbox --fetch-stock` under Xvfb with
-   Mesa llvmpipe, smoke-test the AppImage, `apt remove`, check `/opt/gusset` is gone and My library is not.
+   launcher entry, icon and AppArmor profile, run `gusset smoke --fetch-stock` under Xvfb with Mesa llvmpipe
+   (add `--require-sandbox` for a tag or manual run), smoke-test the AppImage, `apt remove`, check
+   `/opt/gusset` is gone and My library is not.
 3. **windows** (windows-latest): freeze, build the installer (signed when the secrets exist), install silently for
    the current user, check the Start menu entry and registry, run `gusset-cli smoke --fetch-stock` with Mesa
    llvmpipe software GL, uninstall silently, check the app and its registry entries are gone and My library is not.

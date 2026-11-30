@@ -612,12 +612,15 @@ Details, sizes and the Windows hand checks: `docs/packaging.md`; licenses: `docs
 - **No maker's stock ships** (installed or checkout): every maker's stock is downloaded on the user's machine
   (see "Maker stock" under Manufacturers); `packaging/check_bundle.py` fails a build that contains a
   `stock_*.toml`.
-- **Release CI** (`.github/workflows/release.yml`): builds both, installs each on a fresh runner, smoke-tests the
+- **Release CI** (`.github/workflows/release.yml`): builds affected installers on `main` and both on a release
+  tag or manual dispatch. It installs each on a fresh runner, smoke-tests the
   installed app (`gusset/smoke.py`: catalog_demo builds in the worker, an offscreen render, Qt WebEngine on a
-  local page and its sandbox, the MCP server's tools, every maker's first stock download from a local stand-in of
+  local page, the MCP server's tools, every maker's first stock download from a local stand-in of
   the makers' sources, `tests/fixtures/stock_server.py`), uninstalls, and attaches the
-  installers with checksums to a draft release. `gusset-verify --package` runs the smoke test and the bundle
-  check on the local build.
+  installers with checksums to a draft release only for a tag or a requested manual draft. Pull requests use
+  focused checkout checks and build a wheel only when dependency inputs change. Only tagged releases and
+  manual builds assert that Chromium's namespace sandbox is active in the installed `.deb`.
+  `gusset-verify --package` runs the smoke test and the bundle check on the local build.
 
 ## Manufacturers (M7)
 

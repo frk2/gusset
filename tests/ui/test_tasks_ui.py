@@ -95,6 +95,10 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     rev2 = t["revisions"][1]
     assert rev2["parts"][0]["changes"][0]["mark"] == "A" and rev2["checks"]["marks_open"] == []
     qtbot.waitUntil(lambda: "revised as rev 2 below" in w.agent.transcript.toPlainText(), timeout=5000)
+    text = lambda: w.agent.transcript.toPlainText()  # noqa: E731
+    # after the turn the card sits below the agent's reply, with its review links
+    qtbot.waitUntil(lambda: "Approve & apply" in text() and text().index("Revised T-1 as rev 2") < text().rindex(
+        "T-1 · Bigger cable hole"), timeout=10000)
     capture_window(w, w.viewer, evidence_dir / "task-rev2.png")
 
     # 3. approve: one history step in the project, the preview ends, the Tasks tab says Applied

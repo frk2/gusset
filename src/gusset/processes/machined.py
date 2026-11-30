@@ -321,6 +321,7 @@ class MachinedBuilder(ProcessBuilder):
     def __init__(self, part):
         super().__init__(part)
         self.limits = data.machining_limits(self.process.material)
+        self._apply_maker_limits()
         self.tool_radius = self.process.min_tool_diameter / 2
         self.stock_box: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
         self._solid = None
@@ -484,6 +485,63 @@ class MachinedBuilder(ProcessBuilder):
                 for x, y in op.points:
                     p = geom.vec(op.setup.plane.from_local_coords((x, y, 0)))
                     out.append((op, p, (op.drill_diameter or 0) / 2))
+        return out
+
+    def _apply_maker_limits(self) -> None:
+        """A vendor's own wall minimum (JLCCNC: 0.8 mm metal, 1.5 mm plastic) replaces Gusset's."""
+        m = self.maker
+        if m is None or m.kind == "homegrown":
+            return
+        wall = m.limits("machined").get("min_wall")
+        if isinstance(wall, dict):
+            wall = wall.get("plastic" if self.limits.get("family") == "plastic" else "metal")
+        if wall:
+            self.limits["min_wall"] = float(wall)
+
+    def _work_size(self) -> list[float]:
+        stock = self.process.stock
+        return [float(v) for v in stock] if stock else self._bbox_size()
+
+    def _vendor_checks(self, maker) -> list[Finding]:
+        lim = maker.limits("machined")
+        p: Machined = self.process
+        out: list[Finding] = []
+        axes = lim.get("axes")
+        if axes and p.axes > int(axes):
+            out.append(Finding("maker.capability", "error",
+                               f"{maker.name} machines on at most {axes} axes; the part asks for {p.axes}",
+                               measured=p.axes, limit=int(axes), unit="axes"))
+        tool = lim.get("min_tool_diameter")
+        if tool and p.min_tool_diameter < float(tool) - 1e-6:
+            out.append(Finding("maker.capability", "error",
+                               f"{maker.name}'s smallest tool is Ø{fmt(float(tool))} mm (internal radius "
+                               f"{fmt(float(tool) / 2)} mm); the part needs Ø{fmt(p.min_tool_diameter)} mm",
+                               measured=p.min_tool_diameter, limit=float(tool)))
+        out += self._envelope_findings(maker, self._work_size(), lim.get("envelope"), lim.get("min_size"),
+                                       "stock" if p.stock else "part")
+        return out
+
+    def _shop_checks(self, maker) -> list[Finding]:
+        out = super()._shop_checks(maker)
+        if out:
+            return out
+        p: Machined = self.process
+        mills = maker.machines("mill")
+        size = self._work_size()
+        fit = [m for m in mills if not m.get("travel") or self._fits(size, list(m["travel"]))]
+        if not fit:
+            best = max(mills, key=lambda m: sorted(m.get("travel", [0, 0, 0])))
+            out.append(Finding("maker.size", "error",
+                               f"the {'stock' if p.stock else 'part'} ({' x '.join(fmt(v) for v in size)} mm) "
+                               f"fits no mill in your shop ({best.get('name')}: "
+                               f"{' x '.join(fmt(float(v)) for v in best.get('travel', []))} mm travel)",
+                               measured=" x ".join(fmt(v) for v in size),
+                               limit=" x ".join(fmt(float(v)) for v in best.get("travel", []))))
+            return out
+        if not any(int(m.get("axes", 3)) >= p.axes for m in fit):
+            out.append(Finding("maker.capability", "error",
+                               f"no mill in your shop has {p.axes} axes (the largest has "
+                               f"{max(int(m.get('axes', 3)) for m in fit)})", measured=p.axes, unit="axes"))
         return out
 
     def _dfm(self) -> list[Finding]:

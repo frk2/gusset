@@ -4,7 +4,7 @@ from build123d import *
 from gusset import Tube, made
 
 PART = made(
-    process=Tube(material="6063-T52", profile="round", size=25.4, wall=3.175),
+    by="oshcut", process=Tube(material="6063-T52", profile="round", size=25.4, wall=3.175),
     description="U handle, two 90 degree bends at the stock tooling radius (R76.2)",
 )
 

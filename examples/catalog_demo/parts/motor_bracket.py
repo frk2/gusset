@@ -5,7 +5,7 @@ from build123d import *
 from gusset import SheetMetal, made
 
 PART = made(
-    process=SheetMetal(material="5052-H32", thickness=2.0),
+    by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.0),
     description="NEMA 17 bracket on a 2020 rail, one 90 degree bend",
 )
 

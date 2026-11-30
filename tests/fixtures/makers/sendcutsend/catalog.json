@@ -1,0 +1,6 @@
+{"_meta": {"description": "Synthetic stand-in for SendCutSend's sendcutsend-catalog.json, written for Gusset's tests (made-up values in the published schema; not SendCutSend's data).", "schema_version": "1.0", "generated_at": "2026-01-01T00:00:00Z"},
+ "materials": [
+  {"sku": "ALU-063", "name": "5052 H32 Aluminum", "category": "Aluminum", "group": "Metals", "form": "sheet", "grade": "5052 H32 Aluminum", "thickness": "0.063", "cutting_process": "Fiber Laser", "min_part_size": "0.4 x 0.25", "max_instant_pricing_part_size": "60 x 40", "max_custom_quote_part_size": "100 x 50", "available_services": ["bending", "tapping"]},
+  {"sku": "CRS-059", "name": "A36/1008 Mild Steel", "category": "Steel", "group": "Metals", "form": "sheet", "grade": "A36/1008 Mild Steel", "thickness": "0.059", "cutting_process": "Fiber Laser", "min_part_size": "0.4 x 0.25", "max_instant_pricing_part_size": "60 x 40", "max_custom_quote_part_size": "100 x 50", "available_services": ["bending"]},
+  {"sku": "ACR-118", "name": "Acrylic", "category": "Acrylic", "group": "Plastics", "form": "sheet", "thickness": "0.118"}
+ ]}

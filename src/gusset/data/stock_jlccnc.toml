@@ -1,0 +1,110 @@
+# JLCCNC sheet metal stock, curated by hand from JLCCNC's public sheet metal guidelines
+# (https://jlccnc.com/help/article/sheet-metal-fabrication-guidelines, updated 2026-10-26, and its
+# "Bending Design Constraints" table). Only numeric limits are kept: every material comes in the same
+# thicknesses; flange = the minimum single-bend flange, hole_to_bend = round hole edge to bend,
+# radius = the table's outer bend radius minus t (none given for 0.8 mm), min_hole = max(t/2, 1 mm),
+# max = the 800 mm maximum length. JLCCNC gives no K-factor (the family's applies). Same row schema as
+# stock_oshcut.toml; `link` is the Gusset material the rows belong to. Update by hand from the page.
+
+[source]
+vendor = "JLCCNC"
+maker = "jlccnc"
+url = "https://jlccnc.com/help/article/sheet-metal-fabrication-guidelines"
+fetched = "2026-11-29"
+
+[limits]
+max_blank = [800.0, 800.0]
+
+[material."JLCCNC Aluminum 5052"]
+alloy = "5052"
+type = "Aluminum"
+family = "aluminum"
+link = "5052-H32"
+sheet = [
+  { t = 0.5, label = "0.5 mm", bend = true, radius = 0.7, flange = 3.5, hole_to_bend = 2.6, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 0.8, label = "0.8 mm", bend = true, flange = 3.8, hole_to_bend = 3.3, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.0, label = "1.0 mm", bend = true, radius = 0.8, flange = 3.8, hole_to_bend = 3.3, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.2, label = "1.2 mm", bend = true, radius = 0.8, flange = 5.0, hole_to_bend = 3.6, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.5, label = "1.5 mm", bend = true, radius = 1.25, flange = 6.0, hole_to_bend = 4.5, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 2.0, label = "2.0 mm", bend = true, radius = 1.7, flange = 8.0, hole_to_bend = 6.0, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 2.5, label = "2.5 mm", bend = true, radius = 2.5, flange = 10.0, hole_to_bend = 7.5, min_hole = 1.25, min_hole_rec = 1.25, max = [800.0, 800.0] },
+  { t = 3.0, label = "3.0 mm", bend = true, radius = 3.0, flange = 13.0, hole_to_bend = 9.0, min_hole = 1.5, min_hole_rec = 1.5, max = [800.0, 800.0] },
+  { t = 4.0, label = "4.0 mm", bend = true, radius = 4.0, flange = 18.0, hole_to_bend = 12.0, min_hole = 2.0, min_hole_rec = 2.0, max = [800.0, 800.0] },
+  { t = 5.0, label = "5.0 mm", bend = true, radius = 5.0, flange = 23.0, hole_to_bend = 15.0, min_hole = 2.5, min_hole_rec = 2.5, max = [800.0, 800.0] },
+  { t = 6.0, label = "6.0 mm", bend = true, radius = 6.0, flange = 28.0, hole_to_bend = 18.0, min_hole = 3.0, min_hole_rec = 3.0, max = [800.0, 800.0] },
+]
+
+[material."JLCCNC Stainless Steel SUS304"]
+alloy = "SUS304"
+type = "Stainless Steel"
+family = "stainless"
+link = "304 stainless"
+sheet = [
+  { t = 0.5, label = "0.5 mm", bend = true, radius = 0.7, flange = 3.5, hole_to_bend = 2.6, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 0.8, label = "0.8 mm", bend = true, flange = 3.8, hole_to_bend = 3.3, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.0, label = "1.0 mm", bend = true, radius = 0.8, flange = 3.8, hole_to_bend = 3.3, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.2, label = "1.2 mm", bend = true, radius = 0.8, flange = 5.0, hole_to_bend = 3.6, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.5, label = "1.5 mm", bend = true, radius = 1.25, flange = 6.0, hole_to_bend = 4.5, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 2.0, label = "2.0 mm", bend = true, radius = 1.7, flange = 8.0, hole_to_bend = 6.0, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 2.5, label = "2.5 mm", bend = true, radius = 2.5, flange = 10.0, hole_to_bend = 7.5, min_hole = 1.25, min_hole_rec = 1.25, max = [800.0, 800.0] },
+  { t = 3.0, label = "3.0 mm", bend = true, radius = 3.0, flange = 13.0, hole_to_bend = 9.0, min_hole = 1.5, min_hole_rec = 1.5, max = [800.0, 800.0] },
+  { t = 4.0, label = "4.0 mm", bend = true, radius = 4.0, flange = 18.0, hole_to_bend = 12.0, min_hole = 2.0, min_hole_rec = 2.0, max = [800.0, 800.0] },
+  { t = 5.0, label = "5.0 mm", bend = true, radius = 5.0, flange = 23.0, hole_to_bend = 15.0, min_hole = 2.5, min_hole_rec = 2.5, max = [800.0, 800.0] },
+  { t = 6.0, label = "6.0 mm", bend = true, radius = 6.0, flange = 28.0, hole_to_bend = 18.0, min_hole = 3.0, min_hole_rec = 3.0, max = [800.0, 800.0] },
+]
+
+[material."JLCCNC Stainless Steel SUS201"]
+alloy = "SUS201"
+type = "Stainless Steel"
+family = "stainless"
+sheet = [
+  { t = 0.5, label = "0.5 mm", bend = true, radius = 0.7, flange = 3.5, hole_to_bend = 2.6, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 0.8, label = "0.8 mm", bend = true, flange = 3.8, hole_to_bend = 3.3, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.0, label = "1.0 mm", bend = true, radius = 0.8, flange = 3.8, hole_to_bend = 3.3, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.2, label = "1.2 mm", bend = true, radius = 0.8, flange = 5.0, hole_to_bend = 3.6, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.5, label = "1.5 mm", bend = true, radius = 1.25, flange = 6.0, hole_to_bend = 4.5, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 2.0, label = "2.0 mm", bend = true, radius = 1.7, flange = 8.0, hole_to_bend = 6.0, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 2.5, label = "2.5 mm", bend = true, radius = 2.5, flange = 10.0, hole_to_bend = 7.5, min_hole = 1.25, min_hole_rec = 1.25, max = [800.0, 800.0] },
+  { t = 3.0, label = "3.0 mm", bend = true, radius = 3.0, flange = 13.0, hole_to_bend = 9.0, min_hole = 1.5, min_hole_rec = 1.5, max = [800.0, 800.0] },
+  { t = 4.0, label = "4.0 mm", bend = true, radius = 4.0, flange = 18.0, hole_to_bend = 12.0, min_hole = 2.0, min_hole_rec = 2.0, max = [800.0, 800.0] },
+  { t = 5.0, label = "5.0 mm", bend = true, radius = 5.0, flange = 23.0, hole_to_bend = 15.0, min_hole = 2.5, min_hole_rec = 2.5, max = [800.0, 800.0] },
+  { t = 6.0, label = "6.0 mm", bend = true, radius = 6.0, flange = 28.0, hole_to_bend = 18.0, min_hole = 3.0, min_hole_rec = 3.0, max = [800.0, 800.0] },
+]
+
+[material."JLCCNC Cold Rolled Steel"]
+alloy = "SPCC"
+type = "Steel"
+family = "steel"
+link = "1008 CRS"
+sheet = [
+  { t = 0.5, label = "0.5 mm", bend = true, radius = 0.7, flange = 3.5, hole_to_bend = 2.6, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 0.8, label = "0.8 mm", bend = true, flange = 3.8, hole_to_bend = 3.3, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.0, label = "1.0 mm", bend = true, radius = 0.8, flange = 3.8, hole_to_bend = 3.3, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.2, label = "1.2 mm", bend = true, radius = 0.8, flange = 5.0, hole_to_bend = 3.6, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.5, label = "1.5 mm", bend = true, radius = 1.25, flange = 6.0, hole_to_bend = 4.5, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 2.0, label = "2.0 mm", bend = true, radius = 1.7, flange = 8.0, hole_to_bend = 6.0, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 2.5, label = "2.5 mm", bend = true, radius = 2.5, flange = 10.0, hole_to_bend = 7.5, min_hole = 1.25, min_hole_rec = 1.25, max = [800.0, 800.0] },
+  { t = 3.0, label = "3.0 mm", bend = true, radius = 3.0, flange = 13.0, hole_to_bend = 9.0, min_hole = 1.5, min_hole_rec = 1.5, max = [800.0, 800.0] },
+  { t = 4.0, label = "4.0 mm", bend = true, radius = 4.0, flange = 18.0, hole_to_bend = 12.0, min_hole = 2.0, min_hole_rec = 2.0, max = [800.0, 800.0] },
+  { t = 5.0, label = "5.0 mm", bend = true, radius = 5.0, flange = 23.0, hole_to_bend = 15.0, min_hole = 2.5, min_hole_rec = 2.5, max = [800.0, 800.0] },
+  { t = 6.0, label = "6.0 mm", bend = true, radius = 6.0, flange = 28.0, hole_to_bend = 18.0, min_hole = 3.0, min_hole_rec = 3.0, max = [800.0, 800.0] },
+]
+
+[material."JLCCNC Galvanized Steel"]
+alloy = "SGCC"
+type = "Steel"
+family = "steel"
+link = "G90 galvanized"
+sheet = [
+  { t = 0.5, label = "0.5 mm", bend = true, radius = 0.7, flange = 3.5, hole_to_bend = 2.6, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 0.8, label = "0.8 mm", bend = true, flange = 3.8, hole_to_bend = 3.3, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.0, label = "1.0 mm", bend = true, radius = 0.8, flange = 3.8, hole_to_bend = 3.3, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.2, label = "1.2 mm", bend = true, radius = 0.8, flange = 5.0, hole_to_bend = 3.6, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 1.5, label = "1.5 mm", bend = true, radius = 1.25, flange = 6.0, hole_to_bend = 4.5, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 2.0, label = "2.0 mm", bend = true, radius = 1.7, flange = 8.0, hole_to_bend = 6.0, min_hole = 1.0, min_hole_rec = 1.0, max = [800.0, 800.0] },
+  { t = 2.5, label = "2.5 mm", bend = true, radius = 2.5, flange = 10.0, hole_to_bend = 7.5, min_hole = 1.25, min_hole_rec = 1.25, max = [800.0, 800.0] },
+  { t = 3.0, label = "3.0 mm", bend = true, radius = 3.0, flange = 13.0, hole_to_bend = 9.0, min_hole = 1.5, min_hole_rec = 1.5, max = [800.0, 800.0] },
+  { t = 4.0, label = "4.0 mm", bend = true, radius = 4.0, flange = 18.0, hole_to_bend = 12.0, min_hole = 2.0, min_hole_rec = 2.0, max = [800.0, 800.0] },
+  { t = 5.0, label = "5.0 mm", bend = true, radius = 5.0, flange = 23.0, hole_to_bend = 15.0, min_hole = 2.5, min_hole_rec = 2.5, max = [800.0, 800.0] },
+  { t = 6.0, label = "6.0 mm", bend = true, radius = 6.0, flange = 28.0, hole_to_bend = 18.0, min_hole = 3.0, min_hole_rec = 3.0, max = [800.0, 800.0] },
+]

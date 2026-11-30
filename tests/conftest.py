@@ -27,6 +27,12 @@ os.environ.setdefault("GUSSET_BROWSER_BLOCK", "mcmaster.com")
 os.environ.setdefault("GUSSET_REDUCED_MOTION", "1")
 
 REPO = Path(__file__).resolve().parents[1]
+MAKER_FIXTURES = REPO / "tests" / "fixtures" / "makers"
+# makers: tests use a fixed Homegrown shop and no downloaded maker data (SendCutSend's catalog is
+# converted from a synthetic fixture where a test needs it); the kernel worker inherits these
+os.environ.setdefault("GUSSET_HOMEGROWN", str(MAKER_FIXTURES / "homegrown.toml"))
+os.environ.setdefault("GUSSET_MAKER_DATA", str(MAKER_FIXTURES / "no_downloads"))
+os.environ.setdefault("GUSSET_NO_NETWORK", "1")
 EXAMPLE = REPO / "examples" / "demo_bracket"
 VIOLATIONS = REPO / "examples" / "dfm_violations"
 BRIDGE_DEMO = REPO / "examples" / "bridge_demo"
@@ -117,7 +123,7 @@ PLATE = '''\
 from build123d import *
 from gusset import made, Machined
 
-PART = made(process=Machined(material="6061-T6", stock=(120, 80, 8), min_tool_diameter=6),
+PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(120, 80, 8), min_tool_diameter=6),
             description="catalog test plate")
 m = PART.builder()
 m.stock()

@@ -140,11 +140,26 @@ class TubeBuilder(ProcessBuilder):
         p: Tube = self.process
         self.limits = data.tube_limits()
         if p.profile != "custom":
-            self.stock = data.tube_stock(p.material, p.profile, p.size, p.wall)
+            self.stock = data.tube_stock(p.material, p.profile, p.size, p.wall, self.maker_id)
         else:
-            self.stock = {"row": None, "rows": [], "material": data.material(p.material)[0]}
+            self.stock = {"row": None, "rows": [], "all": [], "material": data.material(p.material)[0]}
         row = self.stock["row"] or {}
         self.tooling: list[dict[str, float]] = list(row.get("bends") or [])
+        maker = self.maker
+        self.no_bending = bool(maker is not None and maker.limits("tube").get("bending") is False)
+        if self.no_bending:
+            self.tooling = []
+        elif maker is not None and maker.kind == "homegrown" and p.profile == "round":
+            from ..makers.base import MakerError
+
+            try:
+                benders = maker.machines("tube_bender")
+            except MakerError:
+                benders = []
+            for bender in benders:
+                if float(bender.get("max_od", 0)) + 1e-6 >= float(p.size or 0):
+                    self.tooling += [{"radius": float(r), "min_straight": float(bender.get("min_straight", 0) or 0)}
+                                     for r in bender.get("radii", [])]
         self.origin = Location()
         self.segments: list[Segment] = []
         self.features: list[Feature] = []
@@ -582,9 +597,14 @@ class TubeBuilder(ProcessBuilder):
                                "supplier makes it", measured="custom", unit=""))
         elif row is None:
             rows = self.stock["rows"]
-            if not rows:
-                msg = (f"{material} has no {p.profile} tube stock in Gusset's data (OSH Cut and the project's "
-                       "materials.toml); define it in materials.toml if you can source it")
+            at = f" at {self.maker.name}" if self.maker else ""
+            if not rows and self.strict:
+                others = sorted({m for m in data.material(p.material)[1].get("makers", []) if m != self.maker_id})
+                msg = (f"{self.maker.name} stocks no {material} {p.profile} tube"
+                       + (f" (stocked by: {', '.join(others)})" if others else ""))
+            elif not rows:
+                msg = (f"{material} has no {p.profile} tube stock in Gusset's data{at} (the makers' stock and the "
+                       "project's materials.toml); define it in materials.toml if you can source it")
             else:
                 want = sorted(data._size_list(p.profile, p.size))
 
@@ -593,15 +613,18 @@ class TubeBuilder(ProcessBuilder):
                     return sum(abs(a - b) for a, b in zip(got, want, strict=False)) + 4 * abs(r["wall"] - p.wall)
 
                 near = sorted(rows, key=dist)[:3]
-                msg = (f"{self.label} is not a stock {material} {p.profile} tube; nearest: "
+                msg = (f"{self.label} is not a stock {material} {p.profile} tube{at}; nearest: "
                        + "; ".join(f"{data.tube_label(r['shape'], r['size'], r['wall'])} ({r['label']})" for r in near))
-            out.append(Finding("tube.stock", "warning", msg, measured=self.label, unit=""))
+            msg = (self.stock_missing() if not rows else None) or msg
+            out.append(Finding("tube.stock", self.stock_severity(), msg, measured=self.label, unit=""))
 
         # bend tooling
         for b in bends:
             faces = self._seg_faces([b])
             if not self.tooling:
-                if p.profile != "round":
+                if self.no_bending:
+                    why = f"{self.maker.name} cuts straight tube only and bends none"
+                elif p.profile != "round":
                     why = f"{p.profile} tube has no rotary-draw bend tooling (only round tube is bent)"
                 elif row is None:
                     why = f"{self.label} is not a stock tube, so there is no bend tooling for it"

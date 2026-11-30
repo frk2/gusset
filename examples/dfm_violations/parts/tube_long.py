@@ -6,7 +6,7 @@ Fires: tube.length (7 m > the 5969 mm stick), tube.bend_tooling (1" x 0.062" 606
 from build123d import *
 from gusset import Tube, made
 
-PART = made(process=Tube(material="6061-T6", profile="round", size=25.4, wall=1.5748, bend_radius=76.2))
+PART = made(by="oshcut", process=Tube(material="6061-T6", profile="round", size=25.4, wall=1.5748, bend_radius=76.2))
 
 tb = PART.builder()
 tb.straight(4000)

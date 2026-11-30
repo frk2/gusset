@@ -8,7 +8,7 @@ printed.hole_compensation (vertical holes).
 from build123d import *
 from gusset import Printed, made
 
-PART = made(process=Printed(material="PETG", technology="FDM", layer_height=0.2, infill=0.3))
+PART = made(by="homegrown", process=Printed(material="PETG", technology="FDM", layer_height=0.2, infill=0.3))
 
 with BuildPart() as beam:
     Box(300, 24, 20, align=(Align.CENTER, Align.CENTER, Align.MIN))
@@ -24,6 +24,6 @@ with BuildPart() as beam:
 p = PART.builder()
 p.solid(beam.part)
 p.orient("+Z")
-p.settings(supports=False, printer="generic_fdm")
+p.settings(supports=False)
 
 result = p.part()

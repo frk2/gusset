@@ -242,6 +242,7 @@ class MainWindow(QMainWindow):
         self.tree.instanceActivated.connect(self._on_instance_activated)
         self.tree.jointActivated.connect(self._on_joint_activated)
         self.process_panel.findingActivated.connect(self.show_finding)
+        self.process_panel.makerChangeRequested.connect(self.show_maker_dialog)
         self.assembly_panel.findingActivated.connect(self.show_assembly_finding)
         self.joints_panel.previewChanged.connect(self.preview_joint)
         self.joints_panel.committed.connect(self.commit_joint)
@@ -335,6 +336,8 @@ class MainWindow(QMainWindow):
         settings_menu = self.menuBar().addMenu("&Settings")
         self.act_vendor_settings = QAction("Vendors…", self, triggered=lambda: self.show_vendor_settings(None))
         settings_menu.addAction(self.act_vendor_settings)
+        self.act_maker_settings = QAction("Manufacturers…", self, triggered=lambda: self.show_maker_settings(None))
+        settings_menu.addAction(self.act_maker_settings)
 
     def _build_view_bar(self) -> QWidget:
         bar = QWidget()
@@ -864,6 +867,22 @@ class MainWindow(QMainWindow):
             return [p.to_dict() for p in v.search(query, 8)]
 
         self.controller.run_async(run, busy=f"Searching {vendor}…", on_done=sec.set_results)
+
+    def show_maker_dialog(self, part: str) -> None:
+        """The maker chip's Change…: rank the makers for the part and switch it (one undoable step)."""
+        from .maker_dialog import MakerDialog
+
+        dialog = MakerDialog(self.controller, part, self)
+        self.maker_dialog = dialog
+        dialog.start()
+        dialog.open()
+
+    def show_maker_settings(self, select: str | None = None) -> None:
+        from .maker_dialog import ManufacturerSettingsDialog
+
+        dialog = ManufacturerSettingsDialog(self, controller=self.controller, select=select)
+        self.maker_settings_dialog = dialog
+        dialog.exec()
 
     def show_vendor_settings(self, vendor: str | None = None) -> None:
         from .vendor_settings import VendorSettingsDialog

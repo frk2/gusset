@@ -9,3 +9,27 @@ sheet_metal = "5052-H32"
 tube = "4130 steel"
 turned = "303 stainless"
 printed = "PETG"
+
+# Who makes each process unless a part says otherwise (made(by=...) is required in every part);
+# compare_makers ranks the others.
+[makers]
+ship_to = "US"
+default = { sheet_metal = "oshcut", tube = "oshcut", machined = "jlccnc", turned = "homegrown", printed = "homegrown" }
+
+# Homegrown: this project's own shop (it replaces the user's shop from Settings, so the example
+# builds the same everywhere). A Prusa MK4 (250 mm bed), so the 300 mm beam overflows it. Templates: gusset/data/machines.toml.
+[[homegrown.machine]]
+id = "bridgeport"
+template = "bridgeport_series_i"
+
+[[homegrown.machine]]
+id = "tormach"
+template = "tormach_pcnc_1100"
+
+[[homegrown.machine]]
+id = "lathe"
+template = "jet_ghb_1340a"
+
+[[homegrown.machine]]
+id = "prusa"
+template = "prusa_mk4"

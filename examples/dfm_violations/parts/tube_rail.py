@@ -11,7 +11,7 @@ tube.hole_size (a Ø1 hole in 1.651 mm wall).
 from build123d import *
 from gusset import Tube, made
 
-PART = made(process=Tube(material="4130 steel", profile="round", size=25.4, wall=1.651))
+PART = made(by="oshcut", process=Tube(material="4130 steel", profile="round", size=25.4, wall=1.651))
 
 tb = PART.builder()
 tb.straight(40)  # the clamp needs 57.15

@@ -7,7 +7,7 @@ in the material data).
 from build123d import *
 from gusset import SheetMetal, made
 
-PART = made(process=SheetMetal(material="Titanium Gr2", thickness=2.0, bend_radius=2.0))
+PART = made(by="oshcut", process=SheetMetal(material="Titanium Gr2", thickness=2.0, bend_radius=2.0))
 
 plate = Box(60, 40, 2, align=(Align.CENTER, Align.CENTER, Align.MIN))
 plate += Pos(0, 0, 2) * Box(16, 16, 1, align=(Align.CENTER, Align.CENTER, Align.MIN))

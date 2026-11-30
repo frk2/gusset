@@ -263,7 +263,7 @@ class BridgeToolsMixin:
             if v.get("error") and not v.get("process"):
                 rows.append({"letter": v["letter"], "ok": False, "error": v["error"]})
                 continue
-            rows.append({k: v.get(k) for k in ("letter", "ok", "name", "template", "process", "tag", "material",
+            rows.append({k: v.get(k) for k in ("letter", "ok", "name", "template", "process", "tag", "material", "maker",
                                                  "description", "mass_g", "flex_mm", "flex_case", "stiffness", "dfm",
                                                  "interference", "checks", "fasteners", "changes", "problems",
                                                  "params", "notes", "files", "code", "error") if v.get(k) is not None})
@@ -450,6 +450,8 @@ class BridgeToolsMixin:
                                   "process": (item.get("provenance") or {}).get("process") or meta.get("process"),
                                   "tag": (item.get("provenance") or {}).get("tag"),
                                   "material": (item.get("provenance") or {}).get("material") or meta.get("material"),
+                                  "maker": (item.get("provenance") or {}).get("maker_name")
+                                  or (item.get("provenance") or {}).get("maker"),
                                   **meta, "code": code, "changes": changes}
         if not item.get("ok"):
             result.update(ok=False, error=f"parts/{name}.py does not build: {item.get('error')}",

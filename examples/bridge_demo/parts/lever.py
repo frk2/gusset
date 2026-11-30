@@ -3,7 +3,7 @@
 from build123d import *
 from gusset import Printed, made
 
-PART = made(process=Printed(material="PETG", technology="FDM"), description="Lever, 30 mm between centres")
+PART = made(by="homegrown", process=Printed(material="PETG", technology="FDM"), description="Lever, 30 mm between centres")
 
 ARM, WIDTH, T = 30, 12, 5
 

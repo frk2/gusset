@@ -4,7 +4,7 @@ from build123d import *
 from gusset import SheetMetal, made
 
 PART = made(
-    process=SheetMetal(material="5052-H32", thickness=2.032),  # 0.080" gauge
+    by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.032),  # 0.080" gauge
     description="Base plate, 200 x 140 x 2 mm 5052, grounded",
 )
 

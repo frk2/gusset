@@ -8,7 +8,7 @@ turned.length (80 mm on a 60 mm lathe), turned.slenderness (L/D 5.7), turned.gro
 from build123d import *
 from gusset import Turned, made
 
-PART = made(process=Turned(material="303 stainless", bar_diameter=13, max_length=60))
+PART = made(by="homegrown", process=Turned(material="303 stainless", bar_diameter=13, max_length=60))
 
 t = PART.builder()
 t.profile([(0, 0), (7, 0), (7, 10), (4, 10), (4, 80), (0, 80)])

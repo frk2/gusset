@@ -18,6 +18,7 @@ from .bridge.tools import BridgeToolsMixin
 from .catalog.tools import CatalogToolsMixin
 from .history import History, HistoryError
 from .kernel.client import KernelClient, KernelError
+from .makers.tools import MakerToolsMixin
 from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
 from .provenance import ProvenanceError
@@ -28,7 +29,7 @@ PART_TEMPLATE_HINT = (
     "(PART.builder()) and assigns the builder's part to `result`:\n\n"
     "from build123d import *\n"
     "from gusset import made, Machined\n\n"
-    'PART = made(process=Machined(material="6061-T6", stock=(60, 40, 6), min_tool_diameter=6))\n\n'
+    'PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(60, 40, 6), min_tool_diameter=6))\n\n'
     "m = PART.builder()\nm.stock()\ntop = m.setup(\"top\", \"+Z\")\ntop.face(1)\n"
     "top.drill(5.5, through=True, at=[(-24, -14), (24, 14)])\n\nresult = m.part()\n"
 )
@@ -84,7 +85,7 @@ def assembly_summary(asm: dict[str, Any] | None) -> dict[str, Any] | None:
             "errors": [f["message"] for f in asm["findings"] if f["severity"] == "error"][:10]}
 
 
-class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, VendorToolsMixin):
+class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, VendorToolsMixin, MakerToolsMixin):
     def __init__(self, root: str | Path, kernel: KernelClient):
         self.root = Path(root).resolve()
         self.kernel = kernel
@@ -157,6 +158,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
             return {
                 "project": {"name": project.name, "root": str(project.root), "units": project.units},
                 "defaults": project.defaults,
+                "makers": project.makers,
                 "parts": parts,
                 "components": components,
                 "assembly": assembly_summary(self.assembly) if self.has_assembly() else None,
@@ -242,12 +244,19 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
             f["path"] = path.relative_to(self.root).as_posix() if path.is_relative_to(self.root) else str(path)
         return out
 
-    def materials(self, query: str = "", process: str | None = None) -> dict[str, Any]:
-        """Materials and their stock (sheet gauges, tubes) for a process: Gusset's materials, the
-        OSH Cut stock catalog and the project's materials.toml. ``query`` filters by name, alias,
-        code or family."""
+    def materials(self, query: str = "", process: str | None = None, maker: str | None = None) -> dict[str, Any]:
+        """Materials and their stock (sheet gauges, tubes) for a process: Gusset's materials, every
+        maker's stock and the project's materials.toml. ``query`` filters by name, alias, code or
+        family; ``maker`` keeps that maker's stock only (and the materials it machines or prints)."""
+        from .makers import registry as maker_registry
+
         if process is not None and process not in data.PROCESS_KINDS:
             raise ServiceError(f"process must be one of {', '.join(data.PROCESS_KINDS)}")
+        mk = None
+        if maker is not None:
+            mk = maker_registry.get(maker)
+            if mk is None:
+                raise ServiceError(f"no maker {maker!r}; makers: {', '.join(maker_registry.ids())}")
         try:
             found = data.find_materials(query, process)
         except ProvenanceError as exc:
@@ -260,18 +269,33 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
             if m.get("code"):
                 entry["code"] = m["code"]
             entry["source"] = "project" if m.get("project") else (m["vendor"] or "gusset")
-            if process in (None, "sheet_metal") and m["sheet"]:
-                entry["sheet"] = [{k: r[k] for k in ("t", "label", "bend", "radius", "k", "flange", "min_hole")
-                                   if r.get(k) is not None} for r in m["sheet"]]
-            if process in (None, "tube") and m["tube"]:
-                entry["tube"] = [{k: r[k] for k in ("shape", "size", "wall", "label", "bends", "max_length")
-                                  if r.get(k) is not None} for r in m["tube"]]
+            if m.get("makers"):
+                entry["makers"] = m["makers"]
+            sheet = [r for r in m["sheet"] if mk is None or r.get("maker") in (mk.id, None)]
+            tube = [r for r in m["tube"] if mk is None or r.get("maker") in (mk.id, None)]
+            if mk is not None:
+                offered = mk.materials(process) if process in ("machined", "turned") else None
+                if process == "printed" and mk.kind != "homegrown":
+                    offered = sorted({a for t in mk.technologies().values() for a in t.get("materials", [])})
+                if offered is not None and m["name"] not in {data.material(a)[0] or a for a in offered}:
+                    continue
+                if process == "sheet_metal" and not sheet and mk.kind != "homegrown":
+                    continue
+                if process == "tube" and not tube and mk.kind != "homegrown":
+                    continue
+            if process in (None, "sheet_metal") and sheet:
+                entry["sheet"] = [{k: r[k] for k in ("t", "label", "bend", "radius", "k", "flange", "min_hole",
+                                                     "hole_to_bend", "maker") if r.get(k) is not None} for r in sheet]
+            if process in (None, "tube") and tube:
+                entry["tube"] = [{k: r[k] for k in ("shape", "size", "wall", "label", "bends", "max_length", "maker")
+                                  if r.get(k) is not None} for r in tube]
             if process in (None, "turned") and m["bars"]:
                 entry["bars"] = m["bars"]
             out.append(entry)
-        return {"count": len(out), "materials": out,
+        return {"count": len(out), "materials": out, **({"maker": mk.id} if mk else {}),
                 "note": "sizes are mm; tube size is [od] or [x, y]; tube bends list the tooling's centreline "
-                        "radius and minimum straight. define_material adds your own."}
+                        "radius and minimum straight; each stock row names its maker. define_material adds your "
+                        "own."}
 
     def define_material(self, name: str, family: str | None = None, processes: list[str] | None = None,
                         aliases: list[str] | None = None, sheet: list[dict[str, Any]] | None = None,

@@ -3,7 +3,7 @@
 from build123d import *
 from gusset import Printed, made
 
-PART = made(process=Printed(material="PETG", technology="FDM", layer_height=0.2, infill=0.4))
+PART = made(by="homegrown", process=Printed(material="PETG", technology="FDM", layer_height=0.2, infill=0.4))
 
 with BuildPart() as stick:
     Sphere(8)
@@ -12,6 +12,6 @@ with BuildPart() as stick:
 p = PART.builder()
 p.solid(stick.part)
 p.orient("+Z")
-p.settings(supports=True, printer="generic_fdm")
+p.settings(supports=True)
 
 result = p.part()

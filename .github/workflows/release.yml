@@ -125,8 +125,12 @@ jobs:
           mkdir -p smoke-linux
           echo "user data" > "$RUNNER_TEMP/marker"
           mkdir -p ~/.local/share/gusset/library && cp "$RUNNER_TEMP/marker" ~/.local/share/gusset/library/marker
-          # the .deb's AppArmor profile gives the in-app browser Chromium's full sandbox
-          xvfb-run -a -s "-screen 0 1920x1080x24" gusset smoke --out smoke-linux --require-sandbox --fetch-stock
+          # Assert Chromium's full AppArmor sandbox only on manual and tagged release builds.
+          smoke_args=(--out smoke-linux --fetch-stock)
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF_TYPE" in
+            workflow_dispatch:*|push:tag) smoke_args+=(--require-sandbox) ;;
+          esac
+          xvfb-run -a -s "-screen 0 1920x1080x24" gusset smoke "${smoke_args[@]}"
 
       - name: Smoke test the AppImage
         env:

@@ -614,11 +614,12 @@ Details, sizes and the Windows hand checks: `docs/packaging.md`; licenses: `docs
 - **Release CI** (`.github/workflows/release.yml`): builds affected installers on `main` and both on a release
   tag or manual dispatch. It installs each on a fresh runner, smoke-tests the
   installed app (`gusset/smoke.py`: catalog_demo builds in the worker, an offscreen render, Qt WebEngine on a
-  local page and its sandbox, the MCP server's tools, every maker's first stock download from a local stand-in of
+  local page, the MCP server's tools, every maker's first stock download from a local stand-in of
   the makers' sources, `tests/fixtures/stock_server.py`), uninstalls, and attaches the
   installers with checksums to a draft release only for a tag or a requested manual draft. Pull requests use
-  the wheel build and focused checkout checks instead. `gusset-verify --package` runs the smoke test and the bundle
-  check on the local build.
+  the wheel build and focused checkout checks instead. Only tagged releases and manual builds assert that
+  Chromium's namespace sandbox is active in the installed `.deb`. `gusset-verify --package` runs the smoke
+  test and the bundle check on the local build.
 
 ## Manufacturers (M7)
 

@@ -115,9 +115,9 @@ code-signing certificate) removes the publisher warning; SmartScreen reputation 
   profile, which Chromium's namespace sandbox needs. The package installs `/etc/apparmor.d/gusset` (like Ubuntu's
   own profiles for Chrome and the system QtWebEngineProcess: unconfined, `userns`) for `/opt/gusset/gusset`, whose
   browser process creates the sandboxed zygote, and for the bundled `QtWebEngineProcess`, and loads it.
-  `gusset smoke --require-sandbox` reads Chromium's `chrome://sandbox` report; the release workflow requires
-  the namespace and seccomp-BPF layers on the installed `.deb`. Without the profile (an unpacked package, the
-  AppImage, or a run from a checkout) Chromium runs with seccomp-BPF only.
+  `gusset smoke --require-sandbox` reads Chromium's `chrome://sandbox` report. Only manual builds and release
+  tags require the namespace and seccomp-BPF layers on the installed `.deb`. Without the profile (an unpacked
+  package, the AppImage, or a run from a checkout) Chromium runs with seccomp-BPF only.
 - Removing the package leaves projects, My library (`~/.local/share/gusset/library`) and settings
   (`~/.config/gusset`, `~/.config/Gusset`, the keyring) in place, and says so.
 
@@ -142,15 +142,17 @@ runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
   If the Git comparison is unavailable, CI checks both platforms using the profile for that event.
 
 The PR wheel build does not run PyInstaller, compile installers or test installation and uninstall. In
-particular, the installed `.deb` Chromium namespace sandbox, generated package dependencies, frozen
-resources and Windows installer integration are tested by the release workflow, not by the PR smoke test.
+particular, generated package dependencies, frozen resources and Windows installer integration are tested by
+the release workflow, not by the PR smoke test. The installed `.deb` Chromium namespace sandbox assertion
+runs on release tags and manual runs only, not on pushes to `main`.
 
 For the selected platforms:
 
 1. **version**: reads `__version__`; a tag must equal `v<version>`.
 2. **linux** (ubuntu-24.04): freeze, build the `.deb` and the AppImage, `apt install` the `.deb`, check the
-   launcher entry, icon and AppArmor profile, run `gusset smoke --require-sandbox --fetch-stock` under Xvfb with
-   Mesa llvmpipe, smoke-test the AppImage, `apt remove`, check `/opt/gusset` is gone and My library is not.
+   launcher entry, icon and AppArmor profile, run `gusset smoke --fetch-stock` under Xvfb with Mesa llvmpipe
+   (add `--require-sandbox` for a tag or manual run), smoke-test the AppImage, `apt remove`, check
+   `/opt/gusset` is gone and My library is not.
 3. **windows** (windows-latest): freeze, build the installer (signed when the secrets exist), install silently for
    the current user, check the Start menu entry and registry, run `gusset-cli smoke --fetch-stock` with Mesa
    llvmpipe software GL, uninstall silently, check the app and its registry entries are gone and My library is not.

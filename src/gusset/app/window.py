@@ -41,6 +41,8 @@ from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar
 from .bridge_panels import SelectionBar
 from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
+from .diff_view import STYLE as DIFF_STYLE
+from .diff_view import DiffBar, DiffSide, version_spec
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
 from .task_panel import TasksPanel
@@ -151,7 +153,7 @@ QTabBar::tab:selected { border-top: 2px solid $accent; }
 
 def style_sheet(theme: Theme | None = None) -> str:
     theme = theme or CURRENT
-    out = qss(STYLE_TEMPLATE, theme)
+    out = qss(STYLE_TEMPLATE, theme) + qss(DIFF_STYLE, theme)
     if theme.name == "ubuntu":
         out += qss(UBUNTU_TEMPLATE, theme)
     return out
@@ -205,9 +207,22 @@ class MainWindow(QMainWindow):
         vlayout.addWidget(self.view_bar)
         self.task_banner = self._build_task_banner()
         vlayout.addWidget(self.task_banner)
+        self.diff_bar = DiffBar()
+        self.diff_bar.hide()
+        vlayout.addWidget(self.diff_bar)
         vlayout.addWidget(sel_row)
         vlayout.addWidget(self.mate_bar)
-        vlayout.addWidget(self.viewer, 1)
+        view_row = QWidget()
+        hlayout = QHBoxLayout(view_row)
+        hlayout.setContentsMargins(0, 0, 0, 0)
+        hlayout.setSpacing(0)
+        hlayout.addWidget(self.viewer, 1)
+        self.diff_side = DiffSide()
+        self.diff_side.hide()
+        hlayout.addWidget(self.diff_side)
+        vlayout.addWidget(view_row, 1)
+        self.diff: dict[str, Any] | None = None  # the diff shown in the viewer: part, task or versions, mode
+        self._build_diff_wiring(viewport)
 
         self.process_panel = DfmPanel()
         self.assembly_panel = AssemblyPanel()
@@ -453,6 +468,12 @@ class MainWindow(QMainWindow):
                                       "task: request changes)")
         self.markup_button.clicked.connect(lambda: self.mark_up())
         layout.addWidget(self.markup_button)
+        self.versions_button = QToolButton(text="⇄ Versions")
+        self.versions_button.setObjectName("versionsButton")
+        self.versions_button.setToolTip("The selected part's versions: what each change did to its shape, in green and red")
+        self.versions_button.setEnabled(False)
+        self.versions_button.clicked.connect(lambda: self.show_versions())
+        layout.addWidget(self.versions_button)
         layout.addStretch(1)
         group = QActionGroup(self)
         for name in ("fit", "iso", "front", "top", "right"):
@@ -599,6 +620,8 @@ class MainWindow(QMainWindow):
         self.open_project(root)
 
     def _on_project_opened(self, service) -> None:
+        if self.diff is not None:
+            self.exit_diff()
         self.project_label.setText(f"{service.project.name}  ·  {service.root}")
         self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name}")
         self.session.project_root = service.root
@@ -899,6 +922,7 @@ class MainWindow(QMainWindow):
         self.process_panel.setProperty("item", name)
         item = self.items.get(name)
         self.process_panel.show_item(item)
+        self.versions_button.setEnabled(bool(item and item.get("kind") == "part"))
         has_flat = bool(item and item.get("ok") and item.get("flat"))
         self.flat_button.blockSignals(True)
         self.flat_button.setEnabled(has_flat)
@@ -1551,6 +1575,10 @@ class MainWindow(QMainWindow):
             self.agent_dock.show()
             self.agent_dock.raise_()
             self.agent.scroll_to_task(task_id)
+        elif action in ("diff", "markup") and "/" in task_id:
+            tid, part = task_id.split("/", 1)
+            then = (lambda: self.mark_up(tid if tasks.open_id == tid else None)) if action == "markup" else None
+            self.show_part_diff(part, task=tid, then=then)
 
     def request_changes(self, task_id: str) -> None:
         """Request changes on a proposed task: preview it, then mark up the view and send the marks and
@@ -1605,6 +1633,157 @@ class MainWindow(QMainWindow):
             self._refresh_tasks(select=task["id"])
         self._send(message, data["note"] or shown)
         return feedback
+
+    # ------------------------------------------------------------------ diff
+    def _build_diff_wiring(self, viewport: QWidget) -> None:
+        from PySide6.QtGui import QKeySequence, QShortcut
+
+        bar = self.diff_bar
+        bar.modeChanged.connect(self.set_diff_mode)
+        bar.contextChanged.connect(self._set_diff_context)
+        bar.versionsPicked.connect(lambda a, b: self.diff and self.show_part_diff(self.diff["part"], a=a, b=b))
+        bar.markupRequested.connect(self._diff_markup)
+        bar.exitRequested.connect(self.exit_diff)
+        self.diff_side.versionClicked.connect(self._diff_version_clicked)
+        flip = QShortcut(QKeySequence(Qt.Key.Key_Space), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        flip.activated.connect(self.flip_diff)
+        leave = QShortcut(QKeySequence(Qt.Key.Key_Escape), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        leave.activated.connect(lambda: self.diff and self.exit_diff())
+
+    def show_versions(self, name: str | None = None) -> None:
+        """⇄ Versions: the shown part's last change in the viewer's diff mode, with its version timeline."""
+        name = name or self.process_panel.property("item")
+        item = self.items.get(name or "")
+        if not item or item.get("kind") != "part":
+            self.statusBar().showMessage("Select a part to see its versions", 5000)
+            return
+        self.show_part_diff(name)
+
+    def show_part_diff(self, part: str, task: str | None = None, rev: int | None = None, a: int | None = None,
+                       b: int | None = None, then=None) -> None:
+        """Show one part's diff in place, the rest of the assembly see-through: a task's (the project against
+        the task's staged build) or between two of the part's versions (default: the current one and the one
+        before). ``then`` runs once it is shown (the report's pictures open straight into markup)."""
+        service = self.controller.project_service
+        tasks = self.controller.tasks
+        if service is None or self.viewer.core is None:
+            return
+        store = service.versions
+        timeline = store.timeline(part) if store is not None else []
+        if task:
+            try:
+                spec = tasks.diff_spec(task, part, rev)
+                status = tasks.get(task)["status"]
+            except Exception as exc:  # noqa: BLE001 - an old task without a diff
+                self.statusBar().showMessage(str(exc), 8000)
+                return
+            open_task = status in ("open", "proposed", "changes") and tasks.open_id == task
+            if open_task and not self.controller.previewing:
+                self.controller.set_preview(True)
+            what = "the project → staged" if open_task else "before → after"
+            self._enter_diff({"part": part, "task": task, "rev": spec.get("rev"), "a": None, "b": None}, spec,
+                             f"<b>Diff {html_escape(part)}</b> · {task} rev {spec.get('rev')}: {what}", timeline, then)
+            return
+        if store is None or (len(timeline) < 2 and a is None):
+            self.statusBar().showMessage(f"{part} has one version so far: when a change is applied to it, its "
+                                         "versions and their diffs appear here", 8000)
+            return
+        provenance = (self.items.get(part) or {}).get("provenance") or {}
+
+        def done(raw: dict[str, Any]) -> None:
+            spec = version_spec(raw, provenance)
+            va, vb = raw["before"], raw["after"]
+            title = (f"<b>Diff {html_escape(part)}</b> · v{va['v']} → v{vb['v']}"
+                     + (f" ({html_escape(str(vb.get('label')))})" if vb.get("label") else ""))
+            self._enter_diff({"part": part, "task": None, "rev": None, "a": va["v"], "b": vb["v"]}, spec, title,
+                             store.timeline(part), then)
+
+        self.controller.run_async(store.diff, service.kernel, part, a, b, busy=f"Comparing versions of {part}…",
+                                  on_done=done)
+
+    def _enter_diff(self, state: dict[str, Any], spec: dict[str, Any], title: str,
+                    timeline: list[dict[str, Any]], then=None) -> None:
+        core = self.viewer.core
+        if core is None:
+            return
+        first = self.diff is None
+        if first:
+            self._diff_camera = core.camera()
+        mode = (self.diff or {}).get("mode", "overlay")
+        context = (self.diff or {}).get("context", 1.0 - self.diff_bar.context.value() / 100.0)
+        self.diff = dict(state, mode=mode, context=context, spec=spec)
+        self.diff_bar.set_title(title)
+        self.diff_bar.set_mode(mode)
+        self.diff_bar.set_versions(timeline, state.get("a"), state.get("b"))
+        self.diff_side.set_versions(timeline, state.get("a"), state.get("b"))
+        noted = bool(state.get("task"))
+        groups = [dict(g, noted=noted) for g in spec.get("groups", [])]
+        legend = ("Green: material added · red: removed. Numbers are the report's notes; ? is a change the agent did "
+                  "not note." if noted else "Green: material added · red: removed.")
+        self.diff_side.set_changes(groups, legend)
+        self.diff_bar.show()
+        self.diff_side.show()
+        self.viewer.clear_selection()
+        self._apply_diff(fit=True)
+        self.statusBar().showMessage("Diff: Space flips before and after, Esc or Exit diff returns to the model", 6000)
+        if then is not None:
+            QTimer.singleShot(150, then)
+
+    def _apply_diff(self, fit: bool = False) -> None:
+        core = self.viewer.core
+        if core is None or self.diff is None:
+            return
+        d = self.diff
+        context = 1.0 if d["mode"] == "side" else d["context"]  # side by side: the two builds alone
+        core.set_diff(dict(d["spec"], mode=d["mode"], context=context), redraw=not fit)
+        if fit:
+            core.fit_diff(margin=0.2)
+
+    def set_diff_mode(self, mode: str) -> None:
+        if self.diff is None:
+            return
+        refit = (mode == "side") != (self.diff["mode"] == "side")
+        self.diff["mode"] = mode
+        self.diff_bar.set_mode(mode)
+        self._apply_diff(fit=refit)
+
+    def flip_diff(self) -> None:
+        """Space: Before and After in place."""
+        if self.diff is not None:
+            self.set_diff_mode("before" if self.diff["mode"] != "before" else "after")
+
+    def _set_diff_context(self, transparency: float) -> None:
+        if self.diff is not None:
+            self.diff["context"] = transparency
+            self._apply_diff()
+
+    def _diff_version_clicked(self, v: int) -> None:
+        if self.diff is None:
+            return
+        service = self.controller.project_service
+        prev = service.versions.previous(self.diff["part"], v) if service and service.versions else None
+        if prev is None:
+            self.statusBar().showMessage(f"v{v} is {self.diff['part']}'s first version", 5000)
+            return
+        self.show_part_diff(self.diff["part"], a=prev, b=v)
+
+    def _diff_markup(self) -> None:
+        """Mark up the diff: on an open task's diff, changes to that task; otherwise a new request."""
+        tasks = self.controller.tasks
+        tid = (self.diff or {}).get("task")
+        self.mark_up(tid if tid and tasks is not None and tasks.open_id == tid else None)
+
+    def exit_diff(self) -> None:
+        core = self.viewer.core
+        self.diff = None
+        self.diff_bar.hide()
+        self.diff_side.hide()
+        if core is not None:
+            core.set_diff(None, redraw=False)
+            cam = getattr(self, "_diff_camera", None)
+            if cam is not None:
+                core.view.Camera().Copy(cam)
+            core.view.Redraw()
 
     def _save_auto_apply(self, on: bool) -> None:
         QSettings("Gusset", "Gusset").setValue("agent/auto_apply", bool(on))

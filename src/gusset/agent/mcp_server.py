@@ -46,7 +46,7 @@ INSTRUCTIONS = (
     "Call list_project first for the file format and the current parts, list_assembly for the assembly."
 )
 
-ALIASES = {"history": "history_summary"}
+ALIASES = {"history": "history_summary", "versions": "version_timeline"}
 
 
 class AppBackend:
@@ -72,6 +72,16 @@ class StandaloneBackend:
         if tool in ("propose_task", "get_task", "view_markup"):
             raise RuntimeError("tasks need the Gusset app: without a window, each change is applied to the project "
                                "directly as one undoable history step")
+        if tool == "render_view" and args.get("diff"):
+            from ..versions import version_spec
+
+            want = args["diff"] if isinstance(args["diff"], dict) else {"part": str(args["diff"])}
+            raw = s.versions.diff(s.kernel, want["part"], want.get("from"), want.get("to"))
+            spec = version_spec(raw, (s.results.get(want["part"]) or {}).get("provenance"))
+            out = render_offscreen(s.root, args.get("view") or "iso", args.get("width", 800), args.get("height", 600),
+                                   diff=spec)
+            out["changes"] = [{"n": g["pin"], "change": g["text"]} for g in spec["groups"]]
+            return out
         if tool == "render_view":
             ghost = s.ghost(args["ghost"]) if args.get("ghost") else None
             return render_offscreen(s.root, args.get("view") or "iso", args.get("width", 800), args.get("height", 600),
@@ -80,12 +90,17 @@ class StandaloneBackend:
 
 
 def render_offscreen(root: Path, view: str, width: int, height: int,
-                     joints: dict[str, Any] | None = None, ghost: dict[str, Any] | None = None) -> dict[str, Any]:
+                     joints: dict[str, Any] | None = None, ghost: dict[str, Any] | None = None,
+                     diff: dict[str, Any] | None = None) -> dict[str, Any]:
     import json
 
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "view.png"
         extra = ["--joints", json.dumps(joints)] if joints else []
+        if diff:
+            spec = Path(tmp) / "diff.json"
+            spec.write_text(json.dumps(diff), encoding="utf-8")
+            extra += ["--diff", str(spec)]
         if ghost:
             spec = Path(tmp) / "ghost.json"
             spec.write_text(json.dumps(ghost), encoding="utf-8")
@@ -253,13 +268,17 @@ def build_server(backend=None) -> MCPServer:
 
     @server.tool(structured_output=False)
     def render_view(view: str = "current", width: int = 800, height: int = 600,
-                    joints: dict[str, Any] | None = None, ghost: str | None = None) -> Image:
+                    joints: dict[str, Any] | None = None, ghost: str | None = None,
+                    diff: str | dict[str, Any] | None = None) -> Image:
         """Render the viewport offscreen to a PNG and return it, posed at the assembly's joint values
         (and the user's slider preview). view: current, iso, front, back, top, bottom, left or right.
         joints: {joint name: value} poses joints for this render only (angle in degrees, position in mm,
         [angle, position] for cylindrical, [rx, ry, rz] for ball). ghost: a bridge variant's letter ("A")
-        draws that proposed part, its screws and the changed features as a translucent ghost."""
-        result = call("render_view", view=view, width=width, height=height, joints=joints, ghost=ghost)
+        draws that proposed part, its screws and the changed features as a translucent ghost.
+        diff: a part name renders that part's diff alone, material added in green and removed in red, with a
+        numbered pin on each change: in a task, the project's build against your staged one (what the user's
+        report will show); otherwise its last change. {"part", "from", "to"} compares two of its versions."""
+        result = call("render_view", view=view, width=width, height=height, joints=joints, ghost=ghost, diff=diff)
         return Image(data=base64.b64decode(result["png_base64"]), format="png")
 
     # ----------------------------------------------------------------- assembly
@@ -396,9 +415,13 @@ def build_server(backend=None) -> MCPServer:
         changed part, your notes and the change in mass, size, DFM and the assembly; the user approves, asks for
         changes or rejects it. You never apply it. title: short and imperative. summary: one or two sentences.
         changes: one entry per change the user should see: {"part": <part or component, or "assembly">, "what":
-        "<from -> to, with numbers>", "why": "<short reason>", "mark": "<the letter of the user's mark it answers>"}.
-        Returns the revision with what changed per part and Gusset's checks: parts you did not describe, notes about
-        parts that did not change, and the user's marks no change answers."""
+        "<from -> to, with numbers>", "why": "<short reason>", "mark": "<the letter of the user's mark it answers>",
+        "where": <optional: [x, y, z] in the part's own coordinates, or "face/<n>" of the staged part>}. Gusset diffs
+        each part's geometry, pins every change it finds on the report's pictures with your note's number, and lists
+        any change no note explains as Unexplained. Returns the revision with what changed per part ("found": the
+        changes Gusset measured and the note number each got, "?" for none) and Gusset's checks: parts you did not
+        describe, unexplained changes, notes with no change where they say, notes about parts that did not change,
+        and the user's marks no change answers."""
         return call("propose_task", title=title, summary=summary, changes=changes)
 
     @server.tool(structured_output=True)
@@ -413,6 +436,20 @@ def build_server(backend=None) -> MCPServer:
         the view as they saw it with their circles, arrows, strokes and pins, each labelled with its letter."""
         result = call("view_markup", task=task)
         return Image(data=base64.b64decode(result["png_base64"]), format="png")
+
+    @server.tool(structured_output=True)
+    def versions(part: str | None = None) -> dict[str, Any]:
+        """A part's versions, oldest first: its built shape after every change that touched it, each linked to
+        its task (T-n) or edit, current, applied or undone. Without a part: every part's current version."""
+        return call("versions", part=part)
+
+    @server.tool(structured_output=True)
+    def part_diff(part: str, from_version: int | None = None, to_version: int | None = None) -> dict[str, Any]:
+        """What changed in a part's shape, measured by Gusset: material added and removed (mm³, where) and changed
+        holes and bosses ("hole Ø8.5 → Ø10.5", "hole Ø5.5 moved 2 mm ×2"), as numbered changes. In a task without
+        versions: the project's build against your staged one, which is what propose_task compares your notes
+        with. Otherwise between two versions (default: the current one and the one before)."""
+        return call("part_diff", part=part, from_version=from_version, to_version=to_version)
 
     @server.tool(structured_output=True)
     def undo(steps: int = 1, force: bool = False) -> dict[str, Any]:

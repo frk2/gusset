@@ -24,8 +24,8 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
                "import_part_step",
                "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
-               "set_maker", "maker_stock", "maker_quote", "new_mock", "lock_mock", "mocks")
-ALIASES = {"history": "history_summary"}
+               "set_maker", "maker_stock", "maker_quote", "new_mock", "lock_mock", "mocks", "versions", "part_diff")
+ALIASES = {"history": "history_summary", "versions": "version_timeline"}
 
 
 class _Job(QRunnable):
@@ -83,6 +83,7 @@ class AppController(QObject):
         # asks the user whether this project may send geometry to a maker's API (set by the window):
         # consent_prompt(maker_name, part) -> bool. The agent's maker_quote waits for the answer.
         self.consent_prompt: Callable[[str, str | None], bool] | None = None
+        self.closed = False  # shut down: late background jobs stop reporting (the window may be gone)
         self._invoker = _MainThreadInvoker()
         self._main_thread = threading.current_thread()
         self.control = ControlServer(self.call_tool).start()
@@ -129,11 +130,16 @@ class AppController(QObject):
 
     # ------------------------------------------------------------------ tasks
     def _on_task(self, kind: str, task: dict[str, Any]) -> None:
-        if kind == "opened":
-            self.set_preview(True)
-        elif kind in ("applied", "rejected", "discarded"):
-            self.set_preview(False)
-        self.taskEvent.emit(kind, task)
+        if self.closed:
+            return
+        try:
+            if kind == "opened":
+                self.set_preview(True)
+            elif kind in ("applied", "rejected", "discarded"):
+                self.set_preview(False)
+            self.taskEvent.emit(kind, task)
+        except RuntimeError:  # the window closed while a task's job ran: nobody to tell
+            pass
 
     def set_preview(self, on: bool) -> None:
         """Show the open task's staged project (and act on it from the UI) or the project. The sandbox
@@ -235,11 +241,11 @@ class AppController(QObject):
             try:
                 result = fn(*args, **kwargs)
                 if on_done is not None:
-                    self.jobDone.emit(on_done, result)
+                    self._report(self.jobDone, on_done, result)
             except Exception as exc:  # report every failure in the UI
-                self.errorRaised.emit(str(exc) or type(exc).__name__)
+                self._report(self.errorRaised, str(exc) or type(exc).__name__)
             finally:
-                self.busyChanged.emit(False, "")
+                self._report(self.busyChanged, False, "")
 
         QThreadPool.globalInstance().start(_Job(job))
 
@@ -252,9 +258,20 @@ class AppController(QObject):
         self.set_selection([r for r in self.selection if r.get("id") != ref_id])
 
     # ----------------------------------------------------------- agent tools
+    def _report(self, signal, *args: Any) -> None:
+        """Emit a background job's result, unless the app closed while it ran (its signals are gone)."""
+        if self.closed:
+            return
+        try:
+            signal.emit(*args)
+        except RuntimeError:  # deleted with the window between the check and the emit
+            pass
+
     def run_on_main(self, fn: Callable[[], Any], timeout: float = 120.0) -> Any:
         if threading.current_thread() is self._main_thread:
             return fn()
+        if self.closed:
+            raise ServiceError("Gusset is closing")
         future: Future = Future()
         self._invoker.call.emit((fn, future))
         return future.result(timeout=timeout)
@@ -268,12 +285,22 @@ class AppController(QObject):
         if tool in ("propose_task", "get_task", "view_markup"):
             return self._task_tool(tool, args)
         tasks = self.tasks
-        if tasks is not None and tool not in PROJECT_TOOLS:
+        if tool == "part_diff" and tasks is not None and tasks.open_id and args.get("from_version") is None \
+                and args.get("to_version") is None:
+            return tasks.staged_diff(args["part"])  # in a task: what it changed so far
+        if tool == "part_diff":
+            service = self.project_service  # versions are the project's
+        elif tasks is not None and tool not in PROJECT_TOOLS:
             # a change opens a task (or continues the open one); reads see the open task's staged project
             service = tasks.ensure_open() if is_mutating(tool, args) else tasks.current()
         if tool == "get_selection":
             return {"selection": self.run_on_main(lambda: list(self.selection))}
+        if tool == "render_view" and args.get("diff"):
+            spec = self.diff_spec_for(args["diff"])
+            return self.run_on_main(lambda: self.render_diff(spec, args.get("view") or "iso", args.get("width", 800),
+                                                             args.get("height", 600)))
         if tool == "render_view":
+            args = {k: v for k, v in args.items() if k != "diff"}
             return self.run_on_main(lambda: self.render_view(**args))
         if tool == "vendor_browse":
             clean = {k: v for k, v in args.items() if v is not None}
@@ -345,6 +372,35 @@ class AppController(QObject):
             core.view.Redraw()
         return {"png_base64": base64.b64encode(data).decode(), "view": view, "joints": joints or {}}
 
+    def diff_spec_for(self, diff: Any) -> dict[str, Any]:
+        """``render_view(diff=...)``: a part name (in a task: the project against the staged build; else its last
+        change), or {"part", "from", "to"} for two of its versions."""
+        from ..versions import version_spec
+
+        want = diff if isinstance(diff, dict) else {"part": str(diff)}
+        part = want.get("part")
+        if not part:
+            raise ServiceError("render_view(diff=...) needs a part name, or {\"part\", \"from\", \"to\"}")
+        tasks = self.tasks
+        if tasks is not None and tasks.open_id and want.get("from") is None and want.get("to") is None:
+            return tasks.staged_view(part)
+        service = self.project_service
+        if service is None or service.versions is None:
+            raise ServiceError("no project is open")
+        raw = service.versions.diff(self.kernel, part, want.get("from"), want.get("to"))
+        return version_spec(raw, (service.results.get(part) or {}).get("provenance"))
+
+    def render_diff(self, spec: dict[str, Any], view: str, width: int, height: int) -> dict[str, Any]:
+        """A part diff rendered offscreen: the part alone, added material green, removed red, numbered pins."""
+        if self.report_renderer is None:
+            from .task_report import ReportRenderer
+
+            self.report_renderer = ReportRenderer()
+        data = self.report_renderer.render_diff(spec, (int(width), int(height)), "iso" if view == "current" else view)
+        changes = [{"n": g.get("pin"), "change": g.get("text")} for g in spec.get("groups", [])]
+        return {"png_base64": base64.b64encode(data).decode(), "view": view, "diff": spec.get("part"),
+                "changes": changes}
+
     def pose_for_render(self, joints: dict[str, Any]) -> dict[str, Any]:
         """Pose the viewport at some joint values; returns the placements to restore."""
         from ..assembly import pose
@@ -364,6 +420,7 @@ class AppController(QObject):
         return saved
 
     def shutdown(self) -> None:
+        self.closed = True
         if self.report_renderer is not None:
             self.report_renderer.close()
         self.control.close()

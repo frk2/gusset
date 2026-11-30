@@ -35,16 +35,16 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     run_turn(qtbot, w, "make the bracket's cable hole bigger for an M8 gland")
     qtbot.waitUntil(lambda: task(w)["status"] == "proposed" and bool(task(w)["revisions"][-1].get("images")), timeout=60000)
     log = read_log(fake_cli)[-1]
-    assert [c["tool"] for c in log["tool_calls"]] == ["read_part", "edit_part", "dfm", "propose_task"]
+    assert [c["tool"] for c in log["tool_calls"]] == ["read_part", "edit_part", "dfm", "part_diff", "propose_task"]
     assert not any(c["is_error"] for c in log["tool_calls"])
-    assert {"propose_task", "get_task", "view_markup"} <= set(log["tools"])
+    assert {"propose_task", "get_task", "view_markup", "part_diff", "versions"} <= set(log["tools"])
     assert "--plugin-dir" in log["argv"] and log["argv"][log["argv"].index("--tools") + 1] == "Skill"
     assert (demo_project / "parts" / "bracket.py").read_text() == source
     t = task(w)
     rev = t["revisions"][-1]
     assert t["title"] == "Bigger cable hole in the bracket" and rev["parts"][0]["name"] == "bracket"
     assert set(rev["images"]["bracket"]) == {"before", "after"}
-    assert rev["checks"] == {"unmatched": [], "undescribed": [], "marks_open": []}
+    assert rev["checks"] == {"unmatched": [], "undescribed": [], "marks_open": [], "unexplained": [], "no_change": []}
     # the viewport previews the staged project; the banner says so
     assert w.controller.previewing and w.task_banner.isVisible()
     assert "Previewing T-1" in w.task_banner_label.text()

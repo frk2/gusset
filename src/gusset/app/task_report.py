@@ -46,44 +46,43 @@ class ReportRenderer:
         return self.widget.ensure_core()
 
     def render(self, jobs: list[dict[str, Any]]) -> dict[str, dict[str, bytes | None]]:
-        """``jobs``: [{"name", "before": build item | None, "after": build item | None}] -> PNG bytes of
-        each side, both from the same camera (fitted to the two together), the part at its own origin."""
-        from OCP.gp import gp_Trsf
-
-        from ..geometry import read_brep
-        from .scene import SceneItem
-
+        """``jobs``: one part's diff each (``tasks.diff_view``: BREP paths ``before``, ``after``, ``added`` and
+        ``removed``, ``pins``, ``provenance``) -> PNG bytes of each side. Both sides come from one camera fitted
+        to the part before and after: "before" shows the removed material in red, "after" the added material
+        in green, each with the numbered pins. The part is alone, at its own origin."""
         core = self._core()
         out: dict[str, dict[str, bytes | None]] = {}
-
-        def item(name: str, build: dict[str, Any] | None) -> SceneItem | None:
-            if not build or not build.get("ok") or not build.get("brep") or not Path(build["brep"]).is_file():
-                return None
-            prov = build.get("provenance") or {}
-            return SceneItem(name=name, kind=build.get("kind", "part"), tag=prov.get("tag", "BOUGHT"),
-                             shape=read_brep(build["brep"]), provenance=prov, placement=gp_Trsf())
-
+        core.set_items([])
         with tempfile.TemporaryDirectory() as tmp:
             for job in jobs:
-                sides = {"before": item(job["name"] + "@before", job.get("before")),
-                         "after": item(job["name"] + "@after", job.get("after"))}
-                shown = [i for i in sides.values() if i is not None]
-                if not shown:
+                sides = [s for s in ("before", "after") if job.get(s) and Path(job[s]).is_file()]
+                if not sides:
                     continue
-                core.set_items(shown)
+                spec = {k: job.get(k) for k in ("before", "after", "added", "removed", "pins", "provenance")}
+                spec.update(part=job["name"], context=1.0)
+                core.set_diff(dict(spec, mode="overlay"), redraw=False)
                 core.set_view("iso", redraw=False)
-                core.view.FitAll(0.04, False)
-                core.view.ZFitAll()
-                pics: dict[str, bytes | None] = {}
-                for side, it in sides.items():
-                    if it is None:
-                        pics[side] = None
-                        continue
-                    core.set_items([it])
+                core.fit_diff(redraw=False, margin=0.06)
+                pics: dict[str, bytes | None] = {"before": None, "after": None}
+                for side in sides:
+                    core.set_diff(dict(spec, mode=side), redraw=False)
                     pics[side] = core.render_png(Path(tmp) / f"{side}.png", *PICTURE).read_bytes()
                 out[job["name"]] = pics
-            core.set_items([])
+            core.set_diff(None, redraw=False)
         return out
+
+    def render_diff(self, spec: dict[str, Any], size: tuple[int, int] = (960, 640), view: str = "iso") -> bytes:
+        """One picture of a part diff (``render_view(diff=...)`` without the live viewer)."""
+        core = self._core()
+        core.set_items([])
+        try:
+            core.set_diff(dict(spec, context=1.0), redraw=False)
+            core.set_view(view, redraw=False)
+            core.fit_diff(redraw=False, margin=0.06)
+            with tempfile.TemporaryDirectory() as tmp:
+                return core.render_png(Path(tmp) / "diff.png", *size).read_bytes()
+        finally:
+            core.set_diff(None, redraw=False)
 
     def close(self) -> None:
         if self.widget is not None:
@@ -138,6 +137,13 @@ def _img(task_dir: Path, fname: str | None, width: int) -> str:
     return f'<img src="{_esc(url)}" width="{width}">'
 
 
+def _pic(task_dir: Path, fname: str | None, width: int, ref: str) -> str:
+    """A report picture; clicking it opens the part's diff for markup (``task:markup:<task>/<part>``)."""
+    if not fname:
+        return _img(task_dir, fname, width)
+    return f'<a href="task:markup:{_esc(ref)}">{_img(task_dir, fname, width)}</a>'
+
+
 def _pin(n: Any, color: str = ACCENT) -> str:
     return (f'<span style="background:{color}; color:{ON_ACCENT}; font-weight:bold">&nbsp;{_esc(n)}&nbsp;</span>')
 
@@ -164,18 +170,35 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
         out.append(f'<p style="margin-top:8px"><b>{_esc(e["name"])}</b> <span style="color:{MUTE}">{status}'
                    f'{" · " + what if what else ""}</span></p>')
         pics = (rev.get("images") or {}).get(e["name"], {})
+        ref = f"{task['id']}/{e['name']}"
         if pics:
             out.append('<table cellspacing="0" cellpadding="2"><tr>'
-                       f'<td align="center">{_img(task_dir, pics.get("before"), img_w)}</td>'
-                       f'<td align="center">{_img(task_dir, pics.get("after"), img_w)}</td></tr>'
-                       f'<tr><td align="center" style="color:{MUTE}; font-size:11px">before</td>'
-                       f'<td align="center" style="color:{MUTE}; font-size:11px">after</td></tr></table>')
+                       f'<td align="center">{_pic(task_dir, pics.get("before"), img_w, ref)}</td>'
+                       f'<td align="center">{_pic(task_dir, pics.get("after"), img_w, ref)}</td></tr>'
+                       f'<tr><td align="center" style="color:{MUTE}; font-size:11px">before'
+                       f'{" · removed in red" if (e.get("diff") or {}).get("removed") else ""}</td>'
+                       f'<td align="center" style="color:{MUTE}; font-size:11px">after'
+                       f'{" · added in green" if (e.get("diff") or {}).get("added") else ""}</td></tr></table>')
+        diff = e.get("diff") or {}
+        groups = {g["id"]: g for g in diff.get("groups", [])}
         rows = []
         for c in e.get("changes", []):
             n += 1
+            num = c.get("n", n)
             why = f' <span style="color:{MUTE}">({_esc(c["why"])})</span>' if c.get("why") else ""
             mark = f' <span style="color:{MUTE}">· mark {_esc(c["mark"])}</span>' if c.get("mark") else ""
-            rows.append(f"<tr><td valign=\"top\">{_pin(n)}</td><td>{_esc(c['what'])}{why}{mark}</td></tr>")
+            g = groups.get(c.get("group") or "")
+            seen = (f'<br><span style="color:{MUTE}; font-size:11px">measured: {_esc(g["text"])}</span>'
+                    if g and g.get("text") else "")
+            rows.append(f"<tr><td valign=\"top\">{_pin(num)}</td><td>{_esc(c['what'])}{why}{mark}{seen}</td></tr>")
+        for g in diff.get("groups", []):
+            if g.get("pin") == "?":
+                lead = "Unexplained" if e.get("changes") else "Found"
+                rows.append(f'<tr><td valign="top">{_pin("?", WARN)}</td><td style="color:{WARN}">{lead}: '
+                            f'{_esc(g["text"])}</td></tr>')
+        if diff.get("error"):
+            rows.append(f'<tr><td></td><td style="color:{MUTE}; font-size:11px">No geometric diff: '
+                        f'{_esc(diff["error"])}</td></tr>')
         if rows:
             out.append('<table cellspacing="0" cellpadding="2">' + "".join(rows) + "</table>")
         facts = []
@@ -185,6 +208,8 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
         if (a or {}).get("size") != (b or {}).get("size") and (b or {}).get("size"):
             facts.append("size " + " × ".join(_num(v) for v in b["size"]) + " mm")
         facts.append(f"DFM {_dfm(b)}" + (f" (was {_dfm(a)})" if a and _dfm(a) != _dfm(b) else ""))
+        if diff.get("before") or diff.get("after"):
+            facts.append(link("diff", ref, "View diff"))
         out.append(f'<p style="color:{MUTE}; font-size:11px">' + " · ".join(facts) + "</p>")
     asm = rev.get("assembly") or {}
     ab, aa = asm.get("before"), asm.get("after")
@@ -210,6 +235,12 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
         warn.append("Changed but not described by the agent: " + ", ".join(checks["undescribed"]))
     for c in checks.get("unmatched") or []:
         warn.append(f"The agent noted a change to {c.get('part')} ({c.get('what', '')}), but that part did not change.")
+    for u in checks.get("unexplained") or []:
+        warn.append(f"Unexplained change in {u['part']}: {u['text']}. The agent did not list it; Gusset found it "
+                    "in the geometric diff.")
+    for c in checks.get("no_change") or []:
+        warn.append(f"Note {c.get('n', '')} on {c['part']} ({c.get('what', '')}): no geometric change where the agent "
+                    "said.")
     if checks.get("marks_open"):
         warn.append("Your marks not addressed: " + ", ".join(checks["marks_open"]))
     if rev.get("render_error"):
@@ -252,6 +283,10 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
         body.append(f'<p style="color:{MUTE}">You asked: “{_esc(task["request"])}”</p>')
     if history and task.get("request_markup"):
         body.append(feedback_html(task["request_markup"], task_dir, width))
+    if task.get("versions"):
+        vers = " · ".join(f"{_esc(name)} v{a or '–'} → v{b or '–'} {link('diff', task['id'] + '/' + name, 'diff')}"
+                          for name, (a, b) in task["versions"].items())
+        body.append(f'<p style="font-size:11px"><b>Versions</b>: {vers}</p>')
     if rev is None:
         body.append(f'<p style="color:{MUTE}">The agent is staging changes in a copy of the project.</p>')
     elif history and len(revs) > 1:

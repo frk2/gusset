@@ -871,10 +871,35 @@ until the user approves.
   skills.
 - Without the app (the standalone MCP server) there are no tasks: each change is applied directly as
   one undoable step.
-- **Later PRs.** PR 2 adds part versions: the BREP saved per applied step and linked to its task, a
-  version timeline, and the viewer diff of one part with the assembly translucent, added and removed
-  material coloured, and pins from the geometric and feature diff. PR 3 adds the whole-task diff, with
-  every affected part shown before and after and the rest dimmed.
+- **Part versions** (`versions.py`). After a build gives a part a source or a shape it has not had, the
+  project's service saves its BREP as the part's next version (`.gusset/versions/<part>/v<n>.brep`) and links
+  it to the history step that wrote that source: a task (`T-n`), a bridge or an edit; the first build records
+  the part as the project opened. Building an earlier source again (an undo) makes that version current again;
+  a version whose step was undone stays in the timeline, marked undone. A task's sandbox keeps no versions; an
+  applied task records `versions: {part: [before, after]}`, and an apply that rolls back forgets the versions
+  its rebuild made. `versions(part)` and `part_diff(part, a, b)` are read-only agent tools.
+- **The part diff** (`partdiff.py`, the kernel's `diff` op). Two BREPs of one part are cut both ways
+  (`after − before` is added material, `before − after` removed); each connected solid is a region, slivers
+  below `[diff]` in `appearance.toml` are dropped. Full cylinders are round features (holes and bosses; a bend
+  or a fillet is not one), matched by axis and position into changed diameters, moves, and features added or
+  removed, equal changes grouped (`hole Ø3.4 → Ø5.1 ×4`). A *change group* is a feature change with the regions
+  it sits on, or equal regions together. `propose_task` diffs every changed part (project build against staged
+  build, both kept with the task) and matches the agent's notes to the groups: by `where` (a point in the part's
+  coordinates or `face/<n>` of the staged part), then by the sizes named in `what`, then the largest group
+  left. A group no note matches is **Unexplained**; a located note with no change near it is flagged. The note
+  numbers are the pins: the report's pictures are the part alone, before (removed material red) and after
+  (added green) from one camera, with the numbered pins (`?` for an unexplained change); each note shows
+  Gusset's measurement under it. `part_diff(part)` in a task shows the agent the same diff before it proposes,
+  and `render_view(diff=part)` draws it.
+- **Diff mode in the viewer** (`app/diff_view.py`, `ViewerCore.set_diff`). From a report's View diff, a Tasks
+  tab version link, or ⇄ Versions on the view bar (the selected part): the part where the assembly puts it,
+  the rest of the assembly one see-through grey and not pickable (the Assembly slider, 15 % by default), and
+  the pins. Overlay (after, added green, removed red and see-through), Side by side, Before and After (Space
+  flips them; Esc exits). The side list shows the part's versions (click one to compare it with the one
+  before, or pick any two in the bar) and the changes with their pins. Mark up works on the diff: marks pick
+  faces of the part's shown build. Clicking a report picture opens that part's diff straight into markup.
+- **Later PR.** PR 3 adds the whole-task diff, with every affected part shown before and after and the rest
+  dimmed.
 
 ## Architecture
 
@@ -910,6 +935,6 @@ Each is its own task and pull request.
 7. **M7** Manufacturers: `made(by=...)`, maker data and DFM, Homegrown, compare and set maker (PR 1);
    live checks, quotes and carts with OSH Cut and RMFG, Get quote for the others (PR 2, done).
 8. **M8** Agent tasks (see "Agent tasks"): staged tasks, the report card, markup, the Tasks tab and the
-   gusset-task skill (PR 1, done); part versions and the annotated part diff (PR 2); the whole-task
+   gusset-task skill (PR 1, done); part versions and the annotated part diff (PR 2, done); the whole-task
    diff (PR 3).
 8. **Mock parts**: `mock()`, the agent's `new_mock` / `lock_mock`, Mock… and Lock down… in the app.

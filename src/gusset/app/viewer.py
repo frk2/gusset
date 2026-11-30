@@ -49,7 +49,7 @@ from PySide6.QtWidgets import QWidget
 
 from .. import topology
 from ..geometry import indexed_map
-from . import motion
+from . import look, motion
 from .scene import ACCENT, BODY_COLORS, HOVER, SceneItem, arrange, tag_group
 from .theme import CURRENT
 
@@ -68,6 +68,8 @@ MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
 CLICK_SLOP = 4
 HIGHLIGHT = CURRENT.highlight
 BEND_LINE = (0.80, 0.20, 0.15)
+EDGE_LINE = (0.22, 0.22, 0.25)
+BACKGROUND = (CURRENT.view_top, CURRENT.view_bottom)  # gradient, top to bottom (the theme's)
 GHOST_FASTENER = (0.42, 0.41, 0.38)
 GHOST_CHANGED = (0.95, 0.50, 0.08)  # new holes in a bridged part
 GLYPH_COLORS = {
@@ -180,8 +182,7 @@ class ViewerCore:
             ViewerCore._display = Aspect_DisplayConnection()
             ViewerCore._driver = OpenGl_GraphicDriver(ViewerCore._display, True)
         self.viewer = V3d_Viewer(ViewerCore._driver)
-        self.viewer.SetDefaultLights()
-        self.viewer.SetLightOn()
+        look.setup_lights(self.viewer)
         self.view: V3d_View = self.viewer.CreateView()
         if sys.platform == "win32":
             from OCP.WNT import WNT_Window
@@ -194,8 +195,9 @@ class ViewerCore:
         self.view.SetWindow(self.window)
         if not self.window.IsMapped():
             self.window.Map()
-        self.view.SetBgGradientColors(_color(CURRENT.view_top), _color(CURRENT.view_bottom), Aspect_GFM_VER, False)
         self.view.SetProj(VIEWS["iso"])
+        self.pbr = look.setup_view(self.view, ViewerCore._driver, self._set_background)
+        self._set_background()
         self.context = AIS_InteractiveContext(self.viewer)
         self.context.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value, False)
         self.context.SetAutoActivateSelection(False)
@@ -214,6 +216,7 @@ class ViewerCore:
             sel.SetColor(_color(ACCENT))
             sel.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value)
             sel.SetTransparency(0.0)
+        self._materials: dict[str, Graphic3d_MaterialAspect] = {}
         self.scale = scale
         self.cube = AIS_ViewCube()
         self.cube.SetBoxColor(_color((0.97, 0.97, 0.96)))
@@ -230,6 +233,15 @@ class ViewerCore:
         self.ghosts: list[AIS_Shape] = []  # a bridge variant's preview (not pickable)
         self.ghost_spec: dict[str, Any] | None = None
         self._ghost_shapes: dict[str, Any] = {}
+
+    def _material(self, provenance: dict[str, Any]) -> Graphic3d_MaterialAspect:
+        name = look.finish_name(provenance)
+        if name not in self._materials:
+            self._materials[name] = look.material(look.finishes()[name])
+        return self._materials[name]
+
+    def _set_background(self) -> None:
+        self.view.SetBgGradientColors(_color(BACKGROUND[0]), _color(BACKGROUND[1]), Aspect_GFM_VER, False)
 
     def _scale_cube(self, scale: float) -> None:
         self.cube.SetSize(55 * scale)
@@ -259,13 +271,10 @@ class ViewerCore:
         for item in items:
             ais = AIS_Shape(item.shape)
             ais.SetLocalTransformation(item.trsf())
-            material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
-            material.SetColor(_color(BODY_COLORS[tag_group(item.tag)]))
-            ais.SetMaterial(material)
-            ais.SetColor(_color(BODY_COLORS[tag_group(item.tag)]))
+            ais.SetMaterial(self._material(item.provenance))
             drawer = ais.Attributes()
             drawer.SetFaceBoundaryDraw(True)
-            drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(_color((0.22, 0.22, 0.25)), Aspect_TOL_SOLID, 1.0))
+            drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(_color(EDGE_LINE), Aspect_TOL_SOLID, 1.0))
             self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
             self.items[item.name] = item
             self.ais[item.name] = ais

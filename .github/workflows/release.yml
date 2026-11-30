@@ -7,14 +7,13 @@ name: Release
 #
 # A v* tag runs everything and creates the draft release. A manual run builds and tests on any
 # branch and keeps the installers on the run; it creates a draft release only with draft_release.
-# Pull requests run build, install, smoke test and uninstall for affected installers (no release).
-# GitHub can dispatch a workflow only once it is on the default branch, so a PR that edits this
-# file checks both platforms.
+# Pushes to main build and test affected installers, without creating a draft release.
+# Pull requests use the wheel build and source checks in ci.yml.
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
     inputs:
       draft_release:
@@ -30,8 +29,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Every main push tests its own diff. Two queued pushes may affect different installers.
+  group: release-${{ github.event_name == 'push' && github.ref_type == 'branch' && github.run_id || github.ref }}
 
 env:
   PYTHONIOENCODING: utf-8

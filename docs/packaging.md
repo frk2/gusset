@@ -125,17 +125,25 @@ code-signing certificate) removes the publisher warning; SmartScreen reputation 
 (`fuse3`) or `--appimage-extract-and-run`; no AppArmor profile can name its mount point, so the in-app browser
 runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
 
-## Release workflow
+## Pull request and release CI
 
-`.github/workflows/release.yml` builds both installers on a `v*` tag or manual dispatch. For a pull
-request, a lightweight check selects the affected installers using `.github/ci/scope.py`:
+`.github/ci/scope.py` selects the affected platforms from the tested Git diff.
 
-- Shared app code, bundled data or examples, dependencies, and shared packaging inputs run the Ubuntu
-  installer. The Windows installer gets this coverage on tagged or manual release builds.
-- A change confined to one platform's packaging inputs runs that installer only.
-- Edits to the release workflow itself run both installers because it defines both jobs.
-- Ordinary documentation and changes confined to source tests or the verification runner skip both installers.
-- Unclassified files are treated as shared inputs. If the comparison is unavailable, both installers run.
+- **Pull requests** build a Python wheel and check packaging source syntax on Ubuntu, Windows, or both.
+  App and test changes also run a checkout smoke test (kernel, software-GL render, local Qt WebEngine and
+  MCP) and the `unit,geometry,provenance` checks. Edits in a test suite add that suite to the PR run.
+  Platform-specific packaging changes run only on their platform, with no app tests for installer-only changes.
+  Edits to shared packaging inputs such as the PyInstaller spec or release workflow select both platforms.
+- **Pushes to `main`** run full checkout verification for affected platforms and the full installer checks
+  for affected installers. Shared app and dependency changes select both installers. A change confined to
+  a platform's packaging inputs selects that installer only. Source-test changes do not build installers.
+- **Tags matching `v*` and manual runs** build and test both installers. Only these events can create a
+  draft release. Ordinary documentation changes skip builds, and unclassified paths are treated as shared.
+  If the Git comparison is unavailable, CI checks both platforms using the profile for that event.
+
+The PR wheel build does not run PyInstaller, compile installers or test installation and uninstall. In
+particular, the installed `.deb` Chromium namespace sandbox, generated package dependencies, frozen
+resources and Windows installer integration are tested by the release workflow, not by the PR smoke test.
 
 For the selected platforms:
 

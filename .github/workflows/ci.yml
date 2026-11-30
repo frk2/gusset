@@ -33,18 +33,19 @@ jobs:
       - run: uv run --no-sync ruff check .
 
   verify:
-    name: verify (${{ matrix.os }})
+    name: ${{ github.event_name == 'pull_request' && 'quick build' || 'verify' }} (${{ matrix.os }})
     needs: scope
-    if: needs.scope.outputs.verify_os != '[]'
+    if: needs.scope.outputs.verify_matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.scope.outputs.verify_os) }}
+        include: ${{ fromJSON(needs.scope.outputs.verify_matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       PYTHONIOENCODING: utf-8
       GUSSET_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR_STEPS: ${{ matrix.pr_steps }}
       QT_DEBUG_PLUGINS: "0"
       # Qt WebEngine (the in-app vendor browser, tested on local pages only): no GPU on the runners, and
       # ubuntu-latest's AppArmor blocks Chromium's user-namespace sandbox
@@ -57,11 +58,46 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Build the Python wheel
+        if: github.event_name == 'pull_request'
+        run: uv build --wheel --out-dir wheel-out
+
+      - name: Check packaging source syntax
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          uv run --no-project python -m compileall -q packaging
+          uv run --no-project python -m py_compile packaging/gusset.spec
+
+      - name: Check Ubuntu package inputs
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        run: |
+          for script in packaging/linux/postinst packaging/linux/prerm packaging/linux/postrm; do
+            sh -n "$script" || exit 1
+          done
+          if ! command -v desktop-file-validate; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends desktop-file-utils
+          fi
+          desktop-file-validate packaging/linux/gusset.desktop
+          python3 -c "from xml.etree import ElementTree; ElementTree.parse('packaging/linux/gusset-mime.xml')"
+
+      - name: Check Windows packaging scripts
+        if: github.event_name == 'pull_request' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem packaging/windows -Filter '*.ps1') {
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+            if ($errors.Count) { throw ($errors -join "`n") }
+          }
+
       - name: Install dependencies
+        if: github.event_name != 'pull_request' || env.PR_STEPS != ''
         run: uv sync --locked
 
       - name: Linux GL and Qt libraries (Xvfb + Mesa llvmpipe)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && (github.event_name != 'pull_request' || env.PR_STEPS != '')
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth libgl1 libegl1 libglx-mesa0 \
@@ -73,7 +109,7 @@ jobs:
             libasound2t64  # gmsh (bridge stiffness); Qt WebEngine (in-app vendor browser)
 
       - name: Windows software OpenGL (Mesa llvmpipe)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.event_name != 'pull_request' || env.PR_STEPS != '')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,17 +127,35 @@ jobs:
           "GUSSET_OPENGL_DLL=$PWD\.venv\Scripts\opengl32.dll" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: gusset-verify (Linux, Xvfb)
-        if: runner.os == 'Linux'
+        if: github.event_name != 'pull_request' && runner.os == 'Linux'
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: xvfb-run -a -s "-screen 0 1920x1080x24" uv run gusset-verify --out verify-out
 
       - name: gusset-verify (Windows)
-        if: runner.os == 'Windows'
+        if: github.event_name != 'pull_request' && runner.os == 'Windows'
         run: uv run gusset-verify --out verify-out
 
+      - name: PR smoke and focused tests (Linux, Xvfb)
+        if: github.event_name == 'pull_request' && runner.os == 'Linux' && env.PR_STEPS != ''
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GUSSET_NO_NETWORK: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" uv run --no-sync python -m gusset.smoke --out verify-out/smoke
+          xvfb-run -a -s "-screen 0 1920x1080x24" uv run --no-sync gusset-verify --only "$PR_STEPS" --out verify-out
+
+      - name: PR smoke and focused tests (Windows)
+        if: github.event_name == 'pull_request' && runner.os == 'Windows' && env.PR_STEPS != ''
+        env:
+          GUSSET_NO_NETWORK: "1"
+        run: |
+          uv run --no-sync python -m gusset.smoke --out verify-out/smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv run --no-sync gusset-verify --only "$env:PR_STEPS" --out verify-out
+
       - name: Upload evidence
-        if: always()
+        if: always() && (github.event_name != 'pull_request' || env.PR_STEPS != '')
         uses: actions/upload-artifact@v4
         with:
           name: gusset-verify-${{ matrix.os }}

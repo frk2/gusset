@@ -3,10 +3,11 @@
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QDockWidget, QToolButton
+from PySide6.QtWidgets import QDockWidget, QLabel, QToolBar, QToolButton
 
 from gusset.app import theme
 from gusset.app.capture import capture_window
+from gusset.history import History
 from tests.ui.helpers import click_point, open_window
 
 pytestmark = pytest.mark.gl
@@ -28,6 +29,55 @@ def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
     assert not w.agent_dock.visibleRegion().isEmpty()  # the agent panel shows; Tasks and Components are tabs beside it
     assert set(w.tabifiedDockWidgets(w.agent_dock)) == {w.tasks_dock, w.components_dock}
     capture_window(w, w.viewer, evidence_dir / "ui-layout.png")
+
+
+def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
+    # A direct edit is undoable even though it is not an agent task.
+    part = demo_project / "parts" / "bracket.py"
+    before = part.read_bytes()
+    after = before + b"\n# Clarify bracket setup\n"
+    with History(demo_project).transaction("edit bracket & setup notes") as tx:
+        tx.write(part, after)
+    w = open_window(qtbot, demo_project)
+    bar = w.findChild(QToolBar, "mainToolbar")
+    labels = bar.findChildren(QLabel)
+    assert [label.text() for label in labels if label.text()] == ["GUSSET"]
+    assert any(label.pixmap() and not label.pixmap().isNull() for label in labels)
+    assert [a.iconText() for a in bar.actions() if not a.isSeparator() and a.text()] == [
+        "Open", "New project", "Regenerate", "Undo", "Redo",
+    ]
+    assert not any(w.tree.topLevelItem(i).text(0).startswith("HISTORY") for i in range(w.tree.topLevelItemCount()))
+    assert not w.controller.tasks.tasks()
+
+    def check_menu_icons(menu):
+        for action in menu.actions():
+            if not action.isSeparator():
+                assert not action.icon().isNull(), action.text()
+            if action.menu() is not None:
+                check_menu_icons(action.menu())
+
+    menus = {a.text(): a.menu() for a in w.menuBar().actions()}
+    for menu in menus.values():
+        check_menu_icons(menu)
+    assert w.act_components in menus["&Insert"].actions()
+    w.activateWindow()
+    qtbot.waitUntil(w.isActiveWindow)
+    qtbot.keyClick(w, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+    qtbot.waitUntil(lambda: not w.components_dock.visibleRegion().isEmpty())
+
+    undo = bar.widgetForAction(w.act_undo)
+    redo = bar.widgetForAction(w.act_redo)
+    assert (undo.text(), redo.text()) == ("Undo", "Redo")
+    assert w.act_undo.text() == "Undo edit bracket && setup notes"
+    assert undo.isEnabled() and not redo.isEnabled()
+    qtbot.keyClick(w, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    qtbot.waitUntil(redo.isEnabled, timeout=30000)
+    assert part.read_bytes() == before and not undo.isEnabled()
+    assert (undo.text(), redo.text()) == ("Undo", "Redo")
+    assert w.act_redo.text() == "Redo edit bracket && setup notes"
+    redo.click()
+    qtbot.waitUntil(undo.isEnabled, timeout=30000)
+    assert part.read_bytes() == after and not redo.isEnabled()
 
 
 def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli):

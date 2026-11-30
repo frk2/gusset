@@ -1,0 +1,52 @@
+"""Theme-aware line icons for the menu and toolbar, independent of the desktop icon theme."""
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
+
+from .theme import DISABLED, MUTE
+
+_GLYPHS = {
+    "new": "M13 3H6v18h12V8z M13 3v5h5 M9 14h6 M12 11v6",
+    "open": "M3 18V6h6l2 2h9v3 M3 18l3-7h16l-3 7z",
+    "regenerate": "M20 4v5h-5 M20 9a8 8 0 0 0-14-3L4 8 M4 20v-5h5 M4 15a8 8 0 0 0 14 3l2-2",
+    "examples": "M4 5h7l1 2h8v13H4z M8 11h8 M8 15h6",
+    "project": "M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9",
+    "quit": "M10 4H4v16h6 M9 12h12 M17 8l4 4-4 4",
+    "undo": "M8 6l-5 5 5 5 M3 11h12a5 5 0 0 1 0 10",
+    "redo": "M16 6l5 5-5 5 M21 11H9a5 5 0 0 0 0 10",
+    "components": "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
+    "import": "M13 3H6v6 M6 16v5h12V8l-5-5v5h5 M2 13h11 M10 10l3 3-3 3",
+    "import_part": "M13 3l7 4v8l-7 4-4-2.3 M6 10V7l7-4 M6 7l7 4 7-4 M13 11v8 M2 14h8 M7 11l3 3-3 3",
+    "search": "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0z M14.5 14.5L21 21",
+    "vendors": "M3 10l2-5h14l2 5z M5 10v10h14V10 M9 20v-6h6v6",
+    "manufacturers": "M3 21V10l6 3V9l6 4V4h4l2 17z M7 17h1 M11 17h1 M15 17h1",
+    "stock": "M5 7v13h14V7 M3 3h18v4H3z M9 12h6",
+    "terminal": "M3 5h18v14H3z M6 9l3 3-3 3 M12 15h5",
+    "about": "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M12 11v6 M12 7v.2",
+}
+
+
+def brand_icon() -> QIcon:
+    return QIcon(str(Path(__file__).with_name("gusset.svg")))
+
+
+def action_icon(name: str) -> QIcon:
+    icon = QIcon()
+    for color, mode in ((MUTE, QIcon.Mode.Normal), (DISABLED, QIcon.Mode.Disabled)):
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+               f'<path d="{_GLYPHS[name]}" fill="none" stroke="{color}" stroke-width="1.8" '
+               f'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+        renderer = QSvgRenderer(svg.encode())
+        # Native menus and the main toolbar use slightly different logical sizes.
+        for size in (16, 18):
+            for ratio in (1, 2):
+                pixmap = QPixmap(size * ratio, size * ratio)
+                pixmap.fill(Qt.GlobalColor.transparent)
+                with QPainter(pixmap) as painter:
+                    renderer.render(painter)
+                pixmap.setDevicePixelRatio(ratio)
+                icon.addPixmap(pixmap, mode)
+    return icon

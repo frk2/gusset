@@ -132,6 +132,8 @@ def check(app: Path, out: Path | None = None) -> dict:
         if f.suffix in (".so", ".dll", ".pyd", ".exe", "") and f.parent == app and f.name.lower().startswith("gusset"):
             continue  # the executables embed the PYZ (checked below)
         pattern = next((p for key, p in ALLOWED_DATA.items() if rel.endswith(key)), None)
+        if re.fullmatch(r"gusset-[^/]+\.dist-info/METADATA", rel):
+            pattern = re.compile(r".*")  # Gusset's own README, as its package description
         if pattern is None:
             findings.append({"file": rel, "why": "names McMaster outside Gusset's own data and modules",
                              "sample": NEEDLE.search(data).group(0).decode("latin-1")})

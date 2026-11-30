@@ -156,7 +156,8 @@ def build_deb(out_dir: Path) -> Path:
     stage(root)
     sonames = needed_sonames(APP)
     pkgs, missing = packages_for(sonames)
-    depends = sorted(set(RUNTIME_DEPENDS) | pkgs, key=lambda s: s.split()[0])
+    in_alternatives = {alt.strip() for d in RUNTIME_DEPENDS if "|" in d for alt in d.split("|")}
+    depends = sorted(set(RUNTIME_DEPENDS) | (pkgs - in_alternatives), key=lambda s: s.split()[0])
     if missing:
         print(f"build_deb: no package found for {missing} (left out of Depends)")
     control(root, depends)

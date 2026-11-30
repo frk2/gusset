@@ -807,6 +807,75 @@ gear pump not chosen yet, on the 2020 rail and driven by the NEMA 17 through the
     `made(by=..., process=...)` through the builder with the same `FRAMES`, so the joints hold; from then on it
     is an ordinary made part with its maker's DFM and quotes.
 
+## Agent tasks (M8)
+
+Every agent request that changes the project is a **task**, reviewed like a pull request. The agent
+stages its changes and Gusset reports them graphically in the chat. Nothing reaches the project's files
+until the user approves.
+
+- **Opening** (`src/gusset/tasks.py`). The first tool call of a turn that would change the project
+  opens task `T-<n>`, titled after the user's request. Every agent tool except the read-only ones,
+  exports and `maker_stock` counts as such a change (`is_mutating`). Opening copies the project's files,
+  not `.gusset/` or `exports/`, into its *sandbox* `.gusset/staging/tasks/T-<n>/` and records each file's
+  sha256 as the task's base. The sandbox is an ordinary project with its own `ProjectService`. Its kernel
+  build cache is seeded from the project's (`seed` op), so it builds only what the task changes. Its
+  history starts from the project's log and shares its content-addressed blobs, so the agent's `undo`
+  inside a task also reaches applied steps. It gets the user's maker consent. While a task is open,
+  every agent tool works on the sandbox (`AppController.call_tool`). A task stays open across turns
+  and restarts until it is applied or rejected.
+- **Proposing** (`propose_task(title, summary, changes)`). This makes what is staged the task's next
+  revision. The revision records:
+  - the changed files (added, modified, deleted) and the parts, components and assembly they touch;
+  - before and after for each part: tag, maker, material, volume, mass (`mechanics.toml`), size and DFM
+    counts;
+  - the assembly's DOF, errors and floating parts;
+  - the agent's notes `{part, what, why, mark}`;
+  - Gusset's checks of those notes: a changed part with no note, a note on a part that did not change,
+    and a mark of the user's that no note answers.
+  
+  The app renders each changed part alone, before and after, from one camera in a hidden OCCT view
+  (`app/task_report.py`). A turn that ends with unproposed or changed staging is proposed by Gusset
+  (marked "the agent did not describe these changes"). A task with nothing staged is forgotten.
+- **The report** is a card in the chat. Each revision gets its own card, and earlier revisions
+  collapse to one line. A card shows each part's before and after pictures, the agent's numbered notes,
+  the mass, size and DFM change, the assembly line, Gusset's warnings, and the links **Approve &
+  apply**, **Request changes…**, **Reject**, **Preview** and **Tasks tab**. The review links wait until
+  the agent's turn ends. A card shown during a turn moves below the agent's reply.
+- **Preview.** While a task is open, the viewport shows the sandbox's builds. A banner says "Previewing
+  T-n … not applied" and has a Show project / Preview T-n toggle. The UI acts on the shown project, so
+  an edit made while previewing joins the task.
+- **Apply.** Only the user's click applies a task, or the auto-apply switch (off by default). Apply
+  first checks that no file the task touches changed in the project since it opened. It then writes the
+  staged files as one history step (`kind="task"`, titled `T-n: <title>`), rebuilds, and rolls back if
+  something that built in the sandbox fails in the project. It copies the task's exports to `exports/`
+  and removes the sandbox. Undo and redo of that step mark the task Undone and Applied again
+  (`sync_history`). **Reject** removes the sandbox, and the project is unchanged.
+- **Markup** (`app/markup.py`). Request changes… previews the task, freezes the view (an offscreen
+  render at the window's pixels, since Qt cannot paint over the OCCT window) and opens the markup
+  dialog. The user draws circles, arrows, pen strokes and pins, labels A, B, … each with a note, and
+  adds an overall note. Gusset picks what lies under each mark in the live view at the same camera
+  (`ViewerCore.pick_refs`): faces as selection references, with a world point. The marks, the note
+  and the marked-up PNG are kept on the revision and sent to the agent as `<gusset-markup>`;
+  `view_markup` returns the picture and `get_task` returns the record. The agent revises the same task,
+  and `mark` on each note links a change to the mark it answers. Mark up on the view bar works without a
+  task: the marks go with a new request.
+- **Tasks tab.** It sits next to Agent and lists every task, newest first, with its status: Staging,
+  Proposed, Changes requested, Applied, Undone, Rejected or Failed. The selected task shows the request,
+  every revision with its pictures and the user's feedback, and its links. The auto-apply switch is
+  here too.
+- **The skill.** Gusset ships a Claude Code plugin (`src/gusset/agent/plugin/`) with the skill
+  `gusset:gusset-task` and loads it on every turn with `--plugin-dir`, with `--tools Skill`. It tells
+  the agent to plan one task, stage and check (`regen`, `dfm`, `check_assembly`), propose once with one
+  concrete note per change, reply in a few scratchpad-style lines, and revise the same task on
+  requested changes using the marks' faces. The system prompt tells the agent to use only Gusset's
+  skills.
+- Without the app (the standalone MCP server) there are no tasks: each change is applied directly as
+  one undoable step.
+- **Later PRs.** PR 2 adds part versions: the BREP saved per applied step and linked to its task, a
+  version timeline, and the viewer diff of one part with the assembly translucent, added and removed
+  material coloured, and pins from the geometric and feature diff. PR 3 adds the whole-task diff, with
+  every affected part shown before and after and the rest dimmed.
+
 ## Architecture
 
 - **UI process**: PySide6 window, panels, agent chat, OCCT viewer.
@@ -840,4 +909,7 @@ Each is its own task and pull request.
 6. **M6** Windows packaging and installers; release CI.
 7. **M7** Manufacturers: `made(by=...)`, maker data and DFM, Homegrown, compare and set maker (PR 1);
    live checks, quotes and carts with OSH Cut and RMFG, Get quote for the others (PR 2, done).
+8. **M8** Agent tasks (see "Agent tasks"): staged tasks, the report card, markup, the Tasks tab and the
+   gusset-task skill (PR 1, done); part versions and the annotated part diff (PR 2); the whole-task
+   diff (PR 3).
 8. **Mock parts**: `mock()`, the agent's `new_mock` / `lock_mock`, Mock… and Lock down… in the app.

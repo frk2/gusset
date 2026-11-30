@@ -6,7 +6,8 @@ runs it on the local frozen build. Every check starts the build's own executable
 the app and the ``claude`` CLI do:
 
   resources   version, ``gusset.data`` through importlib.resources (DFM data, the catalog index,
-              vendors), the bundled examples and license texts
+              vendors), the bundled examples and license texts, the agent's built-in skills (the plugin the
+              CLI loads with --plugin-dir)
   stock       every maker's stock: none ships (no stock_*.toml in gusset.data) and, with --fetch-stock, the
               first-use download of each maker with a downloader (OSH Cut, RMFG, SendCutSend) into a scratch
               maker data folder
@@ -85,8 +86,14 @@ def check_resources() -> tuple[bool, dict[str, Any]]:
         detail["sources"] = sources
         stock_ok = stock_ok and detail["license"] and any(s.startswith("gusset-") for s in sources) \
             and any(s.startswith("gmsh-") for s in sources)
+    from .agent.cli import PLUGIN_DIR
+
+    skills = sorted(p.parent.name for p in PLUGIN_DIR.glob("skills/*/SKILL.md"))
+    detail["agent_plugin"] = {"dir": str(PLUGIN_DIR), "manifest": (PLUGIN_DIR / ".claude-plugin" / "plugin.json").is_file(),
+                              "skills": skills}
     ok = ("catalog_demo" in examples and stock_ok and "catalog.toml" in names
-          and lic is not None and len(fams) > 20 and bool(bd_sizes))
+          and lic is not None and len(fams) > 20 and bool(bd_sizes)
+          and detail["agent_plugin"]["manifest"] and "gusset-task" in skills)
     return ok, detail
 
 

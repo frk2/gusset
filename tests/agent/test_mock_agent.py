@@ -11,7 +11,7 @@ from PySide6.QtCore import QSettings, Qt
 from gusset.app import window
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import click_point, open_window
+from tests.ui.helpers import approve_task, click_point, open_window
 
 pytestmark = pytest.mark.gl
 
@@ -151,6 +151,10 @@ def test_sheet_bracket_fixes_dfm_and_exports_dxf(qtbot, demo_project, fake_cli, 
     assert fixed["dfm"]["errors"] == 0 and fixed["provenance"]["tag"] == "SHEET"
     export = log["tool_calls"][4]["result"]
     assert [f["path"] for f in export["files"]] == ["exports/l_bracket-flat.dxf"]
+    # staged as a task: the part and its flat pattern reach the project when the user approves
+    assert not (demo_project / "parts" / "l_bracket.py").exists()
+    approve_task(qtbot, w)
+    assert (demo_project / "parts" / "l_bracket.py").is_file()
     assert (demo_project / "exports" / "l_bracket-flat.dxf").is_file()
     item = w.items["l_bracket"]
     assert item["dfm_summary"]["errors"] == 0 and "✓ DFM" in w.tree.tag_of("l_bracket")
@@ -178,6 +182,7 @@ def test_mount_bearing_and_shaft(qtbot, demo_project, fake_cli, evidence_dir):
     qtbot.waitUntil(lambda: bool(w.assembly) and "shaft_spin" in w.tree.joint_rows, timeout=30000)
     assert set(w.tree.instance_rows) == {"base_plate", "bearing", "shaft"}
     assert "REVOLUTE" in w.tree.joint_text("shaft_spin")
+    approve_task(qtbot, w)
     text = (demo_project / "assembly.py").read_text(encoding="utf-8")
     assert 'ASSEMBLY.revolute("shaft_spin", frame("bearing", "bore"), face("shaft", 8' in text
     assert "1 DOF; 0 interference" in w.agent.transcript_text()

@@ -15,6 +15,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 from ..agent.control import ControlServer
 from ..kernel.client import KernelClient
 from ..service import ProjectService, ServiceError
+from ..tasks import PROJECT_TOOLS, TaskError, TaskManager, is_mutating
 from .scene import items_from_results
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
@@ -63,11 +64,18 @@ class AppController(QObject):
     selectionChanged = Signal(list)
     toolCalled = Signal(str)
     jobDone = Signal(object, object)  # callback, result: run on the main thread
+    taskEvent = Signal(str, object)  # kind (opened, proposed, applied, rejected, changed, discarded), task
+    previewChanged = Signal(bool)  # the viewport shows the open task's staged project (True) or the project
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self.kernel = KernelClient()
-        self.service: ProjectService | None = None
+        self.project_service: ProjectService | None = None
+        self.tasks: TaskManager | None = None
+        self.previewing = False  # the viewport and the UI's edits are on the open task's sandbox
+        self.auto_apply = False
+        self._last_event: dict[str, dict[str, Any]] = {}  # "project" / "task" -> the last results event
+        self.report_renderer = None  # task_report.ReportRenderer, made on first use
         self.selection: list[dict[str, Any]] = []
         self.viewer = None  # OCCViewerWidget, set by the window
         # opens the in-app vendor browser (set by the window): vendor_browse(vendor, query, part_number)
@@ -81,15 +89,110 @@ class AppController(QObject):
         self.jobDone.connect(lambda fn, result: fn(result))
 
     # --------------------------------------------------------------- project
+    @property
+    def service(self) -> ProjectService | None:
+        """The service the UI acts on: the open task's sandbox while previewing it, else the project."""
+        if self.previewing and self.tasks is not None and self.tasks.open_id and self.tasks._sandbox is not None:
+            return self.tasks._sandbox
+        return self.project_service
+
+    @service.setter
+    def service(self, value: ProjectService | None) -> None:
+        self.project_service = value
+
     def open_project(self, root: str | Path) -> None:
         service = ProjectService(root, self.kernel)
-        service.listeners.append(self._on_results)
+        service.listeners.append(lambda ev: self._on_results(ev, "project"))
         service.bridge_listeners.append(self._on_bridge)
         service.selection_provider = lambda: list(self.selection)
-        self.service = service
+        self.project_service = service
+        self.previewing = False
+        self._last_event.clear()
+        tasks = TaskManager(service, auto_apply=self.auto_apply)
+        tasks.listeners.append(self._on_task)
+        tasks.sandbox_listeners.append(self._wire_sandbox)
+        tasks.renderer = lambda jobs: self.run_on_main(lambda: self._render_report(jobs), timeout=600.0)
+        self.tasks = tasks
         self.set_selection([])
         self.projectOpened.emit(service)
         self.regen_async()
+
+    def _wire_sandbox(self, sandbox: ProjectService) -> None:
+        sandbox.listeners.append(lambda ev: self._on_results(ev, "task"))
+        sandbox.bridge_listeners.append(self._on_bridge)
+        sandbox.selection_provider = lambda: list(self.selection)
+
+    def set_auto_apply(self, on: bool) -> None:
+        self.auto_apply = bool(on)
+        if self.tasks is not None:
+            self.tasks.auto_apply = self.auto_apply
+
+    # ------------------------------------------------------------------ tasks
+    def _on_task(self, kind: str, task: dict[str, Any]) -> None:
+        if kind == "opened":
+            self.set_preview(True)
+        elif kind in ("applied", "rejected", "discarded"):
+            self.set_preview(False)
+        self.taskEvent.emit(kind, task)
+
+    def set_preview(self, on: bool) -> None:
+        """Show the open task's staged project (and act on it from the UI) or the project. The sandbox
+        of a task left open by an earlier session is built on first preview."""
+        on = bool(on and self.tasks is not None and self.tasks.open_id)
+        if on and self.tasks._sandbox is None:
+            tasks = self.tasks
+
+            def ready(_sb) -> None:
+                self.set_preview(True)
+
+            self.run_async(tasks.sandbox, busy="Building the task's staged project…", on_done=ready)
+            return
+        changed = on != self.previewing
+        self.previewing = on
+        if changed:
+            self.previewChanged.emit(on)
+            event = self._last_event.get("task" if on else "project")
+            if event is not None:
+                self.resultsReady.emit(event)
+
+    def begin_turn(self, request: str) -> None:
+        if self.tasks is not None:
+            self.tasks.request = request
+            self.tasks.turn_active = True
+
+    def end_turn(self) -> None:
+        """The agent's turn ended: Gusset proposes what it staged and did not propose (on the pool)."""
+        tasks = self.tasks
+        if tasks is None:
+            return
+        if tasks.open_id is None:
+            tasks.turn_active = False
+            return
+        self.run_async(tasks.end_turn, busy="Preparing the task's report…")
+
+    def _render_report(self, jobs: list[dict[str, Any]]) -> dict[str, dict[str, bytes | None]]:
+        if self.report_renderer is None:
+            from .task_report import ReportRenderer
+
+            self.report_renderer = ReportRenderer()
+        return self.report_renderer.render(jobs)
+
+    def _task_tool(self, tool: str, args: dict[str, Any]) -> Any:
+        tasks = self.tasks
+        if tasks is None:
+            raise ServiceError("no project is open in Gusset")
+        try:
+            if tool == "propose_task":
+                return tasks.propose(args.get("title"), args.get("summary") or "", args.get("changes"))
+            if tool == "get_task":
+                return tasks.public(tasks.get(args.get("task")))
+            if tool == "view_markup":
+                import base64
+
+                return {"png_base64": base64.b64encode(tasks.markup_image(args.get("task"))).decode()}
+        except TaskError as exc:
+            raise ServiceError(str(exc)) from exc
+        raise ServiceError(f"unknown tool {tool!r}")
 
     def regen_async(self, parts: list[str] | None = None) -> None:
         service = self.service
@@ -107,14 +210,17 @@ class AppController(QObject):
 
         QThreadPool.globalInstance().start(_Job(job))
 
-    def _on_results(self, event: dict[str, Any]) -> None:
-        # Runs on whichever thread rebuilt; BREP reading is thread-safe.
+    def _on_results(self, event: dict[str, Any], source: str = "project") -> None:
+        # Runs on whichever thread rebuilt; BREP reading is thread-safe. A task's sandbox and the project
+        # both rebuild; the viewport shows the one being previewed.
         try:
-            event = dict(event, scene=items_from_results(event["items"], event.get("assembly")))
+            event = dict(event, scene=items_from_results(event["items"], event.get("assembly")), source=source)
         except Exception as exc:
             self.errorRaised.emit(f"could not load shapes: {exc}")
             return
-        self.resultsReady.emit(event)
+        self._last_event[source] = event
+        if (source == "task") == self.previewing:
+            self.resultsReady.emit(event)
 
     def _on_bridge(self, kind: str, payload: dict[str, Any]) -> None:
         {"proposed": self.bridgeProposed, "applied": self.bridgeApplied, "state": self.bridgeState}[kind].emit(payload)
@@ -156,9 +262,15 @@ class AppController(QObject):
     def call_tool(self, tool: str, args: dict[str, Any]) -> Any:
         """Entry point for the MCP server's calls (runs on the control server's thread)."""
         self.toolCalled.emit(tool)
-        service = self.service
+        service = self.project_service
         if service is None:
             raise ServiceError("no project is open in Gusset")
+        if tool in ("propose_task", "get_task", "view_markup"):
+            return self._task_tool(tool, args)
+        tasks = self.tasks
+        if tasks is not None and tool not in PROJECT_TOOLS:
+            # a change opens a task (or continues the open one); reads see the open task's staged project
+            service = tasks.ensure_open() if is_mutating(tool, args) else tasks.current()
         if tool == "get_selection":
             return {"selection": self.run_on_main(lambda: list(self.selection))}
         if tool == "render_view":
@@ -190,6 +302,8 @@ class AppController(QObject):
             prompt = self.consent_prompt
             allowed = bool(self.run_on_main(lambda: prompt(name, part), timeout=3600.0))
             service.set_live_consent(maker_id, allowed)
+            if self.project_service is not None and service is not self.project_service:
+                self.project_service.set_live_consent(maker_id, allowed)  # the user's answer is the project's
             if not allowed:
                 raise ServiceError(f"the user did not allow sending geometry to {name} for this project; "
                                    "use the built-in DFM (dfm, compare_makers) instead") from exc
@@ -250,5 +364,7 @@ class AppController(QObject):
         return saved
 
     def shutdown(self) -> None:
+        if self.report_renderer is not None:
+            self.report_renderer.close()
         self.control.close()
         self.kernel.close()

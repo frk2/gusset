@@ -98,6 +98,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
         self.stock_notes: dict[str, str] = {}  # part -> a maker stock change it rebuilt with (refresh_stock)
         self.assembly: dict[str, Any] | None = None
         self.listeners: list[Callable[[dict[str, Any]], None]] = []
+        self.history_listeners: list[Callable[[], None]] = []  # told after an undo or redo
         self._lock = threading.RLock()
         self.project = load_project(self.root)
         self.history = History(self.root)
@@ -372,6 +373,8 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
                     raise ServiceError(str(exc)) from exc
             out = self._rebuild_paths(paths)
             self.sync_bridge_applied()
+        for fn in list(self.history_listeners):
+            fn()
         key = "undone" if which == "undo" else "redone"
         return {key: done, "history": self.history.summary(10), **out}
 

@@ -71,6 +71,7 @@ scripts/stock_snapshot.py refreshes the test snapshots in tests/fixtures/stock/ 
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
   project.py        project folder format (and staging overlays), static part-header checks
   history.py        project history: undoable steps over several files, byte-for-byte
+  tasks.py          agent tasks: a change staged in a sandbox copy, proposed with notes, applied as one step
   bridge/           bridge context (context.py), part templates (templates.py), FE stiffness (stiffness.py,
                     kernel only, load cases from data/bridge.toml), propose/apply tools (tools.py)
   catalog/          the catalog: index (index.py, data/catalog.toml + catalog_index.json), search, Gusset's
@@ -85,10 +86,12 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   kernel/           worker process (runner.py, worker.py) and its client
   service.py        project operations shared by the app and the MCP tools
   part_import.py    import_part_step: a STEP the user designed becomes a made part (parts/<name>.py + .step)
-  agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel
+  agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel; plugin/: the
+                    agent's built-in skills (gusset:gusset-task), loaded with --plugin-dir
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
-                    panel (Ctrl+Shift+K), in-app vendor browser (Qt WebEngine) and Settings → Vendors, maker dialog and
+                    panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), markup
+                    (markup.py), in-app vendor browser (Qt WebEngine) and Settings → Vendors, maker dialog and
                     Settings → Manufacturers (maker_dialog.py), agent panel, controller, theme (theme.py: Ubuntu
                     orange on Linux, classic blue elsewhere) and transitions (motion.py)
   render.py         offscreen render CLI
@@ -163,6 +166,10 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   in `tests/assembly/cases.py`, and fires in `examples/assembly_problems`.
 - Every change to a project's files goes through `ProjectService.history` (a transaction is one
   undoable step); never write project files directly from a tool.
+- In the app, an agent change is a task (`tasks.py`): the agent's tools work on the open task's sandbox,
+  `propose_task` asks for review, and only the user's Approve (or their auto-apply setting) applies it.
+  There is no agent tool that applies, approves or rejects a task. A new agent tool that changes files is
+  mutating by default (`is_mutating`); a read-only one goes in `READ_TOOLS`.
 - A bridge variant builds in `.gusset/staging/` only and never changes a bought component. Bridge
   defaults (load, processes, screws) live in `data/bridge.toml`, material densities and moduli in
   `data/mechanics.toml`.

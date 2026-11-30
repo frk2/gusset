@@ -46,3 +46,23 @@ def assert_panel_reflows(panel) -> list[str]:
             if lab.isVisible() and lab.width() > 0:
                 assert lab.mapTo(body, lab.rect().topRight()).x() <= body.width(), f"{n}: {lab.text()[:30]!r} cut off"
     return shown
+
+
+def approve_task(qtbot, window, timeout: int = 60000) -> dict:
+    """Approve the agent's open task (as the card's Approve & apply does) and wait until it is applied."""
+    tasks = window.controller.tasks
+    qtbot.waitUntil(lambda: tasks.open_id is not None and tasks.get(tasks.open_id)["status"] == "proposed",
+                    timeout=timeout)
+    tid = tasks.open_id
+    window.task_action("approve", tid)
+    qtbot.waitUntil(lambda: tasks.get(tid)["status"] == "applied" and not window.controller.previewing, timeout=timeout)
+    return tasks.get(tid)
+
+
+def approve_if_open(qtbot, window, timeout: int = 120000) -> dict | None:
+    """After an agent turn: approve the task it staged, if it staged one (a turn that only answered opens none)."""
+    tasks = window.controller.tasks
+    qtbot.waitUntil(lambda: not tasks.turn_active and (tasks.open_id is None
+                                                       or tasks.get(tasks.open_id)["status"] == "proposed"),
+                    timeout=timeout)
+    return approve_task(qtbot, window, timeout) if tasks.open_id else None

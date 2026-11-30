@@ -88,6 +88,7 @@ def test_window_refreshes_stale_stock_on_start_and_rebuilds(qtbot, maker_dir, se
     joint frame that moved with the generic bend radius), every maker downloads in the background, the project
     rebuilds and the frame is back. A later refresh that changes the bracket's gauge says so."""
     from gusset import runtime
+    from gusset.app.capture import capture_window
     from tests.ui.helpers import open_window
 
     monkeypatch.setitem(stock.SOURCES, "oshcut", FixtureOshCut)
@@ -101,7 +102,7 @@ def test_window_refreshes_stale_stock_on_start_and_rebuilds(qtbot, maker_dir, se
     head = w.process_panel.header.text()
     assert "catalog not downloaded" in head and 'href="stock:refresh:oshcut"' in head
     assert any(f["rule"] == "assembly.frame_moved" for f in w.assembly["findings"])
-    w.grab().save(str(evidence_dir / "ui-stock-not-downloaded.png"))
+    capture_window(w, w.viewer, evidence_dir / "ui-stock-not-downloaded.png")
 
     monkeypatch.setenv(http.ORIGIN_ENV, server.url)  # back online: the panel's Refresh
     with qtbot.waitSignal(w.stock.finished, timeout=60000):
@@ -122,5 +123,5 @@ def test_window_refreshes_stale_stock_on_start_and_rebuilds(qtbot, maker_dir, se
     assert "is now 2 mm (was 2.032 mm)" in w.statusBar().currentMessage()
     w.tree.setCurrentItem(w.tree.rows["motor_bracket"])
     assert "stock changed: OSH Cut" in w.process_panel.header.text()
-    w.grab().save(str(evidence_dir / "ui-stock-gauge-changed.png"))
+    capture_window(w, w.viewer, evidence_dir / "ui-stock-gauge-changed.png")
     assert w.act_refresh_stock.text() == "Refresh all maker stock"

@@ -113,8 +113,8 @@ jobs:
           gusset version
           desktop-file-validate /usr/share/applications/gusset.desktop
           test -f /usr/share/icons/hicolor/256x256/apps/gusset.png
-          test -f /etc/apparmor.d/gusset-webengine
-          sudo aa-status 2>/dev/null | grep -q gusset-webengine && echo "AppArmor profile loaded" || echo "AppArmor profile not loaded on this runner"
+          test -f /etc/apparmor.d/gusset
+          sudo aa-status 2>/dev/null | grep gusset || echo "AppArmor profiles not loaded on this runner"
 
       - name: Smoke test the installed app (Xvfb, Mesa llvmpipe)
         env:

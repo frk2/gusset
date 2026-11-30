@@ -1,14 +1,21 @@
 # Gusset's in-app browser (Qt WebEngine) runs Chromium's sandbox, which needs unprivileged user
 # namespaces. Ubuntu 24.04 and later allow them only to programs with an AppArmor profile that says so,
-# as Ubuntu's own profiles do for Chrome and for the system QtWebEngineProcess. This profile allows
-# everything (like those) and only grants the user namespace to Gusset's bundled helper.
+# as Ubuntu's own profiles do for Chrome and the system QtWebEngineProcess. These profiles allow
+# everything (like those) and only grant the user namespace: to Gusset itself, whose browser process
+# creates the sandboxed zygote, and to its bundled helper.
 
 abi <abi/4.0>,
 include <tunables/global>
 
-profile gusset-webengine /opt/gusset/_internal/PySide6/Qt/libexec/QtWebEngineProcess flags=(unconfined) {
+profile gusset /opt/gusset/gusset flags=(unconfined) {
   userns,
 
   # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/gusset>
+}
+
+profile gusset-webengine /opt/gusset/_internal/PySide6/Qt/libexec/QtWebEngineProcess flags=(unconfined) {
+  userns,
+
   include if exists <local/gusset-webengine>
 }

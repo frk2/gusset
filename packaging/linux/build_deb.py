@@ -6,7 +6,7 @@ The package installs
     /opt/gusset/                        the frozen app (packaging/build.py)
     /usr/bin/gusset                     a link to /opt/gusset/gusset
     /usr/share/applications/gusset.desktop, the hicolor icons, the gusset.toml MIME type
-    /etc/apparmor.d/gusset-webengine    lets the in-app browser's helper use Chromium's sandbox
+    /etc/apparmor.d/gusset              lets the in-app browser use Chromium's namespace sandbox
     /usr/share/doc/gusset/              copyright (pointing at /opt/gusset/_internal/licenses), changelog
 
 Depends is computed: every shared library the bundle links to that it does not carry, mapped to its
@@ -116,7 +116,7 @@ def stage(root: Path) -> None:
     shutil.copy2(HERE / "gusset-mime.xml", mime / "gusset.xml")
     aa = root / "etc/apparmor.d"
     aa.mkdir(parents=True)
-    shutil.copy2(HERE / "apparmor-gusset", aa / "gusset-webengine")
+    shutil.copy2(HERE / "apparmor-gusset", aa / "gusset")
     doc = root / "usr/share/doc/gusset"
     doc.mkdir(parents=True)
     (doc / "copyright").write_text(
@@ -145,7 +145,7 @@ def control(root: Path, depends: list[str]) -> None:
         " Gusset is a desktop CAD built on build123d and Open CASCADE. An agent (your own Claude Code\n"
         " subscription through the claude CLI) builds parts for their manufacturing process, places bought\n"
         " components from the catalog and connects them with joints.\n", encoding="utf-8")
-    (debian / "conffiles").write_text("/etc/apparmor.d/gusset-webengine\n", encoding="utf-8")
+    (debian / "conffiles").write_text("/etc/apparmor.d/gusset\n", encoding="utf-8")
     for script in ("postinst", "prerm", "postrm"):
         shutil.copy2(HERE / script, debian / script)
         (debian / script).chmod(0o755)

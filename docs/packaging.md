@@ -95,8 +95,9 @@ code-signing certificate) removes the publisher warning; SmartScreen reputation 
 - **Wayland and X11.** OCCT's viewer needs an X11 window, so Gusset runs on xcb: on a Wayland session through
   XWayland, with the hardware GPU (Mesa or the NVIDIA driver's GLX). `QT_QPA_PLATFORM` overrides it.
 - **In-app browser sandbox.** Ubuntu 24.04+ restricts unprivileged user namespaces to programs with an AppArmor
-  profile, which Chromium's namespace sandbox needs. The package installs `/etc/apparmor.d/gusset-webengine`
-  (like Ubuntu's own profiles for Chrome and the system QtWebEngineProcess: unconfined, `userns`) and loads it.
+  profile, which Chromium's namespace sandbox needs. The package installs `/etc/apparmor.d/gusset` (like Ubuntu's
+  own profiles for Chrome and the system QtWebEngineProcess: unconfined, `userns`) for `/opt/gusset/gusset`, whose
+  browser process creates the sandboxed zygote, and for the bundled `QtWebEngineProcess`, and loads it.
   `gusset smoke --require-sandbox` reads Chromium's `chrome://sandbox` report; the release workflow requires
   the namespace and seccomp-BPF layers on the installed `.deb`. Without the profile (an unpacked package, the
   AppImage, or a run from a checkout) Chromium runs with seccomp-BPF only.

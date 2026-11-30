@@ -8,7 +8,8 @@
 #   kind        vendor (an online manufacturer) | homegrown (your own machines, see machines.toml)
 #   processes   the Gusset processes it makes; a part of another process is a provenance error
 #   stock       the stock file with its sheet gauges and tubes (stock_<id>.toml); `runtime = true`
-#               when Gusset downloads it on the user's machine instead of shipping it
+#               when Gusset downloads it on the user's machine instead of shipping it; `catalog_url`
+#               when the user can download a newer copy (Settings -> Manufacturers -> Update)
 #   ships_to    ISO country codes; location and lead_time are text for the comparison
 #   quote       live (an API checks and prices a part: api_url, after the user allows it for the project)
 #               | upload (the user uploads on the maker's site, upload_url; upload_files are the files
@@ -63,8 +64,7 @@ homepage = "https://sendcutsend.com"
 location = "Nevada, US"
 ships_to = ["US", "CA"]
 processes = ["sheet_metal", "machined"]
-stock = "stock_sendcutsend"
-runtime = true  # its terms bar reproducing the service; Gusset fetches its agent JSON on your machine
+stock = "stock_sendcutsend"  # generated from its public agent JSON (scripts/sendcutsend_stock.py)
 catalog_url = "https://app.sendcutsend.com/sendcutsend-catalog.json"
 specs_url = "https://app.sendcutsend.com/sendcutsend-specs.json"
 quote = "upload"
@@ -73,7 +73,7 @@ upload_files = { sheet_metal = ["step", "dxf"], machined = ["step"] }
 lead_time = "2-4 d cutting (+1-2 d per service); CNC 2-5 d"
 services = ["laser cutting", "waterjet", "CNC routing", "bending", "tapping", "countersinking", "PEM hardware",
             "dimple forming", "laser welding", "anodize", "powder coat", "plating", "CNC machining (6061)"]
-terms = "SendCutSend publishes JSON catalogs for agents (llms.txt) but has no quoting API; its terms bar reproducing the service without written permission."
+terms = "SendCutSend publishes JSON catalogs for agents (llms.txt), which Gusset's SendCutSend stock comes from; it has no quoting API."
 
 [maker.sendcutsend.machined]
 materials = ["6061-T6"]

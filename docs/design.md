@@ -575,7 +575,7 @@ Details, sizes and the Windows hand checks: `docs/packaging.md`; licenses: `docs
   that open in the user's browser, and Check again; Help ▸ Set up Claude Code. Never an API key. The rest of the
   app works without it. File ▸ Open example copies a bundled example to Documents/Gusset/examples.
 - **OSH Cut's stock list** is not redistributed (its terms neither allow nor forbid it): in an installed build
-  `stock_oshcut` is runtime stock like SendCutSend's (`data.runtime_stock()`), downloaded into the maker data
+  `stock_oshcut` is runtime stock (`data.runtime_stock()`), downloaded into the maker data
   folder on first start and on demand (Settings ▸ Refresh OSH Cut stock, or Manufacturers ▸ Update;
   `gusset/processes/oshcut.py`); a checkout keeps the snapshot.
 - **Release CI** (`.github/workflows/release.yml`): builds both, installs each on a fresh runner, smoke-tests the
@@ -605,7 +605,7 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   |---|---|---|---|
   | `oshcut` OSH Cut (US) | sheet, tube (round tube bending) | `stock_oshcut.toml` (its public MCP, `scripts/oshcut_stock.py`; each row's `id` is OSH Cut's material_sheet_id / material_tube_id) | live API |
   | `rmfg` RMFG (Fort Worth, US) | sheet, straight tube | `stock_rmfg.toml` (its public manufacturing rules, `scripts/rmfg_stock.py`): per gauge radius, K, flange, hole-to-bend (2 t + r from the tangent), max angle (120 deg, 95 deg from 2.54 mm), max bend length (tonnage); blank 1524 x 1206.5; each row's `id` is RMFG's catalog id | live API |
-  | `sendcutsend` SendCutSend (US, ships US/CA) | sheet, 6061 billet machining (7 x 7 x 12 in) | downloaded on the user's machine (below) | upload on its site |
+  | `sendcutsend` SendCutSend (US, ships US/CA) | sheet, 6061 billet machining (7 x 7 x 12 in) | `stock_sendcutsend.toml` (its public agent JSON, `scripts/sendcutsend_stock.py`; a newer copy can be downloaded, below) | upload on its site |
   | `jlccnc` JLCCNC (China) | machined, turned, sheet | `stock_jlccnc.toml`, numeric limits curated from its public guidelines (11 thicknesses, flange and hole-to-bend per thickness, 800 mm parts); machining envelope 1100 x 600 x 500, 5 axes, walls 0.8 metal / 1.5 plastic, its material list | upload on its site; account needed |
   | `jlc3dp` JLC3DP (China) | printed: SLA, MJF, SLS, FDM | build volume, wall and hole minimums and materials per technology | upload on its site; account needed |
   | `homegrown` Homegrown | every process, by machine | the user's shop | none |
@@ -620,7 +620,8 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   `maker`.
 - **Strict stock (D2).** At a vendor a gauge, tube or material it does not stock is an error
   (`sheet.gauge`, `tube.stock`, `maker.capability`), with the makers that do stock it; Homegrown and
-  parts without a maker warn. SendCutSend before its catalog is downloaded: an error that says so.
+  parts without a maker warn. A maker whose stock is downloaded only (OSH Cut in an installed build) before
+  it is downloaded: an error that says so.
 - **Rules.** New: `maker.capability` (the maker has the process, print technology, axes and material;
   a Homegrown shop has a machine for it: a mill, lathe, printer, brake or cutter, tube bender),
   `maker.size` (fits the maker's envelope or a shop machine, not below its smallest part),
@@ -636,13 +637,15 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   `GUSSET_HOMEGROWN` overrides), and a project's `gusset.toml` may carry its own
   `[[homegrown.machine]]` list, which replaces the user's for that project (the examples do, so they
   build the same everywhere). No price or lead time.
-- **SendCutSend's catalog (D6)** is not shipped (its terms bar reproducing the service): the user's
-  "Update SendCutSend catalog" (or `python -m gusset.makers update sendcutsend`) downloads its public
-  agent JSON (`sendcutsend-catalog.json`, `-specs.json`, a second apart as its llms.txt asks) and
-  converts the metal sheets into `<config>/makers/stock_sendcutsend.toml` (`GUSSET_MAKER_DATA`
-  overrides). Tests convert a synthetic fixture and never fetch (`GUSSET_NO_NETWORK`). JLC's numbers are
-  kept as numeric limits with their source URL and date; ask SendCutSend and JLC for written permission
-  before bundling more.
+- **SendCutSend's catalog (D6, changed 2026-11-30)** ships with Gusset: `scripts/sendcutsend_stock.py`
+  (run by hand) downloads its public agent JSON (`sendcutsend-catalog.json`, `-specs.json`, a second
+  apart as its llms.txt asks) and converts the metal sheets into `data/stock_sendcutsend.toml`. The
+  user's "Update SendCutSend catalog" (or `python -m gusset.makers update sendcutsend`) downloads a newer
+  copy into `<config>/makers/stock_sendcutsend.toml` (`GUSSET_MAKER_DATA` overrides), which replaces the
+  shipped one on that machine (`data.REFRESHABLE_STOCK`). Faraz decided not to ask SendCutSend or JLC for
+  written permission first ("it helps them sell"); SendCutSend's terms bar reproducing the service
+  without it. Tests convert a synthetic fixture and never fetch (`GUSSET_NO_NETWORK`). JLC's numbers are
+  numeric limits with their source URL and date.
 - **Project settings.** `gusset.toml [makers]`: `allowed` (the makers the project may use), `default`
   (a maker, or a table process -> maker, which tools use when none is named) and `ship_to` (an ISO
   country; shipping and duty notes). Validated on load.

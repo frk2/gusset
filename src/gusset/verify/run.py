@@ -26,8 +26,8 @@ Steps (each one a pytest group or a direct check):
               suggested joint as one step; STEP import in mm and inches, several solids, frames and spec;
               My library refuses a McMaster download; McMaster network code only in the API client and
               the in-app browser, which never scripts the page (a network guard and a source grep)
-  makers      every maker's data loads (OSH Cut, RMFG, JLCCNC built in; SendCutSend converted from a
-              synthetic fixture, never fetched); each maker's own tooling for one gauge; the ranking of
+  makers      every maker's data loads (OSH Cut, RMFG, JLCCNC, SendCutSend built in; a SendCutSend download
+              from a synthetic fixture, never fetched); each maker's own tooling for one gauge; the ranking of
               compare_makers; a part built at every maker in staging; set_maker as one undoable step;
               Homegrown shops (user and project); made(by=) required and checked; live checks, quotes
               and carts at OSH Cut and RMFG against local mocks (nothing sent before the user allows it,

@@ -56,11 +56,12 @@ src/gusset/
                     threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws);
                     viewer finishes (appearance.toml)
   makers/           manufacturers: the Maker interface (base.py), registry (built-ins + entry points), Homegrown
-                    shops (homegrown.py), compare_makers (compare.py), SendCutSend's runtime catalog
-                    (sendcutsend.py), live checks, quotes and carts (live.py: opt-in, cache, the one HTTP
+                    shops (homegrown.py), compare_makers (compare.py), SendCutSend's catalog conversion and
+                    download (sendcutsend.py), live checks, quotes and carts (live.py: opt-in, cache, the one HTTP
                     request; oshcut_api.py, rmfg_api.py), service tools (tools.py), CLI (python -m gusset.makers)
 scripts/oshcut_stock.py  regenerates data/stock_oshcut.toml from OSH Cut's public catalog (run by hand)
 scripts/rmfg_stock.py    regenerates data/stock_rmfg.toml from RMFG's public manufacturing rules (run by hand)
+scripts/sendcutsend_stock.py regenerates data/stock_sendcutsend.toml from SendCutSend's public agent JSON (by hand)
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
   project.py        project folder format (and staging overlays), static part-header checks
   history.py        project history: undoable steps over several files, byte-for-byte
@@ -112,8 +113,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
 - Makers are addons too (`src/gusset/makers/`, the `gusset.makers` entry point group); built-ins live in
   `data/makers.toml`. A maker's stock, tooling and limits are data (its stock file and makers.toml),
   never numbers in rule code. Do not edit `stock_rmfg.toml` by hand; rerun `scripts/rmfg_stock.py`.
-  SendCutSend's catalog is never committed or shipped: it is downloaded on the user's machine only when
-  they ask (`makers/sendcutsend.py`); tests use the synthetic fixture. OSH Cut's and RMFG's APIs are
+  Do not edit `stock_sendcutsend.toml` by hand; rerun `scripts/sendcutsend_stock.py`. A newer SendCutSend
+  catalog is downloaded on the user's machine only when they ask (`makers/sendcutsend.py`); tests use the
+  synthetic fixture. OSH Cut's and RMFG's APIs are
   reached only through `makers/live.py`'s `request()`, and only after the user allowed that maker for the
   project (`.gusset/makers/consent.json`; the agent never sets it). Only the user's click prepares a cart
   (`prepare_cart` is not an agent tool). Nothing places an order, checks out, pays, creates an account or

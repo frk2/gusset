@@ -232,6 +232,8 @@ class ShopPage(QWidget):
         self.table.setObjectName("shopTable")
         self.table.setHorizontalHeaderLabels(("Name", "Machine", "Specification"))
         self.table.verticalHeader().setVisible(False)
+        for col in (0, 1):
+            self.table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         lay.addWidget(self.table, 1)
@@ -332,6 +334,8 @@ class ManufacturerSettingsDialog(QDialog):
         self.overview.setObjectName("makersTable")
         self.overview.setHorizontalHeaderLabels(("Maker", "Makes", "Ships to", "Price", "Data", "Account"))
         self.overview.verticalHeader().setVisible(False)
+        for col in range(5):
+            self.overview.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.overview.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.overview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         page = QWidget()

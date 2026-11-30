@@ -112,7 +112,7 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     assert w.assembly["floating"] == [] and w.assembly["dof"]["total"] == 1
     assert {"bearing_block", "screw_m4x16_1", "screw_m4x16_2"} <= set(w.tree.instance_rows)
     assert "RIGID" in w.tree.joint_text("bearing_block_on_base_plate")
-    assert "bridge bearing → base_plate" in w.tree.history_text()
+    assert "bridge bearing → base_plate" in w.act_undo.text()
     assert w.act_undo.isEnabled() and w.act_undo.shortcut().toString() == "Ctrl+Z"
     assert "Applied B" in w.agent.transcript_text()
     frame_bridge(w)
@@ -123,7 +123,7 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     w.act_undo.trigger()
     qtbot.waitUntil(lambda: "bearing_block" not in w.items, timeout=120000)
     assert snapshot(project) == before
-    assert w.assembly["floating"] == ["bearing"] and "undone" in w.tree.history_text()
+    assert w.assembly["floating"] == ["bearing"] and "bridge bearing → base_plate" in w.act_redo.text()
     # every panel follows the undo: the DFM panel no longer shows the removed part, the checks are
     # the floating bearing's, and the cards can be applied again (the proposal is still valid)
     qtbot.waitUntil(lambda: cards["B"].apply.text() == "Apply", timeout=30000)

@@ -11,7 +11,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QLabel, QStyle, QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem, QWidget
 
 from .scene import TAG_COLORS, tag_group
-from .theme import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, DISABLED, ERROR, MUTE, OK, TEXT, WARN
+from .theme import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, ERROR, MUTE, OK, WARN
 
 ERROR_COLOR = ERROR
 AMBER = WARN
@@ -158,7 +158,6 @@ _SECTION_GLYPHS = {
     "PARTS": "M12 4l7 4v8l-7 4-7-4V8z M5 8l7 4 7-4 M12 12v8",
     "COMPONENTS": "M5 5h5v5H5z M14 5h5v5h-5z M5 14h5v5H5z M14 14h5v5h-5z",
     "NOT IN ASSEMBLY": "M10 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4 M11 13l8-8 M14 5h5v5",
-    "HISTORY": "M5 5v5h5 M5 10a7 7 0 1 1 1 7 M12 8v4l3 2",
 }
 
 
@@ -184,7 +183,6 @@ class ModelTree(QTreeWidget):
     itemActivated_ = Signal(str)  # part or component name
     instanceActivated = Signal(str)  # instance name
     jointActivated = Signal(str)  # joint name
-    historyActivated = Signal(int)  # history step id
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -199,13 +197,11 @@ class ModelTree(QTreeWidget):
         self.parts_root = QTreeWidgetItem(["PARTS"])
         self.components_root = QTreeWidgetItem(["COMPONENTS"])
         self.loose_root = QTreeWidgetItem(["NOT IN ASSEMBLY"])
-        self.history_root = QTreeWidgetItem(["HISTORY"])
         heading = QFont(self.font())
         heading.setPixelSize(12)
         heading.setBold(True)
         heading.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.7)
-        for root in (self.assembly_root, self.joints_root, self.parts_root, self.components_root, self.loose_root,
-                     self.history_root):
+        for root in (self.assembly_root, self.joints_root, self.parts_root, self.components_root, self.loose_root):
             root.setFlags(Qt.ItemFlag.ItemIsEnabled)
             root.setFont(0, heading)
             root.setIcon(0, _section_icon(_SECTION_GLYPHS[root.text(0)]))
@@ -215,10 +211,7 @@ class ModelTree(QTreeWidget):
         self.assembly_root.setHidden(True)
         self.joints_root.setHidden(True)
         self.loose_root.setHidden(True)
-        self.history_root.setHidden(True)
         self.loose: set[str] = set()
-        self.history_rows: dict[int, QTreeWidgetItem] = {}
-        self.history_labels: dict[int, QLabel] = {}
         self.rows: dict[str, QTreeWidgetItem] = {}
         self.labels: dict[str, QLabel] = {}
         self.instance_rows: dict[str, QTreeWidgetItem] = {}
@@ -351,37 +344,6 @@ class ModelTree(QTreeWidget):
         self.loose_root.setText(0, f"NOT IN ASSEMBLY  ({self.loose_root.childCount()})")
         self.loose_root.setHidden(not self.loose_root.childCount())
 
-    def set_history(self, summary: dict[str, Any] | None) -> None:
-        """History steps, newest first; undone ones (redo-able) are greyed."""
-        self.history_root.takeChildren()
-        self.history_rows.clear()
-        self.history_labels.clear()
-        steps = (summary or {}).get("steps") or []
-        self.history_root.setHidden(not steps)
-        for st in steps[:12]:
-            mark = "⎌" if st["applied"] else "↷"
-            color = TEXT if st["applied"] else DISABLED
-            files = ", ".join(st["files"][:3]) + (" …" if len(st["files"]) > 3 else "")
-            text = (f'<span style="color:{color}">{mark} <b>{st["id"]}</b> · {html.escape(st["title"])}</span><br>'
-                    f'<span style="color:{MUTE}; font-size:10px">{html.escape(files)}'
-                    f'{"" if st["applied"] else " · undone (Ctrl+Shift+Z redoes)"}</span>')
-            row = self._add_row(self.history_root, str(st["id"]), "history", text,
-                                f"{st['title']}\n{st.get('when', '')}\n" + "\n".join(st["files"]))
-            self.history_rows[st["id"]] = row
-            self.history_labels[st["id"]] = self.itemWidget(row, 0)
-        n = (summary or {}).get("count", 0)
-        self.history_root.setText(0, f"HISTORY  ({n} step{'s' if n != 1 else ''})")
-
-    def history_text(self) -> str:
-        from PySide6.QtGui import QTextDocument
-
-        out = []
-        for _id, label in self.history_labels.items():
-            d = QTextDocument()
-            d.setHtml(label.text())
-            out.append(d.toPlainText())
-        return "\n".join(out)
-
     @staticmethod
     def _row_html(item: dict[str, Any]) -> str:
         prov = item.get("provenance") or {}
@@ -424,8 +386,6 @@ class ModelTree(QTreeWidget):
             self.instanceActivated.emit(name)
         elif kind == "joint":
             self.jointActivated.emit(name)
-        elif kind == "history":
-            self.historyActivated.emit(int(name))
         else:
             self.itemActivated_.emit(name)
 

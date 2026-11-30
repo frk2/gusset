@@ -88,7 +88,8 @@ def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
     bar.setValue(0)
     assert buttons["preview"].y() >= browser.viewport().height()
 
-    QApplication.setActiveWindow(browser)
+    browser.activateWindow()
+    qtbot.waitUntil(browser.isActiveWindow)
     with qtbot.waitSignal(browser.reviewAction, check_params_cb=lambda a, t: (a, t) == ("taskdiff", "T-1")):
         buttons["taskdiff"].setFocus()
         qtbot.keyClick(buttons["taskdiff"], Qt.Key.Key_Space)

@@ -95,7 +95,33 @@ stock = ["Steel, 1020 DOM tube"]
 
 [material."1018 steel"]
 family = "steel"
-aliases = ["1018", "c1018", "12l14", "12l14 steel", "1045"]
+aliases = ["1018", "c1018", "12l14", "12l14 steel"]
+processes = ["machined", "turned"]
+
+[material."1045 steel"]
+family = "steel"
+aliases = ["1045", "c1045", "45# steel", "45 steel", "s45c"]
+processes = ["machined", "turned"]
+
+[material."G90 galvanized"]
+family = "steel"
+aliases = ["galvanized", "galvanized steel", "g90", "sgcc", "galvanised steel"]
+processes = ["sheet_metal"]
+stock = ["Steel, G90 Galvanized"]
+
+[material."430 stainless"]
+family = "stainless"
+aliases = ["430", "ss430", "430 magnetic", "stainless 430"]
+processes = ["sheet_metal"]
+
+[material."H59 brass"]
+family = "brass"
+aliases = ["h59", "cw617n", "c37700"]
+processes = ["machined", "turned"]
+
+[material."T2 copper"]
+family = "copper"
+aliases = ["copper", "t2", "c110", "c11000", "etp copper"]
 processes = ["machined", "turned"]
 
 [material."C360 brass"]
@@ -107,6 +133,36 @@ processes = ["machined", "turned"]
 family = "plastic"
 aliases = ["pom", "acetal", "delrin"]
 processes = ["machined", "turned"]
+
+[material."Polycarbonate"]
+family = "plastic"
+aliases = ["pc", "lexan", "polycarbonate"]
+processes = ["machined"]
+
+[material."PMMA"]
+family = "plastic"
+aliases = ["acrylic", "pmma", "plexiglass"]
+processes = ["machined"]
+
+[material."Nylon PA6"]
+family = "plastic"
+aliases = ["pa6", "nylon 6", "nylon pa6"]
+processes = ["machined", "turned"]
+
+[material."PA11"]
+family = "plastic"
+aliases = ["pa11", "nylon 11", "nylon pa11"]
+processes = ["printed"]
+
+[material."TPU"]
+family = "plastic"
+aliases = ["tpu", "flexible"]
+processes = ["printed"]
+
+[material."PEEK"]
+family = "plastic"
+aliases = ["peek"]
+processes = ["printed", "machined"]
 
 [material."PLA"]
 family = "plastic"

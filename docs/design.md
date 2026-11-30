@@ -19,6 +19,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Layout | Layout A: model tree left, viewport center, process/DFM panel under the viewport, agent panel docked right with selection chips. |
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
+| Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
 | Catalog | Built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators) and vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. The agent never browses a vendor's site. See "Vendors" and "McMaster-Carr rules". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
 
@@ -44,7 +45,7 @@ Made parts declare the process in the part file, before any geometry:
 ```python
 from gusset import made, SheetMetal
 PART = made(
-    process=SheetMetal(material="5052-H32", thickness=1.6),
+    by="oshcut", process=SheetMetal(material="5052-H32", thickness=1.6),
 )
 ```
 
@@ -73,7 +74,7 @@ order_as = { vendor = "mcmaster", search = "6000-2RS" }
 ```
 
 The model tree, the BOM export and the agent all show provenance: process tag
-(SHEET / TUBE / MACHINED / TURNED / PRINTED) for made parts, vendor and part number for
+(SHEET / TUBE / MACHINED / TURNED / PRINTED) and maker for made parts, vendor and part number for
 bought parts.
 
 ## Processes
@@ -549,6 +550,92 @@ browsing). Tests use a mock API with client-certificate TLS and a local stand-in
 any lookup of mcmaster.com, and the browser blocks McMaster's hosts in tests. Library parts may carry
 a McMaster search term or part number as plain text for ordering.
 
+## Manufacturers (M7)
+
+Researched and decided with Faraz on 2026-11-29 (the Scratchpad "Gusset manufacturers — design" has
+the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the interface,
+`registry.py`, `homegrown.py`, `compare.py`, `sendcutsend.py`, `tools.py` the service operations,
+`__main__.py` the CLI), data `data/makers.toml`, `data/machines.toml` and the stock files, UI
+`app/maker_dialog.py`.
+
+- **The maker controls the part.** `made(by=...)` is required (D1): a part without it, with an
+  unknown maker or with a maker that does not make its process is a provenance error, and the static
+  header check refuses a header without `by=`. The maker's stock (sheet gauges, tubes, the materials
+  it machines or prints), its tooling (inside bend radius and K-factor per gauge, minimum flange,
+  hole-to-bend distance, tube bend tooling) and its limits (largest blank, bend angle and length,
+  machine envelope and axes, print technologies and volumes, smallest part) are the part's DFM. A
+  builder made from a bare process (tests) has no maker and keeps OSH Cut's stock, as before.
+- **Makers.** Built in (`data/makers.toml`):
+
+  | | makes | data | price |
+  |---|---|---|---|
+  | `oshcut` OSH Cut (US) | sheet, tube (round tube bending) | `stock_oshcut.toml` (its public MCP, `scripts/oshcut_stock.py`) | live API (PR 2) |
+  | `rmfg` RMFG (Fort Worth, US) | sheet, straight tube | `stock_rmfg.toml` (its public manufacturing rules, `scripts/rmfg_stock.py`): per gauge radius, K, flange, hole-to-bend (2 t + r from the tangent), max angle (120 deg, 95 deg from 2.54 mm), max bend length (tonnage); blank 1524 x 1206.5 | live API (PR 2) |
+  | `sendcutsend` SendCutSend (US, ships US/CA) | sheet, 6061 billet machining (7 x 7 x 12 in) | downloaded on the user's machine (below) | upload on its site |
+  | `jlccnc` JLCCNC (China) | machined, turned, sheet | `stock_jlccnc.toml`, numeric limits curated from its public guidelines (11 thicknesses, flange and hole-to-bend per thickness, 800 mm parts); machining envelope 1100 x 600 x 500, 5 axes, walls 0.8 metal / 1.5 plastic, its material list | upload on its site; account needed |
+  | `jlc3dp` JLC3DP (China) | printed: SLA, MJF, SLS, FDM | build volume, wall and hole minimums and materials per technology | upload on its site; account needed |
+  | `homegrown` Homegrown | every process, by machine | the user's shop | none |
+
+  Each has its location, ships-to countries, lead time, services, terms and, for JLC, the published
+  US import duty per process and material family (35-90 %), shown as a note on landed cost.
+- **Stock per maker** (`processes/data.py`): every stock row carries its maker; a stock file's
+  `link` attaches its rows to a Gusset material (so "5052-H32" has OSH Cut's, RMFG's, JLCCNC's and
+  SendCutSend's 5052, each row with its maker), and linked vendor-named materials are not listed on
+  their own. `sheet_limits(material, t, maker)` and `tube_stock(..., maker)` use only that maker's rows
+  (and the project's rows that name no maker, or it). The project's `materials.toml` rows may name a
+  `maker`.
+- **Strict stock (D2).** At a vendor a gauge, tube or material it does not stock is an error
+  (`sheet.gauge`, `tube.stock`, `maker.capability`), with the makers that do stock it; Homegrown and
+  parts without a maker warn. SendCutSend before its catalog is downloaded: an error that says so.
+- **Rules.** New: `maker.capability` (the maker has the process, print technology, axes and material;
+  a Homegrown shop has a machine for it: a mill, lathe, printer, brake or cutter, tube bender),
+  `maker.size` (fits the maker's envelope or a shop machine, not below its smallest part),
+  `sheet.bend_angle`, `sheet.bend_length`, `sheet.blank_size`. Changed: `sheet.hole_to_bend` and
+  `sheet.hole_to_edge` take the maker's distance per gauge, `tube.bend_tooling` knows RMFG bends no tube
+  and a Homegrown bender's dies, the machined wall minimum and a print technology's wall minimum come
+  from a vendor, and a printed part prints on the maker's printer for its technology. Each fires in
+  `examples/dfm_violations` (`maker_block`, `sheet_rmfg_channel`, `sheet_jlccnc_panel`).
+- **Homegrown (D3)** is the user's own shop: machines from templates in `data/machines.toml`
+  (Bridgeport Series I, Tormach PCNC 1100 / 1500MX, JET 13 x 40 and 9 x 20 lathes, Voron 2.4 and Trident,
+  Bambu X1, Prusa MK4, Form 3, a box brake, a plasma table, a manual tube bender) with any value
+  overridden. Per user in `<config>/homegrown.toml` (Settings -> Manufacturers -> Homegrown;
+  `GUSSET_HOMEGROWN` overrides), and a project's `gusset.toml` may carry its own
+  `[[homegrown.machine]]` list, which replaces the user's for that project (the examples do, so they
+  build the same everywhere). No price or lead time.
+- **SendCutSend's catalog (D6)** is not shipped (its terms bar reproducing the service): the user's
+  "Update SendCutSend catalog" (or `python -m gusset.makers update sendcutsend`) downloads its public
+  agent JSON (`sendcutsend-catalog.json`, `-specs.json`, a second apart as its llms.txt asks) and
+  converts the metal sheets into `<config>/makers/stock_sendcutsend.toml` (`GUSSET_MAKER_DATA`
+  overrides). Tests convert a synthetic fixture and never fetch (`GUSSET_NO_NETWORK`). JLC's numbers are
+  kept as numeric limits with their source URL and date; ask SendCutSend and JLC for written permission
+  before bundling more.
+- **Project settings.** `gusset.toml [makers]`: `allowed` (the makers the project may use), `default`
+  (a maker, or a table process -> maker, which tools use when none is named) and `ship_to` (an ISO
+  country; shipping and duty notes). Validated on load.
+- **Choosing (D7).** `compare_makers(process, material, thickness | profile/size/wall | technology)`
+  before geometry reads each maker's stock and tooling; `compare_makers(part=...)` also builds the part
+  at every maker in `.gusset/staging/makers/<maker>/` (an overlay; `parts/` never changes) and adds its
+  real DFM. Rows have a verdict (ok, check, no), stock, tooling, DFM, price mode, lead time, shipping,
+  duty and notes, best first. The agent settles the maker with the process, before geometry, in this
+  order: can make it -> ships to the user -> landed cost -> lead time -> fewer makers per assembly; it
+  never changes a part's maker without asking. `set_maker(part, maker)` rewrites `by=` as one history
+  step and rebuilds (DFM before and after). Bridge templates write the project's default maker for the
+  process, else the first maker that makes it in that material.
+- **UI.** The tree shows "OSH Cut · 5052-H32 · 1.6 mm"; the process panel's maker chip ("OSH Cut ▾")
+  opens the maker dialog (a row per maker with verdict, stock, tooling or machines, DFM there, price
+  mode, lead time and notes; "Use <maker>" switches it, one undoable step); Settings -> Manufacturers
+  lists the makers with their data (built in with its date, downloaded, not downloaded) and edits the
+  Homegrown shop. The BOM has a maker column, groups made parts by maker and names the maker that presses
+  PEM hardware.
+- **Agent tools**: `makers`, `compare_makers`, `set_maker`, and `materials(query, process, maker=)`.
+
+PR 2 (live): OSH Cut's DFM check and cart quote and RMFG's quote through their public APIs, behind a
+per-project opt-in asked on first use (D4: geometry leaves the machine only then); results cached in
+`.gusset/makers/<maker>/` by the part's hash and marked stale when it changes; "Prepare cart" only on
+the user's click, opening the maker's cart page (Gusset never checks out or pays; RMFG's project key in
+the OS keyring); "Get quote ↗" for SendCutSend and JLC exports the file they take and opens their upload
+page for the user (D5). Mock servers in tests.
+
 ## Architecture
 
 - **UI process**: PySide6 window, panels, agent chat, OCCT viewer.
@@ -574,3 +661,5 @@ Each is its own task and pull request.
 5. **M5** Catalog: bd_warehouse library and Gusset's generators (ISO 15 bearings), vendor addons
    (McMaster-Carr in-app browser and API), STEP import, own STEP library.
 6. **M6** Windows packaging and installers; release CI.
+7. **M7** Manufacturers: `made(by=...)`, maker data and DFM, Homegrown, compare and set maker (PR 1);
+   live checks, quotes and carts with OSH Cut and RMFG, Get quote for the others (PR 2).

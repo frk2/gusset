@@ -58,6 +58,7 @@ class Project:
     name: str
     units: str = "mm"
     defaults: dict[str, Any] = field(default_factory=dict)
+    makers: dict[str, Any] = field(default_factory=dict)  # [makers]: allowed, default, ship_to
     parts: list[PartFile] = field(default_factory=list)
     components: list[ComponentDir] = field(default_factory=list)
     overlay: Path | None = None  # a staging folder whose files stand in for the project's
@@ -138,7 +139,9 @@ def load_project(root: str | Path, overlay: str | Path | None = None) -> Project
     if not isinstance(defaults, dict):
         raise ProjectError(f"{PROJECT_FILE}: [defaults] must be a table")
 
-    project = Project(root=root, name=name.strip(), units=units, defaults=defaults)
+    makers = parse_makers(config, PROJECT_FILE)
+
+    project = Project(root=root, name=name.strip(), units=units, defaults=defaults, makers=makers)
     if project.parts_dir.is_dir():
         for path in sorted(project.parts_dir.glob("*.py")):
             if path.stem.startswith("_"):
@@ -195,6 +198,59 @@ def load_component(path: Path) -> ComponentDir:
     return comp
 
 
+def parse_makers(config: dict[str, Any], where: str = PROJECT_FILE) -> dict[str, Any]:
+    """Validate ``[makers]`` (``allowed`` maker ids, ``default`` a maker id or a table of process ->
+    maker id, ``ship_to`` an ISO country code) and ``[homegrown]`` (the project's own shop) of a
+    gusset.toml. Returns ``{"allowed": [...] | None, "default": {process: id}, "ship_to": str | None}``."""
+    from .makers import registry
+    from .makers.base import MakerError
+    from .makers.homegrown import resolve
+
+    table = config.get("makers", {})
+    if not isinstance(table, dict):
+        raise ProjectError(f"{where}: [makers] must be a table")
+    bad = set(table) - {"allowed", "default", "ship_to"}
+    if bad:
+        raise ProjectError(f"{where}: [makers] unknown key(s) {', '.join(sorted(bad))} (allowed, default, ship_to)")
+    known = registry.ids()
+
+    def check(mid: Any, what: str) -> str:
+        if not isinstance(mid, str) or registry.get(mid) is None:
+            raise ProjectError(f"{where}: [makers] {what} {mid!r} is not a maker; makers: {', '.join(known)}")
+        return mid.strip().lower()
+
+    allowed = table.get("allowed")
+    if allowed is not None:
+        if not isinstance(allowed, list) or not allowed:
+            raise ProjectError(f"{where}: [makers] allowed must be a list of maker ids")
+        allowed = [check(m, "allowed") for m in allowed]
+    default: dict[str, str] = {}
+    raw = table.get("default")
+    if isinstance(raw, str):
+        m = registry.get(check(raw, "default"))
+        default = {p: m.id for p in m.processes}
+    elif isinstance(raw, dict):
+        for proc, mid in raw.items():
+            m = registry.get(check(mid, f"default.{proc}"))
+            if not m.offers(proc):
+                raise ProjectError(f"{where}: [makers] default.{proc} = {mid!r}: {m.name} does not make {proc}")
+            default[proc] = m.id
+    elif raw is not None:
+        raise ProjectError(f"{where}: [makers] default must be a maker id or a table of process = maker id")
+    ship_to = table.get("ship_to")
+    if ship_to is not None and not (isinstance(ship_to, str) and len(ship_to.strip()) == 2):
+        raise ProjectError(f"{where}: [makers] ship_to must be a two-letter country code such as \"US\"")
+    hg = config.get("homegrown")
+    if hg is not None:
+        if not isinstance(hg, dict) or set(hg) - {"machine"}:
+            raise ProjectError(f"{where}: [homegrown] takes [[homegrown.machine]] tables only")
+        try:
+            resolve(hg.get("machine", []), f"{where} [homegrown]")
+        except MakerError as e:
+            raise ProjectError(str(e)) from e
+    return {"allowed": allowed, "default": default, "ship_to": ship_to.strip().upper() if ship_to else None}
+
+
 # ------------------------------------------------------------- static part checks
 
 
@@ -244,7 +300,14 @@ def check_part_source(source: str, *, where: str = "part") -> None:
             break
     if part_index is None:
         raise ProvenanceError(
-            f"{where}: missing provenance header; add `PART = made(process=...)` at the top of the file"
+            f"{where}: missing provenance header; add `PART = made(by=..., process=...)` at the top of the file"
+        )
+    call = tree.body[part_index].value
+    if not any(k.arg == "by" for k in call.keywords) and not any(k.arg is None for k in call.keywords):
+        raise ProvenanceError(
+            f"{where}: line {call.lineno}: the provenance header names no maker; add `by=\"<maker>\"` "
+            "(oshcut, rmfg, sendcutsend, jlccnc, jlc3dp or homegrown), e.g. "
+            "`PART = made(by=\"oshcut\", process=SheetMetal(...))`"
         )
     for node in tree.body[:part_index]:
         if not _is_header_safe(node):

@@ -5,13 +5,13 @@ from gusset.provenance import parse_bought
 
 
 def test_made_parts_carry_process_tag():
-    assert made(process=SheetMetal(material="5052-H32", thickness=1.5)).tag == "SHEET"
-    assert made(process=Machined(material="6061-T6")).tag == "MACHINED"
-    assert made(process=Turned(material="303", bar_diameter=12)).tag == "TURNED"
-    assert made(process=Printed(material="PETG")).tag == "PRINTED"
-    assert made(process=Tube(material="4130", profile="round", size=25.4, wall=1.651)).tag == "TUBE"
-    assert made(process=Tube(material="A500", profile="rectangular", size=(76.2, 50.8), wall=3.048)).tag == "TUBE"
-    assert made(process=Tube(material="Ti 6Al-4V", profile="custom")).tag == "TUBE"
+    assert made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=1.5)).tag == "SHEET"
+    assert made(by="jlccnc", process=Machined(material="6061-T6")).tag == "MACHINED"
+    assert made(by="homegrown", process=Turned(material="303", bar_diameter=12)).tag == "TURNED"
+    assert made(by="homegrown", process=Printed(material="PETG")).tag == "PRINTED"
+    assert made(by="oshcut", process=Tube(material="4130", profile="round", size=25.4, wall=1.651)).tag == "TUBE"
+    assert made(by="oshcut", process=Tube(material="A500", profile="rectangular", size=(76.2, 50.8), wall=3.048)).tag == "TUBE"
+    assert made(by="oshcut", process=Tube(material="Ti 6Al-4V", profile="custom")).tag == "TUBE"
 
 
 def test_every_process_names_its_material():
@@ -25,11 +25,34 @@ def test_every_process_names_its_material():
 
 
 def test_made_to_dict_has_process_parameters():
-    d = made(process=Machined(material="6061-T6", stock=(10, 20, 30)), description="x").to_dict()
+    d = made(by="jlccnc", process=Machined(material="6061-T6", stock=(10, 20, 30)), description="x").to_dict()
     assert d == {
         "kind": "made", "description": "x", "process": "machined", "tag": "MACHINED",
         "material": "6061-T6", "stock": (10, 20, 30), "axes": 3, "min_tool_diameter": 3.0,
+        "maker": "jlccnc", "maker_name": "JLCCNC", "maker_kind": "vendor",
     }
+
+
+def test_made_requires_a_maker_that_makes_the_process():
+    sheet = SheetMetal(material="5052-H32", thickness=1.6)
+    with pytest.raises(ProvenanceError, match="made\\(by=...\\) is required"):
+        made(process=sheet)
+    with pytest.raises(ProvenanceError, match="no such maker"):
+        made(by="acme", process=sheet)
+    with pytest.raises(ProvenanceError, match="JLC3DP does not make sheet metal"):
+        made(by="jlc3dp", process=sheet)
+    with pytest.raises(ProvenanceError, match="does not make tube"):
+        made(by="sendcutsend", process=Tube(material="4130", profile="round", size=25.4, wall=1.651))
+    assert made(by="RMFG", process=sheet).maker == "rmfg"
+    assert made(by="homegrown", process=sheet).maker == "homegrown"  # its machines are checked by DFM
+
+
+def test_static_header_check_needs_a_maker():
+    from gusset.project import check_part_source
+
+    with pytest.raises(ProvenanceError, match="names no maker"):
+        check_part_source("PART = made(process=SheetMetal(material='5052', thickness=1))\nresult = 1\n")
+    check_part_source("PART = made(by='oshcut', process=SheetMetal(material='5052', thickness=1))\nresult = 1\n")
 
 
 @pytest.mark.parametrize(
@@ -52,7 +75,7 @@ def test_made_to_dict_has_process_parameters():
 )
 def test_invalid_process_parameters_are_errors(process):
     with pytest.raises(ProvenanceError):
-        made(process=process())
+        made(by="homegrown", process=process())
 
 
 def test_made_requires_a_process():

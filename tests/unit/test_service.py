@@ -83,7 +83,7 @@ def test_materials_lookup(service):
 
 TI_PART = '''from build123d import *
 from gusset import made, SheetMetal
-PART = made(process=SheetMetal(material="ti64", thickness=1.0))
+PART = made(by="oshcut", process=SheetMetal(material="ti64", thickness=1.0))
 sm = PART.builder()
 base = sm.base_flange(Rectangle(40, 30, align=(Align.MAX, Align.CENTER)))
 sm.edge_flange(base, "+x", length=20)

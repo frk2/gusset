@@ -135,7 +135,9 @@ class VariantCard(QFrame):
         body = QVBoxLayout()
         body.setSpacing(1)
         process = PROCESS_NAMES.get(variant.get("process") or "", variant.get("process") or "")
-        head = QLabel(f"{tag_html(tag)}&nbsp; <b>{html.escape(process)}</b>")
+        maker = variant.get("maker")
+        head = QLabel(f"{tag_html(tag)}&nbsp; <b>{html.escape(process)}</b>"
+                      + (f"<span style='color:#6b6860'> · {html.escape(maker)}</span>" if maker else ""))
         head.setTextFormat(Qt.TextFormat.RichText)
         body.addWidget(head)
         desc = variant.get("description") or variant.get("error") or ""

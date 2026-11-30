@@ -95,7 +95,7 @@ def test_tree_click_selects_body(qtbot, demo_project, fake_cli):
 def test_part_error_is_shown_not_crashing(qtbot, demo_project, fake_cli):
     (demo_project / "parts" / "zz_broken.py").write_text(
         "from build123d import *\nfrom gusset import made, Printed\n"
-        "PART = made(process=Printed(material='PLA'))\nresult = Box(1, 1, 1).nope()\n"
+        "PART = made(by='homegrown', process=Printed(material='PLA'))\nresult = Box(1, 1, 1).nope()\n"
     )
     w = MainWindowWithBroken = open_window(qtbot, demo_project)  # noqa: F841
     qtbot.waitUntil(lambda: "zz_broken" in w.items, timeout=30000)

@@ -234,17 +234,27 @@ TAGS = {cls.kind: cls.tag for cls in PROCESSES.values()}
 
 @dataclass(frozen=True)
 class MadePart:
-    """Provenance of a made part, declared in its part file."""
+    """Provenance of a made part, declared in its part file: its process and its maker (who makes
+    it: a vendor such as "oshcut", or "homegrown" for the user's own shop)."""
 
     process: Process
     description: str = ""
+    maker: str | None = None
 
     @property
     def tag(self) -> str:
         return self.process.tag
 
     def to_dict(self) -> dict[str, Any]:
-        return {"kind": "made", "description": self.description, **self.process.to_dict()}
+        out = {"kind": "made", "description": self.description, **self.process.to_dict()}
+        if self.maker:
+            from .makers import registry
+
+            m = registry.get(self.maker)
+            out["maker"] = self.maker
+            out["maker_name"] = m.name if m else self.maker
+            out["maker_kind"] = m.kind if m else None
+        return out
 
     def builder(self):
         """The builder of this part's process (``SheetMetalBuilder``, ``TubeBuilder``,
@@ -255,10 +265,14 @@ class MadePart:
         return builder_for(self)
 
 
-def made(process: Process, description: str = "") -> MadePart:
-    """Declare a made part. Call it at the top of a part file::
+def made(process: Process, description: str = "", *, by: str | None = None) -> MadePart:
+    """Declare a made part and its maker. Call it at the top of a part file::
 
-        PART = made(process=Machined(material="6061-T6"))
+        PART = made(by="jlccnc", process=Machined(material="6061-T6"))
+
+    ``by`` is required: a maker id (``oshcut``, ``rmfg``, ``sendcutsend``, ``jlccnc``, ``jlc3dp``,
+    ``homegrown`` or an addon's) that makes this process. The maker's stock, tooling and limits
+    define the part's DFM.
     """
     _require(
         isinstance(process, Process) and type(process) is not Process,
@@ -266,7 +280,17 @@ def made(process: Process, description: str = "") -> MadePart:
     )
     process.validate()
     _require(isinstance(description, str), "made(description=...) must be a string")
-    return MadePart(process=process, description=description)
+    from .makers import registry
+
+    makers_for = [m.id for m in registry.for_process(process.kind)]
+    _require(isinstance(by, str) and by.strip() != "",
+             f"made(by=...) is required: who makes this part ({process.kind} makers: {', '.join(makers_for)})")
+    maker = registry.get(by)
+    _require(maker is not None, f"made(by={by!r}): no such maker; {process.kind} makers: {', '.join(makers_for)}")
+    _require(maker.offers(process.kind),
+             f"made(by={by!r}): {maker.name} does not make {process.kind.replace('_', ' ')} parts; "
+             f"{process.kind} makers: {', '.join(makers_for)}")
+    return MadePart(process=process, description=description, maker=maker.id)
 
 
 # ------------------------------------------------------------------------- bought

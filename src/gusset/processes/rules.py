@@ -26,23 +26,31 @@ _RULES = [
     Rule("common.material", "common", "Known material", "warning",
          "The material is in Gusset's material data (materials.toml, the OSH Cut stock catalog or the "
          "project's materials.toml), so its limits apply (otherwise generic limits are used)."),
+    Rule("maker.capability", "common", "The maker makes it", "error",
+         "The part's maker (made(by=...)) has the process, print technology, axes and material for it: a "
+         "vendor's machining and printing materials (makers.toml), a Homegrown shop's machines."),
+    Rule("maker.size", "common", "Fits the maker's machines", "error",
+         "The part fits the maker's envelope or a Homegrown machine (mill travel, lathe swing and length, "
+         "printer volume) and is not below the maker's smallest part."),
     # sheet metal
     Rule("sheet.uniform_thickness", "sheet_metal", "Uniform thickness", "error",
          "Every flat face of the folded part is exactly the declared sheet thickness from its opposite face."),
-    Rule("sheet.gauge", "sheet_metal", "Stock gauge", "warning",
-         "The thickness is a stock gauge of the material, within the gauge's tolerance (OSH Cut stock or the "
-         "project's materials.toml)."),
+    Rule("sheet.gauge", "sheet_metal", "Stock gauge", "error",
+         "The thickness is a stock gauge of the material at the part's maker, within the gauge's tolerance "
+         "(the maker's stock or the project's materials.toml). A vendor cannot make stock it lacks (error); "
+         "Homegrown and parts without data warn."),
     Rule("sheet.bendable", "sheet_metal", "Gauge can be bent", "error",
-         "A part with bends uses a gauge the press brake bends (OSH Cut does not bend every gauge, for example "
+         "A part with bends uses a gauge the maker's press brake bends (not every gauge bends, for example "
          "armor plate or the thickest aluminum)."),
     Rule("sheet.bend_radius", "sheet_metal", "Minimum bend radius", "error",
          "Each bend's inside radius is at least the radius the gauge's tooling makes (>= t without gauge data)."),
     Rule("sheet.bend_relief", "sheet_metal", "Bend relief", "error",
          "A bend that ends inside the sheet has a relief cut at that end, at least t wide and past the bend line."),
     Rule("sheet.hole_to_bend", "sheet_metal", "Hole to bend distance", "error",
-         "Holes and cut-outs keep >= 2.5 t from the bend line of every adjacent bend, or they distort."),
+         "Holes and cut-outs keep the maker's distance from every adjacent bend line (its gauge data, e.g. "
+         "RMFG 2 t + r, SendCutSend half the die; >= 2.5 t without data), or they distort."),
     Rule("sheet.hole_to_edge", "sheet_metal", "Hole to edge distance", "warning",
-         "Holes keep >= 1 t from the part's outer edge."),
+         "Holes keep the gauge's minimum (>= 1 t without data) from the part's outer edge."),
     Rule("sheet.flange_length", "sheet_metal", "Minimum flange length", "error",
          "Each flange is long enough for the press brake die (the gauge's minimum flange; >= 4 t + inside "
          "radius without gauge data; longer for bends past 90 deg)."),
@@ -52,15 +60,24 @@ _RULES = [
     Rule("sheet.pem", "sheet_metal", "PEM hardware", "error",
          "Self-clinching hardware is a known part, the sheet is thick enough for it and its hole keeps the "
          "minimum centreline-to-edge distance."),
+    Rule("sheet.bend_angle", "sheet_metal", "Maximum bend angle", "error",
+         "Each bend is at most the maker's largest bend angle for the gauge (RMFG 120 deg below 2.54 mm, "
+         "95 deg from it; SendCutSend 130 deg)."),
+    Rule("sheet.bend_length", "sheet_metal", "Maximum bend length", "error",
+         "Each bend line is at most the maker's longest bend for the gauge (press width and tonnage)."),
+    Rule("sheet.blank_size", "sheet_metal", "Fits the largest blank", "error",
+         "The flat blank fits the maker's largest sheet for the gauge, either way round."),
     Rule("sheet.flat_pattern", "sheet_metal", "Flat pattern", "error",
          "The flat blank, unfolded from the bends and K-factor, does not overlap itself; its size and bend "
          "deductions are reported as a note."),
     # tube
-    Rule("tube.stock", "tube", "Stock tube", "warning",
-         "The profile, size and wall are a stock tube of the material (OSH Cut stock or the project's "
-         "materials.toml); a custom section is noted."),
+    Rule("tube.stock", "tube", "Stock tube", "error",
+         "The profile, size and wall are a stock tube of the material at the part's maker (its stock or the "
+         "project's materials.toml); a vendor cannot make stock it lacks (error), Homegrown warns; a custom "
+         "section is noted."),
     Rule("tube.bend_tooling", "tube", "Bend tooling", "error",
-         "Each bend uses a centreline radius the stock tube has rotary-draw tooling for (round tube only)."),
+         "Each bend uses a centreline radius the maker has rotary-draw tooling for on that stock tube (round "
+         "tube only; RMFG bends no tube)."),
     Rule("tube.bend_spacing", "tube", "Straight between bends", "error",
          "Straights between bends and at both ends are at least the tooling's minimum (1.5 D without tooling "
          "data), so the bender can clamp."),

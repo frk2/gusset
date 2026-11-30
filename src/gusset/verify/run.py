@@ -26,6 +26,11 @@ Steps (each one a pytest group or a direct check):
               suggested joint as one step; STEP import in mm and inches, several solids, frames and spec;
               My library refuses a McMaster download; McMaster network code only in the API client and
               the in-app browser, which never scripts the page (a network guard and a source grep)
+  makers      every maker's data loads (OSH Cut, RMFG, JLCCNC built in; SendCutSend converted from a
+              synthetic fixture, never fetched); each maker's own tooling for one gauge; the ranking of
+              compare_makers; a part built at every maker in staging; set_maker as one undoable step;
+              Homegrown shops (user and project); made(by=) required and checked; no code but the
+              SendCutSend updater reaches a maker
   vendors     the vendor addon interface: a second vendor registers through the gusset.vendors entry
               point and searches, looks up and fetches CAD end to end; its policy drives My library and
               .gitignore; a git-ignored model is re-fetched; McMaster's API client against a mock with
@@ -63,14 +68,15 @@ PYTEST_STEPS = {
     "assembly": ["tests/assembly"],
     "bridge": ["tests/bridge"],
     "catalog": ["tests/catalog"],
+    "makers": ["tests/makers"],
     "vendors": ["tests/vendors"],
     "render": ["tests/gl"],
     "ui": ["tests/ui"],
     "agent": ["tests/agent"],
     "live": ["tests/live"],
 }
-ORDER = ["unit", "geometry", "provenance", "dfm", "assembly", "bridge", "catalog", "vendors", "render", "ui", "agent",
-         "live"]
+ORDER = ["unit", "geometry", "provenance", "dfm", "makers", "assembly", "bridge", "catalog", "vendors", "render", "ui",
+         "agent", "live"]
 GL_STEPS = {"render", "ui", "agent", "live"}
 
 

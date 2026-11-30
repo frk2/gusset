@@ -8,20 +8,20 @@ pair shows the limit itself.
 from __future__ import annotations
 
 HEADERS = {
-    "sheet": ("SheetMetal", "sm"),
-    "tube": ("Tube", "tb"),
-    "machined": ("Machined", "m"),
-    "turned": ("Turned", "t"),
-    "printed": ("Printed", "p"),
+    "sheet": ("SheetMetal", "sm", "oshcut"),
+    "tube": ("Tube", "tb", "oshcut"),
+    "machined": ("Machined", "m", "jlccnc"),
+    "turned": ("Turned", "t", "homegrown"),
+    "printed": ("Printed", "p", "homegrown"),
 }
 
 
-def part_source(process: str, params: str, body: str) -> str:
-    cls, var = HEADERS[process]
+def part_source(process: str, params: str, body: str, by: str | None = None) -> str:
+    cls, var, maker = HEADERS[process]
     return (
         "from build123d import *\n"
         f"from gusset import made, {cls}\n\n"
-        f"PART = made(process={cls}({params}))\n"
+        f"PART = made(by={by or maker!r}, process={cls}({params}))\n"
         f"{var} = PART.builder()\n"
         f"{body.strip()}\n"
         f"result = {var}.part()\n"
@@ -41,10 +41,26 @@ base = sm.base_flange(Rectangle(40, 30, align=(Align.MAX, Align.CENTER)))
 wall = sm.edge_flange(base, "+x", length=30)
 """
 
-# rule -> (process, params, passing body, firing body)
-CASES: dict[str, tuple[str, str, str, str] | tuple[tuple[str, str, str], tuple[str, str, str]]] = {
+CRS = 'material="1008 CRS", thickness=3.429'  # RMFG 0.135": its press bends at most 1222 mm of it
+BEND_LONG = """
+base = sm.base_flange(Rectangle({w}, 60, align=(Align.CENTER, Align.MAX)))
+sm.edge_flange(base, "+y", length=40)
+"""
+
+# rule -> ((process, params, body[, maker]) passing, (...) firing); the maker defaults to HEADERS'
+CASES: dict[str, tuple[tuple, tuple]] = {
     "common.material": (("sheet", S2, "sm.base_flange(Rectangle(20, 20))"),
                         ("sheet", 'material="Unobtainium", thickness=2.0', "sm.base_flange(Rectangle(20, 20))")),
+    "maker.capability": (("machined", M, "m.stock()"),
+                         ("machined", M.replace('"6061-T6"', '"303 stainless"'), "m.stock()")),
+    "maker.size": (("machined", M, "m.stock()"),
+                   ("machined", M.replace("(60, 40, 20)", "(1200, 40, 20)"), "m.stock()")),
+    "sheet.bend_angle": (("sheet", S2, SHEET_L, "rmfg"),
+                         ("sheet", S2, SHEET_L.replace("length=30)", "length=30, angle=125)"), "rmfg")),
+    "sheet.bend_length": (("sheet", CRS, BEND_LONG.format(w=1200), "rmfg"),
+                          ("sheet", CRS, BEND_LONG.format(w=1230), "rmfg")),
+    "sheet.blank_size": (("sheet", S2, "sm.base_flange(Rectangle(700, 300))", "jlccnc"),
+                         ("sheet", S2, "sm.base_flange(Rectangle(900, 300))", "jlccnc")),
     "sheet.uniform_thickness": (
         ("sheet", S2, "sm.base_flange(Box(30, 20, 2, align=(Align.CENTER, Align.CENTER, Align.MIN)))"),
         ("sheet", S2, "sm.base_flange(Box(30, 20, 2, align=(Align.CENTER, Align.CENTER, Align.MIN))"
@@ -150,6 +166,6 @@ def sources() -> dict[str, str]:
     out = {}
     for rule, (passing, firing) in CASES.items():
         stem = rule.replace(".", "_")
-        for kind, (process, params, body) in (("pass", passing), ("fire", firing)):
-            out[f"{stem}__{kind}"] = part_source(process, params, body)
+        for kind, case in (("pass", passing), ("fire", firing)):
+            out[f"{stem}__{kind}"] = part_source(*case)
     return out

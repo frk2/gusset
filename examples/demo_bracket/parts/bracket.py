@@ -4,7 +4,7 @@ from build123d import *
 from gusset import SheetMetal, made
 
 PART = made(
-    process=SheetMetal(material="5052-H32", thickness=1.6),  # 0.063" gauge; R1.6 and K 0.4 from stock
+    by="oshcut", process=SheetMetal(material="5052-H32", thickness=1.6),  # 0.063" gauge; R1.6 and K 0.4 from stock
     description="L bracket, one 90 degree bend, bolts down on two M5 screws",
 )
 

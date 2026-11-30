@@ -20,8 +20,14 @@ from typing import Any
 from ..provenance import ProvenanceError
 
 FILES = ("materials", "sheet_metal", "tube", "pem", "machining", "threads", "turning", "printing", "mechanics",
-         "bridge")
-STOCK_FILES = ("stock_oshcut",)
+         "bridge", "makers", "machines")
+# Stock files and the maker each belongs to. A runtime stock file is not shipped with Gusset: it is
+# downloaded on the user's machine into ``maker_data_dir()`` (SendCutSend's terms bar redistribution).
+STOCK_FILES = ("stock_oshcut", "stock_rmfg", "stock_jlccnc", "stock_sendcutsend")
+STOCK_MAKERS = {"stock_oshcut": "oshcut", "stock_rmfg": "rmfg", "stock_jlccnc": "jlccnc",
+                "stock_sendcutsend": "sendcutsend"}
+RUNTIME_STOCK = ("stock_sendcutsend",)
+MAKER_DATA_ENV = "GUSSET_MAKER_DATA"
 PROJECT_FILE = "materials.toml"
 PROCESS_KINDS = ("sheet_metal", "tube", "machined", "turned", "printed")
 TUBE_SHAPES = ("round", "square", "rectangular", "custom")
@@ -31,13 +37,53 @@ class MaterialError(ProvenanceError):
     """A project's materials.toml is invalid."""
 
 
+def maker_data_dir() -> Path:
+    """Where maker data downloaded on this machine lives (``GUSSET_MAKER_DATA`` overrides):
+    ``<Gusset's config folder>/makers``."""
+    import os
+
+    if os.environ.get(MAKER_DATA_ENV):
+        return Path(os.environ[MAKER_DATA_ENV]).expanduser()
+    from ..vendors.settings import config_dir
+
+    return config_dir() / "makers"
+
+
+def _runtime_key(name: str) -> tuple[str, int]:
+    path = maker_data_dir() / f"{name}.toml"
+    try:
+        return (str(path), path.stat().st_mtime_ns)
+    except OSError:
+        return (str(path), 0)
+
+
+@functools.lru_cache(maxsize=16)
+def _load_runtime(key: tuple[str, int]) -> dict[str, Any]:
+    if key[1] == 0:
+        return {"material": {}, "source": {"missing": True}}
+    return tomllib.loads(Path(key[0]).read_text(encoding="utf-8"))
+
+
 @functools.cache
-def load(name: str) -> dict[str, Any]:
-    """The parsed ``gusset/data/<name>.toml``."""
-    if name not in FILES + STOCK_FILES:
-        raise KeyError(f"unknown data file {name!r}")
+def _load_packaged(name: str) -> dict[str, Any]:
     text = resources.files("gusset.data").joinpath(f"{name}.toml").read_text(encoding="utf-8")
     return tomllib.loads(text)
+
+
+def load(name: str) -> dict[str, Any]:
+    """The parsed ``gusset/data/<name>.toml`` (a runtime stock file: from ``maker_data_dir()``, empty
+    with ``[source] missing = true`` until it is downloaded)."""
+    if name not in FILES + STOCK_FILES:
+        raise KeyError(f"unknown data file {name!r}")
+    if name in RUNTIME_STOCK:
+        return _load_runtime(_runtime_key(name))
+    return _load_packaged(name)
+
+
+def clear_caches() -> None:
+    """Forget cached data (after maker data was downloaded, or a shop changed)."""
+    _load_runtime.cache_clear()
+    _materials.cache_clear()
 
 
 def _norm(name: str) -> str:
@@ -77,8 +123,9 @@ def _number(where: str, v: Any, *, positive: bool = True) -> float:
 
 
 _SHEET_KEYS = {"t", "label", "tol", "bend", "radius", "k", "flange", "flange_obtuse", "tap", "countersink",
-               "min_hole", "min_hole_rec", "max"}
-_TUBE_KEYS = {"shape", "size", "wall", "label", "corner_radius", "max_length", "seam", "bends"}
+               "min_hole", "min_hole_rec", "max", "maker", "hole_to_bend", "hole_to_edge", "max_angle",
+               "max_bend_length"}
+_TUBE_KEYS = {"shape", "size", "wall", "label", "corner_radius", "max_length", "seam", "bends", "maker"}
 _MATERIAL_KEYS = {"family", "aliases", "processes", "sheet", "tube", "bars", "stock"}
 
 
@@ -114,7 +161,10 @@ def validate_materials(doc: dict[str, Any], where: str = PROJECT_FILE) -> dict[s
             bad = set(row) - _SHEET_KEYS
             if bad:
                 raise MaterialError(f"{rw}: unknown key(s) {', '.join(sorted(bad))}")
-            for key in ("t", "radius", "flange", "flange_obtuse", "min_hole", "min_hole_rec"):
+            if "maker" in row and not (isinstance(row["maker"], str) and row["maker"].strip()):
+                raise MaterialError(f"{rw}.maker must be a maker id (oshcut, rmfg, ...)")
+            for key in ("t", "radius", "flange", "flange_obtuse", "min_hole", "min_hole_rec", "hole_to_bend",
+                        "hole_to_edge", "max_angle", "max_bend_length"):
                 if key in row:
                     _number(f"{rw}.{key}", row[key])
             if "k" in row and not (0 < _number(f"{rw}.k", row["k"]) < 1):
@@ -126,6 +176,8 @@ def validate_materials(doc: dict[str, Any], where: str = PROJECT_FILE) -> dict[s
             bad = set(row) - _TUBE_KEYS
             if bad:
                 raise MaterialError(f"{rw}: unknown key(s) {', '.join(sorted(bad))}")
+            if "maker" in row and not (isinstance(row["maker"], str) and row["maker"].strip()):
+                raise MaterialError(f"{rw}.maker must be a maker id (oshcut, rmfg, ...)")
             if row.get("shape") not in TUBE_SHAPES[:3]:
                 raise MaterialError(f"{rw}.shape must be round, square or rectangular")
             size = row.get("size")
@@ -205,12 +257,17 @@ def project_materials() -> dict[str, dict[str, Any]]:
 # ------------------------------------------------------------------ materials
 
 
-def _rows(info: dict[str, Any], key: str, source: str) -> list[dict[str, Any]]:
-    return [{**r, "stock": source} for r in info.get(key, [])]
+def _rows(info: dict[str, Any], key: str, source: str, maker: str | None = None) -> list[dict[str, Any]]:
+    return [{**r, "stock": source, "maker": r.get("maker", maker)} for r in info.get(key, [])]
+
+
+def _runtime_keys() -> tuple[tuple[str, int], ...]:
+    return tuple(_runtime_key(n) for n in RUNTIME_STOCK)
 
 
 @functools.lru_cache(maxsize=8)
-def _materials(key: tuple[str, int] | None) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+def _materials(key: tuple[str, int] | None,
+               runtime: tuple[tuple[str, int], ...] = ()) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     """All materials (canonical name -> merged info) and the name/alias index."""
     mats: dict[str, dict[str, Any]] = {}
     names: dict[str, str] = {}  # normalized name -> canonical (names win over aliases)
@@ -234,27 +291,41 @@ def _materials(key: tuple[str, int] | None) -> tuple[dict[str, dict[str, Any]], 
     alloy_count: dict[str, int] = {}
     for stock_file in STOCK_FILES:
         for info in load(stock_file)["material"].values():
+            if info.get("link"):  # linked rows join a Gusset material; their alloy names nothing new
+                continue
             a = _norm(info.get("alloy", ""))
             alloy_count[a] = alloy_count.get(a, 0) + 1
     for stock_file in STOCK_FILES:
         doc = load(stock_file)
         vendor = doc.get("source", {}).get("vendor", stock_file)
+        maker = STOCK_MAKERS.get(stock_file)
         for name, info in doc["material"].items():
             procs = [p for p, k in (("sheet_metal", "sheet"), ("tube", "tube")) if info.get(k)]
             m = mats.get(name) or new(name, {**info, "processes": procs}, vendor)
+            if info.get("link"):
+                m["linked"] = info["link"]  # its rows belong to a Gusset material; listed under that one
+            m.setdefault("makers", [])
+            if maker and maker not in m["makers"]:
+                m["makers"].append(maker)
             for k in ("sheet", "tube"):
-                m[k] += _rows(info, k, name)
-            for target in linked.get(name, []):
+                m[k] += _rows(info, k, name, maker)
+            targets = list(linked.get(name, []))
+            if info.get("link") and info["link"] in mats and info["link"] not in targets:
+                targets.append(info["link"])
+            for target in targets:
                 t = mats[target]
                 for k in ("sheet", "tube"):
-                    t[k] += _rows(info, k, name)
+                    t[k] += _rows(info, k, name, maker)
+                t.setdefault("makers", [])
+                if maker and maker not in t["makers"]:
+                    t["makers"].append(maker)
                 for p in procs:
                     if p not in t["processes"]:
                         t["processes"].append(p)
                 t["vendor"] = t["vendor"] or vendor
             if info.get("code"):
                 aliases.setdefault(_norm(info["code"]), name)
-            if info.get("alloy") and alloy_count.get(_norm(info["alloy"])) == 1:
+            if info.get("alloy") and not info.get("link") and alloy_count.get(_norm(info["alloy"])) == 1:
                 aliases.setdefault(_norm(info["alloy"]), name)
 
     for name, m in list(mats.items()):
@@ -286,12 +357,12 @@ def _materials(key: tuple[str, int] | None) -> tuple[dict[str, dict[str, Any]], 
 def materials() -> dict[str, dict[str, Any]]:
     """Every known material: canonical name -> info (family, processes, aliases, sheet and tube
     stock rows, bar sizes)."""
-    return _materials(_project_key())[0]
+    return _materials(_project_key(), _runtime_keys())[0]
 
 
 def material(name: str) -> tuple[str | None, dict[str, Any]]:
     """``(canonical name, info)`` of a material, or ``(None, {})`` when no data lists it."""
-    mats, index = _materials(_project_key())
+    mats, index = _materials(_project_key(), _runtime_keys())
     canonical = index.get(_norm(name))
     if canonical is None:
         return None, {}
@@ -307,7 +378,7 @@ def known_materials(process: str | None = None, *, vendor: bool = True) -> list[
     vendor-named stock materials that are not linked to a Gusset material."""
     mats = materials()
     return [k for k, v in mats.items()
-            if (process is None or process in v["processes"])
+            if (process is None or process in v["processes"]) and not v.get("linked")
             and (vendor or not v["vendor"] or v["name"] in load("materials")["material"] or v.get("project"))]
 
 
@@ -317,6 +388,8 @@ def find_materials(query: str = "", process: str | None = None) -> list[dict[str
     out = []
     for name, m in materials().items():
         if process and process not in m["processes"]:
+            continue
+        if m.get("linked") and not (q and _norm(name) == q):
             continue
         hay = [name, m.get("family") or "", m.get("code") or "", *m["aliases"]]
         if q and not any(q in _norm(h) for h in hay):
@@ -346,23 +419,32 @@ def _gauge_match(rows: list[dict[str, Any]], t: float, default_tol: float) -> di
     return best
 
 
-def sheet_limits(material_name: str, thickness: float) -> dict[str, Any]:
-    """Limits for one sheet material and thickness.
+def _for_maker(rows: list[dict[str, Any]], maker: str | None) -> list[dict[str, Any]]:
+    """The stock rows a maker has: its own and the project's rows that name no maker (or it). Without
+    a maker (a builder made from a bare process) OSH Cut's stock applies, as before makers existed."""
+    return [r for r in rows if r.get("maker") in (maker or "oshcut", None)]
+
+
+def sheet_limits(material_name: str, thickness: float, maker: str | None = None) -> dict[str, Any]:
+    """Limits for one sheet material and thickness, at ``maker`` (``None``: every stock file).
 
     Returns the factors (``[defaults]``, then the family's, then the material's) plus
-    ``gauge`` (the matching stock row, or None), ``gauges`` (the material's stock thicknesses),
-    ``bendable``, ``k_factor``, ``min_radius``, ``min_flange``, ``min_flange_obtuse``,
-    ``min_hole`` and ``min_hole_rec`` for this thickness.
+    ``gauge`` (the matching stock row of the maker, or None), ``gauges`` (the maker's stock
+    thicknesses of the material), ``bendable``, ``k_factor``, ``min_radius``, ``min_flange``,
+    ``min_flange_obtuse``, ``min_hole``, ``min_hole_rec``, ``hole_to_bend`` and ``hole_to_edge``
+    (mm), ``max_angle``, ``max_bend_length`` and ``max_blank`` for this thickness (None: no limit
+    known), and ``maker``.
     """
     canonical, info = material(material_name)
     out = _sheet_factors(canonical, info.get("family"))
-    rows = sorted(info.get("sheet", []), key=lambda r: r["t"])
+    rows = sorted(_for_maker(info.get("sheet", []), maker), key=lambda r: r["t"])
     t = float(thickness)
     row = _gauge_match(rows, t, out["gauge_tolerance"])
     out["gauges"] = sorted({r["t"] for r in rows})
     out["gauge_rows"] = rows
     out["gauge"] = row
     out["material"] = canonical
+    out["maker"] = maker
     row = row or {}
     out["bendable"] = bool(row.get("bend", True))
     if row.get("k"):
@@ -377,8 +459,52 @@ def sheet_limits(material_name: str, thickness: float) -> dict[str, Any]:
         out["min_hole_rec"] = float(row.get("min_hole_rec") or row["min_hole"])
     else:
         out["min_hole"] = out["min_hole_rec"] = round(out["min_hole_factor"] * t, 3)
-    out["max_blank"] = tuple(row["max"]) if row.get("max") else None
+    out["hole_to_bend"] = (float(row["hole_to_bend"]) if row.get("hole_to_bend")
+                           else round(out["hole_to_bend_factor"] * t, 4))
+    out["hole_to_bend_from_data"] = bool(row.get("hole_to_bend"))
+    out["hole_to_edge"] = (float(row["hole_to_edge"]) if row.get("hole_to_edge")
+                           else round(out["hole_to_edge_factor"] * t, 4))
+    limits = maker_stock_limits(maker)
+    out["max_angle"] = float(row["max_angle"]) if row.get("max_angle") else None
+    if out["max_angle"] is None and limits.get("max_angle_thin"):
+        thick = t >= float(limits.get("thick_from", 1e9)) - 1e-9
+        out["max_angle"] = float(limits["max_angle_thick" if thick else "max_angle_thin"])
+    out["max_bend_length"] = (float(row["max_bend_length"]) if row.get("max_bend_length")
+                              else (float(limits["max_bend_length"]) if limits.get("max_bend_length") else None))
+    blank = row.get("max") or limits.get("max_blank")
+    out["max_blank"] = tuple(float(v) for v in blank) if blank else None
     return out
+
+
+# ---------------------------------------------------------------------- makers
+
+
+def maker_table(maker: str | None) -> dict[str, Any]:
+    """A built-in maker's table in makers.toml (``{}`` for an unknown id or ``None``)."""
+    if not maker:
+        return {}
+    return dict(load("makers")["maker"].get(maker, {}))
+
+
+def maker_stock_limits(maker: str | None) -> dict[str, Any]:
+    """The ``[limits]`` table of a maker's stock file (blank size, bend angle and length, ...)."""
+    stock = maker_table(maker).get("stock")
+    if not stock or stock not in STOCK_FILES:
+        return {}
+    return dict(load(stock).get("limits", {}))
+
+
+def maker_stock_source(maker: str | None) -> dict[str, Any]:
+    """The ``[source]`` table of a maker's stock file (``missing = true`` before a runtime download)."""
+    stock = maker_table(maker).get("stock")
+    if not stock or stock not in STOCK_FILES:
+        return {}
+    return dict(load(stock).get("source", {}))
+
+
+def machine_templates() -> dict[str, dict[str, Any]]:
+    """Machine templates for Homegrown shops (machines.toml)."""
+    return {k: dict(v) for k, v in load("machines")["machine"].items()}
 
 
 # ----------------------------------------------------------------------- tube
@@ -404,13 +530,15 @@ def tube_label(shape: str, size: Any, wall: float) -> str:
     return f"{vals[0]:g} x {vals[1]:g} x {wall:g} wall"
 
 
-def tube_stock(material_name: str, shape: str, size: Any, wall: float) -> dict[str, Any]:
-    """The stock tube matching a profile: ``{"row": <stock row or None>, "rows": [...same
-    shape...], "material": canonical}``. Square tubes compare as rectangles either way round."""
+def tube_stock(material_name: str, shape: str, size: Any, wall: float, maker: str | None = None) -> dict[str, Any]:
+    """The stock tube matching a profile at ``maker`` (``None``: every stock file): ``{"row": <stock
+    row or None>, "rows": [...same shape...], "all": [...every profile of the material...],
+    "material": canonical}``. Square tubes compare as rectangles either way round."""
     canonical, info = material(material_name)
     tol = tube_limits()["size_tolerance"]
     want = sorted(_size_list(shape, size)) if shape != "custom" else []
-    rows = [r for r in info.get("tube", []) if r["shape"] == shape]
+    every = _for_maker(info.get("tube", []), maker)
+    rows = [r for r in every if r["shape"] == shape]
     row = None
     for r in rows:
         got = sorted(_size_list(r["shape"], r["size"]))
@@ -418,7 +546,7 @@ def tube_stock(material_name: str, shape: str, size: Any, wall: float) -> dict[s
                 and abs(r["wall"] - wall) <= tol:
             row = r
             break
-    return {"row": row, "rows": rows, "material": canonical}
+    return {"row": row, "rows": rows, "all": every, "material": canonical}
 
 
 def pem(part_number: str) -> tuple[str, dict[str, Any]] | None:

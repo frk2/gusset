@@ -1,0 +1,9 @@
+{"_meta": {"description": "Synthetic stand-in for SendCutSend's sendcutsend-specs.json, written for Gusset's tests (made-up values in the published schema).", "schema_version": "1.0"},
+ "materials": [
+  {"sku": "ALU-063", "name": "5052 H32 Aluminum", "general_specs": {"thickness": "0.063", "thickness_tolerance_positive": "0.004", "thickness_tolerance_negative": "0.004"},
+   "cutting_specs": {"min_hole_size": "0.02", "min_hole_to_edge": "0.025", "max_custom_quote_part_size": "100 x 50"},
+   "bending_specs": {"max_bend_length": "40", "min_flange_length_after_bend": "0.3", "die_width": "0.5", "effective_bend_radius": "0.04", "max_bend_angle": "130", "k_factor": "0.42"}},
+  {"sku": "CRS-059", "name": "A36/1008 Mild Steel", "general_specs": {"thickness": "0.059"},
+   "cutting_specs": {"min_hole_size": "0.02", "min_hole_to_edge": "0.025"},
+   "bending_specs": {"max_bend_length": "40", "min_flange_length_after_bend": "0.3", "die_width": "0.5", "effective_bend_radius": "0.06", "max_bend_angle": "130", "k_factor": "0.40"}}
+ ]}

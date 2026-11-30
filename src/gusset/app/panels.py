@@ -46,6 +46,25 @@ def provenance_detail(prov: dict[str, Any]) -> str:
         if prov.get("vendor") == "own":
             return "own part · STEP"
         return f"{prov.get('vendor')} {pn} · STEP" if pn else f"{prov.get('vendor')} · STEP"
+    maker = prov.get("maker_name") or prov.get("maker")
+    text = _made_detail(prov)
+    return f"{maker} · {text}" if maker else text
+
+
+def maker_chip_html(prov: dict[str, Any], link: bool = False) -> str:
+    """The maker of a made part as a chip; ``link`` makes it the "change maker" link."""
+    name = prov.get("maker_name") or prov.get("maker")
+    if not name:
+        return ""
+    body = html.escape(name)
+    style = ("border:1px solid #c9c5ba; border-radius:8px; padding:0 5px; color:#24231f; text-decoration:none;"
+             "background:#ffffff")
+    if link:
+        return f'<a href="maker:change" style="{style}">{body} ▾</a>'
+    return f'<span style="{style}">{body}</span>'
+
+
+def _made_detail(prov: dict[str, Any]) -> str:
     process = prov.get("process")
     mat = prov.get("material", "")
     if process == "sheet_metal":
@@ -390,6 +409,7 @@ class DfmPanel(QWidget):
     """
 
     findingActivated = Signal(object)  # the finding dict (with refs)
+    makerChangeRequested = Signal(str)  # the part whose maker the user wants to change
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -403,7 +423,10 @@ class DfmPanel(QWidget):
         self.header.setObjectName("dfmHeader")
         self.header.setTextFormat(Qt.TextFormat.RichText)
         self.header.setWordWrap(True)
-        self.header.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.header.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                            | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.header.setOpenExternalLinks(False)
+        self.header.linkActivated.connect(self._on_link)
         layout.addWidget(self.header)
         self.findings = QTreeWidget()
         self.findings.setObjectName("dfmFindings")
@@ -435,8 +458,11 @@ class DfmPanel(QWidget):
             return
         prov = item.get("provenance") or {}
         tag = prov.get("tag", "")
+        made = prov.get("kind") == "made" and prov.get("maker")
+        detail = _made_detail(prov) if made else provenance_detail(prov)
+        chip = f"&nbsp;&nbsp;{maker_chip_html(prov, link=item.get('kind') == 'part')}" if made else ""
         head = (f'<b style="font-size:13px">{html.escape(item["name"])}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ""}'
-                f'&nbsp;&nbsp;<span style="color:{MUTE}">{html.escape(provenance_detail(prov))}</span>')
+                f'{chip}&nbsp;&nbsp;<span style="color:{MUTE}">{html.escape(detail)}</span>')
         lines = [head]
         if item.get("ok"):
             m = item.get("metrics") or {}
@@ -512,6 +538,10 @@ class DfmPanel(QWidget):
         if "measured" in f:
             return f"{show(f['measured'])}{unit}"
         return ""
+
+    def _on_link(self, href: str) -> None:
+        if href == "maker:change" and self.item is not None:
+            self.makerChangeRequested.emit(self.item["name"])
 
     def _on_clicked(self, row: QTreeWidgetItem, _col: int = 0) -> None:
         index = row.data(0, Qt.ItemDataRole.UserRole)

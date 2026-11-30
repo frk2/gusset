@@ -195,11 +195,11 @@ def test_screw_in_a_tapped_hole_is_thread_engagement(tmp_path, kernel, tapped, s
     tap = 'top.tap("M4", depth=10, at=(0, 0), drill_diameter=3.0)' if tapped else "pass"
     (root / "parts" / "block.py").write_text(
         "from build123d import *\nfrom gusset import made, Machined\n"
-        'PART = made(process=Machined(material="6061-T6", stock=(30, 30, 20)))\n'
+        'PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(30, 30, 20)))\n'
         f'm = PART.builder()\nm.stock()\ntop = m.setup("top", "+Z")\n{tap}\nresult = m.part()\n', encoding="utf-8")
     (root / "parts" / "plate.py").write_text(
         "from build123d import *\nfrom gusset import made, Machined\n"
-        'PART = made(process=Machined(material="6061-T6", stock=(30, 30, 4)))\n'
+        'PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(30, 30, 4)))\n'
         'm = PART.builder()\nm.stock()\ntop = m.setup("top", "+Z")\ntop.drill(4.5, through=True, at=(0, 0))\n'
         "result = m.part()\n", encoding="utf-8")
     s = ProjectService(root, kernel)

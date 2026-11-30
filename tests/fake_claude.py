@@ -22,7 +22,7 @@ PLATE_CODE = '''\
 from build123d import *
 from gusset import made, Machined
 
-PART = made(process=Machined(material="6061-T6", stock=(60, 40, 5)), description="60x40x5 plate, four M5 clearance holes")
+PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(60, 40, 5)), description="60x40x5 plate, four M5 clearance holes")
 
 L, W, T, INSET = 60, 40, 5, 6
 m = PART.builder()
@@ -37,7 +37,7 @@ BRACKET_CODE = '''\
 from build123d import *
 from gusset import made, SheetMetal
 
-PART = made(process=SheetMetal(material="5052-H32", thickness=2.0),
+PART = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.0),
             description="L bracket, 40 mm flanges, two M5 clearance holes on each")
 
 sm = PART.builder()

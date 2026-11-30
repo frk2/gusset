@@ -450,7 +450,8 @@ PAGE_SCRIPTING = re.compile(r"runJavaScript|QWebEngineScript|scripts\(\)|toHtml|
 
 def test_grep_mcmaster_network_only_in_the_api_client_and_the_browser():
     """Over the source: the McMaster API client (vendors/mcmaster_api.py) and the control channel
-    (localhost) are the only modules with a network client; Qt WebEngine (the in-app browser) is
+    (localhost) are the only modules with a network client, besides SendCutSend's catalog updater
+    (makers/sendcutsend.py, run only when the user asks; tests/makers guards it); Qt WebEngine (the in-app browser) is
     only in app/vendor_browser.py, which never scripts or reads the page; McMaster's URLs are data
     (data/vendors.toml), not code."""
     src = REPO / "src" / "gusset"
@@ -463,7 +464,7 @@ def test_grep_mcmaster_network_only_in_the_api_client_and_the_browser():
             sockets.append(rel)
         if WEBENGINE.search(text):
             engines.append(rel)
-    assert sorted(sockets) == ["agent/control.py", "vendors/mcmaster_api.py"], sockets
+    assert sorted(sockets) == ["agent/control.py", "makers/sendcutsend.py", "vendors/mcmaster_api.py"], sockets
     assert engines == ["app/vendor_browser.py"], engines
     browser = (src / "app" / "vendor_browser.py").read_text(encoding="utf-8")
     code = re.sub(r'"""[\s\S]*?"""', "", browser)  # the docstrings may name what it does not do

@@ -1,0 +1,172 @@
+# Manufacturers ("makers"): who makes a made part. A part names its maker in its header,
+# `PART = made(by="oshcut", process=...)`, and the maker's stock, tooling and limits then define
+# the part (docs/design.md, "Manufacturers"). Addons register more makers through the
+# `gusset.makers` entry point group and carry their own data.
+#
+# Researched 2026-11-29 from each maker's public pages and, for OSH Cut and RMFG, their public MCP
+# servers. No account was used. Per maker:
+#   kind        vendor (an online manufacturer) | homegrown (your own machines, see machines.toml)
+#   processes   the Gusset processes it makes; a part of another process is a provenance error
+#   stock       the stock file with its sheet gauges and tubes (stock_<id>.toml); `runtime = true`
+#               when Gusset downloads it on the user's machine instead of shipping it
+#   ships_to    ISO country codes; location and lead_time are text for the comparison
+#   quote       live (an API prices a part; PR 2) | upload (the user uploads on the maker's site)
+#   duty        US import duty by process and material family, as a fraction of the price
+# Per process tables give limits that are not per gauge: machine envelopes (mm), axes, the
+# materials a maker machines or prints (Gusset material names), the print technologies.
+
+[maker.oshcut]
+name = "OSH Cut"
+kind = "vendor"
+homepage = "https://www.oshcut.com"
+location = "Utah, US"
+ships_to = ["US"]
+processes = ["sheet_metal", "tube"]
+stock = "stock_oshcut"
+quote = "live"
+upload_url = "https://app.oshcut.com/"
+lead_time = "priced per lead time in the cart"
+services = ["laser cutting", "bending", "tapping", "countersinking", "PEM hardware", "round tube bending",
+            "tube laser (copes, notches, holes)", "deburr", "tumble", "brush", "bead blast", "powder coat"]
+terms = "OSH Cut publishes its catalog, DFM check and cart through a public MCP server for agents."
+
+[maker.oshcut.tube]
+bending = true
+
+[maker.rmfg]
+name = "RMFG"
+kind = "vendor"
+homepage = "https://www.rmfg.com"
+location = "Fort Worth, Texas, US"
+ships_to = ["US"]
+processes = ["sheet_metal", "tube"]
+stock = "stock_rmfg"
+quote = "live"
+upload_url = "https://www.rmfg.com/"
+lead_time = "sheet 5 d (+3 bending, +1 tapping, +5 powder); tube 13 d"
+minimum_order = 32.0
+services = ["laser cutting", "bending", "tapping", "countersinking", "PEM hardware", "welding",
+            "straight tube laser", "deburr", "tumble", "powder coat"]
+terms = "RMFG's MCP server and manufacturing rules are published for agents: report every finding, never substitute a material or accept a risk without asking."
+
+[maker.rmfg.tube]
+bending = false  # RMFG cuts straight tube only (bent_tube_not_supported)
+
+[maker.sendcutsend]
+name = "SendCutSend"
+kind = "vendor"
+homepage = "https://sendcutsend.com"
+location = "Nevada, US"
+ships_to = ["US", "CA"]
+processes = ["sheet_metal", "machined"]
+stock = "stock_sendcutsend"
+runtime = true  # its terms bar reproducing the service; Gusset fetches its agent JSON on your machine
+catalog_url = "https://app.sendcutsend.com/sendcutsend-catalog.json"
+specs_url = "https://app.sendcutsend.com/sendcutsend-specs.json"
+quote = "upload"
+upload_url = "https://app.sendcutsend.com/"
+lead_time = "2-4 d cutting (+1-2 d per service); CNC 2-5 d"
+services = ["laser cutting", "waterjet", "CNC routing", "bending", "tapping", "countersinking", "PEM hardware",
+            "dimple forming", "laser welding", "anodize", "powder coat", "plating", "CNC machining (6061)"]
+terms = "SendCutSend publishes JSON catalogs for agents (llms.txt) but has no quoting API; its terms bar reproducing the service without written permission."
+
+[maker.sendcutsend.machined]
+materials = ["6061-T6"]
+envelope = [177.8, 177.8, 304.8]  # 7 x 7 x 12 in
+min_size = [12.7, 12.7, 12.7]     # 0.5 x 0.5 x 0.5 in
+axes = 5
+min_tool_diameter = 3.175          # 1/16 in minimum internal radius
+
+[maker.jlccnc]
+name = "JLCCNC"
+kind = "vendor"
+homepage = "https://jlccnc.com"
+location = "China"
+ships_to = ["US", "CA", "GB", "DE", "FR", "AU", "JP"]
+processes = ["machined", "turned", "sheet_metal"]
+stock = "stock_jlccnc"
+quote = "upload"
+upload_url = "https://jlccnc.com/cnc-machining-quote"
+lead_time = "CNC from 3 d; sheet 2-5 d; plus shipping from China"
+account = "A JLCPCB account is needed to see a price."
+services = ["3/4/5-axis milling", "turning", "wire EDM", "sheet laser", "punching", "bending", "PEM hardware",
+            "anodize", "bead blast", "powder coat"]
+terms = "JLCPCB terms section VI: site content is for personal, noncommercial use; Gusset keeps numeric limits only."
+
+[maker.jlccnc.machined]
+materials = ["6061-T6", "7075-T6", "304 stainless", "1045 steel", "H59 brass", "T2 copper", "Delrin", "ABS",
+             "Polycarbonate", "PMMA", "Nylon PA6"]
+envelope = [1100.0, 600.0, 500.0]
+min_size = [5.0, 5.0, 1.0]
+axes = 5
+min_wall = { metal = 0.8, plastic = 1.5 }
+
+[maker.jlccnc.turned]
+materials = ["6061-T6", "7075-T6", "304 stainless", "1045 steel", "H59 brass", "T2 copper", "Delrin", "ABS",
+             "Polycarbonate", "PMMA", "Nylon PA6"]
+min_diameter = { metal = 4.0, plastic = 6.0 }
+min_length = 20.0
+
+[maker.jlccnc.duty]
+# US tariff FAQ (2026-03-19): duty collected up front, as a fraction of the goods' value
+machined = { aluminum = 0.9, brass = 0.9, copper = 0.9, steel = 0.8, stainless = 0.7, plastic = 0.4 }
+turned = { aluminum = 0.9, brass = 0.9, copper = 0.9, steel = 0.8, stainless = 0.7, plastic = 0.4 }
+sheet_metal = { aluminum = 0.9, steel = 0.7, stainless = 0.7 }
+
+[maker.jlc3dp]
+name = "JLC3DP"
+kind = "vendor"
+homepage = "https://jlc3dp.com"
+location = "China"
+ships_to = ["US", "CA", "GB", "DE", "FR", "AU", "JP"]
+processes = ["printed"]
+quote = "upload"
+upload_url = "https://jlc3dp.com/3d-printing-quote"
+lead_time = "2-5 d; plus shipping from China"
+account = "A JLCPCB account is needed to see a price; the 3D Printing API needs an approved partner account."
+services = ["SLA", "MJF", "SLS", "FDM", "SLM metal", "binder jet", "full-colour WJP", "sanding", "dyeing",
+            "threaded inserts"]
+terms = "JLCPCB terms section VI: site content is for personal, noncommercial use; Gusset keeps numeric limits only."
+
+# Per technology: build volume, wall and hole minimums and the materials (Gusset names).
+[maker.jlc3dp.printed.SLA]
+volume = [780.0, 780.0, 530.0]
+min_wall = 0.8
+min_hole = 1.0
+materials = ["Resin"]
+
+[maker.jlc3dp.printed.MJF]
+volume = [370.0, 276.0, 360.0]
+min_wall = 1.0
+min_hole = 1.5
+materials = ["PA12", "PA11"]
+
+[maker.jlc3dp.printed.SLS]
+volume = [350.0, 350.0, 400.0]
+min_wall = 1.0
+min_hole = 1.5
+materials = ["PA12"]
+
+[maker.jlc3dp.printed.FDM]
+volume = [580.0, 480.0, 480.0]
+min_wall = 1.2
+min_hole = 1.5
+materials = ["ABS", "PLA", "PA12", "TPU", "PEEK"]
+
+[maker.jlc3dp.printed]
+min_size = [5.0, 5.0, 5.0]
+
+[maker.jlc3dp.duty]
+printed = { plastic = 0.4, stainless = 0.7, titanium = 0.35 }
+
+[maker.homegrown]
+name = "Homegrown"
+kind = "homegrown"
+homepage = ""
+location = "your shop"
+ships_to = []
+processes = ["sheet_metal", "tube", "machined", "turned", "printed"]
+quote = "none"
+lead_time = "yours"
+services = []
+terms = "Your own machines (Settings -> Manufacturers -> Homegrown, or [[homegrown.machine]] in gusset.toml)."

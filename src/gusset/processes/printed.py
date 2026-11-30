@@ -43,6 +43,77 @@ class PrintedBuilder(ProcessBuilder):
         self.supports = False
         self.printer_id = self.limits["printer"]
         self.nozzle = 0.4
+        self._apply_maker()
+
+    def _maker_printers(self) -> list[dict[str, Any]]:
+        m = self.maker
+        if m is None:
+            return []
+        from ..makers.base import MakerError
+
+        try:
+            return m.printers()
+        except MakerError:
+            return []
+
+    def _apply_maker(self) -> None:
+        """A maker prints on its own printers: the default printer is its printer for the technology,
+        and a vendor's wall minimum for the technology replaces Gusset's."""
+        m = self.maker
+        if m is None:
+            return
+        tech = self.process.technology
+        mine = [pr for pr in self._maker_printers() if pr.get("technology") == tech]
+        if mine:
+            self.printer_id = mine[0]["id"]
+        if m.kind != "homegrown":
+            wall = m.technologies().get(tech, {}).get("min_wall")
+            if wall:
+                self.limits["min_wall"] = float(wall)
+
+    def _printer(self) -> dict[str, Any] | None:
+        for pr in self._maker_printers():
+            if pr["id"] == self.printer_id:
+                return pr
+        return data.printer(self.printer_id)
+
+    def _maker_materials(self) -> list[str] | None:
+        m = self.maker
+        if m is None or m.kind == "homegrown":
+            return None
+        tech = m.technologies().get(self.process.technology)
+        return list(tech["materials"]) if tech and tech.get("materials") is not None else None
+
+    def _vendor_checks(self, maker) -> list[Finding]:
+        tech = self.process.technology
+        out: list[Finding] = []
+        if tech not in maker.technologies():
+            return [Finding("maker.capability", "error",
+                            f"{maker.name} does not print {tech}; it prints {', '.join(maker.technologies()) or 'nothing'}",
+                            measured=tech, unit="")]
+        if not any(pr["id"] == self.printer_id for pr in self._maker_printers()):
+            out.append(Finding("maker.capability", "error",
+                               f"printer {self.printer_id!r} is not {maker.name}'s; it prints on its own machines "
+                               "(leave settings(printer=...) out)", measured=self.printer_id, unit=""))
+        out += self._envelope_findings(maker, self._bbox_size(), None, maker.limits("printed").get("min_size"))
+        return out
+
+    def _shop_checks(self, maker) -> list[Finding]:
+        out = super()._shop_checks(maker)
+        if out:
+            return out
+        tech = self.process.technology
+        mine = [pr for pr in self._maker_printers() if pr.get("technology") == tech]
+        if not mine:
+            have = sorted({pr.get("technology", "?") for pr in self._maker_printers()})
+            return [Finding("maker.capability", "error",
+                            f"your Homegrown shop has no {tech} printer (it has {', '.join(have)})",
+                            measured=tech, unit="")]
+        if not any(pr["id"] == self.printer_id for pr in self._maker_printers()):
+            out.append(Finding("maker.capability", "error",
+                               f"printer {self.printer_id!r} is not in your shop; shop printers: "
+                               f"{', '.join(pr['id'] for pr in mine)}", measured=self.printer_id, unit=""))
+        return out
 
     def solid(self, shape) -> PrintedBuilder:
         """The part's geometry (a build123d Part, Solid or BuildPart)."""
@@ -76,8 +147,10 @@ class PrintedBuilder(ProcessBuilder):
         if supports is not None:
             self.supports = bool(supports)
         if printer is not None:
-            if data.printer(printer) is None:
-                raise BuilderError(f"settings(): unknown printer {printer!r}; known: {', '.join(data.printers())}")
+            mine = [pr["id"] for pr in self._maker_printers()]
+            if printer not in mine and data.printer(printer) is None:
+                raise BuilderError(f"settings(): unknown printer {printer!r}; known: "
+                                   f"{', '.join(mine + data.printers())}")
             self.printer_id = printer
         if nozzle is not None:
             if nozzle <= 0:
@@ -114,7 +187,7 @@ class PrintedBuilder(ProcessBuilder):
 
     def summary(self) -> dict[str, Any]:
         bb = self.printed_shape().bounding_box()
-        printer = data.printer(self.printer_id) or {}
+        printer = self._printer() or {}
         return {
             "technology": self.process.technology,
             "build_direction": [round(c, 6) for c in self.up],
@@ -241,7 +314,7 @@ class PrintedBuilder(ProcessBuilder):
                                faces=geom.unique(thin)))
 
         # build volume
-        printer = data.printer(self.printer_id) or {"volume": [0, 0, 0], "name": self.printer_id}
+        printer = self._printer() or {"volume": [0, 0, 0], "name": self.printer_id}
         size = self.summary()["print_size"]
         vol = printer["volume"]
         fits = all(s <= v + 1e-6 for s, v in zip(size, vol, strict=True))

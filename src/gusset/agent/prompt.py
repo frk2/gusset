@@ -17,7 +17,7 @@ EXAMPLES = {
     "sheet_metal": """\
 from build123d import *
 from gusset import made, SheetMetal
-PART = made(process=SheetMetal(material="5052-H32", thickness=2.0))   # bend radius, K: the gauge's
+PART = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.0))   # bend radius, K: the gauge's
 sm = PART.builder()
 base = sm.base_flange(Rectangle(40, 30, align=(Align.MAX, Align.CENTER)))  # profile in XY, extruded +Z by t
 wall = sm.edge_flange(base, "+x", length=40, angle=90, direction="up")    # 40 = outside length
@@ -28,7 +28,7 @@ result = sm.part()
     "tube": """\
 from build123d import *
 from gusset import made, Tube
-PART = made(process=Tube(material="6063-T52", profile="round", size=25.4, wall=3.175))  # 1" x 0.125"
+PART = made(by="oshcut", process=Tube(material="6063-T52", profile="round", size=25.4, wall=3.175))  # 1" x 0.125"
 tb = PART.builder()                 # starts at the origin along +Z; first bend plane toward +X
 tb.straight(80)
 tb.bend(90)                         # at the stock's tooling radius (here R76.2)
@@ -41,7 +41,7 @@ result = tb.part()
     "machined": """\
 from build123d import *
 from gusset import made, Machined
-PART = made(process=Machined(material="6061-T6", stock=(64, 44, 8), min_tool_diameter=6))
+PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(64, 44, 8), min_tool_diameter=6))
 m = PART.builder()
 m.stock()                         # block centred on X/Y, bottom on Z = 0
 top = m.setup("top", "+Z")        # tool comes from +Z; work plane on the top face
@@ -56,7 +56,7 @@ result = m.part()
     "turned": """\
 from build123d import *
 from gusset import made, Turned
-PART = made(process=Turned(material="303 stainless", bar_diameter=12, max_length=60))
+PART = made(by="homegrown", process=Turned(material="303 stainless", bar_diameter=12, max_length=60))
 t = PART.builder()
 t.steps([(10, 30), (8, 10)])      # (diameter, length) from z = 0; or t.profile([(r, z), ...])
 t.chamfer_end("start", 0.5); t.chamfer_end("end", 0.5)
@@ -68,14 +68,14 @@ result = t.part()
     "printed": """\
 from build123d import *
 from gusset import made, Printed
-PART = made(process=Printed(material="PETG", technology="FDM"))
+PART = made(by="homegrown", process=Printed(material="PETG", technology="FDM"))
 with BuildPart() as body:         # any build123d solid
     Cylinder(15, 12, align=(Align.CENTER, Align.CENTER, Align.MIN))
     Hole(4)
 p = PART.builder()
 p.solid(body.part)
 p.orient("+Z")                    # the part's direction that points up on the printer
-p.settings(supports=False, printer="generic_fdm")   # also bambu_x1, prusa_mk4, generic_sla/sls/mjf
+p.settings(supports=False)        # prints on the maker's printer for the technology
 result = p.part()
 """,
 }
@@ -83,6 +83,11 @@ result = p.part()
 
 def _example(kind: str) -> str:
     return textwrap.indent(EXAMPLES[kind].rstrip(), "      ")
+
+
+def _common_rules_text() -> str:
+    return "\n".join(f"  - {r.id} ({r.severity}): {r.check}" for r in rules_for("sheet_metal")
+                     if r.process == "common")
 
 
 def _rules_text() -> str:
@@ -109,12 +114,30 @@ and the choice matters, ask in one short question, or pick the obvious one and s
 pockets -> machined, shaft or pin -> turned, organic or plastic housing -> printed). Then design
 within its rules from the start.
 
-Every process names a material. Pick it, and the sheet thickness or tube size, from stock:
-`materials(query, process)` lists Gusset's materials with OSH Cut's sheet gauges (thickness,
-bendable, bend radius, K-factor, minimum flange) and tubes (round, square, rectangular; wall; bend
-tooling radius and minimum straight), plus the project's own. Any material, thickness or profile is
-allowed; one that is not stock gets a DFM warning. If the user says they can source it, add it with
-`define_material` so the project knows it.
+MANUFACTURERS: settle the maker together with the process, before geometry. Every made part names
+who makes it, `PART = made(by="<maker>", process=...)`, and the maker controls the part: its stock
+(gauges, tubes, the materials it machines or prints), its tooling (bend radius, K-factor, minimum
+flange, hole-to-bend distance, bend tooling) and its limits (largest blank, bend angle and length,
+machine envelope, print volume) are the part's DFM. Makers: oshcut (OSH Cut: sheet, tube incl. round
+tube bending), rmfg (RMFG: sheet, straight tube only), sendcutsend (SendCutSend: sheet, 6061 billet
+machining; US/CA), jlccnc (JLCCNC: machined, turned, sheet; ships from China, high US duty), jlc3dp
+(JLC3DP: SLA, MJF, SLS, FDM prints; from China) and homegrown (the user's own shop: their mills,
+lathes, printers, brakes; no price). `makers()` lists them with the project's allowed makers, its
+default per process and where it ships. Choose with `compare_makers(process, material, thickness=...,
+profile/size/wall=..., technology=...)` (before geometry) or `compare_makers(part=...)` (a built part:
+each maker's real DFM): it ranks the makers. Choose in this order: it can make it (process, stock, DFM)
+-> it ships to the user -> landed cost (a live price where one exists; else "quote on its site" plus
+the published import duty) -> lead time -> fewer makers per assembly. Say which maker and why in one
+or two sentences. Use the user's maker when they name one; never change a part's maker without asking
+(`set_maker(part, maker)` once they agree: it is one undoable step and the part's DFM changes with it).
+A vendor cannot make stock it lacks: a gauge, tube or material its data does not list is a DFM error,
+so pick from its stock. Homegrown checks the user's machines instead.
+
+Every process names a material. Pick it, and the sheet thickness or tube size, from the maker's
+stock: `materials(query, process, maker=...)` lists Gusset's materials with each maker's sheet gauges
+(thickness, bendable, bend radius, K-factor, minimum flange) and tubes (round, square, rectangular;
+wall; bend tooling radius and minimum straight), plus the project's own. If the user says they can
+source a material, add it with `define_material` so the project knows it.
 
 Part files (`parts/<name>.py`, lowercase snake_case) start with the provenance header, before
 any geometry, build with `PART.builder()`, and assign `result = <builder>.part()`. Plain
@@ -132,7 +155,7 @@ SHEET METAL  SheetMetal(material, thickness, bend_radius=None, k_factor=None)
   - tab(profile, on=), cutout(profile, on=), hole(d, at=[...], on=), pem("CLS-M4-1", at=[...], on=)
     (PEM nuts CLS-M3/M4/M5/M6-0/1/2, studs FH-M3..M6, standoffs SO-M3/M4; the hole size comes from data).
   - The flat pattern (DXF) and bend table come from the bends and the K-factor; export(part, "dxf").
-  - bend_radius=None and k_factor=None use the stock gauge's tooling radius and K-factor.
+  - bend_radius=None and k_factor=None use the maker's tooling radius and K-factor for the gauge.
 
 TUBE  Tube(material, profile="round"|"square"|"rectangular"|"custom", size=OD | side | (x, y), wall,
       corner_radius=None, bend_radius=None)
@@ -161,10 +184,13 @@ TURNED  Turned(material, bar_diameter, max_length=None); axis is Z, radius r >= 
 
 PRINTED  Printed(material, technology="FDM"|"SLA"|"SLS"|"MJF", layer_height=0.2, infill=0.3)
 {ex_printed}
+  - The maker's printer for the technology is used (JLC3DP's, or a printer in the user's shop).
   - Exports: 3mf and stl in print orientation, step.
 
-DFM rules (limits come from Gusset's data files: materials, OSH Cut's sheet and tube stock with
-its bend tooling, the project's materials.toml, tool sets, threads, bar sizes, printers):
+DFM rules (limits come from the part's maker and Gusset's data files: each maker's sheet and tube
+stock with its tooling, its machines and materials, the project's materials.toml, tool sets, threads,
+bar sizes, printers):
+{common_rules}
 {rules}
 
 ASSEMBLIES (assembly.py)
@@ -227,10 +253,11 @@ mount, support or connect them, or presses Bridge (their message then starts wit
      interference and DOF: say them, and fix DFM errors with edit_part.
   4. undo() takes back the last step (a bridge restores every file byte-for-byte); redo() replays it.
 
-Common materials: sheet 5052-H32, 6061-T6, 304/316 stainless, 1008 CRS, A36 steel (and every other
-OSH Cut sheet); tube 6063-T52, 6061-T6, 304 stainless, 4130 steel (chromoly), A500/A513/DOM steel;
-machined/turned 6061-T6, 7075-T6, 303/304/316 stainless, 1018 steel, C360 brass, Delrin; printed PLA,
-PETG, ABS, PA12, Resin. Use `materials` for the rest and for stock sizes. Clearance holes: M3 3.4,
+Common materials: sheet 5052-H32, 6061-T6, 304/316 stainless, 1008 CRS, A36 steel, G90 galvanized (and
+every other sheet a maker stocks); tube 6063-T52, 6061-T6, 304 stainless, 4130 steel (chromoly),
+A500/A513/DOM steel; machined/turned 6061-T6, 7075-T6, 303/304/316 stainless, 1018/1045 steel, C360/H59
+brass, Delrin (JLCCNC machines 6061-T6, 7075-T6, 304, 1045, H59 brass, T2 copper and plastics, not 303);
+printed PLA, PETG, ABS, PA12, Resin (JLC3DP: no PETG). Use `materials` for the rest and for stock sizes. Clearance holes: M3 3.4,
 M4 4.5, M5 5.5, M6 6.6 mm (ISO 273 normal fit).
 
 CATALOG (bought parts)
@@ -291,7 +318,8 @@ Working style:
   short list.
 """
 
-SYSTEM_PROMPT = SYSTEM_PROMPT_TEMPLATE.replace("{rules}", _rules_text())
+SYSTEM_PROMPT = (SYSTEM_PROMPT_TEMPLATE.replace("{rules}", _rules_text())
+                 .replace("{common_rules}", _common_rules_text()))
 for _kind in EXAMPLES:
     SYSTEM_PROMPT = SYSTEM_PROMPT.replace("{ex_" + _kind + "}", _example(_kind))
 

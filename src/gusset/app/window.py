@@ -441,10 +441,10 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(summary(info), 30000)
         changed = {m for m, r in info.get("stock", {}).items() if r.get("changed")}
         service = self.controller.service
-        if changed and service is not None and "regenerated" not in info:
-            # the download ran before the project was open: rebuild with the new stock now
+        if changed and service is not None and not info.get("regenerated"):
+            # the download landed before the project was open or while its first build ran: rebuild now
             used = {(i.get("provenance") or {}).get("maker") for i in service.results.values()}
-            if changed & used or not service.results:
+            if changed & used:  # (a build still running when it landed rebuilds itself: "stock_changed")
                 self.controller.regen_async()
         for dlg in self.findChildren(QDialog, "manufacturerSettings"):
             dlg.refresh()
@@ -585,6 +585,8 @@ class MainWindow(QMainWindow):
         self._first_load = False
         self._update_checks_tab()
         errors = [i for i in event["items"] if not i.get("ok") and not i.get("missing_model")]
+        if event.get("stock_changed") and not self.stock.running:
+            QTimer.singleShot(0, self.controller.regen_async)  # built with stock older than what is here now
         notes = dict(event.get("stock_notes") or {})
         new_notes = {p: m for p, m in notes.items() if self.process_panel.stock_notes.get(p) != m}
         self.process_panel.stock_notes = notes

@@ -426,9 +426,24 @@ class StockPage(QWidget):
 
         sts = stock.statuses()
         running = set(self.running())
+        order = [st["maker"] for st in sts]
+        if order != list(self.rows):  # the makers changed (first fill, an addon): lay the rows out again
+            for btn in self.buttons.values():
+                btn.deleteLater()
+            self.buttons = {}
+            self.table.clearContents()
+            self.table.setRowCount(len(sts))
+            for i, st in enumerate(sts):
+                if st.get("downloadable"):
+                    btn = QPushButton("Refresh")
+                    btn.setObjectName(f"refreshStock_{st['maker']}")
+                    btn.setToolTip(f"Download {st.get('name')}'s stock now from {st.get('url')}")
+                    btn.clicked.connect(lambda _=False, m=st["maker"]: self.request(m))
+                    self.table.setCellWidget(i, 4, btn)
+                    self.buttons[st["maker"]] = btn
+                else:
+                    self.table.setItem(i, 4, QTableWidgetItem("no download"))
         self.rows = {st["maker"]: st for st in sts}
-        self.table.setRowCount(len(sts))
-        self.buttons = {}
         for i, st in enumerate(sts):
             updated, state, tip = stock_cells(st, st["maker"] in running)
             key = "refreshing" if st["maker"] in running else st.get("state", "")
@@ -438,17 +453,8 @@ class StockPage(QWidget):
                 if c == 3:
                     it.setForeground(QBrush(QColor(STATE_COLOR.get(key, MUTE))))
                 self.table.setItem(i, c, it)
-            if st.get("downloadable"):
-                btn = QPushButton("Refresh")
-                btn.setObjectName(f"refreshStock_{st['maker']}")
-                btn.setEnabled(not running)
-                btn.setToolTip(f"Download {st.get('name')}'s stock now from {st.get('url')}")
-                btn.clicked.connect(lambda _=False, m=st["maker"]: self.request(m))
-                self.table.setCellWidget(i, 4, btn)
-                self.buttons[st["maker"]] = btn
-            else:
-                self.table.removeCellWidget(i, 4)
-                self.table.setItem(i, 4, QTableWidgetItem("no download"))
+            if st["maker"] in self.buttons:
+                self.buttons[st["maker"]].setEnabled(not running)
         self.refresh_all.setEnabled(not running)
 
 

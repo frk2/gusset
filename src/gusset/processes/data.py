@@ -289,6 +289,12 @@ def _runtime_keys() -> tuple[tuple[str, int], ...]:
     return tuple(_runtime_key(n) for n in runtime_stock())
 
 
+def stock_stamp() -> tuple[tuple[str, int], ...]:
+    """Which downloaded stock is here now (each file's path and modification time): a build that started
+    with another stamp used older stock."""
+    return _runtime_keys()
+
+
 @functools.lru_cache(maxsize=8)
 def _materials(key: tuple[str, int] | None,
                runtime: tuple[tuple[str, int], ...] = ()) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:

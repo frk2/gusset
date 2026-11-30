@@ -107,6 +107,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
         with self._lock:
             self.project = load_project(self.root)
             t0 = time.perf_counter()
+            stamp = data.stock_stamp()
             try:
                 raw = self.kernel.build(self.root, parts=parts,
                                         components=(parts is None) if components is None else components,
@@ -126,6 +127,8 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
                 "seconds": round(time.perf_counter() - t0, 3),
                 "assembly": self.assembly,
                 "stock_notes": dict(self.stock_notes),
+                # a maker's stock arrived while this build ran (the first download on a first start): rebuild
+                "stock_changed": data.stock_stamp() != stamp,
             }
         for listener in list(self.listeners):
             listener(event)

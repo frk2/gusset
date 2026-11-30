@@ -275,3 +275,27 @@ def test_a_fresh_copy_of_the_fixtures_is_up_to_date():
     assert states == {"oshcut": "up to date", "rmfg": "up to date", "sendcutsend": "not downloaded",
                       "jlccnc": "curated"}
     assert {p.name for p in STOCK_FIXTURES.glob("stock_*.toml")} == {"stock_oshcut.toml", "stock_rmfg.toml"}
+
+
+def test_a_build_that_ran_while_stock_arrived_says_so(maker_dir, server, demo_project):
+    """On a first start the download can land while the project's first build runs: that build used no stock,
+    so its event says ``stock_changed`` and the window rebuilds once."""
+    from gusset.service import ProjectService
+
+    class Kernel:
+        def __init__(self, during=None):
+            self.during = during
+
+        def build(self, root, **kw):
+            if self.during:
+                self.during()
+            return {"project": str(root), "parts": [], "components": [], "items": [], "assembly": None}
+
+    events = []
+    svc = ProjectService(demo_project, Kernel(lambda: stock.refresh("rmfg")))
+    svc.listeners.append(events.append)
+    svc.regen()
+    assert events[-1]["stock_changed"]
+    svc.kernel = Kernel()
+    svc.regen()
+    assert not events[-1]["stock_changed"]

@@ -1,4 +1,4 @@
-from gusset.agent.prompt import SELECTION_OPEN, compose_message
+from gusset.agent.prompt import SELECTION_OPEN, SHORTCUT_OPEN, SYSTEM_PROMPT, compose_message, compose_shortcut
 from gusset.agent.stream import parse_line, short_tool_name
 
 
@@ -31,3 +31,21 @@ def test_compose_message_with_selection():
     assert compose_message(" hi ", []) == "hi"
     msg = compose_message("hold this", [{"component": "plate", "topology": "face", "index": 3, "id": "plate/face/3"}])
     assert msg.startswith("hold this\n\n" + SELECTION_OPEN) and '"plate/face/3"' in msg
+
+
+def test_compose_shortcut_names_the_exact_tool_call():
+    import json
+
+    refs = [{"component": "shaft", "topology": "face", "index": 2, "id": "shaft/face/2"}]
+    msg = compose_shortcut("Mate: rigid joint shaft ↔ knob", "add_joint",
+                           {"type": "rigid", "a": {"component": "shaft", "topology": "face", "index": 2}}, "mate", refs,
+                           task={"id": "T-3", "title": "Fit the knob", "status": "proposed", "revisions": []})
+    assert msg.startswith("Mate: rigid joint shaft ↔ knob\n\n" + SHORTCUT_OPEN)
+    block = json.loads(msg.split(SHORTCUT_OPEN, 1)[1].split("</gusset-shortcut>", 1)[0])
+    assert block == {"shortcut": "mate", "tool": "add_joint",
+                     "args": {"type": "rigid", "a": {"component": "shaft", "topology": "face", "index": 2}}}
+    assert '<gusset-task id="T-3"' in msg and msg.index("<gusset-task") < msg.index(SELECTION_OPEN)
+    assert compose_shortcut("Make bracket with RMFG", "set_maker", {"part": "bracket", "maker": "rmfg"},
+                            "maker").endswith("</gusset-shortcut>")
+    # the system prompt tells the agent what a shortcut is
+    assert "SHORTCUTS" in SYSTEM_PROMPT and "<gusset-shortcut>" in SYSTEM_PROMPT and "no manual edits" in SYSTEM_PROMPT

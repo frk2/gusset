@@ -1,5 +1,6 @@
-"""Bridge in the UI: the selection bar, variant cards, ghosts, apply, undo and redo, and parts
-that are not in the assembly kept out of the assembly view (mock CLI drives the agent turn)."""
+"""Bridge in the UI: the selection bar, variant cards, ghosts, Use (a shortcut: the agent applies the
+variant in a task the user approves), undo and redo, and parts that are not in the assembly kept out of
+the assembly view (mock CLI drives the agent turns)."""
 
 import hashlib
 import shutil
@@ -8,7 +9,7 @@ import pytest
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import click_point, open_window
+from tests.ui.helpers import approve_task, click_point, open_window
 
 pytestmark = pytest.mark.gl
 
@@ -103,18 +104,34 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     assert w.agent.variants.pinned == "B" and w.viewer.core.ghost_spec["part"]["name"] == "bearing_block"
     assert snapshot(project) == before  # proposals never touch the project's files
 
-    # Apply B: the part, its joints, screws and the plate's PEM holes as one step, then DFM and checks
-    cards["B"].apply.click()
+    # Use B (a shortcut): the agent applies it in a new task; the part, its joints, screws and the plate's
+    # PEM holes are staged, and the project changes only when the task is approved
+    assert cards["B"].apply.text() == "Use"
+    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
+        cards["B"].apply.click()
+    assert not any(c.apply.isEnabled() for c in cards.values())  # the agent is working
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=300000)
+    log = read_log(fake_cli)[-1]
+    assert log["prompt"].startswith("Use bridge variant B") and '"tool": "apply_bridge"' in log["prompt"]
+    assert [c["tool"] for c in log["tool_calls"]] == ["apply_bridge", "propose_task"], log["tool_calls"]
+    assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
     qtbot.waitUntil(lambda: "bearing_block" in w.items and cards["B"].apply.text() == "Applied", timeout=120000)
+    assert snapshot(project) == before and w.controller.previewing  # staged in T-1, previewed
+    assert "Staged B in T-1" in w.agent.transcript_text()
+    capture_window(w, w.viewer, evidence_dir / "ui-bridge-use-task.png")
+    task = approve_task(qtbot, w)
+    assert task["title"].startswith("Use bridge variant B")
+    qtbot.waitUntil(lambda: "bearing_block" in w.items, timeout=120000)
+    assert cards["B"].apply.text() == "Applied"
     assert w.viewer.core.ghosts == []
+    w.tree.setCurrentItem(w.tree.rows["bearing_block"])
     assert w.process_panel.property("item") == "bearing_block" and "MACHINED" in w.process_panel.toPlainText()
     assert w.bottom_tabs.tabText(w.bottom_tabs.indexOf(w.assembly_panel)) == "Assembly checks ✓"
     assert w.assembly["floating"] == [] and w.assembly["dof"]["total"] == 1
     assert {"bearing_block", "screw_m4x16_1", "screw_m4x16_2"} <= set(w.tree.instance_rows)
     assert "RIGID" in w.tree.joint_text("bearing_block_on_base_plate")
-    assert "bridge bearing → base_plate" in w.act_undo.text()
+    assert "T-1: Use bridge variant B" in w.act_undo.text()
     assert w.act_undo.isEnabled() and w.act_undo.shortcut().toString() == "Ctrl+Z"
-    assert "Applied B" in w.agent.transcript_text()
     frame_bridge(w)
     capture_window(w, w.viewer, evidence_dir / "ui-bridge-applied.png")
     applied = snapshot(project)
@@ -123,10 +140,10 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     w.act_undo.trigger()
     qtbot.waitUntil(lambda: "bearing_block" not in w.items, timeout=120000)
     assert snapshot(project) == before
-    assert w.assembly["floating"] == ["bearing"] and "bridge bearing → base_plate" in w.act_redo.text()
+    assert w.assembly["floating"] == ["bearing"] and "T-1: Use bridge variant B" in w.act_redo.text()
     # every panel follows the undo: the DFM panel no longer shows the removed part, the checks are
     # the floating bearing's, and the cards can be applied again (the proposal is still valid)
-    qtbot.waitUntil(lambda: cards["B"].apply.text() == "Apply", timeout=30000)
+    qtbot.waitUntil(lambda: cards["B"].apply.text() == "Use", timeout=30000)
     assert w.process_panel.property("item") != "bearing_block"
     assert "bearing_block" not in w.process_panel.toPlainText()
     assert w.bottom_tabs.tabText(w.bottom_tabs.indexOf(w.assembly_panel)) != "Assembly checks ✓"
@@ -139,10 +156,12 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     assert snapshot(project) == applied and w.assembly["floating"] == []
     qtbot.waitUntil(lambda: cards["B"].apply.text() == "Applied", timeout=30000)
     assert not any(c.apply.isEnabled() for c in cards.values())
-    # undo again and apply A from its card: the undone proposal applies
+    # undo again and use A from its card: the undone proposal applies, in a second task
     w.act_undo.trigger()
     qtbot.waitUntil(lambda: "bearing_block" not in w.items and cards["A"].apply.isEnabled(), timeout=120000)
     cards["A"].apply.click()
+    approve_task(qtbot, w, timeout=300000)
     qtbot.waitUntil(lambda: "bearing_bracket" in w.items and cards["A"].apply.text() == "Applied", timeout=120000)
-    assert w.process_panel.property("item") == "bearing_bracket" and w.assembly["floating"] == []
+    assert w.controller.tasks.get("T-2")["title"].startswith("Use bridge variant A")
+    assert w.assembly["floating"] == []
     capture_window(w, w.viewer, evidence_dir / "ui-bridge-undo-reapply.png")

@@ -282,3 +282,37 @@ def test_template_params_are_honoured_or_refused(bridge_project, kernel):
         tpl.draft("printed_tower", ctx, {"colour": "red"})
     with pytest.raises(BridgeError, match="less than 1.5 mm of wall"):
         tpl.draft("machined_block", ctx, {"column": 27})
+
+
+def test_a_variant_proposed_before_a_task_is_used_in_it(bridge_project, kernel):
+    """Use on a card is a shortcut: the agent's apply_bridge opens a task, whose sandbox has the proposal
+    made on the project; the task step records the variant, so undo and redo of the task move the card."""
+    from gusset.tasks import TaskManager
+
+    service = ProjectService(bridge_project, kernel)
+    service.regen()
+    service.propose_bridge(variants=[{"template": "printed_tower"}], selection=SELECTION)
+    uid = service.bridge_proposal()["uid"]
+    before = snapshot(bridge_project)
+    tasks = TaskManager(service)
+    tasks.request = "Use bridge variant A"
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    assert sb.bridge_proposal()["uid"] == uid  # adopted, a copy
+    assert sb.bridge_proposal() is not service.bridge_proposal()
+    rep = sb.apply_bridge("A")
+    assert snapshot(bridge_project) == before and sb.applied_bridges() == [[uid, "A"]]
+    assert service.applied_bridges() == [] and not service.bridge_proposal()["variants"][0].get("applied")
+    tasks.propose(title="Use bridge variant A", summary="the printed tower",
+                  changes=[{"part": rep["part"], "what": "New printed tower", "why": "the user's pick"}])
+    tasks.turn_active = False
+    tasks.apply("T-1")
+    step = service.history.steps()[-1]
+    assert step["kind"] == "task" and step["info"]["bridges"] == [[uid, "A"]]
+    assert service.applied_bridges() == [[uid, "A"]]
+    assert service.sync_bridge_applied() == {service.bridge_proposal()["id"]: "A"}
+    service.undo()
+    assert service.applied_bridges() == [] and snapshot(bridge_project) == before
+    assert not service.bridge_proposal()["variants"][0]["applied"]
+    service.redo()
+    assert service.applied_bridges() == [[uid, "A"]] and service.bridge_proposal()["variants"][0]["applied"]

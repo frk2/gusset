@@ -99,6 +99,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return (not result.is_error), (data if isinstance(data, dict) else text)
 
         low = prompt.lower()
+        if "<gusset-shortcut>" in prompt:
+            return await shortcut(call, prompt)
         if low.startswith("changes requested on task"):
             return await revise_task(call, prompt)
         if "gland, grip and knob" in low:
@@ -167,6 +169,33 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return f"new_part failed: {out}"
         await call("list_project", {})
         return "The project is loaded."
+
+
+CHECK_AFTER = {"add_joint": "check_assembly", "fasten": "check_assembly", "set_joint_value": "check_assembly",
+               "lock_mock": "check_assembly", "apply_bridge": None, "set_maker": "dfm"}
+
+
+async def shortcut(call, prompt: str) -> str:
+    """A UI shortcut, as the system prompt says: the one tool call it names, the check that fits, propose."""
+    block = prompt.split("<gusset-shortcut>", 1)[1].split("</gusset-shortcut>", 1)[0]
+    sc = json.loads(block)
+    title = prompt.splitlines()[0].strip()
+    ok, out = await call(sc["tool"], sc["args"])
+    if not ok:
+        return f"{title} failed: {str(out)[:300]}"
+    check = CHECK_AFTER.get(sc["tool"])
+    if check == "dfm":
+        await call("dfm", {"part": sc["args"]["part"]})
+    elif check:
+        await call(check, {})
+    part = sc["args"].get("part") if sc["tool"] in ("set_maker",) else "assembly"
+    if sc["tool"] == "apply_bridge":
+        part = out.get("part", "assembly") if isinstance(out, dict) else "assembly"
+    ok, prop = await call("propose_task", {"title": title[:60], "summary": title + ".",
+                                           "changes": [{"part": part, "what": title, "why": "the user's shortcut"}]})
+    if not ok:
+        return f"propose_task failed: {prop}"
+    return f"{title}. Approve to apply it."
 
 
 async def cable_hole_task(call) -> str:
@@ -265,7 +294,7 @@ async def bridge(call, low: str) -> str:
     return (f"Bridge {', '.join(ctx['supported'])} → {ctx['support']}: gap {pair['gap']:g} mm, default process "
             f"{ctx['process']['default']} ({ctx['process']['why']}). Load: {prop['context']['load']['text']}.\n\n"
             "| | variant | mass | flex | DFM | interference |\n|---|---|---|---|---|---|\n" + "\n".join(rows)
-            + "\n\nPick one on its card and press Apply.")
+            + "\n\nPick one on its card and press Use.")
 
 
 SENSOR_MOCK = '''"""A distance sensor not chosen yet: a mock on its mounting face."""

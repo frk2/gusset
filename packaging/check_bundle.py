@@ -1,5 +1,8 @@
 """Check a built bundle for McMaster-Carr content: ``python packaging/check_bundle.py dist/gusset``.
 
+It also fails on a vendor stock snapshot (``stock_*.toml``): OSH Cut's terms do not clearly allow
+redistributing its stock list, so an installed Gusset downloads it on first use.
+
 McMaster's CAD and API data may not be redistributed (docs/design.md, "McMaster-Carr rules"). Only
 Gusset's own text may name McMaster: the URL templates in ``gusset/data/vendors.toml``, the search terms
 (``order_as``) in the catalog data, Gusset's own modules (the vendor addon, the in-app browser, the
@@ -107,6 +110,8 @@ def check(app: Path, out: Path | None = None) -> dict:
             continue
         scanned += 1
         rel = f.relative_to(internal if f.is_relative_to(internal) else app).as_posix()
+        if f.name.startswith("stock_") and f.suffix == ".toml":
+            findings.append({"file": rel, "why": "a vendor stock snapshot (OSH Cut's list downloads on first use)"})
         if ".gusset/" in rel or rel.startswith(".gusset"):
             findings.append({"file": rel, "why": "a project's .gusset folder (caches, vendor data) is in the bundle"})
         if f.suffix.lower() in CAD_SUFFIXES:

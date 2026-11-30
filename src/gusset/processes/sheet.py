@@ -763,7 +763,8 @@ class SheetMetalBuilder(ProcessBuilder):
         elif lim["material"] and not lim["gauges"]:
             out.append(Finding("sheet.gauge", "warning",
                                f"{lim['material']} has no sheet stock in Gusset's data (OSH Cut and the project's "
-                               "materials.toml); define the gauge in materials.toml if you can source it",
+                               "materials.toml); define the gauge in materials.toml if you can source it"
+                               + data.stock_note(),
                                measured=t, unit="mm"))
 
         if self.bends and not lim["bendable"]:

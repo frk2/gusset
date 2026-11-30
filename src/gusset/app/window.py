@@ -274,6 +274,17 @@ class MainWindow(QMainWindow):
         settings_menu = self.menuBar().addMenu("&Settings")
         self.act_vendor_settings = QAction("Vendors…", self, triggered=lambda: self.show_vendor_settings(None))
         settings_menu.addAction(self.act_vendor_settings)
+        from .stock import StockRefresher
+
+        self.stock = StockRefresher(self)
+        self.stock.started.connect(lambda: self.statusBar().showMessage("Downloading OSH Cut's stock list…", 60000))
+        self.stock.finished.connect(self._on_stock_refreshed)
+        self.act_refresh_stock = QAction("Refresh OSH Cut stock", self, triggered=self.stock.start)
+        self.act_refresh_stock.setToolTip("Download OSH Cut's current sheet and tube stock for the DFM checks")
+        self.act_refresh_stock.setEnabled(self.stock.refreshable())
+        settings_menu.addAction(self.act_refresh_stock)
+        if self.stock.refreshable() and self.stock.needed():
+            self.stock.start()  # first use of an installed build: the installers do not ship the list
         help_menu = self.menuBar().addMenu("&Help")
         self.act_claude_setup = QAction("Set up Claude Code…", self, triggered=self.show_claude_setup)
         self.act_about = QAction("About Gusset", self, triggered=self.show_about)
@@ -335,6 +346,17 @@ class MainWindow(QMainWindow):
         self._first_load = True
         self.controller.open_project(root)
         QSettings("Gusset", "Gusset").setValue("last_project", str(root.resolve()))
+
+    def _on_stock_refreshed(self, ok: bool, info: dict) -> None:
+        if ok:
+            self.statusBar().showMessage(f"OSH Cut stock list updated: {info['materials']} materials, "
+                                         f"{info['sheet']} sheet gauges, {info['tube']} tubes", 15000)
+            if self.controller.service is not None:
+                self.controller.regen_async()
+        else:
+            self.statusBar().showMessage(f"Could not download OSH Cut's stock list ({info.get('error', '')}); "
+                                         "the DFM checks use the generic limits until Settings ▸ Refresh OSH Cut "
+                                         "stock succeeds", 30000)
 
     def _on_cli_status(self, status) -> None:
         self.agent.set_status(status.ok, status.message, setup_help(status))

@@ -191,9 +191,9 @@ def prune_qt(app: Path) -> dict[str, int]:
     for name, p in candidates.items():
         if name not in reached:
             drop(p)
-            for link in p.parent.glob(p.name.split(".so")[0] + ".so*"):
-                if link.is_symlink():
-                    link.unlink()
+    for link in [p for p in app.rglob("*") if p.is_symlink() and not p.exists()]:
+        link.unlink()  # PyInstaller's top-level links to the libraries removed above
+        removed["files"] += 1
     return removed
 
 

@@ -584,7 +584,7 @@ class TubeBuilder(ProcessBuilder):
             rows = self.stock["rows"]
             if not rows:
                 msg = (f"{material} has no {p.profile} tube stock in Gusset's data (OSH Cut and the project's "
-                       "materials.toml); define it in materials.toml if you can source it")
+                       "materials.toml); define it in materials.toml if you can source it" + data.stock_note())
             else:
                 want = sorted(data._size_list(p.profile, p.size))
 

@@ -123,7 +123,7 @@ jobs:
           echo "user data" > "$RUNNER_TEMP/marker"
           mkdir -p ~/.local/share/gusset/library && cp "$RUNNER_TEMP/marker" ~/.local/share/gusset/library/marker
           # the .deb's AppArmor profile gives the in-app browser Chromium's full sandbox
-          xvfb-run -a -s "-screen 0 1920x1080x24" gusset smoke --out smoke-linux --require-sandbox
+          xvfb-run -a -s "-screen 0 1920x1080x24" gusset smoke --out smoke-linux --require-sandbox --fetch-stock
 
       - name: Smoke test the AppImage
         env:
@@ -235,7 +235,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force "$env:APPDATA\Gusset\library" | Out-Null
           "user data" | Out-File "$env:APPDATA\Gusset\library\marker.txt"
-          & "$env:GUSSET_APP\gusset-cli.exe" smoke --out smoke-windows
+          & "$env:GUSSET_APP\gusset-cli.exe" smoke --out smoke-windows --fetch-stock
           if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
 
       - name: Uninstall

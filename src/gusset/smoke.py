@@ -7,12 +7,14 @@ the app and the ``claude`` CLI do:
 
   resources   version, ``gusset.data`` through importlib.resources (DFM data, the catalog index,
               vendors), the bundled examples and license texts
+  stock       OSH Cut's stock list: bundled (a checkout) or not (an installed build); with --fetch-stock,
+              the first-use download
   claude      the ``claude`` CLI detection (reported, never a failure: the app works without it)
   kernel      a copy of examples/catalog_demo builds in the kernel worker (every part, component and
               the assembly; 1 DOF, no interference)
   render      an offscreen OCCT render of that copy, in its own process (``-m gusset.render``)
   webengine   Qt WebEngine's helper process loads a local page (``-m gusset.smoke --webengine``);
-              on Linux it also reports which Chromium sandbox layers are active
+              on Linux it also reads Chromium's chrome://sandbox report (namespace and seccomp-BPF layers)
   mcp         Gusset's MCP server starts as the agent's MCP config says, lists its tools and
               answers list_project
 
@@ -74,9 +76,26 @@ def check_resources() -> tuple[bool, dict[str, Any]]:
               "materials": len(materials), "examples": examples,
               "licenses": str(lic) if lic else None,
               "license_files": len(list(lic.rglob("*"))) if lic else 0}
-    ok = ("catalog_demo" in examples and "stock_oshcut.toml" in names and "catalog.toml" in names
+    # an installed build carries no OSH Cut stock snapshot (it downloads on first use); a checkout does
+    stock_ok = ("stock_oshcut.toml" not in names) if runtime.frozen() else ("stock_oshcut.toml" in names)
+    ok = ("catalog_demo" in examples and stock_ok and "catalog.toml" in names
           and lic is not None and len(fams) > 20 and bool(bd_sizes))
     return ok, detail
+
+
+def check_stock(fetch: bool, tmp: Path) -> tuple[bool, dict[str, Any]]:
+    """OSH Cut's stock list: where it comes from now and, with ``fetch``, a first-use download into a
+    scratch folder (``GUSSET_STOCK_DIR``, which the kernel worker started afterwards reads too)."""
+    from .processes import data, oshcut
+
+    before = data.stock_status()
+    if not fetch:
+        return True, {"before": before}
+    os.environ[oshcut.ENV_DIR] = str(tmp / "stock")
+    fetched = oshcut.refresh()
+    after = data.stock_status()
+    return after["state"] == "downloaded" and after["materials"] > 20, {"before": before, "fetched": fetched,
+                                                                         "after": after}
 
 
 def check_claude() -> dict[str, Any]:
@@ -131,7 +150,7 @@ def check_webengine(out: Path, require_sandbox: bool = False) -> tuple[bool, dic
     ok = proc.returncode == 0 and bool(info.get("loaded")) and info.get("title") == "Gusset smoke page"
     if require_sandbox and sys.platform.startswith("linux"):
         sandbox = info.get("sandbox") or {}
-        ok = ok and bool(sandbox.get("renderer_seccomp")) and bool(sandbox.get("renderer_namespace"))
+        ok = ok and sandbox.get("layer1") == "Namespace" and bool(sandbox.get("seccomp_bpf"))
     return ok, info
 
 
@@ -159,37 +178,18 @@ def check_mcp(project: Path) -> tuple[bool, dict[str, Any]]:
 
 
 # ------------------------------------------------------------------ WebEngine child
-def _sandbox_layers() -> dict[str, Any]:
-    """Linux: the Chromium sandbox layers of this process's QtWebEngineProcess children (seccomp-bpf
-    filter; a user namespace of their own)."""
-    if not sys.platform.startswith("linux"):
-        return {}
-    me = os.getpid()
-    own_ns = os.readlink("/proc/self/ns/user")
-    found = []
-    for pid in os.listdir("/proc"):
-        if not pid.isdigit():
-            continue
-        try:
-            cmd = [c for c in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if c]
-            if len(cmd) == 1:  # Chromium rewrites its process title into one space-separated string
-                cmd = cmd[0].split(b" ")
-            exe = os.readlink(f"/proc/{pid}/exe") if os.access(f"/proc/{pid}/exe", os.R_OK) else ""
-            if not (cmd and cmd[0].endswith(b"QtWebEngineProcess")) and not exe.endswith("QtWebEngineProcess"):
-                continue
-            status = dict(line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
-                          if ":" in line)
-            ppid = int(status.get("PPid", "0").strip())
-            kind = next((c.decode().split("=", 1)[1] for c in cmd if c.startswith(b"--type=")), "")
-            found.append({"pid": int(pid), "type": kind, "ppid": ppid, "seccomp": status.get("Seccomp", "").strip(),
-                          "own_user_ns": os.readlink(f"/proc/{pid}/ns/user") != own_ns,
-                          "no_sandbox_flag": b"--no-sandbox" in cmd})
-        except (OSError, ValueError):
-            continue
-    renderers = [p for p in found if p["type"] == "renderer"]
-    return {"processes": found, "parent": me,
-            "renderer_seccomp": bool(renderers) and all(p["seccomp"] == "2" for p in renderers),
-            "renderer_namespace": bool(renderers) and all(p["own_user_ns"] for p in renderers)}
+def _parse_sandbox(text: str) -> dict[str, Any]:
+    """Chromium's own report (``chrome://sandbox``, Linux): the layer-1 sandbox (Namespace, SUID or None),
+    seccomp-BPF, and its verdict."""
+    rows = {}
+    for line in text.splitlines():
+        if "\t" in line:
+            k, v = line.split("\t", 1)
+            rows[k.strip()] = v.strip()
+    return {"layer1": rows.get("Layer 1 Sandbox"), "seccomp_bpf": rows.get("Seccomp-BPF sandbox") == "Yes",
+            "pid_namespaces": rows.get("PID namespaces") == "Yes",
+            "network_namespaces": rows.get("Network namespaces") == "Yes",
+            "adequate": "You are adequately sandboxed" in text, "rows": rows}
 
 
 def webengine_child(out: Path) -> int:
@@ -223,38 +223,50 @@ def webengine_child(out: Path) -> int:
     app = QApplication(sys.argv[:1])
     from PySide6.QtWebEngineCore import QWebEnginePage
 
+    profile = QWebEngineProfile(app)  # off the record: nothing written to the user's profile
     view = QWebEngineView()
-    profile = QWebEngineProfile(view)  # off the record: nothing written to the user's profile
-    view.setPage(QWebEnginePage(profile, profile))
+    view.setPage(QWebEnginePage(profile, view))
     view.resize(640, 400)
     view.show()
     result: dict[str, Any] = {"url": url, "loaded": False}
+    state = {"phase": "page"}
 
-    def finish(ok: bool) -> None:
-        result.update({"loaded": ok, "title": view.title()})
-        result["sandbox"] = _sandbox_layers()
-        try:
-            from PySide6.QtCore import QLibraryInfo
+    def on_loaded(ok: bool) -> None:
+        if state["phase"] == "page":
+            result.update({"loaded": ok, "title": view.title()})
+            try:
+                from PySide6.QtCore import QLibraryInfo
 
-            result["qt"] = QLibraryInfo.version().toString()
-        except Exception:
-            pass
+                result["qt"] = QLibraryInfo.version().toString()
+            except Exception:  # noqa: BLE001
+                pass
+            if sys.platform.startswith("linux"):
+                state["phase"] = "sandbox"
+                view.load(QUrl("chrome://sandbox"))  # Chromium's own sandbox report
+            else:
+                app.quit()
+        elif state["phase"] == "sandbox":
+            state["phase"] = "done"
+            QTimer.singleShot(800, lambda: view.page().toPlainText(on_sandbox_text))
+
+    def on_sandbox_text(text: str) -> None:
+        result["sandbox"] = _parse_sandbox(text)
         app.quit()
 
-    view.loadFinished.connect(lambda ok: QTimer.singleShot(300, lambda: finish(ok)))
+    view.loadFinished.connect(on_loaded)
     QTimer.singleShot(120_000, app.quit)
     view.load(QUrl(url))
     app.exec()
     httpd.shutdown()
     (out / "webengine.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
-    view.page().deleteLater()  # the page before its profile
-    view.deleteLater()
+    view.deleteLater()  # the view and its page go before the profile (the app's child)
     app.processEvents()
     return 0 if result["loaded"] else 1
 
 
 # --------------------------------------------------------------------------- main
-def run(out: Path, skip: set[str] | None = None, require_sandbox: bool = False) -> dict[str, Any]:
+def run(out: Path, skip: set[str] | None = None, require_sandbox: bool = False,
+        fetch_stock: bool = False) -> dict[str, Any]:
     from . import runtime
 
     skip = skip or set()
@@ -263,6 +275,8 @@ def run(out: Path, skip: set[str] | None = None, require_sandbox: bool = False) 
     _check("resources", check_resources, results)
     _check("claude", check_claude, results)
     with tempfile.TemporaryDirectory(prefix="gusset-smoke-") as tmp:
+        if "stock" not in skip:
+            _check("stock", lambda: check_stock(fetch_stock, Path(tmp)), results)
         project = runtime.copy_example("catalog_demo", Path(tmp))
         if "kernel" not in skip:
             _check("kernel", lambda: check_kernel(project), results)
@@ -284,15 +298,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default="smoke-out")
     p.add_argument("--skip", default="", help="comma-separated checks to skip (kernel, render, webengine, mcp)")
     p.add_argument("--require-sandbox", action="store_true",
-                   help="Linux: fail unless the WebEngine renderer runs in Chromium's namespace and seccomp sandbox "
+                   help="Linux: fail unless Chromium reports its namespace (layer 1) and seccomp-BPF sandbox "
                         "(an installed .deb with its AppArmor profile)")
+    p.add_argument("--fetch-stock", action="store_true",
+                   help="download OSH Cut's stock list into a scratch folder, as an installed build does on first use")
     p.add_argument("--webengine", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     if args.webengine:
         return webengine_child(out)
-    report = run(out, {s for s in args.skip.split(",") if s}, args.require_sandbox)
+    report = run(out, {s for s in args.skip.split(",") if s}, args.require_sandbox, args.fetch_stock)
     print(f"smoke: {'PASS' if report['ok'] else 'FAIL'} — {out / 'smoke.json'}")
     return 0 if report["ok"] else 1
 

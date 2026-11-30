@@ -36,7 +36,9 @@ hiddenimports = (
 )
 
 datas = [
-    *collect_data_files("gusset", excludes=["**/__pycache__/**"]),
+    # stock_oshcut.toml is left out: OSH Cut's terms do not clearly allow redistributing it, so an installed
+    # Gusset downloads it on first use (gusset/processes/oshcut.py)
+    *collect_data_files("gusset", excludes=["**/__pycache__/**", "**/stock_oshcut.toml"]),
     *collect_data_files("build123d"),
     *collect_data_files("bd_warehouse"),
     *collect_data_files("bd_materials"),
@@ -81,6 +83,19 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+# Linux: PyInstaller would also copy the build machine's system libraries (X11, xcb, GL, NSS, GTK, glib,
+# PulseAudio, systemd, libstdc++, ...). The installed app uses the user's own instead: the .deb depends on
+# their packages (packaging/linux/build_deb.py computes Depends from what the bundle links to), so the GPU
+# driver's GL/EGL/X11 stack and the system's NSS are never shadowed by older copies. Only libraries from
+# the Python wheels (Qt, OCCT, NumPy/SciPy, gmsh, ...) and Python itself are bundled.
+if sys.platform.startswith("linux"):
+    SYSTEM_DIRS = ("/lib/", "/lib64/", "/usr/lib/", "/usr/lib64/", "/usr/local/lib/")
+    system = [b for b in a.binaries if b[1].startswith(SYSTEM_DIRS)]
+    a.binaries = [b for b in a.binaries if not b[1].startswith(SYSTEM_DIRS)]
+    BUILD.mkdir(parents=True, exist_ok=True)
+    (BUILD / "system-libs-left-out.txt").write_text("\n".join(sorted(f"{d}  <- {src}" for d, src, _ in system)) + "\n")
+    print(f"spec: left out {len(system)} system libraries (see build/system-libs-left-out.txt)")
+
 pyz = PYZ(a.pure)
 
 icon = str(ROOT / "packaging" / "icons" / ("gusset.ico" if WIN else "gusset-256.png"))

@@ -1,1 +1,212 @@
-# placeholder
+# Licenses of what the installers redistribute
+
+Checked 2026-11-29 for Gusset 0.6.0 (M6). The installers (Windows `Gusset-<version>-windows-x64-setup.exe`,
+Ubuntu `gusset_<version>_amd64.deb` and the AppImage) ship a PyInstaller build of Gusset with everything below.
+Every license text ships with them in `_internal/licenses/` (Linux: `/opt/gusset/_internal/licenses/`; Windows:
+`%LOCALAPPDATA%\Programs\Gusset\_internal\licenses\`, also "Gusset licenses" in the Start menu):
+`python-packages/<name>-<version>/` holds each Python distribution's own license files, `third-party/` the texts
+a wheel does not carry, `python/LICENSE.txt` the Python runtime's, and `inventory.json` the machine-readable list.
+`packaging/licenses.py` collects them at build time; `tests/unit/test_runtime.py` fails when a bundled
+distribution is missing from this page.
+
+Not redistributed: the `claude` CLI (the user installs Claude Code themselves), McMaster-Carr CAD or data
+(`packaging/check_bundle.py` fails the build on any), OSH Cut's stock list (see below), and system libraries on
+Linux (the `.deb` depends on the distribution's packages: X11/xcb, Mesa/GL/EGL, NSS, fontconfig, ALSA and so on).
+
+## Flags: what matters for distributing Gusset as a closed binary
+
+| # | Component | License | Issue | Status |
+|---|---|---|---|---|
+| 1 | **gmsh** 4.15.2 (`libgmsh`, the bridge's FE stiffness mesher) | **GPL-2.0-or-later** (with exceptions for linking Netgen, METIS, OCCT, ParaView only) | A build that bundles gmsh and the Gusset code that calls it is a combined work under the GPL: the installers can only be distributed under GPL terms (Gusset's own source offered under GPL-compatible terms). This **conflicts with a closed binary.** | **Decision needed from Faraz** (options below). Shipped as-is in 0.6.0 test builds; no public release until decided. |
+| 2 | **Qt 6.12, PySide6, shiboken6, Qt WebEngine** | LGPL-3.0 (or GPL-2.0/3.0) | LGPL-3.0 allows a closed app if Qt is dynamically linked and replaceable: the user may swap in their own Qt build, the license text and a notice ship, and Qt's source (or an offer) is available. The installed app loads Qt and PySide6 as separate shared libraries from `_internal/PySide6/` (unmodified wheels), so a user can replace them. See "Qt and PySide6 relinking notice". No Qt commercial-only modules are used. | OK with the notice; Qt source is at download.qt.io (`qt-everywhere-src-6.12.0`) and PySide6's at code.qt.io/pyside. |
+| 3 | **Chromium** (inside Qt WebEngine) | BSD-3-Clause plus many third-party licenses (MPL, LGPL, ...) | Chromium's notices must be reproduced. They are compiled into `qtwebengine_resources.pak` and shown at `chrome://credits` in Qt WebEngine. | OK: shipped inside the pak; `licenses.md` points to it. |
+| 4 | **Open CASCADE Technology 8.0** (in the OCP wheel, `cadquery_ocp_novtk.libs/libTK*`) | LGPL-2.1 with the OCCT exception | Dynamically linked shared libraries, unmodified: fine for a closed app with the license text and exception shipped. | OK |
+| 5 | **FreeImage** 3.17 (OCCT's image I/O, in the OCP wheel) | GPL-2.0, GPL-3.0 **or** FreeImage Public License 1.0 | Used under the FIPL (an MPL-1.1-style license), which allows closed distribution of unmodified FreeImage. | OK under FIPL (text shipped) |
+| 6 | **libgomp, libgfortran, libquadmath** (OpenMP and Fortran runtimes in the NumPy/SciPy/scikit-learn/OCP wheels) | GPL-3.0 with the GCC Runtime Library Exception (libquadmath: LGPL-2.1) | The runtime exception allows closed distribution. | OK |
+| 7 | **libraw** (OCP wheel) | LGPL-2.1 or CDDL-1.0 | Dynamically linked, unmodified. | OK |
+| 8 | **certifi** | MPL-2.0 | File-level copyleft; shipped unmodified. | OK |
+| 9 | **PyInstaller bootloader** (the `gusset`/`Gusset.exe` launcher) | GPL-2.0-or-later with the PyInstaller bootloader exception | The exception allows distributing frozen apps under any license. | OK |
+| 10 | **Python 3.12** runtime | PSF License 2.0 | Permissive. | OK |
+| 11 | Everything else | MIT, BSD, Apache-2.0, ISC, PSF, MIT-CMU, MPL-2.0 | Permissive; notices ship. | OK |
+
+No AGPL component and no other GPL component is bundled: the PySide6 GPL options are alternatives to its LGPL-3.0,
+and PyInstaller's GPL applies to the build tool, not the frozen app (bootloader exception).
+
+### gmsh: the options
+
+gmsh (GPL-2.0-or-later) is used only by `gusset/bridge/stiffness.py` to tetrahedral-mesh a bridge variant for its
+FE deflection estimate (scikit-fem solves it; scikit-fem is BSD). The options:
+
+1. **Keep gmsh and accept GPL terms for releases.** No code change. Every installer is then GPL-licensed as a
+   whole: Gusset's source must be offered to recipients under GPL-compatible terms. Fine if Gusset is or becomes
+   open source; incompatible with a closed or proprietary release.
+2. **Make gmsh an optional download.** The installers leave gmsh out; Settings offers "Install the FE mesher
+   (gmsh, GPL)", which downloads the gmsh wheel's library into the user's data folder from PyPI on request. Without
+   it the bridge falls back to a documented beam/plate estimate (Euler–Bernoulli beam for brackets and tubes,
+   Kirchhoff plate for flat parts) marked "estimate" on the variant cards. Keeps Gusset closed; the stiffness
+   numbers are coarser until the user opts in. Roughly a day, plus tests of the estimate against the FE goldens.
+3. **Replace gmsh with an LGPL/BSD mesher**, e.g. Netgen (LGPL-2.1, `netgen-mesher` wheel, can mesh OCCT shapes
+   directly) or TetGen (AGPL: not suitable). Keeps full FE accuracy in a closed binary; Netgen's wheel is large
+   (it carries its own OCCT build) and the bridge's stiffness goldens need regenerating. Roughly two days.
+
+**Recommendation: option 3 (Netgen)** if releases may ever be closed source; otherwise option 1 is free. Option 2
+is the fallback if Netgen's wheel or its OCCT copy causes trouble. Until Faraz decides, release builds stay drafts.
+
+## OSH Cut stock list
+
+`gusset/data/stock_oshcut.toml` is generated (`scripts/oshcut_stock.py`) from OSH Cut's public material list
+(`app.oshcut.com/api/mcp`, tool `list_materials`; unauthenticated). OSH Cut's published terms were read on
+2026-11-29: www.oshcut.com/terms-of-service (governs buying parts; no clause on site content or data reuse; it
+refers to "Website Terms of Use" that the site does not publish: /terms-of-use and /website-terms-of-use are 404),
+the privacy policy, the API docs at app.oshcut.com/api/docs ("provided as is, without guarantees of stability or
+availability"; no license or terms-of-service field), the OpenAPI document (no `license`/`termsOfService`), and
+both robots.txt files (www: no rules; app: Cloudflare content signals `search=yes, ai-train=no` for all agents,
+AI crawlers disallowed). **Nothing grants or forbids redistributing the list: it is not clearly allowed.**
+
+So, as the M6 brief says for that case: **the installers do not ship the snapshot.** An installed Gusset downloads
+the list from OSH Cut on first use (in the background at first start) and on demand (Settings ▸ Refresh OSH Cut
+stock) into the user's data folder (Linux `~/.local/share/gusset/stock/`, Windows `%APPDATA%\Gusset\stock\`),
+with the same code as the script (`gusset/processes/oshcut.py`). Until it has downloaded, the DFM rules use their
+generic limits and the stock findings say the list is not downloaded yet. A checkout keeps the snapshot in
+`gusset/data` for development and tests. `packaging/check_bundle.py` fails a build that contains a `stock_*.toml`.
+If OSH Cut confirms in writing that the list may ship, re-include it by removing the exclude in `packaging/gusset.spec`.
+
+## McMaster-Carr
+
+No McMaster-Carr CAD, API data or product data ships. `packaging/check_bundle.py` greps every file of the built
+bundle and every compiled module in its archive: only Gusset's own modules, the URL templates in
+`gusset/data/vendors.toml` and the `order_as` search terms Gusset wrote (catalog data and the examples'
+`component.toml`) may name McMaster. bd_warehouse's heat-set insert table carries McMaster-Carr part numbers and
+dimensions next to other makers'; Gusset uses only the CNC Kitchen sizes, so the build removes the McMaster-Carr
+columns from the bundled copy (`packaging/build.py`, `scrub_vendor_data`).
+
+## Qt and PySide6 relinking notice
+
+Gusset uses Qt 6 and Qt for Python (PySide6) under the GNU Lesser General Public License v3 (texts in
+`third-party/LGPL-3.0.txt` and `third-party/GPL-3.0.txt`). They are unmodified builds from the PySide6 wheels on
+PyPI and are loaded at run time as separate shared libraries from `_internal/PySide6/` (`Qt6*.dll`/`libQt6*.so.6`,
+the `PySide6` and `shiboken6` extension modules). You may replace them with your own builds of the same version
+(Qt 6.12.0, PySide6 6.12.0): put your libraries in place of the bundled ones. Qt's source is at
+https://download.qt.io/official_releases/qt/6.12/ and PySide6's at https://code.qt.io/cgit/pyside/pyside-setup.git
+(tag v6.12.0); on request we provide the exact sources used for a release.
+
+## Native components
+
+| Component | Version | License | Where in the bundle |
+|---|---|---|---|
+| Qt (Core, Gui, Widgets, OpenGL, Network, DBus, Qml, Quick, WebChannel, Positioning, PrintSupport, Svg, XcbQpa, WebEngineCore, WebEngineWidgets) | 6.12.0 | LGPL-3.0 | `_internal/PySide6/Qt/lib` (Linux), `_internal/PySide6` (Windows) |
+| Qt WebEngine's Chromium | as in Qt 6.12.0 | BSD-3-Clause and third-party notices (`chrome://credits`) | `libQt6WebEngineCore`, `QtWebEngineProcess`, `resources/` |
+| ICU | 73 | Unicode-3.0 (ICU license) | `libicu*` (Linux) |
+| Open CASCADE Technology | 8.0.1 | LGPL-2.1 with OCCT exception | `_internal/cadquery_ocp_novtk.libs/libTK*`, `OCP/OCP*.so` (bindings: Apache-2.0) |
+| FreeImage | 3.17 | FIPL-1.0 (or GPL-2.0/3.0) | `cadquery_ocp_novtk.libs/libfreeimage*` |
+| OpenEXR / IlmBase | 2.2 | BSD-3-Clause | `cadquery_ocp_novtk.libs/libIlmImf*`, `libHalf*`, `libIex*`, `libImath*` |
+| FreeType, fontconfig | 2.x | FTL (or GPL-2.0), MIT | OCP and Pillow wheels |
+| libjpeg, libpng, libtiff, libwebp, OpenJPEG, JasPer, JPEG XR, LittleCMS, LibRaw, zlib, bzip2, liblzma, libuuid, fmt | various | IJG, libpng, libtiff, BSD, JasPer, BSD, MIT, LGPL-2.1/CDDL, zlib, bzip2, public domain, BSD, MIT | OCP and Pillow wheels |
+| gmsh | 4.15.2 | GPL-2.0-or-later with exceptions | `_internal/libgmsh.so.4.15` / `gmsh-4.15.dll` |
+| OpenBLAS | 0.3.x | BSD-3-Clause | `numpy.libs`, `scipy.libs` |
+| GCC runtimes (libgomp, libgfortran, libquadmath) | as built into the wheels | GPL-3.0 + GCC Runtime Library Exception; LGPL-2.1 | `scipy.libs`, `scikit_learn.libs`, OCP wheel |
+| lib3mf | 2.5.0 | BSD-3-Clause | `_internal/lib3mf` |
+| OpenSSL (in cryptography's Rust extension) | 3.x | Apache-2.0 | `cryptography/hazmat/bindings` |
+| Python | 3.12 | PSF-2.0 | `libpython3.12` / `python312.dll`, `base_library.zip` |
+| PyInstaller bootloader | 6.22 | GPL-2.0-or-later with bootloader exception | the `gusset` / `Gusset.exe` / `gusset-cli.exe` launchers |
+
+## Python packages
+
+Every distribution in Gusset's runtime dependency tree (the installers bundle these; a few, such as parts of
+IPython, are left out of the build where Gusset never imports them):
+
+| Package | Version | License |
+|---|---|---|
+| annotated-types | 0.8.0 | MIT |
+| anyio | 4.16.0 | MIT |
+| anytree | 2.13.0 | Apache-2.0 |
+| asttokens | 3.0.2 | Apache 2.0 |
+| attrs | 26.1.0 | MIT |
+| bd_materials | 0.2.6 | Apache-2.0 |
+| bd_warehouse | 0.4.0 | Apache-2.0 |
+| build123d | 0.13.0 | Apache-2.0 |
+| cadquery-ocp-novtk | 8.0.1.1.0 | Apache-2.0 |
+| cadquery-ocp-proxy | 8.0.1.1.0 | Apache-2.0 |
+| certifi | 2026.11.20 | MPL-2.0 |
+| cffi | 2.1.1 | MIT-0 |
+| charset-normalizer | 3.5.3 | MIT |
+| click | 8.5.1 | BSD-3-Clause |
+| cloudpickle | 3.1.3 | BSD-3-Clause |
+| cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause |
+| dataclasses-json | 0.6.7 | MIT |
+| Deprecated | 3.0.1 | MIT |
+| executing | 2.3.0 | MIT |
+| ezdxf | 1.4.5 | MIT License |
+| fonttools | 4.69.1 | MIT |
+| gmsh | 4.15.2 | GPLv2+ |
+| h11 | 0.16.0 | MIT |
+| httpcore2 | 2.16.2 | BSD-3-Clause |
+| httpx2 | 2.16.2 | BSD-3-Clause |
+| idna | 3.20 | BSD-3-Clause |
+| ipython | 9.19.1 | BSD-3-Clause |
+| ipython_pygments_lexers | 1.1.1 | BSD License |
+| jaraco.classes | 3.4.0 | MIT License |
+| jaraco.context | 6.1.2 | MIT |
+| jaraco.functools | 4.6.0 | MIT |
+| jeepney | 0.9.0 | MIT |
+| joblib | 1.6.0 | BSD-3-Clause |
+| jsonschema | 4.26.0 | MIT |
+| jsonschema-specifications | 2025.9.1 | MIT |
+| keyring | 25.7.0 | MIT |
+| lib3mf | 2.5.0 | BSD License |
+| marshmallow | 3.26.2 | MIT License |
+| matplotlib-inline | 0.2.2 | BSD-3-Clause |
+| mcp | 2.3.0 | MIT |
+| mcp-types | 2.3.0 | MIT |
+| more-itertools | 11.2.1 | MIT |
+| mpmath | 1.3.0 | BSD |
+| mypy_extensions | 1.2.0 | MIT |
+| narwhals | 2.29.0 | MIT |
+| numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
+| ocp_gordon | 0.3.1 | Apache-2.0 |
+| ocpsvg | 0.7.0 | Apache-2.0 |
+| opentelemetry-api | 1.45.2 | Apache-2.0 |
+| pillow | 13.0.0 | MIT-CMU |
+| platformdirs | 4.14.9 | MIT |
+| psutil | 7.2.2 | BSD-3-Clause |
+| pure_eval | 0.2.4 | MIT |
+| pycparser | 3.12 | BSD-3-Clause |
+| pydantic | 2.14.4 | MIT |
+| pydantic_core | 2.50.5 | MIT |
+| pygltflib | 1.16.5 | MIT License |
+| Pygments | 2.21.0 | BSD-2-Clause |
+| PyJWT | 2.15.1 | MIT |
+| pyparsing | 3.3.3 | MIT |
+| PySide6_Addons | 6.12.0 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only |
+| PySide6_Essentials | 6.12.0 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only |
+| PySide6_WebEngine | 6.12.0.140 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only |
+| python-multipart | 0.0.34 | Apache-2.0 |
+| referencing | 0.37.0 | MIT |
+| requests | 2.34.2 | Apache-2.0 |
+| rpds-py | 2026.9.1 | MIT |
+| scikit-fem | 12.0.2 | BSD License |
+| scikit-learn | 1.9.1 | BSD-3-Clause |
+| scipy | 1.18.1 | BSD License |
+| SecretStorage | 3.5.0 | BSD-3-Clause |
+| shiboken6 | 6.12.0 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only |
+| sse-starlette | 3.7.1 | BSD-3-Clause |
+| stack-data | 0.6.3 | MIT |
+| starlette | 1.10.0 | BSD-3-Clause |
+| svgelements | 1.9.6 | MIT |
+| svgpathtools | 1.8.0 | MIT |
+| svgwrite | 1.4.3 | MIT License |
+| sympy | 1.14.0 | BSD |
+| threadpoolctl | 3.8.0 | BSD-3-Clause |
+| threejs-materials | 1.2.5 | Apache-2.0 |
+| traitlets | 5.16.1 | BSD License |
+| trianglesolver | 1.2 | MIT |
+| truststore | 0.10.5 | MIT |
+| typing_extensions | 4.16.0 | PSF-2.0 |
+| typing-inspect | 0.9.0 | MIT |
+| typing-inspection | 0.4.5 | MIT |
+| urllib3 | 2.8.0 | MIT |
+| uvicorn | 0.55.0 | BSD-3-Clause |
+| webcolors | 24.8.0 | BSD-3-Clause |
+| wrapt | 2.5.2 | BSD-2-Clause |
+
+Gusset itself: © Gusset contributors; its license for releases depends on the gmsh decision above.

@@ -31,13 +31,74 @@ class MaterialError(ProvenanceError):
     """A project's materials.toml is invalid."""
 
 
-@functools.cache
 def load(name: str) -> dict[str, Any]:
-    """The parsed ``gusset/data/<name>.toml``."""
-    if name not in FILES + STOCK_FILES:
+    """The parsed ``gusset/data/<name>.toml``; for a vendor stock file, the copy ``stock_source``
+    picks (an empty stock list when there is none yet)."""
+    if name in STOCK_FILES:
+        return _load_stock(name, _stock_stamp(name))
+    if name not in FILES:
         raise KeyError(f"unknown data file {name!r}")
+    return _load_data(name)
+
+
+@functools.cache
+def _load_data(name: str) -> dict[str, Any]:
     text = resources.files("gusset.data").joinpath(f"{name}.toml").read_text(encoding="utf-8")
     return tomllib.loads(text)
+
+
+# --------------------------------------------------------------- vendor stock
+
+
+def stock_source(name: str = "stock_oshcut") -> tuple[str, Path | None]:
+    """Which copy of a vendor stock file Gusset reads: ``("downloaded", path)`` from
+    ``GUSSET_STOCK_DIR`` or, in an installed build, the user's stock folder (``oshcut.stock_dir``);
+    ``("bundled", None)`` for the development snapshot in ``gusset/data`` (a checkout; the installers
+    leave it out); ``("missing", None)`` when there is neither (an installed build before its first
+    download)."""
+    import os
+    import sys
+
+    from .oshcut import ENV_DIR, stock_dir
+
+    if os.environ.get(ENV_DIR) or getattr(sys, "frozen", False):
+        path = stock_dir() / f"{name}.toml"
+        if path.is_file():
+            return "downloaded", path
+    if resources.files("gusset.data").joinpath(f"{name}.toml").is_file():
+        return "bundled", None
+    return "missing", None
+
+
+def _stock_stamp(name: str) -> tuple[str, str, int]:
+    kind, path = stock_source(name)
+    return kind, str(path or ""), path.stat().st_mtime_ns if path else 0
+
+
+@functools.lru_cache(maxsize=8)
+def _load_stock(name: str, stamp: tuple[str, str, int]) -> dict[str, Any]:
+    kind, path, _ = stamp
+    if kind == "downloaded":
+        return tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    if kind == "bundled":
+        return tomllib.loads(resources.files("gusset.data").joinpath(f"{name}.toml").read_text(encoding="utf-8"))
+    return {"source": {"vendor": "OSH Cut", "missing": True}, "material": {}}
+
+
+def stock_status(name: str = "stock_oshcut") -> dict[str, Any]:
+    """``{"state": downloaded | bundled | missing, "path", "fetched", "materials"}`` for the UI and tools."""
+    kind, path = stock_source(name)
+    doc = load(name)
+    return {"state": kind, "path": str(path) if path else None, "fetched": doc.get("source", {}).get("fetched"),
+            "materials": len(doc.get("material", {}))}
+
+
+def stock_note() -> str:
+    """Appended to a stock finding while OSH Cut's list has not been downloaded."""
+    if stock_source()[0] != "missing":
+        return ""
+    return (" (OSH Cut's stock list is not downloaded yet: it downloads on first use, or use Settings > "
+            "Refresh OSH Cut stock)")
 
 
 def _norm(name: str) -> str:
@@ -209,8 +270,12 @@ def _rows(info: dict[str, Any], key: str, source: str) -> list[dict[str, Any]]:
     return [{**r, "stock": source} for r in info.get(key, [])]
 
 
-@functools.lru_cache(maxsize=8)
 def _materials(key: tuple[str, int] | None) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    return _materials_for(key, tuple(_stock_stamp(f) for f in STOCK_FILES))
+
+
+@functools.lru_cache(maxsize=8)
+def _materials_for(key: tuple[str, int] | None, _stocks: tuple) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     """All materials (canonical name -> merged info) and the name/alias index."""
     mats: dict[str, dict[str, Any]] = {}
     names: dict[str, str] = {}  # normalized name -> canonical (names win over aliases)

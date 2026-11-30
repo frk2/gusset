@@ -93,11 +93,26 @@ def fallback_scope(event: str) -> tuple[frozenset[str], dict[str, frozenset[str]
     return (VERIFY, dict.fromkeys(VERIFY_RUNNERS, QUICK_STEPS)) if event == "pull_request" else (ALL, {})
 
 
+def pull_request_base(pull: dict) -> str | None:
+    head = pull.get("head", {}).get("sha")
+    if head:
+        commit = subprocess.check_output(
+            ["git", "rev-list", "--parents", "-n", "1", "HEAD"], stderr=subprocess.PIPE, text=True,
+        ).split()
+        # checkout tests a synthetic merge. Its first parent can be newer than
+        # the event's base SHA. Confirm the second parent is the PR head first.
+        if len(commit) == 3 and commit[2] == head:
+            return commit[1]
+    return pull.get("base", {}).get("sha")
+
+
 def event_scope(event: str, payload: dict) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
     if event == "pull_request":
-        # checkout uses GitHub's test merge commit on PRs. Compare the tested
-        # tree with the PR base, so changes already on the base don't count.
-        base = payload.get("pull_request", {}).get("base", {}).get("sha")
+        try:
+            base = pull_request_base(payload.get("pull_request", {}))
+        except subprocess.CalledProcessError:
+            print("Unable to inspect the tested commit. Checking all platforms for this event.")
+            return fallback_scope(event)
     elif event == "push" and payload.get("ref") == "refs/heads/main":
         base = payload.get("before")
     else:  # tag builds, manual builds and any new trigger always run in full

@@ -97,19 +97,27 @@ class GitEventTest(unittest.TestCase):
         self.assertTrue(all(value == "" for value in runners.values()))
         return jobs
 
-    def pr(self, base=None):
-        return self.select("pull_request", {"pull_request": {"base": {"sha": base or self.base}}})
+    def pr(self, base=None, head=None):
+        return self.select("pull_request", {"pull_request": {"base": {"sha": base or self.base}, "head": {"sha": head}}})
 
     def push(self, before=None):
         return self.select("push", {"ref": "refs/heads/main", "before": before or self.base})
 
-    def test_pr_compares_tested_merge_to_its_base(self):
+    def test_pr_uses_the_test_merge_base_even_when_the_event_base_is_stale(self):
         self.git("switch", "-qc", "topic")
-        self.commit("README.md", "docs/a note\nwith newline.md")
+        pr_head = self.commit("README.md", "docs/a note\nwith newline.md", "packaging/windows/gusset.iss")
         self.git("switch", "-q", "main")
-        new_base = self.commit("src/gusset/shared.py")
+        self.commit("src/gusset/shared.py", "tests/ui/test_window.py")
         self.git("merge", "--no-ff", "-qm", "test merge", "topic")
-        self.assertEqual(self.pr(new_base), (set(), {}))
+        self.assertEqual(self.pr(self.base, pr_head), (LINT | {WINDOWS_RUNNER}, {WINDOWS_RUNNER: ""}))
+
+    def test_pr_does_not_use_the_first_parent_of_an_unrelated_merge(self):
+        self.git("switch", "-qc", "topic")
+        self.commit("docs/packaging.md")
+        self.git("switch", "-q", "main")
+        self.commit("src/gusset/shared.py")
+        self.git("merge", "--no-ff", "-qm", "not the test merge", "topic")
+        self.assertEqual(self.pr(self.base, self.git("rev-parse", "HEAD")), PR_SHARED)
 
     def test_main_push_compares_the_entire_range(self):
         self.commit("packaging/linux/build_deb.py")

@@ -264,6 +264,15 @@ class MadePart:
 
         return builder_for(self)
 
+    def imported(self, path: str, **options: Any):
+        """The builder of this part's process with a STEP file's solid as its geometry (a part designed
+        in another CAD program): ``result = PART.imported("bracket.step").part()``. A relative path is
+        taken from the part file's folder (``parts/``). Sheet metal, printed, machined (``setups=["+Z",
+        "-Z"]``, the default) and turned parts; the geometry is fixed, DFM runs on it."""
+        from .processes.imported import caller_file, imported_builder
+
+        return imported_builder(self, path, caller_file=caller_file(2), **options)
+
 
 def made(process: Process, description: str = "", *, by: str | None = None) -> MadePart:
     """Declare a made part and its maker. Call it at the top of a part file::

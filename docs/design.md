@@ -444,6 +444,35 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   and a spec card (bore, OD, width, bounding box, holes and the thread whose tap drill or clearance
   they match), stored as `[frames]` and `[spec]`; `component_frames` refines them (a frame from a face,
   a frame by numbers, spec keys) and they survive rebuilds. The file stays in the project.
+- **Made parts from STEP** (`import_part_step`, `part_import.py`; `PART.imported`,
+  `processes/imported.py`, kernel op `inspect_part_step`): a part the user designed in another CAD
+  program and wants made. The import dialog asks "This part is: Bought | Made by a maker" (a dropped
+  file starts as Bought; Insert ▸ Import part from STEP… starts as Made). Made asks how it is made, with
+  no default: sheet metal, 3D printed, machined or turned (tube cannot be imported). Then the maker (the
+  project's default for the process) and material (the maker's, or the project's default), and what the
+  process needs: a sheet's thickness (measured from the file when empty), a turned part's bar (the
+  smallest stock bar it fits), a printed part's technology, a machined part's setups (+Z, -Z). Gusset
+  writes `parts/<name>.step` (the file, byte for byte) and `parts/<name>.py` with the provenance header and
+  `result = PART.imported("<name>.step").part()`, builds it and drops it in beside the assembly, as one
+  history step (rolled back if it does not build). The file must be one solid. `PART.imported` returns the
+  process's builder with the file's solid as its geometry, so the provenance, maker, DFM, exports,
+  compare_makers, set_maker and quotes work as for a designed part. The geometry is fixed: the builder's
+  operations raise; a new version of the file is imported again. DFM runs on the geometry, since the file
+  has no operations:
+  sheet metal sorts the faces into the two skins (the ray-cast thickness is the sheet's), the cut edges
+  (strips no wider than t) and the rest (`sheet.uniform_thickness`); bends are coaxial cylinder pairs
+  (r, r + t) and sharp concave edges between the skins (inside radius 0); holes are full cylinders through
+  the sheet. Gauge, bendable, bend radius, angle and length, hole diameter, hole to bend and hole to edge
+  run on those. A flat part's blank is its largest skin face, also its DXF; a bent part is not unfolded
+  (`sheet.flat_pattern` notes that the maker unfolds the STEP; there is no DXF). Machined: the stock is the
+  bounding box (or `Machined(stock=...)` around it); internal radii, reach, walls and floors run as for a
+  designed part on the given setups, and holes are checked against standard drills. Turned: the axis is
+  that of the coaxial cylinders with the most area; the part is moved so it is Z from z = 0, its
+  non-revolved faces (cross holes, flats) are removed with OCCT's defeaturing and the half-section is cut
+  from that, so bar, length, slenderness and internal access and the drawing run as for a designed part.
+  Printed: the file's solid; orientation and settings as usual. Rules that need the part's operations
+  (bend relief, flange length, PEM; depth ratios, taps; grooves, threads) are "not checked" in `dfm` and
+  the DFM panel. The tree shows "… · from <file>".
 - **My library** (`catalog/library.py`): Linux `$XDG_DATA_HOME/gusset/library`, Windows
   `%APPDATA%\Gusset\library` (`GUSSET_LIBRARY` overrides). An entry is a component folder with
   `vendor` = the vendor or "own" and `cad_origin = "user_step"`. Adding a component whose vendor's policy
@@ -461,9 +490,9 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   your download, this project only", "own part · STEP"); the BOM lists the generator, vendor and part
   number and the order reference.
 - **Agent**: `catalog_search` (with each vendor's search term, what it can do now, and an API search's
-  results), `place`, `import_step`, `component_frames`, `my_library`, `vendor_lookup`,
+  results), `place`, `import_step`, `import_part_step`, `component_frames`, `my_library`, `vendor_lookup`,
   `vendor_fetch_cad`, `vendor_browse`. The prompt says bought parts come from the catalog (never model
-  one), how drop in mates, and the vendor rules: never browse or fetch a vendor's site; with a part
+  one), that a part the user designed elsewhere is `import_part_step` (ask how it is made), how drop in mates, and the vendor rules: never browse or fetch a vendor's site; with a part
   number and a configured API use vendor_lookup/vendor_fetch_cad; otherwise give the search term and
   offer the in-app browser (vendor_browse only once the user agrees). The CLI runs with no built-in tools
   (`--tools ""`), so it cannot fetch a page at all. The agent's replies about

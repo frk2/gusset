@@ -716,17 +716,22 @@ class SheetMetalBuilder(ProcessBuilder):
                 out.append(f)
         return out
 
+    def _bend_widths(self) -> list[float]:
+        """The length of each bend line (what the press brake must take)."""
+        return [b.width for b in self.bends]
+
     def _shop_checks(self, maker) -> list[Finding]:
         out = super()._shop_checks(maker)
-        if out or not self.bends:
+        widths = self._bend_widths()
+        if out or not widths:
             return out
         brakes = maker.machines("brake")
         if not brakes:
             return [Finding("maker.capability", "error",
-                            f"your Homegrown shop has no brake for this part's {len(self.bends)} bend(s); add one "
+                            f"your Homegrown shop has no brake for this part's {len(widths)} bend(s); add one "
                             "in Settings -> Manufacturers -> Homegrown, make the part flat, or choose another maker",
                             measured="no brake", unit="")]
-        longest = max(b.width for b in self.bends)
+        longest = max(widths)
         if not any(float(b.get("width", 1e9)) >= longest - 1e-6 and float(b.get("max_thickness", 1e9)) >= self.t - 1e-6
                    for b in brakes):
             best = max(brakes, key=lambda b: float(b.get("width", 0)))
@@ -735,6 +740,32 @@ class SheetMetalBuilder(ProcessBuilder):
                                f"({best.get('name')}: {fmt(float(best.get('width', 0)))} mm, "
                                f"<= {fmt(float(best.get('max_thickness', 0)))} mm)",
                                measured=round(longest, 3), limit=float(best.get("width", 0))))
+        return out
+
+    def _gauge_findings(self) -> list[Finding]:
+        """``sheet.gauge``: the thickness is a stock gauge of the material at the part's maker."""
+        t = self.t
+        lim = self.limits
+        out: list[Finding] = []
+        sev = self.stock_severity()
+        at = f" at {self.maker.name}" if self.maker else ""
+        if lim["gauges"] and lim["gauge"] is None:
+            near = min(lim["gauge_rows"], key=lambda g: abs(g["t"] - t))
+            label = f" ({near['label']})" if near.get("label") else ""
+            out.append(Finding("sheet.gauge", sev,
+                               f"{fmt(t)} mm is not a stock gauge of {lim['material']}{at}; nearest is "
+                               f"{fmt(near['t'])} mm{label}", measured=t, limit=near["t"]))
+        elif not lim["gauges"] and (lim["material"] or self.strict):
+            where = (f"{self.maker.name} stocks no {lim['material'] or self.process.material} sheet"
+                     if self.strict else
+                     f"{lim['material']} has no sheet stock in Gusset's data{at} (the makers' stock and the "
+                     "project's materials.toml); define the gauge in materials.toml if you can source it")
+            if self.strict:
+                others = sorted({m for m in data.material(self.process.material)[1].get("makers", [])
+                                 if m != self.maker_id})
+                where += f" (stocked by: {', '.join(others)})" if others else ""
+            where = self.stock_missing() or where
+            out.append(Finding("sheet.gauge", sev, where, measured=t, unit="mm", action=self.stock_action()))
         return out
 
     def _dfm(self) -> list[Finding]:
@@ -775,26 +806,7 @@ class SheetMetalBuilder(ProcessBuilder):
                                f"{len(bad)} face(s) are not {fmt(t)} mm from the opposite side; a sheet metal part "
                                "is one uniform thickness", measured=worst, limit=t, faces=bad))
 
-        # stock gauge (at the part's maker)
-        sev = self.stock_severity()
-        at = f" at {self.maker.name}" if self.maker else ""
-        if lim["gauges"] and lim["gauge"] is None:
-            near = min(lim["gauge_rows"], key=lambda g: abs(g["t"] - t))
-            label = f" ({near['label']})" if near.get("label") else ""
-            out.append(Finding("sheet.gauge", sev,
-                               f"{fmt(t)} mm is not a stock gauge of {lim['material']}{at}; nearest is "
-                               f"{fmt(near['t'])} mm{label}", measured=t, limit=near["t"]))
-        elif not lim["gauges"] and (lim["material"] or self.strict):
-            where = (f"{self.maker.name} stocks no {lim['material'] or self.process.material} sheet"
-                     if self.strict else
-                     f"{lim['material']} has no sheet stock in Gusset's data{at} (the makers' stock and the "
-                     "project's materials.toml); define the gauge in materials.toml if you can source it")
-            if self.strict:
-                others = sorted({m for m in data.material(self.process.material)[1].get("makers", [])
-                                 if m != self.maker_id})
-                where += f" (stocked by: {', '.join(others)})" if others else ""
-            where = self.stock_missing() or where
-            out.append(Finding("sheet.gauge", sev, where, measured=t, unit="mm", action=self.stock_action()))
+        out += self._gauge_findings()
 
         if self.bends and not lim["bendable"]:
             g = lim["gauge"]

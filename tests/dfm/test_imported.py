@@ -1,0 +1,151 @@
+"""Made parts from a STEP file (``PART.imported``): the file's geometry, Gusset's DFM on it.
+
+The fixtures (tests/fixtures/step_fixtures.py) stand in for parts the user designed in another CAD
+program; several are designed with Gusset's own builders, so the imported part's checks can be
+compared with the designed part's.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from gusset.processes.base import BuilderError
+from gusset.provenance import Machined, Printed, SheetMetal, Tube, Turned, made
+
+SHEET = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.03))
+
+
+def rules(builder) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for f in builder.dfm():
+        out.setdefault(f.rule, []).append(f.severity)
+    return out
+
+
+def test_sheet_bracket_bends_holes_and_dfm_match_the_designed_part(step_files):
+    from tests.fixtures.step_fixtures import sheet_bracket
+
+    designed = sheet_bracket()._gusset_builder
+    b = SHEET.imported(str(step_files["sheet_bracket"]))
+    f = b.features
+    assert f["thickness"] == pytest.approx(2.03, abs=1e-3)
+    assert not f["odd"]
+    [bend] = f["bends"]
+    [native] = designed.bends
+    assert bend["angle"] == pytest.approx(native.angle, abs=0.01)
+    assert bend["inside_radius"] == pytest.approx(native.radius, abs=1e-3)
+    assert bend["length"] == pytest.approx(native.width, abs=1e-3)
+    assert sorted(round(h["diameter"], 3) for h in f["holes"]) == [5.5, 5.5, 5.5]
+    got = rules(b)
+    assert got.get("sheet.hole_to_bend") == ["error"]  # the hole 2.5 mm from the bend line
+    assert "sheet.hole_to_bend" in rules(designed)
+    assert "sheet.uniform_thickness" not in got and "sheet.gauge" not in got and "sheet.bend_radius" not in got
+    assert got["sheet.flat_pattern"] == ["info"]  # the maker unfolds an imported bent part
+    s = b.summary()
+    assert s["imported"]["file"] == "sheet_bracket.step" and "sheet.bend_relief" in s["imported"]["not_checked"]
+    assert "flat_size" not in s and s["bends"][0]["angle"] == pytest.approx(90, abs=0.01)
+
+
+def test_inch_file_is_read_in_mm(step_files):
+    b = SHEET.imported(str(step_files["sheet_bracket_inch"]))
+    assert b.features["thickness"] == pytest.approx(2.03, abs=1e-3)
+    assert [u.lower() for u in b.source["file_units"]] == ["inch"]
+
+
+def test_declared_thickness_must_match_the_file(step_files):
+    part = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=3.175))
+    got = [f for f in part.imported(str(step_files["sheet_bracket"])).dfm() if f.rule == "sheet.uniform_thickness"]
+    assert got and got[0].severity == "error" and "2.03 mm sheet" in got[0].message
+
+
+def test_sharp_inside_corner_is_a_bend_with_radius_zero(step_files):
+    part = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.03))
+    b = part.imported(str(step_files["sharp_l"]))
+    [bend] = b.features["bends"]
+    assert bend["inside_radius"] == 0 and bend["angle"] == pytest.approx(90, abs=0.01)
+    sharp = [f for f in b.dfm() if f.rule == "sheet.bend_radius"]
+    assert sharp and "sharp inside corner" in sharp[0].message and sharp[0].edges
+
+
+def test_a_boss_is_not_one_sheet(step_files):
+    b = SHEET.imported(str(step_files["boss_plate"]))
+    odd = [f for f in b.dfm() if f.rule == "sheet.uniform_thickness"]
+    assert odd and odd[-1].faces and "not part of one 2 mm sheet" in odd[-1].message
+
+
+def test_flat_sheet_part_has_a_blank_and_a_dxf(step_files, tmp_path):
+    from build123d import Box, Cylinder, Pos
+
+    from tests.fixtures.step_fixtures import _write
+
+    path = _write(Box(80, 50, 2.03) - Pos(30, 0, 0) * Cylinder(0.4, 3), tmp_path / "flat.step")
+    b = SHEET.imported(str(path))
+    assert b.flat and b.flat_size() == pytest.approx((80, 50))
+    assert rules(b).get("sheet.hole_diameter") == ["warning"]  # Ø0.8 is below the recommended 1.016 mm
+    files = b.export("all", tmp_path / "out", "flat")
+    assert sorted(p.name for p in files) == ["flat-flat.dxf", "flat.step"]
+
+
+def test_machined_block_checks_run_on_the_file(step_files, tmp_path):
+    part = made(by="jlccnc", process=Machined(material="6061-T6", min_tool_diameter=6))
+    b = part.imported(str(step_files["pocket_block"]), setups=["+Z"])
+    assert [s.name for s in b.setups] == ["top"]
+    assert b.summary()["stock"] == pytest.approx([60, 40, 20])
+    assert sorted(round(h["diameter"], 3) for h in b.holes()) == [5, 5]
+    got = rules(b)
+    assert got.get("machined.internal_radius") == ["error"]  # r1 corners, a Ø6 tool
+    assert "machined.drill_size" not in got and "machined.reach" not in got
+    # from the bottom only, the pocket cannot be reached
+    assert "machined.reach" in rules(part.imported(str(step_files["pocket_block"]), setups=["-Z"]))
+    files = b.export("setup_sheet", tmp_path, "block")
+    assert "top (tool from +Z)" in files[0].read_text(encoding="utf-8")
+
+
+def test_declared_stock_must_hold_the_part(step_files):
+    part = made(by="jlccnc", process=Machined(material="6061-T6", stock=(50, 40, 20)))
+    with pytest.raises(BuilderError, match="smaller than the part"):
+        part.imported(str(step_files["pocket_block"]))
+
+
+def test_turned_pin_finds_its_axis_and_profile(step_files):
+    part = made(by="homegrown", process=Turned(material="6061-T6", bar_diameter=20))
+    b = part.imported(str(step_files["turned_pin"]))
+    s = b.summary()
+    assert s["length"] == pytest.approx(55, abs=1e-3) and s["max_diameter"] == pytest.approx(20, abs=1e-3)
+    assert [d["diameter"] for d in s["diameters"]] == pytest.approx([20, 12])
+    assert s["imported"]["axis_in_file"]["direction"] != [0, 0, 1]
+    assert rules(b) == {}  # the cross hole is not an enclosed cavity: it is not turned
+    small = made(by="homegrown", process=Turned(material="6061-T6", bar_diameter=16))
+    assert rules(small.imported(str(step_files["turned_pin"])))["turned.bar_stock"] == ["error"]
+
+
+def test_printed_part_takes_the_file_and_its_orientation(step_files):
+    part = made(by="homegrown", process=Printed(material="PETG"))
+    b = part.imported(str(step_files["end_cap"])).orient("-Z")
+    assert b.summary()["build_direction"] == [0, 0, -1]
+    assert b.summary()["imported"]["file"] == "rail_end_cap.step"
+
+
+def test_imported_geometry_is_fixed(step_files):
+    with pytest.raises(BuilderError, match="geometry comes from sheet_bracket.step"):
+        SHEET.imported(str(step_files["sheet_bracket"])).hole(5, at=(0, 0))
+    part = made(by="homegrown", process=Printed(material="PETG"))
+    with pytest.raises(BuilderError, match="PART.imported"):
+        part.imported(str(step_files["end_cap"])).solid(None)
+
+
+def test_one_solid_only_and_no_tube(step_files):
+    with pytest.raises(BuilderError, match="2 solids"):
+        SHEET.imported(str(step_files["two_solids"]))
+    tube = made(by="oshcut", process=Tube(material="6061-T6", profile="round", size=25.4, wall=1.65))
+    with pytest.raises(BuilderError, match="cannot be imported"):
+        tube.imported(str(step_files["sheet_bracket"]))
+
+
+def test_inspect_measures_sheet_and_turned(step_files):
+    from gusset.processes.imported import inspect
+
+    sheet = inspect(step_files["sheet_bracket"])
+    assert sheet["sheet"]["thickness"] == pytest.approx(2.03, abs=1e-3) and sheet["sheet"]["bends"] == 1
+    pin = inspect(step_files["turned_pin"])
+    assert pin["turned"] == pytest.approx({"max_diameter": 20, "length": 55}, abs=1e-3)

@@ -53,7 +53,8 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 ```
 src/gusset/
   provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed, component.toml schema
-  processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader
+  processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader, made
+                    parts from a STEP file (imported.py: PART.imported, DFM on the file's geometry)
   data/             DFM limits: materials, makers (makers.toml), JLCCNC's curated sheet limits (jlccnc.toml; no
                     maker's stock ships), Homegrown machine templates (machines.toml), factors, PEM, tools,
                     threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws);
@@ -80,6 +81,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   topology.py       selection references (component, topology, index, geometry)
   kernel/           worker process (runner.py, worker.py) and its client
   service.py        project operations shared by the app and the MCP tools
+  part_import.py    import_part_step: a STEP the user designed becomes a made part (parts/<name>.py + .step)
   agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components

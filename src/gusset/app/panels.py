@@ -5,11 +5,13 @@ from __future__ import annotations
 import html
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QLabel, QTreeWidget, QTreeWidgetItem, QWidget
+from PySide6.QtCore import QModelIndex, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QLabel, QStyle, QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem, QWidget
 
 from .scene import TAG_COLORS, tag_group
-from .theme import ACCENT, DISABLED, ERROR, MUTE, OK, TEXT, WARN
+from .theme import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, DISABLED, ERROR, MUTE, OK, TEXT, WARN
 
 ERROR_COLOR = ERROR
 AMBER = WARN
@@ -122,6 +124,32 @@ def joint_sides_text(j: dict[str, Any]) -> str:
     return f"{a.get('instance') or a.get('label', '?')} ↔ {b.get('instance') or b.get('label', '?')}"
 
 
+_SECTION_ICON_SIZE = 24
+_SECTION_GLYPHS = {
+    "ASSEMBLY": "M4 8l8-4 8 4-8 4z M4 12l8 4 8-4 M4 16l8 4 8-4",
+    "JOINTS": "M10 10l4 4 M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+    "PARTS": "M12 4l7 4v8l-7 4-7-4V8z M5 8l7 4 7-4 M12 12v8",
+    "COMPONENTS": "M5 5h5v5H5z M14 5h5v5h-5z M5 14h5v5H5z M14 14h5v5h-5z",
+    "NOT IN ASSEMBLY": "M10 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4 M11 13l8-8 M14 5h5v5",
+    "HISTORY": "M5 5v5h5 M5 10a7 7 0 1 1 1 7 M12 8v4l3 2",
+}
+
+
+def _section_icon(glyph: str) -> QIcon:
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+           f'<rect x="1" y="1" width="22" height="22" rx="5" fill="{ACCENT_SOFT}"/>'
+           f'<path d="{glyph}" fill="none" stroke="{ACCENT_HOVER}" stroke-width="1.65" '
+           f'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+    # Render a high-DPI pixmap so the native tree can size and position the icon.
+    pixmap = QPixmap(_SECTION_ICON_SIZE * 2, _SECTION_ICON_SIZE * 2)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    renderer = QSvgRenderer(svg.encode())
+    with QPainter(pixmap) as painter:
+        renderer.render(painter)
+    pixmap.setDevicePixelRatio(2)
+    return QIcon(pixmap)
+
+
 class ModelTree(QTreeWidget):
     """The assembly's component instances and joints, then the parts and components they come
     from, each with its provenance tag and a one-line source."""
@@ -136,7 +164,8 @@ class ModelTree(QTreeWidget):
         self.setHeaderHidden(True)
         self.setColumnCount(1)
         self.setIndentation(12)
-        self.setRootIsDecorated(False)
+        self.setIconSize(QSize(_SECTION_ICON_SIZE, _SECTION_ICON_SIZE))
+        self.setMouseTracking(True)
         self.setObjectName("modelTree")
         self.assembly_root = QTreeWidgetItem(["ASSEMBLY"])
         self.joints_root = QTreeWidgetItem(["JOINTS"])
@@ -144,9 +173,16 @@ class ModelTree(QTreeWidget):
         self.components_root = QTreeWidgetItem(["COMPONENTS"])
         self.loose_root = QTreeWidgetItem(["NOT IN ASSEMBLY"])
         self.history_root = QTreeWidgetItem(["HISTORY"])
+        heading = QFont(self.font())
+        heading.setPixelSize(12)
+        heading.setBold(True)
+        heading.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.7)
         for root in (self.assembly_root, self.joints_root, self.parts_root, self.components_root, self.loose_root,
                      self.history_root):
             root.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            root.setFont(0, heading)
+            root.setIcon(0, _section_icon(_SECTION_GLYPHS[root.text(0)]))
+            root.setSizeHint(0, QSize(0, 44))
             self.addTopLevelItem(root)
             root.setExpanded(True)
         self.assembly_root.setHidden(True)
@@ -163,6 +199,22 @@ class ModelTree(QTreeWidget):
         self.row_labels: dict[int, QLabel] = {}
         self.itemSelectionChanged.connect(self._on_selection)
 
+    def drawRow(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        # Paint across the viewport, including the branch gutter. The rich-text labels
+        # sit over this paint and stay transparent so both lines share the same highlight.
+        rect = option.rect
+        state = QStyle.StateFlag
+        if not index.parent().isValid():
+            band = rect.adjusted(0, 5, 0, -5)
+            painter.fillRect(band, QColor(ACCENT_TINT))
+            painter.fillRect(band.x(), band.bottom(), band.width(), 1, QColor(BORDER_SOFT))
+        elif self.selectionModel().isSelected(index):
+            painter.fillRect(rect, QColor(ACCENT_SOFT))
+            painter.fillRect(rect.x(), rect.y(), 3, rect.height(), QColor(ACCENT))
+        elif option.state & state.State_MouseOver:
+            painter.fillRect(rect, QColor(ACCENT_TINT))
+        super().drawRow(painter, option, index)
+
     def _add_row(self, parent: QTreeWidgetItem, name: str, kind: str, html_text: str, tip: str) -> QTreeWidgetItem:
         row = QTreeWidgetItem([""])
         row.setData(0, Qt.ItemDataRole.UserRole, name)
@@ -170,7 +222,7 @@ class ModelTree(QTreeWidget):
         parent.addChild(row)
         label = QLabel(html_text)
         label.setTextFormat(Qt.TextFormat.RichText)
-        label.setContentsMargins(2, 3, 2, 3)
+        label.setContentsMargins(4, 3, 4, 3)
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.setToolTip(0, tip)
         self.setItemWidget(row, 0, label)

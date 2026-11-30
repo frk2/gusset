@@ -130,10 +130,12 @@ runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
 `.github/workflows/release.yml` builds both installers on a `v*` tag or manual dispatch. For a pull
 request, a lightweight check selects the affected installers using `.github/ci/scope.py`:
 
-- Shared app code, bundled data or examples, dependencies, and shared packaging inputs run both installers.
+- Shared app code, bundled data or examples, dependencies, and shared packaging inputs run the Ubuntu
+  installer. The Windows installer gets this coverage on tagged or manual release builds.
 - A change confined to one platform's packaging inputs runs that installer only.
+- Edits to the release workflow itself run both installers because it defines both jobs.
 - Ordinary documentation and changes confined to source tests or the verification runner skip both installers.
-- If the comparison is unavailable or a path is unclassified, both installers run.
+- Unclassified files are treated as shared inputs. If the comparison is unavailable, both installers run.
 
 For the selected platforms:
 

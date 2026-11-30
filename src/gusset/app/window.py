@@ -54,8 +54,8 @@ QToolButton:hover { border-color: $border; background: $surface; }
 QToolButton:checked { border-color: $accent; color: $accent; background: $surface; }
 QDockWidget::title { background: $chrome; padding: 5px 8px; border-bottom: 1px solid $border;
                      font-size: 11px; color: $mute; text-transform: uppercase; }
-QTreeWidget#modelTree { background: $surface_alt; border: 0; }
-QTreeWidget#modelTree::item:selected { background: $accent_soft; color: $text; }
+QTreeWidget#modelTree { background: $surface_alt; border: 0; selection-background-color: transparent; }
+QTreeWidget#modelTree QLabel { background: transparent; }
 QWidget#processPanel { background: $surface; border-top: 1px solid $border; }
 QWidget#processPanel QLabel { background: $surface; }
 QTreeWidget#dfmFindings { background: $surface; border: 1px solid $border_soft; font-size: 12px; }
@@ -119,8 +119,7 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { backgro
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QDockWidget::title { padding: 6px 8px; }
-QTreeWidget#modelTree::item:hover, QTreeWidget#dfmFindings::item:hover,
-QTreeWidget#assemblyFindings::item:hover { background: $accent_tint; }
+QTreeWidget#dfmFindings::item:hover, QTreeWidget#assemblyFindings::item:hover { background: $accent_tint; }
 QTreeWidget#dfmFindings, QTreeWidget#assemblyFindings { border-radius: ${radius}px; }
 QFrame#inputBox { border-radius: ${radius_lg}px; }
 QPlainTextEdit#agentInput { selection-background-color: $accent; }

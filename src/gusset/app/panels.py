@@ -5,11 +5,12 @@ from __future__ import annotations
 import html
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QLabel, QTreeWidget, QTreeWidgetItem, QWidget
+from PySide6.QtCore import QModelIndex, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtWidgets import QLabel, QStyle, QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem, QWidget
 
 from .scene import TAG_COLORS, tag_group
-from .theme import ACCENT, DISABLED, ERROR, MUTE, OK, TEXT, WARN
+from .theme import ACCENT, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, CHROME, DISABLED, ERROR, MUTE, OK, TEXT, WARN
 
 ERROR_COLOR = ERROR
 AMBER = WARN
@@ -136,7 +137,7 @@ class ModelTree(QTreeWidget):
         self.setHeaderHidden(True)
         self.setColumnCount(1)
         self.setIndentation(12)
-        self.setRootIsDecorated(False)
+        self.setMouseTracking(True)
         self.setObjectName("modelTree")
         self.assembly_root = QTreeWidgetItem(["ASSEMBLY"])
         self.joints_root = QTreeWidgetItem(["JOINTS"])
@@ -144,9 +145,15 @@ class ModelTree(QTreeWidget):
         self.components_root = QTreeWidgetItem(["COMPONENTS"])
         self.loose_root = QTreeWidgetItem(["NOT IN ASSEMBLY"])
         self.history_root = QTreeWidgetItem(["HISTORY"])
+        heading = QFont(self.font())
+        heading.setPixelSize(11)
+        heading.setBold(True)
+        heading.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.8)
         for root in (self.assembly_root, self.joints_root, self.parts_root, self.components_root, self.loose_root,
                      self.history_root):
             root.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            root.setFont(0, heading)
+            root.setSizeHint(0, QSize(0, 26))
             self.addTopLevelItem(root)
             root.setExpanded(True)
         self.assembly_root.setHidden(True)
@@ -163,6 +170,21 @@ class ModelTree(QTreeWidget):
         self.row_labels: dict[int, QLabel] = {}
         self.itemSelectionChanged.connect(self._on_selection)
 
+    def drawRow(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        # Paint across the viewport, including the branch gutter. The rich-text labels
+        # sit over this paint and stay transparent so both lines share the same highlight.
+        rect = option.rect
+        state = QStyle.StateFlag
+        if not index.parent().isValid():
+            painter.fillRect(rect, QColor(CHROME))
+            painter.fillRect(rect.x(), rect.bottom(), rect.width(), 1, QColor(BORDER_SOFT))
+        elif self.selectionModel().isSelected(index):
+            painter.fillRect(rect, QColor(ACCENT_SOFT))
+            painter.fillRect(rect.x(), rect.y(), 3, rect.height(), QColor(ACCENT))
+        elif option.state & state.State_MouseOver:
+            painter.fillRect(rect, QColor(ACCENT_TINT))
+        super().drawRow(painter, option, index)
+
     def _add_row(self, parent: QTreeWidgetItem, name: str, kind: str, html_text: str, tip: str) -> QTreeWidgetItem:
         row = QTreeWidgetItem([""])
         row.setData(0, Qt.ItemDataRole.UserRole, name)
@@ -170,7 +192,7 @@ class ModelTree(QTreeWidget):
         parent.addChild(row)
         label = QLabel(html_text)
         label.setTextFormat(Qt.TextFormat.RichText)
-        label.setContentsMargins(2, 3, 2, 3)
+        label.setContentsMargins(4, 3, 4, 3)
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.setToolTip(0, tip)
         self.setItemWidget(row, 0, label)

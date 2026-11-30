@@ -24,6 +24,19 @@ def test_signed_in(monkeypatch):
     status = cli.check_cli()
     assert status.ok and "max" in status.message
     assert status.command == [sys.executable, str(FAKE_CLAUDE)]
+    assert status.models == (
+        cli.ModelOption("default", "Default (recommended)", ("low", "high")),
+        cli.ModelOption("sonnet", "Sonnet", ("low", "high", "xhigh")),
+        cli.ModelOption("opus", "Opus", ("low", "high", "max")),
+        cli.ModelOption("haiku", "Haiku"),
+    )
+
+
+def test_discovery_failure_does_not_block_agent(monkeypatch):
+    monkeypatch.setenv("GUSSET_CLAUDE", str(FAKE_CLAUDE))
+    monkeypatch.setenv("FAKE_CLAUDE_NO_MODELS", "1")
+    status = cli.check_cli()
+    assert status.ok and status.models == ()
 
 
 def test_api_key_is_never_passed(monkeypatch):
@@ -40,6 +53,16 @@ def test_turn_args_restrict_tools(tmp_path):
     assert cfg["mcpServers"]["gusset"]["command"] == sys.executable
     assert cfg["mcpServers"]["gusset"]["args"] == ["-m", "gusset.agent.mcp_server"]
     json.dumps(cfg)
+
+
+def test_turn_args_add_only_explicit_overrides(tmp_path):
+    path = tmp_path / "mcp.json"
+    assert not {"--model", "--effort"} & set(cli.turn_args(path, None))
+    assert cli.turn_args(path, "sess", "opus", "high")[-6:] == [
+        "--model", "opus", "--effort", "high", "--resume", "sess",
+    ]
+    assert "--model" not in cli.turn_args(path, None, effort="high")
+    assert "--effort" not in cli.turn_args(path, None, model="haiku")
 
 
 def test_mcp_config_in_a_frozen_build_runs_the_console_executable(tmp_path, monkeypatch):

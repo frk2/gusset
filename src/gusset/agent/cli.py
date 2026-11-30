@@ -26,12 +26,20 @@ SETUP_DOCS_URL = "https://docs.claude.com/en/docs/claude-code/setup"
 PLANS_URL = "https://claude.com/pricing"
 
 
+@dataclass(frozen=True)
+class ModelOption:
+    value: str
+    label: str
+    effort_levels: tuple[str, ...] = ()
+
+
 @dataclass
 class CliStatus:
     ok: bool
     message: str
     command: list[str] | None = None
     info: dict[str, Any] | None = None
+    models: tuple[ModelOption, ...] = ()
 
 
 def cli_command() -> list[str] | None:
@@ -72,6 +80,56 @@ def cli_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def discover_models(cmd: list[str], timeout: float = 8.0) -> tuple[ModelOption, ...]:
+    """Ask the CLI's stream-json control channel for its model picker data, without sending a prompt."""
+    request = {"type": "control_request", "request_id": "gusset-models",
+               "request": {"subtype": "initialize"}}
+    try:
+        proc = subprocess.run(
+            [*cmd, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+             "--safe-mode", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+             "--tools", "", "--no-session-persistence"],
+            input=json.dumps(request) + "\n",
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=cli_env(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ()
+    if proc.returncode != 0:
+        return ()
+    for line in proc.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "control_response":
+            continue
+        response = event.get("response")
+        if not isinstance(response, dict) or response.get("request_id") != request["request_id"]:
+            continue
+        data = response.get("response")
+        models = data.get("models") if response.get("subtype") == "success" and isinstance(data, dict) else None
+        if not isinstance(models, list):
+            return ()
+        options: dict[str, ModelOption] = {}
+        for model in models:
+            if not isinstance(model, dict) or not isinstance(value := model.get("value"), str) or not value:
+                continue
+            label = model.get("displayName")
+            levels = model.get("supportedEffortLevels")
+            effort = (
+                tuple(dict.fromkeys(level for level in levels if isinstance(level, str) and level))
+                if isinstance(levels, list) and model.get("supportsEffort") is not False else ()
+            )
+            options.setdefault(value, ModelOption(value, label if isinstance(label, str) and label else value, effort))
+        return tuple(options.values())
+    return ()
+
+
 def check_cli(timeout: float = 30.0) -> CliStatus:
     """Is the CLI installed and signed in? Never raises."""
     cmd = cli_command()
@@ -96,10 +154,11 @@ def check_cli(timeout: float = 30.0) -> CliStatus:
         return CliStatus(False, "Claude Code is not signed in. Run `claude auth login` in a terminal.", cmd, info)
     plan = info.get("subscriptionType") or info.get("authMethod") or "signed in"
     method = info.get("authMethod")
+    models = discover_models(cmd)
     if method and method != "claude.ai":
         msg = f"Claude Code signed in with {method}; Gusset expects a Claude subscription login."
-        return CliStatus(True, msg, cmd, info)
-    return CliStatus(True, f"Claude Code · {plan} subscription", cmd, info)
+        return CliStatus(True, msg, cmd, info, models)
+    return CliStatus(True, f"Claude Code · {plan} subscription", cmd, info, models)
 
 
 def setup_help(status: CliStatus) -> dict[str, Any]:
@@ -152,7 +211,9 @@ def mcp_config(project_root: Path, control_env: dict[str, str]) -> dict[str, Any
     }
 
 
-def turn_args(mcp_config_path: Path, session_id: str | None, model: str | None = None) -> list[str]:
+def turn_args(
+    mcp_config_path: Path, session_id: str | None, model: str | None = None, effort: str | None = None
+) -> list[str]:
     """Arguments for one headless turn; the prompt goes to stdin."""
     args = [
         "-p",
@@ -174,6 +235,8 @@ def turn_args(mcp_config_path: Path, session_id: str | None, model: str | None =
     ]
     if model:
         args += ["--model", model]
+    if effort:
+        args += ["--effort", effort]
     if session_id:
         args += ["--resume", session_id]
     return args

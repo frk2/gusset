@@ -739,6 +739,12 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   (tools such as list_project, get_selection, new_part, edit_part, regen,
   add_joint, bridge, catalog_search, place, verify, render_view). Each user
   message carries the current selection as structured references.
+  The Agent composer saves the user's Model and Effort choices in app settings.
+  After sign-in the CLI's stream-json initialization reports the available models
+  and each model's effort levels, without sending a prompt. Default leaves the
+  corresponding CLI setting alone. Changing a choice applies on the next turn
+  without clearing the chat. An effort that the new model does not support resets
+  to Default. If the CLI does not report choices, the agent still runs with its defaults.
 
 ## Milestones
 

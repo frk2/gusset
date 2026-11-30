@@ -27,6 +27,8 @@ BUILDERS = {
     "turned": ("gusset.processes.turned", "TurnedBuilder"),
     "printed": ("gusset.processes.printed", "PrintedBuilder"),
 }
+# processes a part can be imported for from a STEP file (``PART.imported``, ``gusset.processes.imported``)
+IMPORTABLE = ("sheet_metal", "printed", "machined", "turned")
 
 
 def builder_class(kind: str) -> type[ProcessBuilder]:
@@ -42,4 +44,4 @@ def builder_for(part) -> ProcessBuilder:
     return builder_class(process.kind)(part)
 
 
-__all__ = ["BUILDERS", "RULES", "SEVERITIES", "Rule", "builder_class", "builder_for", "rules_for"]
+__all__ = ["BUILDERS", "IMPORTABLE", "RULES", "SEVERITIES", "Rule", "builder_class", "builder_for", "rules_for"]

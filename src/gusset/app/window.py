@@ -341,6 +341,10 @@ class MainWindow(QMainWindow):
         insert_menu = self.menuBar().addMenu("&Insert")
         insert_menu.addAction(self.act_components)
         insert_menu.addAction(QAction("Import STEP…", self, triggered=self.components._choose_file))
+        self.act_import_part = QAction("Import part from STEP…", self, triggered=self.choose_part_step)
+        self.act_import_part.setToolTip("A part you designed elsewhere, made by a maker (sheet metal, printed, "
+                                        "machined or turned), with DFM and quotes")
+        insert_menu.addAction(self.act_import_part)
         self.act_mcmaster = QAction("Search McMaster-Carr in Gusset", self,
                                     triggered=lambda: self.open_vendor_browser("mcmaster"))
         insert_menu.addAction(self.act_mcmaster)
@@ -905,8 +909,9 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Gusset", "Open a project first.")
             return
         if values is None:
-            dialog = ImportDialog(path, taken={c.name for c in service.project.components}, parent=self,
-                                  prefill=prefill)
+            taken = {c.name for c in service.project.components} | {p.name for p in service.project.parts}
+            dialog = ImportDialog(path, taken=taken, parent=self, prefill=prefill,
+                                  defaults=service.project.defaults, makers=service.maker_settings())
             self.import_dialog = dialog
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 if staged:
@@ -914,6 +919,18 @@ class MainWindow(QMainWindow):
                 return
             values = dialog.values()
         values = {k: v for k, v in values.items() if k != "path"}
+        if values.pop("kind", None) == "made":
+            def run_made() -> dict[str, Any]:
+                try:
+                    return service.import_part_step(path, **values, place={})
+                finally:
+                    if staged:
+                        Path(path).unlink(missing_ok=True)
+
+            self.controller.run_async(run_made, busy=f"Importing {Path(path).name} as a part…",
+                                      on_done=self._on_part_imported)
+            self.statusBar().showMessage(f"importing {Path(path).name} as a part…", 8000)
+            return
         ref = self.components.target_ref
         target = ({"component": ref["component"], "topology": ref["topology"], "index": ref.get("index")}
                   if ref else None)
@@ -1107,6 +1124,26 @@ class MainWindow(QMainWindow):
         if out.get("placed"):
             self._on_placed(out["placed"])
         self.components.show_library_message("", error=False)
+        self.statusBar().showMessage(msg, 12000)
+
+    def choose_part_step(self) -> None:
+        """Insert ▸ Import part from STEP…: the import dialog, set to a made part."""
+        path, _ = QFileDialog.getOpenFileName(self, "Import a part from a STEP file", str(Path.home()),
+                                              "STEP (*.step *.stp *.STEP *.STP)")
+        if path:
+            self.import_step_file(path, prefill={"made": True})
+
+    def _on_part_imported(self, out: dict[str, Any]) -> None:
+        self.last_import = out
+        s = out.get("dfm_summary") or {}
+        dfm = (f"DFM: {s.get('errors', 0)} error(s), {s.get('warnings', 0)} warning(s)" if s else "DFM did not run")
+        info = out.get("file") or {}
+        msg = (f"Imported {info.get('file', '')} as part {out['part']} ({out['process'].replace('_', ' ')}, made by "
+               f"{(out.get('provenance') or {}).get('maker_name') or out['maker']}) · {dfm}"
+               + (f" · {'; '.join(out['notes'])}" if out.get("notes") else ""))
+        self.agent.add_entry("info", msg)
+        if out.get("placed"):
+            self._on_placed(out["placed"])
         self.statusBar().showMessage(msg, 12000)
 
     def add_to_library(self, component: str) -> None:

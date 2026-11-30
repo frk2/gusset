@@ -69,6 +69,11 @@ def maker_chip_html(prov: dict[str, Any], link: bool = False) -> str:
 
 
 def _made_detail(prov: dict[str, Any]) -> str:
+    text = _made_process_detail(prov)
+    return f"{text} · from {prov['imported']}" if prov.get("imported") else text
+
+
+def _made_process_detail(prov: dict[str, Any]) -> str:
     process = prov.get("process")
     mat = prov.get("material", "")
     if process == "sheet_metal":
@@ -423,14 +428,26 @@ def dfm_badge_html(summary: dict[str, int] | None) -> str:
 
 
 def process_info_line(prov: dict[str, Any], info: dict[str, Any]) -> str:
-    """One line of process facts from the builder: flat size, setups, bar, orientation."""
+    """One line of process facts from the builder: flat size, setups, bar, orientation; for a part
+    imported from STEP, what DFM could not check on the file."""
+    text = _process_facts(prov, info)
+    imp = (info or {}).get("imported") or {}
+    if imp.get("not_checked_titles"):
+        text += f" · not checked on the file: {', '.join(imp['not_checked_titles']).lower()}"
+    return text
+
+
+def _process_facts(prov: dict[str, Any], info: dict[str, Any]) -> str:
     if not info:
         return ""
     kind = prov.get("process")
     if kind == "sheet_metal":
-        w, h = info.get("flat_size", [0, 0])
         hw = info.get("hardware") or []
-        text = f"flat {w:.2f} × {h:.2f} mm · {len(info.get('bends', []))} bend(s) · K {info.get('k_factor', 0):g}"
+        if info.get("flat_size"):
+            w, h = info["flat_size"]
+            text = f"flat {w:.2f} × {h:.2f} mm · {len(info.get('bends', []))} bend(s) · K {info.get('k_factor', 0):g}"
+        else:  # an imported bent part: the maker unfolds it
+            text = f"{len(info.get('bends', []))} bend(s) found in the file, unfolded by the maker"
         if info.get("gauge"):
             text += f" · gauge {info['gauge']}"
         if hw:
@@ -572,7 +589,16 @@ class DfmPanel(QWidget):
             from ..processes.rules import rules_for
 
             fired = {f["rule"] for f in findings}
-            passed = [r.title for r in rules_for(prov["process"]) if r.id not in fired]
+            skipped = set(((item.get("process_info") or {}).get("imported") or {}).get("not_checked") or ())
+            passed = [r.title for r in rules_for(prov["process"]) if r.id not in fired and r.id not in skipped]
+            if skipped:
+                titles = [r.title for r in rules_for(prov["process"]) if r.id in skipped]
+                row = QTreeWidgetItem([f"–  {len(titles)} not checked", ", ".join(titles) + " (they need the "
+                                       "part's operations; an imported file has none)", ""])
+                row.setForeground(0, QBrush(QColor(MUTE)))
+                row.setForeground(1, QBrush(QColor(MUTE)))
+                row.setToolTip(1, "\n".join(titles))
+                self.findings.addTopLevelItem(row)
             if passed:
                 row = QTreeWidgetItem([f"✓  {len(passed)} rules pass", ", ".join(passed), ""])
                 row.setForeground(0, QBrush(QColor(OK)))

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from PySide6.QtWidgets import QPushButton
+
 from gusset.app.window import MainWindow
 
 
@@ -16,6 +18,11 @@ def open_window(qtbot, project, wait_ms: int = 60000, count: int = 7) -> MainWin
 def click_point(window, name: str, xyz, toggle: bool = False) -> None:
     pt = window.viewer.point_to_widget(name, xyz)
     window.viewer.click_at(pt.x(), pt.y(), toggle=toggle)
+
+
+def review_buttons(browser) -> dict[str, QPushButton]:
+    return {b.property("action"): b for b in browser.findChildren(QPushButton, "taskReviewButton")
+            if not b.isHidden()}
 
 
 def assert_panel_reflows(panel) -> list[str]:
@@ -49,7 +56,7 @@ def assert_panel_reflows(panel) -> list[str]:
 
 
 def approve_task(qtbot, window, timeout: int = 60000) -> dict:
-    """Approve the agent's open task (as the card's Approve & apply does) and wait until it is applied."""
+    """Approve the agent's open task (as the card's Approve does) and wait until it is applied."""
     tasks = window.controller.tasks
     qtbot.waitUntil(lambda: tasks.open_id is not None and tasks.get(tasks.open_id)["status"] == "proposed",
                     timeout=timeout)

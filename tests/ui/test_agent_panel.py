@@ -3,10 +3,14 @@ when it fits, a list when the panel is narrow (the M4 live run's variant table w
 per line). The prompt tells the agent the cards show the variants."""
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 from gusset.agent.prompt import SYSTEM_PROMPT
 from gusset.agent.stream import AgentEvent
 from gusset.app.agent_panel import AgentPanel, split_tables, table_html
+from gusset.app.task_buttons import TaskReviewBrowser
+from tests.ui.helpers import review_buttons
 
 pytestmark = pytest.mark.gl
 
@@ -64,3 +68,31 @@ def test_prompt_says_the_cards_show_the_variants():
     assert "The cards ARE the comparison: do not repeat the variants as a table" in SYSTEM_PROMPT
     assert "no Markdown tables" in SYSTEM_PROMPT
     assert "Report\n     them in a short table" not in SYSTEM_PROMPT
+
+
+def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
+    browser = TaskReviewBrowser()
+    qtbot.addWidget(browser)
+    browser.resize(240, 180)
+    browser.show()
+    qtbot.waitExposed(browser)
+    actions = [("approve", "Approve"), ("changes", "Change"), ("reject", "Reject"),
+               ("taskdiff", "Diff"), ("preview", "Preview")]
+    browser.set_report_html("<p>Earlier chat</p>" * 20 + "<p>" + browser.review_buttons("T-1", actions) + "</p>")
+    bar = browser.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    QApplication.processEvents()
+    buttons = review_buttons(browser)
+    assert len({b.y() for b in buttons.values()}) > 1
+    assert all(browser.viewport().rect().contains(b.geometry()) for b in buttons.values())
+    bar.setValue(0)
+    assert buttons["preview"].y() >= browser.viewport().height()
+
+    browser.activateWindow()
+    qtbot.waitUntil(browser.isActiveWindow)
+    with qtbot.waitSignal(browser.reviewAction, check_params_cb=lambda a, t: (a, t) == ("taskdiff", "T-1")):
+        buttons["taskdiff"].setFocus()
+        qtbot.keyClick(buttons["taskdiff"], Qt.Key.Key_Space)
+    assert browser.viewport().rect().contains(buttons["taskdiff"].geometry())
+    browser.set_report_html(browser.review_buttons("T-1", actions[3:]))
+    assert list(review_buttons(browser)) == ["taskdiff", "preview"]

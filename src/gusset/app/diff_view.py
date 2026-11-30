@@ -8,8 +8,8 @@ part's versions (pick any two) and the changes with their pins.
 
 A task's diff can show one part or the whole task (the bar's Part and Whole task): every part the task touched,
 before and after, each in a dashed outline naming it, the instances the assembly added, removed or moved, the rest
-of the assembly dimmed, and a pin on each change, the assembly's included, numbered as in the report. Its side
-list shows the task's parts (click one for its own diff) and every change.
+of the assembly dimmed, and brief callouts numbered as in the report. Its side list shows the task's parts
+(click one for its own diff); the notes are on the model.
 """
 
 from __future__ import annotations
@@ -153,11 +153,10 @@ class DiffBar(QWidget):
 
 
 class DiffSide(QWidget):
-    """The part's version timeline and the diff's changes, beside the viewport."""
+    """Navigation beside the viewport, plus the change list for standalone version comparisons."""
 
     versionClicked = Signal(int)
     partClicked = Signal(str)  # a whole-task diff's part: show its own diff
-    changeClicked = Signal(int)  # index in the changes list
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -174,10 +173,10 @@ class DiffSide(QWidget):
         self.hint = QLabel("Click a version to compare it with the one before; pick any two above.")
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
-        layout.addWidget(QLabel("CHANGES"))
+        self.changes_label = QLabel("CHANGES")
+        layout.addWidget(self.changes_label)
         self.changes = QListWidget(objectName="diffChanges")
         self.changes.setWordWrap(True)
-        self.changes.itemClicked.connect(lambda it: self.changeClicked.emit(self.changes.row(it)))
         layout.addWidget(self.changes, 3)
         self.legend = QLabel("")
         self.legend.setWordWrap(True)
@@ -224,13 +223,18 @@ class DiffSide(QWidget):
         self.versions.setVisible(bool(versions))
         self.hint.setVisible(len(versions) > 1)
 
-    def set_changes(self, groups: list[dict[str, Any]], legend: str) -> None:
+    def set_changes(self, groups: list[dict[str, Any]] | None, legend: str) -> None:
+        self.setFixedWidth(176 if groups is None else 230)
+        self.legend.setText(f'<span style="color:{MUTE}">{html.escape(legend)}</span>' if legend else "")
+        self.changes_label.setVisible(groups is not None)
+        self.changes.setVisible(groups is not None)
         self.changes.clear()
+        if groups is None:
+            return  # task notes are drawn on the model
         for g in groups:
             pin = str(g.get("pin", "?"))
             where = f"{g['part']}: " if g.get("part") else ""
-            item = QListWidgetItem(f"{pin}  {where}{g.get('text', '')}" + ("  (unexplained)" if pin == "?" and
-                                                                           g.get("noted") else ""))
+            item = QListWidgetItem(f"{pin}  {where}{g.get('text', '')}")
             if pin == "?":
                 from PySide6.QtGui import QBrush, QColor
 
@@ -238,5 +242,4 @@ class DiffSide(QWidget):
             self.changes.addItem(item)
         if not groups:
             self.changes.addItem(QListWidgetItem("No change in the part's shape"))
-        self.legend.setText(f'<span style="color:{MUTE}">{html.escape(legend)}</span>' if legend else "")
 

@@ -177,6 +177,9 @@ async def cable_hole_task(call) -> str:
     if not ok:
         return f"edit_part failed: {out}"
     ok, dfm = await call("dfm", {"part": "bracket"})
+    ok, diff = await call("part_diff", {"part": "bracket"})  # what Gusset will compare the notes with
+    if not ok or [c["change"] for c in diff["changes"]] != ["hole Ø8.5 → Ø10.5"]:
+        return f"unexpected part_diff: {diff}"
     ok, rep = await call("propose_task", {
         "title": "Bigger cable hole in the bracket", "summary": "Ø10.5 clears an M8 cable gland; DFM stays clean.",
         "changes": [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5", "why": "fits an M8 gland"}]})

@@ -60,6 +60,13 @@ def handle(request: dict) -> dict:
         from .runner import export_part
 
         return export_part(request["project"], request["part"], request.get("kind", "all"), request.get("out"))
+    if op == "diff":
+        from ..partdiff import diff_breps, face_points
+
+        out = diff_breps(request.get("before"), request.get("after"), request.get("out"), request.get("prefix", ""))
+        if request.get("faces") and request.get("after"):
+            out["faces"] = face_points(request["after"], request["faces"])
+        return out
     if op == "step_roundtrip":
         from ..geometry import read_brep, step_roundtrip
 

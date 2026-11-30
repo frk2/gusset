@@ -65,6 +65,23 @@ def render_project(root: str | Path, out: str | Path, view: str = "iso", width: 
     return info
 
 
+def render_diff(spec: dict, out: str | Path, view: str = "iso", width: int = 800, height: int = 600) -> dict:
+    """Render one part's diff (``ViewerCore.set_diff``: the part alone, added material green, removed red,
+    numbered pins) to ``out``."""
+    from PySide6.QtWidgets import QApplication
+
+    from .app.task_report import ReportRenderer
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    renderer = ReportRenderer()
+    try:
+        Path(out).write_bytes(renderer.render_diff(spec, (width, height), view))
+    finally:
+        renderer.close()
+        app.processEvents()
+    return {"out": str(out), "diff": spec.get("part")}
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("project")
@@ -79,7 +96,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-glyphs", action="store_true", help="do not draw joint axes")
     p.add_argument("--ghost", help="JSON file with a bridge variant's ghost (propose_bridge)")
     p.add_argument("--loose", action="store_true", help="also show parts that are not in the assembly")
+    p.add_argument("--diff", help="JSON file with a part diff to render instead of the project (versions.version_spec)")
     args = p.parse_args(argv)
+    if args.diff:
+        prepare_qt_platform()
+        spec = json.loads(Path(args.diff).read_text(encoding="utf-8"))
+        print(json.dumps(render_diff(spec, args.out, args.view, args.width, args.height)))
+        return 0
     joints = json.loads(args.joints) if args.joints else {}
     for spec in args.joint:
         name, _, value = spec.partition("=")

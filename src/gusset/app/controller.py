@@ -24,8 +24,8 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
                "import_part_step",
                "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
-               "set_maker", "maker_stock", "maker_quote", "new_mock", "lock_mock", "mocks")
-ALIASES = {"history": "history_summary"}
+               "set_maker", "maker_stock", "maker_quote", "new_mock", "lock_mock", "mocks", "versions", "part_diff")
+ALIASES = {"history": "history_summary", "versions": "version_timeline"}
 
 
 class _Job(QRunnable):
@@ -268,12 +268,22 @@ class AppController(QObject):
         if tool in ("propose_task", "get_task", "view_markup"):
             return self._task_tool(tool, args)
         tasks = self.tasks
-        if tasks is not None and tool not in PROJECT_TOOLS:
+        if tool == "part_diff" and tasks is not None and tasks.open_id and args.get("from_version") is None \
+                and args.get("to_version") is None:
+            return tasks.staged_diff(args["part"])  # in a task: what it changed so far
+        if tool == "part_diff":
+            service = self.project_service  # versions are the project's
+        elif tasks is not None and tool not in PROJECT_TOOLS:
             # a change opens a task (or continues the open one); reads see the open task's staged project
             service = tasks.ensure_open() if is_mutating(tool, args) else tasks.current()
         if tool == "get_selection":
             return {"selection": self.run_on_main(lambda: list(self.selection))}
+        if tool == "render_view" and args.get("diff"):
+            spec = self.diff_spec_for(args["diff"])
+            return self.run_on_main(lambda: self.render_diff(spec, args.get("view") or "iso", args.get("width", 800),
+                                                             args.get("height", 600)))
         if tool == "render_view":
+            args = {k: v for k, v in args.items() if k != "diff"}
             return self.run_on_main(lambda: self.render_view(**args))
         if tool == "vendor_browse":
             clean = {k: v for k, v in args.items() if v is not None}
@@ -344,6 +354,35 @@ class AppController(QObject):
             core.view.Camera().Copy(saved)
             core.view.Redraw()
         return {"png_base64": base64.b64encode(data).decode(), "view": view, "joints": joints or {}}
+
+    def diff_spec_for(self, diff: Any) -> dict[str, Any]:
+        """``render_view(diff=...)``: a part name (in a task: the project against the staged build; else its last
+        change), or {"part", "from", "to"} for two of its versions."""
+        from ..versions import version_spec
+
+        want = diff if isinstance(diff, dict) else {"part": str(diff)}
+        part = want.get("part")
+        if not part:
+            raise ServiceError("render_view(diff=...) needs a part name, or {\"part\", \"from\", \"to\"}")
+        tasks = self.tasks
+        if tasks is not None and tasks.open_id and want.get("from") is None and want.get("to") is None:
+            return tasks.staged_view(part)
+        service = self.project_service
+        if service is None or service.versions is None:
+            raise ServiceError("no project is open")
+        raw = service.versions.diff(self.kernel, part, want.get("from"), want.get("to"))
+        return version_spec(raw, (service.results.get(part) or {}).get("provenance"))
+
+    def render_diff(self, spec: dict[str, Any], view: str, width: int, height: int) -> dict[str, Any]:
+        """A part diff rendered offscreen: the part alone, added material green, removed red, numbered pins."""
+        if self.report_renderer is None:
+            from .task_report import ReportRenderer
+
+            self.report_renderer = ReportRenderer()
+        data = self.report_renderer.render_diff(spec, (int(width), int(height)), "iso" if view == "current" else view)
+        changes = [{"n": g.get("pin"), "change": g.get("text")} for g in spec.get("groups", [])]
+        return {"png_base64": base64.b64encode(data).decode(), "view": view, "diff": spec.get("part"),
+                "changes": changes}
 
     def pose_for_render(self, joints: dict[str, Any]) -> dict[str, Any]:
         """Pose the viewport at some joint values; returns the placements to restore."""

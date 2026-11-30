@@ -61,6 +61,7 @@ class History:
         self.blobs = self.dir / "blobs"
         self.log_path = self.dir / "log.json"
         self._lock = threading.RLock()
+        self.listeners: list = []  # told each new step (the part versions link to it)
 
     # ---------------------------------------------------------------- storage
     def _load(self) -> dict[str, Any]:
@@ -166,7 +167,9 @@ class History:
                 steps = steps[-MAX_STEPS:]
             doc["steps"], doc["head"] = steps, len(steps)
             self._save(doc)
-            return entry
+        for fn in list(self.listeners):
+            fn(dict(entry, applied=True))
+        return entry
 
     def _check(self, step: dict[str, Any], key: str, force: bool) -> None:
         if force:

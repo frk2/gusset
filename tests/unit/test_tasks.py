@@ -58,9 +58,15 @@ def test_edit_is_staged_until_applied(setup, demo_project):
     assert entry["name"] == "bracket" and entry["status"] == "modified"
     assert entry["before"]["volume"] > entry["after"]["volume"]
     assert entry["before"]["mass_g"] > entry["after"]["mass_g"]
-    assert entry["changes"] == [{"what": "Cable hole Ø8.5 → Ø10.5", "why": "M8 gland"}]
+    assert entry["changes"] == [{"what": "Cable hole Ø8.5 → Ø10.5", "why": "M8 gland", "n": 1, "group": "G1"}]
+    assert entry["found"] == [{"pin": 1, "change": "hole Ø8.5 → Ø10.5", "kind": "removed", "at": [0.8, 0.0, 18.0]}]
     assert out["checks"]["unmatched"] == [{"part": "knob", "what": "nothing really"}]
-    assert out["checks"]["undescribed"] == []
+    assert out["checks"]["undescribed"] == [] and out["checks"]["unexplained"] == []
+    diff = tasks.get("T-1")["revisions"][0]["parts"][0]["diff"]
+    assert diff["before"] == "r1-bracket-before.brep" and diff["removed"] == "r1-bracket-removed.brep"
+    assert (tasks.task_dir("T-1") / diff["removed"]).is_file() and diff["added"] is None
+    spec = tasks.diff_spec("T-1", "bracket")
+    assert spec["after"].endswith("r1-bracket-after.brep") and spec["pins"][0]["label"] == "1"
     with pytest.raises(TaskError, match="still working"):
         tasks.apply("T-1")  # not while the agent's turn runs
     assert tasks.end_turn()["status"] == "proposed"
@@ -148,3 +154,21 @@ def test_marks_sent_before_a_task_go_with_it(setup):
     assert tasks.markup_image("T-1") == b"png" and not (tasks.dir / "markup-pending.png").exists()
     rev = tasks.propose(changes=[{"part": "bracket", "what": "Ø8.5 → Ø10.5"}])
     assert rev["checks"]["marks_open"] == ["A"]  # no change named mark A
+
+
+def test_a_change_the_agent_did_not_note_is_unexplained(setup):
+    service, tasks = setup
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    bigger_hole(sb)
+    sb.edit_part("bracket", find="at=[(10, -20), (10, 20)]", replace="at=[(12, -20), (12, 20)]")
+    out = tasks.propose(changes=[{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"}])
+    assert out["checks"]["unexplained"] == [{"part": "bracket", "text": "hole Ø5.5 moved 2 mm ×2", "group": "G2"}]
+    found = out["parts"][0]["found"]
+    assert [(f["pin"], f["change"]) for f in found] == [(1, "hole Ø8.5 → Ø10.5"), ("?", "hole Ø5.5 moved 2 mm ×2")]
+    # the agent can ask for the diff so far, and describe it
+    staged = tasks.staged_diff("bracket")
+    assert [c["change"] for c in staged["changes"]] == ["hole Ø8.5 → Ø10.5", "hole Ø5.5 moved 2 mm ×2"]
+    out = tasks.propose(changes=[{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"},
+                                 {"part": "bracket", "what": "Mounting holes moved 2 mm out", "where": [12, 20, 0.8]}])
+    assert out["checks"]["unexplained"] == [] and [f["pin"] for f in out["parts"][0]["found"]] == [1, 2]

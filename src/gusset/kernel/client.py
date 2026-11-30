@@ -155,6 +155,14 @@ class KernelClient:
         return self.request("export", project=str(project_root), part=part, kind=kind,
                             out=str(out) if out else None)
 
+    def diff(self, before: str | Path | None, after: str | Path | None, out: str | Path | None = None,
+             prefix: str = "", faces: list[int] | None = None) -> dict:
+        """Where two builds of one part differ: added and removed regions, changed round features and the
+        groups a reviewer sees (``gusset.partdiff``); the regions' solids go to ``out`` as BREPs."""
+        return self.request("diff", timeout=max(self.timeout, 300.0), before=str(before) if before else None,
+                            after=str(after) if after else None, out=str(out) if out else None, prefix=prefix,
+                            faces=list(faces or []))
+
     def close(self) -> None:
         with self._lock:
             if self.alive:

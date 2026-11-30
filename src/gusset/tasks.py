@@ -43,13 +43,13 @@ READ_TOOLS = frozenset({
     "list_project", "get_selection", "read_part", "regen", "dfm", "materials", "list_assembly",
     "joint_frames", "check_assembly", "bridge_context", "propose_bridge", "history", "catalog_search",
     "my_library", "vendor_lookup", "vendor_browse", "makers", "compare_makers", "maker_quote", "mocks",
-    "render_view",
+    "render_view", "part_diff",
 })
 # Exports write manufacturing files for the user (exports/, not a project file): in a task they are written from
 # its staged parts and copied to the project's exports/ when it is applied.
 EXPORT_TOOLS = frozenset({"export", "export_bom"})
 # Tools that act on the user's setup rather than the project: always the project's service.
-PROJECT_TOOLS = frozenset({"maker_stock"})
+PROJECT_TOOLS = frozenset({"maker_stock", "versions"})
 TASK_TOOLS = frozenset({"propose_task", "get_task", "view_markup"})
 
 
@@ -146,6 +146,38 @@ def snapshot(item: dict[str, Any] | None) -> dict[str, Any] | None:
     if "dfm_summary" in item:
         s = item["dfm_summary"]
         out["dfm"] = {"errors": s.get("errors", 0), "warnings": s.get("warnings", 0)}
+    return out
+
+
+def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    """A part entry's diff as the viewer shows it (``ViewerCore.set_diff``): absolute BREP paths and a pin on
+    each change group, numbered like the card's notes ("?" where no note explains it)."""
+    diff = entry.get("diff") or {}
+    regions = {r["id"]: r for r in diff.get("regions", [])}
+    pins = []
+    for g in diff.get("groups", []):
+        points = g.get("points") or [regions[i]["centroid"] for i in g.get("regions", []) if i in regions]
+        for p in points[:6]:
+            pins.append({"label": str(g.get("pin", "?")), "point": p, "unexplained": g.get("pin", "?") == "?",
+                         "side": "removed" if g.get("kind") == "removed" else "added", "text": g.get("text", "")})
+    prov = (entry.get("after") or entry.get("before") or {})
+    out = {"part": entry["name"], "pins": pins, "groups": diff.get("groups", []),
+           "provenance": {k: prov.get(k) for k in ("tag", "maker", "material", "process") if prov.get(k)}}
+    for key in ("before", "after", "added", "removed"):
+        out[key] = str(task_dir / diff[key]) if diff.get(key) else None
+    out.update(extra)
+    return out
+
+
+def compact_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """A part entry for the agent: the geometric diff as the changes Gusset found, each with its pin."""
+    out = {k: v for k, v in entry.items() if k != "diff"}
+    diff = entry.get("diff")
+    if diff:
+        out["found"] = [{"pin": g.get("pin"), "change": g["text"], "kind": g.get("kind"),
+                         "at": (g.get("points") or [None])[0]} for g in diff.get("groups", [])]
+        if diff.get("error"):
+            out["diff_error"] = diff["error"]
     return out
 
 
@@ -383,19 +415,25 @@ class TaskManager:
             main = self.service
             entries = []
             notes = [dict(c) for c in (changes or []) if isinstance(c, dict)]
+            rev = len(task["revisions"]) + 1
             for kind, group in (("part", touched["parts"]), ("component", touched["components"])):
                 for name, status in sorted(group.items()):
                     mine = [c for c in notes if c.get("part") == name]
-                    entries.append({"name": name, "kind": kind, "status": status,
-                                    "before": snapshot(main.results.get(name)) if status != "added" else None,
-                                    "after": snapshot(built.get(name)) if status != "deleted" else None,
-                                    "changes": [{k: c[k] for k in ("what", "why", "mark", "where") if c.get(k)}
-                                                for c in mine]})
+                    entry = {"name": name, "kind": kind, "status": status,
+                             "before": snapshot(main.results.get(name)) if status != "added" else None,
+                             "after": snapshot(built.get(name)) if status != "deleted" else None,
+                             "changes": [{k: c[k] for k in ("what", "why", "mark", "where") if c.get(k)}
+                                         for c in mine]}
+                    if kind == "part":
+                        entry["diff"] = self._diff_part(task["id"], rev, name,
+                                                        main.results.get(name) if status != "added" else None,
+                                                        built.get(name) if status != "deleted" else None, mine)
+                    entries.append(entry)
+            unexplained, no_change = self._number(entries, notes)
             names_known = {e["name"] for e in entries}
             unmatched = [c for c in notes if c.get("part") and c["part"] not in names_known
                          and c["part"] not in ("assembly", "project")]
             undescribed = [e["name"] for e in entries if not e["changes"]] if notes or not auto else []
-            rev = len(task["revisions"]) + 1
             marks_open = []
             prev = task["revisions"][-1] if task["revisions"] else None
             feedback = (prev or {}).get("feedback") or task.get("request_markup")
@@ -410,7 +448,8 @@ class TaskManager:
                              "after": assembly_snapshot(sb.assembly)},
                 "other": touched["other"],
                 "assembly_notes": [c["what"] for c in notes if c.get("part") in ("assembly", "project") and c.get("what")],
-                "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open},
+                "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open,
+                           "unexplained": unexplained, "no_change": no_change},
                 "auto": auto, "images": {}, "feedback": None,
                 "fingerprint": self._fingerprint(files),
             }
@@ -427,15 +466,114 @@ class TaskManager:
             return self.apply(task["id"])
         return self.report(task)
 
+    def _diff_part(self, task_id: str, rev: int, name: str, before: dict[str, Any] | None,
+                   after: dict[str, Any] | None, notes: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """The geometric and feature diff of one part (the project's build to the staged one), kept with the task:
+        both builds, the added and removed solids, the change groups and which note each group answers."""
+        from .partdiff import match_notes, settings, where_faces
+
+        d = self.task_dir(task_id)
+        d.mkdir(parents=True, exist_ok=True)
+        prefix = f"r{rev}-{name}-"
+        kept: dict[str, str] = {}
+        for side, item in (("before", before), ("after", after)):
+            if item and item.get("ok") and item.get("brep") and Path(item["brep"]).is_file():
+                shutil.copy2(item["brep"], d / f"{prefix}{side}.brep")
+                kept[side] = f"{prefix}{side}.brep"
+        if not kept:
+            return None
+        faces = sorted({i for c in notes for i in where_faces(c.get("where"))})
+        try:
+            raw = self.service.kernel.diff(d / kept["before"] if "before" in kept else None,
+                                           d / kept["after"] if "after" in kept else None, d, prefix, faces)
+        except Exception as exc:  # noqa: BLE001 - a boolean that fails: the report says so and keeps its pictures
+            return {**kept, "error": str(exc)[:300], "groups": [], "regions": [], "features": []}
+        match = match_notes(raw["groups"], raw["regions"], notes, raw.get("faces"), settings()["match_distance"])
+        return {**kept, "added": Path(raw["added"]).name if raw.get("added") else None,
+                "removed": Path(raw["removed"]).name if raw.get("removed") else None,
+                "regions": raw["regions"], "features": raw["features"], "groups": raw["groups"], "match": match}
+
+    @staticmethod
+    def _number(entries: list[dict[str, Any]], notes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Number the notes as the card does (in part order, then the assembly's) and give each change group the
+        number of the note that answers it: ``pin`` is that number, or "?" for a change no note explains.
+        Returns the unexplained changes and the located notes with no change near them."""
+        n = 0
+        unexplained, no_change = [], []
+        for e in entries:
+            diff = e.get("diff") or {}
+            match = diff.get("match") or {"notes": [], "unexplained": [], "no_change": []}
+            pins: dict[str, int] = {}
+            for i, c in enumerate(e["changes"]):
+                n += 1
+                c["n"] = n
+                gid = match["notes"][i] if i < len(match["notes"]) else None
+                if gid:
+                    c["group"] = gid
+                    pins.setdefault(gid, n)
+                if i in match.get("no_change", []):
+                    no_change.append({"part": e["name"], "what": c.get("what", ""), "n": n})
+            for g in diff.get("groups", []):
+                g["pin"] = pins.get(g["id"], "?")
+                if g["pin"] == "?" and e["changes"]:
+                    unexplained.append({"part": e["name"], "text": g["text"], "group": g["id"]})
+        return unexplained, no_change
+
+    def _staged(self, part: str) -> dict[str, Any]:
+        """The diff of one part so far in the open task (the project's build against the staged one); its
+        changes are numbered in order."""
+        with self._lock:
+            sb = self.sandbox()
+            if sb is None:
+                raise TaskError("no task is open")
+            before, after = self.service.results.get(part), sb.results.get(part)
+            if before is None and after is None:
+                raise TaskError(f"no part named {part!r} in the project or the task")
+            d = self._diff_part(self._open, 0, part, before, after, [])
+        if d is None:
+            raise TaskError(f"{part!r} does not build in the project or the task")
+        if d.get("error"):
+            raise TaskError(f"the diff of {part!r} failed: {d['error']}")
+        for i, g in enumerate(d["groups"], 1):
+            g["pin"] = i
+        return {"diff": d, "after": snapshot(after), "before": snapshot(before)}
+
+    def staged_diff(self, part: str) -> dict[str, Any]:
+        """What the open task changed in one part so far (``part_diff`` in a task)."""
+        from .partdiff import compact
+
+        d = self._staged(part)["diff"]
+        return {"part": part, "from": "project", "to": f"{self._open} (staged)", **compact(d)}
+
+    def staged_view(self, part: str) -> dict[str, Any]:
+        """The open task's diff of one part so far, as the viewer shows it (``render_view(diff=part)``)."""
+        entry = {"name": part, **self._staged(part)}
+        return diff_view(self.task_dir(self._open or ""), entry)
+
+    def diff_spec(self, task_id: str, part: str, rev: int | None = None) -> dict[str, Any]:
+        """What the viewer needs to show a task's diff of one part: the revision's two builds, the added and
+        removed solids (absolute paths) and the pins."""
+        task = self._load(task_id)
+        revs = [r for r in task["revisions"] if rev is None or r["rev"] == rev]
+        if not revs:
+            raise TaskError(f"{task_id} has no revision {rev}")
+        r = revs[-1]
+        e = next((x for x in r["parts"] if x["name"] == part), None)
+        if e is None or not e.get("diff"):
+            raise TaskError(f"{task_id} rev {r['rev']} has no diff of {part!r}")
+        return diff_view(self.task_dir(task_id), e, title=f"{part} · {task_id} rev {r['rev']}", task=task_id,
+                         rev=r["rev"])
+
     def _render(self, task: dict[str, Any], revision: dict[str, Any], built: dict[str, dict[str, Any]]) -> None:
         if self.renderer is None:
             return
+        d = self.task_dir(task["id"])
         jobs = []
         for e in revision["parts"]:
-            before = self.service.results.get(e["name"]) if e["status"] != "added" else None
-            after = built.get(e["name"]) if e["status"] != "deleted" else None
-            if (before and before.get("brep")) or (after and after.get("brep")):
-                jobs.append({"name": e["name"], "before": before, "after": after})
+            if e.get("diff") and (e["diff"].get("before") or e["diff"].get("after")):
+                job = diff_view(d, e)
+                job["name"] = e["name"]
+                jobs.append(job)
         if not jobs:
             return
         try:
@@ -464,7 +602,8 @@ class TaskManager:
         task = self._load(task) if isinstance(task, str) else task
         r = task["revisions"][-1]
         return {"task": task["id"], "rev": r["rev"], "status": task["status"], "title": r["title"],
-                "files": r["files"], "parts": r["parts"], "assembly": r["assembly"], "checks": r["checks"],
+                "files": r["files"], "parts": [compact_entry(e) for e in r["parts"]], "assembly": r["assembly"],
+                "checks": r["checks"],
                 "note": ("Shown to the user as a card with before/after pictures. Wait for them to approve, ask "
                          "for changes or reject it; never apply it yourself.") if task["status"] == "proposed" else
                         f"{task['id']} is {task['status']}"}
@@ -534,6 +673,9 @@ class TaskManager:
             paths = [f["path"] for f in files]
             touched = what_changed(files)
             sandbox = self._sandbox
+            store = main.versions
+            had = store.latest() if store is not None else {}
+            cur_before = store.parts() if store is not None else {}
             with main._lock:
                 tx = main.history.transaction(title, kind="task", info={"task": task_id, "rev": rev})
                 for f in files:
@@ -546,6 +688,7 @@ class TaskManager:
                 except Exception as exc:
                     tx.rollback()
                     main._rebuild_paths(paths)
+                    self._forget_versions(had)
                     raise TaskError(f"{task_id} was rolled back: {exc}") from exc
                 staged_ok = {n for n, i in (sandbox.results.items() if sandbox else []) if i.get("ok")}
                 names = set(touched["parts"]) | set(touched["components"])
@@ -554,17 +697,31 @@ class TaskManager:
                 if failed or (sb_asm_ok and not (main.assembly or {}).get("ok")):
                     tx.rollback()
                     main._rebuild_paths(paths)
+                    self._forget_versions(had)
                     why = ", ".join(failed) or "assembly.py"
                     raise TaskError(f"{task_id} was rolled back (no files changed): {why} did not build in the project")
                 step = tx.commit()
             exported = self._copy_exports(sb_root)
             self._drop_sandbox(task_id)
             task = self._load(task_id)
+            if store is not None:
+                now = store.parts()
+                task["versions"] = {n: [cur_before.get(n), now.get(n)] for n in sorted(touched["parts"])
+                                    if now.get(n) != cur_before.get(n) or n not in now}
             task.update(status="applied", step=step["id"] if step else None, applied_rev=rev, applied=_now())
             self._save(task)
         self._emit("applied", task)
         return {"task": task_id, "applied": True, "rev": rev, "step": task["step"], "files": paths,
                 "exports": exported, "assembly": assembly_snapshot(main.assembly)}
+
+    def _forget_versions(self, had: dict[str, int]) -> None:
+        """An apply that rolled back: drop the versions its rebuild recorded."""
+        store = self.service.versions
+        if store is None:
+            return
+        for name, last in store.latest().items():
+            for v in range(had.get(name, 0) + 1, last + 1):
+                store.forget(name, v)
 
     def _copy_exports(self, sb_root: Path) -> list[str]:
         """Manufacturing files the agent exported from the staged parts go to the project's exports/."""

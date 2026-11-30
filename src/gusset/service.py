@@ -25,6 +25,7 @@ from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
 from .provenance import ProvenanceError
 from .vendors.tools import VendorToolsMixin
+from .versions import VersionError, VersionStore
 
 PART_TEMPLATE_HINT = (
     "A part file starts with its provenance header, builds with its process's builder "
@@ -102,6 +103,10 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
         self._lock = threading.RLock()
         self.project = load_project(self.root)
         self.history = History(self.root)
+        # each part's built shape per change (not in a task's sandbox: a task's versions are made when it applies)
+        self.versions: VersionStore | None = None if ".gusset" in self.root.parts else VersionStore(self.root, self.history)
+        if self.versions is not None:
+            self.history.listeners.append(self.versions.on_step)
         data.set_project(self.root)
 
     # ----------------------------------------------------------------- build
@@ -126,6 +131,11 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
             for item in raw["items"]:
                 if item["name"] in known:
                     self.results[item["name"]] = item
+                    if self.versions is not None and item["name"] in raw["parts"]:
+                        try:
+                            self.versions.record(item)
+                        except OSError:  # a full disk: no version this time, the build still counts
+                            pass
             event = {
                 "project": raw["project"],
                 "items": [self.results[k] for k in raw["parts"] + raw["components"] if k in self.results],
@@ -343,6 +353,34 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
             tx.write(path, data.dump_materials(mats))
         built = self.regen()
         return {"material": name.strip(), "path": data.PROJECT_FILE, "definition": entry, **built}
+
+    # -------------------------------------------------------------- versions
+    def version_timeline(self, part: str | None = None) -> dict[str, Any]:
+        """A part's versions, oldest first (each history step that changed its shape, linked to its task or
+        edit; undone ones stay, marked undone), or every part's current version."""
+        if self.versions is None:
+            raise ServiceError("versions belong to the project, not to a task's staged copy")
+        if part is None:
+            return {"parts": [{"part": name, "current": v, "versions": len(self.versions.timeline(name))}
+                              for name, v in sorted(self.versions.parts().items())]}
+        timeline = self.versions.timeline(part)
+        if not timeline:
+            raise ServiceError(f"part {part!r} has no versions (it has not built in this project)")
+        return {"part": part, "versions": timeline,
+                "note": "part_diff(part, from_version, to_version) shows what changed between two of them"}
+
+    def part_diff(self, part: str, from_version: int | None = None, to_version: int | None = None) -> dict[str, Any]:
+        """What changed in a part's shape between two versions (default: the current one and the one before):
+        material added and removed, changed holes and bosses, as numbered changes."""
+        from .partdiff import compact
+
+        if self.versions is None:
+            raise ServiceError("versions belong to the project, not to a task's staged copy")
+        try:
+            raw = self.versions.diff(self.kernel, part, from_version, to_version)
+        except (VersionError, KernelError) as exc:
+            raise ServiceError(str(exc)) from exc
+        return {"part": part, "from": raw["before"], "to": raw["after"], **compact(raw)}
 
     # --------------------------------------------------------------- history
     def history_summary(self, limit: int = 30) -> dict[str, Any]:

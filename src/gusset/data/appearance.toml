@@ -131,3 +131,12 @@ pem = "zinc"
 hex_bolt = "zinc"
 pan_head = "zinc"
 heat_set = "brass"
+
+# The part diff (partdiff.py): what counts as a change between two builds of a part, and how the agent's
+# notes are matched to the changes in a task's report.
+[diff]
+sliver_volume = 0.05     # mm³: a region of added or removed material smaller than this is noise
+sliver_fraction = 1e-5   # ... or smaller than this share of the part's volume
+fuzzy = 1e-5             # mm: the boolean cuts' fuzzy tolerance (coincident faces of the two builds)
+same_size = 0.03         # regions of one kind within 3 % in volume and size are one change ("in 4 places")
+match_distance = 4.0     # mm: a note's `where` within this of a change is that change

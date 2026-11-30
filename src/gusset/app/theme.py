@@ -47,6 +47,7 @@ class Theme:
     select: tuple[float, float, float]
     hover: tuple[float, float, float]
     highlight: dict[str, tuple[float, float, float]]  # DFM / check severity -> colour
+    diff: dict[str, tuple[float, float, float]]  # a part diff: added and removed material, an unexplained pin
 
 
 CLASSIC = Theme(
@@ -79,6 +80,7 @@ CLASSIC = Theme(
     select=(0.184, 0.435, 0.871),
     hover=(0.48, 0.66, 0.98),
     highlight={"error": (0.86, 0.16, 0.12), "warning": (0.96, 0.55, 0.10), "info": (0.18, 0.44, 0.87)},
+    diff={"added": (0.20, 0.66, 0.28), "removed": (0.86, 0.18, 0.15), "unexplained": (0.79, 0.44, 0.11)},
 )
 
 # Yaru (Ubuntu's GTK theme): Ubuntu orange #E95420, aubergine #77216F, neutral greys. Warnings
@@ -113,6 +115,7 @@ UBUNTU = Theme(
     select=(0.914, 0.329, 0.125),
     hover=(0.98, 0.67, 0.52),
     highlight={"error": (0.78, 0.09, 0.17), "warning": (0.90, 0.65, 0.04), "info": (0.47, 0.13, 0.44)},
+    diff={"added": (0.06, 0.60, 0.20), "removed": (0.80, 0.10, 0.18), "unexplained": (0.61, 0.43, 0.01)},
 )
 
 THEMES = {t.name: t for t in (CLASSIC, UBUNTU)}

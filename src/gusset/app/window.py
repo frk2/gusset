@@ -67,6 +67,8 @@ QWidget#agentPanel { background: $agent_bg; }
 QTextBrowser#transcript { background: $agent_bg; border: 0; }
 QFrame#inputBox { background: $surface; border: 1px solid $accent; border-radius: 8px; }
 QPlainTextEdit#agentInput { background: $surface; border: 0; }
+QLabel#agentOptionLabel { background: transparent; color: $mute; font-size: 11px; }
+QFrame#inputBox QComboBox:disabled { color: $disabled; }
 QToolButton#chip { border: 1px solid $accent; color: $accent; background: $accent_tint; border-radius: 9px;
                    padding: 1px 8px; font-size: 11px; }
 QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: $surface; border-radius: 6px;
@@ -276,6 +278,7 @@ class MainWindow(QMainWindow):
         self.agent.sendRequested.connect(self.send_message)
         self.agent.stopRequested.connect(self.session.stop)
         self.agent.newChatRequested.connect(self.session.reset)
+        self.agent.turnOptionsChanged.connect(self._save_agent_options)
         self.agent.chipRemoved.connect(c.remove_from_selection)
         self.session.event.connect(self.agent.on_event)
         self.session.busyChanged.connect(self.agent.set_busy)
@@ -452,6 +455,16 @@ class MainWindow(QMainWindow):
 
     def _on_cli_status(self, status) -> None:
         self.agent.set_status(status.ok, status.message, setup_help(status))
+        settings = QSettings("Gusset", "Gusset")
+        self.agent.set_turn_options(status.models, settings.value("agent/model", "", type=str),
+                                    settings.value("agent/effort", "", type=str))
+        self.session.model, self.session.effort = self.agent.turn_options()
+
+    def _save_agent_options(self, model: str, effort: str) -> None:
+        self.session.model, self.session.effort = model, effort
+        settings = QSettings("Gusset", "Gusset")
+        settings.setValue("agent/model", model)
+        settings.setValue("agent/effort", effort)
 
     def show_claude_setup(self) -> None:
         """Help ▸ Set up Claude Code: the agent panel's setup card, checked again now."""

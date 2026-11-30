@@ -11,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import sys
 from pathlib import Path
+from textwrap import shorten
 from typing import Any
 
 from OCP.AIS import (
@@ -315,7 +316,7 @@ class ViewerCore:
 
         One part: ``part`` (its own items are hidden), ``placement`` (a placement list; default: where the scene
         shows the part, else its origin), BREP paths ``before``, ``after``, ``added`` and ``removed``, ``pins``
-        [{label, point (part coordinates), unexplained, side}] and ``provenance`` for the part's finish.
+        [{label, point (part coordinates), unexplained, side, text}] and ``provenance`` for the part's finish.
         A whole task (``taskdiff.task_spec``): ``bodies``, each like one part with its ``instance``, ``placement``,
         ``kind`` and ``label`` (drawn with a dashed outline), ``pins`` in world coordinates (the assembly's
         changes), and ``hide`` and ``hide_sources``, the scene's instances the diff draws itself.
@@ -385,15 +386,16 @@ class ViewerCore:
         if mode == "side" and len(bodies) > 1:
             mode = "overlay"  # side by side is for one part
         box = Bnd_Box()
+        captions = bool(spec.get("task"))  # task diffs carry the card's notes; report thumbnails stay number-only
         for b, trsf in placed:
-            self._diff_body(b, trsf, mode, box, outline=task)
+            self._diff_body(b, trsf, mode, box, outline=task, captions=captions)
         for pin in spec.get("pins") or [] if task else []:
-            self._pin(str(pin["label"]), pin["point"], gp_Trsf(), bool(pin.get("unexplained")))
+            self._pin(pin, gp_Trsf(), captions)
         self.diff_box = None if box.IsVoid() else box
         if redraw:
             self.view.Redraw()
 
-    def _diff_body(self, spec: dict[str, Any], trsf, mode: str, box, outline: bool = False) -> None:
+    def _diff_body(self, spec: dict[str, Any], trsf, mode: str, box, *, outline: bool, captions: bool) -> None:
         """Draw one part's diff at ``trsf`` (``set_diff``) and add what it shows to ``box``."""
         from OCP.BRepBndLib import BRepBndLib
         from OCP.gp import gp_Trsf, gp_Vec
@@ -461,7 +463,7 @@ class ViewerCore:
             change("removed", trsf, 0.45)
         for pin in spec.get("pins") or []:
             where = before_trsf if (mode == "side" and pin.get("side") == "removed") else trsf
-            self._pin(str(pin["label"]), pin["point"], where, bool(pin.get("unexplained")))
+            self._pin(pin, where, captions)
         from OCP.Bnd import Bnd_Box
 
         mine = Bnd_Box()
@@ -506,21 +508,34 @@ class ViewerCore:
         material.SetColor(_color(DIFF_CONTEXT))
         return material
 
-    def _pin(self, label: str, point, where, unexplained: bool) -> None:
-        """A numbered pin: the label on a coloured box at a point (part coordinates), drawn on top."""
+    def _pin(self, pin: dict[str, Any], where, captions: bool) -> None:
+        """A numbered callout at a model point, drawn on top of the geometry."""
         from OCP.AIS import AIS_TextLabel
         from OCP.Aspect import Aspect_TODT_SUBTITLE
         from OCP.gp import gp_Pnt
         from OCP.TCollection import TCollection_ExtendedString
 
-        p = gp_Pnt(*[float(v) for v in point]).Transformed(where)
+        label = str(pin["label"])
+        if captions and pin.get("text"):
+            text = shorten(pin["text"], width=32, placeholder="…")
+            if text == "…":
+                text = pin["text"][:31] + "…"
+            if text:
+                label = f"{label} · {text}"
+        p = gp_Pnt(*[float(v) for v in pin["point"]]).Transformed(where)
         ais = AIS_TextLabel()
         ais.SetText(TCollection_ExtendedString(f" {label} ", True))
         ais.SetPosition(p)
-        ais.SetColor(_color((1.0, 1.0, 1.0)))
         ais.SetHeight(max(12.0, 14.0 * self.scale))
         ais.SetDisplayType(Aspect_TODT_SUBTITLE)
-        ais.SetColorSubTitle(_color(DIFF["unexplained"] if unexplained else CURRENT.select))
+        foreground = Quantity_Color()
+        Quantity_Color.ColorFromHex_s(CURRENT.on_accent, foreground)
+        ais.SetColor(foreground)
+        background = _color(DIFF["unexplained"] if pin.get("unexplained") else CURRENT.select)
+        if captions:
+            Quantity_Color.ColorFromHex_s(CURRENT.warn if pin.get("unexplained") else CURRENT.accent_hover, background)
+            ais.SetFont(CURRENT.font[0] if CURRENT.font else "Arial")
+        ais.SetColorSubTitle(background)
         ais.SetFontAspect(Font_FA_Bold)
         ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
         self.context.Display(ais, 0, -1, False)

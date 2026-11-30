@@ -257,7 +257,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
     revision changed where the assembly puts it after the task (before it, for a deleted part), its added and
     removed material and its pins in part coordinates (``before_placement``: where it was, for Before); the instances the assembly added, removed or moved; the pins
     of the assembly's changes in world coordinates; ``hide``, the scene's instances the diff draws itself (the rest
-    is dimmed); and ``groups``, every change with its pin for the side list."""
+    is dimmed); and ``groups``, every measured change with its matching note number."""
     from .tasks import diff_view
 
     revs = [r for r in task.get("revisions") or [] if rev is None or r["rev"] == rev]
@@ -294,7 +294,10 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
         parts.append({"name": e["name"], "status": e["status"], "label": label, "kind": e.get("kind", "part")})
         groups += [dict(g, part=e["name"]) for g in view["groups"]]
     pins = []
-    for c in (r.get("assembly") or {}).get("changes") or []:
+    assembly = r.get("assembly") or {}
+    note_text = {n["n"]: n["what"] for n in assembly.get("notes") or [] if n.get("n") and n.get("what")}
+    seen_notes = set()
+    for c in assembly.get("changes") or []:
         for b in c.get("bodies", []):
             path = _rel(task_dir, b.get("file"))
             if not path:
@@ -312,9 +315,11 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
                                        placement=b["before_placement"], ghost=True))
             hide.add(b["instance"])
         pin = c.get("pin", "?")
-        if c.get("point"):
+        if c.get("point") and (pin == "?" or pin not in seen_notes):
             pins.append({"label": str(pin), "point": c["point"], "unexplained": pin == "?",
-                         "side": "removed" if c["change"] == "removed" else "added", "text": c["text"]})
+                         "side": "removed" if c["change"] == "removed" else "added",
+                         "text": note_text.get(pin, c["text"])})
+            seen_notes.add(pin)
         groups.append({"id": c["id"], "pin": pin, "text": c["text"], "part": "assembly", "kind": c["change"]})
     title = f"{task['id']} rev {r['rev']}"
     return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies, "pins": pins,

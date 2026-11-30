@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
-    QTextBrowser,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -28,6 +27,7 @@ from PySide6.QtWidgets import (
 from .. import topology
 from ..agent.cli import ModelOption
 from ..agent.stream import AgentEvent, short_tool_name
+from .task_buttons import TaskReviewBrowser
 from .theme import ACCENT, BORDER, CHROME, ERROR, MUTE, NOTICE_BG, NOTICE_BORDER, OK, SURFACE_ALT
 
 
@@ -280,7 +280,7 @@ class AgentPanel(QWidget):
     newChatRequested = Signal()
     chipRemoved = Signal(str)  # reference id
     turnOptionsChanged = Signal(str, str)  # model, effort (empty means Claude's default)
-    taskAction = Signal(str, str)  # a task card's link: action (approve, changes, reject, preview, show), task id
+    taskAction = Signal(str, str)  # a task card's action and task id
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -301,10 +301,10 @@ class AgentPanel(QWidget):
         header.addWidget(self.status, 1)
         header.addWidget(self.new_chat)
 
-        self.transcript = QTextBrowser()
-        self.transcript.setObjectName("transcript")
+        self.transcript = TaskReviewBrowser(objectName="transcript")
         self.transcript.setOpenLinks(False)  # task cards' links come back as actions; others open outside
         self.transcript.anchorClicked.connect(self._on_link)
+        self.transcript.reviewAction.connect(self.taskAction)
         self.task_root: Path | None = None  # .gusset/tasks of the open project (the cards' pictures)
 
         self.chips = ChipArea()
@@ -389,7 +389,7 @@ class AgentPanel(QWidget):
                 self._streaming_index = None
         self._busy = busy
         if any(e["role"] == "task" for e in self.entries):
-            self._render_timer.start()  # review links wait for the turn to end
+            self._render_timer.start()  # review buttons wait for the turn to end
         self._update_turn_options()
         self.send_button.setText("Stop" if busy else "Send")
         self.send_button.setProperty("busy", busy)
@@ -594,7 +594,7 @@ class AgentPanel(QWidget):
                 parts.append(f'<div style="color:{ERROR}; margin-top:6px">{html.escape(text).replace(chr(10), "<br>")}</div>')
             else:
                 parts.append(f'<div style="color:{MUTE}; font-size:11px; margin-top:4px">{html.escape(text)}</div>')
-        self.transcript.setHtml("".join(parts))
+        self.transcript.set_report_html("".join(parts))
         bar = self.transcript.verticalScrollBar()
         bar.setValue(bar.maximum())
 
@@ -611,7 +611,8 @@ class AgentPanel(QWidget):
             return (f'{anchor}<div style="color:{MUTE}; margin-top:6px">▸ {html.escape(task["id"])} rev {e["rev"]}: '
                     f'{html.escape(task["title"])} · revised as rev {later} below</div>')
         idx = next((i for i, r in enumerate(revs) if r["rev"] == e["rev"]), -1)
-        return anchor + task_card_html(task, self.task_root / task["id"], width, busy=self._busy, rev_index=idx)
+        return anchor + task_card_html(task, self.task_root / task["id"], width, busy=self._busy, rev_index=idx,
+                                       buttons=self.transcript.review_buttons)
 
     def transcript_text(self) -> str:
         return "\n".join(f"{e['role']}: {e['text']}" for e in self.entries)

@@ -152,16 +152,28 @@ def snapshot(item: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, Any]:
-    """A part entry's diff as the viewer shows it (``ViewerCore.set_diff``): absolute BREP paths and a pin on
-    each change group, numbered like the card's notes ("?" where no note explains it)."""
+    """Absolute BREP paths and one callout per matched card note (or "?" per unexplained group)."""
     diff = entry.get("diff") or {}
     regions = {r["id"]: r for r in diff.get("regions", [])}
+    notes = entry.get("changes", [])
+    locations = (diff.get("match") or {}).get("points") or []
     pins = []
     for g in diff.get("groups", []):
         points = g.get("points") or [regions[i]["centroid"] for i in g.get("regions", []) if i in regions]
-        for p in points[:6]:
-            pins.append({"label": str(g.get("pin", "?")), "point": p, "unexplained": g.get("pin", "?") == "?",
-                         "side": "removed" if g.get("kind") == "removed" else "added", "text": g.get("text", "")})
+        if not points:
+            continue
+        pin = g.get("pin", "?")
+        side = "removed" if g.get("kind") == "removed" else "added"
+        matched = [(i, note) for i, note in enumerate(notes)
+                   if note.get("group") == g["id"] or (pin != "?" and note.get("n") == pin)]
+        if matched:
+            for i, note in matched:
+                at = locations[i] if i < len(locations) else None
+                pins.append({"label": str(note["n"]), "point": at or points[0], "unexplained": False,
+                             "side": side, "text": note.get("what") or g.get("text", "")})
+        else:
+            pins.append({"label": str(pin), "point": points[0], "unexplained": pin == "?",
+                         "side": side, "text": g.get("text", "")})
     prov = (entry.get("after") or entry.get("before") or {})
     out = {"part": entry["name"], "kind": entry.get("kind", "part"), "pins": pins, "groups": diff.get("groups", []),
            "provenance": {k: prov.get(k) for k in ("tag", "maker", "material", "process") if prov.get(k)}}

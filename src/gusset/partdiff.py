@@ -431,7 +431,8 @@ def match_notes(groups: list[dict[str, Any]], regs: list[dict[str, Any]], notes:
     """Match a part's notes to its change groups. A note with ``where`` takes the group nearest that point;
     a note naming a changed feature's sizes ("Ø8.5 → Ø10.5") takes that feature's group; any other note takes
     the largest group left. Returns ``{"notes": [group id or None per note], "unexplained": [group ids],
-    "no_change": [note indexes]}`` (``no_change``: a located note with no change near it)."""
+    "no_change": [note indexes]}`` (``no_change``: a located note with no change near it), and the resolved
+    part-coordinate ``points`` for the notes."""
     faces = faces or {}
     distance = DEFAULTS["match_distance"] if distance is None else distance
     by_id = {r["id"]: r for r in regs}
@@ -445,8 +446,8 @@ def match_notes(groups: list[dict[str, Any]], regs: list[dict[str, Any]], notes:
         return min(ds) if ds else math.inf
 
     # 1. located notes
-    for n, note in enumerate(notes):
-        p = _where_point(note.get("where"), faces)
+    points = [_where_point(note.get("where"), faces) for note in notes]
+    for n, p in enumerate(points):
         if p is None:
             continue
         best = min(groups, key=lambda g: group_distance(g, p), default=None)
@@ -483,7 +484,7 @@ def match_notes(groups: list[dict[str, Any]], regs: list[dict[str, Any]], notes:
         result[n] = best["id"]
         taken.add(best["id"])
     unexplained = [g["id"] for g in groups if g["id"] not in taken]
-    return {"notes": result, "unexplained": unexplained, "no_change": no_change}
+    return {"notes": result, "unexplained": unexplained, "no_change": no_change, "points": points}
 
 
 def compact(diff: dict[str, Any]) -> dict[str, Any]:

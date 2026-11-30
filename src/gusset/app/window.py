@@ -77,6 +77,14 @@ QToolButton#chip { border: 1px solid $accent; color: $accent; background: $accen
                    padding: 1px 8px; font-size: 11px; }
 QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: $surface; border-radius: 6px;
                          padding: 3px 14px; font-weight: 600; }
+QPushButton#taskReviewButton { border: 1px solid $border; border-radius: ${radius}px; padding: 3px 7px;
+                               background: $surface; }
+QPushButton#taskReviewButton:hover, QPushButton#taskReviewButton:focus { border-color: $accent; }
+QPushButton#taskReviewButton:pressed { background: $accent_soft; }
+QPushButton#taskReviewButton[primary="true"] { border-color: $accent; color: $on_accent; background: $accent;
+                                              font-weight: 600; }
+QPushButton#taskReviewButton[primary="true"]:hover, QPushButton#taskReviewButton[primary="true"]:focus,
+QPushButton#taskReviewButton[primary="true"]:pressed { border-color: $text; background: $accent_hover; }
 QWidget#viewBar { background: $surface_alt; border-bottom: 1px solid $border; }
 QWidget#viewBar QToolButton { font-size: 11px; padding: 1px 7px; border: 1px solid $border; background: $surface; }
 QWidget#viewBar QToolButton:checked { border-color: $accent; color: $accent; }
@@ -1555,7 +1563,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(msg, 8000)
 
     def task_action(self, action: str, task_id: str) -> None:
-        """A task card's link or the Tasks tab's: approve, changes, reject, preview, show, chat."""
+        """Handle an action from the chat card or the Tasks tab."""
         tasks = self.controller.tasks
         if tasks is None or not task_id:
             return
@@ -1764,15 +1772,12 @@ class MainWindow(QMainWindow):
         else:
             self.diff_side.set_versions(timeline, state.get("a"), state.get("b"))
         noted = bool(state.get("task"))
-        groups = [dict(g, noted=noted) for g in spec.get("groups", [])]
-        legend = ("Green: material added · red: removed. Numbers are the report's notes; ? is a change the agent did "
-                  "not note." if noted else "Green: material added · red: removed.")
-        if state.get("scope") == "task":
-            legend = ("Each part the task touched is outlined; the rest is dimmed. Green: added · red: removed. "
-                      "Numbers are the report's notes; ? is a change the agent did not note.")
-        self.diff_side.set_changes(groups, legend)
+        legend = "Green: added · red: removed."
+        if noted:
+            legend += " Numbers match the report. ? means no agent note."
+        self.diff_side.set_changes(None if noted else spec.get("groups", []), legend)
         self.diff_bar.show()
-        self.diff_side.show()
+        self.diff_side.setVisible(not noted or self.diff_side.versions.count() > 0)
         self.viewer.clear_selection()
         self._apply_diff(fit=True)
         self.statusBar().showMessage("Diff: Space flips before and after, Esc or Exit diff returns to the model", 6000)

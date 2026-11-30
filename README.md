@@ -44,5 +44,5 @@ uv run gusset examples/dfm_violations    # every DFM rule fires
 On Ubuntu, run `python3 scripts/install_desktop_launcher.py` from a checkout you
 plan to keep. This adds Gusset to the app grid for your user, with the same dock
 icon when you start it with `uv run gusset`. To pin it, right-click its icon and
-choose **Pin to Dash** (or **Add to Favorites**, depending on your Ubuntu version).
+choose **Pin to Dock** (or **Add to Favorites**, depending on your Ubuntu version).
 Run the script again if you move the checkout or `uv`.

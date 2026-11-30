@@ -36,6 +36,7 @@ from OCP.Graphic3d import (
     Graphic3d_NameOfMaterial,
     Graphic3d_TMF_TriedronPers,
     Graphic3d_TransformPers,
+    Graphic3d_ZLayerId_Top,
     Graphic3d_ZLayerId_Topmost,
 )
 from OCP.Image import Image_AlienPixMap
@@ -208,6 +209,8 @@ class ViewerCore:
         self.context.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value, False)
         self.context.SetAutoActivateSelection(False)
         dyn = self.context.HighlightStyle(Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_LocalDynamic)
+        # Match whole-body hover: redraw immediately without clearing the scene's depth buffer.
+        dyn.SetZLayer(Graphic3d_ZLayerId_Top)
         dyn.SetColor(_color(HOVER))
         dyn.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value)
         dyn.SetTransparency(0.4)

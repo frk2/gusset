@@ -26,11 +26,17 @@ Steps (each one a pytest group or a direct check):
               suggested joint as one step; STEP import in mm and inches, several solids, frames and spec;
               My library refuses a McMaster download; McMaster network code only in the API client and
               the in-app browser, which never scripts the page (a network guard and a source grep)
-  makers      every maker's data loads (OSH Cut, RMFG, JLCCNC built in; SendCutSend converted from a
-              synthetic fixture, never fetched); each maker's own tooling for one gauge; the ranking of
-              compare_makers; a part built at every maker in staging; set_maker as one undoable step;
-              Homegrown shops (user and project); made(by=) required and checked; no code but the
-              SendCutSend updater reaches a maker
+  makers      every maker's data loads (OSH Cut and RMFG from the test snapshots in tests/fixtures/stock,
+              JLCCNC curated; SendCutSend converted from a synthetic fixture); each maker's own tooling for
+              one gauge; the ranking of compare_makers; a part built at every maker in staging; set_maker as
+              one undoable step; Homegrown shops (user and project); made(by=) required and checked; no code
+              but the stock client reaches a maker
+  stock       every maker's stock downloaded from a local stand-in of its public source (never the maker):
+              first download, 304 Not Modified, an unchanged source, the stale refresh on start (the age is a
+              setting), offline and broken sources keeping the last good copy, the parsers failing loudly, the
+              agent's refresh policy, the CLI, Settings ▸ Manufacturers ▸ Stock states, the Process / DFM
+              panel's Refresh and the project rebuilding after the first download (no "moved" joint) with a
+              changed gauge reported
   vendors     the vendor addon interface: a second vendor registers through the gusset.vendors entry
               point and searches, looks up and fetches CAD end to end; its policy drives My library and
               .gitignore; a git-ignored model is re-fetched; McMaster's API client against a mock with
@@ -43,10 +49,10 @@ Steps (each one a pytest group or a direct check):
   agent       scripted agent scenarios with the mock CLI, and the standalone MCP server
   live        one real turn over the Claude Code subscription (only with --live)
   package     the installed (frozen) build, Linux (only with --package): builds dist/gusset with PyInstaller
-              when it is missing (or with --package-build), then its smoke test (frozen resources, OSH Cut's
-              stock list on first use, the kernel worker building examples/catalog_demo, an offscreen render,
-              Qt WebEngine on a local page, the MCP server's tools) and the bundle check (no McMaster CAD or
-              data, no vendor stock snapshot). GUSSET_FROZEN_APP points it at an installed build instead.
+              when it is missing (or with --package-build), then its smoke test (frozen resources, every
+              maker's stock on first use from the local stand-in, the kernel worker building
+              examples/catalog_demo, an offscreen render, Qt WebEngine on a local page, the MCP server's tools)
+              and the bundle check (no McMaster CAD or data, no maker's stock). GUSSET_FROZEN_APP points it at an installed build instead.
 
 The report goes to ``<out>/report.md`` and ``report.json`` with the
 screenshots and JUnit XML next to it. The exit code is 1 if any step failed.
@@ -74,6 +80,7 @@ PYTEST_STEPS = {
     "bridge": ["tests/bridge"],
     "catalog": ["tests/catalog"],
     "makers": ["tests/makers"],
+    "stock": ["tests/stock"],
     "vendors": ["tests/vendors"],
     "render": ["tests/gl"],
     "ui": ["tests/ui"],
@@ -81,7 +88,7 @@ PYTEST_STEPS = {
     "live": ["tests/live"],
     "package": ["tests/package"],
 }
-ORDER = ["unit", "geometry", "provenance", "dfm", "makers", "assembly", "bridge", "catalog", "vendors", "render", "ui",
+ORDER = ["unit", "geometry", "provenance", "dfm", "makers", "stock", "assembly", "bridge", "catalog", "vendors", "render", "ui",
          "agent", "live", "package"]
 GL_STEPS = {"render", "ui", "agent", "live", "package"}
 
@@ -151,6 +158,21 @@ def run_pytest(step: str, root: Path, out: Path, extra: list[str], env: dict[str
         "log": log.name,
         "tail": "\n".join(proc.stdout.strip().splitlines()[-15:]),
     }
+
+
+def maker_data_env(root: Path, out: Path) -> dict[str, str]:
+    """Every step reads the makers' stock from a scratch folder seeded with the test snapshots
+    (tests/fixtures/stock), never from the user's own maker data, and nothing downloads."""
+    import shutil
+
+    env = {"GUSSET_NO_NETWORK": "1", "GUSSET_STOCK_AUTO": "0"}
+    if os.environ.get("GUSSET_MAKER_DATA"):
+        return env
+    d = out / "maker-data"
+    d.mkdir(parents=True, exist_ok=True)
+    for f in (root / "tests" / "fixtures" / "stock").glob("stock_*.toml"):
+        shutil.copy(f, d / f.name)
+    return {**env, "GUSSET_MAKER_DATA": str(d)}
 
 
 def run_provenance(root: Path, out: Path, env: dict[str, str]) -> dict[str, Any]:
@@ -242,6 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     out = out.resolve()
     env = dict(os.environ, GUSSET_EVIDENCE_DIR=str(out), PYTHONIOENCODING="utf-8")
+    env.update(maker_data_env(root, out))
     extra = (["--gpu"] if args.gpu else []) + (["--live"] if args.live else []) + (["--package"] if args.package else [])
     wanted = args.only.split(",") if args.only else ORDER
     steps = []

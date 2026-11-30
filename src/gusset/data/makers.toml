@@ -7,8 +7,12 @@
 # servers. No account was used. Per maker:
 #   kind        vendor (an online manufacturer) | homegrown (your own machines, see machines.toml)
 #   processes   the Gusset processes it makes; a part of another process is a provenance error
-#   stock       the stock file with its sheet gauges and tubes (stock_<id>.toml); `runtime = true`
-#               when Gusset downloads it on the user's machine instead of shipping it
+#   stock       the stock file with its sheet gauges and tubes (stock_<id>.toml). No stock ships with
+#               Gusset: gusset.makers.stock downloads it on the user's machine from `stock_url` (the
+#               maker's public source for tools and agents) on first use, when it is older than the
+#               setting (7 days) and on Refresh. JLCCNC's is curated by Gusset instead (data/jlccnc.toml).
+# The per process limits below (machine envelopes, print technologies, materials) are Gusset's curated
+# facts from the makers' public pages: no maker publishes them in a machine-readable form (2026-11-29).
 #   ships_to    ISO country codes; location and lead_time are text for the comparison
 #   quote       live (an API prices a part; PR 2) | upload (the user uploads on the maker's site)
 #   duty        US import duty by process and material family, as a fraction of the price
@@ -23,6 +27,7 @@ location = "Utah, US"
 ships_to = ["US"]
 processes = ["sheet_metal", "tube"]
 stock = "stock_oshcut"
+stock_url = "https://app.oshcut.com/api/mcp"  # list_materials of its public MCP server
 quote = "live"
 upload_url = "https://app.oshcut.com/"
 lead_time = "priced per lead time in the cart"
@@ -41,6 +46,7 @@ location = "Fort Worth, Texas, US"
 ships_to = ["US"]
 processes = ["sheet_metal", "tube"]
 stock = "stock_rmfg"
+stock_url = "https://www.rmfg.com/docs/manufacturing-rules.txt"
 quote = "live"
 upload_url = "https://www.rmfg.com/"
 lead_time = "sheet 5 d (+3 bending, +1 tapping, +5 powder); tube 13 d"
@@ -59,8 +65,7 @@ homepage = "https://sendcutsend.com"
 location = "Nevada, US"
 ships_to = ["US", "CA"]
 processes = ["sheet_metal", "machined"]
-stock = "stock_sendcutsend"
-runtime = true  # its terms bar reproducing the service; Gusset fetches its agent JSON on your machine
+stock = "stock_sendcutsend"  # its terms bar reproducing the service: never committed or shipped
 catalog_url = "https://app.sendcutsend.com/sendcutsend-catalog.json"
 specs_url = "https://app.sendcutsend.com/sendcutsend-specs.json"
 quote = "upload"
@@ -84,7 +89,8 @@ homepage = "https://jlccnc.com"
 location = "China"
 ships_to = ["US", "CA", "GB", "DE", "FR", "AU", "JP"]
 processes = ["machined", "turned", "sheet_metal"]
-stock = "stock_jlccnc"
+stock = "stock_jlccnc"  # curated by Gusset (data/jlccnc.toml); JLCPCB's terms: no download
+stock_url = "https://jlccnc.com/help/article/sheet-metal-fabrication-guidelines"
 quote = "upload"
 upload_url = "https://jlccnc.com/cnc-machining-quote"
 lead_time = "CNC from 3 d; sheet 2-5 d; plus shipping from China"

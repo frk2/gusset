@@ -60,30 +60,44 @@ FE deflection estimate (scikit-fem solves it; scikit-fem is BSD). The options:
 The recommendation was option 3 if releases might ever be closed source, otherwise option 1. **Faraz chose option 1
 (2026-11-29): Gusset is open source under GPL-3.0-or-later, gmsh stays bundled, and no mesher change follows.**
 
-## OSH Cut stock list
+## Makers' stock
 
-`gusset/data/stock_oshcut.toml` is generated (`scripts/oshcut_stock.py`) from OSH Cut's public material list
-(`app.oshcut.com/api/mcp`, tool `list_materials`; unauthenticated). OSH Cut's published terms were read on
-2026-11-29: www.oshcut.com/terms-of-service (governs buying parts; no clause on site content or data reuse; it
-refers to "Website Terms of Use" that the site does not publish: /terms-of-use and /website-terms-of-use are 404),
-the privacy policy, the API docs at app.oshcut.com/api/docs ("provided as is, without guarantees of stability or
-availability"; no license or terms-of-service field), the OpenAPI document (no `license`/`termsOfService`), and
-both robots.txt files (www: no rules; app: Cloudflare content signals `search=yes, ai-train=no` for all agents,
-AI crawlers disallowed). **Nothing grants or forbids redistributing the list: it is not clearly allowed.**
+**No maker's stock ships with Gusset** (since the runtime stock change, 2026-11-29): not in the installers and not in
+the Python package. Each maker's stock is downloaded on the user's machine from the public source the maker
+publishes for tools and agents, into Gusset's maker data folder (Linux `~/.config/gusset/makers/`, Windows
+`%APPDATA%\Gusset\makers\`), by `gusset.makers.stock`: on first use, when it is older than the setting (7 days)
+and when the user refreshes. Requests carry `User-Agent: Gusset/<version>` and nothing about the user: no account,
+no cookies, no contact details. `packaging/check_bundle.py` fails a build that contains any `stock_*.toml`, and
+the release workflow's installed-app smoke test downloads every maker's stock from a local stand-in of the sources
+(`tests/fixtures/stock_server.py`); no test or CI step contacts a maker. The test snapshots in
+`tests/fixtures/stock/` are for tests only.
 
-So, as the M6 brief says for that case: **the installers do not ship the snapshot.** An installed Gusset downloads
-the list from OSH Cut on first use (in the background at first start) and on demand (Settings ▸ Refresh OSH Cut
-stock, or Settings ▸ Manufacturers ▸ Update) into Gusset's maker data folder (Linux `~/.config/gusset/makers/`,
-Windows `%APPDATA%\Gusset\makers\`, next to SendCutSend's downloaded catalog), with the same code as the script
-(`gusset/processes/oshcut.py`). In an installed build `stock_oshcut` is runtime stock like SendCutSend's
-(`data.runtime_stock()`); until it has downloaded, OSH Cut's stock findings say its catalog is not downloaded. A
-checkout keeps the snapshot in `gusset/data` for development and tests. `packaging/check_bundle.py` fails a build that
-contains `stock_oshcut.toml` or `stock_sendcutsend.toml`. If OSH Cut confirms in writing that the list may ship,
-remove `stock_oshcut` from `INSTALLED_RUNTIME_STOCK` and its exclude in `packaging/gusset.spec`.
+| Maker | Source (downloaded on the user's machine) | Terms and robots.txt (read 2026-11-29) |
+|---|---|---|
+| OSH Cut | `app.oshcut.com/api/mcp`, tool `list_materials` (public, unauthenticated MCP for agents) | Terms of service govern buying parts; no clause on site content or data reuse (the "Website Terms of Use" it refers to is not published). API docs: "provided as is". robots.txt (app): Cloudflare content signals `search=yes, ai-train=no, use=reference`, `Allow: /`. Redistributing the list is not clearly allowed, so it never ships; fetching it for the user's own DFM is what the endpoint is for. |
+| RMFG | `www.rmfg.com/docs/manufacturing-rules.txt` ("can be read before designing ... without an account"; generated for agents and tools) | robots.txt disallows only `/api/`, `/ingest/`, `/auth/`. The file sends no ETag or Last-Modified. Shipped as a snapshot until this change; now downloaded. |
+| SendCutSend | `app.sendcutsend.com/sendcutsend-catalog.json` and `-specs.json` (linked from its llms.txt for agents) | robots.txt on app.sendcutsend.com allows exactly these files and llms.txt. Its terms bar reproducing the service without written permission: never committed or shipped (tests use a synthetic fixture). |
+| JLCCNC | none: curated by Gusset (`gusset/data/jlccnc.toml`) | See below. |
 
-The Manufacturers milestone (PR #10) ships stock snapshots for RMFG (`stock_rmfg.toml`, from its public manufacturing
-rules) and JLCCNC (`stock_jlccnc.toml`, numeric limits curated from its public guidelines); their redistribution
-terms were not part of this check (see that PR's notes), and SendCutSend's catalog is downloaded, never shipped.
+### JLCCNC and JLC3DP: curated, not downloaded
+
+Checked 2026-11-29 before building any fetcher. jlccnc.com and jlc3dp.com robots.txt do not disallow
+`/help/article/`, and both publish an llms.txt that only links to HTML pages (no machine-readable data). Their
+footers link the JLCPCB "Terms & Conditions" (`jlcpcb.com/help/article/Terms-%26-Conditions`, last updated
+2026-03-02). Section VI: users may view and download content "for personal, informational, and noncommercial
+purposes only" and "may not copy, distribute, transmit, display, perform, reproduce, publish, license, create
+derivative works from" it. No clause grants (or forbids) access by tools or agents. The sheet metal guidelines page
+is server-rendered, but its flange and hole-to-bend table is an image. Automated fetching is therefore not
+clearly allowed, and a parser could not read the flange limits anyway.
+
+**Decision (Faraz, 2026-11-29, option A):** Gusset keeps JLCCNC's numeric limits as its own curated facts in
+`gusset/data/jlccnc.toml` (thicknesses, minimum flange, hole-to-bend, outer radius, part size, restated by hand
+with the source URL and the date), not as a stock file, and never fetches the page. The same holds for the other
+maker data in `makers.toml` that came from makers' pages and has no machine-readable source: JLC3DP's print
+technologies (build volumes, wall and hole minimums, materials), the machining envelopes and limits of JLCCNC and
+SendCutSend, JLCCNC's turning limits and both JLC import duty tables. Settings ▸ Manufacturers shows JLCCNC as
+"curated by Gusset, <date>, no download" with the source link and no Refresh. Update the numbers by hand from
+the pages.
 
 ## McMaster-Carr
 

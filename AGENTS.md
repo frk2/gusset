@@ -54,15 +54,15 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 src/gusset/
   provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed, component.toml schema
   processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader
-  data/             DFM limits: materials, makers (makers.toml) and their stock (stock_oshcut.toml, stock_rmfg.toml,
-                    stock_jlccnc.toml), Homegrown machine templates (machines.toml), factors, PEM, tools,
+  data/             DFM limits: materials, makers (makers.toml), JLCCNC's curated sheet limits (jlccnc.toml; no
+                    maker's stock ships), Homegrown machine templates (machines.toml), factors, PEM, tools,
                     threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws);
                     viewer finishes (appearance.toml)
   makers/           manufacturers: the Maker interface (base.py), registry (built-ins + entry points), Homegrown
-                    shops (homegrown.py), compare_makers (compare.py), SendCutSend's runtime catalog
-                    (sendcutsend.py), service tools (tools.py), CLI (python -m gusset.makers)
-scripts/oshcut_stock.py  regenerates data/stock_oshcut.toml from OSH Cut's public catalog (run by hand)
-scripts/rmfg_stock.py    regenerates data/stock_rmfg.toml from RMFG's public manufacturing rules (run by hand)
+                    shops (homegrown.py), compare_makers (compare.py), every maker's stock downloaded on the
+                    user's machine (stock/: one StockSource per maker, the HTTP client, state, refresh), service
+                    tools (tools.py), CLI (python -m gusset.makers)
+scripts/stock_snapshot.py refreshes the test snapshots in tests/fixtures/stock/ from the makers (run by hand)
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
   project.py        project folder format (and staging overlays), static part-header checks
   history.py        project history: undoable steps over several files, byte-for-byte
@@ -99,7 +99,8 @@ examples/joints_zoo/     all five joint types
 examples/assembly_problems/ every assembly check fires
 examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a swinging lever: bridge it
 examples/catalog_demo/   a NEMA 17 on a sheet bracket, coupling, shaft in two 608s, 2020 rail, an imported STEP
-tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, test shop), assembly, bridge,
+tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, test shop), stock (downloaders
+                    against the local stand-in of the makers' sources), assembly, bridge,
                     catalog, vendors (mock McMaster API, fake addon), gl
                     (render), ui (pytest-qt), agent (mock CLI), live, package (the frozen build)
 ```
@@ -113,10 +114,13 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   warning.
 - Makers are addons too (`src/gusset/makers/`, the `gusset.makers` entry point group); built-ins live in
   `data/makers.toml`. A maker's stock, tooling and limits are data (its stock file and makers.toml),
-  never numbers in rule code. Do not edit `stock_rmfg.toml` by hand; rerun `scripts/rmfg_stock.py`.
-  SendCutSend's catalog is never committed or shipped: it is downloaded on the user's machine only when
-  they ask (`makers/sendcutsend.py`, the only code that fetches from a maker); tests use the synthetic
-  fixture. Nothing places an order, checks out or pays. Homegrown checks the user's machines
+  never numbers in rule code. No maker's stock ships: each maker's `stock_<maker>.toml` is downloaded on the
+  user's machine by its downloader in `makers/stock/` (a new maker: a `StockSource` and a `stock_url`); tests read
+  `tests/fixtures/stock/` (`scripts/stock_snapshot.py`) and serve sources from `tests/fixtures/stock_server.py`.
+  A downloader reads only a public source the maker publishes for tools or agents (terms and robots.txt checked);
+  otherwise the maker's numbers are Gusset's curated data (`data/jlccnc.toml`, docs/licenses.md).
+  SendCutSend's catalog is never committed: its tests use the synthetic fixture. Only `makers/stock/http.py`
+  fetches from a maker, and no test or CI step does. Nothing places an order, checks out or pays. Homegrown checks the user's machines
   (`<config>/homegrown.toml`, or a project's `[[homegrown.machine]]`); tests use
   `tests/fixtures/makers/homegrown.toml`.
 - The agent is the user's Claude Code subscription through the installed `claude` CLI. Never set,
@@ -136,7 +140,7 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
 - A made part's `result` comes from its process's builder (`PART.builder()`); the kernel rejects
   anything else. Plain build123d is for inputs (sketches, profiles, a printed part's solid).
 - DFM limits live in `src/gusset/data/*.toml` (and a project's `materials.toml`), never as numbers in
-  rule code. Do not edit `stock_oshcut.toml` by hand; rerun `scripts/oshcut_stock.py`. A new rule goes in
+  rule code. A new rule goes in
   `processes/rules.py` with a passing and a firing fixture in `tests/dfm/cases.py`, and fires in
   `examples/dfm_violations`.
 - Part code and assembly.py run only in the kernel worker process, never in the UI process. The UI

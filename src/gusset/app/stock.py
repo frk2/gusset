@@ -1,63 +1,105 @@
-"""Download OSH Cut's stock list in the background (first use in an installed build, and Settings ▸
-Refresh OSH Cut stock). See ``gusset.processes.oshcut``."""
+"""Refresh makers' stock in the background: on start (stock not downloaded, or older than the setting), from
+Settings ▸ Refresh all maker stock, and from each maker's Refresh in Settings ▸ Manufacturers. See
+``gusset.makers.stock``.
+
+One job at a time, one attempt per maker, never a retry loop: a failure keeps the last good copy and is shown
+in Settings ▸ Manufacturers until the next refresh. With a project open, the refresh goes through the project
+service, so a maker whose parts are in it rebuilds them (``ProjectService.refresh_stock``).
+"""
 
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
-from ..processes import data, oshcut
+from ..makers import stock
 
 
 class _Job(QRunnable):
-    def __init__(self, owner: StockRefresher):
+    def __init__(self, owner: StockRefresher, makers: list[str], service: Any):
         super().__init__()
-        self.owner = owner
+        self.owner, self.makers, self.service = owner, makers, service
 
     def run(self) -> None:
-        import time
-
-        for attempt in range(2):  # one retry: a slow TLS handshake to OSH Cut happens
-            try:
-                ok, out = True, oshcut.refresh()
-                break
-            except Exception as exc:  # noqa: BLE001 - network, OSH Cut's endpoint or the disk
-                ok, out = False, {"error": f"{type(exc).__name__}: {exc}"}
-                if attempt == 0:
-                    time.sleep(5)
         try:
-            self.owner._done.emit(ok, out)
+            if self.service is not None:
+                out = self.service.refresh_stock(self.makers)
+            else:
+                out = {"stock": stock.refresh_many(self.makers)}
+        except Exception as exc:  # noqa: BLE001 - the rebuild after the download; the stock is already written
+            out = {"stock": {}, "error": f"{type(exc).__name__}: {exc}"}
+        try:
+            self.owner._done.emit(out)
         except RuntimeError:
-            pass  # the window closed while the download ran; the file (if any) is used next time
+            pass  # the window closed while the download ran; the files (if any) are used next time
 
 
 class StockRefresher(QObject):
-    started = Signal()
-    finished = Signal(bool, dict)  # ok, {"path", "fetched", "materials", "sheet", "tube"} or {"error"}
-    _done = Signal(bool, dict)
+    started = Signal(list)  # the makers being refreshed
+    finished = Signal(dict)  # {"stock": {maker: result or {"error"}}, "gauge_changes", "regenerated", ...}
+    _done = Signal(dict)
 
-    def __init__(self, parent: QObject | None = None):
+    def __init__(self, parent: QObject | None = None, service_getter=None):
         super().__init__(parent)
-        self.running = False
+        self.running: list[str] = []
+        self.service_getter = service_getter or (lambda: None)
+        self.last: dict[str, Any] = {}
         self._done.connect(self._on_done)
 
     @staticmethod
-    def refreshable() -> bool:
-        """A downloaded list is read by an installed build (or with GUSSET_OSHCUT_RUNTIME=1); a checkout
-        reads the development snapshot, refreshed with scripts/oshcut_stock.py."""
-        return "stock_oshcut" in data.runtime_stock()
+    def due() -> list[str]:
+        """Makers to refresh on start: not downloaded, or older than the setting."""
+        return stock.due() if stock.auto_refresh_enabled() else []
 
-    @staticmethod
-    def needed() -> bool:
-        return data.stock_source()[0] == "missing"
-
-    def start(self) -> bool:
+    def start(self, makers: list[str] | None = None) -> bool:
+        """Refresh ``makers`` (every maker with downloadable stock when None) in the background."""
         if self.running:
             return False
-        self.running = True
-        self.started.emit()
-        QThreadPool.globalInstance().start(_Job(self))
+        if makers is None:
+            makers = [s["maker"] for s in stock.statuses() if s.get("downloadable")]
+        if not makers:
+            return False
+        self.running = list(makers)
+        self.started.emit(list(makers))
+        QThreadPool.globalInstance().start(_Job(self, list(makers), self.service_getter()))
         return True
 
-    def _on_done(self, ok: bool, info: dict) -> None:
-        self.running = False
-        self.finished.emit(ok, info)
+    def start_due(self) -> bool:
+        return self.start(self.due()) if self.due() else False
+
+    def _on_done(self, info: dict) -> None:
+        self.running = []
+        self.last = info
+        self.finished.emit(info)
+
+
+def summary(info: dict[str, Any]) -> str:
+    """One status bar line for a refresh."""
+    from ..processes import data
+
+    res = info.get("stock", {})
+    ok = [m for m, r in res.items() if "error" not in r]
+    bad = [m for m, r in res.items() if "error" in r]
+
+    def name(m: str) -> str:
+        return data.maker_table(m).get("name", m)
+
+    bits = []
+    new = [name(m) for m in ok if res[m].get("changed")]
+    same = [name(m) for m in ok if not res[m].get("changed")]
+    if new:
+        bits.append("updated " + ", ".join(new))
+    if same:
+        bits.append("unchanged " + ", ".join(same))
+    if bad:
+        first = res[bad[0]]["error"]
+        bits.append("could not refresh " + ", ".join(name(m) for m in bad) + f" ({first}); the last good copy is kept")
+    text = "Maker stock: " + "; ".join(bits) if bits else "Maker stock: nothing to refresh"
+    changes = info.get("gauge_changes") or []
+    if changes:
+        text += f". {changes[0]['part']}: {changes[0]['message']}" + (f" (+{len(changes) - 1} more)"
+                                                                       if len(changes) > 1 else "")
+    if info.get("error"):
+        text += f". Rebuild failed: {info['error']}"
+    return text

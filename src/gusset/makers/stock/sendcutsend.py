@@ -3,22 +3,24 @@
 SendCutSend publishes two JSON files for agents and tools (linked from its ``llms.txt``): an
 ordering catalog (materials, SKUs, services, size limits) and engineering specs (per SKU cutting,
 bending, tapping data). Its terms bar reproducing the service without written permission, so
-Gusset does not ship them: ``update()`` downloads both (when the user asks: Settings ->
-Manufacturers -> Update, or ``python -m gusset.makers update sendcutsend``) and converts the sheet
-metals into ``stock_sendcutsend.toml`` in Gusset's maker data folder, in the same row schema as
-``stock_oshcut.toml``. Tests convert a small synthetic fixture instead and never fetch.
+Gusset never ships or commits them: ``SendCutSend.fetch`` downloads both on the user's machine (first use,
+a stale refresh, Settings ▸ Manufacturers ▸ Refresh) and converts the sheet metals into
+``stock_sendcutsend.toml`` in Gusset's maker data folder, in the same row schema as ``stock_oshcut.toml``.
+Both files carry Last-Modified, so an unchanged catalog answers 304. Tests serve a small synthetic fixture.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
-import urllib.request
-from pathlib import Path
+import time
 from typing import Any
 
+from .base import Http, StockSource, need
+
 IN = 25.4
-FILE = "stock_sendcutsend.toml"
+WHAT = "SendCutSend's agent catalog"
+SPACING = 1.0  # seconds between requests: SendCutSend asks agents for at least one
 # SendCutSend material name (SKU prefix where one name covers two stocks) -> Gusset material.
 LINKS = {
     "5052 H32 Aluminum": "5052-H32",
@@ -121,9 +123,9 @@ def convert(catalog: dict[str, Any], specs: dict[str, Any], *, fetched: str | No
     when = fetched or dt.date.today().isoformat()
     meta = catalog.get("_meta", {})
     lines = [
-        "# SendCutSend sheet stock, converted on this machine by gusset.makers.sendcutsend from SendCutSend's",
+        "# SendCutSend sheet stock, converted on this machine by gusset.makers.stock from SendCutSend's",
         "# public agent catalog (sendcutsend-catalog.json and sendcutsend-specs.json). Not part of Gusset;",
-        "# update it from Settings -> Manufacturers. Lengths are mm. hole_to_bend is half the die width;",
+        "# refresh it from Settings ▸ Manufacturers. Lengths are mm. hole_to_bend is half the die width;",
         "# hole_to_edge the minimum hole to edge; max the largest custom-quote part.",
         "",
         "[source]",
@@ -146,32 +148,41 @@ def convert(catalog: dict[str, Any], specs: dict[str, Any], *, fetched: str | No
     return "\n".join(lines)
 
 
-def _get(url: str) -> dict[str, Any]:
-    req = urllib.request.Request(url, headers={"User-Agent": "Gusset (CAD; maker data update)",
-                                               "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - fixed https URLs from makers.toml
-        return json.loads(resp.read().decode("utf-8"))
+class SendCutSend(StockSource):
+    maker = "sendcutsend"
+    conditional = True  # both JSON files carry Last-Modified
 
+    def urls(self) -> list[str]:
+        from ...processes import data
 
-def update(dest_dir: Path | None = None) -> dict[str, Any]:
-    """Download SendCutSend's catalog and specs and write ``stock_sendcutsend.toml``. Only on the
-    user's request; tests never call it."""
-    import os
-    import time
+        info = data.maker_table(self.maker)
+        return [info["catalog_url"], info["specs_url"]]
 
-    from ..processes import data
+    @property
+    def url(self) -> str:
+        return self.urls()[0]
 
-    info = data.load("makers")["maker"]["sendcutsend"]
-    if os.environ.get("GUSSET_NO_NETWORK"):
-        raise RuntimeError("network access is off (GUSSET_NO_NETWORK)")
-    catalog = _get(info["catalog_url"])
-    time.sleep(1.0)  # SendCutSend asks agents to space requests at least a second apart
-    specs = _get(info["specs_url"])
-    dest = Path(dest_dir) if dest_dir else data.maker_data_dir()
-    dest.mkdir(parents=True, exist_ok=True)
-    text = convert(catalog, specs)
-    (dest / FILE).write_text(text, encoding="utf-8")
-    data.clear_caches()
-    rows = text.count("{ t = ")
-    return {"maker": "sendcutsend", "path": str(dest / FILE), "gauges": rows,
-            "generated_at": catalog.get("_meta", {}).get("generated_at")}
+    def fetch(self, http: Http) -> str | None:
+        cat_url, spec_url = self.urls()
+        cat = http.get(cat_url, accept="application/json")
+        time.sleep(SPACING)
+        spec = http.get(spec_url, accept="application/json")
+        if cat.not_modified and spec.not_modified:
+            return None
+        if cat.not_modified:  # one changed: the converter needs both documents
+            time.sleep(SPACING)
+            cat = http.get(cat_url, accept="application/json", conditional=False)
+        elif spec.not_modified:
+            time.sleep(SPACING)
+            spec = http.get(spec_url, accept="application/json", conditional=False)
+        catalog, specs = cat.json(), spec.json()
+        need(isinstance(catalog, dict) and isinstance(catalog.get("materials"), list), WHAT,
+             "sendcutsend-catalog.json has no materials list")
+        need(isinstance(specs, dict) and isinstance(specs.get("materials"), list), WHAT,
+             "sendcutsend-specs.json has no materials list")
+        try:
+            text = convert(catalog, specs)
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            need(False, WHAT, f"a material row no longer has {exc}")
+        need("sheet = [" in text, WHAT, "no metal sheet in the catalog")
+        return text

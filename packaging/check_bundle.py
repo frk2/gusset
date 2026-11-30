@@ -43,9 +43,9 @@ ALLOWED_DATA = {
     "licenses/licenses.md": re.compile(r".*"),
 }
 ALLOWED_MODULE_PREFIX = "gusset."
-# Stock files an installed build downloads instead of shipping (gusset.processes.data RUNTIME_STOCK and
-# INSTALLED_RUNTIME_STOCK): their makers' terms do not (clearly) allow redistribution.
-RUNTIME_STOCK_FILES = {"stock_oshcut.toml", "stock_sendcutsend.toml"}
+# No maker's stock ships: every stock_<maker>.toml (and its .meta.json) is downloaded on the user's machine
+# (gusset.makers.stock). Gusset's own curated data (data/jlccnc.toml) is not a stock file.
+STOCK_FILE = re.compile(r"^stock_[a-z0-9_]+\.(toml|meta\.json)$")
 # Third-party modules that name McMaster without carrying its data, and why that is allowed.
 ALLOWED_MODULES = {
     "bd_warehouse.fastener": "names 'McMaster-Carr' as a heat-set insert type; its table's McMaster columns are "
@@ -113,9 +113,9 @@ def check(app: Path, out: Path | None = None) -> dict:
             continue
         scanned += 1
         rel = f.relative_to(internal if f.is_relative_to(internal) else app).as_posix()
-        if f.name in RUNTIME_STOCK_FILES:
-            findings.append({"file": rel, "why": "a vendor stock snapshot that is downloaded on the user's machine "
-                             "(OSH Cut, SendCutSend)"})
+        if STOCK_FILE.match(f.name):
+            findings.append({"file": rel, "why": "a maker's stock, which is downloaded on the user's machine "
+                             "(gusset.makers.stock), never shipped"})
         if ".gusset/" in rel or rel.startswith(".gusset"):
             findings.append({"file": rel, "why": "a project's .gusset folder (caches, vendor data) is in the bundle"})
         if f.suffix.lower() in CAD_SUFFIXES:

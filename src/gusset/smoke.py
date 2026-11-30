@@ -7,8 +7,9 @@ the app and the ``claude`` CLI do:
 
   resources   version, ``gusset.data`` through importlib.resources (DFM data, the catalog index,
               vendors), the bundled examples and license texts
-  stock       OSH Cut's stock list: bundled (a checkout) or not (an installed build); with --fetch-stock,
-              the first-use download
+  stock       every maker's stock: none ships (no stock_*.toml in gusset.data) and, with --fetch-stock, the
+              first-use download of each maker with a downloader (OSH Cut, RMFG, SendCutSend) into a scratch
+              maker data folder
   claude      the ``claude`` CLI detection (reported, never a failure: the app works without it)
   kernel      a copy of examples/catalog_demo builds in the kernel worker (every part, component and
               the assembly; 1 DOF, no interference)
@@ -76,8 +77,8 @@ def check_resources() -> tuple[bool, dict[str, Any]]:
               "materials": len(materials), "examples": examples,
               "licenses": str(lic) if lic else None,
               "license_files": len(list(lic.rglob("*"))) if lic else 0}
-    # an installed build carries no OSH Cut stock snapshot (it downloads on first use); a checkout does
-    stock_ok = ("stock_oshcut.toml" not in names) if runtime.frozen() else ("stock_oshcut.toml" in names)
+    # no build carries a maker's stock (every maker's downloads on first use); Gusset's curated JLCCNC data does
+    stock_ok = not [n for n in names if n.startswith("stock_")] and "jlccnc.toml" in names
     if runtime.frozen():  # the GPL: Gusset's license and the corresponding source ship with the build
         sources = sorted(p.name for p in (lic / "source").glob("*")) if lic else []
         detail["license"] = bool(lic and (lic / "LICENSE").is_file())
@@ -90,20 +91,25 @@ def check_resources() -> tuple[bool, dict[str, Any]]:
 
 
 def check_stock(fetch: bool, tmp: Path) -> tuple[bool, dict[str, Any]]:
-    """OSH Cut's stock list: where it comes from now and, with ``fetch``, a first-use download into a
-    scratch maker data folder (``GUSSET_MAKER_DATA``, which the kernel worker started afterwards reads too)."""
-    from .processes import data, oshcut
+    """Every maker's stock: its state here and, with ``fetch``, a first-use download of each maker into a scratch
+    maker data folder (``GUSSET_MAKER_DATA``, which the kernel worker started afterwards reads too). One attempt
+    per maker, from its public source."""
+    from .makers import stock
+    from .processes import data
 
-    before = data.stock_status()
+    before = {s["maker"]: s["state"] for s in stock.statuses()}
     if not fetch:
         return True, {"before": before}
     os.environ[data.MAKER_DATA_ENV] = str(tmp / "makers")
-    os.environ[data.OSHCUT_RUNTIME_ENV] = "1"  # a checkout behaves as an installed build here
     data.clear_caches()
-    fetched = oshcut.refresh()
-    after = data.stock_status()
-    return after["state"] == "downloaded" and after["materials"] > 20, {"before": before, "fetched": fetched,
-                                                                         "after": after}
+    fetched = stock.refresh_many()
+    after = {s["maker"]: {k: s.get(k) for k in ("state", "materials", "sheet", "tube", "error")}
+             for s in stock.statuses()}
+    downloadable = [m for m, s in after.items() if s["state"] != "curated"]
+    ok = bool(downloadable) and all(after[m]["state"] == "up to date" and (after[m]["materials"] or 0) > 0
+                                    for m in downloadable)
+    return ok, {"before": before, "fetched": {m: {k: r.get(k) for k in ("result", "requests", "error")}
+                                              for m, r in fetched.items()}, "after": after}
 
 
 def check_claude() -> dict[str, Any]:
@@ -309,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="Linux: fail unless Chromium reports its namespace (layer 1) and seccomp-BPF sandbox "
                         "(an installed .deb with its AppArmor profile)")
     p.add_argument("--fetch-stock", action="store_true",
-                   help="download OSH Cut's stock list into a scratch folder, as an installed build does on first use")
+                   help="download every maker's stock into a scratch folder, as Gusset does on first use")
     p.add_argument("--webengine", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
     out = Path(args.out).resolve()

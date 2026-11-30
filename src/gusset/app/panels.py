@@ -412,6 +412,7 @@ class DfmPanel(QWidget):
 
     findingActivated = Signal(object)  # the finding dict (with refs)
     makerChangeRequested = Signal(str)  # the part whose maker the user wants to change
+    stockRefreshRequested = Signal(str)  # a maker whose stock is not downloaded: Refresh
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -448,6 +449,7 @@ class DfmPanel(QWidget):
         layout.addWidget(self.findings, 1)
         self.item: dict[str, Any] | None = None
         self.rows: list[dict[str, Any]] = []
+        self.stock_notes: dict[str, str] = {}  # part -> a maker stock change it rebuilt with
         self.show_item(None)
 
     def show_item(self, item: dict[str, Any] | None) -> None:
@@ -490,8 +492,17 @@ class DfmPanel(QWidget):
             lines.append(f'<span style="color:{WARN}">⚠ {html.escape(warning)}</span>')
         if item.get("dfm_error"):
             lines.append(f'<span style="color:{ERROR_COLOR}">✗ {html.escape(item["dfm_error"])}</span>')
-        self.header.setText("<br>".join(lines))
+        if self.stock_notes.get(item["name"]):
+            lines.append(f'<span style="color:{WARN}">⚠ stock changed: {html.escape(self.stock_notes[item["name"]])}'
+                         '</span>')
         findings = item.get("dfm") or []
+        for action in dict.fromkeys(f["action"] for f in findings if f.get("action")):
+            if action.startswith("refresh_stock:"):
+                maker = action.split(":", 1)[1]
+                name = prov.get("maker_name") if prov.get("maker") == maker else maker
+                lines.append(f'<span style="color:{AMBER}">⚠ {html.escape(name or maker)}: catalog not downloaded'
+                             f'</span>&nbsp;&nbsp;<a href="stock:refresh:{html.escape(maker)}">Refresh</a>')
+        self.header.setText("<br>".join(lines))
         self.findings.setVisible(bool(item.get("ok")))
         from PySide6.QtGui import QBrush, QColor
 
@@ -544,6 +555,8 @@ class DfmPanel(QWidget):
     def _on_link(self, href: str) -> None:
         if href == "maker:change" and self.item is not None:
             self.makerChangeRequested.emit(self.item["name"])
+        elif href.startswith("stock:refresh:"):
+            self.stockRefreshRequested.emit(href.split(":", 2)[2])
 
     def _on_clicked(self, row: QTreeWidgetItem, _col: int = 0) -> None:
         index = row.data(0, Qt.ItemDataRole.UserRole)

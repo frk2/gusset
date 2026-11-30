@@ -103,11 +103,9 @@ def test_agent_tools_and_prompt_carry_makers():
     assert all('made(by="' in src for src in EXAMPLES.values())
 
 
-def test_only_the_sendcutsend_updater_reaches_a_maker():
-    """No code fetches from a maker except the two stock downloads: the data ships with Gusset (generated
-    by scripts/ by hand); SendCutSend's catalog is downloaded only by makers/sendcutsend.py when the user
-    asks, and OSH Cut's stock list only by processes/oshcut.py (an installed build does not ship it: first
-    start, Settings, or scripts/oshcut_stock.py in a checkout)."""
+def test_only_the_stock_client_reaches_a_maker():
+    """No code fetches from a maker except the stock downloaders, and they all go through one HTTP client
+    (makers/stock/http.py: a plain User-Agent, conditional requests, GUSSET_NO_NETWORK, the tests' origin)."""
     hosts = re.compile(r"oshcut\.com|rmfg\.com|sendcutsend\.com|jlccnc\.com|jlc3dp\.com|jlcpcb\.com")
     fetch = re.compile(r"urlopen|requests\.|httpx|QNetworkAccessManager|urllib\.request")
     offenders = []
@@ -115,4 +113,4 @@ def test_only_the_sendcutsend_updater_reaches_a_maker():
         text = path.read_text(encoding="utf-8")
         if fetch.search(text) and (hosts.search(text) or "makers" in path.parts):
             offenders.append(path.relative_to(REPO).as_posix())
-    assert sorted(offenders) == ["src/gusset/makers/sendcutsend.py", "src/gusset/processes/oshcut.py"], offenders
+    assert sorted(offenders) == ["src/gusset/makers/stock/http.py"], offenders

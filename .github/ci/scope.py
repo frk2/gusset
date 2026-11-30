@@ -26,10 +26,14 @@ def path_scope(path: str) -> frozenset[str]:
 
     if path == ".github/workflows/release.yml":
         return INSTALLERS
+    # the installed-app smoke test downloads every maker's stock from this local stand-in of the makers' sources
+    if path == "tests/fixtures/stock_server.py" or path.startswith(
+            ("tests/fixtures/stock/sources/", "tests/fixtures/makers/sendcutsend/")):
+        return ALL
     if path == ".github/workflows/ci.yml" or path.startswith(("tests/", "scripts/", "src/gusset/verify/")):
         return VERIFY
-    if path == "src/gusset/data/stock_oshcut.toml":  # deliberately excluded from frozen builds
-        return VERIFY
+    if path.startswith("src/gusset/data/stock_") and path.endswith(".toml"):  # never shipped: the bundle check fails
+        return ALL
 
     if path.startswith("packaging/windows/") or path == "packaging/icons/gusset.ico":
         return WINDOWS | {"lint"}

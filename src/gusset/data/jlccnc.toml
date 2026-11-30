@@ -1,15 +1,18 @@
-# JLCCNC sheet metal stock, curated by hand from JLCCNC's public sheet metal guidelines
+# JLCCNC sheet metal stock: Gusset's own curated facts, restated by hand from JLCCNC's public sheet metal guidelines
 # (https://jlccnc.com/help/article/sheet-metal-fabrication-guidelines, updated 2026-10-26, and its
 # "Bending Design Constraints" table). Only numeric limits are kept: every material comes in the same
 # thicknesses; flange = the minimum single-bend flange, hole_to_bend = round hole edge to bend,
 # radius = the table's outer bend radius minus t (none given for 0.8 mm), min_hole = max(t/2, 1 mm),
 # max = the 800 mm maximum length. JLCCNC gives no K-factor (the family's applies). Same row schema as
-# stock_oshcut.toml; `link` is the Gusset material the rows belong to. Update by hand from the page.
+# stock_oshcut.toml; `link` is the Gusset material the rows belong to. Gusset does not download this page:
+# JLCPCB's terms (section VI, checked 2026-11-29) allow its content for personal, noncommercial use only, and
+# the flange table is an image (docs/licenses.md). Update the numbers by hand from the page and the date below.
 
 [source]
 vendor = "JLCCNC"
 maker = "jlccnc"
 url = "https://jlccnc.com/help/article/sheet-metal-fabrication-guidelines"
+curated = "2026-11-29"
 fetched = "2026-11-29"
 
 [limits]

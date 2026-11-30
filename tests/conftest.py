@@ -29,11 +29,22 @@ os.environ.setdefault("GUSSET_REDUCED_MOTION", "1")
 
 REPO = Path(__file__).resolve().parents[1]
 MAKER_FIXTURES = REPO / "tests" / "fixtures" / "makers"
-# makers: tests use a fixed Homegrown shop and no downloaded maker data (SendCutSend's catalog is
-# converted from a synthetic fixture where a test needs it); the kernel worker inherits these
+STOCK_FIXTURES = REPO / "tests" / "fixtures" / "stock"
+# makers: tests use a fixed Homegrown shop and a scratch maker data folder seeded with the stock snapshots in
+# tests/fixtures/stock (OSH Cut's and RMFG's, as if downloaded; SendCutSend's is not, its catalog is never
+# committed: a test converts the synthetic fixture where it needs it). Nothing downloads or refreshes on start
+# and no test reaches a maker (tests/stock serves saved copies from a local server). The kernel worker
+# inherits these.
 os.environ.setdefault("GUSSET_HOMEGROWN", str(MAKER_FIXTURES / "homegrown.toml"))
-os.environ.setdefault("GUSSET_MAKER_DATA", str(MAKER_FIXTURES / "no_downloads"))
+if "GUSSET_MAKER_DATA" not in os.environ:
+    import tempfile
+
+    _maker_data = Path(tempfile.mkdtemp(prefix="gusset-test-makers-"))
+    for _f in STOCK_FIXTURES.glob("stock_*.toml"):
+        shutil.copy(_f, _maker_data / _f.name)  # a fresh file time: "up to date"
+    os.environ["GUSSET_MAKER_DATA"] = str(_maker_data)
 os.environ.setdefault("GUSSET_NO_NETWORK", "1")
+os.environ.setdefault("GUSSET_STOCK_AUTO", "0")
 EXAMPLE = REPO / "examples" / "demo_bracket"
 VIOLATIONS = REPO / "examples" / "dfm_violations"
 BRIDGE_DEMO = REPO / "examples" / "bridge_demo"

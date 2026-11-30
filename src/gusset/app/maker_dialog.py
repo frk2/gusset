@@ -5,9 +5,9 @@ it builds the part at each one in staging (``ProjectService.compare_makers``) an
 maker with its stock, tooling, DFM there, how a price is had and its lead time; "Use <maker>"
 rewrites the part's ``made(by=...)`` as one undoable step (``set_maker``).
 
-``ManufacturerSettingsDialog`` lists the makers (what they make, where their data comes from and
-when it was fetched; SendCutSend's catalog is downloaded here, on the user's request) and edits the
-Homegrown shop: the user's machines from the templates in ``data/machines.toml``.
+``ManufacturerSettingsDialog`` lists the makers (what they make, where their data comes from), each
+maker's stock (Stock: source, last updated, state, a Refresh per maker and Refresh all, the age after which
+stock is refreshed on start) and edits the Homegrown shop: the user's machines from the templates in ``data/machines.toml``.
 """
 
 from __future__ import annotations
@@ -316,6 +316,148 @@ class ShopPage(QWidget):
         self.refresh()
 
 
+def _local_date(iso: str) -> str:
+    import datetime as dt
+
+    try:
+        return dt.datetime.fromisoformat(iso).astimezone().date().isoformat()
+    except ValueError:
+        return iso[:10]
+
+
+STATE_COLOR = {"up to date": OK_COLOR, "stale": AMBER, "not downloaded": AMBER, "failed": ERROR_COLOR,
+               "curated": MUTE, "refreshing": MUTE}
+
+
+def stock_cells(st: dict[str, Any], running: bool = False) -> tuple[str, str, str]:
+    """(last updated, state, tooltip) of one maker's stock for Settings ▸ Manufacturers."""
+    state = st.get("state", "")
+    if state == "curated":
+        return (f"curated by Gusset, {st.get('curated') or '?'}", "curated · no download",
+                "Gusset's own numeric limits, restated by hand from the maker's public page; its terms do not "
+                "allow downloading it (docs/licenses.md)")
+    updated = "—"
+    if st.get("updated"):
+        updated = f"{_local_date(st['updated'])} · {st.get('age') or ''}".rstrip(" ·")
+    counts = (f"{st.get('materials', 0)} materials, {st.get('sheet', 0)} sheet gauges, {st.get('tube', 0)} tubes"
+              if st.get("updated") else "")
+    if running:
+        return updated, "refreshing…", counts
+    if state == "failed":
+        return updated, f"failed: {st.get('error')}", f"The last good copy is kept. {counts}"
+    if state == "not downloaded":
+        reason = f" (failed: {st['error']})" if st.get("error") else ""
+        return updated, f"not downloaded{reason}", "Refresh downloads it from the maker's public source"
+    if state == "stale":
+        return updated, "stale", f"Older than the setting below; refreshed on the next start. {counts}"
+    return updated, state, counts
+
+
+class StockPage(QWidget):
+    """Every maker's stock: source, last updated, state; a Refresh per maker and Refresh all."""
+
+    def __init__(self, dialog: ManufacturerSettingsDialog):
+        super().__init__()
+        from PySide6.QtWidgets import QSpinBox
+
+        from ..makers import stock
+
+        self.dialog = dialog
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("No maker's stock ships with Gusset. Each maker's sheet and tube stock is downloaded "
+                             "from its public source on first use and kept recent; a failed refresh keeps the "
+                             "last good copy."))
+        self.table = QTableWidget(0, 5)
+        self.table.setObjectName("stockTable")
+        self.table.setHorizontalHeaderLabels(("Maker", "Source", "Last updated", "State", ""))
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        h = self.table.horizontalHeader()
+        for col in (0, 2, 4):
+            h.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(1, 300)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        lay.addWidget(self.table, 1)
+        bar = QHBoxLayout()
+        bar.addWidget(QLabel("Refresh stock older than"))
+        self.max_age = QSpinBox()
+        self.max_age.setObjectName("stockMaxAge")
+        self.max_age.setRange(0, 365)
+        self.max_age.setSuffix(" days")
+        self.max_age.setSpecialValueText("never (only missing)")
+        self.max_age.setValue(stock.settings()["max_age_days"])
+        self.max_age.valueChanged.connect(self._set_age)
+        bar.addWidget(self.max_age)
+        bar.addWidget(QLabel("on start"))
+        bar.addStretch(1)
+        self.refresh_all = QPushButton("Refresh all")
+        self.refresh_all.setObjectName("refreshAllStock")
+        self.refresh_all.clicked.connect(lambda: self.request(None))
+        bar.addWidget(self.refresh_all)
+        lay.addLayout(bar)
+        self.buttons: dict[str, QPushButton] = {}
+        self.rows: dict[str, dict[str, Any]] = {}
+
+    def _set_age(self, days: int) -> None:
+        from ..makers import stock
+
+        stock.set_max_age(int(days))
+        self.dialog.refresh()
+
+    def running(self) -> list[str]:
+        r = getattr(self.dialog.parent(), "stock", None)
+        return list(getattr(r, "running", []) or [])
+
+    def request(self, maker: str | None) -> None:
+        """Refresh one maker (or all): in the background through the window, else here and now."""
+        window = self.dialog.parent()
+        if window is not None and hasattr(window, "refresh_stock"):
+            window.refresh_stock([maker] if maker else None)
+        else:
+            from ..makers import stock
+
+            stock.refresh_many([maker] if maker else None)
+        self.dialog.refresh()
+
+    def refresh(self) -> None:
+        from ..makers import stock
+
+        sts = stock.statuses()
+        running = set(self.running())
+        order = [st["maker"] for st in sts]
+        if order != list(self.rows):  # the makers changed (first fill, an addon): lay the rows out again
+            for btn in self.buttons.values():
+                btn.deleteLater()
+            self.buttons = {}
+            self.table.clearContents()
+            self.table.setRowCount(len(sts))
+            for i, st in enumerate(sts):
+                if st.get("downloadable"):
+                    btn = QPushButton("Refresh")
+                    btn.setObjectName(f"refreshStock_{st['maker']}")
+                    btn.setToolTip(f"Download {st.get('name')}'s stock now from {st.get('url')}")
+                    btn.clicked.connect(lambda _=False, m=st["maker"]: self.request(m))
+                    self.table.setCellWidget(i, 4, btn)
+                    self.buttons[st["maker"]] = btn
+                else:
+                    self.table.setItem(i, 4, QTableWidgetItem("no download"))
+        self.rows = {st["maker"]: st for st in sts}
+        for i, st in enumerate(sts):
+            updated, state, tip = stock_cells(st, st["maker"] in running)
+            key = "refreshing" if st["maker"] in running else st.get("state", "")
+            for c, text in enumerate((st.get("name", st["maker"]), st.get("url") or "", updated, state)):
+                it = QTableWidgetItem(text)
+                it.setToolTip(tip if c >= 2 else text)
+                if c == 3:
+                    it.setForeground(QBrush(QColor(STATE_COLOR.get(key, MUTE))))
+                self.table.setItem(i, c, it)
+            if st["maker"] in self.buttons:
+                self.buttons[st["maker"]].setEnabled(not running)
+        self.refresh_all.setEnabled(not running)
+
+
 class ManufacturerSettingsDialog(QDialog):
     """Settings → Manufacturers (see the module docstring)."""
 
@@ -344,22 +486,17 @@ class ManufacturerSettingsDialog(QDialog):
         pl.addWidget(QLabel("A made part names its maker in its header, made(by=...). The maker's stock, tooling "
                             "and limits are the part's DFM; the agent compares them with compare_makers."))
         pl.addWidget(self.overview, 1)
-        bar = QHBoxLayout()
-        bar.addStretch(1)
-        self.update_scs = QPushButton("Update SendCutSend catalog")
-        self.update_scs.setObjectName("updateSendCutSend")
-        self.update_scs.setToolTip("Downloads SendCutSend's public agent catalog (sendcutsend-catalog.json and "
-                                   "-specs.json) to this machine; SendCutSend's terms bar shipping it with Gusset.")
-        self.update_scs.clicked.connect(self._update_scs)
-        bar.addWidget(self.update_scs)
-        pl.addLayout(bar)
         self.tabs.addTab(page, "Makers")
+        self.stock = StockPage(self)
+        self.tabs.addTab(self.stock, "Stock")
         self.shop = ShopPage()
         self.tabs.addTab(self.shop, "Homegrown")
         self.makers = list(registry.makers().values())
         self.refresh()
         if select == "homegrown":
             self.tabs.setCurrentWidget(self.shop)
+        elif select == "stock":
+            self.tabs.setCurrentWidget(self.stock)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Close)
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
@@ -370,34 +507,20 @@ class ManufacturerSettingsDialog(QDialog):
         for i, m in enumerate(self.makers):
             st = m.stock_status()
             if not st.get("stock"):
-                data = "machines" if m.kind == "homegrown" else "makers.toml"
+                data = "machines" if m.kind == "homegrown" else "makers.toml (curated)"
+            elif st.get("state") == "curated":
+                data = f"curated · {st.get('curated') or '?'}"
             elif st.get("missing"):
-                data = "not downloaded: Update"
+                data = "not downloaded: Stock ▸ Refresh"
             else:
-                data = f"{'downloaded' if st.get('runtime') else 'built in'} · {st.get('fetched') or '?'}"
+                data = f"{st.get('state')} · {_local_date(st['updated']) if st.get('updated') else '?'}"
             cells = (m.name, ", ".join(p.replace("_", " ") for p in m.processes), ", ".join(m.ships_to) or "—",
                      QUOTE.get(m.quote, m.quote), data, m.account or ("none needed to quote" if m.quote == "live" else ""))
             for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
                 it.setToolTip(m.terms if c == 0 else text)
                 self.overview.setItem(i, c, it)
-
-    def _update_scs(self) -> None:
-        from ..makers import sendcutsend
-        from ..processes import data
-
-        def run():
-            if self.controller is not None and self.controller.service is not None:
-                return self.controller.service.update_maker_data("sendcutsend")
-            out = sendcutsend.update()
-            data.clear_caches()
-            return out
-
-        if self.controller is not None:
-            self.controller.run_async(run, busy="Updating SendCutSend's catalog…", on_done=lambda _o: self.refresh())
-        else:
-            run()
-            self.refresh()
+        self.stock.refresh()
 
     def save(self) -> None:
         from ..makers.homegrown import save_shop

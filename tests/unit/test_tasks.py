@@ -135,3 +135,16 @@ def test_open_task_survives_a_restart(setup, kernel, demo_project):
     sb = again.sandbox()
     assert "sm.hole(10.5" in sb.read_part("bracket")["source"]
     assert sb.results["bracket"]["metrics"]["volume"] < service.results["bracket"]["metrics"]["volume"]
+
+
+def test_marks_sent_before_a_task_go_with_it(setup):
+    service, tasks = setup
+    fb = tasks.request_changes(None, "make this hole bigger", [{"label": "A", "kind": "pin", "refs": []}], b"png")
+    assert fb["image"] and tasks.markup_image() == b"png"
+    tasks.turn_active = True
+    bigger_hole(tasks.ensure_open())
+    task = tasks.get("T-1")
+    assert task["request_markup"]["note"] == "make this hole bigger" and task["request_markup"]["image"] == "r0-markup.png"
+    assert tasks.markup_image("T-1") == b"png" and not (tasks.dir / "markup-pending.png").exists()
+    rev = tasks.propose(changes=[{"part": "bracket", "what": "Ø8.5 → Ø10.5"}])
+    assert rev["checks"]["marks_open"] == ["A"]  # no change named mark A

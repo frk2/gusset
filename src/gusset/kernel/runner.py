@@ -46,14 +46,6 @@ def _to_topods(value: Any, where: str):
     return value
 
 
-def _purge_project_modules(root: Path) -> None:
-    root_s = str(root)
-    for name, mod in list(sys.modules.items()):
-        f = getattr(mod, "__file__", None)
-        if f and str(Path(f).resolve()).startswith(root_s):
-            del sys.modules[name]
-
-
 def _short_traceback(exc: BaseException, path: Path) -> str:
     frames = [f for f in traceback.extract_tb(exc.__traceback__) if Path(f.filename) == path]
     lines = [f"  line {f.lineno}: {f.line}" for f in frames[-3:]]
@@ -343,8 +335,11 @@ def _prepare(project: Project) -> None:
         sys.path.remove(sys_path_entry)
     sys.path.insert(0, sys_path_entry)
     _ROOTS.add(project.root)
-    for root in _ROOTS:
-        _purge_project_modules(root)
+    roots = tuple(str(r) for r in _ROOTS)
+    for name, mod in list(sys.modules.items()):  # one pass over the modules for every root
+        f = getattr(mod, "__file__", None)
+        if f and str(Path(f).resolve()).startswith(roots):
+            del sys.modules[name]
 
 
 def build_assembly(project: Project, *, motion: bool = True,

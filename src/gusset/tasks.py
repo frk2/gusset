@@ -311,7 +311,13 @@ class TaskManager:
             task = {"id": task_id, "n": n, "title": title, "request": request, "status": "open",
                     "created": _now(), "base": base, "revisions": [], "step": None}
             if self.pending_markup:
-                task["request_markup"] = self.pending_markup
+                markup = dict(self.pending_markup)
+                pending = self.dir / "markup-pending.png"
+                if markup.get("image") and pending.is_file():
+                    self.task_dir(task_id).mkdir(parents=True, exist_ok=True)
+                    os.replace(pending, self.task_dir(task_id) / "r0-markup.png")
+                    markup["image"] = "r0-markup.png"
+                task["request_markup"] = markup
                 self.pending_markup = None
             self._save(task)
             self._open, self._sandbox = task_id, None

@@ -48,16 +48,20 @@ first start and on demand (Settings ▸ Refresh OSH Cut stock), into `~/.local/s
 
 ## Sizes (0.6.0)
 
+Measured by the release workflow (run 46333159814, commit 0e05c7a):
+
 | | Download | Installed |
 |---|---|---|
-| Windows installer `Gusset-0.6.0-windows-x64-setup.exe` | 239 MB | see the release run's `size-report.md` |
-| Ubuntu `gusset_0.6.0_amd64.deb` | 253 MB | 1.03 GB |
-| AppImage `Gusset-0.6.0-x86_64.AppImage` | 319 MB | (runs in place) |
+| Windows installer `Gusset-0.6.0-windows-x64-setup.exe` | 239 MB | 811 MB |
+| Ubuntu `gusset_0.6.0_amd64.deb` | 257 MB | 1,051 MB |
+| AppImage `Gusset-0.6.0-x86_64.AppImage` | 322 MB | (runs in place) |
 
 The largest parts (Linux): Qt WebEngine's Chromium (`libQt6WebEngineCore`, 204 MB, plus 25 MB of resources),
 OCCT's bindings (`OCP`, 154 MB) and libraries (`cadquery_ocp_novtk.libs`, 228 MB, much of it zero padding from
 the wheel's 2 MB segment alignment, which compresses away), gmsh (93 MB), SciPy/NumPy with OpenBLAS (about
-110 MB), ICU data (32 MB), Python (21 MB). `dist/size-report.md` lists the top folders and files of each build.
+110 MB), ICU data (32 MB), Python (21 MB), and the GPL sources (`licenses/source`, 19 MB). On Windows the OCCT
+libraries carry no padding (OCP 108 MB + 67 MB) and `Gusset.exe` and `gusset-cli.exe` each embed the 28 MB
+Python archive. `dist/size-report.md` lists the top folders and files of each build.
 
 ## Windows
 

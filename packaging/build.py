@@ -34,20 +34,15 @@ APP = DIST / "gusset"
 
 # Removed after PyInstaller: never loaded by Gusset (an English UI; no QML of its own). Qt WebEngine's
 # page locales (qtwebengine_locales) stay: Chromium picks the user's locale for its own page strings.
+_QM = ["qt_*.qm", "qtbase_*.qm", "qt_help_*.qm", "assistant_*.qm", "designer_*.qm", "linguist_*.qm",
+       "qtdeclarative_*.qm", "qtmultimedia_*.qm", "qtconnectivity_*.qm", "qtlocation_*.qm", "qtserialport_*.qm",
+       "qtwebsockets_*.qm", "qtwebengine_[a-df-z]*.qm"]
 TRIM_GLOBS = [
-    "**/PySide6/Qt/translations/qt_*.qm",
-    "**/PySide6/Qt/translations/qtbase_*.qm",
-    "**/PySide6/Qt/translations/qt_help_*.qm",
-    "**/PySide6/Qt/translations/assistant_*.qm",
-    "**/PySide6/Qt/translations/designer_*.qm",
-    "**/PySide6/Qt/translations/linguist_*.qm",
-    "**/PySide6/Qt/translations/qtdeclarative_*.qm",
-    "**/PySide6/Qt/translations/qtmultimedia_*.qm",
-    "**/PySide6/Qt/translations/qtconnectivity_*.qm",
-    "**/PySide6/Qt/translations/qtlocation_*.qm",
-    "**/PySide6/Qt/translations/qtserialport_*.qm",
-    "**/PySide6/Qt/translations/qtwebsockets_*.qm",
-    "**/PySide6/Qt/translations/qtwebengine_[a-df-z]*.qm",
+    # Qt's translations: Linux wheels keep them in PySide6/Qt/translations, Windows wheels in PySide6/translations
+    *(f"**/PySide6/Qt/translations/{q}" for q in _QM),
+    *(f"**/PySide6/translations/{q}" for q in _QM),
+    "**/*.debug.pak",          # Windows: Chromium's debug resource paks (76 MB), never loaded by a release build
+    "**/PySide6/opengl32sw.dll",  # Windows: Qt's software-GL fallback; the OCCT viewer uses the system OpenGL
     "**/*.pyi",
     "**/numpy/*/tests",
     "**/scipy/*/tests",

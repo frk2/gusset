@@ -1,8 +1,11 @@
 """pytest-qt smoke tests of the main window (needs OpenGL for the viewport)."""
 
+import sys
+
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDockWidget
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QApplication, QDockWidget
 
 from gusset.app.capture import capture_window
 from tests.ui.helpers import click_point, open_window
@@ -25,6 +28,35 @@ def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
     assert {d.windowTitle() for d in w.findChildren(QDockWidget)} == {"Model", "Agent", "Components"}
     assert not w.agent_dock.visibleRegion().isEmpty()  # the agent panel shows; Components is the tab beside it
     capture_window(w, w.viewer, evidence_dir / "ui-layout.png")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads the X11 window's pixels")
+def test_viewport_fills_the_viewer_after_resize(qtbot, demo_project, evidence_dir, fake_cli):
+    """OCCT draws over the whole viewer, not at the native window's first size with black beside it.
+
+    Reads the on-screen pixels of the viewer's own window (capture_window renders offscreen, which
+    hides this), at the first layout and after the window grows.
+    """
+    w = open_window(qtbot, demo_project)
+
+    def dark_share() -> float:
+        w.viewer.core.view.Redraw()
+        QApplication.processEvents()
+        image = w.viewer.screen().grabWindow(w.viewer.winId()).toImage()
+        step = max(1, min(image.width(), image.height()) // 40)
+        dark = total = 0
+        for y in range(0, image.height(), step):
+            for x in range(0, image.width(), step):
+                total += 1
+                dark += QColor(image.pixel(x, y)).lightness() < 40
+        return dark / total
+
+    assert dark_share() < 0.02
+    w.resize(w.width() + 400, w.height() + 300)
+    qtbot.wait(300)
+    share = dark_share()
+    w.viewer.screen().grabWindow(w.winId()).save(str(evidence_dir / "ui-viewport-fills.png"))
+    assert share < 0.02, f"{share:.0%} of the viewport is black"
 
 
 def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli):

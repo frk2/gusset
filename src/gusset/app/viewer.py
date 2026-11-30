@@ -140,7 +140,7 @@ class ViewerCore:
     _display: Aspect_DisplayConnection | None = None
     _driver: OpenGl_GraphicDriver | None = None
 
-    def __init__(self, window_handle: int, scale: float = 1.0):
+    def __init__(self, window_handle: int, scale: float = 1.0, size: tuple[int, int] = (0, 0)):
         if ViewerCore._driver is None:
             ViewerCore._display = Aspect_DisplayConnection()
             ViewerCore._driver = OpenGl_GraphicDriver(ViewerCore._display, True)
@@ -153,9 +153,14 @@ class ViewerCore:
 
             self.window = WNT_Window(_capsule(window_handle))
         else:
-            from OCP.Xw import Xw_Window
+            # Not Xw_Window: it reads the window's size over OCCT's own X connection, which can
+            # answer before Qt has sent the resize, leaving the view at the old size and the rest
+            # of the widget black. The widget tells the view its size instead (``resize``).
+            from OCP.Aspect import Aspect_NeutralWindow
 
-            self.window = Xw_Window(ViewerCore._display, int(window_handle))
+            self.window = Aspect_NeutralWindow()
+            self.window.SetNativeHandle(int(window_handle))
+            self.window.SetSize(max(1, size[0]), max(1, size[1]))
         self.view.SetWindow(self.window)
         if not self.window.IsMapped():
             self.window.Map()
@@ -197,6 +202,12 @@ class ViewerCore:
         self.ghosts: list[AIS_Shape] = []  # a bridge variant's preview (not pickable)
         self.ghost_spec: dict[str, Any] | None = None
         self._ghost_shapes: dict[str, Any] = {}
+
+    def resize(self, width: int, height: int) -> None:
+        """Follow the widget's size in physical pixels."""
+        if sys.platform != "win32":  # WNT_Window reads the size from the window itself
+            self.window.SetSize(max(1, width), max(1, height))
+        self.view.MustBeResized()
 
     def _scale_cube(self, scale: float) -> None:
         self.cube.SetSize(55 * scale)
@@ -641,7 +652,7 @@ class OCCViewerWidget(QWidget):
 
     def ensure_core(self) -> ViewerCore:
         if self.core is None:
-            self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF())
+            self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF(), self._physical_size())
             if self._pending is not None:
                 items, fit = self._pending
                 self._pending = None
@@ -672,7 +683,11 @@ class OCCViewerWidget(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if self.core is not None:
-            self.core.view.MustBeResized()
+            self.core.resize(*self._physical_size())
+
+    def _physical_size(self) -> tuple[int, int]:
+        r = self.devicePixelRatioF()
+        return round(self.width() * r), round(self.height() * r)
 
     # ------------------------------------------------------------------ scene
     def set_items(self, items: list[SceneItem], fit: bool = False) -> None:

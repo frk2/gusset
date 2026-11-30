@@ -7,10 +7,9 @@ import json
 import re
 from typing import Any
 
-from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QKeyEvent, QTextDocument
 from PySide6.QtWidgets import (
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -25,7 +24,6 @@ from PySide6.QtWidgets import (
 )
 
 from .. import topology
-from ..agent.cli import ModelOption
 from ..agent.stream import AgentEvent, short_tool_name
 from .theme import ACCENT, BORDER, CHROME, ERROR, MUTE, NOTICE_BG, NOTICE_BORDER, OK, SURFACE_ALT
 
@@ -278,7 +276,6 @@ class AgentPanel(QWidget):
     stopRequested = Signal()
     newChatRequested = Signal()
     chipRemoved = Signal(str)  # reference id
-    turnOptionsChanged = Signal(str, str)  # model, effort (empty means Claude's default)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -287,8 +284,6 @@ class AgentPanel(QWidget):
         self._streaming_index: int | None = None
         self._streamed = False
         self.chip_refs: list[dict[str, Any]] = []
-        self._models: dict[str, ModelOption] = {}
-        self._busy = False
 
         self.status = QLabel("Checking Claude Code…")
         self.status.setObjectName("agentStatus")
@@ -308,21 +303,6 @@ class AgentPanel(QWidget):
         self.chip_layout = self.chips.flow
         self.chips.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
-        options = QHBoxLayout()
-        self.model_choice = QComboBox(objectName="agentModel", accessibleName="Claude model")
-        self.effort_choice = QComboBox(objectName="agentEffort", accessibleName="Claude effort")
-        for name, combo, width in (("Model", self.model_choice, 11), ("Effort", self.effort_choice, 7)):
-            label = QLabel(name, objectName="agentOptionLabel")
-            label.setBuddy(combo)
-            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(width)
-            options.addWidget(label)
-            options.addWidget(combo)
-        options.addStretch(1)
-        self.set_turn_options(())
-        self.model_choice.currentIndexChanged.connect(self._on_model_choice)
-        self.effort_choice.currentIndexChanged.connect(self._emit_turn_options)
-
         self.input = MessageBox()
         self.input.setObjectName("agentInput")
         self.input.setPlaceholderText("Ask Gusset…  (Enter sends, Shift+Enter for a new line)")
@@ -338,7 +318,6 @@ class AgentPanel(QWidget):
         box_layout.setContentsMargins(8, 6, 8, 6)
         box_layout.setSpacing(4)
         box_layout.addWidget(self.chips)
-        box_layout.addLayout(options)
         box_layout.addWidget(self.input)
         row = QHBoxLayout()
         self.hint = QLabel("Selections are sent with your message.")
@@ -373,54 +352,8 @@ class AgentPanel(QWidget):
             self.add_entry("error", message)
 
     def set_busy(self, busy: bool) -> None:
-        self._busy = busy
-        self._update_turn_options()
         self.send_button.setText("Stop" if busy else "Send")
         self.send_button.setProperty("busy", busy)
-
-    # ------------------------------------------------------------ turn options
-    def set_turn_options(self, models: tuple[ModelOption, ...], model: str = "", effort: str = "") -> None:
-        self._models = {option.value: option for option in models}
-        with QSignalBlocker(self.model_choice):
-            self.model_choice.clear()
-            self.model_choice.addItem("Default", "")
-            for option in models:
-                if option.value != "default":
-                    self.model_choice.addItem(option.label, option.value)
-            self.model_choice.setCurrentIndex(max(0, self.model_choice.findData(model)))
-        self._set_effort_choices(effort)
-
-    def turn_options(self) -> tuple[str, str]:
-        return self.model_choice.currentData(), self.effort_choice.currentData()
-
-    def _set_effort_choices(self, effort: str) -> None:
-        option = self._models.get(self.model_choice.currentData() or "default")
-        with QSignalBlocker(self.effort_choice):
-            self.effort_choice.clear()
-            self.effort_choice.addItem("Default", "")
-            for level in option.effort_levels if option else ():
-                self.effort_choice.addItem(level.capitalize(), level)
-            self.effort_choice.setCurrentIndex(max(0, self.effort_choice.findData(effort)))
-        self._update_turn_options()
-
-    def _update_turn_options(self) -> None:
-        has_models = self.model_choice.count() > 1
-        has_effort = self.effort_choice.count() > 1
-        self.model_choice.setEnabled(has_models and not self._busy)
-        self.effort_choice.setEnabled(has_effort and not self._busy)
-        unavailable = "Model and effort choices are not available from Claude Code."
-        self.model_choice.setToolTip("Claude model for the next turn. Default uses Claude Code's settings."
-                                     if has_models else unavailable)
-        self.effort_choice.setToolTip("Reasoning effort for the next turn. Default uses Claude Code's settings."
-                                      if has_effort else "No effort overrides reported for this model."
-                                      if self._models else unavailable)
-
-    def _on_model_choice(self) -> None:
-        self._set_effort_choices(self.effort_choice.currentData())
-        self._emit_turn_options()
-
-    def _emit_turn_options(self) -> None:
-        self.turnOptionsChanged.emit(*self.turn_options())
 
     # ---------------------------------------------------------------- chips
     def set_chips(self, refs: list[dict[str, Any]]) -> None:

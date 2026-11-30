@@ -1,0 +1,20 @@
+[source]
+kind = "bought"
+vendor = "library"
+description = "T-slot aluminium extrusion 20x20, 6.2 mm slot, 300 mm long"
+cad_origin = "parametric"
+retrieved = "2026-11-29"
+
+[library]
+generator = "gusset.catalog.generators.TSlotExtrusion"
+size = "2020"
+family = "t_slot"
+params = { length = 300 }
+order_as = { vendor = "mcmaster", search = "20x20 T-slot aluminum extrusion 6.2 mm slot 300 mm" }
+
+[spec]
+width = 20.0
+height = 20.0
+slot = 6.2
+bore = 4.2
+length = 300

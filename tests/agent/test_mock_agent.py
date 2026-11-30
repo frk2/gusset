@@ -6,9 +6,7 @@ everything but the language model is exercised.
 """
 
 import pytest
-from PySide6.QtCore import QSettings, Qt
 
-from gusset.app import window
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
 from tests.ui.helpers import click_point, open_window
@@ -67,58 +65,6 @@ def test_second_turn_resumes_session(qtbot, demo_project, fake_cli):
     run_turn(qtbot, w, "hello again")
     log = read_log(fake_cli)
     assert first and log[-1]["resumed"] and log[-1]["session_id"] == first
-
-
-def test_model_and_effort_apply_to_resumed_turns(qtbot, demo_project, fake_cli, evidence_dir, tmp_path, monkeypatch):
-    def settings(*_):
-        return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-
-    monkeypatch.setattr(window, "QSettings", settings)
-    w = open_window(qtbot, demo_project)
-    qtbot.waitUntil(lambda: w.agent.model_choice.isEnabled(), timeout=20000)
-    model, effort = w.agent.model_choice, w.agent.effort_choice
-    assert w.agent.turn_options() == ("", "")
-    assert [effort.itemData(i) for i in range(effort.count())] == ["", "low", "high"]
-    model.setCurrentIndex(model.findData("sonnet"))
-    effort.setCurrentIndex(effort.findData("xhigh"))
-    assert (settings().value("agent/model"), settings().value("agent/effort")) == ("sonnet", "xhigh")
-    with qtbot.waitSignal(w.session.statusChanged, timeout=20000):
-        w.session.refresh_status()
-    assert w.agent.turn_options() == ("sonnet", "xhigh")
-
-    busy_choices = []
-    w.session.busyChanged.connect(lambda busy: busy_choices.append((model.isEnabled(), effort.isEnabled())) if busy else None)
-    run_turn(qtbot, w, "hello")
-    first = w.session.session_id
-    assert first and busy_choices == [(False, False)]
-    assert model.isEnabled() and effort.isEnabled()
-    assert read_log(fake_cli)[-1]["argv"][-4:] == ["--model", "sonnet", "--effort", "xhigh"]
-
-    model.setCurrentIndex(model.findData("opus"))
-    assert w.agent.turn_options() == ("opus", "")  # Opus and Sonnet report different effort lists
-    assert [effort.itemData(i) for i in range(effort.count())] == ["", "low", "high", "max"]
-    effort.setCurrentIndex(effort.findData("max"))
-    run_turn(qtbot, w, "hello again")
-    record = read_log(fake_cli)[-1]
-    assert record["argv"][-6:] == ["--model", "opus", "--effort", "max", "--resume", first]
-    assert record["anthropic_api_key_in_env"] is False
-    assert "hello again" in w.agent.transcript_text()
-    capture_window(w, w.viewer, evidence_dir / "agent-model-effort.png")
-
-    model.setCurrentIndex(model.findData("haiku"))
-    assert w.agent.turn_options() == ("haiku", "") and not effort.isEnabled()
-    model.setCurrentIndex(0)
-    run_turn(qtbot, w, "use defaults")
-    record = read_log(fake_cli)[-1]
-    assert record["resumed"] and record["session_id"] == first
-    assert not {"--model", "--effort"} & set(record["argv"])
-
-    model.setCurrentIndex(model.findData("opus"))
-    qtbot.mouseClick(w.agent.new_chat, Qt.MouseButton.LeftButton)
-    run_turn(qtbot, w, "new chat")
-    record = read_log(fake_cli)[-1]
-    assert record["argv"][-2:] == ["--model", "opus"]
-    assert not {"--effort", "--resume"} & set(record["argv"])
 
 
 def test_part_without_provenance_is_rejected(qtbot, demo_project, fake_cli):

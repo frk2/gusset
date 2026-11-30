@@ -8,6 +8,7 @@
 - assembly.loop                  a block placed twice, 5 mm apart
 - assembly.interference          a block sunk 3 mm into the plate
 - assembly.motion_interference   the arm's swing hits the post
+- assembly.mock_unattached       a mock sensor that no joint attaches
 """
 
 from gusset.assembly import *
@@ -22,6 +23,7 @@ ASSEMBLY.add("loop_block", "stop_block")
 ASSEMBLY.add("lost_block", "stop_block", at=(0, 60, 0))
 ASSEMBLY.add("spare_block", "stop_block", at=(80, 0, 0))
 ASSEMBLY.add("second_ground", "stop_block", ground=True, at=(0, -70, 0))
+ASSEMBLY.add("loose_sensor", "sensor_mock", at=(-40, -60, 0))
 
 # the arm swings 0..120 deg and meets the post on the way; posed at 150, outside its limits
 ASSEMBLY.revolute("arm_hinge", frame("plate", "hinge"), face("arm", 10, type="cylinder", radius=3, center=(-20, 0, 2.5)),

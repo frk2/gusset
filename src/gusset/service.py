@@ -19,6 +19,7 @@ from .catalog.tools import CatalogToolsMixin
 from .history import History, HistoryError
 from .kernel.client import KernelClient, KernelError
 from .makers.tools import MakerToolsMixin
+from .mocks import MockToolsMixin
 from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
 from .provenance import ProvenanceError
@@ -31,7 +32,9 @@ PART_TEMPLATE_HINT = (
     "from gusset import made, Machined\n\n"
     'PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(60, 40, 6), min_tool_diameter=6))\n\n'
     "m = PART.builder()\nm.stock()\ntop = m.setup(\"top\", \"+Z\")\ntop.face(1)\n"
-    "top.drill(5.5, through=True, at=[(-24, -14), (24, 14)])\n\nresult = m.part()\n"
+    "top.drill(5.5, through=True, at=[(-24, -14), (24, 14)])\n\nresult = m.part()\n\n"
+    "A part whose source is not decided yet is a mock (new_mock): PART = mock(\"what it is\", becomes=...), "
+    "plain build123d, and at least one attach point in FRAMES.\n"
 )
 
 
@@ -85,7 +88,8 @@ def assembly_summary(asm: dict[str, Any] | None) -> dict[str, Any] | None:
             "errors": [f["message"] for f in asm["findings"] if f["severity"] == "error"][:10]}
 
 
-class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, VendorToolsMixin, MakerToolsMixin):
+class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, VendorToolsMixin, MakerToolsMixin,
+                     MockToolsMixin):
     def __init__(self, root: str | Path, kernel: KernelClient):
         self.root = Path(root).resolve()
         self.kernel = kernel
@@ -220,6 +224,12 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
             raise ServiceError(f"part {part!r} does not build: {(item or {}).get('error', 'not built')}")
         prov = item.get("provenance") or {}
         findings = item.get("dfm", [])
+        if prov.get("kind") == "mock":
+            return {"part": part, "process": None, "tag": "MOCK", "mock": True, "becomes": prov.get("becomes"),
+                    "summary": item.get("dfm_summary", {}), "findings": findings,
+                    "rules": [{"rule": "mock.undecided", "title": "Mock part not locked down", "status": "warning"}],
+                    "process_info": item.get("process_info", {}),
+                    "note": "a mock has no process, maker or DFM rules until it is locked down"}
         rules = []
         for rule in rules_for(prov.get("process", "")):
             mine = [f for f in findings if f["rule"] == rule.id]

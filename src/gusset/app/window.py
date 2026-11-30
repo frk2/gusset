@@ -67,8 +67,6 @@ QWidget#agentPanel { background: $agent_bg; }
 QTextBrowser#transcript { background: $agent_bg; border: 0; }
 QFrame#inputBox { background: $surface; border: 1px solid $accent; border-radius: 8px; }
 QPlainTextEdit#agentInput { background: $surface; border: 0; }
-QLabel#agentOptionLabel { background: transparent; color: $mute; font-size: 11px; }
-QFrame#inputBox QComboBox:disabled { color: $disabled; }
 QToolButton#chip { border: 1px solid $accent; color: $accent; background: $accent_tint; border-radius: 9px;
                    padding: 1px 8px; font-size: 11px; }
 QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: $surface; border-radius: 6px;
@@ -253,6 +251,9 @@ class MainWindow(QMainWindow):
         self.joints_panel.animateToggled.connect(self.animate_joint)
         self.mate_bar.mateRequested.connect(self.mate)
         self.selection_bar.bridgeRequested.connect(self.request_bridge)
+        self.selection_bar.mockRequested.connect(self.request_mock)
+        self.process_panel.mockLockRequested.connect(self.show_lock_down)
+        self.process_panel.mockReviseRequested.connect(self.revise_mock)
         self.selection_bar.mateRequested.connect(lambda: self.mate(self.mate_bar.combo.currentData()))
         self.selection_bar.askRequested.connect(lambda: self.agent.input.setFocus())
         c.bridgeProposed.connect(self._on_bridge_proposed)
@@ -278,7 +279,6 @@ class MainWindow(QMainWindow):
         self.agent.sendRequested.connect(self.send_message)
         self.agent.stopRequested.connect(self.session.stop)
         self.agent.newChatRequested.connect(self.session.reset)
-        self.agent.turnOptionsChanged.connect(self._save_agent_options)
         self.agent.chipRemoved.connect(c.remove_from_selection)
         self.session.event.connect(self.agent.on_event)
         self.session.busyChanged.connect(self.agent.set_busy)
@@ -455,16 +455,6 @@ class MainWindow(QMainWindow):
 
     def _on_cli_status(self, status) -> None:
         self.agent.set_status(status.ok, status.message, setup_help(status))
-        settings = QSettings("Gusset", "Gusset")
-        self.agent.set_turn_options(status.models, settings.value("agent/model", "", type=str),
-                                    settings.value("agent/effort", "", type=str))
-        self.session.model, self.session.effort = self.agent.turn_options()
-
-    def _save_agent_options(self, model: str, effort: str) -> None:
-        self.session.model, self.session.effort = model, effort
-        settings = QSettings("Gusset", "Gusset")
-        settings.setValue("agent/model", model)
-        settings.setValue("agent/effort", effort)
 
     def show_claude_setup(self) -> None:
         """Help ▸ Set up Claude Code: the agent panel's setup card, checked again now."""
@@ -691,7 +681,9 @@ class MainWindow(QMainWindow):
         comps = {r["component"] for r in refs}
         asm_ok = bool(self.assembly and self.assembly.get("ok"))
         instanced = asm_ok and all(self._instance_info(c) for c in comps)
-        can = asm_ok and instanced and len(comps) >= 2 and all(r.get("view") != "flat pattern" for r in refs)
+        flat = any(r.get("view") == "flat pattern" for r in refs)
+        can = asm_ok and instanced and len(comps) >= 2 and not flat
+        can_mock = asm_ok and instanced and not flat  # attach points on components of the assembly
         if not asm_ok:
             why = "Bridge needs an assembly"
         elif not instanced:
@@ -701,7 +693,7 @@ class MainWindow(QMainWindow):
             why = "select a second component to bridge"
         else:
             why = f"{len(comps)} components"
-        self.selection_bar.show_for(refs, can, why, self.mate_bar.isVisible())
+        self.selection_bar.show_for(refs, can, why, self.mate_bar.isVisible(), can_mock)
         self.selection_row.show()
 
     def _on_instance_activated(self, name: str) -> None:
@@ -1145,6 +1137,73 @@ class MainWindow(QMainWindow):
         self.agent.add_entry("user", shown, refs=refs)
         self.session.send(compose_message(text, refs, bridge=True))
         self.statusBar().showMessage("asked the agent to bridge the selection", 6000)
+
+    # ------------------------------------------------------------------- mock
+    def request_mock(self) -> None:
+        """Mock… from the selection bar: ask what goes at the selected attach points, then send the agent a
+        mock request with the selection (it designs the mock part around them)."""
+        from .. import topology
+        from .mock_dialog import MockDialog
+
+        refs = list(self.controller.selection)
+        if not refs:
+            return
+        text = self.agent.input.toPlainText().strip()
+        dialog = MockDialog(refs, [topology.label(r) for r in refs], text, self)
+        self.mock_dialog = dialog
+        if dialog.exec() != MockDialog.DialogCode.Accepted:
+            return
+        self.agent.input.clear()
+        message = dialog.message()
+        self.agent.add_entry("user", "Mock: " + message, refs=refs)
+        self.session.send(compose_message(message, refs, mock=True))
+        self.statusBar().showMessage("asked the agent for a mock part at the selection", 6000)
+
+    def show_lock_down(self, part: str) -> None:
+        """A mock's Lock down…: to a bought component the project has (one undoable step), or to a made part
+        (the agent rebuilds it)."""
+        from .mock_dialog import LockDownDialog
+
+        service = self.controller.service
+        if service is None:
+            return
+        dialog = LockDownDialog(service, part, self)
+        self.lock_dialog = dialog
+        dialog.find.clicked.connect(lambda: self._find_for_mock(dialog))
+        if dialog.exec() != LockDownDialog.DialogCode.Accepted:
+            return
+        if dialog.choice == "made":
+            message = dialog.made_message()
+            self.agent.add_entry("user", message)
+            self.session.send(message)
+            return
+
+        def done(out: dict[str, Any]) -> None:
+            self.last_lock = out
+            size = out.get("size", {})
+            diff = next((v.get("difference") for v in size.values() if v.get("difference")), None)
+            note = f" · size change {', '.join(f'{d:+g}' for d in diff)} mm" if diff else ""
+            msg = f"Locked {out['locked']} down to {out['component']}{note}"
+            self.agent.add_entry("info", msg)
+            self.statusBar().showMessage(msg, 10000)
+
+        self.controller.run_async(service.lock_mock, busy="Locking down…", on_done=done, **dialog.lock_args)
+
+    def _find_for_mock(self, dialog) -> None:
+        """Find a part… in the lock-down dialog: Components, searched for the mock's description."""
+        words = " ".join((dialog.prov.get("description") or dialog.part).replace(",", " ").split()[:4])
+        dialog.reject()
+        self.show_components()
+        self.components.search_box.setText(words)
+        self.statusBar().showMessage(f"find the part that replaces {dialog.part}: drop it in or import its STEP, then "
+                                     "Lock down… again", 12000)
+
+    def revise_mock(self, part: str) -> None:
+        self.agent.input.setPlainText(f"Revise the mock {part}: ")
+        self.agent.input.setFocus()
+        cursor = self.agent.input.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.agent.input.setTextCursor(cursor)
 
     def _on_bridge_proposed(self, proposal: dict[str, Any]) -> None:
         self.last_bridge = proposal

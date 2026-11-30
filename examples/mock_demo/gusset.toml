@@ -1,0 +1,19 @@
+[project]
+name = "Mock demo"
+units = "mm"
+
+[defaults]
+sheet_material = "5052-H32"
+
+[makers]
+ship_to = "US"
+default = { sheet_metal = "oshcut", tube = "oshcut", machined = "jlccnc", turned = "homegrown", printed = "homegrown" }
+
+# Homegrown: this project's own shop, so the example builds the same everywhere.
+[[homegrown.machine]]
+id = "tormach"
+template = "tormach_pcnc_1100"
+
+[[homegrown.machine]]
+id = "voron"
+template = "voron_2_4_350"

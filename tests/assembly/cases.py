@@ -41,6 +41,10 @@ CASES = [
     ("assembly.interference", "error",
      BLOCK + ON_TOP,
      BLOCK + ON_TOP.replace('origin("block"))', 'origin("block"), offset=-3)')),
+    ("assembly.mock_unattached", "error",
+     'ASSEMBLY.add("sensor", "sensor_mock")\nASSEMBLY.rigid("sensor_seat", frame("plate", "block_seat"), '
+     'frame("sensor", "mount"))\n',
+     'ASSEMBLY.add("sensor", "sensor_mock", at=(0, 60, 20))\n'),
     ("assembly.motion_interference", "error",
      ARM + HINGE.format(x=-20, angle=0) + POST.format(offset="(60, 0, 0)"),
      ARM + HINGE.format(x=-20, angle=0) + POST.format(offset="(0, 0, 0)")),

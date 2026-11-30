@@ -6,10 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scope import ALL, INSTALLERS, LINT, LINUX, UBUNTU, VERIFY, VERIFY_RUNNERS, WINDOWS, path_scope
-
-PR_VERIFY = LINT | {UBUNTU}
-PR_SHARED = PR_VERIFY | LINUX
+from scope import ALL, INSTALLERS, LINUX, VERIFY, WINDOWS, path_scope
 
 
 class PathsTest(unittest.TestCase):
@@ -51,27 +48,6 @@ class PathsTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(path_scope(path), expected)
 
-    def test_pr_paths(self):
-        cases = {
-            "src/gusset/app/viewer.py": PR_SHARED,
-            "src/gusset/data/mechanics.toml": PR_SHARED,
-            "uv.lock": PR_SHARED,
-            "new-config.toml": PR_SHARED,
-            "tests/fixtures/stock_server.py": PR_SHARED,
-            "packaging/check_bundle.py": PR_SHARED,
-            "CHANGELOG.md": PR_SHARED,
-            "tests/ui/test_window.py": PR_VERIFY,
-            "src/gusset/verify/run.py": PR_VERIFY,
-            "packaging/gusset.spec": LINUX | LINT,
-            "packaging/linux/build_deb.py": LINUX | LINT,
-            "packaging/icons/gusset.ico": WINDOWS | LINT,
-            ".github/workflows/release.yml": INSTALLERS,
-            "docs/packaging.md": set(),
-        }
-        for path, expected in cases.items():
-            with self.subTest(path=path):
-                self.assertEqual(path_scope(path, pull_request=True), expected)
-
 
 class GitEventTest(unittest.TestCase):
     def setUp(self):
@@ -104,11 +80,9 @@ class GitEventTest(unittest.TestCase):
         env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file))
         subprocess.check_output(cmd, cwd=self.root, env=env, text=True)
         outputs = dict(line.split("=", 1) for line in output_file.read_text(encoding="utf-8").splitlines())
-        self.assertEqual(outputs.keys(), LINT | INSTALLERS | {"verify_os"})
-        runners = json.loads(outputs.pop("verify_os"))
-        self.assertEqual(runners, sorted(set(runners) & VERIFY_RUNNERS))
+        self.assertEqual(outputs.keys(), ALL)
         self.assertTrue(set(outputs.values()) <= {"true", "false"})
-        return set(runners) | {job for job, enabled in outputs.items() if enabled == "true"}
+        return {job for job, enabled in outputs.items() if enabled == "true"}
 
     def pr(self, base=None):
         return self.select("pull_request", {"pull_request": {"base": {"sha": base or self.base}}})
@@ -129,32 +103,10 @@ class GitEventTest(unittest.TestCase):
         self.commit("packaging/windows/gusset.iss", "docs/packaging.md")
         self.assertEqual(self.push(), INSTALLERS | {"lint"})
 
-    def test_shared_app_change_defers_windows_until_main_or_release(self):
-        self.commit("src/gusset/app/viewer.py")
-        self.assertEqual(self.pr(), PR_SHARED)
-        self.assertEqual(self.push(), ALL)
-        self.assertEqual(self.select("push", {"ref": "refs/tags/v0.6.0"}), ALL)
-
-    def test_platform_only_package_change_does_not_select_other_platform(self):
-        linux_head = self.commit("packaging/linux/build_deb.py")
-        self.assertEqual(self.pr(), LINUX | LINT)
-        self.commit("packaging/windows/gusset.iss")
-        self.assertEqual(self.pr(linux_head), WINDOWS | LINT)
-        self.assertEqual(self.pr(), INSTALLERS | LINT)
-
-    def test_mixed_pr_keeps_explicit_windows_installer(self):
-        self.commit("src/gusset/app/viewer.py", "packaging/windows/gusset.iss")
-        self.assertEqual(self.pr(), PR_SHARED | WINDOWS)
-
-    def test_test_only_change_does_not_select_an_installer(self):
-        self.commit("tests/ui/test_window.py")
-        self.assertEqual(self.pr(), PR_VERIFY)
-        self.assertEqual(self.push(), VERIFY)
-
     def test_a_rename_counts_source_and_destination(self):
         self.git("mv", "src/gusset/old.py", "CLAUDE.md")
         self.commit()
-        self.assertEqual(self.pr(), PR_SHARED)
+        self.assertEqual(self.pr(), ALL)
 
     def test_a_deletion_counts(self):
         self.commit("packaging/windows/settings.iss")

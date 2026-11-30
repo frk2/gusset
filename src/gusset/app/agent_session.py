@@ -18,10 +18,7 @@ class _StatusJob(QRunnable):
 
     def run(self) -> None:
         status = check_cli()
-        try:
-            self.session._status_ready.emit(status)
-        except RuntimeError:
-            pass  # the window can close while the CLI is being checked
+        self.session._status_ready.emit(status)
 
 
 class AgentSession(QObject):
@@ -38,7 +35,6 @@ class AgentSession(QObject):
         self.project_root: Path | None = None
         self.control_env: dict[str, str] = {}
         self.model: str | None = None
-        self.effort: str | None = None
         self._proc: QProcess | None = None
         self._buffer = b""
         self._stderr = b""
@@ -91,7 +87,7 @@ class AgentSession(QObject):
         proc.finished.connect(self._on_finished)
         proc.errorOccurred.connect(self._on_error)
         self._proc, self._buffer, self._stderr, self._got_result = proc, b"", b"", False
-        proc.start(cmd[0], [*cmd[1:], *turn_args(config_path, self.session_id, self.model, self.effort)])
+        proc.start(cmd[0], [*cmd[1:], *turn_args(config_path, self.session_id, self.model)])
         proc.write(message.encode("utf-8"))
         proc.closeWriteChannel()
         self.busyChanged.emit(True)

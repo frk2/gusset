@@ -22,6 +22,9 @@ def test_bad_project_reports_errors_without_crashing(kernel):
     assert "thickness" in items["bad_process_params"]["error"]
     # the tag is unknown when the header itself is invalid, and the tree shows the error instead
     assert "provenance" not in items["no_header"]
+    # a mock part needs an attach point
+    mock = items["mock_no_attach"]
+    assert mock["error_kind"] == "mock" and "attach point" in mock["error"] and mock["provenance"]["tag"] == "MOCK"
 
 
 def test_runtime_error_in_part_is_reported(kernel, demo_project):

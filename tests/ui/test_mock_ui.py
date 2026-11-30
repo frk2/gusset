@@ -1,0 +1,160 @@
+"""Mock parts in the app: the tree and process panel show a mock as undecided, the selection bar's Mock…
+asks what goes at the selected attach point and the agent adds a mock there (one step), and Lock down…
+replaces a mock with a bought component, its attach points mapped to the component's frames."""
+
+import shutil
+
+import pytest
+from PySide6.QtWidgets import QDialog
+
+from gusset.app.capture import capture_window
+from gusset.app.mock_dialog import LockDownDialog, MockDialog
+from tests.conftest import REPO, read_log
+from tests.ui.helpers import open_window
+from tests.ui.test_catalog_ui import face_ref
+
+pytestmark = pytest.mark.gl
+
+MOCK_DEMO = REPO / "examples" / "mock_demo"
+
+
+@pytest.fixture
+def project(tmp_path):
+    dest = tmp_path / "mock_demo"
+    shutil.copytree(MOCK_DEMO, dest, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    return dest
+
+
+def _ready(w):
+    return bool(w.assembly and w.assembly.get("ok")) and w.session.status is not None and w.session.status.ok
+
+
+def test_mock_in_tree_and_panel(qtbot, project, fake_cli, evidence_dir):
+    w = open_window(qtbot, project, count=5)
+    qtbot.waitUntil(lambda: _ready(w), timeout=60000)
+    assert "MOCK" in w.tree.instance_text("pump") and "undecided · becomes bought" in w.tree.instance_text("pump")
+    assert "1 mock" in w.tree.assembly_root.text(0)
+    w.tree.setCurrentItem(w.tree.rows["pump"])
+    head = w.process_panel.header.text()
+    assert "Undecided ▾" in head and 'href="mock:lock"' in head and "Lock down…" in head
+    assert "attach points: mount, shaft" in head and "0.35 kg" in head and "Gear pump" in head
+    text = w.process_panel.toPlainText()
+    assert "mock.undecided" in text and "rules pass" not in text  # no process rules for a mock
+    # its own look: see-through
+    assert w.viewer.core.ais["pump"].Transparency() == pytest.approx(0.3)
+    w.viewer.clear_selection()  # the selection colour would hide its look
+    w.viewer.core.fit_to(["pump", "coupler", "motor_bracket"])
+    capture_window(w, w.viewer, evidence_dir / "ui-mock-pump.png")
+    # Ask agent to revise: the agent's input, ready to type
+    with qtbot.waitSignal(w.process_panel.mockReviseRequested, timeout=2000):
+        w.process_panel._on_link("mock:revise")
+    assert w.agent.input.toPlainText() == "Revise the mock pump: "
+
+
+def test_mock_button_asks_the_agent(qtbot, project, fake_cli, evidence_dir, monkeypatch):
+    w = open_window(qtbot, project, count=5)
+    qtbot.waitUntil(lambda: _ready(w), timeout=60000)
+    end = face_ref(w, "rail", "plane", normal=[0.0, 0.0, 1.0])  # the rail's free end
+    w.controller.set_selection([end])
+    bar = w.selection_bar
+    assert bar.isVisible() and bar.mock.isEnabled() and not bar.bridge.isEnabled()
+    assert "Mock…" in bar.text()
+    w.viewer.core.fit_to(["rail", "pump"])
+    capture_window(w, w.viewer, evidence_dir / "ui-mock-selection.png")
+
+    def fill(dialog):
+        assert dialog.refs == [end] and dialog.buttons["bought"].isChecked() and not dialog.process.isEnabled()
+        dialog.what.setPlainText("Distance sensor watching the pump, about 20 x 12 x 10 mm")
+        dialog.mass.setValue(0.01)
+        dialog.resize(560, dialog.sizeHint().height())
+        dialog.show()
+        qtbot.wait(50)
+        dialog.grab().save(str(evidence_dir / "ui-mock-dialog.png"))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(MockDialog, "exec", fill)
+    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
+        bar.mock.click()
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=300000)
+    qtbot.waitUntil(lambda: "sensor" in w.items and any(i["name"] == "sensor" for i in w.assembly["instances"]),
+                    timeout=60000)
+    log = read_log(fake_cli)[-1]
+    assert log["prompt"].startswith("Mock: Distance sensor watching the pump") and "<gusset-selection>" in log["prompt"]
+    assert "about 20 x 12 x 10 mm. Becomes: a bought part. Mass about 0.01 kg." in log["prompt"]
+    assert [c["tool"] for c in log["tool_calls"]] == ["get_selection", "new_mock"]
+    assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
+    assert w.items["sensor"]["provenance"]["kind"] == "mock"
+    assert w.assembly["summary"]["errors"] == 0, w.assembly["findings"]
+    assert "2 mock" in w.tree.assembly_root.text(0)
+    assert w.controller.service.history_summary()["steps"][0]["title"] == "new mock sensor"
+    w.viewer.clear_selection()
+    w.viewer.core.fit_to(["rail", "sensor", "pump"])
+    capture_window(w, w.viewer, evidence_dir / "ui-mock-added.png")
+
+
+def test_lock_down_to_a_bought_component(qtbot, project, fake_cli, evidence_dir, monkeypatch):
+    w = open_window(qtbot, project, count=5)
+    qtbot.waitUntil(lambda: _ready(w), timeout=60000)
+    service = w.controller.service
+    # the chosen pump arrives as a STEP (here: the mock's own shape), with frames named its own way
+    service.export("pump", "step")
+    service.import_step("exports/pump.step", name="gear_pump", vendor="own", description="Gear pump (vendor STEP)")
+    service.component_frames("gear_pump", frames={
+        "feet": {"origin": [0, 0, 0], "z": [0, 0, -1], "x": [1, 0, 0], "kind": "plane"},
+        "drive": {"origin": [-31.5, 0, 30], "z": [-1, 0, 0], "kind": "axis"}})
+    qtbot.waitUntil(lambda: "gear_pump" in w.items, timeout=60000)
+    w.tree.setCurrentItem(w.tree.rows["pump"])
+    seen = {}
+
+    def choose(dialog):
+        names = [dialog.table.item(r, 0).text() for r in range(dialog.table.rowCount())]
+        assert "gear_pump" in names and "rail_2020x300" in names
+        assert dialog.to_bought.isChecked() and not dialog.go.isEnabled()  # nothing chosen yet
+        dialog.select("gear_pump")
+        assert dialog.table.item(names.index("gear_pump"), 2).text() == "same size"
+        dialog.map["mount"].setCurrentIndex(dialog.map["mount"].findData("feet"))
+        dialog.map["shaft"].setCurrentIndex(dialog.map["shaft"].findData("drive"))
+        assert dialog.go.isEnabled()
+        dialog.show()
+        qtbot.wait(50)
+        dialog.grab().save(str(evidence_dir / "ui-mock-lock-down.png"))
+        seen["made"] = dialog.made_box.isHidden()
+        dialog._accept()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(LockDownDialog, "exec", choose)
+    with qtbot.waitSignal(w.process_panel.mockLockRequested, timeout=2000):
+        w.process_panel._on_link("mock:lock")
+    qtbot.waitUntil(lambda: getattr(w, "last_lock", None) is not None, timeout=60000)
+    assert seen["made"]
+    assert w.last_lock["component"] == "gear_pump" and w.last_lock["size"]["pump"]["difference"] == [0, 0, 0]
+    qtbot.waitUntil(lambda: "pump" not in w.items, timeout=60000)
+    inst = next(i for i in w.assembly["instances"] if i["name"] == "pump")
+    assert inst["source"] == "gear_pump" and inst["tag"] == "BOUGHT"
+    assert w.assembly["summary"]["errors"] == 0 and "mock" not in w.tree.assembly_root.text(0)
+    assert not (project / "parts" / "pump.py").exists()
+    w.viewer.core.fit_to(["pump", "coupler", "motor_bracket"])
+    capture_window(w, w.viewer, evidence_dir / "ui-mock-locked.png")
+    # undo brings the mock back
+    w.controller.run_async(service.undo)
+    qtbot.waitUntil(lambda: "pump" in w.items and (w.items["pump"].get("provenance") or {}).get("kind") == "mock",
+                    timeout=60000)
+
+
+def test_lock_down_to_a_made_part_asks_the_agent(qtbot, project, fake_cli, monkeypatch):
+    w = open_window(qtbot, project, count=5)
+    qtbot.waitUntil(lambda: _ready(w), timeout=60000)
+    sent = []
+    monkeypatch.setattr(w.session, "send", lambda text: sent.append(text))
+
+    def made(dialog):
+        dialog.to_made.setChecked(True)
+        assert dialog.go.text() == "Ask agent to make it" and dialog.bought_box.isHidden()
+        dialog.process.setCurrentIndex(dialog.process.findData("machined"))
+        dialog._accept()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(LockDownDialog, "exec", made)
+    w.show_lock_down("pump")
+    assert len(sent) == 1 and sent[0].startswith("Lock down the mock pump as a made machined part")
+    assert "compare_makers" in sent[0] and "FRAMES (mount, shaft)" in sent[0]

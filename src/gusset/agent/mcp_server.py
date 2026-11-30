@@ -36,7 +36,9 @@ INSTRUCTIONS = (
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
     "downloaded), component_frames, my_library; vendors (McMaster-Carr, addons): vendor_lookup and "
     "vendor_fetch_cad through a configured vendor API, vendor_browse opens the vendor in Gusset's browser for "
-    "the user. Never browse or fetch a vendor's site yourself. Every change "
+    "the user. Never browse or fetch a vendor's site yourself. A part whose source is not decided yet is a mock: "
+    "new_mock (PART = mock(...), plain build123d, joined at its attach points), mocks, lock_mock (to a bought "
+    "component). Every change "
     "is one history step; undo restores the files byte-for-byte. "
     "Call list_project first for the file format and the current parts, list_assembly for the assembly."
 )
@@ -169,7 +171,7 @@ def build_server(backend=None) -> MCPServer:
         """Write a part's manufacturing files to exports/. kind: all, or per process -
         sheet metal: step, dxf (flat pattern), bend_table; machined: step, setup_sheet;
         tube: step, bends (LRA bend table and cut length); turned: step, drawing (SVG), dxf
-        (profile); printed: 3mf, stl (print orientation), step."""
+        (profile); printed: 3mf, stl (print orientation), step. A mock part exports only its step."""
         return call("export", part=part, kind=kind)
 
     @server.tool(structured_output=True)
@@ -428,6 +430,40 @@ def build_server(backend=None) -> MCPServer:
         (the first one is grounded). Returns the joint, why, and the DOF and floating check."""
         return call("place", component=component, size=size, name=name, choices=choices, target=target,
                     joint=joint, frame=frame, offset=offset, flip=flip, at=at, rotate=rotate, ground=ground)
+
+    @server.tool(structured_output=True)
+    def new_mock(name: str, code: str, attach: list[dict[str, Any]], instance: str | None = None) -> dict[str, Any]:
+        """Add a mock part: a stand-in for a part whose vendor or maker is not decided yet (the user asked for a
+        mock, or no catalog or vendor part is chosen), modelled from scratch around its attach points, as one
+        undoable step. code: parts/<name>.py with `PART = mock("what it is, its rough size and interfaces",
+        becomes="bought"|"sheet_metal"|"tube"|"machined"|"turned"|"printed"|"either", mass=<kg or None>)`, plain
+        build123d (no builder) assigned to `result`, and `FRAMES = {...}` naming at least one attach point in its
+        own coordinates. Keep the interfaces real (mounting face and holes, shaft, ports) and the rest a simple
+        envelope. attach: at least one {"frame": <a FRAMES name>, "to": <a face, edge or frame of another
+        component: the user's selection or "plate/face/4", "coupler/frame/bore_b">, "type": "rigid" (default) |
+        "revolute" | ..., "offset", "flip", "angle", "name"}; the first places the mock, each further one closes a
+        loop the assembly checks. Returns the mock's size, attach points, joints and the assembly's checks. A mock
+        has no maker, DFM rules or quote; the BOM lists it as to be decided."""
+        return call("new_mock", name=name, code=code, attach=attach, instance=instance)
+
+    @server.tool(structured_output=True)
+    def mocks() -> dict[str, Any]:
+        """The project's mock parts (source not decided): what each stands in for, what it becomes, its size,
+        mass, attach points, instances, joints and the assembly checks on it."""
+        return call("mocks")
+
+    @server.tool(structured_output=True)
+    def lock_mock(part: str, component: str, frame_map: dict[str, str] | None = None, size: str | None = None,
+                  choices: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Lock a mock down to a bought component once the user has chosen it, as one undoable step: component
+        is a catalog id, "lib:<name>" or a component the project has (an imported STEP; give it frames with
+        component_frames first). Every instance of the mock becomes the component and each joint on a mock
+        attach point moves to the component's frame: frame_map {mock frame: component frame} (same-named frames
+        map themselves). The mock's file is removed. Returns the size change per instance and the assembly
+        checks. To lock a mock down to a made part instead, rewrite it with edit_part as made(by=...,
+        process=...) through its process's builder, keeping FRAMES (compare_makers(process=..., material=...)
+        first)."""
+        return call("lock_mock", part=part, component=component, frame_map=frame_map, size=size, choices=choices)
 
     @server.tool(structured_output=True)
     def import_step(path: str, name: str | None = None, vendor: str = "mcmaster", part_number: str | None = None,

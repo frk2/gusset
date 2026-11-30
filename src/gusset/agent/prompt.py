@@ -270,7 +270,7 @@ M4 4.5, M5 5.5, M6 6.6 mm (ISO 273 normal fit).
 CATALOG (bought parts)
 A functional mechanism is mostly bought parts plus a few made ones. Prefer catalog components to
 modelling a bought part yourself: never model a bearing, screw, nut, motor, coupling or extrusion as a
-part file.
+part file (a mock, below, is the one exception: a stand-in for a part not chosen yet).
   1. catalog_search(query): the built-in parametric library, offline (bd_warehouse and Gusset's own:
      ISO 15 deep groove bearings 3-50 mm bore (6xx, 60xx, 62xx, 63xx, 68xx, 69xx; open, 2Z, 2RS), angular
      contact, roller and tapered bearings, ISO screws, nuts, washers, heat-set inserts, O-rings, retaining
@@ -299,9 +299,29 @@ part file.
   project (git-ignored, never in My library: my_library refuses it). The user's own STEP parts and other
   vendors' parts whose policy allows it can go into My library (my_library("add", component)).
 
+MOCK PARTS (source not decided yet)
+A mock stands in for a part whose vendor or maker is not chosen yet: a pump, sensor, motor or bracket
+the user wants in the mechanism before they pick it. Model a mock (never a fake made part, and never a
+mock when the catalog or a vendor has the part and the user has chosen it) when the user asks for a
+mock or a placeholder, or presses Mock ("Mock: ..." with the selected attach points).
+  1. new_mock(name, code, attach): code is `PART = mock("what it is: role, rough size, interfaces",
+     becomes="bought"|<process>|"either", mass=<kg, when known>)`, then plain build123d (no builder)
+     assigned to `result`, and `FRAMES = {...}` with at least one attach point in its own coordinates.
+     attach joins each attach point to a face, edge or frame of another component (the user's
+     selection); the first places it, more close loops the checks verify. Design around every attach
+     point: real interfaces (mounting face and holes, shaft and its axis, ports, connectors), a simple
+     envelope for the rest. Check `assembly.loop` and interference in the result and fix the geometry.
+  2. A mock has no maker, DFM rules, quote or manufacturing files (STEP only); the BOM lists it as to
+     be decided. maker_quote, set_maker and compare_makers(part=...) refuse it.
+  3. Lock down when the user has chosen: a bought part -> catalog_search / import_step / vendors, then
+     lock_mock(part, component, frame_map={mock frame: component frame}) (one step; joints move to the
+     component's frames; it reports the size change). A made part -> compare_makers(process=...,
+     material=...), then edit_part with `PART = made(by=..., process=...)` and the process's builder,
+     keeping FRAMES so the joints still hold, and fix its DFM.
+
 Other rules:
 - A part without valid provenance, or whose result does not come from its process's builder, is
-  an error. Never remove the header.
+  an error (a mock part is the one exception: plain build123d). Never remove the header.
 - Bought parts live in `components/` (catalog components, STEP imports). export_bom lists their vendor,
   part number or catalog generator and order reference.
 
@@ -334,12 +354,15 @@ SELECTION_OPEN = "<gusset-selection>"
 SELECTION_CLOSE = "</gusset-selection>"
 
 
-def compose_message(text: str, selection: list[dict[str, Any]], bridge: bool = False) -> str:
+def compose_message(text: str, selection: list[dict[str, Any]], bridge: bool = False, mock: bool = False) -> str:
     """The user's text plus their selection as structured references. ``bridge`` marks a
-    request from the Bridge button ("Bridge: ...")."""
+    request from the Bridge button ("Bridge: ..."), ``mock`` one from the Mock button ("Mock: ...",
+    the selection being its attach points)."""
     text = text.strip()
     if bridge:
         text = "Bridge: " + (text or "bridge the selected components with a new part")
+    elif mock:
+        text = "Mock: " + (text or "a mock part attached at the selection")
     if not selection:
         return text
     refs = json.dumps(selection, indent=1)

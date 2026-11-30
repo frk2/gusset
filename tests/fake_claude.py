@@ -1,13 +1,12 @@
 """A stand-in for the ``claude`` CLI, for CI. Point ``GUSSET_CLAUDE`` at this file.
 
-It speaks the same headless protocol Gusset uses (sign-in status, stream-json
-initialization for model options, and print-mode turns), loads the MCP config it is given, starts
+It speaks the same headless protocol Gusset uses (``auth status --json`` and
+``-p --output-format stream-json``), loads the MCP config it is given, starts
 Gusset's MCP server and calls its tools like the real agent would, following a
 script chosen by keywords in the prompt. It never contacts any service.
 
 Env:
   FAKE_CLAUDE_LOGGED_OUT=1   report "not signed in"
-  FAKE_CLAUDE_NO_MODELS=1    reject model discovery like an older CLI
   FAKE_CLAUDE_LOG=<path>     append one JSON record per run (argv, prompt, env checks, tool calls)
 """
 
@@ -111,6 +110,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
                     if ok else f"vendor_browse failed: {out}")
         if low.startswith("bridge:") or "hold this bearing" in low:
             return await bridge(call, low)
+        if low.startswith("mock:"):
+            return await mock_at_selection(call)
         if low.startswith("apply variant"):
             letter = low.split()[2].strip(".").upper()
             ok, rep = await call("apply_bridge", {"variant": letter})
@@ -181,6 +182,36 @@ async def bridge(call, low: str) -> str:
             f"{ctx['process']['default']} ({ctx['process']['why']}). Load: {prop['context']['load']['text']}.\n\n"
             "| | variant | mass | flex | DFM | interference |\n|---|---|---|---|---|---|\n" + "\n".join(rows)
             + "\n\nPick one on its card and press Apply.")
+
+
+SENSOR_MOCK = '''"""A distance sensor not chosen yet: a mock on its mounting face."""
+from build123d import *
+from gusset import mock
+
+PART = mock("Distance sensor, about 20 x 12 x 10 mm on its mounting face; model not chosen", becomes="bought",
+            mass=0.01)
+
+result = Box(20, 12, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+FRAMES = {"mount": Plane(origin=(0, 0, 0), x_dir=(1, 0, 0), z_dir=(0, 0, -1))}
+'''
+
+
+async def mock_at_selection(call) -> str:
+    """Mock parts: "Mock: ..." with the attach points selected: a mock part joined at the first one."""
+    ok, sel = await call("get_selection", {})
+    refs = sel.get("selection", []) if ok and isinstance(sel, dict) else []
+    if not refs:
+        return "Select where the mock attaches first."
+    r = refs[0]
+    to = {"component": r["component"], "topology": r["topology"], "index": r.get("index")}
+    ok, out = await call("new_mock", {"name": "sensor", "code": SENSOR_MOCK,
+                                      "attach": [{"frame": "mount", "to": to}]})
+    if not ok:
+        return f"new_mock failed: {out}"
+    return (f"Added the mock `sensor` ({out['description']}) on {r['component']}: "
+            f"{' x '.join(f'{v:g}' for v in out['size'])} mm, attach point mount. "
+            f"Assembly: {out['assembly']['summary']['errors']} errors. Lock it down when you choose the sensor.")
 
 
 async def _selected_face(call, kind: str) -> dict | None:
@@ -281,23 +312,6 @@ def main() -> int:
     if "-p" not in argv:
         print("fake claude: only -p and auth status are supported", file=sys.stderr)
         return 2
-    if arg_value(argv, "--input-format") == "stream-json":
-        if os.environ.get("FAKE_CLAUDE_NO_MODELS") == "1":
-            return 2
-        assert "--safe-mode" in argv and "--no-session-persistence" in argv
-        assert arg_value(argv, "--tools") == "" and "--strict-mcp-config" in argv
-        assert json.loads(arg_value(argv, "--mcp-config")) == {"mcpServers": {}}
-        assert "ANTHROPIC_API_KEY" not in os.environ
-        request = json.loads(sys.stdin.read())
-        assert request["type"] == "control_request" and request["request"] == {"subtype": "initialize"}
-        emit({"type": "control_response", "response": {"subtype": "success", "request_id": request["request_id"],
-              "response": {"models": [
-                  {"value": "default", "displayName": "Default (recommended)", "supportedEffortLevels": ["low", "high"]},
-                  {"value": "sonnet", "displayName": "Sonnet", "supportedEffortLevels": ["low", "high", "xhigh"]},
-                  {"value": "opus", "displayName": "Opus", "supportedEffortLevels": ["low", "high", "max"]},
-                  {"value": "haiku", "displayName": "Haiku", "supportsEffort": False},
-              ]}}})
-        return 0
     prompt = sys.stdin.read()
     session = arg_value(argv, "--resume") or str(uuid.uuid4())
     record = {
@@ -307,7 +321,7 @@ def main() -> int:
         "resumed": "--resume" in argv,
         "session_id": session,
     }
-    emit({"type": "system", "subtype": "init", "session_id": session, "model": arg_value(argv, "--model") or "fake-claude",
+    emit({"type": "system", "subtype": "init", "session_id": session, "model": "fake-claude",
           "mcp_servers": [{"name": "gusset", "status": "connected"}],
           "tools": [f"mcp__gusset__{t}" for t in ("list_project", "get_selection", "read_part", "new_part", "edit_part", "regen", "dfm",
                                                     "export", "materials", "define_material", "render_view", "list_assembly",

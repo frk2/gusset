@@ -99,7 +99,9 @@ def test_problems_fire_every_check(tmp_path, kernel, evidence_dir):
     fired = {f["rule"] for f in asm["findings"] if f["severity"] in ("error", "warning")}
     assert fired >= {"assembly.ground", "assembly.joint_target", "assembly.frame_lost", "assembly.limits",
                      "assembly.floating", "assembly.loop", "assembly.interference",
-                     "assembly.motion_interference"}, fired
+                     "assembly.motion_interference", "assembly.mock_unattached"}, fired
+    mock = next(f for f in asm["findings"] if f["rule"] == "assembly.mock_unattached")
+    assert "loose_sensor" in mock["message"] and "mount" in mock["message"]
     loop = next(f for f in asm["findings"] if f["rule"] == "assembly.loop")
     assert loop["measured"] == pytest.approx(5.0)
     motion = next(f for f in asm["findings"] if f["rule"] == "assembly.motion_interference")

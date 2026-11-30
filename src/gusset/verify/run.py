@@ -14,7 +14,9 @@ Steps (each one a pytest group or a direct check):
               allowance, export files, builder enforcement, the example projects' DFM results
   assembly    pose math for every joint type vs hand-computed transforms and build123d's connect_to,
               frames from faces/edges and re-finding them, DOF counts, a passing and a firing
-              fixture for every assembly check, the example assemblies, assembly tools, the BOM
+              fixture for every assembly check, the example assemblies, assembly tools, the BOM; mock parts
+              (examples/mock_demo solves with its two attach points, no maker, DFM or quote, new_mock as one
+              step that rolls back on failure, lock_mock to a bought component and to a made part, undo)
   bridge      bridge context for examples/bridge_demo; every template builds in staging and is DFM
               clean; the FE stiffness estimate against hand-computed cantilevers (within 10 %); apply
               then undo restores every file byte-for-byte; apply leaves nothing floating and no
@@ -200,6 +202,8 @@ def run_provenance(root: Path, out: Path, env: dict[str, str]) -> dict[str, Any]
                 c = e["checks"]
                 note = (f" {e['instances']} components, {e['joints']} joints, {e['dof']} DOF, checks "
                         f"{c['errors']}E/{c['warnings']}W")
+            if e.get("mock"):
+                note += f" ({e['warning']})"
             cases.append({"name": f"{Path(rep['project']).name}::{e['name']}", "status": "passed" if e["ok"] else "failed",
                           "seconds": 0, "message": f"{e.get('tag', '')} {e.get('error', '')}{note}".strip()})
     cases.append({"name": "bad_project::every item rejected", "status": "passed" if neg_errors == neg_total and neg.returncode == 1 else "failed",

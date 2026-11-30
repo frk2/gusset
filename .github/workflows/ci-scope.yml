@@ -5,8 +5,8 @@ on:
     outputs:
       lint:
         value: ${{ jobs.classify.outputs.lint }}
-      verify_os:
-        value: ${{ jobs.classify.outputs.verify_os }}
+      verify:
+        value: ${{ jobs.classify.outputs.verify }}
       linux:
         value: ${{ jobs.classify.outputs.linux }}
       windows:
@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       lint: ${{ steps.diff.outputs.lint }}
-      verify_os: ${{ steps.diff.outputs.verify_os }}
+      verify: ${{ steps.diff.outputs.verify }}
       linux: ${{ steps.diff.outputs.linux }}
       windows: ${{ steps.diff.outputs.windows }}
     steps:

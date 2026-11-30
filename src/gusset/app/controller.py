@@ -22,7 +22,7 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "set_joint_value", "remove", "fasten", "check_assembly", "export_bom", "bridge_context",
                "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
                "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
-               "set_maker", "maker_stock", "maker_quote")
+               "set_maker", "maker_stock", "maker_quote", "new_mock", "lock_mock", "mocks")
 ALIASES = {"history": "history_summary"}
 
 

@@ -266,28 +266,53 @@ def _is_header_safe(node: ast.stmt) -> bool:
     return False
 
 
-def _is_part_assign(node: ast.stmt) -> bool:
+def _header_call(node: ast.stmt) -> str | None:
+    """``"made"`` or ``"mock"`` when ``node`` is ``PART = made(...)`` or ``PART = mock(...)``."""
     if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-        return False
+        return None
     target = node.targets[0]
     if not (isinstance(target, ast.Name) and target.id == "PART"):
-        return False
+        return None
     call = node.value
-    return (
-        isinstance(call, ast.Call)
-        and (
-            (isinstance(call.func, ast.Name) and call.func.id == "made")
-            or (isinstance(call.func, ast.Attribute) and call.func.attr == "made")
+    if not isinstance(call, ast.Call):
+        return None
+    name = call.func.id if isinstance(call.func, ast.Name) else (
+        call.func.attr if isinstance(call.func, ast.Attribute) else None)
+    return name if name in ("made", "mock") else None
+
+
+def _is_part_assign(node: ast.stmt) -> bool:
+    return _header_call(node) is not None
+
+
+def _assigns(tree: ast.Module, name: str, *, top_level: bool = False) -> bool:
+    nodes = tree.body if top_level else ast.walk(tree)
+    return any(
+        isinstance(node, (ast.Assign, ast.AnnAssign))
+        and any(
+            isinstance(t, ast.Name) and t.id == name
+            for t in (node.targets if isinstance(node, ast.Assign) else [node.target])
         )
+        for node in nodes
     )
+
+
+def part_header_kind(source: str) -> str | None:
+    """``"made"`` or ``"mock"``: what a part file's header declares (None when it has none or
+    does not parse). Static, for the UI and tools; the kernel's build is the authority."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    return next((k for k in map(_header_call, tree.body) if k), None)
 
 
 def check_part_source(source: str, *, where: str = "part") -> None:
     """Check a part file without running it.
 
     Raises ``ProvenanceError`` unless the file parses, declares
-    ``PART = made(by=..., process=...)`` at top level before any geometry, and assigns
-    ``result``.
+    ``PART = made(by=..., process=...)`` (or ``PART = mock(...)``) at top level before any
+    geometry, and assigns ``result``. A mock also names its attach points in ``FRAMES``.
     """
     try:
         tree = ast.parse(source, filename=where)
@@ -301,9 +326,11 @@ def check_part_source(source: str, *, where: str = "part") -> None:
     if part_index is None:
         raise ProvenanceError(
             f"{where}: missing provenance header; add `PART = made(by=..., process=...)` at the top of the file"
+            " (or `PART = mock(...)` for a part whose source is not decided yet)"
         )
     call = tree.body[part_index].value
-    if not any(k.arg == "by" for k in call.keywords) and not any(k.arg is None for k in call.keywords):
+    is_mock = _header_call(tree.body[part_index]) == "mock"
+    if not is_mock and not any(k.arg == "by" for k in call.keywords) and not any(k.arg is None for k in call.keywords):
         raise ProvenanceError(
             f"{where}: line {call.lineno}: the provenance header names no maker; add `by=\"<maker>\"` "
             "(oshcut, rmfg, sendcutsend, jlccnc, jlc3dp or homegrown), e.g. "
@@ -312,16 +339,13 @@ def check_part_source(source: str, *, where: str = "part") -> None:
     for node in tree.body[:part_index]:
         if not _is_header_safe(node):
             raise ProvenanceError(
-                f"{where}: line {node.lineno}: the provenance header `PART = made(...)` must come "
-                "before any geometry (only imports and constants may precede it)"
+                f"{where}: line {node.lineno}: the provenance header `PART = {'mock' if is_mock else 'made'}(...)` "
+                "must come before any geometry (only imports and constants may precede it)"
             )
-    assigns_result = any(
-        isinstance(node, (ast.Assign, ast.AnnAssign))
-        and any(
-            isinstance(t, ast.Name) and t.id == "result"
-            for t in (node.targets if isinstance(node, ast.Assign) else [node.target])
-        )
-        for node in ast.walk(tree)
-    )
-    if not assigns_result:
+    if not _assigns(tree, "result"):
         raise ProvenanceError(f"{where}: the part must assign its final shape to `result`")
+    if is_mock and not _assigns(tree, "FRAMES", top_level=True):
+        raise ProvenanceError(
+            f"{where}: a mock part needs at least one attach point: name it in `FRAMES = {{\"mount\": "
+            "Location(...), ...}` (where it meets the rest of the assembly)"
+        )

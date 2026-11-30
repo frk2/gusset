@@ -20,6 +20,8 @@ def provenance_detail(prov: dict[str, Any]) -> str:
     """One line describing where a part comes from, as the tree shows it."""
     if not prov:
         return ""
+    if prov.get("kind") == "mock":
+        return "undecided · " + mock_becomes_text(prov.get("becomes"))
     if prov.get("kind") == "bought":
         lib = prov.get("library")
         if lib:
@@ -90,6 +92,26 @@ def _made_detail(prov: dict[str, Any]) -> str:
     if process == "printed":
         return f"{mat} · {prov.get('technology')} · {prov.get('layer_height')} mm layers"
     return mat
+
+
+def mock_becomes_text(becomes: str | None) -> str:
+    """What a mock part becomes when it is locked down, as the tree and panel say it."""
+    from ..assembly.bom import PROCESS_NAMES
+
+    if becomes in (None, "either"):
+        return "bought or made"
+    if becomes == "bought":
+        return "becomes bought"
+    return f"becomes {PROCESS_NAMES.get(becomes, becomes)}"
+
+
+def mock_chip_html() -> str:
+    """A mock's "Undecided ▾" chip: the process panel's link to Lock down."""
+    from . import theme
+
+    style = (f"border:1px dashed {TAG_COLORS['MOCK']}; border-radius:8px; padding:0 5px; "
+             f"color:{TAG_COLORS['MOCK']}; text-decoration:none; background:{theme.SURFACE}")
+    return f'<a href="mock:lock" style="{style}">Undecided ▾</a>'
 
 
 def tag_html(tag: str) -> str:
@@ -237,7 +259,9 @@ class ModelTree(QTreeWidget):
                                 f"{j['a'].get('label')} ↔ {j['b'].get('label')}")
             self.joint_rows[j["name"]] = row
             self.joint_labels[j["name"]] = self.itemWidget(row, 0)
-        self.assembly_root.setText(0, f"ASSEMBLY  ({len(asm['instances'])} · {asm['dof']['total']} DOF)")
+        mocks = sum(1 for i in asm["instances"] if (i.get("provenance") or {}).get("kind") == "mock")
+        self.assembly_root.setText(0, f"ASSEMBLY  ({len(asm['instances'])} · {asm['dof']['total']} DOF"
+                                      + (f" · {mocks} mock" if mocks else "") + ")")
         self.joints_root.setText(0, f"JOINTS  ({len(asm['joints'])})")
 
     def instance_text(self, name: str) -> str:
@@ -412,6 +436,8 @@ class DfmPanel(QWidget):
 
     findingActivated = Signal(object)  # the finding dict (with refs)
     makerChangeRequested = Signal(str)  # the part whose maker the user wants to change
+    mockLockRequested = Signal(str)  # a mock part to lock down (to a bought component or a made part)
+    mockReviseRequested = Signal(str)  # a mock part to ask the agent to change
     stockRefreshRequested = Signal(str)  # a maker whose stock is not downloaded: Refresh
 
     def __init__(self, parent: QWidget | None = None):
@@ -463,11 +489,17 @@ class DfmPanel(QWidget):
         prov = item.get("provenance") or {}
         tag = prov.get("tag", "")
         made = prov.get("kind") == "made" and prov.get("maker")
+        mock = prov.get("kind") == "mock"
         detail = _made_detail(prov) if made else provenance_detail(prov)
         chip = f"&nbsp;&nbsp;{maker_chip_html(prov, link=item.get('kind') == 'part')}" if made else ""
+        if mock:
+            detail = mock_becomes_text(prov.get("becomes")) + (f" · {prov['mass']:g} kg" if prov.get("mass") else "")
+            chip = f"&nbsp;&nbsp;{mock_chip_html()}" if item.get("ok") else ""
         head = (f'<b style="font-size:13px">{html.escape(item["name"])}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ""}'
                 f'{chip}&nbsp;&nbsp;<span style="color:{MUTE}">{html.escape(detail)}</span>')
         lines = [head]
+        if mock and prov.get("description"):
+            lines.append(f'<span style="color:{MUTE}">{html.escape(prov["description"])}</span>')
         if item.get("ok"):
             m = item.get("metrics") or {}
             size = " × ".join(f"{v:g}" for v in (m.get("bbox") or {}).get("size", []))
@@ -482,12 +514,17 @@ class DfmPanel(QWidget):
             lines.append(f'<span style="color:{AMBER}">⚠ {MISSING_MODEL}: {html.escape(item.get("error") or "")}</span>')
         else:
             kind = item.get("error_kind", "build")
-            label = {"provenance": "provenance error", "builder": "builder error"}.get(kind, "build error")
+            label = {"provenance": "provenance error", "builder": "builder error",
+                     "mock": "mock part error"}.get(kind, "build error")
             err = html.escape(item.get("error") or "").replace("\n", "<br>")
             lines.append(f'<span style="color:{ERROR_COLOR}">✗ {label}: {err}</span>')
             if item.get("traceback"):
                 lines.append(f'<span style="color:{ERROR_COLOR}; font-family:monospace">'
                              f'{html.escape(item["traceback"]).replace(chr(10), "<br>")}</span>')
+        if mock and item.get("ok"):
+            attach = ", ".join(item.get("frames") or {})
+            lines.append(f'<span style="color:{MUTE}">attach points: {html.escape(attach)}</span>&nbsp;&nbsp;'
+                         '<a href="mock:lock">Lock down…</a>&nbsp;&nbsp;<a href="mock:revise">Ask agent to revise</a>')
         for warning in item.get("warnings", []):
             lines.append(f'<span style="color:{WARN}">⚠ {html.escape(warning)}</span>')
         if item.get("dfm_error"):
@@ -555,6 +592,10 @@ class DfmPanel(QWidget):
     def _on_link(self, href: str) -> None:
         if href == "maker:change" and self.item is not None:
             self.makerChangeRequested.emit(self.item["name"])
+        elif href == "mock:lock" and self.item is not None:
+            self.mockLockRequested.emit(self.item["name"])
+        elif href == "mock:revise" and self.item is not None:
+            self.mockReviseRequested.emit(self.item["name"])
         elif href.startswith("stock:refresh:"):
             self.stockRefreshRequested.emit(href.split(":", 2)[2])
 

@@ -72,6 +72,13 @@ def event_scope(event: str, payload: dict) -> frozenset[str]:
     except subprocess.CalledProcessError:
         print("Comparison base or diff unavailable. Running all checks.")
         return ALL
+    if "README.md" in paths:
+        # Prose edits are docs-only, but Hatch reads this file as project metadata.
+        try:
+            Path("README.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            print("README.md is missing or unreadable as build metadata. Running all checks.")
+            return ALL
     return frozenset().union(*(path_scope(path) for path in paths))
 
 

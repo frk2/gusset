@@ -112,6 +112,11 @@ class GitEventTest(unittest.TestCase):
         self.commit()
         self.assertEqual(self.push(old_head), WINDOWS | {"lint"})
 
+    def test_deleted_readme_is_a_missing_build_input(self):
+        self.git("rm", "-q", "README.md")
+        self.commit()
+        self.assertEqual(self.pr(), ALL)
+
     def test_missing_baseline_and_full_release_triggers(self):
         self.assertEqual(self.pr("bogus"), ALL)
         self.assertEqual(self.pr("a" * 40), ALL)

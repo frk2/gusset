@@ -38,6 +38,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVB
 
 from ..vendors.base import Vendor
 from .panels import MUTE
+from .theme import ACCENT, BORDER, CHROME, DISABLED, ERROR, OK, SURFACE_ALT
 
 STEP_SUFFIXES = (".step", ".stp")
 _PROFILES: dict[str, QWebEngineProfile] = {}
@@ -108,7 +109,7 @@ def profile_for(vendor_id: str) -> QWebEngineProfile:
 def _link_button(text: str) -> QPushButton:
     b = QPushButton(text)
     b.setFlat(True)
-    b.setStyleSheet("QPushButton { color:#2f6fde; padding:2px 4px; border:0; } QPushButton:disabled { color:#b8b5ad; }")
+    b.setStyleSheet(f"QPushButton {{ color:{ACCENT}; padding:2px 4px; border:0; }} QPushButton:disabled {{ color:{DISABLED}; }}")
     return b
 
 
@@ -130,7 +131,7 @@ class VendorBrowser(QWidget):
         lay.setSpacing(0)
         bar = QWidget()
         bar.setObjectName("browserBar")
-        bar.setStyleSheet("QWidget#browserBar { background:#f4f2ee; border-bottom:1px solid #dcd8cf; }")
+        bar.setStyleSheet(f"QWidget#browserBar {{ background:{CHROME}; border-bottom:1px solid {BORDER}; }}")
         row = QHBoxLayout(bar)
         row.setContentsMargins(6, 3, 6, 3)
         self.back = QPushButton("←")
@@ -153,7 +154,7 @@ class VendorBrowser(QWidget):
                            "download here and imports them into this project.")
         self.note.setObjectName("browserNote")
         self.note.setWordWrap(True)
-        self.note.setStyleSheet(f"color:{MUTE}; font-size:11px; padding:3px 8px; background:#faf9f6")
+        self.note.setStyleSheet(f"color:{MUTE}; font-size:11px; padding:3px 8px; background:{SURFACE_ALT}")
         lay.addWidget(self.note)
         self.view = QWebEngineView()
         self.profile = profile_for(vendor.id)
@@ -200,7 +201,7 @@ class VendorBrowser(QWidget):
         self.forward.setEnabled(self.view.history().canGoForward())
 
     def show_status(self, text: str, error: bool = False) -> None:
-        self.status.setStyleSheet(f"font-size:11px; padding:3px 8px; color:{'#b3261e' if error else '#3d7a3a'}")
+        self.status.setStyleSheet(f"font-size:11px; padding:3px 8px; color:{ERROR if error else OK}")
         self.status.setText(text)
         self.status.setVisible(bool(text))
         self.message.emit(text)

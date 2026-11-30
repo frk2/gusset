@@ -22,6 +22,9 @@ prepare_qt_platform()
 # the in-app vendor browser blocks (and records) any request to McMaster in tests: pages come from
 # local stand-ins (GUSSET_BROWSER_REWRITE), never mcmaster.com
 os.environ.setdefault("GUSSET_BROWSER_BLOCK", "mcmaster.com")
+# transitions (camera glides, fades) are instant unless a test turns them on, so a capture or a click
+# right after a view change sees the final view
+os.environ.setdefault("GUSSET_REDUCED_MOTION", "1")
 
 REPO = Path(__file__).resolve().parents[1]
 EXAMPLE = REPO / "examples" / "demo_bracket"

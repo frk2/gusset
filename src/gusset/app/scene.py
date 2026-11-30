@@ -9,6 +9,7 @@ from OCP.gp import gp_Trsf, gp_Vec
 from OCP.TopoDS import TopoDS_Shape
 
 from ..geometry import bbox
+from .theme import CURRENT
 
 # Tag colours follow the design mockups (Scratchpad "Gusset — design & mockups").
 TAG_COLORS = {
@@ -28,8 +29,8 @@ BODY_COLORS = {
     "PRINTED": (0.93, 0.68, 0.35),
     "BOUGHT": (0.62, 0.61, 0.58),
 }
-ACCENT = (0.184, 0.435, 0.871)  # #2f6fde
-HOVER = (0.48, 0.66, 0.98)
+ACCENT = CURRENT.select  # selected bodies, faces and edges
+HOVER = CURRENT.hover
 LAYOUT_GAP = 15.0
 
 

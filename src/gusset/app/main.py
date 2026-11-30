@@ -19,12 +19,14 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from ..project import find_project_root
+    from . import theme
     from .window import MainWindow
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Gusset")
     app.setOrganizationName("Gusset")
     app.setStyle("Fusion")
+    theme.apply(app)
     window = MainWindow()
     window.show()
     root = None

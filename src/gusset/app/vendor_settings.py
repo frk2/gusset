@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from .. import vendors
 from ..vendors.base import Vendor, VendorError
 from .panels import MUTE
+from .theme import ERROR
 
 
 class VendorPage(QWidget):
@@ -110,7 +111,7 @@ class VendorPage(QWidget):
     def _show_status(self, text: str | None = None, error: bool = False) -> None:
         if text is None:
             text = self.vendor.status().get("text", "")
-        self.status.setStyleSheet(f"color:{'#b3261e' if error else MUTE}")
+        self.status.setStyleSheet(f"color:{ERROR if error else MUTE}")
         self.status.setText(text)
 
     def save(self) -> None:
@@ -169,7 +170,7 @@ class VendorSettingsDialog(QDialog):
         if errors:
             err = QLabel("Addons that did not load: " + "; ".join(f"{e['entry_point']} ({e['error']})" for e in errors))
             err.setWordWrap(True)
-            err.setStyleSheet("color:#b3261e; font-size:11px")
+            err.setStyleSheet(f"color:{ERROR}; font-size:11px")
             lay.addWidget(err)
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Close)
         box.accepted.connect(self._save)

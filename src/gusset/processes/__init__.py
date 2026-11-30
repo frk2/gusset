@@ -2,7 +2,7 @@
 
 Every made part is built with its declared process's builder::
 
-    PART = made(process=SheetMetal(material="5052-H32", thickness=2))
+    PART = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2))
     sm = PART.builder()          # SheetMetalBuilder
     ...
     result = sm.part()

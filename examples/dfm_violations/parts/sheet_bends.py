@@ -10,7 +10,7 @@ sheet.flat_pattern (info).
 from build123d import *
 from gusset import SheetMetal, made
 
-PART = made(process=SheetMetal(material="5052-H32", thickness=1.85, bend_radius=2.0))
+PART = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=1.85, bend_radius=2.0))
 
 sm = PART.builder()
 base = sm.base_flange(Rectangle(80, 50))

@@ -1,0 +1,25 @@
+# The Homegrown shop tests use (GUSSET_HOMEGROWN, set in tests/conftest.py), so no test reads the
+# user's own shop: a mill, a lathe, a printer, a brake, a cutter and a tube bender.
+[[machine]]
+id = "tormach"
+template = "tormach_pcnc_1100"
+
+[[machine]]
+id = "lathe"
+template = "jet_ghb_1340a"
+
+[[machine]]
+id = "printer"
+template = "prusa_mk4"
+
+[[machine]]
+id = "brake"
+template = "box_brake_48"
+
+[[machine]]
+id = "plasma"
+template = "plasma_table_4x4"
+
+[[machine]]
+id = "bender"
+template = "tube_bender_manual"

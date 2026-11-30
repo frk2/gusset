@@ -341,7 +341,7 @@ class SheetMetalBuilder(ProcessBuilder):
         super().__init__(part)
         p: SheetMetal = self.process
         self.t = float(p.thickness)
-        self.limits = data.sheet_limits(p.material, self.t)
+        self.limits = data.sheet_limits(p.material, self.t, self.maker_id)
         self.k = float(p.k_factor) if p.k_factor is not None else float(self.limits["k_factor"])
         self.default_radius = float(p.bend_radius) if p.bend_radius is not None else float(self.limits["min_radius"])
         self.base: Region | None = None
@@ -610,6 +610,7 @@ class SheetMetalBuilder(ProcessBuilder):
             "default_inside_radius": self.default_radius,
             "gauge": (self.limits["gauge"] or {}).get("label"),
             "stock": (self.limits["gauge"] or {}).get("stock"),
+            "maker": self.maker_id,
             "regions": [r.name for r in self.regions],
             "flat_size": [w, h],
             "bends": self.bend_table(),
@@ -715,6 +716,27 @@ class SheetMetalBuilder(ProcessBuilder):
                 out.append(f)
         return out
 
+    def _shop_checks(self, maker) -> list[Finding]:
+        out = super()._shop_checks(maker)
+        if out or not self.bends:
+            return out
+        brakes = maker.machines("brake")
+        if not brakes:
+            return [Finding("maker.capability", "error",
+                            f"your Homegrown shop has no brake for this part's {len(self.bends)} bend(s); add one "
+                            "in Settings -> Manufacturers -> Homegrown, make the part flat, or choose another maker",
+                            measured="no brake", unit="")]
+        longest = max(b.width for b in self.bends)
+        if not any(float(b.get("width", 1e9)) >= longest - 1e-6 and float(b.get("max_thickness", 1e9)) >= self.t - 1e-6
+                   for b in brakes):
+            best = max(brakes, key=lambda b: float(b.get("width", 0)))
+            out.append(Finding("maker.size", "error",
+                               f"no brake in your shop bends {fmt(self.t)} mm over {fmt(round(longest, 1))} mm "
+                               f"({best.get('name')}: {fmt(float(best.get('width', 0)))} mm, "
+                               f"<= {fmt(float(best.get('max_thickness', 0)))} mm)",
+                               measured=round(longest, 3), limit=float(best.get("width", 0))))
+        return out
+
     def _dfm(self) -> list[Finding]:
         t = self.t
         lim = self.limits
@@ -753,18 +775,26 @@ class SheetMetalBuilder(ProcessBuilder):
                                f"{len(bad)} face(s) are not {fmt(t)} mm from the opposite side; a sheet metal part "
                                "is one uniform thickness", measured=worst, limit=t, faces=bad))
 
-        # stock gauge
+        # stock gauge (at the part's maker)
+        sev = self.stock_severity()
+        at = f" at {self.maker.name}" if self.maker else ""
         if lim["gauges"] and lim["gauge"] is None:
             near = min(lim["gauge_rows"], key=lambda g: abs(g["t"] - t))
             label = f" ({near['label']})" if near.get("label") else ""
-            out.append(Finding("sheet.gauge", "warning",
-                               f"{fmt(t)} mm is not a stock gauge of {lim['material']}; nearest is "
+            out.append(Finding("sheet.gauge", sev,
+                               f"{fmt(t)} mm is not a stock gauge of {lim['material']}{at}; nearest is "
                                f"{fmt(near['t'])} mm{label}", measured=t, limit=near["t"]))
-        elif lim["material"] and not lim["gauges"]:
-            out.append(Finding("sheet.gauge", "warning",
-                               f"{lim['material']} has no sheet stock in Gusset's data (OSH Cut and the project's "
-                               "materials.toml); define the gauge in materials.toml if you can source it",
-                               measured=t, unit="mm"))
+        elif not lim["gauges"] and (lim["material"] or self.strict):
+            where = (f"{self.maker.name} stocks no {lim['material'] or self.process.material} sheet"
+                     if self.strict else
+                     f"{lim['material']} has no sheet stock in Gusset's data{at} (the makers' stock and the "
+                     "project's materials.toml); define the gauge in materials.toml if you can source it")
+            if self.strict:
+                others = sorted({m for m in data.material(self.process.material)[1].get("makers", [])
+                                 if m != self.maker_id})
+                where += f" (stocked by: {', '.join(others)})" if others else ""
+            where = self.stock_missing() or where
+            out.append(Finding("sheet.gauge", sev, where, measured=t, unit="mm", action=self.stock_action()))
 
         if self.bends and not lim["bendable"]:
             g = lim["gauge"]
@@ -775,8 +805,19 @@ class SheetMetalBuilder(ProcessBuilder):
                                faces=geom.unique([f for b in self.bends for f in self._bend_faces(b)])))
 
         min_r = float(lim["min_radius"])
+        max_angle, max_len = lim.get("max_angle"), lim.get("max_bend_length")
         for bend in self.bends:
             faces = self._bend_faces(bend)
+            if max_angle and bend.angle > float(max_angle) + 1.0:  # 1 deg for CAD noise, as RMFG allows
+                out.append(Finding("sheet.bend_angle", "error",
+                                   f"{bend.name}: {fmt(bend.angle)} deg is past {self.maker_label()}'s "
+                                   f"{fmt(float(max_angle))} deg maximum for {fmt(t)} mm sheet",
+                                   measured=bend.angle, limit=float(max_angle), unit="deg", faces=faces))
+            if max_len and bend.width > float(max_len) + 1e-6:
+                out.append(Finding("sheet.bend_length", "error",
+                                   f"{bend.name}: the bend line is {fmt(round(bend.width, 2))} mm long; "
+                                   f"{self.maker_label()} bends at most {fmt(float(max_len))} mm in {fmt(t)} mm sheet",
+                                   measured=round(bend.width, 3), limit=float(max_len), faces=faces))
             if bend.radius < min_r - 1e-6:
                 out.append(Finding("sheet.bend_radius", "error",
                                    f"{bend.name}: inside radius {fmt(bend.radius)} mm is below the {fmt(min_r)} mm "
@@ -814,8 +855,10 @@ class SheetMetalBuilder(ProcessBuilder):
 
         # holes
         min_hole, min_hole_rec = float(lim["min_hole"]), float(lim["min_hole_rec"])
-        h2b = lim["hole_to_bend_factor"] * t
-        h2e = lim["hole_to_edge_factor"] * t
+        h2b = float(lim["hole_to_bend"])
+        h2b_why = (f"{self.maker_label()}'s minimum" if lim.get("hole_to_bend_from_data")
+                   else f"{fmt(lim['hole_to_bend_factor'])} t")
+        h2e = float(lim["hole_to_edge"])
         for region in self.regions:
             lines = region.bend_lines()
             final = region.final()
@@ -846,7 +889,7 @@ class SheetMetalBuilder(ProcessBuilder):
                     if dist < h2b - 1e-6:
                         out.append(Finding("sheet.hole_to_bend", "error",
                                            f"{region.name}: Ø{fmt(hole.diameter)} hole is {fmt(dist)} mm from "
-                                           f"{bend.name}'s bend line; keep {fmt(h2b)} mm (2.5 t) or it distorts",
+                                           f"{bend.name}'s bend line; keep {fmt(h2b)} mm ({h2b_why}) or it distorts",
                                            measured=dist, limit=h2b, faces=hole_faces + self._bend_faces(bend)))
                 free = [e for e in outer_edges if not self._on_bend_line(e, lines)]
                 if free:
@@ -862,8 +905,19 @@ class SheetMetalBuilder(ProcessBuilder):
                     if dist < h2b - 1e-6:
                         out.append(Finding("sheet.hole_to_bend", "error",
                                            f"{region.name}: a cut-out is {fmt(dist)} mm from {bend.name}'s bend line; "
-                                           f"keep {fmt(h2b)} mm (2.5 t)", measured=dist, limit=h2b,
+                                           f"keep {fmt(h2b)} mm ({h2b_why})", measured=dist, limit=h2b,
                                            faces=self._bend_faces(bend)))
+
+        blank = lim.get("max_blank")
+        if blank:
+            fw, fh = self.flat_size()
+            if not self._fits([fw, fh], list(blank)):
+                out.append(Finding("sheet.blank_size", "error",
+                                   f"the flat blank is {fmt(round(fw, 1))} x {fmt(round(fh, 1))} mm; "
+                                   f"{self.maker_label()}'s largest {fmt(t)} mm sheet part is "
+                                   f"{fmt(blank[0])} x {fmt(blank[1])} mm",
+                                   measured=f"{fmt(round(fw, 1))} x {fmt(round(fh, 1))}",
+                                   limit=f"{fmt(blank[0])} x {fmt(blank[1])}"))
 
         if self.bends:
             overlap = self.flat_overlap()

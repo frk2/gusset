@@ -4,7 +4,7 @@ Part files import their provenance helpers from here and build with their proces
 builder::
 
     from gusset import made, Machined
-    PART = made(process=Machined(material="6061-T6", stock=(60, 40, 6)))
+    PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(60, 40, 6)))
     m = PART.builder()
     ...
     result = m.part()
@@ -25,7 +25,7 @@ from .provenance import (
     made,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.6.0"
 
 _LAZY = {
     "SheetMetalBuilder": "gusset.processes.sheet",

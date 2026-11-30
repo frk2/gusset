@@ -28,7 +28,7 @@ def test_runtime_error_in_part_is_reported(kernel, demo_project):
     p = demo_project / "parts" / "broken.py"
     p.write_text(
         "from build123d import *\nfrom gusset import made, Printed\n"
-        "PART = made(process=Printed(material='PLA'))\nresult = Box(1, 1, 1) / 0\n"
+        "PART = made(by='homegrown', process=Printed(material='PLA'))\nresult = Box(1, 1, 1) / 0\n"
     )
     out = kernel.build(demo_project, parts=["broken"])
     item = out["items"][0]
@@ -41,7 +41,7 @@ def test_print_output_does_not_break_protocol(kernel, demo_project):
     p = demo_project / "parts" / "chatty.py"
     p.write_text(
         "from build123d import *\nfrom gusset import made, Printed\n"
-        "PART = made(process=Printed(material='PLA'))\nprint('hello from the part')\n"
+        "PART = made(by='homegrown', process=Printed(material='PLA'))\nprint('hello from the part')\n"
         "p = PART.builder()\np.solid(Box(1, 2, 3))\nresult = p.part()\n"
     )
     item = kernel.build(demo_project, parts=["chatty"])["items"][0]

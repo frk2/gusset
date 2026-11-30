@@ -16,7 +16,6 @@ from __future__ import annotations
 import base64
 import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -24,12 +23,14 @@ from typing import Any
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from ..runtime import child_env, module_command
 from .control import ENV_ADDRESS, ENV_TOKEN, ControlClient
 
 INSTRUCTIONS = (
     "Gusset CAD project tools. Parts are build123d files with a provenance header "
-    "(PART = made(process=...)) built with their process's builder (PART.builder()); every build runs "
-    "the process's DFM rules. assembly.py places component instances and connects them with joints "
+    "(PART = made(by=<maker>, process=...)) built with their process's builder (PART.builder()); every build runs "
+    "the process's DFM rules with the maker's stock, tooling and limits. Makers: makers, compare_makers, "
+    "set_maker, maker_stock (each maker's stock age; refresh only when the user asks or it is missing). assembly.py places component instances and connects them with joints "
     "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only. "
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
@@ -82,11 +83,14 @@ def render_offscreen(root: Path, view: str, width: int, height: int,
             spec.write_text(json.dumps(ghost), encoding="utf-8")
             extra += ["--ghost", str(spec)]
         proc = subprocess.run(
-            [sys.executable, "-m", "gusset.render", str(root), "--out", str(out), "--view",
-             "iso" if view == "current" else view, "--width", str(width), "--height", str(height), *extra],
+            module_command("gusset.render", str(root), "--out", str(out), "--view",
+                           "iso" if view == "current" else view, "--width", str(width), "--height", str(height),
+                           *extra),
             capture_output=True,
             text=True,
             timeout=300,
+            env=child_env(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode != 0 or not out.is_file():
             raise RuntimeError(f"offscreen render failed: {proc.stderr.strip()[-800:]}")
@@ -135,7 +139,7 @@ def build_server(backend=None) -> MCPServer:
     @server.tool(structured_output=True)
     def new_part(name: str, code: str) -> dict[str, Any]:
         """Create parts/<name>.py and build it. The code starts with its provenance header
-        `PART = made(process=...)`, builds with that process's builder (`b = PART.builder()`) and
+        `PART = made(by=<maker>, process=...)`, builds with that process's builder (`b = PART.builder()`) and
         assigns `result = b.part()`. Returns build status, errors, metrics and the DFM summary
         (errors, warnings, info and each finding)."""
         return call("new_part", name=name, code=code)
@@ -169,13 +173,53 @@ def build_server(backend=None) -> MCPServer:
         return call("export", part=part, kind=kind)
 
     @server.tool(structured_output=True)
-    def materials(query: str = "", process: str | None = None) -> dict[str, Any]:
+    def materials(query: str = "", process: str | None = None, maker: str | None = None) -> dict[str, Any]:
         """Look up materials and their stock before you pick a thickness or tube size. process:
-        sheet_metal, tube, machined, turned or printed. Returns each material's name (use it in the
-        process), family and, for sheet metal and tube, its stock: OSH Cut's sheet gauges (thickness,
-        bendable, bend radius, K-factor, minimum flange) and tubes (round/square/rectangular size,
-        wall, bend tooling radius and minimum straight), plus anything the project defines."""
-        return call("materials", query=query, process=process)
+        sheet_metal, tube, machined, turned or printed; maker: oshcut, rmfg, sendcutsend, jlccnc, jlc3dp
+        or homegrown keeps that maker's stock (and the materials it machines or prints). Returns each
+        material's name (use it in the process), family, the makers that stock it and, for sheet metal
+        and tube, the stock rows with their maker: sheet gauges (thickness, bendable, bend radius,
+        K-factor, minimum flange, hole-to-bend) and tubes (round/square/rectangular size, wall, bend
+        tooling radius and minimum straight), plus anything the project defines."""
+        return call("materials", query=query, process=process, maker=maker)
+
+    @server.tool(structured_output=True)
+    def makers() -> dict[str, Any]:
+        """The manufacturers a made part can name in made(by=...): each one's processes, location,
+        where it ships, lead time, how a price is had (live API or quote on its site), its data's date
+        and terms; Homegrown's machines (the user's shop). Also the project's allowed makers, its default
+        maker per process and its ship-to country."""
+        return call("makers")
+
+    @server.tool(structured_output=True)
+    def compare_makers(part: str | None = None, process: str | None = None, material: str | None = None,
+                       thickness: float | None = None, profile: str | None = None, size: Any = None,
+                       wall: float | None = None, technology: str | None = None,
+                       makers: list[str] | None = None) -> dict[str, Any]:
+        """Rank the makers for a part. Before geometry give process and material (and thickness for
+        sheet metal, profile/size/wall for tube, technology for printed): each maker's stock, tooling,
+        lead time, quote, shipping and import duty. With part=<name> Gusset builds the part at every maker
+        (in staging; parts/ does not change) and adds each one's real DFM errors and warnings. verdict:
+        ok (makes it), check (makes it; read the notes), no (cannot). Best first."""
+        return call("compare_makers", part=part, process=process, material=material, thickness=thickness,
+                    profile=profile, size=size, wall=wall, technology=technology, makers=makers)
+
+    @server.tool(structured_output=True)
+    def set_maker(part: str, maker: str) -> dict[str, Any]:
+        """Change who makes a part (its header's made(by=...)) as one undoable step and rebuild it. The
+        new maker's stock and tooling define the part, so DFM (and a sheet part's flat pattern) can change:
+        report the DFM before and after. Only when the user agreed to the change."""
+        return call("set_maker", part=part, maker=maker)
+
+    @server.tool(structured_output=True)
+    def maker_stock(action: str = "status", maker: str | None = None, user_asked: bool = False) -> dict[str, Any]:
+        """Each maker's stock as Gusset has it on this machine: state (up to date, stale, not downloaded,
+        failed with the reason, curated), source URL, last updated and age, counts. action="refresh" downloads
+        it from the maker's public source (maker=<id>, or every maker when omitted), rebuilds the project when a
+        maker its parts use changed, and reports gauges that changed. Refresh ONLY when the user asked you to
+        (then pass user_asked=true) or when a maker's stock is "not downloaded"; never to retry a failure on
+        your own."""
+        return call("maker_stock", action=action, maker=maker, user_asked=user_asked)
 
     @server.tool(structured_output=True)
     def define_material(name: str, family: str | None = None, processes: list[str] | None = None,

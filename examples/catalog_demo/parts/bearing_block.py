@@ -4,7 +4,7 @@ from build123d import *
 from gusset import Machined, made
 
 PART = made(
-    process=Machined(material="6061-T6", stock=(40, 46, 20), min_tool_diameter=6),
+    by="jlccnc", process=Machined(material="6061-T6", stock=(40, 46, 20), min_tool_diameter=6),
     description="Bearing block for two 608 bearings, 30 mm above the rail",
 )
 

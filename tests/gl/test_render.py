@@ -104,3 +104,33 @@ def test_assembly_renders_posed(evidence_dir, qtbot, tmp_path):
     ia, ib = QImage(a), QImage(b)
     diff = sum(1 for y in range(0, 480, 4) for x in range(0, 640, 4) if ia.pixelColor(x, y) != ib.pixelColor(x, y))
     assert diff > 200, diff  # the arm moved
+
+
+def test_metal_finish(hidden_viewer, evidence_dir):
+    """Bodies shade physically based under the studio environment: a machined aluminium sphere
+    reflects it (a wide range of tones, a highlight), a printed PETG one is matte and orange."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
+    from OCP.gp import gp_Pnt
+
+    from gusset.app.scene import SceneItem
+
+    core = hidden_viewer.core
+    assert core.pbr, "PBR shading is unavailable on this driver"
+    assert core.view.IsImageBasedLighting()
+    items = [SceneItem(name=name, kind="part", tag=tag, shape=BRepPrimAPI_MakeSphere(gp_Pnt(0, 0, 0), 20).Shape(),
+                       provenance={"kind": "made", "material": material})
+             for name, tag, material in (("alu", "MACHINED", "6061-T6"), ("petg", "PRINTED", "PETG"))]
+    for item in items:
+        hidden_viewer.set_items([item], fit=True)
+        core.set_view("iso")
+        out = core.render_png(evidence_dir / f"render-finish-{item.name}.png", 320, 320)
+        img = QImage(str(out))
+        tones = [img.pixelColor(x, y) for y in range(120, 200, 4) for x in range(120, 200, 4)]
+        values = sorted(c.value() for c in tones)
+        spread = values[-1] - values[0]
+        if item.name == "alu":
+            assert spread > 60, spread  # reflections, not one flat tone
+            assert max(c.saturation() for c in tones) < 40  # grey metal, not a tinted plastic
+        else:
+            orange = tones[len(tones) // 2]
+            assert orange.red() > orange.blue() + 60, orange.name()

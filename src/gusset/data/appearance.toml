@@ -1,0 +1,125 @@
+# How parts look in the viewer: physically based finishes (base colour, metalness, roughness).
+#
+# The viewer shades every body with OCCT's PBR model, lit by a studio environment (see
+# app/look.py). A made part takes the finish of its material (`[material]` by canonical name,
+# else `[family]` by the material's family from materials.toml); a bought part takes the finish
+# of its catalog family (`[catalog]` by family id, else by the family's category); anything else
+# (an imported STEP, a material no data lists) takes `default`.
+#
+# color: base colour, linear RGB 0..1 (for a metal, its reflectance). metallic: 0 for a
+# dielectric (plastic, paint, rubber), 1 for a bare metal. roughness: 0 is a mirror, 1 is fully
+# matte. Values follow common PBR reference charts for the bare material, nudged for how a part
+# usually arrives (mill finish sheet, machined stock, plated hardware).
+
+default = "steel"
+
+[finish.aluminum]  # mill finish sheet, machined 6061
+color = [0.91, 0.92, 0.92]
+metallic = 1.0
+roughness = 0.32
+
+[finish.anodized]  # clear anodized extrusion: duller, slightly grey
+color = [0.78, 0.79, 0.80]
+metallic = 1.0
+roughness = 0.45
+
+[finish.stainless]
+color = [0.67, 0.64, 0.60]
+metallic = 1.0
+roughness = 0.24
+
+[finish.steel]  # bare or ground carbon steel
+color = [0.56, 0.57, 0.58]
+metallic = 1.0
+roughness = 0.34
+
+[finish.polished_steel]  # bearing races, ground shafts
+color = [0.62, 0.62, 0.62]
+metallic = 1.0
+roughness = 0.14
+
+[finish.zinc]  # zinc plated hardware
+color = [0.70, 0.72, 0.74]
+metallic = 1.0
+roughness = 0.38
+
+[finish.black_oxide]  # alloy socket screws, collars
+color = [0.10, 0.10, 0.11]
+metallic = 1.0
+roughness = 0.42
+
+[finish.brass]
+color = [0.91, 0.78, 0.42]
+metallic = 1.0
+roughness = 0.28
+
+[finish.copper]
+color = [0.95, 0.64, 0.54]
+metallic = 1.0
+roughness = 0.28
+
+[finish.nickel]
+color = [0.66, 0.61, 0.53]
+metallic = 1.0
+roughness = 0.26
+
+[finish.black_paint]  # a stepper motor's can
+color = [0.035, 0.035, 0.04]
+metallic = 0.0
+roughness = 0.45
+
+[finish.plastic]  # a printed or moulded part
+color = [0.80, 0.42, 0.10]
+metallic = 0.0
+roughness = 0.55
+
+[finish.delrin]
+color = [0.86, 0.85, 0.82]
+metallic = 0.0
+roughness = 0.40
+
+[finish.rubber]
+color = [0.03, 0.03, 0.03]
+metallic = 0.0
+roughness = 0.75
+
+# Material family (materials.toml) -> finish.
+[family]
+aluminum = "aluminum"
+stainless = "stainless"
+steel = "steel"
+brass = "brass"
+copper = "copper"
+nickel = "nickel"
+plastic = "plastic"
+
+# Canonical material name -> finish, over its family's.
+[material]
+Delrin = "delrin"
+
+# Catalog family id or category (catalog.toml) -> finish. A family id wins over its category.
+[catalog]
+bearing = "polished_steel"
+screw = "black_oxide"
+set_screw = "black_oxide"
+nut = "zinc"
+washer = "zinc"
+insert = "brass"
+o_ring = "rubber"
+retaining_ring = "black_oxide"
+shaft_key = "steel"
+gear = "steel"
+sprocket = "steel"
+coupler = "aluminum"
+collar = "black_oxide"
+bushing = "aluminum"
+pipe = "steel"
+flange = "steel"
+thread = "steel"
+extrusion = "anodized"
+motor = "black_paint"
+shaft = "polished_steel"
+pem = "zinc"
+hex_bolt = "zinc"
+pan_head = "zinc"
+heat_set = "brass"

@@ -21,7 +21,11 @@ uv run gusset examples/demo_bracket        # the app
 uv run python -m gusset.render examples/demo_bracket --out view.png   # offscreen render
 uv run python -m gusset.validate examples/demo_bracket --build        # provenance check
 uv run gusset-mcp                          # MCP server alone (uses GUSSET_PROJECT or cwd)
+uv run --group package python packaging/build.py   # the installed (frozen) app in dist/gusset
 ```
+
+Installers (Windows Inno Setup, Ubuntu .deb and AppImage), the release workflow and the frozen app's rules:
+`docs/packaging.md`. Licenses of everything the installers ship: `docs/licenses.md`.
 
 On Linux the app uses Qt's xcb platform (OCCT renders into an X11 window), so
 under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
@@ -33,11 +37,16 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
   Add `--gpu` on a machine with a GPU and `--live` to run a real agent turn over the signed-in
   Claude Code subscription. See `.claude/skills/gusset-verify/SKILL.md`.
 - Linux without a display: `xvfb-run -a -s "-screen 0 1920x1080x24" uv run gusset-verify`.
+- `uv run gusset-verify --only package --package` - the frozen build's smoke test and bundle check (Linux;
+  builds dist/gusset with `uv sync --group package` when missing).
 - `uv run ruff check .` - lint.
 - Geometry goldens live in `tests/golden/`; after an intended change regenerate with
   `GUSSET_UPDATE_GOLDEN=1 uv run pytest tests/geometry` and say so in the PR.
-- CI (`.github/workflows/ci.yml`) runs `gusset-verify` on ubuntu-latest (Xvfb + Mesa llvmpipe) and
-  windows-latest (Mesa llvmpipe `opengl32.dll`). The `gpu` and `live` checks run only on a workstation.
+- CI runs `gusset-verify` on ubuntu-latest (Xvfb + Mesa llvmpipe) and windows-latest (Mesa llvmpipe
+  `opengl32.dll`) when app or verification inputs change. The lightweight scope jobs report what
+  ran or was skipped. The routing rules and their tests live in `.github/ci/`; run
+  `python3 -m unittest discover -s .github/ci -v` after editing them. The `gpu` and `live` checks run
+  only on a workstation.
 
 ## Layout
 
@@ -45,9 +54,15 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 src/gusset/
   provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed, component.toml schema
   processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader
-  data/             DFM limits: materials, OSH Cut sheet/tube stock (stock_oshcut.toml), factors, PEM, tools,
-                    threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws)
-scripts/oshcut_stock.py  regenerates data/stock_oshcut.toml from OSH Cut's public catalog (run by hand)
+  data/             DFM limits: materials, makers (makers.toml), JLCCNC's curated sheet limits (jlccnc.toml; no
+                    maker's stock ships), Homegrown machine templates (machines.toml), factors, PEM, tools,
+                    threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws);
+                    viewer finishes (appearance.toml)
+  makers/           manufacturers: the Maker interface (base.py), registry (built-ins + entry points), Homegrown
+                    shops (homegrown.py), compare_makers (compare.py), every maker's stock downloaded on the
+                    user's machine (stock/: one StockSource per maker, the HTTP client, state, refresh), service
+                    tools (tools.py), CLI (python -m gusset.makers)
+scripts/stock_snapshot.py refreshes the test snapshots in tests/fixtures/stock/ from the makers (run by hand)
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
   project.py        project folder format (and staging overlays), static part-header checks
   history.py        project history: undoable steps over several files, byte-for-byte
@@ -65,28 +80,49 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   kernel/           worker process (runner.py, worker.py) and its client
   service.py        project operations shared by the app and the MCP tools
   agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel
-  app/              Qt window (layout A), OCCT viewer (ghosts), panels, assembly panels (checks, joints, Mate),
-                    bridge panels (selection bar, variant cards), components panel (Ctrl+Shift+K), in-app
-                    vendor browser (Qt WebEngine) and Settings → Vendors, agent panel, controller
+  app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
+                    assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
+                    panel (Ctrl+Shift+K), in-app vendor browser (Qt WebEngine) and Settings → Vendors, maker dialog and
+                    Settings → Manufacturers (maker_dialog.py), agent panel, controller, theme (theme.py: Ubuntu
+                    orange on Linux, classic blue elsewhere) and transitions (motion.py)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
+  runtime.py        checkout vs installed (frozen) build: child-process commands (-m), the user's environment
+                    for other programs, bundled examples and licenses
+  smoke.py          smoke test of a build (the release workflow runs it on each installed app)
   verify/run.py     gusset-verify
+packaging/          PyInstaller spec and build (build.py), entry point, bundle check, licenses, icons,
+                    linux/ (.deb, AppImage, AppArmor profile), windows/ (Inno Setup, signing)
 examples/demo_bracket/   one part per process, all DFM clean, + two bd_warehouse components, as an assembly
 examples/dfm_violations/ every DFM rule fires at least once
 examples/joints_zoo/     all five joint types
 examples/assembly_problems/ every assembly check fires
 examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a swinging lever: bridge it
 examples/catalog_demo/   a NEMA 17 on a sheet bracket, coupling, shaft in two 608s, 2020 rail, an imported STEP
-tests/              unit, geometry, dfm, assembly, bridge, catalog, vendors (mock McMaster API, fake addon), gl
-                    (render), ui (pytest-qt), agent (mock CLI), live
+tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, test shop), stock (downloaders
+                    against the local stand-in of the makers' sources), assembly, bridge,
+                    catalog, vendors (mock McMaster API, fake addon), gl
+                    (render), ui (pytest-qt), agent (mock CLI), live, package (the frozen build)
 ```
 
 ## Rules
 
 - Every part and component carries provenance. A part file starts with
-  `PART = made(process=...)` before any geometry and assigns its shape to `result`; a component has
-  `components/<name>/component.toml` with a `[source]` table. Missing or invalid provenance is an
-  error, never a warning.
+  `PART = made(by="<maker>", process=...)` before any geometry and assigns its shape to `result`; a
+  component has `components/<name>/component.toml` with a `[source]` table. Missing or invalid
+  provenance (no maker, an unknown maker, a maker that does not make the process) is an error, never a
+  warning.
+- Makers are addons too (`src/gusset/makers/`, the `gusset.makers` entry point group); built-ins live in
+  `data/makers.toml`. A maker's stock, tooling and limits are data (its stock file and makers.toml),
+  never numbers in rule code. No maker's stock ships: each maker's `stock_<maker>.toml` is downloaded on the
+  user's machine by its downloader in `makers/stock/` (a new maker: a `StockSource` and a `stock_url`); tests read
+  `tests/fixtures/stock/` (`scripts/stock_snapshot.py`) and serve sources from `tests/fixtures/stock_server.py`.
+  A downloader reads only a public source the maker publishes for tools or agents (terms and robots.txt checked);
+  otherwise the maker's numbers are Gusset's curated data (`data/jlccnc.toml`, docs/licenses.md).
+  SendCutSend's catalog is never committed: its tests use the synthetic fixture. Only `makers/stock/http.py`
+  fetches from a maker, and no test or CI step does. Nothing places an order, checks out or pays. Homegrown checks the user's machines
+  (`<config>/homegrown.toml`, or a project's `[[homegrown.machine]]`); tests use
+  `tests/fixtures/makers/homegrown.toml`.
 - The agent is the user's Claude Code subscription through the installed `claude` CLI. Never set,
   read or ask for `ANTHROPIC_API_KEY`; Gusset strips it from the CLI's environment.
 - Vendors are addons (`src/gusset/vendors/`, the `gusset.vendors` entry point group); Gusset's core
@@ -104,7 +140,7 @@ tests/              unit, geometry, dfm, assembly, bridge, catalog, vendors (moc
 - A made part's `result` comes from its process's builder (`PART.builder()`); the kernel rejects
   anything else. Plain build123d is for inputs (sketches, profiles, a printed part's solid).
 - DFM limits live in `src/gusset/data/*.toml` (and a project's `materials.toml`), never as numbers in
-  rule code. Do not edit `stock_oshcut.toml` by hand; rerun `scripts/oshcut_stock.py`. A new rule goes in
+  rule code. A new rule goes in
   `processes/rules.py` with a passing and a firing fixture in `tests/dfm/cases.py`, and fires in
   `examples/dfm_violations`.
 - Part code and assembly.py run only in the kernel worker process, never in the UI process. The UI
@@ -117,5 +153,14 @@ tests/              unit, geometry, dfm, assembly, bridge, catalog, vendors (moc
 - A bridge variant builds in `.gusset/staging/` only and never changes a bought component. Bridge
   defaults (load, processes, screws) live in `data/bridge.toml`, material densities and moduli in
   `data/mechanics.toml`.
-- Keep the code ready for the later milestones in `docs/design.md` (process builders, joints,
-  bridge, catalog, installers), and extend `gusset-verify` with each one.
+- A child process of Gusset starts with `runtime.module_command(...)` and `runtime.child_env()`, never
+  `sys.executable -m` (an installed build has no Python); a program that is not Gusset (the `claude` CLI, the
+  user's browser) gets `runtime.external_env()`. A new Gusset module run that way needs nothing else; a new
+  dependency with data files or native libraries may need `packaging/gusset.spec`.
+- The installers never ship McMaster CAD or data or a vendor stock snapshot (`packaging/check_bundle.py`), and
+  every bundled package is listed in `docs/licenses.md` (a unit test checks it).
+- Version: `src/gusset/__init__.py` only; add a `CHANGELOG.md` entry with each release.
+- Colours come from `app/theme.py` (its constants such as `ACCENT` and `MUTE`, or `$token` placeholders
+  filled by `qss()`), never as literals in widget code; `tests/unit/test_theme.py` checks it. Fade only widgets without a
+  native window (never the OCCT viewport or the vendor browser).
+- Keep the code ready for the later milestones in `docs/design.md`, and extend `gusset-verify` with each one.

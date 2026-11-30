@@ -26,6 +26,17 @@ Steps (each one a pytest group or a direct check):
               suggested joint as one step; STEP import in mm and inches, several solids, frames and spec;
               My library refuses a McMaster download; McMaster network code only in the API client and
               the in-app browser, which never scripts the page (a network guard and a source grep)
+  makers      every maker's data loads (OSH Cut and RMFG from the test snapshots in tests/fixtures/stock,
+              JLCCNC curated; SendCutSend converted from a synthetic fixture); each maker's own tooling for
+              one gauge; the ranking of compare_makers; a part built at every maker in staging; set_maker as
+              one undoable step; Homegrown shops (user and project); made(by=) required and checked; no code
+              but the stock client reaches a maker
+  stock       every maker's stock downloaded from a local stand-in of its public source (never the maker):
+              first download, 304 Not Modified, an unchanged source, the stale refresh on start (the age is a
+              setting), offline and broken sources keeping the last good copy, the parsers failing loudly, the
+              agent's refresh policy, the CLI, Settings ▸ Manufacturers ▸ Stock states, the Process / DFM
+              panel's Refresh and the project rebuilding after the first download (no "moved" joint) with a
+              changed gauge reported
   vendors     the vendor addon interface: a second vendor registers through the gusset.vendors entry
               point and searches, looks up and fetches CAD end to end; its policy drives My library and
               .gitignore; a git-ignored model is re-fetched; McMaster's API client against a mock with
@@ -37,6 +48,11 @@ Steps (each one a pytest group or a direct check):
               the in-app vendor browser on a local stand-in site (GL, Qt WebEngine)
   agent       scripted agent scenarios with the mock CLI, and the standalone MCP server
   live        one real turn over the Claude Code subscription (only with --live)
+  package     the installed (frozen) build, Linux (only with --package): builds dist/gusset with PyInstaller
+              when it is missing (or with --package-build), then its smoke test (frozen resources, every
+              maker's stock on first use from the local stand-in, the kernel worker building
+              examples/catalog_demo, an offscreen render, Qt WebEngine on a local page, the MCP server's tools)
+              and the bundle check (no McMaster CAD or data, no maker's stock). GUSSET_FROZEN_APP points it at an installed build instead.
 
 The report goes to ``<out>/report.md`` and ``report.json`` with the
 screenshots and JUnit XML next to it. The exit code is 1 if any step failed.
@@ -63,15 +79,18 @@ PYTEST_STEPS = {
     "assembly": ["tests/assembly"],
     "bridge": ["tests/bridge"],
     "catalog": ["tests/catalog"],
+    "makers": ["tests/makers"],
+    "stock": ["tests/stock"],
     "vendors": ["tests/vendors"],
     "render": ["tests/gl"],
     "ui": ["tests/ui"],
     "agent": ["tests/agent"],
     "live": ["tests/live"],
+    "package": ["tests/package"],
 }
-ORDER = ["unit", "geometry", "provenance", "dfm", "assembly", "bridge", "catalog", "vendors", "render", "ui", "agent",
-         "live"]
-GL_STEPS = {"render", "ui", "agent", "live"}
+ORDER = ["unit", "geometry", "provenance", "dfm", "makers", "stock", "assembly", "bridge", "catalog", "vendors", "render", "ui",
+         "agent", "live", "package"]
+GL_STEPS = {"render", "ui", "agent", "live", "package"}
 
 
 def repo_root() -> Path:
@@ -139,6 +158,21 @@ def run_pytest(step: str, root: Path, out: Path, extra: list[str], env: dict[str
         "log": log.name,
         "tail": "\n".join(proc.stdout.strip().splitlines()[-15:]),
     }
+
+
+def maker_data_env(root: Path, out: Path) -> dict[str, str]:
+    """Every step reads the makers' stock from a scratch folder seeded with the test snapshots
+    (tests/fixtures/stock), never from the user's own maker data, and nothing downloads."""
+    import shutil
+
+    env = {"GUSSET_NO_NETWORK": "1", "GUSSET_STOCK_AUTO": "0"}
+    if os.environ.get("GUSSET_MAKER_DATA"):
+        return env
+    d = out / "maker-data"
+    d.mkdir(parents=True, exist_ok=True)
+    for f in (root / "tests" / "fixtures" / "stock").glob("stock_*.toml"):
+        shutil.copy(f, d / f.name)
+    return {**env, "GUSSET_MAKER_DATA": str(d)}
 
 
 def run_provenance(root: Path, out: Path, env: dict[str, str]) -> dict[str, Any]:
@@ -217,6 +251,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", help="report folder (default .gusset-verify/<timestamp>)")
     parser.add_argument("--gpu", action="store_true", help="include checks that need a hardware GPU")
     parser.add_argument("--live", action="store_true", help="include a real agent turn over the Claude Code subscription")
+    parser.add_argument("--package", action="store_true",
+                        help="include the frozen build's smoke test and bundle check (builds dist/gusset if missing)")
+    parser.add_argument("--package-build", action="store_true", help="rebuild dist/gusset before the package step")
     parser.add_argument("--no-gl", action="store_true", help="skip steps that need OpenGL (render, ui, agent, live)")
     parser.add_argument("--only", help="comma-separated steps to run")
     args = parser.parse_args(argv)
@@ -227,7 +264,8 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     out = out.resolve()
     env = dict(os.environ, GUSSET_EVIDENCE_DIR=str(out), PYTHONIOENCODING="utf-8")
-    extra = (["--gpu"] if args.gpu else []) + (["--live"] if args.live else [])
+    env.update(maker_data_env(root, out))
+    extra = (["--gpu"] if args.gpu else []) + (["--live"] if args.live else []) + (["--package"] if args.package else [])
     wanted = args.only.split(",") if args.only else ORDER
     steps = []
     for step in ORDER:
@@ -237,6 +275,25 @@ def main(argv: list[str] | None = None) -> int:
             steps.append({"step": step, "ok": True, "not_run": True, "passed": 0, "failed": 0, "skipped": 0, "seconds": 0,
                           "command": "", "reason": "opt-in: run `gusset-verify --live` on a machine signed in to Claude Code"})
             continue
+        if step == "package" and not args.package:
+            steps.append({"step": step, "ok": True, "not_run": True, "passed": 0, "failed": 0, "skipped": 0, "seconds": 0,
+                          "command": "", "reason": "opt-in: run `gusset-verify --package` (Linux; builds dist/gusset "
+                          "with `uv sync --group package`)"})
+            continue
+        if step == "package" and not os.environ.get("GUSSET_FROZEN_APP") and (
+                args.package_build or not (root / "dist" / "gusset" / "gusset").is_file()):
+            print("gusset-verify: package: building dist/gusset (packaging/build.py) …", flush=True)
+            build = subprocess.run(["uv", "run", "--group", "package", "python", "packaging/build.py"], cwd=root,
+                                   capture_output=True, text=True)
+            (out / "package-build.log").write_text(build.stdout + build.stderr, encoding="utf-8")
+            if build.returncode != 0:
+                steps.append({"step": step, "ok": False, "passed": 0, "failed": 1, "skipped": 0, "seconds": 0,
+                              "command": "packaging/build.py", "cases": [], "log": "package-build.log",
+                              "tail": (build.stdout + build.stderr)[-1500:]})
+                continue
+            for name in ("size-report.md", "size-report.json", "bundle-check.json"):
+                if (root / "dist" / name).is_file():
+                    (out / name).write_bytes((root / "dist" / name).read_bytes())
         if step in GL_STEPS and args.no_gl:
             steps.append({"step": step, "ok": True, "not_run": True, "passed": 0, "failed": 0, "skipped": 0, "seconds": 0,
                           "command": "", "reason": "skipped with --no-gl"})
@@ -250,7 +307,8 @@ def main(argv: list[str] | None = None) -> int:
         steps.append(result)
     meta = {"commit": git_commit(root), "when": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
             "platform": f"{platform.system()} {platform.release()} {platform.machine()}", "python": platform.python_version(),
-            "options": [o for o, on in (("--gpu", args.gpu), ("--live", args.live), ("--no-gl", args.no_gl)) if on],
+            "options": [o for o, on in (("--gpu", args.gpu), ("--live", args.live), ("--package", args.package),
+                                        ("--no-gl", args.no_gl)) if on],
             "gl": gl_summary(out), "out": str(out)}
     write_report(out, meta, steps)
     ok = all(s["ok"] for s in steps)

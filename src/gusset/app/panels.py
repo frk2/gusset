@@ -9,11 +9,11 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QTreeWidget, QTreeWidgetItem, QWidget
 
 from .scene import TAG_COLORS, tag_group
+from .theme import ACCENT, DISABLED, ERROR, MUTE, OK, TEXT, WARN
 
-ERROR_COLOR = "#b3261e"
-AMBER = "#c96f1c"
+ERROR_COLOR = ERROR
+AMBER = WARN
 MISSING_MODEL = "model not downloaded"  # git-ignored vendor CAD on a clone: Re-fetch in the Components panel
-MUTE = "#6b6860"
 
 
 def provenance_detail(prov: dict[str, Any]) -> str:
@@ -46,6 +46,27 @@ def provenance_detail(prov: dict[str, Any]) -> str:
         if prov.get("vendor") == "own":
             return "own part · STEP"
         return f"{prov.get('vendor')} {pn} · STEP" if pn else f"{prov.get('vendor')} · STEP"
+    maker = prov.get("maker_name") or prov.get("maker")
+    text = _made_detail(prov)
+    return f"{maker} · {text}" if maker else text
+
+
+def maker_chip_html(prov: dict[str, Any], link: bool = False) -> str:
+    """The maker of a made part as a chip; ``link`` makes it the "change maker" link."""
+    name = prov.get("maker_name") or prov.get("maker")
+    if not name:
+        return ""
+    body = html.escape(name)
+    from . import theme
+
+    style = (f"border:1px solid {theme.BORDER}; border-radius:8px; padding:0 5px; color:{theme.TEXT}; "
+             f"text-decoration:none; background:{theme.SURFACE}")
+    if link:
+        return f'<a href="maker:change" style="{style}">{body} ▾</a>'
+    return f'<span style="{style}">{body}</span>'
+
+
+def _made_detail(prov: dict[str, Any]) -> str:
     process = prov.get("process")
     mat = prov.get("material", "")
     if process == "sheet_metal":
@@ -181,9 +202,9 @@ class ModelTree(QTreeWidget):
             tag = inst.get("tag") or prov.get("tag", "")
             mark = ""
             if inst.get("ground"):
-                mark = '&nbsp;&nbsp;<span style="color:#3d7a3a">⏚ grounded</span>'
+                mark = f'&nbsp;&nbsp;<span style="color:{OK}">⏚ grounded</span>'
             elif inst.get("floating"):
-                mark = '&nbsp;&nbsp;<span style="color:#c96f1c; font-weight:700">⚠ floating</span>'
+                mark = f'&nbsp;&nbsp;<span style="color:{WARN}; font-weight:700">⚠ floating</span>'
             head = f"<b>{html.escape(inst['name'])}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}{mark}"
             detail = html.escape(inst["source"] + (" · " + provenance_detail(prov) if prov else ""))
             if inst.get("missing_model"):
@@ -200,7 +221,7 @@ class ModelTree(QTreeWidget):
             self.instance_labels[inst["name"]] = self.itemWidget(row, 0)
         for j in asm["joints"]:
             kind = "FASTEN" if j.get("fasten") else JOINT_LABELS.get(j["type"], j["type"].upper())
-            color = "#2f6fde" if j.get("dof") else "#6b6860"
+            color = ACCENT if j.get("dof") else MUTE
             head = (f'<b>{html.escape(j["name"])}</b>&nbsp;&nbsp;<span style="color:{color}; font-size:10px; '
                     f'font-weight:700; letter-spacing:1px">{kind}</span>')
             if j.get("dof"):
@@ -258,7 +279,7 @@ class ModelTree(QTreeWidget):
         self.history_root.setHidden(not steps)
         for st in steps[:12]:
             mark = "⎌" if st["applied"] else "↷"
-            color = "#1d1f24" if st["applied"] else "#b8b5ad"
+            color = TEXT if st["applied"] else DISABLED
             files = ", ".join(st["files"][:3]) + (" …" if len(st["files"]) > 3 else "")
             text = (f'<span style="color:{color}">{mark} <b>{st["id"]}</b> · {html.escape(st["title"])}</span><br>'
                     f'<span style="color:{MUTE}; font-size:10px">{html.escape(files)}'
@@ -330,8 +351,8 @@ class ModelTree(QTreeWidget):
 
 SEVERITY_STYLE = {
     "error": ("✗", ERROR_COLOR),
-    "warning": ("⚠", "#c96f1c"),
-    "info": ("ℹ", "#2f6fde"),
+    "warning": ("⚠", WARN),
+    "info": ("ℹ", ACCENT),
 }
 
 
@@ -343,9 +364,9 @@ def dfm_badge_html(summary: dict[str, int] | None) -> str:
     if summary.get("errors"):
         bits.append(f'<span style="color:{ERROR_COLOR}; font-weight:700">✗ {summary["errors"]}</span>')
     if summary.get("warnings"):
-        bits.append(f'<span style="color:#c96f1c; font-weight:700">⚠ {summary["warnings"]}</span>')
+        bits.append(f'<span style="color:{WARN}; font-weight:700">⚠ {summary["warnings"]}</span>')
     if not bits:
-        bits.append('<span style="color:#3d7a3a; font-weight:700">✓ DFM</span>')
+        bits.append(f'<span style="color:{OK}; font-weight:700">✓ DFM</span>')
     return "&nbsp;&nbsp;".join(bits)
 
 
@@ -390,6 +411,8 @@ class DfmPanel(QWidget):
     """
 
     findingActivated = Signal(object)  # the finding dict (with refs)
+    makerChangeRequested = Signal(str)  # the part whose maker the user wants to change
+    stockRefreshRequested = Signal(str)  # a maker whose stock is not downloaded: Refresh
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -403,7 +426,10 @@ class DfmPanel(QWidget):
         self.header.setObjectName("dfmHeader")
         self.header.setTextFormat(Qt.TextFormat.RichText)
         self.header.setWordWrap(True)
-        self.header.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.header.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                            | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.header.setOpenExternalLinks(False)
+        self.header.linkActivated.connect(self._on_link)
         layout.addWidget(self.header)
         self.findings = QTreeWidget()
         self.findings.setObjectName("dfmFindings")
@@ -423,6 +449,7 @@ class DfmPanel(QWidget):
         layout.addWidget(self.findings, 1)
         self.item: dict[str, Any] | None = None
         self.rows: list[dict[str, Any]] = []
+        self.stock_notes: dict[str, str] = {}  # part -> a maker stock change it rebuilt with
         self.show_item(None)
 
     def show_item(self, item: dict[str, Any] | None) -> None:
@@ -435,8 +462,11 @@ class DfmPanel(QWidget):
             return
         prov = item.get("provenance") or {}
         tag = prov.get("tag", "")
+        made = prov.get("kind") == "made" and prov.get("maker")
+        detail = _made_detail(prov) if made else provenance_detail(prov)
+        chip = f"&nbsp;&nbsp;{maker_chip_html(prov, link=item.get('kind') == 'part')}" if made else ""
         head = (f'<b style="font-size:13px">{html.escape(item["name"])}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ""}'
-                f'&nbsp;&nbsp;<span style="color:{MUTE}">{html.escape(provenance_detail(prov))}</span>')
+                f'{chip}&nbsp;&nbsp;<span style="color:{MUTE}">{html.escape(detail)}</span>')
         lines = [head]
         if item.get("ok"):
             m = item.get("metrics") or {}
@@ -459,11 +489,20 @@ class DfmPanel(QWidget):
                 lines.append(f'<span style="color:{ERROR_COLOR}; font-family:monospace">'
                              f'{html.escape(item["traceback"]).replace(chr(10), "<br>")}</span>')
         for warning in item.get("warnings", []):
-            lines.append(f'<span style="color:#c96f1c">⚠ {html.escape(warning)}</span>')
+            lines.append(f'<span style="color:{WARN}">⚠ {html.escape(warning)}</span>')
         if item.get("dfm_error"):
             lines.append(f'<span style="color:{ERROR_COLOR}">✗ {html.escape(item["dfm_error"])}</span>')
-        self.header.setText("<br>".join(lines))
+        if self.stock_notes.get(item["name"]):
+            lines.append(f'<span style="color:{WARN}">⚠ stock changed: {html.escape(self.stock_notes[item["name"]])}'
+                         '</span>')
         findings = item.get("dfm") or []
+        for action in dict.fromkeys(f["action"] for f in findings if f.get("action")):
+            if action.startswith("refresh_stock:"):
+                maker = action.split(":", 1)[1]
+                name = prov.get("maker_name") if prov.get("maker") == maker else maker
+                lines.append(f'<span style="color:{AMBER}">⚠ {html.escape(name or maker)}: catalog not downloaded'
+                             f'</span>&nbsp;&nbsp;<a href="stock:refresh:{html.escape(maker)}">Refresh</a>')
+        self.header.setText("<br>".join(lines))
         self.findings.setVisible(bool(item.get("ok")))
         from PySide6.QtGui import QBrush, QColor
 
@@ -484,7 +523,7 @@ class DfmPanel(QWidget):
             passed = [r.title for r in rules_for(prov["process"]) if r.id not in fired]
             if passed:
                 row = QTreeWidgetItem([f"✓  {len(passed)} rules pass", ", ".join(passed), ""])
-                row.setForeground(0, QBrush(QColor("#3d7a3a")))
+                row.setForeground(0, QBrush(QColor(OK)))
                 row.setForeground(1, QBrush(QColor(MUTE)))
                 row.setToolTip(1, "\n".join(passed))
                 self.findings.addTopLevelItem(row)
@@ -495,9 +534,9 @@ class DfmPanel(QWidget):
         if e:
             lead = f'<b style="color:{ERROR_COLOR}">DFM: {e} error(s)</b>'
         elif w:
-            lead = '<b style="color:#c96f1c">DFM: no errors</b>'
+            lead = f'<b style="color:{WARN}">DFM: no errors</b>'
         else:
-            lead = '<b style="color:#3d7a3a">DFM: clean</b>'
+            lead = f'<b style="color:{OK}">DFM: clean</b>'
         return f'{lead}<span style="color:{MUTE}"> · {w} warning(s) · {i} note(s)</span>'
 
     @staticmethod
@@ -512,6 +551,12 @@ class DfmPanel(QWidget):
         if "measured" in f:
             return f"{show(f['measured'])}{unit}"
         return ""
+
+    def _on_link(self, href: str) -> None:
+        if href == "maker:change" and self.item is not None:
+            self.makerChangeRequested.emit(self.item["name"])
+        elif href.startswith("stock:refresh:"):
+            self.stockRefreshRequested.emit(href.split(":", 2)[2])
 
     def _on_clicked(self, row: QTreeWidgetItem, _col: int = 0) -> None:
         index = row.data(0, Qt.ItemDataRole.UserRole)

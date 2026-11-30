@@ -6,7 +6,7 @@ Fires: sheet.bendable.
 from build123d import *
 from gusset import SheetMetal, made
 
-PART = made(process=SheetMetal(material="Steel, AR500", thickness=6.35))
+PART = made(by="oshcut", process=SheetMetal(material="Steel, AR500", thickness=6.35))
 
 sm = PART.builder()
 base = sm.base_flange(Rectangle(120, 80))

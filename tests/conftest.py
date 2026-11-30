@@ -4,6 +4,7 @@ Markers:
   gl    needs an OpenGL context (real GPU, or software GL such as Mesa llvmpipe in CI)
   gpu   needs a hardware GPU; skipped unless --gpu
   live  talks to the real Claude Code subscription; skipped unless --live
+  package  runs the frozen (installed) build in dist/gusset or GUSSET_FROZEN_APP; skipped unless --package
 """
 
 from __future__ import annotations
@@ -22,8 +23,28 @@ prepare_qt_platform()
 # the in-app vendor browser blocks (and records) any request to McMaster in tests: pages come from
 # local stand-ins (GUSSET_BROWSER_REWRITE), never mcmaster.com
 os.environ.setdefault("GUSSET_BROWSER_BLOCK", "mcmaster.com")
+# transitions (camera glides, fades) are instant unless a test turns them on, so a capture or a click
+# right after a view change sees the final view
+os.environ.setdefault("GUSSET_REDUCED_MOTION", "1")
 
 REPO = Path(__file__).resolve().parents[1]
+MAKER_FIXTURES = REPO / "tests" / "fixtures" / "makers"
+STOCK_FIXTURES = REPO / "tests" / "fixtures" / "stock"
+# makers: tests use a fixed Homegrown shop and a scratch maker data folder seeded with the stock snapshots in
+# tests/fixtures/stock (OSH Cut's and RMFG's, as if downloaded; SendCutSend's is not, its catalog is never
+# committed: a test converts the synthetic fixture where it needs it). Nothing downloads or refreshes on start
+# and no test reaches a maker (tests/stock serves saved copies from a local server). The kernel worker
+# inherits these.
+os.environ.setdefault("GUSSET_HOMEGROWN", str(MAKER_FIXTURES / "homegrown.toml"))
+if "GUSSET_MAKER_DATA" not in os.environ:
+    import tempfile
+
+    _maker_data = Path(tempfile.mkdtemp(prefix="gusset-test-makers-"))
+    for _f in STOCK_FIXTURES.glob("stock_*.toml"):
+        shutil.copy(_f, _maker_data / _f.name)  # a fresh file time: "up to date"
+    os.environ["GUSSET_MAKER_DATA"] = str(_maker_data)
+os.environ.setdefault("GUSSET_NO_NETWORK", "1")
+os.environ.setdefault("GUSSET_STOCK_AUTO", "0")
 EXAMPLE = REPO / "examples" / "demo_bracket"
 VIOLATIONS = REPO / "examples" / "dfm_violations"
 BRIDGE_DEMO = REPO / "examples" / "bridge_demo"
@@ -34,12 +55,14 @@ FAKE_CLAUDE = REPO / "tests" / "fake_claude.py"
 def pytest_addoption(parser):
     parser.addoption("--gpu", action="store_true", help="run checks that need a hardware GPU")
     parser.addoption("--live", action="store_true", help="run agent scenarios against the real claude CLI")
+    parser.addoption("--package", action="store_true", help="run the frozen build's checks (tests/package)")
 
 
 def pytest_collection_modifyitems(config, items):
     skips = {
         "gpu": (config.getoption("--gpu"), "needs a hardware GPU (pass --gpu)"),
         "live": (config.getoption("--live"), "talks to the real Claude Code subscription (pass --live)"),
+        "package": (config.getoption("--package"), "runs the frozen build (pass --package)"),
     }
     for item in items:
         for marker, (enabled, reason) in skips.items():
@@ -114,7 +137,7 @@ PLATE = '''\
 from build123d import *
 from gusset import made, Machined
 
-PART = made(process=Machined(material="6061-T6", stock=(120, 80, 8), min_tool_diameter=6),
+PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(120, 80, 8), min_tool_diameter=6),
             description="catalog test plate")
 m = PART.builder()
 m.stock()

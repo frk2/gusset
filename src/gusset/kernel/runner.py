@@ -101,7 +101,7 @@ def run_part(project: Project, part: PartFile, log: io.StringIO | None = None) -
         exec(code, namespace)  # noqa: S102 - running the project's own part code is the point
     prov = namespace.get("PART")
     if not isinstance(prov, MadePart):
-        raise ProvenanceError(f"{where}: PART must be made(process=...)")
+        raise ProvenanceError(f"{where}: PART must be made(by=..., process=...)")
     builder = _check_builder(prov, namespace.get("result"), where)
     return prov, builder, namespace
 
@@ -123,7 +123,7 @@ def build_part(project: Project, part: PartFile) -> dict[str, Any]:
             exec(code, namespace)  # noqa: S102 - running the project's own part code is the point
         prov = namespace.get("PART")
         if not isinstance(prov, MadePart):
-            raise ProvenanceError(f"{where}: PART must be made(process=...)")
+            raise ProvenanceError(f"{where}: PART must be made(by=..., process=...)")
         out["provenance"] = prov.to_dict()
         builder = _check_builder(prov, namespace.get("result"), where)
         shape_obj = builder.part()

@@ -9,7 +9,7 @@ GOOD = '''"""doc"""
 from build123d import *
 from gusset import made, Machined
 SIZE = 10
-PART = made(process=Machined(material="6061-T6"))
+PART = made(by="jlccnc", process=Machined(material="6061-T6"))
 result = Box(SIZE, SIZE, SIZE)
 '''
 
@@ -30,8 +30,8 @@ def test_good_header_passes():
     "source, match",
     [
         ("from build123d import *\nresult = Box(1,1,1)\n", "missing provenance header"),
-        ("from build123d import *\nb = Box(1,1,1)\nPART = made(process=X())\nresult = b\n", "before any geometry"),
-        ("PART = made(process=X())\nx = 1\n", "result"),
+        ("from build123d import *\nb = Box(1,1,1)\nPART = made(by='oshcut', process=X())\nresult = b\n", "before any geometry"),
+        ("PART = made(by='oshcut', process=X())\nx = 1\n", "result"),
         ("PART = made(process=X()\n", "syntax error"),
     ],
 )

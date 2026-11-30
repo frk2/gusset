@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import collections
 import json
-import os
 import queue
 import subprocess
-import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -25,7 +23,7 @@ class KernelError(RuntimeError):
 
 class KernelClient:
     def __init__(self, python: str | None = None, startup_timeout: float = 120.0, timeout: float = 180.0):
-        self.python = python or sys.executable
+        self.python = python  # None: this Python, or the frozen build's own executable
         self.startup_timeout = startup_timeout
         self.timeout = timeout
         self._proc: subprocess.Popen | None = None
@@ -37,14 +35,13 @@ class KernelClient:
 
     # ------------------------------------------------------------------ process
     def _spawn(self) -> None:
-        env = dict(os.environ)
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["PYTHONUNBUFFERED"] = "1"
-        src = str(Path(__file__).resolve().parents[2])
-        env["PYTHONPATH"] = os.pathsep.join(p for p in (src, env.get("PYTHONPATH")) if p)
+        from ..runtime import child_env, module_command
+
+        env = child_env()
+        cmd = [self.python, "-m", "gusset.kernel.worker"] if self.python else module_command("gusset.kernel.worker")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._proc = subprocess.Popen(
-            [self.python, "-m", "gusset.kernel.worker"],
+            cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

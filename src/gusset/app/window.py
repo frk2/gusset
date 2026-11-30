@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
@@ -26,12 +26,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import vendors
+from .. import runtime, vendors
+from ..agent.cli import setup_help
 from ..agent.prompt import compose_message
 from ..assembly import pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
 from ..vendors.base import ORIGIN_IN_APP, VendorError
+from . import motion
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar
@@ -40,52 +42,115 @@ from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
+from .theme import CURRENT, MUTE, Theme, qss
 from .viewer import OCCViewerWidget
 
-STYLE = """
-QMainWindow, QWidget { background: #f6f5f2; color: #1d1f24; font-size: 13px; }
-QToolBar { background: #efede8; border: 0; border-bottom: 1px solid #d8d5cd; spacing: 4px; padding: 3px; }
-QToolButton { border: 1px solid transparent; border-radius: 5px; padding: 3px 8px; background: transparent; }
-QToolButton:hover { border-color: #d8d5cd; background: #ffffff; }
-QToolButton:checked { border-color: #2f6fde; color: #2f6fde; background: #ffffff; }
-QDockWidget::title { background: #efede8; padding: 5px 8px; border-bottom: 1px solid #d8d5cd;
-                     font-size: 11px; color: #6b6860; text-transform: uppercase; }
-QTreeWidget#modelTree { background: #faf9f6; border: 0; }
-QTreeWidget#modelTree::item:selected { background: #e6eefc; color: #1d1f24; }
-QWidget#processPanel { background: #ffffff; border-top: 1px solid #d8d5cd; }
-QWidget#processPanel QLabel { background: #ffffff; }
-QTreeWidget#dfmFindings { background: #ffffff; border: 1px solid #e6e3dc; font-size: 12px; }
+STYLE_TEMPLATE = """
+QMainWindow, QWidget { background: $window; color: $text; font-size: 13px; }
+QToolBar { background: $chrome; border: 0; border-bottom: 1px solid $border; spacing: 4px; padding: 3px; }
+QToolBar QLabel#brand { color: $brand; }
+QToolButton { border: 1px solid transparent; border-radius: ${radius}px; padding: 3px 8px; background: transparent; }
+QToolButton:hover { border-color: $border; background: $surface; }
+QToolButton:checked { border-color: $accent; color: $accent; background: $surface; }
+QDockWidget::title { background: $chrome; padding: 5px 8px; border-bottom: 1px solid $border;
+                     font-size: 11px; color: $mute; text-transform: uppercase; }
+QTreeWidget#modelTree { background: $surface_alt; border: 0; }
+QTreeWidget#modelTree::item:selected { background: $accent_soft; color: $text; }
+QWidget#processPanel { background: $surface; border-top: 1px solid $border; }
+QWidget#processPanel QLabel { background: $surface; }
+QTreeWidget#dfmFindings { background: $surface; border: 1px solid $border_soft; font-size: 12px; }
 QTreeWidget#dfmFindings::item { padding: 2px 0; }
-QTreeWidget#dfmFindings::item:selected { background: #e6eefc; color: #1d1f24; }
-QHeaderView::section { background: #f6f5f2; border: 0; border-bottom: 1px solid #e6e3dc; padding: 2px 6px;
-                       font-size: 11px; color: #6b6860; }
-QWidget#agentPanel { background: #fbfcff; }
-QTextBrowser#transcript { background: #fbfcff; border: 0; }
-QFrame#inputBox { background: #ffffff; border: 1px solid #2f6fde; border-radius: 8px; }
-QPlainTextEdit#agentInput { background: #ffffff; border: 0; }
-QToolButton#chip { border: 1px solid #2f6fde; color: #2f6fde; background: #eef3fd; border-radius: 9px;
+QTreeWidget#dfmFindings::item:selected { background: $accent_soft; color: $text; }
+QHeaderView::section { background: $window; border: 0; border-bottom: 1px solid $border_soft; padding: 2px 6px;
+                       font-size: 11px; color: $mute; }
+QWidget#agentPanel { background: $agent_bg; }
+QTextBrowser#transcript { background: $agent_bg; border: 0; }
+QFrame#inputBox { background: $surface; border: 1px solid $accent; border-radius: 8px; }
+QPlainTextEdit#agentInput { background: $surface; border: 0; }
+QToolButton#chip { border: 1px solid $accent; color: $accent; background: $accent_tint; border-radius: 9px;
                    padding: 1px 8px; font-size: 11px; }
-QPushButton#sendButton { border: 1px solid #2f6fde; color: #2f6fde; background: #fff; border-radius: 6px;
+QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: $surface; border-radius: 6px;
                          padding: 3px 14px; font-weight: 600; }
-QWidget#viewBar { background: #faf9f6; border-bottom: 1px solid #d8d5cd; }
-QWidget#viewBar QToolButton { font-size: 11px; padding: 1px 7px; border: 1px solid #d8d5cd; background: #fff; }
-QWidget#viewBar QToolButton:checked { border-color: #2f6fde; color: #2f6fde; }
-QStatusBar { background: #efede8; color: #6b6860; }
-QSplitter::handle { background: #d8d5cd; }
-QTabWidget#bottomTabs::pane { border: 0; border-top: 1px solid #d8d5cd; background: #ffffff; }
-QTabBar::tab { background: #efede8; border: 1px solid #d8d5cd; border-bottom: 0; padding: 3px 12px; font-size: 11px;
-               color: #6b6860; margin-right: 2px; border-top-left-radius: 5px; border-top-right-radius: 5px; }
-QTabBar::tab:selected { background: #ffffff; color: #1d1f24; }
-QWidget#assemblyPanel, QWidget#jointsPanel { background: #ffffff; }
-QTreeWidget#assemblyFindings { background: #ffffff; border: 1px solid #e6e3dc; font-size: 12px; }
-QTreeWidget#assemblyFindings::item:selected { background: #e6eefc; color: #1d1f24; }
+QWidget#viewBar { background: $surface_alt; border-bottom: 1px solid $border; }
+QWidget#viewBar QToolButton { font-size: 11px; padding: 1px 7px; border: 1px solid $border; background: $surface; }
+QWidget#viewBar QToolButton:checked { border-color: $accent; color: $accent; }
+QStatusBar { background: $chrome; color: $mute; }
+QSplitter::handle { background: $border; }
+QTabWidget#bottomTabs::pane { border: 0; border-top: 1px solid $border; background: $surface; }
+QTabBar::tab { background: $chrome; border: 1px solid $border; border-bottom: 0; padding: 3px 12px; font-size: 11px;
+               color: $mute; margin-right: 2px; border-top-left-radius: 5px; border-top-right-radius: 5px; }
+QTabBar::tab:selected { background: $surface; color: $text; }
+QWidget#assemblyPanel, QWidget#jointsPanel { background: $surface; }
+QTreeWidget#assemblyFindings { background: $surface; border: 1px solid $border_soft; font-size: 12px; }
+QTreeWidget#assemblyFindings::item:selected { background: $accent_soft; color: $text; }
 """
+# The Ubuntu theme's additions (Yaru-like): rounder corners, soft hover tints, flat menus, thin
+# scroll bars, an orange primary action and an orange line on the selected tab.
+UBUNTU_TEMPLATE = """
+QMenuBar { background: $chrome; border-bottom: 1px solid $border_soft; }
+QMenuBar::item { padding: 4px 10px; border-radius: ${radius_sm}px; background: transparent; }
+QMenuBar::item:selected { background: $accent_soft; }
+QMenu { background: $surface; border: 1px solid $border; padding: 4px; }
+QMenu::item { padding: 5px 22px 5px 14px; border-radius: ${radius_sm}px; }
+QMenu::item:selected { background: $accent_soft; color: $text; }
+QMenu::item:disabled { color: $disabled; }
+QMenu::separator { height: 1px; background: $border_soft; margin: 4px 6px; }
+QToolTip { background: $surface; color: $text; border: 1px solid $border; padding: 4px 6px; }
+QToolBar { padding: 4px; }
+QToolBar QLabel, QWidget#viewBar QLabel, QStatusBar QLabel { background: transparent; }
+QToolBar QLabel#brand { letter-spacing: 1px; }
+QToolButton { padding: 3px 9px; }
+QToolButton:pressed { background: $accent_soft; }
+QPushButton { border: 1px solid $border; border-radius: ${radius}px; padding: 3px 12px; background: $surface; }
+QPushButton:hover { border-color: $accent; }
+QPushButton:pressed { background: $accent_soft; }
+QPushButton:disabled { color: $disabled; border-color: $border_soft; }
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { border: 1px solid $border; border-radius: ${radius}px; padding: 2px 6px;
+                                                 background: $surface; selection-background-color: $accent; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-color: $accent; }
+QSlider::groove:horizontal { height: 4px; background: $border; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: $accent; border-radius: 2px; }
+QSlider::handle:horizontal { background: $surface; border: 1px solid $accent; width: 14px; margin: -6px 0; border-radius: 8px; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background: $border; border-radius: 3px; min-height: 24px;
+                                                             min-width: 24px; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: $mute; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QDockWidget::title { padding: 6px 8px; }
+QTreeWidget#modelTree::item:hover, QTreeWidget#dfmFindings::item:hover,
+QTreeWidget#assemblyFindings::item:hover { background: $accent_tint; }
+QTreeWidget#dfmFindings, QTreeWidget#assemblyFindings { border-radius: ${radius}px; }
+QFrame#inputBox { border-radius: ${radius_lg}px; }
+QPlainTextEdit#agentInput { selection-background-color: $accent; }
+QPushButton#sendButton { color: $on_accent; background: $accent; border-radius: ${radius}px; }
+QPushButton#sendButton:hover { background: $accent_hover; border-color: $accent_hover; }
+QPushButton#sendButton:disabled { color: $disabled; background: $surface; border-color: $border_soft; }
+QWidget#viewBar QToolButton { padding: 1px 8px; }
+QWidget#viewBar QToolButton:hover { border-color: $accent; }
+QWidget#viewBar QToolButton:checked { background: $accent_tint; }
+QTabBar::tab { padding: 4px 12px; border-top-left-radius: ${radius}px; border-top-right-radius: ${radius}px; }
+QTabBar::tab:hover { color: $text; }
+QTabBar::tab:selected { border-top: 2px solid $accent; }
+"""
+
+
+def style_sheet(theme: Theme | None = None) -> str:
+    theme = theme or CURRENT
+    out = qss(STYLE_TEMPLATE, theme)
+    if theme.name == "ubuntu":
+        out += qss(UBUNTU_TEMPLATE, theme)
+    return out
+
+
+STYLE = style_sheet()
 
 
 class MainWindow(QMainWindow):
     def __init__(self, controller: AppController | None = None):
         super().__init__()
-        self.setWindowTitle("Gusset")
+        self.setWindowTitle(f"Gusset {runtime.VERSION}")
         self.setStyleSheet(STYLE)
         self.resize(1480, 900)
         self.controller = controller or AppController(self)
@@ -118,6 +183,8 @@ class MainWindow(QMainWindow):
         sel_layout.addStretch(1)
         self.selection_row = sel_row
         sel_row.hide()
+        motion.fade_on_show(sel_row)
+        motion.fade_on_show(self.mate_bar)
         viewport = QWidget()
         vlayout = QVBoxLayout(viewport)
         vlayout.setContentsMargins(0, 0, 0, 0)
@@ -135,6 +202,7 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.addTab(self.process_panel, "Process / DFM")
         self.bottom_tabs.addTab(self.assembly_panel, "Assembly checks")
         self.bottom_tabs.addTab(self.joints_panel, "Joints")
+        motion.fade_tabs(self.bottom_tabs)
         self.center = QSplitter(Qt.Orientation.Vertical)
         self.center.addWidget(viewport)
         self.center.addWidget(self.bottom_tabs)
@@ -175,6 +243,8 @@ class MainWindow(QMainWindow):
         self.tree.instanceActivated.connect(self._on_instance_activated)
         self.tree.jointActivated.connect(self._on_joint_activated)
         self.process_panel.findingActivated.connect(self.show_finding)
+        self.process_panel.makerChangeRequested.connect(self.show_maker_dialog)
+        self.process_panel.stockRefreshRequested.connect(lambda m: self.refresh_stock([m]))
         self.assembly_panel.findingActivated.connect(self.show_assembly_finding)
         self.joints_panel.previewChanged.connect(self.preview_joint)
         self.joints_panel.committed.connect(self.commit_joint)
@@ -208,7 +278,8 @@ class MainWindow(QMainWindow):
         self.agent.chipRemoved.connect(c.remove_from_selection)
         self.session.event.connect(self.agent.on_event)
         self.session.busyChanged.connect(self.agent.set_busy)
-        self.session.statusChanged.connect(lambda s: self.agent.set_status(s.ok, s.message))
+        self.session.statusChanged.connect(self._on_cli_status)
+        self.agent.setup.recheckRequested.connect(self.session.refresh_status)
         self.session.control_env = c.control.env()
         self.session.refresh_status()
 
@@ -228,6 +299,7 @@ class MainWindow(QMainWindow):
         bar.setMovable(False)
         self.addToolBar(bar)
         title = QLabel("  <b>GUSSET</b>  ")
+        title.setObjectName("brand")
         bar.addWidget(title)
         self.project_label = QLabel("")
         bar.addWidget(self.project_label)
@@ -241,6 +313,11 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_new)
         file_menu.addAction(self.act_open)
         file_menu.addAction(self.act_regen)
+        self.examples_menu = file_menu.addMenu("Open example")
+        for example in runtime.example_projects():
+            self.examples_menu.addAction(QAction(example.name, self, triggered=lambda _=False, n=example.name:
+                                                 self.open_example(n)))
+        self.examples_menu.setEnabled(bool(self.examples_menu.actions()))
         file_menu.addSeparator()
         file_menu.addAction(QAction("Quit", self, shortcut=QKeySequence.StandardKey.Quit, triggered=self.close))
         self.act_undo = QAction("Undo", self, shortcut=QKeySequence("Ctrl+Z"), triggered=self.undo)
@@ -267,6 +344,26 @@ class MainWindow(QMainWindow):
         settings_menu = self.menuBar().addMenu("&Settings")
         self.act_vendor_settings = QAction("Vendors…", self, triggered=lambda: self.show_vendor_settings(None))
         settings_menu.addAction(self.act_vendor_settings)
+        self.act_maker_settings = QAction("Manufacturers…", self, triggered=lambda: self.show_maker_settings(None))
+        settings_menu.addAction(self.act_maker_settings)
+        from .stock import StockRefresher
+
+        self.stock = StockRefresher(self, service_getter=lambda: self.controller.service)
+        self.stock.started.connect(self._on_stock_started)
+        self.stock.finished.connect(self._on_stock_refreshed)
+        self.act_refresh_stock = QAction("Refresh all maker stock", self, triggered=lambda: self.refresh_stock(None))
+        self.act_refresh_stock.setObjectName("refreshAllStock")
+        self.act_refresh_stock.setToolTip("Download every maker's current sheet and tube stock for the DFM checks "
+                                          "(OSH Cut, RMFG, SendCutSend), from their public sources")
+        settings_menu.addAction(self.act_refresh_stock)
+        # first start (no stock yet) or stock older than the setting: in the background, never blocking the window
+        QTimer.singleShot(0, self.stock.start_due)
+        help_menu = self.menuBar().addMenu("&Help")
+        self.act_claude_setup = QAction("Set up Claude Code…", self, triggered=self.show_claude_setup)
+        self.act_about = QAction("About Gusset", self, triggered=self.show_about)
+        help_menu.addAction(self.act_claude_setup)
+        help_menu.addSeparator()
+        help_menu.addAction(self.act_about)
 
     def _build_view_bar(self) -> QWidget:
         bar = QWidget()
@@ -283,7 +380,7 @@ class MainWindow(QMainWindow):
             layout.addWidget(btn)
             self.filter_buttons[kind] = btn
         self.selection_label = QLabel("")
-        self.selection_label.setStyleSheet("color:#6b6860; font-size:11px; padding-left:8px")
+        self.selection_label.setStyleSheet(f"color:{MUTE}; font-size:11px; padding-left:8px")
         self.selection_label.setMinimumWidth(self.selection_label.fontMetrics().horizontalAdvance("99 selected") + 16)
         layout.addWidget(self.selection_label)
         clear = QToolButton(text="Clear")
@@ -309,9 +406,9 @@ class MainWindow(QMainWindow):
             btn = QToolButton(text=name.capitalize() if name != "iso" else "ISO")
             btn.setObjectName(f"view_{name}")
             if name == "fit":
-                btn.clicked.connect(lambda: self.viewer.core and self.viewer.core.fit())
+                btn.clicked.connect(lambda: self.viewer.core and self.viewer.fit())
             else:
-                btn.clicked.connect(lambda _=False, n=name: self.viewer.core and self.viewer.core.set_view(n))
+                btn.clicked.connect(lambda _=False, n=name: self.viewer.core and self.viewer.set_view(n))
             layout.addWidget(btn)
         del group
         return bar
@@ -322,6 +419,95 @@ class MainWindow(QMainWindow):
         self._first_load = True
         self.controller.open_project(root)
         QSettings("Gusset", "Gusset").setValue("last_project", str(root.resolve()))
+
+    def refresh_stock(self, makers: list[str] | None = None) -> bool:
+        """Refresh makers' stock in the background (every maker when None)."""
+        if self.stock.running:
+            self.statusBar().showMessage("Maker stock is already being refreshed…", 5000)
+            return False
+        return self.stock.start(makers)
+
+    def _on_stock_started(self, makers: list[str]) -> None:
+        from ..processes import data
+
+        names = ", ".join(data.maker_table(m).get("name", m) for m in makers)
+        self.statusBar().showMessage(f"Refreshing maker stock ({names})…", 120000)
+        for dlg in self.findChildren(QDialog, "manufacturerSettings"):
+            dlg.refresh()
+
+    def _on_stock_refreshed(self, info: dict) -> None:
+        from .stock import summary
+
+        self.statusBar().showMessage(summary(info), 30000)
+        changed = {m for m, r in info.get("stock", {}).items() if r.get("changed")}
+        service = self.controller.service
+        if changed and service is not None and not info.get("regenerated"):
+            # the download landed before the project was open or while its first build ran: rebuild now
+            used = {(i.get("provenance") or {}).get("maker") for i in service.results.values()}
+            if changed & used:  # (a build still running when it landed rebuilds itself: "stock_changed")
+                self.controller.regen_async()
+        for dlg in self.findChildren(QDialog, "manufacturerSettings"):
+            dlg.refresh()
+
+    def _on_cli_status(self, status) -> None:
+        self.agent.set_status(status.ok, status.message, setup_help(status))
+
+    def show_claude_setup(self) -> None:
+        """Help ▸ Set up Claude Code: the agent panel's setup card, checked again now."""
+        self.agent_dock.show()
+        self.agent_dock.raise_()
+        self.session.refresh_status()
+        status = self.session.status
+        if status is not None and status.ok and setup_help(status)["state"] == "ok":
+            self.statusBar().showMessage(f"{status.message} — the agent is ready", 8000)
+
+    def about_html(self) -> str:
+        import html as _html
+        import platform
+
+        gl = getattr(self, "gl_info", {}) or {}
+        where = runtime.install_dir()
+        lic = runtime.licenses_dir()
+        rows = [("Version", runtime.VERSION), ("License", "GPL-3.0-or-later"),
+                ("Build", "installed" if runtime.frozen() else "from source"),
+                ("Location", str(where) if where else str(runtime.resource_root())),
+                ("OpenGL", f"{gl.get('GLdevice', 'not started yet')} · {gl.get('GLversion', '')}".strip(" ·")),
+                ("System", f"{platform.system()} {platform.release()}"),
+                ("Claude Code", self.session.status.message if self.session.status else "checking…")]
+        body = "".join(f"<tr><td style='color:{MUTE}; padding-right:10px'>{_html.escape(k)}</td>"
+                       f"<td>{_html.escape(v)}</td></tr>" for k, v in rows)
+        lic_line = (f"<p>Third-party components and their licenses: "
+                    f"<a href='{(lic / 'licenses.md').as_uri()}'>{_html.escape(str(lic / 'licenses.md'))}</a></p>"
+                    if lic else "")
+        own = (lic / "LICENSE") if lic and (lic / "LICENSE").is_file() else runtime.resource_root() / "LICENSE"
+        gpl = ("<p>Gusset is free software under the GNU General Public License, version 3 or (at your option) any "
+               "later version (GPL-3.0-or-later), and comes with ABSOLUTELY NO WARRANTY. "
+               + (f"<a href='{own.as_uri()}'>License text</a>. " if own.is_file() else "")
+               + "Its source ships with the installers (licenses/source).</p>")
+        return (f"<h3>Gusset {runtime.VERSION}</h3><p>Agent-first CAD for functional mechanisms, built on "
+                f"build123d and Open CASCADE.</p><table>{body}</table>{gpl}{lic_line}"
+                "<p>The agent is your own Claude Code subscription; Gusset never asks for an API key.</p>")
+
+    def show_about(self) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle("About Gusset")
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText(self.about_html())
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        box.open()
+        self._about_box = box
+
+    def open_example(self, name: str) -> Path | None:
+        """Copy a bundled example to Documents/Gusset/examples and open the copy (the installed
+        examples are read-only, and a project keeps its caches and history in its own folder)."""
+        try:
+            dest = runtime.copy_example(name)
+        except OSError as exc:
+            QMessageBox.warning(self, "Gusset", f"Could not copy the example {name}: {exc}")
+            return None
+        self.statusBar().showMessage(f"Opened a copy of the example {name} in {dest}", 10000)
+        self.open_project(dest)
+        return dest
 
     def choose_project(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Open Gusset project")
@@ -351,7 +537,7 @@ class MainWindow(QMainWindow):
 
     def _on_project_opened(self, service) -> None:
         self.project_label.setText(f"{service.project.name}  ·  {service.root}")
-        self.setWindowTitle(f"Gusset — {service.project.name}")
+        self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name}")
         self.session.project_root = service.root
         self.session.reset()
         self.tree.set_items([])
@@ -399,6 +585,11 @@ class MainWindow(QMainWindow):
         self._first_load = False
         self._update_checks_tab()
         errors = [i for i in event["items"] if not i.get("ok") and not i.get("missing_model")]
+        if event.get("stock_changed") and not self.stock.running:
+            QTimer.singleShot(0, self.controller.regen_async)  # built with stock older than what is here now
+        notes = dict(event.get("stock_notes") or {})
+        new_notes = {p: m for p, m in notes.items() if self.process_panel.stock_notes.get(p) != m}
+        self.process_panel.stock_notes = notes
         current = self.process_panel.property("item")
         focus = changed[0] if len(changed) == 1 else current
         if focus in self.items:
@@ -417,7 +608,10 @@ class MainWindow(QMainWindow):
                     f"{asm['summary']['errors']} error(s)")
         elif asm:
             msg += " · assembly.py failed"
-        self.statusBar().showMessage(msg, 8000)
+        if new_notes:  # a maker's stock refresh changed a gauge a part uses
+            part, note = next(iter(new_notes.items()))
+            msg += f" · {part}: {note}" + (f" (+{len(new_notes) - 1} more)" if len(new_notes) > 1 else "")
+        self.statusBar().showMessage(msg, 20000 if new_notes else 8000)
 
     def _drop_stale_selection(self) -> None:
         """After a rebuild (an undo or redo, an edit), forget selected faces and bodies of
@@ -457,7 +651,7 @@ class MainWindow(QMainWindow):
             self.loose_shown = {name}  # open it beside the assembly
             self._display()
             if self.viewer.core is not None:
-                self.viewer.core.fit_to([name])
+                self.viewer.fit_to([name])
             self.statusBar().showMessage(f"{name} is not in the assembly; shown beside it", 6000)
         self._show_item(name)
         self.viewer.select_body(name)
@@ -797,6 +991,22 @@ class MainWindow(QMainWindow):
 
         self.controller.run_async(run, busy=f"Searching {vendor}…", on_done=sec.set_results)
 
+    def show_maker_dialog(self, part: str) -> None:
+        """The maker chip's Change…: rank the makers for the part and switch it (one undoable step)."""
+        from .maker_dialog import MakerDialog
+
+        dialog = MakerDialog(self.controller, part, self)
+        self.maker_dialog = dialog
+        dialog.start()
+        dialog.open()
+
+    def show_maker_settings(self, select: str | None = None) -> None:
+        from .maker_dialog import ManufacturerSettingsDialog
+
+        dialog = ManufacturerSettingsDialog(self, controller=self.controller, select=select)
+        self.maker_settings_dialog = dialog
+        dialog.exec()
+
     def show_vendor_settings(self, vendor: str | None = None) -> None:
         from .vendor_settings import VendorSettingsDialog
 
@@ -1014,7 +1224,7 @@ class MainWindow(QMainWindow):
             self.flat_view.discard(name)
         self._display(fit=not on)
         if on and self.viewer.core is not None:
-            self.viewer.core.fit_to([name])
+            self.viewer.fit_to([name])
         self._show_item(name)
         if on:
             flat = item["flat"]

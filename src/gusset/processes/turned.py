@@ -402,6 +402,56 @@ class TurnedBuilder(ProcessBuilder):
     def _cyl_faces(self, radius: float) -> list:
         return geom.cylinder_faces(self.part(), radius, (0, 0, 0), (0, 0, 1))
 
+    def _turned_size(self) -> tuple[float, float]:
+        z0, z1 = self.z_range
+        return 2 * self.max_radius, z1 - z0
+
+    def _vendor_checks(self, maker) -> list[Finding]:
+        lim = maker.limits("turned")
+        dmax, length = self._turned_size()
+        fam = data.family(self.process.material)
+        out: list[Finding] = []
+        dmin = lim.get("min_diameter")
+        if isinstance(dmin, dict):
+            dmin = dmin.get("plastic" if fam == "plastic" else "metal")
+        if dmin and dmax < float(dmin) - 1e-6:
+            out.append(Finding("maker.size", "error",
+                               f"Ø{fmt(dmax)} is below {maker.name}'s smallest turned diameter Ø{fmt(float(dmin))}",
+                               measured=dmax, limit=float(dmin)))
+        if lim.get("min_length") and length < float(lim["min_length"]) - 1e-6:
+            out.append(Finding("maker.size", "error",
+                               f"the part is {fmt(length)} mm long; {maker.name} turns parts from "
+                               f"{fmt(float(lim['min_length']))} mm", measured=length, limit=float(lim["min_length"])))
+        if lim.get("max_diameter") and dmax > float(lim["max_diameter"]) + 1e-6:
+            out.append(Finding("maker.size", "error", f"Ø{fmt(dmax)} is above {maker.name}'s largest Ø"
+                               f"{fmt(float(lim['max_diameter']))}", measured=dmax, limit=float(lim["max_diameter"])))
+        if lim.get("max_length") and length > float(lim["max_length"]) + 1e-6:
+            out.append(Finding("maker.size", "error", f"{fmt(length)} mm is longer than {maker.name}'s "
+                               f"{fmt(float(lim['max_length']))} mm", measured=length, limit=float(lim["max_length"])))
+        return out
+
+    def _shop_checks(self, maker) -> list[Finding]:
+        out = super()._shop_checks(maker)
+        if out:
+            return out
+        dmax, length = self._turned_size()
+        lathes = maker.machines("lathe")
+        fit = [m for m in lathes if float(m.get("swing", 1e9)) >= dmax - 1e-6
+               and float(m.get("between_centers", 1e9)) >= length - 1e-6]
+        if not fit:
+            best = max(lathes, key=lambda m: (float(m.get("swing", 0)), float(m.get("between_centers", 0))))
+            out.append(Finding("maker.size", "error",
+                               f"Ø{fmt(dmax)} x {fmt(length)} mm fits no lathe in your shop ({best.get('name')}: "
+                               f"Ø{fmt(float(best.get('swing', 0)))} swing, {fmt(float(best.get('between_centers', 0)))} "
+                               "mm between centres)", measured=f"Ø{fmt(dmax)} x {fmt(length)}",
+                               limit=f"Ø{fmt(float(best.get('swing', 0)))} x {fmt(float(best.get('between_centers', 0)))}"))
+        elif not any(float(m.get("spindle_bore", 1e9)) >= self.process.bar_diameter - 1e-6 for m in fit):
+            bore = max(float(m.get("spindle_bore", 0)) for m in fit)
+            out.append(Finding("maker.size", "warning",
+                               f"the Ø{fmt(self.process.bar_diameter)} bar does not pass the Ø{fmt(bore)} spindle bore; "
+                               "cut blanks to length and chuck them", measured=self.process.bar_diameter, limit=bore))
+        return out
+
     def _dfm(self) -> list[Finding]:
         p: Turned = self.process
         lim = data.turning()

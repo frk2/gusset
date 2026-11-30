@@ -210,7 +210,7 @@ def test_custom_code_and_stated_load(bridge_project, kernel):
 from build123d import *
 from gusset import made, Machined
 
-PART = made(process=Machined(material="6061-T6", stock=(64, 34, 64), min_tool_diameter=16), description="slab")
+PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(64, 34, 64), min_tool_diameter=16), description="slab")
 
 m = PART.builder()
 m.stock()
@@ -247,7 +247,7 @@ def test_tube_strut_welds_between_made_plates(tmp_path, kernel, evidence_dir):
     for name in ("deck", "lid"):
         (root / "parts" / f"{name}.py").write_text(
             "from build123d import *\nfrom gusset import made, Machined\n"
-            "PART = made(process=Machined(material=\"6061-T6\", stock=(60, 60, 6)))\n"
+            "PART = made(by='jlccnc', process=Machined(material=\"6061-T6\", stock=(60, 60, 6)))\n"
             "m = PART.builder()\nm.stock()\nresult = m.part()\n", encoding="utf-8")
     (root / "assembly.py").write_text(
         "from gusset.assembly import *\nASSEMBLY = Assembly(\"struts\")\n# components\n"

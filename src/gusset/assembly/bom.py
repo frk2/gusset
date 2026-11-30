@@ -1,8 +1,9 @@
 """Bill of materials from a solved assembly, with provenance. Pure Python.
 
 One row per source (part or bought component), quantity = its number of instances. Made
-parts show their process and material (and stock: sheet thickness, tube size, bar, stock
-block); bought parts show the vendor, the part number or library generator and size, and the
+parts show their maker (who makes them: made(by=...)), process and material (and stock: sheet
+thickness, tube size, bar, stock block), grouped by maker so each maker's lines read as one order;
+bought parts show the vendor, the part number or library generator and size, and the
 order reference (``order_as``: a McMaster part number or search term as plain text). Hardware
 that a shop presses into a made part (PEM nuts, studs, standoffs) gets its own line, its
 quantity per part times that part's instances.
@@ -15,7 +16,7 @@ import io
 from pathlib import Path
 from typing import Any
 
-COLUMNS = ["item", "qty", "name", "kind", "tag", "process", "material", "stock", "vendor", "part_number",
+COLUMNS = ["item", "qty", "name", "kind", "tag", "maker", "process", "material", "stock", "vendor", "part_number",
            "generator", "order_ref", "description", "instances"]
 PROCESS_NAMES = {"sheet_metal": "sheet metal", "tube": "tube", "machined": "machined", "turned": "turned",
                  "printed": "3D printed"}
@@ -54,7 +55,9 @@ def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | N
                                     "instances": []})
         g["instances"].append(inst["name"])
     out = []
-    made = sorted((g for g in groups.values() if (g["provenance"].get("kind") == "made")), key=lambda g: g["source"])
+    made = sorted((g for g in groups.values() if (g["provenance"].get("kind") == "made")),
+                  key=lambda g: (str(g["provenance"].get("maker_name") or g["provenance"].get("maker") or "~"),
+                                 g["source"]))
     bought = sorted((g for g in groups.values() if g["provenance"].get("kind") != "made"), key=lambda g: g["source"])
     for n, g in enumerate(made + bought, start=1):
         prov = g["provenance"]
@@ -63,7 +66,8 @@ def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | N
                    description=prov.get("description", ""), instances=" ".join(g["instances"]))
         if prov.get("kind") == "made":
             row.update(kind="made", process=PROCESS_NAMES.get(prov.get("process"), prov.get("process", "")),
-                       material=prov.get("material", ""), stock=stock_text(prov))
+                       material=prov.get("material", ""), stock=stock_text(prov),
+                       maker=prov.get("maker_name") or prov.get("maker") or "")
         else:
             lib = prov.get("library") or {}
             order = lib.get("order_as") or {}
@@ -81,14 +85,18 @@ def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | N
     for g in made:
         for hw in (hardware or {}).get(g["source"], []):
             pn = hw["part_number"]
-            entry = pressed.setdefault(pn, {"qty": 0, "into": []})
+            entry = pressed.setdefault(pn, {"qty": 0, "into": [], "makers": []})
             entry["qty"] += int(hw["quantity"]) * len(g["instances"])
             entry["into"].append(g["source"])
+            mk = g["provenance"].get("maker_name") or g["provenance"].get("maker")
+            if mk and mk not in entry["makers"]:
+                entry["makers"].append(mk)
     for pn, entry in sorted(pressed.items()):
         row = {c: "" for c in COLUMNS}
+        shop = ", ".join(entry["makers"]) or "the sheet metal shop"
         row.update(item=len(out) + 1, qty=entry["qty"], name=pn, kind="hardware", tag="PEM", vendor="PennEngineering",
-                   part_number=pn, order_ref=f"PEM {pn}",
-                   description=f"self-clinching hardware pressed into {', '.join(entry['into'])} by the sheet metal shop",
+                   part_number=pn, order_ref=f"PEM {pn}", maker=", ".join(entry["makers"]),
+                   description=f"self-clinching hardware pressed into {', '.join(entry['into'])} by {shop}",
                    instances=", ".join(entry["into"]))
         out.append(row)
     return out
@@ -108,7 +116,7 @@ def to_markdown(table: list[dict[str, Any]], title: str = "Bill of materials") -
              "|---|---|---|---|---|---|---|"]
     for r in table:
         if r["kind"] == "made":
-            src, what = f"made · {r['tag']}", f"{r['process']}"
+            src, what = f"made · {r['tag']}" + (f" · {r['maker']}" if r.get("maker") else ""), f"{r['process']}"
             detail = f"{r['material']}" + (f" · {r['stock']}" if r["stock"] else "")
         elif r["kind"] == "hardware":
             src, what, detail = f"hardware in {r['instances']}", r["vendor"], r["part_number"]
@@ -117,6 +125,12 @@ def to_markdown(table: list[dict[str, Any]], title: str = "Bill of materials") -
             detail = r["part_number"] or r["generator"]
         lines.append(f"| {r['item']} | {r['qty']} | {r['name']} | {src} | {what} | {detail} | {r['order_ref']} |")
     total = sum(int(r["qty"]) for r in table)
+    by_maker: dict[str, list[str]] = {}
+    for r in table:
+        if r["kind"] == "made":
+            by_maker.setdefault(r.get("maker") or "no maker", []).append(f"{r['qty']} x {r['name']}")
+    if by_maker:
+        lines += ["", "Made parts by maker: " + "; ".join(f"{m}: {', '.join(v)}" for m, v in by_maker.items())]
     lines += ["", f"{len(table)} line(s), {total} component(s). Instances: "
               + "; ".join(f"{r['name']}: {r['instances']}" for r in table)]
     return "\n".join(lines) + "\n"

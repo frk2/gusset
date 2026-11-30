@@ -37,5 +37,36 @@ def test_turn_args_restrict_tools(tmp_path):
     assert args[args.index("--allowedTools") + 1] == "mcp__gusset"
     assert "--strict-mcp-config" in args and args[args.index("--resume") + 1] == "sess"
     cfg = cli.mcp_config(tmp_path, {"GUSSET_CONTROL": "127.0.0.1:1"})
+    assert cfg["mcpServers"]["gusset"]["command"] == sys.executable
     assert cfg["mcpServers"]["gusset"]["args"] == ["-m", "gusset.agent.mcp_server"]
     json.dumps(cfg)
+
+
+def test_mcp_config_in_a_frozen_build_runs_the_console_executable(tmp_path, monkeypatch):
+    exe = tmp_path / ("Gusset.exe" if sys.platform == "win32" else "gusset")
+    exe.write_bytes(b"")
+    (tmp_path / "gusset-cli.exe").write_bytes(b"")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    cfg = cli.mcp_config(tmp_path, {})["mcpServers"]["gusset"]
+    want = str((tmp_path / "gusset-cli.exe").resolve()) if sys.platform == "win32" else str(exe)
+    assert cfg["command"] == want
+    assert cfg["args"] == ["-m", "gusset.agent.mcp_server"]
+
+
+def test_setup_help_without_the_cli(monkeypatch):
+    monkeypatch.setenv("GUSSET_CLAUDE", "definitely-not-installed-claude")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-should-not-matter")
+    help_ = cli.setup_help(cli.check_cli())
+    assert help_["state"] == "missing" and "not installed" in help_["title"]
+    text = json.dumps(help_)
+    assert "claude auth login" in text and "install" in text
+    assert all(url.startswith("https://") for _, url in help_["links"])
+    assert "sk-should-not-matter" not in text and "never asks for an API key" in help_["note"]
+
+
+def test_setup_help_signed_out(monkeypatch):
+    monkeypatch.setenv("GUSSET_CLAUDE", str(FAKE_CLAUDE))
+    monkeypatch.setenv("FAKE_CLAUDE_LOGGED_OUT", "1")
+    help_ = cli.setup_help(cli.check_cli())
+    assert help_["state"] == "signed_out" and "claude auth login" in json.dumps(help_["steps"])

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Gusset
+GenericName=CAD for mechanisms
+Comment=Agent-first CAD for functional mechanisms, built on build123d
+Exec=@EXEC@ %f
+Icon=gusset
+Terminal=false
+Categories=Graphics;Engineering;3DGraphics;
+Keywords=CAD;mechanism;sheet metal;build123d;OpenCASCADE;
+MimeType=application/x-gusset-project;
+StartupWMClass=gusset
+StartupNotify=true

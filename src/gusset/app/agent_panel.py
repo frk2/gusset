@@ -25,8 +25,7 @@ from PySide6.QtWidgets import (
 
 from .. import topology
 from ..agent.stream import AgentEvent, short_tool_name
-
-MUTE = "#6b6860"
+from .theme import ACCENT, BORDER, CHROME, ERROR, MUTE, NOTICE_BG, NOTICE_BORDER, OK, SURFACE_ALT
 
 
 class FlowLayout(QLayout):
@@ -180,12 +179,12 @@ def table_html(header: list[str], rows: list[list[str]], width: int | None, adva
             return 7 * len(s)
     cols = [max(advance(re.sub(r"[*`]", "", row[c])) for row in [header, *rows]) + 14 for c in range(ncol)]
     if width is None or sum(cols) <= width:
-        head = "".join(f'<th align="left" style="white-space:nowrap; background:#efede8">{_inline(h)}</th>'
+        head = "".join(f'<th align="left" style="white-space:nowrap; background:{CHROME}">{_inline(h)}</th>'
                        for h in header)
         body = "".join("<tr>" + "".join(f'<td style="white-space:nowrap">{_inline(c)}</td>' for c in r) + "</tr>"
                        for r in rows)
         return (f'<table cellspacing="0" cellpadding="4" border="1" style="border-collapse:collapse; '
-                f'border-color:#d8d5cd; margin:4px 0">{"<tr>" + head + "</tr>" if any(header) else ""}{body}</table>',
+                f'border-color:{BORDER}; margin:4px 0">{"<tr>" + head + "</tr>" if any(header) else ""}{body}</table>',
                 "table")
     items = []
     for r in rows:
@@ -207,6 +206,69 @@ def markdown_html(text: str, width: int | None = None, advance=None) -> str:
         else:
             parts.append(table_html(*piece, width, advance)[0])
     return "".join(parts)
+
+
+def setup_html(help_: dict[str, Any]) -> str:
+    """The setup card's text: the steps with their commands in monospace, and each link shown as
+    its URL (a click opens it in the user's browser)."""
+    out = [f"<b>{html.escape(help_['title'])}</b>"]
+    for n, step in enumerate(help_.get("steps", []), 1):
+        out.append(f"<div style='margin-top:6px'>{n}. {html.escape(step['text'])}</div>")
+        if step.get("command"):
+            out.append(f"<div style='font-family:monospace; background:{SURFACE_ALT}; padding:3px 6px'>"
+                       f"{html.escape(step['command'])}</div>")
+    links = help_.get("links") or []
+    if links:
+        out.append("<div style='margin-top:6px'>"
+                   + "<br>".join(f"{html.escape(label)}: <a href='{html.escape(url)}'>{html.escape(url)}</a>"
+                                 for label, url in links) + "</div>")
+    if help_.get("note"):
+        out.append(f"<div style='margin-top:6px; color:{MUTE}'>{html.escape(help_['note'])}</div>")
+    return "".join(out)
+
+
+class SetupCard(QFrame):
+    """Shown in the agent panel while Claude Code is missing or signed out."""
+
+    recheckRequested = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("claudeSetup")
+        self.setStyleSheet(f"QFrame#claudeSetup {{ background:{NOTICE_BG}; border:1px solid {NOTICE_BORDER}; "
+                           "border-radius:6px; }")
+        self.text = QLabel()
+        self.text.setObjectName("claudeSetupText")
+        self.text.setWordWrap(True)
+        self.text.setTextFormat(Qt.TextFormat.RichText)
+        self.text.setOpenExternalLinks(True)
+        self.text.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.recheck = QPushButton("Check again")
+        self.recheck.setObjectName("claudeRecheck")
+        self.recheck.clicked.connect(self._on_recheck)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.addWidget(self.text)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(self.recheck)
+        lay.addLayout(row)
+        self.help: dict[str, Any] | None = None
+
+    def show_help(self, help_: dict[str, Any] | None) -> None:
+        self.help = help_
+        self.recheck.setEnabled(True)
+        self.recheck.setText("Check again")
+        if not help_ or help_.get("state") == "ok":
+            self.hide()
+            return
+        self.text.setText(setup_html(help_))
+        self.show()
+
+    def _on_recheck(self) -> None:
+        self.recheck.setEnabled(False)
+        self.recheck.setText("Checking…")
+        self.recheckRequested.emit()
 
 
 class AgentPanel(QWidget):
@@ -267,9 +329,12 @@ class AgentPanel(QWidget):
         from .bridge_panels import VariantCards
 
         self.variants = VariantCards()
+        self.setup = SetupCard()
+        self.setup.hide()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.addLayout(header)
+        layout.addWidget(self.setup)
         layout.addWidget(self.transcript, 1)
         layout.addWidget(self.variants)
         layout.addWidget(box)
@@ -279,10 +344,11 @@ class AgentPanel(QWidget):
         self.set_chips([])
 
     # --------------------------------------------------------------- status
-    def set_status(self, ok: bool, message: str) -> None:
-        color = "#3d7a3a" if ok else "#b3261e"
+    def set_status(self, ok: bool, message: str, help_: dict[str, Any] | None = None) -> None:
+        color = OK if ok else ERROR
         self.status.setText(f'<span style="color:{color}">●</span> {html.escape(message)}')
-        if not ok:
+        self.setup.show_help(help_)
+        if not ok and help_ is None and not (self.entries and self.entries[-1].get("text") == message):
             self.add_entry("error", message)
 
     def set_busy(self, busy: bool) -> None:
@@ -389,26 +455,26 @@ class AgentPanel(QWidget):
             role, text = e["role"], e["text"]
             if role == "user":
                 chips = "".join(
-                    f'<span style="color:#2f6fde">[{html.escape(topology.label(r))}]</span> ' for r in e.get("refs", [])
+                    f'<span style="color:{ACCENT}">[{html.escape(topology.label(r))}]</span> ' for r in e.get("refs", [])
                 )
                 parts.append(
-                    '<table width="100%" cellpadding="7" style="background:#f2f1ed; margin-top:8px"><tr><td>'
+                    f'<table width="100%" cellpadding="7" style="background:{CHROME}; margin-top:8px"><tr><td>'
                     f"{chips}{html.escape(text).replace(chr(10), '<br>')}</td></tr></table>"
                 )
             elif role == "assistant":
                 parts.append(f'<div style="margin-top:6px">{markdown_html(text, width, fm.horizontalAdvance)}</div>')
             elif role == "tool":
                 mark = {"ok": "✓", "error": "✗"}.get(e.get("result", ""), "…")
-                color = {"ok": "#3d7a3a", "error": "#b3261e"}.get(e.get("result", ""), MUTE)
+                color = {"ok": OK, "error": ERROR}.get(e.get("result", ""), MUTE)
                 detail = ""
                 if e.get("result") == "error" and e.get("detail"):
-                    detail = f'<br><span style="color:#b3261e">{html.escape(e["detail"])}</span>'
+                    detail = f'<br><span style="color:{ERROR}">{html.escape(e["detail"])}</span>'
                 parts.append(
                     f'<div style="color:{MUTE}; font-family:monospace; font-size:11px; margin-top:4px">'
                     f'<span style="color:{color}">{mark}</span> {html.escape(text)}{detail}</div>'
                 )
             elif role == "error":
-                parts.append(f'<div style="color:#b3261e; margin-top:6px">{html.escape(text).replace(chr(10), "<br>")}</div>')
+                parts.append(f'<div style="color:{ERROR}; margin-top:6px">{html.escape(text).replace(chr(10), "<br>")}</div>')
             else:
                 parts.append(f'<div style="color:{MUTE}; font-size:11px; margin-top:4px">{html.escape(text)}</div>')
         self.transcript.setHtml("".join(parts))

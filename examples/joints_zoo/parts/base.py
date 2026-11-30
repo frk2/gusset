@@ -4,7 +4,7 @@ hinge, the rail and the ball socket sit."""
 from build123d import *
 from gusset import Machined, made
 
-PART = made(process=Machined(material="6061-T6", stock=(165, 105, 12), min_tool_diameter=6),
+PART = made(by="jlccnc", process=Machined(material="6061-T6", stock=(165, 105, 12), min_tool_diameter=6),
             description="Base plate with a plunger bore and named joint frames")
 
 m = PART.builder()

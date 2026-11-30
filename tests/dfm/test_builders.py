@@ -7,26 +7,26 @@ from tests.conftest import REPO
 
 PLAIN = """from build123d import *
 from gusset import made, Machined
-PART = made(process=Machined(material="6061-T6"))
+PART = made(by="jlccnc", process=Machined(material="6061-T6"))
 result = Box(10, 10, 10)
 """
 WRONG_BUILDER = """from build123d import *
 from gusset import made, Machined, SheetMetal, SheetMetalBuilder
-PART = made(process=Machined(material="6061-T6"))
+PART = made(by="jlccnc", process=Machined(material="6061-T6"))
 sm = SheetMetalBuilder(SheetMetal(material="5052-H32", thickness=2))
 sm.base_flange(Rectangle(20, 20))
 result = sm.part()
 """
 OTHER_PARAMS = """from build123d import *
 from gusset import made, SheetMetal, SheetMetalBuilder
-PART = made(process=SheetMetal(material="5052-H32", thickness=2))
+PART = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2))
 sm = SheetMetalBuilder(SheetMetal(material="5052-H32", thickness=3))
 sm.base_flange(Rectangle(20, 20))
 result = sm.part()
 """
 STALE = """from build123d import *
 from gusset import made, SheetMetal
-PART = made(process=SheetMetal(material="5052-H32", thickness=2))
+PART = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2))
 sm = PART.builder()
 base = sm.base_flange(Rectangle(20, 20))
 result = sm.part()
@@ -34,14 +34,14 @@ sm.hole(3, at=(0, 0))
 """
 BUILDER_ITSELF = """from build123d import *
 from gusset import made, Turned
-PART = made(process=Turned(material="303 stainless", bar_diameter=10))
+PART = made(by="homegrown", process=Turned(material="303 stainless", bar_diameter=10))
 t = PART.builder()
 t.steps([(10, 20)])
 result = t
 """
 BAD_OP = """from build123d import *
 from gusset import made, SheetMetal
-PART = made(process=SheetMetal(material="5052-H32", thickness=2))
+PART = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2))
 sm = PART.builder()
 base = sm.base_flange(Rectangle(20, 20))
 sm.edge_flange(base, "+x", length=3)
@@ -121,7 +121,7 @@ def test_violations_project_fires_every_rule(kernel, tmp_path, evidence_dir):
     (evidence_dir / "dfm-violations.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
 
 
-TUBE = 'from build123d import *\nfrom gusset import made, Tube\nPART = made(process=Tube({params}))\ntb = PART.builder()\n{body}\nresult = tb.part()\n'
+TUBE = 'from build123d import *\nfrom gusset import made, Tube\nPART = made(by="oshcut", process=Tube({params}))\ntb = PART.builder()\n{body}\nresult = tb.part()\n'
 CHROMOLY = 'material="4130", profile="round", size=25.4, wall=1.651'
 
 

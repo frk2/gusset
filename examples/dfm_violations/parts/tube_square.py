@@ -7,7 +7,7 @@ bent).
 from build123d import *
 from gusset import Tube, made
 
-PART = made(process=Tube(material="A500 steel", profile="square", size=25.4, wall=1.651))
+PART = made(by="oshcut", process=Tube(material="A500 steel", profile="square", size=25.4, wall=1.651))
 
 tb = PART.builder()
 tb.straight(200)

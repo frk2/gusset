@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    echo "Gusset removed. Your projects, My library (~/.local/share/gusset/library) and settings"
+    echo "(~/.config/gusset, the keyring) are left in place; delete them yourself if you no longer need them."
+fi
+exit 0

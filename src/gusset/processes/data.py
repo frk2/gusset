@@ -20,7 +20,7 @@ from typing import Any
 from ..provenance import ProvenanceError
 
 FILES = ("materials", "sheet_metal", "tube", "pem", "machining", "threads", "turning", "printing", "mechanics",
-         "bridge")
+         "bridge", "appearance")
 STOCK_FILES = ("stock_oshcut",)
 PROJECT_FILE = "materials.toml"
 PROCESS_KINDS = ("sheet_metal", "tube", "machined", "turned", "printed")

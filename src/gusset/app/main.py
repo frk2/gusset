@@ -25,10 +25,8 @@ def main(argv: list[str] | None = None) -> int:
         except (AttributeError, OSError):
             pass
 
-    from importlib import resources
-
     from PySide6.QtCore import QSettings
-    from PySide6.QtGui import QIcon, QPixmap
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
     from ..project import find_project_root
@@ -39,9 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName("Gusset")
     app.setApplicationVersion(__version__)
     app.setDesktopFileName("gusset")  # the .desktop entry's name (Wayland app id, X11 class)
-    pixmap = QPixmap()
-    pixmap.loadFromData(resources.files("gusset.app").joinpath("gusset.png").read_bytes())
-    app.setWindowIcon(QIcon(pixmap))
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name("gusset.svg"))))  # an installed build carries it too
     app.setStyle("Fusion")
     from .external import install as install_link_opener
 

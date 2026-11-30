@@ -2,7 +2,7 @@
 
     uv run python packaging/make_icons.py
 
-Writes ``src/gusset/app/gusset.png`` (256 px, the window icon), ``packaging/icons/gusset-<n>.png``
+Writes ``packaging/icons/gusset-<n>.png``
 (the Linux hicolor sizes) and ``packaging/icons/gusset.ico`` (Windows). Rerun it after changing the SVG.
 """
 
@@ -35,7 +35,6 @@ def main() -> int:
         renderer.render(p)
         p.end()
         img.save(str(out / f"gusset-{n}.png"))
-    (ROOT / "src/gusset/app/gusset.png").write_bytes((out / "gusset-256.png").read_bytes())
     big = Image.open(out / "gusset-256.png")
     big.save(out / "gusset.ico", sizes=[(n, n) for n in SIZES])
     del app

@@ -52,7 +52,8 @@ src/gusset/
   provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed, component.toml schema
   processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader
   data/             DFM limits: materials, OSH Cut sheet/tube stock (stock_oshcut.toml), factors, PEM, tools,
-                    threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws)
+                    threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws);
+                    viewer finishes (appearance.toml)
 scripts/oshcut_stock.py  regenerates data/stock_oshcut.toml from OSH Cut's public catalog (run by hand)
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
   project.py        project folder format (and staging overlays), static part-header checks
@@ -71,9 +72,10 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   kernel/           worker process (runner.py, worker.py) and its client
   service.py        project operations shared by the app and the MCP tools
   agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel
-  app/              Qt window (layout A), OCCT viewer (ghosts), panels, assembly panels (checks, joints, Mate),
-                    bridge panels (selection bar, variant cards), components panel (Ctrl+Shift+K), in-app
-                    vendor browser (Qt WebEngine) and Settings → Vendors, agent panel, controller
+  app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
+                    assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
+                    panel (Ctrl+Shift+K), in-app vendor browser (Qt WebEngine) and Settings → Vendors, agent panel,
+                    controller
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
   runtime.py        checkout vs installed (frozen) build: child-process commands (-m), the user's environment

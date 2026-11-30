@@ -8,9 +8,34 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  scope:
+    name: Verification scope
+    uses: ./.github/workflows/ci-scope.yml
+
+  lint:
+    name: Lint
+    needs: scope
+    if: needs.scope.outputs.lint == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-suffix: lint
+      - run: uv sync --locked --only-group dev
+      - run: uv run --no-sync ruff check .
+
   verify:
     name: verify (${{ matrix.os }})
+    needs: scope
+    if: needs.scope.outputs.verify == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -34,10 +59,6 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --locked
-
-      - name: Lint
-        if: runner.os == 'Linux'
-        run: uv run ruff check .
 
       - name: Linux GL and Qt libraries (Xvfb + Mesa llvmpipe)
         if: runner.os == 'Linux'

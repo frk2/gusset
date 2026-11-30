@@ -16,7 +16,7 @@ workspace Scratchpad "Gusset — design & mockups".
 |---|---|
 | App stack | Python. PySide6 (Qt 6) desktop app. OCCT's native V3d/AIS viewer (OpenGL, hardware accelerated) embedded in a Qt widget, picking exact B-rep faces/edges/bodies. build123d + OCP run in a separate kernel worker process. Native on Ubuntu and Windows. |
 | Agent | The user's own **Claude Code subscription**: Gusset drives the installed, signed-in `claude` CLI headless (directly, or through the Python `claude-agent-sdk`, which launches that CLI). Gusset never sets or asks for `ANTHROPIC_API_KEY`. Gusset's tools are an MCP server the CLI loads; the same server also lets an interactive Claude Code session drive Gusset. |
-| Layout | Layout A: model tree left, viewport center, process/DFM panel under the viewport, agent panel docked right with selection chips. |
+| Layout | Layout A: model tree left, viewport center, process/DFM panel under the viewport, Agent, Tasks and Components docked right. The project name and path live in the window title. Menus and the main toolbar use icons, with the Gusset mark beside the wordmark. |
 | Viewport look | Bodies look like what they are made of: physically based (PBR) shading lit by a generated studio environment (image-based lighting baked once per view; the background stays the plain gradient), 8x MSAA. A made part takes the finish of its material's family (aluminium, stainless, steel, brass, plastic …), a bought part the finish of its catalog family (black oxide screws, polished bearing steel, anodized extrusion, a painted motor can); finishes live in `data/appearance.toml`. Process stays visible as the tag in the tree; a bridge ghost keeps its process colour. Drivers without PBR fall back to Phong with the same finishes. |
 | Viewport hover | Hover highlights for bodies, faces and edges use the scene's depth, so opaque geometry in front hides the covered portions. |
 | UI look | On Linux the Ubuntu theme (Yaru-like: orange `#E95420` accent, neutral greys, Ubuntu Sans), elsewhere the classic blue on warm grey; `GUSSET_THEME=ubuntu\|classic` overrides. All colours come from `app/theme.py`. View changes glide (eased camera), bars and tabs fade in; `GUSSET_REDUCED_MOTION=1` makes them instant. |
@@ -375,8 +375,9 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
   touches four). Undo restores every file byte-for-byte (removing files and folders the step
   created) and rebuilds; redo replays; a new step after undo drops the redo steps; undo refuses
   when a file changed since the step (unless forced). Part edits, assembly edits and material
-  definitions are steps too. UI: the tree's History section, Edit ▸ Undo/Redo, Ctrl+Z /
-  Ctrl+Shift+Z; agent tools `undo`, `redo`, `history`.
+  definitions are steps too. The toolbar has compact Undo and Redo buttons, and Edit ▸ Undo/Redo
+  names the next step (Ctrl+Z / Ctrl+Shift+Z). The Tasks tab lists agent tasks only, not direct
+  edits or bridge steps. The full step log remains available through the `history` tool.
 - **Not in assembly**: with a solved assembly, parts and components that are not instanced are
   hidden from the assembly view and listed in the tree's "Not in assembly" group. Opening one
   there (or the part the agent just built) shows it beside the assembly.

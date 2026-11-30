@@ -49,7 +49,7 @@ def test_signed_out_shows_sign_in(qtbot, demo_project, fake_cli, monkeypatch):
 
 def test_version_in_title_and_about(qtbot, demo_project, fake_cli):
     w = open_window(qtbot, demo_project)
-    assert w.windowTitle().startswith(f"Gusset {__version__} — ")
+    assert w.windowTitle() == f"Gusset {__version__} — Demo bracket · {demo_project}"
     about = w.about_html()
     assert f"Gusset {__version__}" in about and "licenses.md" in about and "OpenGL" in about
     assert "GPL-3.0-or-later" in about and "NO WARRANTY" in about

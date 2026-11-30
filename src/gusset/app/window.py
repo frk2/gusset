@@ -8,7 +8,7 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
@@ -43,6 +43,7 @@ from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
 from .diff_view import STYLE as DIFF_STYLE
 from .diff_view import DiffBar, DiffSide, version_spec
+from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
 from .task_panel import TasksPanel
@@ -51,8 +52,11 @@ from .viewer import OCCViewerWidget
 
 STYLE_TEMPLATE = """
 QMainWindow, QWidget { background: $window; color: $text; font-size: 13px; }
-QToolBar { background: $chrome; border: 0; border-bottom: 1px solid $border; spacing: 4px; padding: 3px; }
-QToolBar QLabel#brand { color: $brand; }
+QToolBar { background: $chrome; border: 0; border-bottom: 1px solid $border; spacing: 3px; padding: 5px; }
+QToolBar QWidget#brandLockup, QToolBar QLabel { background: transparent; }
+QToolBar QLabel#brand { color: $brand; letter-spacing: 1px; font-weight: 700; }
+QToolBar::separator { width: 1px; margin: 4px 6px; background: $border; }
+QToolBar QToolButton:disabled { color: $disabled; }
 QToolButton { border: 1px solid transparent; border-radius: ${radius}px; padding: 3px 8px; background: transparent; }
 QToolButton:hover { border-color: $border; background: $surface; }
 QToolButton:checked { border-color: $accent; color: $accent; background: $surface; }
@@ -107,14 +111,12 @@ QMenuBar { background: $chrome; border-bottom: 1px solid $border_soft; }
 QMenuBar::item { padding: 4px 10px; border-radius: ${radius_sm}px; background: transparent; }
 QMenuBar::item:selected { background: $accent_soft; }
 QMenu { background: $surface; border: 1px solid $border; padding: 4px; }
-QMenu::item { padding: 5px 22px 5px 14px; border-radius: ${radius_sm}px; }
+QMenu::item { padding: 5px 22px 5px 16px; border-radius: ${radius_sm}px; }
 QMenu::item:selected { background: $accent_soft; color: $text; }
 QMenu::item:disabled { color: $disabled; }
 QMenu::separator { height: 1px; background: $border_soft; margin: 4px 6px; }
 QToolTip { background: $surface; color: $text; border: 1px solid $border; padding: 4px 6px; }
-QToolBar { padding: 4px; }
-QToolBar QLabel, QWidget#viewBar QLabel, QStatusBar QLabel { background: transparent; }
-QToolBar QLabel#brand { letter-spacing: 1px; }
+QWidget#viewBar QLabel, QStatusBar QLabel { background: transparent; }
 QToolButton { padding: 3px 9px; }
 QToolButton:pressed { background: $accent_soft; }
 QPushButton { border: 1px solid $border; border-radius: ${radius}px; padding: 3px 12px; background: $surface; }
@@ -354,16 +356,24 @@ class MainWindow(QMainWindow):
         bar = QToolBar("Main")
         bar.setObjectName("mainToolbar")
         bar.setMovable(False)
+        bar.setIconSize(QSize(18, 18))
+        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(bar)
-        title = QLabel("  <b>GUSSET</b>  ")
-        title.setObjectName("brand")
-        bar.addWidget(title)
-        self.project_label = QLabel("")
-        bar.addWidget(self.project_label)
+        brand = QWidget(objectName="brandLockup")
+        lockup = QHBoxLayout(brand)
+        lockup.setContentsMargins(5, 0, 3, 0)
+        lockup.setSpacing(6)
+        mark = QLabel()
+        mark.setPixmap(brand_icon().pixmap(QSize(24, 24), self.devicePixelRatioF()))
+        lockup.addWidget(mark)
+        lockup.addWidget(QLabel("GUSSET", objectName="brand"))
+        bar.addWidget(brand)
         bar.addSeparator()
-        self.act_open = QAction("Open…", self, shortcut=QKeySequence.StandardKey.Open, triggered=self.choose_project)
-        self.act_new = QAction("New project…", self, triggered=self.new_project)
-        self.act_regen = QAction("Regenerate", self, shortcut=QKeySequence("Ctrl+R"), triggered=lambda: self.controller.regen_async())
+        self.act_open = QAction(action_icon("open"), "Open…", self, shortcut=QKeySequence.StandardKey.Open,
+                                triggered=self.choose_project)
+        self.act_new = QAction(action_icon("new"), "New project…", self, triggered=self.new_project)
+        self.act_regen = QAction(action_icon("regenerate"), "Regenerate", self, shortcut=QKeySequence("Ctrl+R"),
+                                 triggered=lambda: self.controller.regen_async())
         for act in (self.act_open, self.act_new, self.act_regen):
             bar.addAction(act)
         file_menu = self.menuBar().addMenu("&File")
@@ -371,48 +381,57 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_open)
         file_menu.addAction(self.act_regen)
         self.examples_menu = file_menu.addMenu("Open example")
+        self.examples_menu.setIcon(action_icon("examples"))
+        project_icon = action_icon("project")
         for example in runtime.example_projects():
-            self.examples_menu.addAction(QAction(example.name, self, triggered=lambda _=False, n=example.name:
-                                                 self.open_example(n)))
+            self.examples_menu.addAction(QAction(project_icon, example.name, self,
+                                                 triggered=lambda _=False, n=example.name: self.open_example(n)))
         self.examples_menu.setEnabled(bool(self.examples_menu.actions()))
         file_menu.addSeparator()
-        file_menu.addAction(QAction("Quit", self, shortcut=QKeySequence.StandardKey.Quit, triggered=self.close))
-        self.act_undo = QAction("Undo", self, shortcut=QKeySequence("Ctrl+Z"), triggered=self.undo)
-        self.act_redo = QAction("Redo", self, shortcut=QKeySequence("Ctrl+Shift+Z"), triggered=self.redo)
-        self.act_undo.setEnabled(False)
-        self.act_redo.setEnabled(False)
+        file_menu.addAction(QAction(action_icon("quit"), "Quit", self, shortcut=QKeySequence.StandardKey.Quit,
+                                    triggered=self.close))
+        self.act_undo = QAction(action_icon("undo"), "Undo", self, shortcut=QKeySequence("Ctrl+Z"), triggered=self.undo)
+        self.act_redo = QAction(action_icon("redo"), "Redo", self, shortcut=QKeySequence("Ctrl+Shift+Z"),
+                                triggered=self.redo)
+        # Keep the toolbar labels fixed while Edit describes the next history step.
+        for act in (self.act_undo, self.act_redo):
+            act.setIconText(act.text())
+            act.setToolTip(act.text())
+            act.setEnabled(False)
         edit_menu = self.menuBar().addMenu("&Edit")
         edit_menu.addAction(self.act_undo)
         edit_menu.addAction(self.act_redo)
         bar.addSeparator()
         bar.addAction(self.act_undo)
         bar.addAction(self.act_redo)
-        self.act_components = QAction("Components", self, shortcut=QKeySequence("Ctrl+Shift+K"),
+        self.act_components = QAction(action_icon("components"), "Components", self, shortcut=QKeySequence("Ctrl+Shift+K"),
                                       triggered=self.show_components)
         self.act_components.setToolTip("Find a bought part in the catalog, McMaster or My library (Ctrl+Shift+K)")
-        bar.addSeparator()
-        bar.addAction(self.act_components)
         insert_menu = self.menuBar().addMenu("&Insert")
         insert_menu.addAction(self.act_components)
-        insert_menu.addAction(QAction("Import STEP…", self, triggered=self.components._choose_file))
-        self.act_import_part = QAction("Import part from STEP…", self, triggered=self.choose_part_step)
+        insert_menu.addAction(QAction(action_icon("import"), "Import STEP…", self, triggered=self.components._choose_file))
+        self.act_import_part = QAction(action_icon("import_part"), "Import part from STEP…", self,
+                                       triggered=self.choose_part_step)
         self.act_import_part.setToolTip("A part you designed elsewhere, made by a maker (sheet metal, printed, "
                                         "machined or turned), with DFM and quotes")
         insert_menu.addAction(self.act_import_part)
-        self.act_mcmaster = QAction("Search McMaster-Carr in Gusset", self,
+        self.act_mcmaster = QAction(action_icon("search"), "Search McMaster-Carr in Gusset", self,
                                     triggered=lambda: self.open_vendor_browser("mcmaster"))
         insert_menu.addAction(self.act_mcmaster)
         settings_menu = self.menuBar().addMenu("&Settings")
-        self.act_vendor_settings = QAction("Vendors…", self, triggered=lambda: self.show_vendor_settings(None))
+        self.act_vendor_settings = QAction(action_icon("vendors"), "Vendors…", self,
+                                           triggered=lambda: self.show_vendor_settings(None))
         settings_menu.addAction(self.act_vendor_settings)
-        self.act_maker_settings = QAction("Manufacturers…", self, triggered=lambda: self.show_maker_settings(None))
+        self.act_maker_settings = QAction(action_icon("manufacturers"), "Manufacturers…", self,
+                                          triggered=lambda: self.show_maker_settings(None))
         settings_menu.addAction(self.act_maker_settings)
         from .stock import StockRefresher
 
         self.stock = StockRefresher(self, service_getter=lambda: self.controller.service)
         self.stock.started.connect(self._on_stock_started)
         self.stock.finished.connect(self._on_stock_refreshed)
-        self.act_refresh_stock = QAction("Refresh all maker stock", self, triggered=lambda: self.refresh_stock(None))
+        self.act_refresh_stock = QAction(action_icon("stock"), "Refresh all maker stock", self,
+                                         triggered=lambda: self.refresh_stock(None))
         self.act_refresh_stock.setObjectName("refreshAllStock")
         self.act_refresh_stock.setToolTip("Download every maker's current sheet and tube stock for the DFM checks "
                                           "(OSH Cut, RMFG, SendCutSend), from their public sources")
@@ -420,8 +439,9 @@ class MainWindow(QMainWindow):
         # first start (no stock yet) or stock older than the setting: in the background, never blocking the window
         QTimer.singleShot(0, self.stock.start_due)
         help_menu = self.menuBar().addMenu("&Help")
-        self.act_claude_setup = QAction("Set up Claude Code…", self, triggered=self.show_claude_setup)
-        self.act_about = QAction("About Gusset", self, triggered=self.show_about)
+        self.act_claude_setup = QAction(action_icon("terminal"), "Set up Claude Code…", self,
+                                        triggered=self.show_claude_setup)
+        self.act_about = QAction(action_icon("about"), "About Gusset", self, triggered=self.show_about)
         help_menu.addAction(self.act_claude_setup)
         help_menu.addSeparator()
         help_menu.addAction(self.act_about)
@@ -622,8 +642,7 @@ class MainWindow(QMainWindow):
     def _on_project_opened(self, service) -> None:
         if self.diff is not None:
             self.exit_diff()
-        self.project_label.setText(f"{service.project.name}  ·  {service.root}")
-        self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name}")
+        self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name} · {service.root}")
         self.session.project_root = service.root
         self.session.reset()
         self.tree.set_items([])
@@ -1386,12 +1405,12 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------- history
     def _refresh_history(self) -> None:
         service = self.controller.service
-        summary = service.history_summary() if service else None
-        self.tree.set_history(summary)
-        self.act_undo.setEnabled(bool(summary and summary["can_undo"]))
-        self.act_redo.setEnabled(bool(summary and summary["can_redo"]))
-        self.act_undo.setText(f"Undo {summary['undo']}" if summary and summary["undo"] else "Undo")
-        self.act_redo.setText(f"Redo {summary['redo']}" if summary and summary["redo"] else "Redo")
+        summary = service.history_summary(limit=0) if service else {}
+        for verb, act in (("undo", self.act_undo), ("redo", self.act_redo)):
+            step = summary.get(verb)
+            label = act.iconText()
+            act.setEnabled(bool(summary.get(f"can_{verb}")))
+            act.setText(label + " " + step.replace("&", "&&") if step else label)
 
     def undo(self) -> None:
         service = self.controller.service

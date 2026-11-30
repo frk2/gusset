@@ -47,7 +47,8 @@ src/gusset/
   processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader
   data/             DFM limits: materials, makers (makers.toml) and their stock (stock_oshcut.toml, stock_rmfg.toml,
                     stock_jlccnc.toml), Homegrown machine templates (machines.toml), factors, PEM, tools,
-                    threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws)
+                    threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws);
+                    viewer finishes (appearance.toml)
   makers/           manufacturers: the Maker interface (base.py), registry (built-ins + entry points), Homegrown
                     shops (homegrown.py), compare_makers (compare.py), SendCutSend's runtime catalog
                     (sendcutsend.py), service tools (tools.py), CLI (python -m gusset.makers)
@@ -70,10 +71,10 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   kernel/           worker process (runner.py, worker.py) and its client
   service.py        project operations shared by the app and the MCP tools
   agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel
-  app/              Qt window (layout A), OCCT viewer (ghosts), panels, assembly panels (checks, joints, Mate),
-                    bridge panels (selection bar, variant cards), components panel (Ctrl+Shift+K), in-app
-                    vendor browser (Qt WebEngine) and Settings → Vendors, maker dialog and Settings →
-                    Manufacturers (maker_dialog.py), agent panel, controller
+  app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
+                    assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
+                    panel (Ctrl+Shift+K), in-app vendor browser (Qt WebEngine) and Settings → Vendors, maker dialog and
+                    Settings → Manufacturers (maker_dialog.py), agent panel, controller
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
   verify/run.py     gusset-verify

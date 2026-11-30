@@ -136,7 +136,7 @@ def build_server(backend=None) -> MCPServer:
     @server.tool(structured_output=True)
     def new_part(name: str, code: str) -> dict[str, Any]:
         """Create parts/<name>.py and build it. The code starts with its provenance header
-        `PART = made(process=...)`, builds with that process's builder (`b = PART.builder()`) and
+        `PART = made(by=<maker>, process=...)`, builds with that process's builder (`b = PART.builder()`) and
         assigns `result = b.part()`. Returns build status, errors, metrics and the DFM summary
         (errors, warnings, info and each finding)."""
         return call("new_part", name=name, code=code)

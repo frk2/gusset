@@ -286,7 +286,7 @@ def check_part_source(source: str, *, where: str = "part") -> None:
     """Check a part file without running it.
 
     Raises ``ProvenanceError`` unless the file parses, declares
-    ``PART = made(process=...)`` at top level before any geometry, and assigns
+    ``PART = made(by=..., process=...)`` at top level before any geometry, and assigns
     ``result``.
     """
     try:

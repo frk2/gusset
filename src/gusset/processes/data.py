@@ -20,7 +20,7 @@ from typing import Any
 from ..provenance import ProvenanceError
 
 FILES = ("materials", "sheet_metal", "tube", "pem", "machining", "threads", "turning", "printing", "mechanics",
-         "bridge", "makers", "machines")
+         "bridge", "appearance", "makers", "machines")
 # Stock files and the maker each belongs to. A runtime stock file is not shipped with Gusset: it is
 # downloaded on the user's machine into ``maker_data_dir()`` (SendCutSend's terms bar redistribution).
 STOCK_FILES = ("stock_oshcut", "stock_rmfg", "stock_jlccnc", "stock_sendcutsend")

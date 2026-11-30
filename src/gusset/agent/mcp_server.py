@@ -16,7 +16,6 @@ from __future__ import annotations
 import base64
 import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -24,6 +23,7 @@ from typing import Any
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from ..runtime import child_env, module_command
 from .control import ENV_ADDRESS, ENV_TOKEN, ControlClient
 
 INSTRUCTIONS = (
@@ -82,11 +82,14 @@ def render_offscreen(root: Path, view: str, width: int, height: int,
             spec.write_text(json.dumps(ghost), encoding="utf-8")
             extra += ["--ghost", str(spec)]
         proc = subprocess.run(
-            [sys.executable, "-m", "gusset.render", str(root), "--out", str(out), "--view",
-             "iso" if view == "current" else view, "--width", str(width), "--height", str(height), *extra],
+            module_command("gusset.render", str(root), "--out", str(out), "--view",
+                           "iso" if view == "current" else view, "--width", str(width), "--height", str(height),
+                           *extra),
             capture_output=True,
             text=True,
             timeout=300,
+            env=child_env(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode != 0 or not out.is_file():
             raise RuntimeError(f"offscreen render failed: {proc.stderr.strip()[-800:]}")

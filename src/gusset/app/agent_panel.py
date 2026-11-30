@@ -209,6 +209,68 @@ def markdown_html(text: str, width: int | None = None, advance=None) -> str:
     return "".join(parts)
 
 
+def setup_html(help_: dict[str, Any]) -> str:
+    """The setup card's text: the steps with their commands in monospace, and each link shown as
+    its URL (a click opens it in the user's browser)."""
+    out = [f"<b>{html.escape(help_['title'])}</b>"]
+    for n, step in enumerate(help_.get("steps", []), 1):
+        out.append(f"<div style='margin-top:6px'>{n}. {html.escape(step['text'])}</div>")
+        if step.get("command"):
+            out.append("<div style='font-family:monospace; background:#f1efe9; padding:3px 6px'>"
+                       f"{html.escape(step['command'])}</div>")
+    links = help_.get("links") or []
+    if links:
+        out.append("<div style='margin-top:6px'>"
+                   + "<br>".join(f"{html.escape(label)}: <a href='{html.escape(url)}'>{html.escape(url)}</a>"
+                                 for label, url in links) + "</div>")
+    if help_.get("note"):
+        out.append(f"<div style='margin-top:6px; color:{MUTE}'>{html.escape(help_['note'])}</div>")
+    return "".join(out)
+
+
+class SetupCard(QFrame):
+    """Shown in the agent panel while Claude Code is missing or signed out."""
+
+    recheckRequested = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("claudeSetup")
+        self.setStyleSheet("QFrame#claudeSetup { background:#fbf7ee; border:1px solid #e6dcc3; border-radius:6px; }")
+        self.text = QLabel()
+        self.text.setObjectName("claudeSetupText")
+        self.text.setWordWrap(True)
+        self.text.setTextFormat(Qt.TextFormat.RichText)
+        self.text.setOpenExternalLinks(True)
+        self.text.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.recheck = QPushButton("Check again")
+        self.recheck.setObjectName("claudeRecheck")
+        self.recheck.clicked.connect(self._on_recheck)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.addWidget(self.text)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(self.recheck)
+        lay.addLayout(row)
+        self.help: dict[str, Any] | None = None
+
+    def show_help(self, help_: dict[str, Any] | None) -> None:
+        self.help = help_
+        self.recheck.setEnabled(True)
+        self.recheck.setText("Check again")
+        if not help_ or help_.get("state") == "ok":
+            self.hide()
+            return
+        self.text.setText(setup_html(help_))
+        self.show()
+
+    def _on_recheck(self) -> None:
+        self.recheck.setEnabled(False)
+        self.recheck.setText("Checking…")
+        self.recheckRequested.emit()
+
+
 class AgentPanel(QWidget):
     sendRequested = Signal(str)
     stopRequested = Signal()
@@ -267,9 +329,12 @@ class AgentPanel(QWidget):
         from .bridge_panels import VariantCards
 
         self.variants = VariantCards()
+        self.setup = SetupCard()
+        self.setup.hide()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.addLayout(header)
+        layout.addWidget(self.setup)
         layout.addWidget(self.transcript, 1)
         layout.addWidget(self.variants)
         layout.addWidget(box)
@@ -279,10 +344,11 @@ class AgentPanel(QWidget):
         self.set_chips([])
 
     # --------------------------------------------------------------- status
-    def set_status(self, ok: bool, message: str) -> None:
+    def set_status(self, ok: bool, message: str, help_: dict[str, Any] | None = None) -> None:
         color = "#3d7a3a" if ok else "#b3261e"
         self.status.setText(f'<span style="color:{color}">●</span> {html.escape(message)}')
-        if not ok:
+        self.setup.show_help(help_)
+        if not ok and not (self.entries and self.entries[-1].get("text") == message):
             self.add_entry("error", message)
 
     def set_busy(self, busy: bool) -> None:

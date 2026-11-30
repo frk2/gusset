@@ -25,7 +25,7 @@ from .provenance import (
     made,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.6.0"
 
 _LAZY = {
     "SheetMetalBuilder": "gusset.processes.sheet",

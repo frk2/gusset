@@ -1,0 +1,286 @@
+name: Release
+
+# Builds the Windows installer and the Ubuntu package, installs each one on a fresh runner,
+# smoke-tests the installed app (examples/catalog_demo builds in the kernel worker, an offscreen
+# render, Qt WebEngine on a local page, the MCP server's tools), uninstalls it, and attaches the
+# installers with SHA-256 checksums to a draft GitHub Release.
+#
+# A v* tag runs everything and creates the draft release. A manual run builds and tests on any
+# branch and keeps the installers on the run; it creates a draft release only with draft_release.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: "Also create a draft GitHub Release (needs a v<version> tag name below)"
+        type: boolean
+        default: false
+      tag:
+        description: "Tag name for the draft release (e.g. v0.6.0); the release stays a draft"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  PYTHONIOENCODING: utf-8
+  GUSSET_COMMIT: ${{ github.sha }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Version (src/gusset/__init__.py)
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/gusset/__init__.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Gusset $version"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match __version__ $version"; exit 1
+          fi
+
+  linux:
+    name: Ubuntu package (.deb, AppImage)
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils dpkg-dev desktop-file-utils xvfb xauth \
+            libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            libxcb-xfixes0 libxcb-xkb1 libfontconfig1 libdbus-1-3 libxrender1 libxi6 libglu1-mesa libxcursor1 \
+            libxft2 libxinerama1 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbfile1 \
+            libxshmfence1 libgbm1 libasound2t64 fuse3
+
+      - name: Install Python dependencies
+        run: uv sync --locked --group package
+
+      - name: Freeze the app (PyInstaller onedir)
+        run: uv run --group package python packaging/build.py
+
+      - name: appimagetool 1.9.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 1.9.1 -R AppImage/appimagetool -p "appimagetool-x86_64.AppImage" -D "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool-x86_64.AppImage" >> "$GITHUB_ENV"
+
+      - name: Build the .deb and the AppImage
+        run: uv run --group package python packaging/linux/build_deb.py --appimage
+
+      - name: Install the .deb (apt resolves its Depends)
+        run: |
+          sudo apt-get install -y "./dist/gusset_${{ needs.version.outputs.version }}_amd64.deb"
+          command -v gusset
+          gusset version
+          desktop-file-validate /usr/share/applications/gusset.desktop
+          test -f /usr/share/icons/hicolor/256x256/apps/gusset.png
+          test -f /etc/apparmor.d/gusset-webengine
+          sudo aa-status 2>/dev/null | grep -q gusset-webengine && echo "AppArmor profile loaded" || echo "AppArmor profile not loaded on this runner"
+
+      - name: Smoke test the installed app (Xvfb, Mesa llvmpipe)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          QTWEBENGINE_CHROMIUM_FLAGS: "--disable-gpu"
+        run: |
+          mkdir -p smoke-linux
+          echo "user data" > "$RUNNER_TEMP/marker"
+          mkdir -p ~/.local/share/gusset/library && cp "$RUNNER_TEMP/marker" ~/.local/share/gusset/library/marker
+          # the .deb's AppArmor profile gives the in-app browser Chromium's full sandbox
+          xvfb-run -a -s "-screen 0 1920x1080x24" gusset smoke --out smoke-linux --require-sandbox
+
+      - name: Smoke test the AppImage
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          QTWEBENGINE_CHROMIUM_FLAGS: "--disable-gpu"
+          QTWEBENGINE_DISABLE_SANDBOX: "1"  # no AppArmor profile can name an AppImage's mount point
+        run: |
+          mkdir -p smoke-appimage
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            ./dist/Gusset-${{ needs.version.outputs.version }}-x86_64.AppImage --appimage-extract-and-run smoke --out smoke-appimage
+
+      - name: Uninstall
+        run: |
+          sudo apt-get remove -y gusset
+          test ! -e /opt/gusset && test ! -e /usr/bin/gusset
+          test -f ~/.local/share/gusset/library/marker && echo "My library left in place"
+
+      - name: Checksums
+        if: always()
+        run: |
+          cd dist && sha256sum *.deb *.AppImage > SHA256SUMS-linux.txt 2>/dev/null || true
+          cat SHA256SUMS-linux.txt || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gusset-linux
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/SHA256SUMS-linux.txt
+          if-no-files-found: warn
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-linux
+          path: |
+            smoke-linux
+            smoke-appimage
+            dist/size-report.*
+            dist/bundle-check.json
+            dist/deb-depends.txt
+          if-no-files-found: warn
+
+  windows:
+    name: Windows installer (Inno Setup)
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # set when the repository has a code-signing certificate; otherwise the build is unsigned
+      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: uv sync --locked --group package
+
+      - name: Freeze the app (PyInstaller onedir)
+        run: uv run --group package python packaging/build.py
+
+      - name: Inno Setup 6
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Build the installer (signed only when a certificate is configured)
+        shell: pwsh
+        run: pwsh packaging/windows/build_installer.ps1
+
+      - name: Install for the current user (no admin rights)
+        shell: pwsh
+        run: |
+          $setup = Get-Item "dist\Gusset-*-windows-x64-setup.exe"
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/NORESTART", "/LOG=$env:RUNNER_TEMP\install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 40; throw "install failed: $($p.ExitCode)" }
+          $app = "$env:LOCALAPPDATA\Programs\Gusset"
+          foreach ($f in @("Gusset.exe", "gusset-cli.exe", "unins000.exe", "_internal\licenses\licenses.md")) {
+            if (-not (Test-Path "$app\$f")) { throw "$f missing from $app" }
+          }
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "Gusset.lnk"
+          if (-not $lnk) { throw "no Start menu entry" }
+          if (-not (Test-Path "HKCU:\Software\Classes\Directory\shell\Gusset\command")) { throw "no folder verb" }
+          if (-not (Test-Path "HKCU:\Software\Classes\Gusset.Project\shell\open\command")) { throw "no project file type" }
+          & "$app\gusset-cli.exe" version
+          "GUSSET_APP=$app" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Windows software OpenGL (Mesa llvmpipe)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 26.2.6 -R pal1000/mesa-dist-win -p "mesa3d-26.2.6-release-mingw.7z" -D $env:RUNNER_TEMP
+          7z x "$env:RUNNER_TEMP\mesa3d-26.2.6-release-mingw.7z" -o"$env:RUNNER_TEMP\mesa" | Out-Null
+          "GALLIUM_DRIVER=llvmpipe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "GUSSET_OPENGL_DLL=$env:RUNNER_TEMP\mesa\x64\opengl32.dll" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Smoke test the installed app
+        shell: pwsh
+        env:
+          QTWEBENGINE_CHROMIUM_FLAGS: "--disable-gpu"
+        run: |
+          New-Item -ItemType Directory -Force "$env:APPDATA\Gusset\library" | Out-Null
+          "user data" | Out-File "$env:APPDATA\Gusset\library\marker.txt"
+          & "$env:GUSSET_APP\gusset-cli.exe" smoke --out smoke-windows
+          if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
+
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          $p = Start-Process "$env:GUSSET_APP\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          Start-Sleep -Seconds 5  # the uninstaller finishes from a temporary copy
+          if (Test-Path "$env:GUSSET_APP\Gusset.exe") { throw "Gusset.exe still installed" }
+          if (Test-Path "HKCU:\Software\Classes\Directory\shell\Gusset") { throw "folder verb left behind" }
+          if (-not (Test-Path "$env:APPDATA\Gusset\library\marker.txt")) { throw "My library was removed" }
+          Write-Host "uninstalled; My library left in place"
+
+      - name: Checksums
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem dist\*-setup.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } |
+            Out-File -Encoding ascii dist\SHA256SUMS-windows.txt
+          Get-Content dist\SHA256SUMS-windows.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gusset-windows
+          path: |
+            dist/*-setup.exe
+            dist/SHA256SUMS-windows.txt
+          if-no-files-found: warn
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-windows
+          path: |
+            smoke-windows
+            dist/size-report.*
+            dist/bundle-check.json
+          if-no-files-found: warn
+
+  release:
+    name: Draft GitHub Release
+    needs: [version, linux, windows]
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.draft_release && inputs.tag != '')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gusset-*
+          path: out
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd out && sha256sum *.deb *.AppImage *-setup.exe > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+        run: |
+          version="${{ needs.version.outputs.version }}"
+          notes=$(awk "/^## ${version//./\\.} /{f=1;next} /^## /{f=0} f" CHANGELOG.md)
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Gusset $version" \
+            --notes "$notes"$'\n\n'"Unsigned Windows builds show a SmartScreen warning on first run: see docs/packaging.md." \
+            out/*.deb out/*.AppImage out/*-setup.exe out/SHA256SUMS.txt

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+# Load the AppArmor profile that lets the in-app browser's helper use Chromium's sandbox.
+if [ "$1" = "configure" ] && command -v apparmor_parser >/dev/null 2>&1 && [ -d /sys/kernel/security/apparmor ]; then
+    apparmor_parser -r -T -W /etc/apparmor.d/gusset-webengine || true
+fi
+exit 0

@@ -26,7 +26,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import vendors
+from .. import runtime, vendors
+from ..agent.cli import setup_help
 from ..agent.prompt import compose_message
 from ..assembly import pose
 from ..assembly.suggest import suggest
@@ -85,7 +86,7 @@ QTreeWidget#assemblyFindings::item:selected { background: #e6eefc; color: #1d1f2
 class MainWindow(QMainWindow):
     def __init__(self, controller: AppController | None = None):
         super().__init__()
-        self.setWindowTitle("Gusset")
+        self.setWindowTitle(f"Gusset {runtime.VERSION}")
         self.setStyleSheet(STYLE)
         self.resize(1480, 900)
         self.controller = controller or AppController(self)
@@ -208,7 +209,8 @@ class MainWindow(QMainWindow):
         self.agent.chipRemoved.connect(c.remove_from_selection)
         self.session.event.connect(self.agent.on_event)
         self.session.busyChanged.connect(self.agent.set_busy)
-        self.session.statusChanged.connect(lambda s: self.agent.set_status(s.ok, s.message))
+        self.session.statusChanged.connect(self._on_cli_status)
+        self.agent.setup.recheckRequested.connect(self.session.refresh_status)
         self.session.control_env = c.control.env()
         self.session.refresh_status()
 
@@ -241,6 +243,11 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_new)
         file_menu.addAction(self.act_open)
         file_menu.addAction(self.act_regen)
+        self.examples_menu = file_menu.addMenu("Open example")
+        for example in runtime.example_projects():
+            self.examples_menu.addAction(QAction(example.name, self, triggered=lambda _=False, n=example.name:
+                                                 self.open_example(n)))
+        self.examples_menu.setEnabled(bool(self.examples_menu.actions()))
         file_menu.addSeparator()
         file_menu.addAction(QAction("Quit", self, shortcut=QKeySequence.StandardKey.Quit, triggered=self.close))
         self.act_undo = QAction("Undo", self, shortcut=QKeySequence("Ctrl+Z"), triggered=self.undo)
@@ -267,6 +274,12 @@ class MainWindow(QMainWindow):
         settings_menu = self.menuBar().addMenu("&Settings")
         self.act_vendor_settings = QAction("Vendors…", self, triggered=lambda: self.show_vendor_settings(None))
         settings_menu.addAction(self.act_vendor_settings)
+        help_menu = self.menuBar().addMenu("&Help")
+        self.act_claude_setup = QAction("Set up Claude Code…", self, triggered=self.show_claude_setup)
+        self.act_about = QAction("About Gusset", self, triggered=self.show_about)
+        help_menu.addAction(self.act_claude_setup)
+        help_menu.addSeparator()
+        help_menu.addAction(self.act_about)
 
     def _build_view_bar(self) -> QWidget:
         bar = QWidget()
@@ -323,6 +336,61 @@ class MainWindow(QMainWindow):
         self.controller.open_project(root)
         QSettings("Gusset", "Gusset").setValue("last_project", str(root.resolve()))
 
+    def _on_cli_status(self, status) -> None:
+        self.agent.set_status(status.ok, status.message, setup_help(status))
+
+    def show_claude_setup(self) -> None:
+        """Help ▸ Set up Claude Code: the agent panel's setup card, checked again now."""
+        self.agent_dock.show()
+        self.agent_dock.raise_()
+        self.session.refresh_status()
+        status = self.session.status
+        if status is not None and status.ok and setup_help(status)["state"] == "ok":
+            self.statusBar().showMessage(f"{status.message} — the agent is ready", 8000)
+
+    def about_html(self) -> str:
+        import html as _html
+        import platform
+
+        gl = getattr(self, "gl_info", {}) or {}
+        where = runtime.install_dir()
+        lic = runtime.licenses_dir()
+        rows = [("Version", runtime.VERSION),
+                ("Build", "installed" if runtime.frozen() else "from source"),
+                ("Location", str(where) if where else str(runtime.resource_root())),
+                ("OpenGL", f"{gl.get('GLdevice', 'not started yet')} · {gl.get('GLversion', '')}".strip(" ·")),
+                ("System", f"{platform.system()} {platform.release()}"),
+                ("Claude Code", self.session.status.message if self.session.status else "checking…")]
+        body = "".join(f"<tr><td style='color:#6b6860; padding-right:10px'>{_html.escape(k)}</td>"
+                       f"<td>{_html.escape(v)}</td></tr>" for k, v in rows)
+        lic_line = (f"<p>Third-party components and their licenses: "
+                    f"<a href='{(lic / 'licenses.md').as_uri()}'>{_html.escape(str(lic / 'licenses.md'))}</a></p>"
+                    if lic else "")
+        return (f"<h3>Gusset {runtime.VERSION}</h3><p>Agent-first CAD for functional mechanisms, built on "
+                f"build123d and Open CASCADE.</p><table>{body}</table>{lic_line}"
+                "<p>The agent is your own Claude Code subscription; Gusset never asks for an API key.</p>")
+
+    def show_about(self) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle("About Gusset")
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText(self.about_html())
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        box.open()
+        self._about_box = box
+
+    def open_example(self, name: str) -> Path | None:
+        """Copy a bundled example to Documents/Gusset/examples and open the copy (the installed
+        examples are read-only, and a project keeps its caches and history in its own folder)."""
+        try:
+            dest = runtime.copy_example(name)
+        except OSError as exc:
+            QMessageBox.warning(self, "Gusset", f"Could not copy the example {name}: {exc}")
+            return None
+        self.statusBar().showMessage(f"Opened a copy of the example {name} in {dest}", 10000)
+        self.open_project(dest)
+        return dest
+
     def choose_project(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Open Gusset project")
         if path:
@@ -351,7 +419,7 @@ class MainWindow(QMainWindow):
 
     def _on_project_opened(self, service) -> None:
         self.project_label.setText(f"{service.project.name}  ·  {service.root}")
-        self.setWindowTitle(f"Gusset — {service.project.name}")
+        self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name}")
         self.session.project_root = service.root
         self.session.reset()
         self.tree.set_items([])

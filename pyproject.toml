@@ -1,6 +1,6 @@
 [project]
 name = "gusset"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Agent-first CAD for functional mechanisms, built on build123d"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
@@ -28,10 +28,16 @@ dev = [
     "pytest-timeout>=2.3",
     "ruff>=0.6",
 ]
+package = [
+    "pyinstaller>=6.16",
+]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/gusset/__init__.py"  # the one version: About, the window title, the installers, release tags
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gusset"]

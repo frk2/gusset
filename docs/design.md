@@ -875,7 +875,11 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   titles the task; a `<gusset-shortcut>` block gives the exact call, `{"shortcut", "tool", "args"}`; then the
   open task's note and the selection, as in any request. The system prompt and the `gusset:gusset-task` skill
   tell the agent to make exactly that call, run the check that fits (`check_assembly`, or `dfm` after a maker
-  change), propose the task with one note and reply in one line, without exploring or adding changes.
+  change), propose the task with one note and reply in one line, without exploring or adding changes beyond what
+  the call needs. When the check shows an error the call caused (a DFM error under the new maker's limits, an
+  interference), the agent fixes it in the same task with the smallest change and a note of its own, checks again
+  and proposes once it is gone; when a fix needs the user's decision, it names the error and the fix it suggests
+  and asks instead of proposing (see "No change with errors" below).
 - **Review.** A shortcut task is reviewed like any task: Approve, Change or Reject, or the auto-apply switch.
   With a task already open, the shortcut joins it and the agent proposes it again.
 - **No agent.** Without a signed-in `claude` CLI, or while the agent's turn runs, the shortcut buttons (and
@@ -911,6 +915,16 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   The app renders each changed part alone, before and after, from one camera in a hidden OCCT view
   (`app/task_report.py`). A turn that ends with unproposed or changed staging is proposed by Gusset
   (marked "the agent did not describe these changes"). A task with nothing staged is forgotten.
+- **No change with errors** (`added_errors` in `tasks.py`). Neither the agent nor the user can push a change that
+  adds errors to the project: a changed or added part or component that does not build, a DFM error its project
+  build did not have (counted per rule), an assembly that stops building, or an assembly check error it did not
+  have. Errors the project already had before the task do not count. `propose_task` refuses such a revision and
+  lists the errors, telling the agent to fix each in the task (the smallest change, noted) and check again, or,
+  when a fix needs the user's decision (another maker or material, a design change they did not ask for), to ask
+  instead of proposing. A revision Gusset proposes at the end of a turn keeps its errors (`errors`): its card
+  lists them in red, has no Approve (only Change and Reject), auto-apply skips it and `apply` refuses it. Decided
+  with Faraz on 2026-11-30, after "Use SendCutSend" on the demo's base plate was proposed with a DFM error (its
+  10 mm stock is under SendCutSend's 12.7 mm smallest part).
 - **The report** is a card in the chat. Each revision gets its own card, and earlier revisions
   collapse to one line. A card shows each part's before and after pictures, the agent's numbered notes,
   the mass, size and DFM change, the assembly line, Gusset's warnings, and the buttons **Approve**,

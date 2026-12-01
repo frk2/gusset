@@ -153,11 +153,21 @@ def link(action: str, task_id: str, text: str) -> str:
     return f'<a href="task:{action}:{_esc(task_id)}" style="color:{ACCENT}; text-decoration:none">{_esc(text)}</a>'
 
 
+def errors_html(errors: list[dict[str, Any]]) -> str:
+    """What keeps a revision from being approved: the errors it adds, and what the user can do."""
+    rows = "".join(f'<li>{_esc(e["part"])}: {_esc(e["message"])}</li>' for e in errors)
+    return (f'<p style="color:{ERROR}"><b>Cannot be approved: this change adds {len(errors)} error(s).</b></p>'
+            f'<ul style="color:{ERROR}; margin-top:0">{rows}</ul>'
+            f'<p style="color:{MUTE}">Ask the agent to fix them (Change), or Reject.</p>')
+
+
 def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width: int) -> str:
     """One revision: per part its pictures, the agent's numbered notes, mass, size and DFM; the
     assembly; the checks Gusset made on the agent's notes; the user's feedback on it."""
     img_w = max(110, min(200, (width - 40) // 2))
     out = []
+    if rev.get("errors"):
+        out.append(errors_html(rev["errors"]))
     if rev.get("summary"):
         out.append(f"<p>{_esc(rev['summary'])}</p>")
     n = 0
@@ -326,7 +336,9 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
         if busy:
             footer = f'<p style="color:{MUTE}">The agent is working; review when it is done.</p>'
         else:
-            actions += [("approve", "Approve"), ("changes", "Change"), ("reject", "Reject")]
+            if not (rev or {}).get("errors"):
+                actions.append(("approve", "Approve"))
+            actions += [("changes", "Change"), ("reject", "Reject")]
     if rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
         actions.append(("taskdiff", "Diff"))
     if status in ("open", "proposed", "changes"):

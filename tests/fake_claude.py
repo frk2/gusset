@@ -185,7 +185,11 @@ async def shortcut(call, prompt: str) -> str:
         return f"{title} failed: {str(out)[:300]}"
     check = CHECK_AFTER.get(sc["tool"])
     if check == "dfm":
-        await call("dfm", {"part": sc["args"]["part"]})
+        ok, dfm = await call("dfm", {"part": sc["args"]["part"]})
+        errors = [f for f in (dfm.get("findings") or []) if f.get("severity") == "error"] if ok else []
+        if errors:  # the skill: a fix this scripted agent cannot make is the user's decision; ask, do not propose
+            return (f"{title} causes {len(errors)} DFM error(s): " + "; ".join(f["message"] for f in errors)
+                    + ". I did not propose it. Should I change the part to fix it?")
     elif check:
         await call(check, {})
     part = sc["args"].get("part") if sc["tool"] in ("set_maker",) else "assembly"

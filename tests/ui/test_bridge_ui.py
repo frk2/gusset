@@ -130,7 +130,8 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     assert w.assembly["floating"] == [] and w.assembly["dof"]["total"] == 1
     assert {"bearing_block", "screw_m4x16_1", "screw_m4x16_2"} <= set(w.tree.instance_rows)
     assert "RIGID" in w.tree.joint_text("bearing_block_on_base_plate")
-    assert "T-1: Use bridge variant B" in w.act_undo.text()
+    # the Undo label follows once the queued "preview off" reaches the window (it can lag the approve)
+    qtbot.waitUntil(lambda: "T-1: Use bridge variant B" in w.act_undo.text(), timeout=10000)
     assert w.act_undo.isEnabled() and w.act_undo.shortcut().toString() == "Ctrl+Z"
     frame_bridge(w)
     capture_window(w, w.viewer, evidence_dir / "ui-bridge-applied.png")

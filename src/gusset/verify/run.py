@@ -74,6 +74,7 @@ import datetime as dt
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
@@ -143,16 +144,20 @@ def junit_counts(path: Path) -> dict[str, Any]:
     return out
 
 
-def run_pytest(step: str, root: Path, out: Path, extra: list[str], env: dict[str, str]) -> dict[str, Any]:
+def run_pytest(step: str, root: Path, out: Path, extra: list[str], env: dict[str, str],
+               ui_targets: list[str] | None = None) -> dict[str, Any]:
     xml = out / f"junit-{step}.xml"
     log = out / f"pytest-{step}.log"
-    cmd = [sys.executable, "-m", "pytest", *PYTEST_STEPS[step], "-q", "-rs", "-p", "no:cacheprovider",
+    targets = PYTEST_STEPS[step] if ui_targets is None else ui_targets
+    cmd = [sys.executable, "-m", "pytest", *targets, "-q", "-rs", "-p", "no:cacheprovider",
            f"--junitxml={xml}", *extra]
+    if ui_targets is not None:
+        cmd += ["-m", "pr_ui"]
     t0 = time.perf_counter()
     proc = subprocess.run(cmd, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
     log.write_text(proc.stdout + "\n--- stderr ---\n" + proc.stderr, encoding="utf-8")
     counts = junit_counts(xml)
-    no_tests = proc.returncode == 5
+    no_tests = proc.returncode == 5 and ui_targets is None
     passed = counts["tests"] - counts["failures"] - counts["errors"] - counts["skipped"]
     return {
         "step": step,
@@ -267,9 +272,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--package-build", action="store_true", help="rebuild dist/gusset before the package step")
     parser.add_argument("--no-gl", action="store_true", help="skip steps that need OpenGL (render, ui, agent, live)")
     parser.add_argument("--only", help="comma-separated steps to run")
+    parser.add_argument("--pr-ui", metavar="MODULES",
+                        help="with --only ui, run pr_ui probes in comma-separated tests/ui filenames (or * for all)")
     args = parser.parse_args(argv)
 
     root = repo_root()
+    wanted = args.only.split(",") if args.only else ORDER
+    ui_targets = None
+    if args.pr_ui is not None and "ui" in wanted:
+        modules = args.pr_ui.split(",")
+        if modules == ["*"]:
+            ui_targets = ["tests/ui"]
+        elif all(re.fullmatch(r"test_\w+\.py", name) and (root / "tests" / "ui" / name).is_file() for name in modules):
+            ui_targets = [f"tests/ui/{name}" for name in modules]
+        else:
+            parser.error("--pr-ui needs * or existing tests/ui test modules, separated by commas")
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) if args.out else root / ".gusset-verify" / stamp
     out.mkdir(parents=True, exist_ok=True)
@@ -277,7 +294,6 @@ def main(argv: list[str] | None = None) -> int:
     env = dict(os.environ, GUSSET_EVIDENCE_DIR=str(out), PYTHONIOENCODING="utf-8")
     env.update(maker_data_env(root, out))
     extra = (["--gpu"] if args.gpu else []) + (["--live"] if args.live else []) + (["--package"] if args.package else [])
-    wanted = args.only.split(",") if args.only else ORDER
     steps = []
     for step in ORDER:
         if step not in wanted:
@@ -310,7 +326,10 @@ def main(argv: list[str] | None = None) -> int:
                           "command": "", "reason": "skipped with --no-gl"})
             continue
         print(f"gusset-verify: {step} …", flush=True)
-        result = run_provenance(root, out, env) if step == "provenance" else run_pytest(step, root, out, extra, env)
+        if step == "provenance":
+            result = run_provenance(root, out, env)
+        else:
+            result = run_pytest(step, root, out, extra, env, ui_targets if step == "ui" else None)
         print(f"  {'PASS' if result['ok'] else 'FAIL'} {result['passed']} passed, {result['failed']} failed, "
               f"{result['skipped']} skipped ({result['seconds']} s)", flush=True)
         if not result["ok"]:
@@ -321,6 +340,8 @@ def main(argv: list[str] | None = None) -> int:
             "options": [o for o, on in (("--gpu", args.gpu), ("--live", args.live), ("--package", args.package),
                                         ("--no-gl", args.no_gl)) if on],
             "gl": gl_summary(out), "out": str(out)}
+    if ui_targets is not None:
+        meta["options"].append(f"--pr-ui={args.pr_ui}")
     write_report(out, meta, steps)
     ok = all(s["ok"] for s in steps)
     print(f"gusset-verify: {'PASS' if ok else 'FAIL'} — report {out / 'report.md'}")

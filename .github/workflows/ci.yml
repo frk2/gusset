@@ -47,6 +47,7 @@ jobs:
       PYTHONIOENCODING: utf-8
       GUSSET_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       PR_STEPS: ${{ matrix.pr_steps }}
+      PR_UI_TESTS: ${{ matrix.pr_ui }}
       QT_DEBUG_PLUGINS: "0"
       # Qt WebEngine (the in-app vendor browser, tested on local pages only): no GPU on the runners, and
       # ubuntu-latest's AppArmor blocks Chromium's user-namespace sandbox
@@ -154,7 +155,7 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/src
         run: |
           xvfb-run -a -s "-screen 0 1920x1080x24" uv run --no-sync python -m gusset.smoke --out verify-out/smoke
-          xvfb-run -a -s "-screen 0 1920x1080x24" uv run --no-sync python -m gusset.verify.run --only "$PR_STEPS" --out verify-out
+          xvfb-run -a -s "-screen 0 1920x1080x24" uv run --no-sync python -m gusset.verify.run --only "$PR_STEPS" --pr-ui="$PR_UI_TESTS" --out verify-out
 
       - name: PR smoke and focused tests (Windows)
         if: github.event_name == 'pull_request' && runner.os == 'Windows' && env.PR_STEPS != ''
@@ -164,7 +165,7 @@ jobs:
         run: |
           uv run --no-sync python -m gusset.smoke --out verify-out/smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          uv run --no-sync python -m gusset.verify.run --only "$env:PR_STEPS" --out verify-out
+          uv run --no-sync python -m gusset.verify.run --only "$env:PR_STEPS" "--pr-ui=$env:PR_UI_TESTS" --out verify-out
 
       - name: Upload evidence
         if: always() && (github.event_name != 'pull_request' || env.PR_STEPS != '')

@@ -13,6 +13,26 @@ from tests.ui.helpers import approve_task, click_point, open_window
 
 pytestmark = pytest.mark.gl
 
+
+@pytest.mark.pr_ui
+def test_variant_cards_offer_only_built_variants_and_forward_apply(qtbot):
+    from gusset.app.bridge_panels import VariantCards
+
+    cards = VariantCards()
+    qtbot.addWidget(cards)
+    cards.set_proposal({"id": "bridge-1", "variants": [
+        {"letter": "A", "tag": "SHEET", "files": ["parts/bridge.py"]},
+        {"letter": "B", "tag": "PRINTED", "error": "does not fit"},
+    ]})
+    assert cards.cards["A"].apply.isEnabled()
+    assert not cards.cards["B"].apply.isEnabled()
+    with qtbot.waitSignal(cards.previewChanged) as preview:
+        cards.cards["A"].clicked.emit("A")
+    assert preview.args == ["A"] and cards.cards["A"].property("selected")
+    with qtbot.waitSignal(cards.applyRequested) as request:
+        cards.cards["A"].apply.click()
+    assert request.args == ["bridge-1", "A"]
+
 PROMPT = "hold this bearing 58 mm above the plate; it has to be stiff"
 
 

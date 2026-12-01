@@ -8,6 +8,7 @@ subscription."""
 from __future__ import annotations
 
 import shutil
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QUrl
@@ -41,6 +42,36 @@ def _wait_loaded(qtbot, browser, want: str, timeout=30000):
 
 def _history(w) -> int:
     return w.controller.service.history.summary()["count"]
+
+
+@pytest.mark.pr_ui
+def test_browser_stages_step_download_without_opening_a_cad_project(qtbot, tmp_path, monkeypatch):
+    from gusset import vendors
+    from tests.fixtures.standin_site import StandinSite
+
+    payload = b"TEST STEP DOWNLOAD"
+    site = StandinSite(payload)
+    monkeypatch.setenv("GUSSET_BROWSER_REWRITE", f"https://www.mcmaster.com={site.url}")
+    try:
+        staging = tmp_path / "staged"
+        browser = vb.VendorBrowser(vendors.get("mcmaster"), lambda: staging)
+        qtbot.addWidget(browser)
+        browser.show()
+        try:
+            url = "https://www.mcmaster.com/12345A678/"
+            browser.open(url)
+            _wait_loaded(qtbot, browser, "12345A678")
+            assert "Flanged Sleeve Bearing" in browser.view.title()
+            with qtbot.waitSignal(browser.stepDownloaded, timeout=20000) as download:
+                browser.page.download(QUrl(vb.to_browser("https://www.mcmaster.com/cad/12345A678/bushing.STEP")))
+            info, = download.args
+            assert info["part_number"] == "12345A678" and info["page_url"] == url
+            path = Path(info["path"])
+            assert path.parent == staging and path.read_bytes() == payload
+        finally:
+            browser.shutdown()
+    finally:
+        site.close()
 
 
 def test_search_in_gusset_and_an_intercepted_download(qtbot, plate_project, my_library, fake_cli, standin_mcmaster,

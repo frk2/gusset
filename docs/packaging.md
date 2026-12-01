@@ -131,12 +131,18 @@ runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
 
 - **Pull requests** run checks on Ubuntu, Windows, or both. App and test changes run a checkout smoke test
   (kernel, software-GL render, local Qt WebEngine and MCP) and the `unit,geometry,provenance` checks.
-  Edits in a test suite add that suite to the PR run. These jobs install locked dependencies without
+  Edits in a non-UI test suite add that suite to the PR run. The jobs install locked dependencies without
   building or installing Gusset. An explicit wheel build only runs when `uv.lock`, `.python-version`, or
   dependency settings in `pyproject.toml` change.
   Platform-specific packaging changes run only on their platform, with no app tests for installer-only changes.
   Packaging syntax checks do not build the app or its installers. Edits to shared packaging inputs such as
   the PyInstaller spec or release workflow select both platforms.
+- **PR UI checks** select the short `pr_ui` cases in the test modules mapped to each affected feature in
+  `.github/ci/ui_scope.py`, even when no test file was edited. For example, a change to the mock dialog runs
+  its request-building check, without starting the agent or building the mock demo. Shared UI and test code,
+  dependency changes, and an unavailable Git diff run all short probes on both platforms. Main and manual CI
+  run the entire UI suite, including the longer agent, assembly, browser, and undo/redo journeys. A regression
+  that only appears when those pieces interact may therefore first show up after merge or in a manual run.
 - **Pushes to `main`** run full checkout verification for affected platforms and the full installer checks
   for affected installers. Shared app and dependency changes select both installers. A change confined to
   a platform's packaging inputs selects that installer only. Source-test changes do not build installers.
@@ -146,6 +152,11 @@ runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
   draft release. Ordinary documentation changes skip builds, and unclassified paths are treated as shared.
   If the Git comparison is unavailable, CI checks both platforms using the profile for that event,
   without building a PR wheel unless a dependency change is confirmed.
+
+When adding UI coverage, mark small, single-behavior checks with `@pytest.mark.pr_ui` and update the feature
+map when a new module needs its own route. Leave multi-step journeys unmarked. To reproduce one PR UI
+selection, run `uv run gusset-verify --only ui --pr-ui=test_mock_ui.py` (under Xvfb on headless Linux).
+Use `--pr-ui='*'` for all probes or omit the option for the full UI suite.
 
 PR CI does not run PyInstaller, compile installers or test installation and uninstall. In
 particular, generated package dependencies, frozen resources and Windows installer integration are tested by

@@ -17,6 +17,27 @@ from tests.ui.helpers import open_window
 pytestmark = pytest.mark.gl
 
 
+@pytest.mark.pr_ui
+def test_diff_controls_offer_the_right_modes_and_emit_changes(qtbot):
+    from gusset.app.diff_view import DiffBar
+
+    bar = DiffBar()
+    qtbot.addWidget(bar)
+    bar.set_scope("task")
+    assert bar.scope_buttons["task"].isChecked() and bar.mode_buttons["side"].isHidden()
+    with qtbot.waitSignal(bar.scopeChanged) as scope:
+        bar.scope_buttons["part"].click()
+    assert scope.args == ["part"]
+    bar.set_scope("part")
+    assert not bar.mode_buttons["side"].isHidden()
+    with qtbot.waitSignal(bar.modeChanged) as mode:
+        bar.mode_buttons["before"].click()
+    assert mode.args == ["before"] and not bar.mode_buttons["overlay"].isChecked()
+    with qtbot.waitSignal(bar.contextChanged) as context:
+        bar.context.setValue(25)
+    assert context.args == [0.75] and bar.context_label.text() == "25 %"
+
+
 def run_turn(qtbot, w, text: str, timeout: int = 120000) -> None:
     w.agent.input.setPlainText(text)
     with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):

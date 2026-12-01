@@ -204,11 +204,14 @@ class JointSlider(QWidget):
 class JointsPanel(QWidget):
     """A row per movable joint: a slider for each value and an Animate toggle.
 
-    ``previewChanged`` fires while a slider moves (the window re-poses the viewport at once);
-    ``committed`` fires on release (the window writes the value into assembly.py)."""
+    ``previewChanged`` fires while a slider moves (the window re-poses the viewport at once). A slider
+    only poses the view: once a joint is posed away from its value in assembly.py its row shows Keep pose
+    (``keepRequested``: the window asks the agent to save the pose, a shortcut task) and Reset
+    (``resetRequested``: back to the saved value)."""
 
     previewChanged = Signal(str, dict)
-    committed = Signal(str, dict)
+    keepRequested = Signal(str, dict)
+    resetRequested = Signal(str)
     animateToggled = Signal(str, bool)
     jointSelected = Signal(str)
 
@@ -233,6 +236,10 @@ class JointsPanel(QWidget):
         self.animate_buttons: dict[str, QToolButton] = {}
         self.frames: dict[str, QFrame] = {}
         self.values: dict[str, dict[str, float]] = {}
+        self.saved: dict[str, dict[str, float]] = {}  # each joint's value in assembly.py
+        self.keep_buttons: dict[str, QToolButton] = {}
+        self.reset_buttons: dict[str, QToolButton] = {}
+        self.agent_ok, self.agent_why = True, ""
         self.set_assembly(None)
 
     def set_assembly(self, asm: dict[str, Any] | None) -> None:
@@ -241,14 +248,15 @@ class JointsPanel(QWidget):
             if w is not None:
                 w.deleteLater()
         self.sliders, self.animate_buttons, self.frames, self.values = {}, {}, {}, {}
+        self.saved, self.keep_buttons, self.reset_buttons = {}, {}, {}
         if not asm or not asm.get("ok"):
             self.header.setText(f'<span style="color:{MUTE}">No joints yet.</span>')
             return
         movable = [j for j in asm["joints"] if j.get("dof")]
         tree = {s["joint"] for s in asm.get("tree", [])}
         self.header.setText(f"<b>Joints</b> <span style=\"color:{MUTE}\">· {len(movable)} movable of "
-                            f"{len(asm['joints'])} · drag a slider to pose the assembly; release to keep the "
-                            "value</span>")
+                            f"{len(asm['joints'])} · drag a slider to pose the view; Keep pose asks the agent to "
+                            "save it</span>")
         for j in movable:
             box = QFrame()
             box.setObjectName(f"joint_{j['name']}")
@@ -263,10 +271,26 @@ class JointsPanel(QWidget):
             lay.addWidget(title, 0, 0)
             anim = QToolButton(text="▶ Animate", checkable=True)
             anim.setObjectName(f"animate_{j['name']}")
-            lay.addWidget(anim, 0, 1, alignment=Qt.AlignmentFlag.AlignRight)
+            buttons = QHBoxLayout()
+            buttons.setSpacing(4)
+            reset = QToolButton(text="Reset")
+            reset.setObjectName(f"reset_{j['name']}")
+            reset.setToolTip("Back to the value in assembly.py")
+            reset.clicked.connect(lambda _c=False, n=j["name"]: self.resetRequested.emit(n))
+            keep = QToolButton(text="Keep pose")
+            keep.setObjectName(f"keep_{j['name']}")
+            keep.setStyleSheet(f"QToolButton {{ color:{ACCENT}; font-weight:600; }}")
+            keep.clicked.connect(lambda _c=False, n=j["name"]: self.keepRequested.emit(n, dict(self.values[n])))
+            for b in (reset, keep):
+                b.hide()
+                buttons.addWidget(b)
+            buttons.addWidget(anim)
+            lay.addLayout(buttons, 0, 1, alignment=Qt.AlignmentFlag.AlignRight)
+            self.keep_buttons[j["name"]], self.reset_buttons[j["name"]] = keep, reset
             usable = j["name"] in tree and j.get("status") == "ok"
             self.sliders[j["name"]] = {}
             self.values[j["name"]] = dict(j["values"])
+            self.saved[j["name"]] = dict(j["values"])
             for row, (key, (lo, hi)) in enumerate(j["limits"].items(), start=1):
                 s = JointSlider(key, lo, hi, j["values"].get(key, lo))
                 s.setEnabled(usable)
@@ -293,14 +317,38 @@ class JointsPanel(QWidget):
 
     def _released(self, name: str, key: str, value: float) -> None:
         self.values[name][key] = value
-        self.committed.emit(name, dict(self.values[name]))
+        self._sync_keep(name)
 
-    def set_values(self, name: str, values: dict[str, float]) -> None:
-        """Show values without emitting (animation, results)."""
+    def posed(self, name: str) -> bool:
+        """Whether the joint is shown away from its value in assembly.py."""
+        saved = self.saved.get(name, {})
+        return any(abs(v - saved.get(k, v)) > 1e-6 for k, v in self.values.get(name, {}).items())
+
+    def _sync_keep(self, name: str) -> None:
+        if name not in self.keep_buttons:
+            return
+        posed = self.posed(name)
+        self.keep_buttons[name].setVisible(posed)
+        self.reset_buttons[name].setVisible(posed)
+        self.keep_buttons[name].setEnabled(self.agent_ok)
+        self.keep_buttons[name].setToolTip("Ask the agent to save this pose in assembly.py (a task you approve)"
+                                           if self.agent_ok else self.agent_why)
+
+    def set_agent(self, ok: bool, why: str = "") -> None:
+        """Keep pose goes to the agent: off (with the reason as its tooltip) while it cannot take a request."""
+        self.agent_ok, self.agent_why = ok, why
+        for name in self.keep_buttons:
+            self._sync_keep(name)
+
+    def set_values(self, name: str, values: dict[str, float], settle: bool = False) -> None:
+        """Show values without emitting (animation, results); ``settle`` shows Keep pose if they differ
+        from assembly.py's."""
         for key, v in values.items():
             if key in self.sliders.get(name, {}):
                 self.sliders[name][key].set_value(v)
                 self.values[name][key] = v
+        if settle:
+            self._sync_keep(name)
 
     def drag(self, name: str, key: str, value: float, release: bool = True) -> None:
         """Programmatic slider drag (tests and scripted evidence)."""
@@ -370,8 +418,8 @@ class Animator:
 
 
 class MateBar(QFrame):
-    """Shown when faces or edges on two components are selected: suggests a joint type and
-    adds the joint."""
+    """Shown when faces or edges on two components are selected: suggests a joint type. Mate is a
+    shortcut: the window asks the agent to add the joint, as a task the user reviews."""
 
     mateRequested = Signal(str)  # joint type
     dismissed = Signal()
@@ -465,6 +513,11 @@ class MateBar(QFrame):
             hint = self.join_hint if self.join_hint.get("kind") == "clamped" else {}
             return {"kind": "clamped", "clamps": list(hint.get("clamps") or [])}
         return {"kind": kind}
+
+    def set_agent(self, ok: bool, why: str = "") -> None:
+        """Mate goes to the agent: off, with the reason as its tooltip, while the agent cannot take it."""
+        self.button.setEnabled(ok)
+        self.button.setToolTip("Ask the agent to add this joint (a task you approve)" if ok else why)
 
     def dismiss(self) -> None:
         self.hide()

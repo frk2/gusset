@@ -233,7 +233,11 @@ def test_live_bridge_bearing_above_plate(qtbot, bridge_project, evidence_dir, mo
     pick = min(good, key=lambda v: v["flex_mm"])
     w.agent.variants.cards[pick["letter"]].hovered.emit(pick["letter"])
     capture_window(w, w.viewer, evidence_dir / "agent-live-bridge-ghost.png")
+    # Use is a shortcut: the real agent applies the variant in a task; approve it as the user would
     w.agent.variants.cards[pick["letter"]].apply.click()
+    qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=1500000)
+    approve_if_open(qtbot, w)
     qtbot.waitUntil(lambda: w.agent.variants.cards[pick["letter"]].apply.text() == "Applied", timeout=300000)
     service = w.controller.service
     part = pick["name"]

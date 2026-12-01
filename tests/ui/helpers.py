@@ -58,8 +58,8 @@ def assert_panel_reflows(panel) -> list[str]:
 def approve_task(qtbot, window, timeout: int = 60000) -> dict:
     """Approve the agent's open task (as the card's Approve does) and wait until it is applied."""
     tasks = window.controller.tasks
-    qtbot.waitUntil(lambda: tasks.open_id is not None and tasks.get(tasks.open_id)["status"] == "proposed",
-                    timeout=timeout)
+    qtbot.waitUntil(lambda: not tasks.turn_active and tasks.open_id is not None
+                    and tasks.get(tasks.open_id)["status"] == "proposed", timeout=timeout)
     tid = tasks.open_id
     window.task_action("approve", tid)
     qtbot.waitUntil(lambda: tasks.get(tid)["status"] == "applied" and not window.controller.previewing, timeout=timeout)

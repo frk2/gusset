@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from .. import runtime, vendors
 from ..agent.cli import setup_help
-from ..agent.prompt import compose_feedback, compose_message
+from ..agent.prompt import compose_feedback, compose_message, compose_shortcut
 from ..assembly import joins, pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
@@ -296,7 +296,8 @@ class MainWindow(QMainWindow):
         self.process_panel.stockRefreshRequested.connect(lambda m: self.refresh_stock([m]))
         self.assembly_panel.findingActivated.connect(self.show_assembly_finding)
         self.joints_panel.previewChanged.connect(self.preview_joint)
-        self.joints_panel.committed.connect(self.commit_joint)
+        self.joints_panel.keepRequested.connect(self.keep_pose)
+        self.joints_panel.resetRequested.connect(self.reset_pose)
         self.joints_panel.animateToggled.connect(self.animate_joint)
         self.mate_bar.mateRequested.connect(self.mate)
         self.selection_bar.bridgeRequested.connect(self.request_bridge)
@@ -563,6 +564,7 @@ class MainWindow(QMainWindow):
         self.agent.set_turn_options(status.models, settings.value("agent/model", "", type=str),
                                     settings.value("agent/effort", "", type=str))
         self.session.model, self.session.effort = self.agent.turn_options()
+        self._update_shortcuts()
 
     def _save_agent_options(self, model: str, effort: str) -> None:
         self.session.model, self.session.effort = model, effort
@@ -678,6 +680,7 @@ class MainWindow(QMainWindow):
         if task is not None:
             self.agent.show_task(task)
         self._update_task_banner()
+        self._update_shortcuts()
 
     def _on_results(self, event: dict[str, Any]) -> None:
         old = set(self.items)
@@ -861,10 +864,12 @@ class MainWindow(QMainWindow):
         self.mate_bar.show_for(picks, joint_type, why, join)
 
     def mate(self, joint_type: str) -> None:
-        """Add the joint the Mate bar offers between the two selected faces or edges."""
-        service = self.controller.service
+        """Mate is a shortcut: ask the agent to add the joint the Mate bar offers between the two selected
+        faces or edges (or to fasten the screw into the hole), as a task the user reviews."""
+        from .. import topology
+
         refs = list(self.mate_bar.refs)
-        if service is None or len(refs) != 2:
+        if self.controller.service is None or len(refs) != 2:
             return
         a, b = refs
         ia, ib = self._instance_info(a["component"]), self._instance_info(b["component"])
@@ -881,14 +886,52 @@ class MainWindow(QMainWindow):
             from ..assembly.suggest import is_fastener
 
             screw, hole = (a, b) if is_fastener((ia or {}).get("provenance")) else (b, a)
-            self.controller.run_async(service.fasten, screw["component"], side(hole), busy="Fastening…")
-            self.statusBar().showMessage(f"fastening {screw['component']} into {hole['component']}", 6000)
+            self.send_shortcut(f"Mate: fasten {screw['component']} into {topology.label(hole)}", "fasten",
+                               {"screw": screw["component"], "hole": side(hole)}, "mate", [screw, hole])
             return
+        # a rigid joint says how it is held: the Mate bar's "Held by" choice goes with it
         join = self.mate_bar.join() if joint_type == "rigid" else None
-        self.controller.run_async(service.add_joint, joint_type, side(a), side(b), busy="Adding joint…",
-                                  **({"join": join} if join else {}))
         held = f", {join['kind']}" if join else ""
-        self.statusBar().showMessage(f"adding a {joint_type} joint {a['component']} ↔ {b['component']}{held}", 6000)
+        self.send_shortcut(f"Mate: {joint_type} joint{held} {topology.label(a)} ↔ {topology.label(b)}", "add_joint",
+                           {"type": joint_type, "a": side(a), "b": side(b), **({"join": join} if join else {})},
+                           "mate", [a, b])
+
+    # -------------------------------------------------------------- shortcuts
+    def shortcut_ready(self) -> tuple[bool, str]:
+        """Whether a shortcut (Mate, Use, Keep pose, Lock down, Use <maker>) can go to the agent now, and if not
+        why. Gusset has no manual edits: without the agent these buttons are off."""
+        status = self.session.status
+        if self.controller.service is None:
+            return False, "open a project first"
+        if status is None:
+            return False, "the agent does this: checking for Claude Code…"
+        if not status.ok:
+            return False, f"the agent does this: {status.message}"
+        if self.session.busy:
+            return False, "the agent is working: wait for its turn to end"
+        return True, ""
+
+    def send_shortcut(self, title: str, tool: str, args: dict[str, Any], kind: str,
+                      refs: list[dict[str, Any]] | None = None) -> bool:
+        """Send a UI shortcut to the agent: the change the user chose as one exact tool call, staged in a
+        task (the open one, or a new one titled ``title``) that the user reviews like any other."""
+        ok, why = self.shortcut_ready()
+        if not ok:
+            self.statusBar().showMessage(why, 8000)
+            return False
+        refs = list(refs or [])
+        self.agent.add_entry("user", title, refs=refs)
+        sent = self._send(compose_shortcut(title, tool, args, kind, refs, task=self._open_task()), title)
+        if sent:
+            self.statusBar().showMessage(f"asked the agent: {title}", 6000)
+        return sent
+
+    def _update_shortcuts(self) -> None:
+        ok, why = self.shortcut_ready()
+        self.mate_bar.set_agent(ok, why)
+        self.selection_bar.set_agent(ok, why)
+        self.agent.variants.set_agent(ok, why)
+        self.joints_panel.set_agent(ok, why)
 
     def preview_joint(self, name: str, values: dict[str, float]) -> None:
         """Pose the viewport at new joint values at once (pose math in this process)."""
@@ -897,17 +940,26 @@ class MainWindow(QMainWindow):
         self.preview[name] = dict(values)
         self.viewer.set_placements(pose.repose(self.assembly, self.preview))
 
-    def commit_joint(self, name: str, values: dict[str, float]) -> None:
-        """Write a slider's value into assembly.py and re-solve (checks run again)."""
-        service = self.controller.service
+    def keep_pose(self, name: str, values: dict[str, float]) -> None:
+        """Keep pose (a shortcut): ask the agent to write the joint's shown value into assembly.py. The
+        sliders only pose the view."""
         j = self._joint(name)
-        if service is None or j is None or self.animator.running:
+        if j is None or self.animator.running:
             return
-        self.preview_joint(name, values)
-        kw = {"angle": values.get("angle"), "position": values.get("position")}
+        kw: dict[str, Any] = {"angle": values.get("angle"), "position": values.get("position")}
         if j["type"] == "ball":
             kw = {"angles": [values.get(k, 0.0) for k in ("rx", "ry", "rz")]}
-        self.controller.run_async(service.set_joint_value, name, **{k: v for k, v in kw.items() if v is not None})
+        args = {"name": name, **{k: v for k, v in kw.items() if v is not None}}
+        shown = ", ".join(f"{k} {v:g}{'°' if k in ('angle', 'rx', 'ry', 'rz') else ' mm'}" for k, v in values.items())
+        self.send_shortcut(f"Keep pose: {name} at {shown}", "set_joint_value", args, "pose")
+
+    def reset_pose(self, name: str) -> None:
+        """Reset: the joint back to its value in assembly.py."""
+        j = self._joint(name)
+        self.preview.pop(name, None)
+        self.viewer.set_placements(pose.repose(self.assembly or {}, self.preview))
+        if j is not None:
+            self.joints_panel.set_values(name, j["values"], settle=True)
 
     def animate_joint(self, name: str, on: bool) -> None:
         j = self._joint(name)
@@ -1143,11 +1195,14 @@ class MainWindow(QMainWindow):
         return ask_live_consent(self, maker_name, part)
 
     def show_maker_dialog(self, part: str) -> None:
-        """The maker chip's Change…: rank the makers for the part and switch it (one undoable step)."""
+        """The maker chip's Change…: rank the makers for the part; Use <maker> asks the agent to switch it."""
         from .maker_dialog import MakerDialog
 
         dialog = MakerDialog(self.controller, part, self)
         self.maker_dialog = dialog
+        dialog.agent_ready = self.shortcut_ready
+        dialog.useRequested.connect(lambda p, m, n: self.send_shortcut(
+            f"Make {p} with {n}", "set_maker", {"part": p, "maker": m}, "maker"))
         dialog.start()
         dialog.open()
 
@@ -1320,12 +1375,16 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("asked the agent for a mock part at the selection", 6000)
 
     def show_lock_down(self, part: str) -> None:
-        """A mock's Lock down…: to a bought component the project has (one undoable step), or to a made part
-        (the agent rebuilds it)."""
+        """A mock's Lock down…: to a bought component the project has, or to a made part. Both go to the agent
+        (the bought one as a shortcut for lock_mock), as a task the user reviews."""
         from .mock_dialog import LockDownDialog
 
         service = self.controller.service
         if service is None:
+            return
+        ok, why = self.shortcut_ready()
+        if not ok:
+            self.statusBar().showMessage(f"Lock down: {why}", 8000)
             return
         dialog = LockDownDialog(service, part, self)
         self.lock_dialog = dialog
@@ -1338,16 +1397,8 @@ class MainWindow(QMainWindow):
             self._send(message, message)
             return
 
-        def done(out: dict[str, Any]) -> None:
-            self.last_lock = out
-            size = out.get("size", {})
-            diff = next((v.get("difference") for v in size.values() if v.get("difference")), None)
-            note = f" · size change {', '.join(f'{d:+g}' for d in diff)} mm" if diff else ""
-            msg = f"Locked {out['locked']} down to {out['component']}{note}"
-            self.agent.add_entry("info", msg)
-            self.statusBar().showMessage(msg, 10000)
-
-        self.controller.run_async(service.lock_mock, busy="Locking down…", on_done=done, **dialog.lock_args)
+        args = dict(dialog.lock_args)
+        self.send_shortcut(f"Lock down the mock {args['part']} to {args['component']}", "lock_mock", args, "lock_down")
 
     def _find_for_mock(self, dialog) -> None:
         """Find a part… in the lock-down dialog: Components, searched for the mock's description."""
@@ -1387,11 +1438,11 @@ class MainWindow(QMainWindow):
                                          f"{self.agent.variants.proposal['context']['load']['force']} N", 6000)
 
     def apply_variant(self, bridge: str, letter: str) -> None:
-        service = self.controller.service
-        if service is None:
-            return
-        self.controller.run_async(service.apply_bridge, letter, bridge, busy=f"Applying bridge {letter}…")
-        self.statusBar().showMessage(f"applying bridge variant {letter}…", 6000)
+        """Use on a variant card (a shortcut): the agent applies it in a task the user reviews."""
+        card = self.agent.variants.cards.get(letter)
+        what = (card.variant.get("description") or card.variant.get("template") or "") if card else ""
+        self.send_shortcut(f"Use bridge variant {letter}" + (f": {what}" if what else ""), "apply_bridge",
+                           {"variant": letter, "bridge": bridge}, "bridge")
 
     def _on_bridge_applied(self, report: dict[str, Any]) -> None:
         self.agent.variants.mark_applied(report["applied"])
@@ -1403,11 +1454,23 @@ class MainWindow(QMainWindow):
         c = report["checks"]
         inter = len(c["interference"]) + len(c["motion_interference"])
         dfm = report["dfm"].get(report["part"], {})
-        msg = (f"Applied {report['applied']}: {report['part']} ({report.get('tag')}) · DFM {dfm.get('errors', 0)} error(s), "
+        tasks = self.controller.tasks
+        where = (f"Staged {report['applied']} in {tasks.open_id}" if tasks is not None and tasks.open_id
+                 else f"Applied {report['applied']}")
+        msg = (f"{where}: {report['part']} ({report.get('tag')}) · DFM {dfm.get('errors', 0)} error(s), "
                f"{dfm.get('warnings', 0)} warning(s) · {inter} interference · {c['dof']} DOF · "
-               f"{'nothing floating' if not c['floating'] else 'floating: ' + ', '.join(c['floating'])} · Ctrl+Z undoes it")
+               f"{'nothing floating' if not c['floating'] else 'floating: ' + ', '.join(c['floating'])}")
         self.agent.add_entry("info", msg)
         self.statusBar().showMessage(msg, 15000)
+
+    def _sync_variant_cards(self) -> None:
+        """A task that used a variant was rejected: the cards show what the project has applied."""
+        prop = self.agent.variants.proposal
+        tasks = self.controller.tasks
+        if not prop or tasks is None:
+            return
+        live = tasks.service.applied_bridges()
+        self.agent.variants.set_applied(next((letter for uid, letter in live if uid == prop.get("uid")), None))
 
     def _on_bridge_state(self, state: dict[str, Any]) -> None:
         """After undo or redo: the cards show which variant is applied now; an undone apply makes
@@ -1511,6 +1574,7 @@ class MainWindow(QMainWindow):
         if not busy:
             self.controller.end_turn()
         self._update_task_banner()
+        self._update_shortcuts()
 
     # ------------------------------------------------------------------ tasks
     def _open_task(self) -> dict[str, Any] | None:
@@ -1591,6 +1655,8 @@ class MainWindow(QMainWindow):
             self.agent._render_timer.start()
         else:
             self.agent.show_task(task)
+        if kind in ("rejected", "discarded"):
+            self._sync_variant_cards()
         self._refresh_tasks(select=task["id"])
         self._update_task_banner()
         msg = {"opened": f"{task['id']}: staging the agent's changes in a copy of the project",

@@ -177,6 +177,10 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   `propose_task` asks for review, and only the user's Approve (or their auto-apply setting) applies it.
   There is no agent tool that applies, approves or rejects a task. A new agent tool that changes files is
   mutating by default (`is_mutating`); a read-only one goes in `READ_TOOLS`.
+- Gusset has no manual edits: a UI button that changes a part or the assembly (Mate, Use on a bridge card,
+  Keep pose, Lock down, Use <maker>) is a shortcut that sends the agent the exact call
+  (`MainWindow.send_shortcut`, `compose_shortcut`), never a direct service call. Only Drop in, Import STEP,
+  Undo/Redo, Revert to and settings act directly (design.md, "UI shortcuts").
 - A bridge variant builds in `.gusset/staging/` only and never changes a bought component. Bridge
   defaults (load, processes, screws) live in `data/bridge.toml`, material densities and moduli in
   `data/mechanics.toml`.

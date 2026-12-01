@@ -312,6 +312,7 @@ class TaskManager:
         data.set_project(main.root)  # the UI's materials stay the project's
         sb.history.blobs = main.history.blobs  # content-addressed and shared: undo reaches applied steps
         sb.selection_provider = main.selection_provider
+        sb.adopt_bridge_proposals(main)  # a variant proposed before the task opened can be used in it
         for fn in list(self.sandbox_listeners):
             fn(sb)
         seeded = main.kernel.request("seed", src=str(main.root), dst=str(root))
@@ -742,8 +743,12 @@ class TaskManager:
             store = main.versions
             had = store.latest() if store is not None else {}
             cur_before = store.parts() if store is not None else {}
+            info: dict[str, Any] = {"task": task_id, "rev": rev}
+            bridges = sandbox.applied_bridges() if sandbox is not None else []
+            if bridges:
+                info["bridges"] = bridges  # the bridge variants the task applied: their cards show Applied
             with main._lock:
-                tx = main.history.transaction(title, kind="task", info={"task": task_id, "rev": rev})
+                tx = main.history.transaction(title, kind="task", info=info)
                 for f in files:
                     if f["status"] == "deleted":
                         tx.delete(f["path"])

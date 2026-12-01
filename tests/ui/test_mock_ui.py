@@ -1,6 +1,7 @@
 """Mock parts in the app: the tree and process panel show a mock as undecided, the selection bar's Mock…
 asks what goes at the selected attach point and the agent adds a mock there (one step), and Lock down…
-replaces a mock with a bought component, its attach points mapped to the component's frames."""
+asks the agent to replace a mock with a bought component (a shortcut task), its attach points mapped to the
+component's frames."""
 
 import shutil
 
@@ -10,7 +11,7 @@ from PySide6.QtWidgets import QDialog
 from gusset.app.capture import capture_window
 from gusset.app.mock_dialog import LockDownDialog, MockDialog
 from tests.conftest import REPO, read_log
-from tests.ui.helpers import open_window
+from tests.ui.helpers import approve_task, open_window
 from tests.ui.test_catalog_ui import face_ref
 
 pytestmark = pytest.mark.gl
@@ -125,9 +126,14 @@ def test_lock_down_to_a_bought_component(qtbot, project, fake_cli, evidence_dir,
     monkeypatch.setattr(LockDownDialog, "exec", choose)
     with qtbot.waitSignal(w.process_panel.mockLockRequested, timeout=2000):
         w.process_panel._on_link("mock:lock")
-    qtbot.waitUntil(lambda: getattr(w, "last_lock", None) is not None, timeout=60000)
     assert seen["made"]
-    assert w.last_lock["component"] == "gear_pump" and w.last_lock["size"]["pump"]["difference"] == [0, 0, 0]
+    # a shortcut: the agent calls lock_mock with the dialog's choices in a task; approving it applies it
+    approve_task(qtbot, w, timeout=120000)
+    log = read_log(fake_cli)[-1]
+    assert log["prompt"].startswith("Lock down the mock pump to gear_pump")
+    call = log["tool_calls"][0]
+    assert call["tool"] == "lock_mock" and not call["is_error"], call
+    assert call["result"]["component"] == "gear_pump" and call["result"]["size"]["pump"]["difference"] == [0, 0, 0]
     qtbot.waitUntil(lambda: "pump" not in w.items, timeout=60000)
     inst = next(i for i in w.assembly["instances"] if i["name"] == "pump")
     assert inst["source"] == "gear_pump" and inst["tag"] == "BOUGHT"

@@ -1,6 +1,6 @@
 """Bridge UI: the selection bar ("2 selected · Bridge · Mate · Ask…") and the variant cards the
 agent panel shows after ``propose_bridge`` (letter, process, description, mass, flex; hover or
-click shows the ghost, Apply applies it)."""
+click shows the ghost, Use asks the agent to apply it in a task)."""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class SelectionBar(QFrame):
         self.bridge.clicked.connect(self.bridgeRequested)
         self.mate = QPushButton("Mate")
         self.mate.setObjectName("selMateButton")
-        self.mate.setToolTip("Joint the two selected faces or edges")
+        self.mate.setToolTip("Ask the agent to joint the two selected faces or edges")
         self.mate.clicked.connect(self.mateRequested)
         self.mock = QPushButton("Mock…")
         self.mock.setObjectName("mockButton")
@@ -65,6 +65,8 @@ class SelectionBar(QFrame):
         self.why.setStyleSheet(f"color:{MUTE}; font-size:11px")
         layout.addWidget(self.why, 1)
         self.refs: list[dict[str, Any]] = []
+        self.can = (False, "", False, False)
+        self.agent_ok, self.agent_why = True, ""
         self.hide()
 
     def show_for(self, refs: list[dict[str, Any]], can_bridge: bool, why: str, can_mate: bool,
@@ -74,11 +76,22 @@ class SelectionBar(QFrame):
             self.hide()
             return
         self.count.setText(f"<b>{len(refs)} selected</b>")
-        self.bridge.setEnabled(can_bridge)
-        self.mate.setEnabled(can_mate)
-        self.mock.setEnabled(can_mock)
-        self.why.setText(html.escape(why))
+        self.can = (can_bridge, why, can_mate, can_mock)
+        self._apply()
         self.show()
+
+    def set_agent(self, ok: bool, why: str = "") -> None:
+        """Bridge, Mate and Mock… go to the agent: off, with the reason, while it cannot take a request."""
+        self.agent_ok, self.agent_why = ok, why
+        self._apply()
+
+    def _apply(self) -> None:
+        can_bridge, why, can_mate, can_mock = self.can
+        self.bridge.setEnabled(can_bridge and self.agent_ok)
+        self.mate.setEnabled(can_mate and self.agent_ok)
+        self.mock.setEnabled(can_mock and self.agent_ok)
+        shown = why if self.agent_ok or not (can_bridge or can_mate or can_mock) else self.agent_why
+        self.why.setText(html.escape(shown))
 
     def text(self) -> str:
         return (f"{self.count.text()} · Bridge{'' if self.bridge.isEnabled() else ' (off)'} · Mate · "
@@ -171,13 +184,16 @@ class VariantCard(QFrame):
         self.flex.setToolTip(_cases_tip(variant))
         self.flex.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.flex.setStyleSheet(f"color:{MUTE}; font-size:11px")
-        self.apply = QPushButton("Apply")
+        self.apply = QPushButton("Use")
         self.apply.setObjectName("applyButton")
         self.apply.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ACCENT}; background:{SURFACE}; border-radius:5px;"
                                  f" padding:2px 10px; font-weight:600; }} QPushButton:disabled {{ color:{DISABLED};"
                                  f" border-color:{BORDER_SOFT}; }}")
         self.apply.setMinimumWidth(self.apply.fontMetrics().horizontalAdvance("Applied") + 28)
         self.apply.clicked.connect(lambda: self.applyRequested.emit(self.letter))
+        self.apply.setToolTip(f"Ask the agent to apply {self.letter} (a task you approve)")
+        self.agent_ok = True
+        self.others_applied = False
         self.apply.setEnabled(bool(variant.get("files")))
         for w in (self.mass, self.flex):
             right.addWidget(w)
@@ -218,12 +234,22 @@ class VariantCard(QFrame):
         self.set_applied(True)
 
     def set_applied(self, on: bool, others_applied: bool = False) -> None:
-        """This variant is applied (button "Applied", off), or not: then Apply is on unless another
-        variant of the proposal is applied (undoing that apply makes every card appliable again)."""
+        """This variant is applied (button "Applied", off), or not: then Use is on unless another
+        variant of the proposal is applied (undoing that apply makes every card usable again)."""
         self.variant["applied"] = on
-        self.apply.setText("Applied" if on else "Apply")
-        self.apply.setEnabled(not on and not others_applied and bool(self.variant.get("files")))
+        self.others_applied = others_applied
+        self.apply.setText("Applied" if on else "Use")
+        self._enable()
         self._render_status()
+
+    def set_agent(self, ok: bool, why: str = "") -> None:
+        self.agent_ok = ok
+        self.apply.setToolTip(f"Ask the agent to apply {self.letter} (a task you approve)" if ok else why)
+        self._enable()
+
+    def _enable(self) -> None:
+        on = bool(self.variant.get("applied"))
+        self.apply.setEnabled(not on and not self.others_applied and self.agent_ok and bool(self.variant.get("files")))
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self.hovered.emit(self.letter)
@@ -265,6 +291,7 @@ class VariantCards(QFrame):
         self.proposal: dict[str, Any] | None = None
         self.pinned: str | None = None
         self.hovering: str | None = None
+        self.agent_ok, self.agent_why = True, ""
         self.hide()
         motion.fade_on_show(self)
 
@@ -292,9 +319,16 @@ class VariantCards(QFrame):
             card.left.connect(self._leave)
             card.clicked.connect(self.pin)
             card.applyRequested.connect(lambda letter: self.applyRequested.emit(self.proposal["id"], letter))
+            card.set_agent(self.agent_ok, self.agent_why)
             self.layout_.addWidget(card)
             self.cards[v["letter"]] = card
         self.show()
+
+    def set_agent(self, ok: bool, why: str = "") -> None:
+        """Use goes to the agent: off while it cannot take a request."""
+        self.agent_ok, self.agent_why = ok, why
+        for c in self.cards.values():
+            c.set_agent(ok, why)
 
     def _hover(self, letter: str) -> None:
         self.hovering = letter

@@ -87,3 +87,40 @@ def test_paths_stay_in_the_project(root):
         tx.write("../outside.py", "no")
     with h.transaction("y") as tx, pytest.raises(HistoryError):
         tx.write(".gusset/cache/x", "no")
+
+
+def test_revert_plan_goes_back_to_just_after_a_step(root):
+    h = History(root)
+    with h.transaction("one") as tx:
+        tx.write("parts/a.py", b"a = 2\n")
+    after_one = snapshot(root)
+    with h.transaction("two") as tx:
+        tx.write("parts/a.py", b"a = 3\n")
+        tx.write("parts/b.py", b"b = 1\n")
+    with h.transaction("three") as tx:
+        tx.write("assembly.py", b"x = 3\n")
+    (root / "assembly.py").write_bytes(b"x = 4\n")  # changed outside the history since
+    first = h.steps()[0]["id"]
+    plan = h.revert_plan(first)
+    assert [s["title"] for s in plan["later"]] == ["two", "three"]
+    assert set(plan["files"]) == {"parts/a.py", "parts/b.py", "assembly.py"}
+    assert plan["files"]["parts/b.py"] is None and plan["outside"] == ["assembly.py"]
+    with h.transaction("revert", kind="revert", info={"step": first}) as tx:
+        for rel, sha in plan["files"].items():
+            tx.delete(rel) if sha is None else tx.write(rel, h.blob(sha))
+    assert snapshot(root) == after_one
+    ids = [s["id"] for s in h.steps()]
+    assert h.live_steps() == {ids[0], ids[3]}  # two and three are taken back
+    assert h.revert_plan(ids[3])["files"] == {} and h.revert_plan(first)["files"] == {}
+    # going back to "two" (reverted itself) brings one and two back, not three (nor the first revert)
+    with h.transaction("revert 2", kind="revert", info={"step": ids[1]}) as tx:
+        for rel, sha in h.revert_plan(ids[1])["files"].items():
+            tx.delete(rel) if sha is None else tx.write(rel, h.blob(sha))
+    ids = [s["id"] for s in h.steps()]
+    assert h.live_steps() == {ids[0], ids[1], ids[4]}
+    assert (root / "parts" / "b.py").read_bytes() == b"b = 1\n" and (root / "assembly.py").read_bytes() == b"x = 1\n"
+    h.undo()
+    h.undo()
+    assert h.live_steps() == set(ids[:3]) and (root / "assembly.py").read_bytes() == b"x = 4\n"
+    with pytest.raises(HistoryError, match="not in the project's history"):
+        h.revert_plan(ids[4])  # undone

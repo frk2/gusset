@@ -52,6 +52,23 @@ def _rel(root: Path, path: str | Path) -> str:
     return rel
 
 
+def live_after(steps: list[dict[str, Any]]) -> tuple[set[int], dict[int, set[int]]]:
+    """Over ``History.steps()``: the applied steps whose changes are in the project's files now, and the same set
+    right after each applied step. A revert step (``kind == "revert"``, ``info["step"]``: the step it went back
+    to) makes the set what it was right after that step, plus itself."""
+    live: set[int] = set()
+    after: dict[int, set[int]] = {}
+    for s in steps:
+        if not s.get("applied", True):
+            break
+        target = (s.get("info") or {}).get("step") if s.get("kind") == "revert" else None
+        if target in after:
+            live = set(after[target])
+        live.add(s["id"])
+        after[s["id"]] = set(live)
+    return live, after
+
+
 class History:
     """The step log of one project."""
 
@@ -213,6 +230,43 @@ class History:
             doc["head"] += 1
             self._save(doc)
             return step
+
+    def blob(self, sha: str) -> bytes:
+        """A file's bytes as a step recorded them."""
+        return self._get(sha)
+
+    def revert_plan(self, step_id: int) -> dict[str, Any]:
+        """What reverting to just after applied step ``step_id`` writes: ``files`` maps each path a later applied
+        step touched to its sha right after ``step_id`` (None: no file), leaving out the ones already so;
+        ``later`` the later applied steps; ``outside`` the paths that changed outside the history since."""
+        with self._lock:
+            doc = self._load()
+            applied = doc["steps"][: doc["head"]]
+            k = next((i for i, s in enumerate(applied) if s["id"] == step_id), None)
+            if k is None:
+                raise HistoryError(f"step {step_id} is not in the project's history (undone or too old)")
+            later = applied[k + 1:]
+            target: dict[str, str | None] = {}
+            last: dict[str, str | None] = {}
+            for st in later:
+                for f in st["files"]:
+                    target.setdefault(f["path"], f["before"])
+                    last[f["path"]] = f["after"]
+            files, outside = {}, []
+            for rel, sha in target.items():
+                cur = self._current(rel)
+                cur_sha = _sha(cur) if cur is not None else None
+                if cur_sha != last[rel]:
+                    outside.append(rel)
+                if cur_sha != sha:
+                    files[rel] = sha
+            return {"step": dict(applied[k]), "later": [dict(s) for s in later], "files": files,
+                    "outside": sorted(outside)}
+
+    def live_steps(self) -> set[int]:
+        """The applied steps whose changes are in the project's files (``live_after``)."""
+        live, _ = live_after(self.steps())
+        return live
 
     def transaction(self, title: str, kind: str = "edit", info: dict[str, Any] | None = None) -> Transaction:
         return Transaction(self, title, kind, info)

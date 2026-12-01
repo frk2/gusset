@@ -416,6 +416,38 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
         key = "undone" if which == "undo" else "redone"
         return {key: done, "history": self.history.summary(10), **out}
 
+    def revert_to(self, step_id: int, title: str, info: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Put every file a later applied step changed back as it was right after step ``step_id``, as one new
+        step (``kind="revert"``; undo takes the revert back), then rebuild. Files changed outside the history
+        since are overwritten too (the step keeps their bytes, so undo restores them)."""
+        with self._lock:
+            try:
+                plan = self.history.revert_plan(int(step_id))
+            except HistoryError as exc:
+                raise ServiceError(str(exc)) from exc
+            if not plan["files"]:
+                raise ServiceError("nothing changed since that step")
+            paths = sorted(plan["files"])
+            tx = self.history.transaction(title, kind="revert", info=dict(info or {}, step=int(step_id)))
+            for rel in paths:
+                sha = plan["files"][rel]
+                if sha is None:
+                    tx.delete(rel)
+                else:
+                    tx.write(rel, self.history.blob(sha))
+            try:
+                out = self._rebuild_paths(paths)
+            except Exception:
+                tx.rollback()
+                self._rebuild_paths(paths)
+                raise
+            step = tx.commit()
+            self.sync_bridge_applied()
+        for fn in list(self.history_listeners):
+            fn()
+        return {"reverted_to": int(step_id), "step": step["id"] if step else None, "files": paths,
+                "history": self.history.summary(10), **out}
+
     def _rebuild_paths(self, paths: list[str]) -> dict[str, Any]:
         """Rebuild what changed files affect: the parts, or everything when a component, the
         materials or the project file changed; the assembly always re-solves."""

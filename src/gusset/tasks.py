@@ -37,7 +37,7 @@ STAGING_DIR = Path(".gusset") / "staging" / "tasks"
 SKIP_TOP = {".gusset", ".git", "exports", ".gusset-verify", ".venv"}
 SKIP_ANY = {"__pycache__"}
 OPEN = ("open", "proposed", "changes")  # a task whose sandbox is live
-STATUSES = ("open", "proposed", "changes", "applied", "undone", "rejected", "failed")
+STATUSES = ("open", "proposed", "changes", "applied", "undone", "reverted", "rejected", "failed")
 
 # Agent tools that only read the project (or act outside its files). Every other tool changes the
 # project, so its first call in a turn opens a task.
@@ -850,18 +850,52 @@ class TaskManager:
         raise TaskError(f"{task['id']} has no markup")
 
     # ---------------------------------------------------------------- history
-    def sync_history(self) -> None:
-        """After an undo or redo in the project: an applied task whose step is undone is undone, and
-        applied again when it is redone."""
+    def revert_plan(self, task_id: str) -> dict[str, Any]:
+        """What Revert to ``task_id`` would do: the files it writes back (``files``), the ones changed outside
+        Gusset since (``outside``), and the later tasks and other steps it takes back (``tasks``, ``steps``)."""
+        task = self._load(task_id)
+        if task["status"] not in ("applied", "reverted") or task.get("step") is None:
+            raise TaskError(f"{task_id} is {task['status']}: only an applied task can be reverted to")
         try:
-            steps = {s["id"]: s for s in self.service.history.steps()}
+            plan = self.service.history.revert_plan(task["step"])
+        except Exception as exc:  # noqa: BLE001 - a HistoryError, said plainly
+            raise TaskError(str(exc)) from exc
+        later_tasks = [(s.get("info") or {}).get("task") for s in plan["later"] if s.get("kind") == "task"]
+        return {"task": task_id, "step": task["step"], "files": sorted(plan["files"]), "outside": plan["outside"],
+                "tasks": [t for t in later_tasks if t],
+                "steps": [s["title"] for s in plan["later"] if s.get("kind") != "task"]}
+
+    def revert_to(self, task_id: str) -> dict[str, Any]:
+        """Put the project back as it was right after ``task_id`` was applied, as one undoable step. Later tasks
+        stay recorded, marked reverted (undoing the revert brings them back). Only the user's click calls this;
+        no task may be open."""
+        with self._lock:
+            if self._open is not None:
+                raise TaskError(f"{self._open} is open: approve or reject it before reverting")
+            task = self._load(task_id)
+            plan = self.revert_plan(task_id)
+            if not plan["files"]:
+                raise TaskError(f"nothing changed since {task_id}")
+            out = self.service.revert_to(task["step"], f"Revert to {task_id}: {task['title']}",
+                                         info={"revert_to": task_id})
+        self._emit("reverted", self._load(task_id))
+        return {"task": task_id, "reverted": True, "step": out["step"], "files": out["files"],
+                "tasks": plan["tasks"]}
+
+    def sync_history(self) -> None:
+        """After an undo, redo or revert in the project: an applied task whose step is undone is undone; one a
+        later revert took back is reverted; either is applied again when its step is live again."""
+        try:
+            history = self.service.history
+            steps = {s["id"]: s for s in history.steps()}
+            live = history.live_steps()
         except Exception:  # noqa: BLE001 - an unreadable log: leave the tasks as they are
             return
         for task in self.tasks():
-            if task.get("step") is None or task["status"] not in ("applied", "undone"):
+            if task.get("step") is None or task["status"] not in ("applied", "undone", "reverted"):
                 continue
             step = steps.get(task["step"])
-            live = bool(step and step.get("applied") and (step.get("info") or {}).get("task") == task["id"])
-            status = "applied" if live else "undone"
+            applied = bool(step and step.get("applied") and (step.get("info") or {}).get("task") == task["id"])
+            status = "undone" if not applied else "applied" if task["step"] in live else "reverted"
             if status != task["status"]:
                 self._set_status(task, status)

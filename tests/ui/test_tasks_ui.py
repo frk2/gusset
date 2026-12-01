@@ -58,7 +58,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     assert "T-1 · Bigger cable hole in the bracket" in chat and "Cable hole Ø8.5 → Ø10.5" in chat
     assert "before" in chat and "after" in chat and "nothing in the project has changed yet" in chat
     assert w.agent.transcript.document().toHtml().count("<img") >= 2
-    assert w.tasks_panel.list.count() == 1 and "Proposed" in w.tasks_panel.list.item(0).text()
+    assert w.tasks_panel.list.count() == 1 and "Proposed" in w.tasks_panel.row_text(0)
     capture_window(w, w.viewer, evidence_dir / "task-proposed.png")
     w.controller.set_preview(False)
     qtbot.mouseClick(buttons["preview"], Qt.MouseButton.LeftButton)
@@ -115,14 +115,14 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     steps = w.controller.service.history.steps()
     assert steps[-1]["title"] == "T-1: Bigger cable hole in the bracket" and steps[-1]["kind"] == "task"
     qtbot.waitUntil(lambda: w.items["bracket"]["metrics"]["volume"] < vol, timeout=30000)
-    qtbot.waitUntil(lambda: "Applied" in w.tasks_panel.list.item(0).text(), timeout=5000)
+    qtbot.waitUntil(lambda: "Applied" in w.tasks_panel.row_text(0), timeout=5000)
     capture_window(w, w.viewer, evidence_dir / "task-applied.png")
 
     # 4. undo takes the whole task back; the Tasks tab follows
     w.undo()
     qtbot.waitUntil(lambda: task(w)["status"] == "undone", timeout=60000)
     assert (demo_project / "parts" / "bracket.py").read_text() == source
-    qtbot.waitUntil(lambda: "Undone" in w.tasks_panel.list.item(0).text(), timeout=5000)
+    qtbot.waitUntil(lambda: "Undone" in w.tasks_panel.row_text(0), timeout=5000)
 
 
 def test_reject_leaves_the_project_alone(qtbot, demo_project, fake_cli):

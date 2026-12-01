@@ -46,7 +46,7 @@ from .diff_view import DiffBar, DiffSide, version_spec
 from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
-from .task_panel import TasksPanel
+from .task_panel import TasksPanel, task_parts
 from .theme import CURRENT, MUTE, Theme, qss
 from .viewer import OCCViewerWidget
 
@@ -99,9 +99,14 @@ QWidget#taskBanner QToolButton { font-size: 11px; padding: 1px 8px; border: 1px 
                                  background: $surface; border-radius: ${radius_sm}px; }
 QWidget#tasksPanel { background: $agent_bg; }
 QTextBrowser#taskDetail { background: $agent_bg; border: 0; }
-QListWidget#taskList { background: $surface; border: 1px solid $border_soft; font-size: 12px; }
-QListWidget#taskList::item { padding: 4px 6px; border-bottom: 1px solid $border_soft; }
+QListWidget#taskList { background: $surface; border: 1px solid $border_soft; font-size: 13px; outline: 0; }
+QListWidget#taskList::item { padding: 0; border-bottom: 1px solid $border_soft; }
+QListWidget#taskList::item:hover { background: $surface_alt; }
 QListWidget#taskList::item:selected { background: $accent_soft; color: $text; }
+QWidget#taskRow, QWidget#taskRow QLabel { background: transparent; }
+QWidget#taskRowBar { background: transparent; }
+QWidget#taskRowBar[selected="true"] { background: $accent; }
+QPushButton#taskReviewButton:disabled { color: $disabled; }
 QStatusBar { background: $chrome; color: $mute; }
 QSplitter::handle { background: $border; }
 QTabWidget#bottomTabs::pane { border: 0; border-top: 1px solid $border; background: $surface; }
@@ -324,6 +329,7 @@ class MainWindow(QMainWindow):
         c.previewChanged.connect(self._on_preview_changed)
         self.agent.taskAction.connect(self.task_action)
         self.tasks_panel.actionRequested.connect(self.task_action)
+        self.tasks_panel.partsClicked.connect(self.highlight_parts)
         self.tasks_panel.autoApplyChanged.connect(self._save_auto_apply)
         auto = QSettings("Gusset", "Gusset").value("agent/auto_apply", False, type=bool)
         self.tasks_panel.auto_apply.setChecked(auto)
@@ -1419,6 +1425,7 @@ class MainWindow(QMainWindow):
             label = act.iconText()
             act.setEnabled(bool(summary.get(f"can_{verb}")))
             act.setText(label + " " + step.replace("&", "&&") if step else label)
+        self._refresh_tasks()  # the Tasks tab is the project's history too: reverts, Revert to
 
     def undo(self) -> None:
         service = self.controller.service
@@ -1516,8 +1523,13 @@ class MainWindow(QMainWindow):
 
     def _refresh_tasks(self, select: str | None = None) -> None:
         tasks = self.controller.tasks
+        service = self.controller.project_service
+        try:
+            steps = service.history.steps() if service else []
+        except Exception:  # noqa: BLE001 - an unreadable history log: no revert rows
+            steps = []
         self.tasks_panel.set_tasks([tasks.public(t) for t in tasks.tasks()] if tasks else [], self._task_root(),
-                                   select=select)
+                                   select=select, history=steps)
 
     def _build_task_banner(self) -> QWidget:
         bar = QWidget()
@@ -1564,6 +1576,10 @@ class MainWindow(QMainWindow):
 
     def _on_task_event(self, kind: str, task: dict[str, Any]) -> None:
         self.agent.task_root = self._task_root()
+        if kind == "reverted":
+            self._refresh_tasks(select=task["id"])
+            self.statusBar().showMessage(f"Reverted to {task['id']} as one step (Ctrl+Z undoes it)", 8000)
+            return
         if kind == "discarded":
             self.agent.entries = [e for e in self.agent.entries
                                   if not (e["role"] == "task" and e["task"]["id"] == task["id"])]
@@ -1576,13 +1592,13 @@ class MainWindow(QMainWindow):
                "proposed": f"{task['id']} is ready for your review",
                "applied": f"Applied {task['id']} as one step (Ctrl+Z undoes it)",
                "rejected": f"Rejected {task['id']}: the project did not change"}.get(kind)
-        if kind == "changed" and task["status"] in ("applied", "undone"):
+        if kind == "changed" and task["status"] in ("applied", "undone", "reverted"):
             msg = f"{task['id']} {task['status']}"
         if msg:
             self.statusBar().showMessage(msg, 8000)
 
     def task_action(self, action: str, task_id: str) -> None:
-        """Handle an action from the chat card or the Tasks tab."""
+        """Handle an action from the chat card or the Tasks tab (taskdiff, revert and the review actions)."""
         tasks = self.controller.tasks
         if tasks is None or not task_id:
             return
@@ -1604,10 +1620,79 @@ class MainWindow(QMainWindow):
             self.agent.scroll_to_task(task_id)
         elif action == "taskdiff":
             self.show_task_diff(task_id)
+        elif action == "revert":
+            self.revert_to_task(task_id)
         elif action in ("diff", "markup") and "/" in task_id:
             tid, part = task_id.split("/", 1)
             then = (lambda: self.mark_up(tid if tasks.open_id == tid else None)) if action == "markup" else None
             self.show_part_diff(part, task=tid, then=then)
+
+    def highlight_parts(self, label: str, names: list[str]) -> None:
+        """A row of the Tasks tab was clicked: highlight every part, component and instance it touched."""
+        if self.viewer.core is None or self.diff is not None:
+            return
+        refs = [{"component": n, "topology": "body", "id": f"{n}/body"} for n in names]
+        self.viewer.clear_selection()
+        shown = self.viewer.highlight(refs, "info") if refs else 0
+        if not refs:
+            self.viewer.clear_highlight()
+            self.statusBar().showMessage(f"{label} changed no parts", 6000)
+        elif not shown:
+            self.statusBar().showMessage(f"{label}: {', '.join(names)} not in the view", 6000)
+        else:
+            seen = [n for n in names if self.viewer.core.items_for(n)]
+            self.statusBar().showMessage(f"{label}: {', '.join(seen)} highlighted", 8000)
+
+    def highlight_task(self, task_id: str) -> None:
+        tasks = self.controller.tasks
+        if tasks is not None:
+            self.highlight_parts(task_id, task_parts(tasks.get(task_id)))
+
+    def revert_to_task(self, task_id: str, confirm: bool = True) -> None:
+        """Revert to: put the project back as it was right after ``task_id``, as one undoable step, once the user
+        confirms what it takes back."""
+        tasks = self.controller.tasks
+        if tasks is None:
+            return
+        if self.session.busy:
+            self.statusBar().showMessage("The agent is working; revert when it is done", 6000)
+            return
+        try:
+            if tasks.open_id is not None:
+                raise RuntimeError(f"{tasks.open_id} waits for review; approve or reject it first")
+            plan = tasks.revert_plan(task_id)
+        except Exception as exc:  # noqa: BLE001 - said in the status bar
+            self.statusBar().showMessage(str(exc), 8000)
+            return
+        if not plan["files"]:
+            self.statusBar().showMessage(f"Nothing changed since {task_id}", 6000)
+            return
+        if confirm and not self._confirm_revert(plan):
+            return
+        self.controller.run_async(tasks.revert_to, task_id, busy=f"Reverting to {task_id}…")
+
+    def _confirm_revert(self, plan: dict[str, Any]) -> bool:
+        tid = plan["task"]
+        later = plan["tasks"] + plan["steps"]
+        what = (", ".join(later[:6]) + (f" and {len(later) - 6} more" if len(later) > 6 else "")) if later else \
+            "the changes made since"
+        files = plan["files"]
+        text = (f"This takes back {what}, in {len(files)} file{'s' if len(files) != 1 else ''}: "
+                + ", ".join(files[:8]) + (" …" if len(files) > 8 else "") + ".")
+        if plan["outside"]:
+            text += "\n\nChanged outside Gusset since, and overwritten: " + ", ".join(plan["outside"]) + "."
+        box = QMessageBox(self)
+        box.setStyleSheet("QLabel#qt_msgbox_informativelabel { min-width: 380px; }")
+        box.setWindowTitle("Revert to " + tid)
+        box.setText(f"Revert the project to just after {tid}?")
+        box.setInformativeText(text + "\n\nOne step in the history: Edit ▸ Undo (Ctrl+Z) brings them back. "
+                               "Later tasks stay in the Tasks list, marked Reverted.")
+        revert = box.addButton("Revert", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(revert)
+        self.revert_box = box
+        box.exec()
+        return box.clickedButton() is revert
 
     def request_changes(self, task_id: str) -> None:
         """Request changes on a proposed task: preview it, then mark up the view and send the marks and

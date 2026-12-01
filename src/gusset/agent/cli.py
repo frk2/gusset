@@ -198,8 +198,11 @@ def setup_help(status: CliStatus) -> dict[str, Any]:
 
 def mcp_config(project_root: Path, control_env: dict[str, str]) -> dict[str, Any]:
     """The ``--mcp-config`` the CLI loads: Gusset's MCP server, started by this Python or, in an
-    installed build, by the build's own console executable (``runtime.module_command``)."""
-    from ..runtime import module_command
+    installed build, by the build's own console executable (``runtime.module_command``). Its environment
+    is a Gusset child's (``runtime.child_env``): from a checkout ``src`` is on ``PYTHONPATH``, so the server
+    imports this Gusset even where Gusset is not installed in the environment (the CLI passes only this
+    ``env`` and a few basics such as ``PATH`` to the server)."""
+    from ..runtime import child_env, module_command
 
     command, *args = module_command("gusset.agent.mcp_server")
     return {
@@ -208,7 +211,7 @@ def mcp_config(project_root: Path, control_env: dict[str, str]) -> dict[str, Any
                 "type": "stdio",
                 "command": command,
                 "args": args,
-                "env": {"GUSSET_PROJECT": str(project_root), "PYTHONIOENCODING": "utf-8", **control_env},
+                "env": {**child_env({}), "GUSSET_PROJECT": str(project_root), **control_env},
             }
         }
     }

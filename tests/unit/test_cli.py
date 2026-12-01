@@ -47,9 +47,10 @@ def test_api_key_is_never_passed(monkeypatch):
 
 def test_turn_args_restrict_tools(tmp_path):
     args = cli.turn_args(tmp_path / "mcp.json", "sess")
-    assert args[args.index("--tools") + 1] == "Skill"  # no built-in tool but Skill, for Gusset's own skills
+    t = args.index("--tools")  # no built-in tool but Skill (Gusset's skills) and WebSearch (a maker's site)
+    assert args[t + 1 : t + 3] == ["Skill", "WebSearch"] and args[t + 3].startswith("--")
     i = args.index("--allowedTools")
-    assert args[i + 1 : i + 3] == ["mcp__gusset", "Skill"] and args[i + 3].startswith("--")
+    assert args[i + 1 : i + 4] == ["mcp__gusset", "Skill", "WebSearch"] and args[i + 4].startswith("--")
     plugin = Path(args[args.index("--plugin-dir") + 1])
     assert plugin == cli.PLUGIN_DIR and (plugin / ".claude-plugin" / "plugin.json").is_file()
     skill = (plugin / "skills" / "gusset-task" / "SKILL.md").read_text(encoding="utf-8")

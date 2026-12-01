@@ -663,10 +663,10 @@ Details, sizes and the Windows hand checks: `docs/packaging.md`; licenses: `docs
 
 Researched and decided with Faraz on 2026-11-29 (the Scratchpad "Gusset manufacturers — design" has
 the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the interface,
-`registry.py`, `homegrown.py`, `compare.py`, `stock/` the stock downloaders, `live.py` with `oshcut_api.py` and
+`registry.py`, `homegrown.py`, `added.py` (makers the user had the agent add), `compare.py`, `stock/` the stock downloaders, `live.py` with `oshcut_api.py` and
 `rmfg_api.py` the live checks, `tools.py` the service operations,
 `__main__.py` the CLI), data `data/makers.toml`, `data/machines.toml`, `data/jlccnc.toml`, UI
-`app/maker_dialog.py`.
+`app/maker_dialog.py` (the Manufacturers tab, `MakersPanel`, and Settings -> Manufacturers).
 
 - **The maker controls the part.** `made(by=...)` is required (D1): a part without it, with an
   unknown maker or with a maker that does not make its process is a provenance error, and the static
@@ -758,23 +758,45 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   never changes a part's maker without asking. `set_maker(part, maker)` rewrites `by=` as one history
   step and rebuilds (DFM before and after). Bridge templates write the project's default maker for the
   process, else the first maker that makes it in that material.
-- **UI.** The tree shows "OSH Cut · 5052-H32 · 1.6 mm"; the process panel's maker chip ("OSH Cut ▾")
-  opens the maker dialog (a row per maker with verdict, stock, tooling or machines, DFM there, price
-  mode, lead time and notes; "Use <maker>" is a shortcut: the agent calls `set_maker` in a task); Settings -> Manufacturers
-  lists the makers with their data, each maker's stock (Stock tab) and edits the Homegrown shop. The BOM has a maker column, groups made parts by maker and names the maker that presses
-  PEM hardware.
+- **UI.** The tree shows "OSH Cut · 5052-H32 · 1.6 mm"; the process panel shows the maker as a plain chip and
+  "Compare makers →", which opens the **Manufacturers tab** beside Process / DFM in the bottom panel (decided
+  with Faraz 2026-11-30, replacing the "OSH Cut ▾" chip's pop-up dialog; the Scratchpad "Gusset Manufacturers
+  tab — mockup"). For the selected made part it has a row per maker with verdict, DFM there, stock, tooling or
+  machines, price mode and lead time, built at each maker when the tab is shown and kept per part until the part
+  changes (↻ Compare again); the selected maker's notes, live result and Check live / Prepare cart / Get quote ↗
+  go below the table. "Use <maker>" is a shortcut (the agent calls `set_maker` in a task), off for the current
+  maker and for one at which the part has DFM errors, so a maker change never brings errors. With no made part
+  selected the tab lists the makers the project can use and the parts each makes. Selecting another part keeps
+  the tab. Settings -> Manufacturers lists the makers with their data, each maker's stock (Stock tab), removes a
+  maker the user added and edits the Homegrown shop. The BOM has a maker column, groups made parts by maker and
+  names the maker that presses PEM hardware.
+- **Added makers (2026-11-30).** The user can have the agent add a manufacturer: "+ Add manufacturer…" in the
+  Manufacturers tab asks only for a name or website (the agent works out the rest; it never asks what the maker
+  makes), or they ask in chat. The agent finds the site (`WebSearch`, the one built-in tool it has besides
+  Skill), reads the maker's public pages with `maker_page(url)` (`makers/added.py`: http(s), robots.txt
+  honoured, a vendor's site refused, the stock client's User-Agent and `GUSSET_NO_NETWORK`) and calls
+  `add_maker(id, maker)`: makers.toml's schema plus `sources` (required), the stock file's `limits` and its stock
+  rows per Gusset material (`material."5052-H32".sheet = [...]`). An added maker is a strict vendor that quotes
+  on its site (`upload`) or not at all (never live), and its id is not a built-in's or an addon's. In the app
+  the call stages the maker in the task's sandbox (`.gusset/added_makers.toml`, not a project file); the task's
+  card shows it with its sources, and only the user's Approve saves it, **for the user, not the project**
+  (Faraz: a maker is reused across projects): `added.toml` in the maker data folder (`data.added_path()`),
+  read by the registry (origin `added`) and by the stock data (each added maker with rows is a virtual
+  `stock_<id>`), in the app and the kernel alike. Applying writes no history step (unless the task also changed
+  files); Settings -> Manufacturers removes it. A part can use it (`set_maker`) only after the approval, in a new
+  task. Without the app (the standalone MCP server) `add_maker` saves at once.
 - **Agent tools**: `makers`, `compare_makers`, `set_maker`, `maker_stock(action, maker, user_asked)`,
-  `maker_quote` and `materials(query, process, maker=)`.
+  `maker_quote`, `materials(query, process, maker=)`, `maker_page(url)` and `add_maker(id, maker)`.
 - **Live checks and quotes (D4, PR 2).** OSH Cut and RMFG (`quote = "live"`, their `api_url` in
   makers.toml) check and price a built part themselves. `maker_quote(part, maker=None, quantity=1,
   refresh=False)` exports the part's STEP into `.gusset/makers/<maker>/upload/` and sends it:
   - **Opt-in.** Nothing leaves the machine until the user allows that maker for the project, asked the
     first time it is needed: the app's question ("Send geometry to OSH Cut?", Allow for this project /
-    Not now), from the maker dialog's Check live or when the agent's `maker_quote` needs it (the
+    Not now), from the Manufacturers tab's Check live or when the agent's `maker_quote` needs it (the
     controller asks on the main thread and waits). The answer lives in the project's git-ignored
     `.gusset/makers/consent.json` (consent is the user's, not the repository's); the agent cannot set it
     (`set_live_consent` is not an agent tool). "Not now" is remembered, so the agent is told and nothing
-    asks again until the user clicks Check live; the dialog can turn it off.
+    asks again until the user clicks Check live; the tab can turn it off.
   - **OSH Cut** (its public MCP endpoint, JSON-RPC over HTTP, no account): a sheet part is checked with
     `check_manufacturability` in its OSH Cut sheet (no save); OSH Cut prices only carts, so Gusset keeps
     one quote cart per project (a draft nobody checks out), puts only the part in it and reads
@@ -786,9 +808,9 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
     Gusset never accepts a risk or substitutes a material.
   - **Cache.** `.gusset/makers/<maker>/<part>.json` keeps the last result with the part's hash (its
     source, built provenance and the maker's stock row) and quantity. The same part and quantity is not
-    sent again; a changed part keeps its result marked `stale` (the dialog's Price column, the
+    sent again; a changed part keeps its result marked `stale` (the tab's Price column, the
     compare_makers row's `live`, `live_results`).
-  - **Prepare cart, the user's click only** (`prepare_cart` is not an agent tool): the maker dialog's
+  - **Prepare cart, the user's click only** (`prepare_cart` is not an agent tool): the Manufacturers tab's
     "Prepare <maker> cart…" lists the maker's parts with their assembly quantities, puts them in a cart
     and opens its page in the user's browser. OSH Cut: one cart per project; Gusset replaces the parts it
     put there and keeps what the user added on the site. RMFG: `POST /v1/carts`, with its $32 minimum
@@ -871,7 +893,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 | Use on a bridge variant card | "Use bridge variant B: …" | `apply_bridge(variant, bridge)` |
 | Keep pose (Joints tab) | "Keep pose: shaft_spin at angle 90°" | `set_joint_value(name, …)` |
 | Lock down… → bought component | "Lock down the mock pump to gear_pump" | `lock_mock(part, component, frame_map)` |
-| Use <maker> (maker dialog) | "Make bracket with RMFG" | `set_maker(part, maker)` |
+| Use <maker> (Manufacturers tab) | "Make bracket with RMFG" | `set_maker(part, maker)` |
 
 - **The message** (`compose_shortcut` in `agent/prompt.py`): the first line says what the user chose and
   titles the task; a `<gusset-shortcut>` block gives the exact call, `{"shortcut", "tool", "args"}`; then the

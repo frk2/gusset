@@ -137,7 +137,7 @@ maker=None, quantity=1)` sends its STEP to the maker's API. The first time, Guss
 this project may send geometry to that maker (you never decide that; if it says the user must allow it,
 tell them). Report every finding the maker returns, in its words, and the price per lead time in
 dollars (before shipping and tax); a cached result is reused until the part changes (`stale`).
-Nothing is ordered: the user prepares a cart in the maker dialog and checks out on the maker's site.
+Nothing is ordered; the user checks out on the maker's site.
 SendCutSend, JLCCNC and JLC3DP quote on their own sites (the user's "Get quote").
 
 Every process names a material. Pick it, and the sheet thickness or tube size, from the maker's
@@ -399,6 +399,17 @@ def task_note(task: dict[str, Any] | None) -> str:
 
 SHORTCUT_OPEN = "<gusset-shortcut>"
 SHORTCUT_CLOSE = "</gusset-shortcut>"
+
+
+ADD_MAKER_PREFIX = "Add manufacturer: "
+
+
+def compose_add_maker(query: str, task: dict[str, Any] | None = None) -> str:
+    """The Manufacturers tab's "+ Add manufacturer…": the user names a maker; the agent researches it and adds it
+    with add_maker in a task the user approves."""
+    return (f"{ADD_MAKER_PREFIX}{query.strip()}\n\nResearch this manufacturer yourself (WebSearch to find its site, "
+            "maker_page to read its pages): what it makes, its stock and limits, lead time, shipping and how it "
+            "quotes. Do not ask me what it makes. Then add_maker and propose_task." + task_note(task))
 
 
 def compose_shortcut(title: str, tool: str, args: dict[str, Any], kind: str,

@@ -62,7 +62,8 @@ src/gusset/
                     threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws);
                     viewer finishes (appearance.toml)
   makers/           manufacturers: the Maker interface (base.py), registry (built-ins + entry points), Homegrown
-                    shops (homegrown.py), compare_makers (compare.py), every maker's stock downloaded on the
+                    shops (homegrown.py), makers the user had the agent add (added.py: validate, stage in a task,
+                    added.toml, maker_page), compare_makers (compare.py), every maker's stock downloaded on the
                     user's machine (stock/: one StockSource per maker, the HTTP client, state, refresh), live
                     checks, quotes and carts (live.py: opt-in, cache, the one HTTP request; oshcut_api.py,
                     rmfg_api.py), service tools (tools.py), CLI (python -m gusset.makers)
@@ -96,7 +97,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
                     mode for a part or a whole task (diff_view.py), markup (markup.py), in-app vendor browser
-                    (Qt WebEngine) and Settings → Vendors, maker dialog and Settings → Manufacturers
+                    (Qt WebEngine) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel, controller,
                     theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere) and transitions (motion.py)
   render.py         offscreen render CLI
@@ -135,9 +136,11 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   user's machine by its downloader in `makers/stock/` (a new maker: a `StockSource` and a `stock_url`); tests read
   `tests/fixtures/stock/` (`scripts/stock_snapshot.py`) and serve sources from `tests/fixtures/stock_server.py`.
   A downloader reads only a public source the maker publishes for tools or agents (terms and robots.txt checked);
-  otherwise the maker's numbers are Gusset's curated data (`data/jlccnc.toml`, docs/licenses.md).
+  otherwise the maker's numbers are Gusset's curated data (`data/jlccnc.toml`, docs/licenses.md). A maker the user
+  had the agent add (`add_maker`, researched with `maker_page`) is the user's data: approved in a task, saved in
+  `added.toml` in the maker data folder (every project), never in a project or in Gusset.
   SendCutSend's catalog is never committed: its tests use the synthetic fixture. Two places reach a maker: `makers/stock/http.py`
-  (stock) and `makers/live.py`'s `request()`, the only way to OSH Cut's and RMFG's APIs, used only after the user
+  (stock, and `maker_page`'s read of a maker's public page) and `makers/live.py`'s `request()`, the only way to OSH Cut's and RMFG's APIs, used only after the user
   allowed that maker for the project (`.gusset/makers/consent.json`; the agent never sets it). Only the user's
   click prepares a cart (`prepare_cart` is not an agent tool). Nothing places an order, checks out, pays, creates
   an account or accepts terms; RMFG's project key lives only in the OS keyring. No test or CI step contacts a

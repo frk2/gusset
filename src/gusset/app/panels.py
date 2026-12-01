@@ -56,7 +56,8 @@ def provenance_detail(prov: dict[str, Any]) -> str:
 
 
 def maker_chip_html(prov: dict[str, Any], link: bool = False) -> str:
-    """The maker of a made part as a chip; ``link`` makes it the "change maker" link."""
+    """The maker of a made part as a plain chip; ``link`` adds "Compare makers →", which opens the Manufacturers
+    tab for the part."""
     name = prov.get("maker_name") or prov.get("maker")
     if not name:
         return ""
@@ -66,7 +67,7 @@ def maker_chip_html(prov: dict[str, Any], link: bool = False) -> str:
     style = (f"border:1px solid {theme.BORDER}; border-radius:8px; padding:0 5px; color:{theme.TEXT}; "
              f"text-decoration:none; background:{theme.SURFACE}")
     if link:
-        return f'<a href="maker:change" style="{style}">{body} ▾</a>'
+        return f'<span style="{style}">{body}</span>&nbsp;&nbsp;<a href="maker:change">Compare makers →</a>'
     return f'<span style="{style}">{body}</span>'
 
 
@@ -471,7 +472,7 @@ class DfmPanel(QWidget):
     """
 
     findingActivated = Signal(object)  # the finding dict (with refs)
-    makerChangeRequested = Signal(str)  # the part whose maker the user wants to change
+    makerChangeRequested = Signal(str)  # "Compare makers →": the Manufacturers tab for this part
     mockLockRequested = Signal(str)  # a mock part to lock down (to a bought component or a made part)
     mockReviseRequested = Signal(str)  # a mock part to ask the agent to change
     stockRefreshRequested = Signal(str)  # a maker whose stock is not downloaded: Refresh

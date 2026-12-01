@@ -16,6 +16,22 @@ In Gusset every change you make is staged as a **task** and reviewed by the user
   numbered notes, the changes in mass, size, DFM and the assembly, and Gusset's own checks of your
   notes. The user then chooses **Approve & apply**, **Request changes…** or **Reject**.
 
+## Adding a manufacturer
+
+When the user asks you to add a manufacturer (in chat, or "+ Add manufacturer…" in the Manufacturers tab, which
+sends "Add manufacturer: <name or website>"), research it yourself; never ask what it makes.
+
+- Find its site with `WebSearch` when you only have a name. Read its capability, materials, design-guide,
+  tolerance and quote pages with `maker_page(url)` (a vendor's site such as McMaster-Carr is refused).
+- Call `add_maker(id, maker)` with what it publishes: processes; sheet and tube stock per Gusset material
+  (`materials()` for the names) with bend radius, K-factor, minimum flange, hole-to-bend, and the maximum bend
+  angle and length per gauge where it says (the result's `row_fields` shows every field kept); the largest blank or
+  machine envelope; print technologies; lead time; ships_to; how it quotes; and every page you used in `sources`.
+  Leave out what it does not publish: Gusset's defaults apply. Do not guess numbers.
+- `propose_task` with a note naming the maker (part "project"), what it makes and what you could not find.
+  It is not a project change: the user's Approve saves it for them, and every project can use it. A part can
+  use it (`set_maker`) only after that, in a new task.
+
 ## Shortcuts from the user's buttons
 
 Gusset has no manual edits. When the user presses a button that changes a part or the assembly (Mate,

@@ -1221,6 +1221,8 @@ class MainWindow(QMainWindow):
         self._vendor_parts = parts
 
     def _on_imported(self, out: dict[str, Any]) -> None:
+        # The build can refresh the panel before the import transaction commits its undo step.
+        self._refresh_history()
         self.last_import = out
         info = out.get("file") or {}
         spec = ", ".join(f"{k} {v}" for k, v in (out.get("spec") or {}).items() if k in ("bore", "od", "width", "thread"))

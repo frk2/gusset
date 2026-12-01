@@ -62,12 +62,16 @@ class VendorPolicy:
     may_cache_globally   the CAD or data may be cached outside the project
     agent_may_fetch      the agent may call the vendor's API tools (lookup, fetch, search) itself;
                          never a scraper: browsing is always the user's
+    product_images       Gusset may fetch the vendor's product images for catalog results (an agentic
+                         catalog's background browser, a local catalog's image URL); when false no image is
+                         ever fetched from the vendor's hosts and its rows show a placeholder
     """
 
     cad_redistributable: bool = True
     may_add_to_library: bool = True
     may_cache_globally: bool = True
     agent_may_fetch: bool = True
+    product_images: bool = True
     terms: str = ""  # one sentence on the terms, shown with a refusal
 
     def to_dict(self) -> dict[str, Any]:

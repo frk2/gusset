@@ -279,3 +279,58 @@ def test_catalogs_search_at_once_grouped_with_drop_in_and_open(qtbot, plate_proj
     panel.search_box.setText("pump")
     panel.run_search()
     assert [r.hit["title"] for r in panel.hit_rows("pumps")] == ["Gear pump, 12 V"]
+
+
+@pytest.mark.pr_ui
+def test_result_images_in_the_grouped_panel(qtbot, plate_project, my_library, fake_cli, standin_shop, evidence_dir):
+    """Every result row starts with the part's image: the built-in catalog's renders (the kernel worker, cached in
+    the user's cache folder), a local catalog's image file, a browser-mode agentic catalog's image that its
+    background browser fetched from the stand-in site (in memory); McMaster-Carr's rows (web search) keep the
+    placeholder. The panel stays live while they fill in."""
+    from gusset.catalog import agentic, images, sources
+    from tests.fixtures.standin_site import PART_IMAGE, png
+
+    agentic.clear_cache()
+    images.forget_all()
+    photos = sources.user_dir() / "drawer_photos"
+    photos.mkdir(parents=True, exist_ok=True)
+    (photos / "skate.png").write_bytes(png(120, (70, 110, 190)))
+    sources.save("drawer", {"name": "Drawer", "kind": "local", "part": [
+        {"title": "Skate bearing from the drawer", "component": "deep_groove", "size": "608",
+         "keywords": ["bearing"], "image": "drawer_photos/skate.png"},
+        {"title": "Unlabelled bearing", "url": "https://example.com/bearing", "keywords": ["bearing"]}]})
+    sources.save("shop", {"name": "Stand-in shop", "kind": "agentic", "prompt": "Find {query}",
+                          "hosts": ["shop.example.test"], "start_url": "https://shop.example.test/{query}/",
+                          "settle_s": 0.2, "page_timeout_s": 20, "order": 40})
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
+    panel = w.components
+    w.show_components()
+    w.components_dock.setMinimumWidth(420)
+    panel.search_box.setText("bearing 8 mm bore")
+    panel.run_search()
+    assert panel.rows and all(isinstance(r.thumb.key, str) for r in panel.rows)
+    assert not panel.rows[0].thumb.has_image or panel.thumbs.cache  # rendering in the background: the panel is live
+    qtbot.waitUntil(lambda: all(r.thumb.has_image for r in panel.rows), timeout=180000)
+    first = panel.rows[0]
+    assert first.thumb.key.startswith("file:") and str(images.cache_dir()) in first.thumb.key  # the user's cache
+    drawer = {r.hit["title"]: r for r in panel.hit_rows("drawer")}
+    qtbot.waitUntil(lambda: drawer["Skate bearing from the drawer"].thumb.has_image, timeout=10000)
+    assert not drawer["Unlabelled bearing"].thumb.has_image  # no image: the placeholder
+    # Enter: the agentic catalogs run; the stand-in shop's part comes with its picture, McMaster's without
+    qtbot.keyClick(panel.search_box, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: bool(panel.hit_rows("shop")) and bool(panel.hit_rows("mcmaster")), timeout=90000)
+    shop = panel.hit_rows("shop")[0]
+    assert shop.hit["image"] == "https://shop.example.test/img/12345A678.png"
+    assert images.recall(shop.hit["image"]) == PART_IMAGE
+    qtbot.waitUntil(lambda: shop.thumb.has_image, timeout=10000)
+    mc = panel.hit_rows("mcmaster")
+    assert mc and all("image" not in r.hit and not r.thumb.has_image for r in mc)
+    assert_panel_reflows(panel)
+    panel.scroll.verticalScrollBar().setValue(0)
+    qtbot.wait(50)
+    capture_window(w, w.viewer, evidence_dir / "ui-catalog-result-images.png")
+    panel.grab().save(str(evidence_dir / "ui-catalog-result-images-panel.png"))
+    panel.scroll.verticalScrollBar().setValue(panel.scroll.verticalScrollBar().maximum())  # the other catalogs
+    qtbot.wait(50)
+    panel.grab().save(str(evidence_dir / "ui-catalog-result-images-agentic.png"))

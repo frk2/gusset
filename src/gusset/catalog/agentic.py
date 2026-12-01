@@ -6,7 +6,8 @@ with its exact product page on the catalog's site, and Drop in through the vendo
 configured it. The panel runs one per agentic catalog when the user presses Enter, all at once; the agent's
 ``catalog_search(catalog=<id>)`` runs one. A run can be cancelled (a new search) and stops at the catalog's
 ``timeout_s``. Results are kept in memory for ``cache_minutes`` (never on disk: a vendor's data stays out of
-global caches); a search that found nothing is not kept.
+global caches); a search that found nothing is not kept. A browser-mode catalog's parts may carry an image: the
+browser fetched it once from the catalog's site, and it is kept in memory only (``images.remember``).
 
 Two ways to search (the catalog's ``search``): ``browser`` - Gusset's background browser on the catalog's site
 (``browser_server.py``); ``web`` - the CLI's WebSearch limited to the site, for a site that serves robots
@@ -26,6 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .images import remember, sniff
 from .sources import Catalog, CatalogSourceError, finish_agentic_hit
 
 TOOL_PREFIX = "mcp__catalog_browser__"
@@ -34,8 +36,8 @@ You search one parts catalog for Gusset, a CAD app, on behalf of its user, who i
 tools are a background browser on the catalog's site: open_page, page_text and report_results. The catalog:
 {name}. Its site: {hosts}. Open the start page you are given, then at most {more} more pages ({max_pages} in all;
 the browser refuses more). Find up to {results} parts that best match the user's search and call report_results once
-with them, best first, each with its part number and its exact product page{product_hint}. Report only what the pages
-show: never invent a part number or a page. If nothing matches, call report_results with an empty list. After
+with them, best first, each with its part number and its exact product page{product_hint}{image_hint}. Report only what
+the pages show: never invent a part number, a page or an image. If nothing matches, call report_results with an empty list. After
 report_results, reply with one short line.
 
 How to search this catalog:
@@ -84,7 +86,23 @@ def browser_config(cat: Catalog, out: Path) -> dict[str, Any]:
     return {"hosts": cat.hosts(), "browse": mode(cat) == "browser", "max_pages": int(s("max_pages")), "results": int(s("results")), "out": str(out),
             "settle_s": float(s("settle_s")), "page_timeout_s": float(s("page_timeout_s")),
             "text_limit": int(s("text_limit")), "links_limit": int(s("links_limit")),
-            "user_agent": str(s("user_agent")).replace("{version}", __version__)}
+            "user_agent": str(s("user_agent")).replace("{version}", __version__),
+            "images": images_allowed(cat), "images_limit": int(s("images_limit") or 40),
+            "image_max_kb": float(s("image_max_kb") or 768), "image_timeout_s": float(s("image_timeout_s") or 15)}
+
+
+def images_allowed(cat: Catalog) -> bool:
+    """Whether the catalog's browser fetches the parts' images: only a browser-mode catalog (web search gives no
+    images), and never for a vendor whose policy keeps its images out."""
+    if mode(cat) != "browser":
+        return False
+    if cat.vendor:
+        from .. import vendors
+
+        v = vendors.get(cat.vendor)
+        if v is not None and not v.policy.product_images:
+            return False
+    return True
 
 
 def mode(cat: Catalog) -> str:
@@ -106,6 +124,8 @@ def system_prompt(cat: Catalog, query: str) -> str:
     return template.format(name=cat.name, hosts=", ".join(hosts), site=hosts[0] if hosts else "",
                          more=max(0, max_pages - 1), max_pages=max_pages,
                          results=int(cat.setting("results")), product_hint=hint,
+                         image_hint=(" and, when the page shows one, the URL of its picture from open_page's images"
+                                     if images_allowed(cat) else ""),
                          prompt=str(cat.definition["prompt"]).replace("{query}", query).strip())
 
 
@@ -169,6 +189,14 @@ class AgenticSearch:
             prompt = f"Search: {self.query}" + (f"\nStart page: {start}" if start else "")
             final = self._turn(argv, prompt, cli_env, tmp)
             raw = json.loads(out.read_text(encoding="utf-8")) if out.is_file() else None
+            for r in (raw or {}).get("results") or []:  # the images the browser fetched: into memory, never disk
+                name = r.pop("image_file", None)
+                file = tmp / Path(str(name)).name if name else None
+                data = file.read_bytes() if file is not None and file.is_file() else None
+                if data and sniff(data) and r.get("image"):
+                    remember(str(r["image"]), data)
+                else:
+                    r.pop("image", None)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         if self.cancelled:

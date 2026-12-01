@@ -4,9 +4,13 @@ An MCP server (stdio) for the one agent that searches a catalog's site (``catalo
 It drives an offscreen Qt WebEngine page, so a site that renders its results with JavaScript reads like it
 does in a browser. Its tools:
 
-* ``open_page(url)`` - load a page of the catalog's site and return its title, its text and its links;
+* ``open_page(url)`` - load a page of the catalog's site and return its title, its text, its links and its
+  images;
 * ``page_text(offset)`` - more of the last page's text;
-* ``report_results(results)`` - the parts found, each with its exact product page (written for Gusset).
+* ``report_results(results)`` - the parts found, each with its exact product page and, optionally, its image
+  (written for Gusset). The browser fetches each reported image once (``catalog/images.py``: the catalog's hosts
+  only, robots.txt, GussetBot, size-capped) and hands it to Gusset beside the results; never for a vendor whose
+  policy keeps its images out.
 
 A catalog that searches the web instead (``search = "web"``) uses only ``report_results`` from here: its agent
 reads a web search engine's results (the CLI's WebSearch), and no browser starts.
@@ -16,7 +20,7 @@ site's ``robots.txt`` disallows for Gusset's robot, download files, or keep cook
 profile per run). It says who it is: ``GussetBot/<version>`` is added to the browser's user agent.
 
 Configuration comes from ``GUSSET_CATALOG_BROWSER`` (JSON: hosts, max_pages, results, out, settle_s,
-page_timeout_s, text_limit, links_limit, user_agent). Tests serve the site from a local stand-in
+page_timeout_s, text_limit, links_limit, user_agent, images, images_limit, image_max_kb, image_timeout_s). Tests serve the site from a local stand-in
 (``GUSSET_BROWSER_REWRITE``) and block the guarded vendor hosts (``GUSSET_BROWSER_BLOCK``), as for the in-app
 browser.
 """
@@ -42,17 +46,32 @@ from .robots import Robots
 ENV_CONFIG = "GUSSET_CATALOG_BROWSER"
 ROBOT = "GussetBot"
 EXTRACT = """(() => {
-  const links = [], seen = new Set();
+  const links = [], seen = new Map();
   for (const a of document.querySelectorAll('a[href]')) {
     const h = a.href;
-    if (!h || seen.has(h) || h.startsWith('javascript:')) continue;
-    seen.add(h);
+    if (!h || h.startsWith('javascript:')) continue;
     const t = (a.innerText || a.title || a.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ');
+    if (seen.has(h)) {  // a picture's link, then the same link's text: keep the text
+      const k = seen.get(h);
+      if (!links[k][0] && t) links[k][0] = t.slice(0, 120);
+      continue;
+    }
+    seen.set(h, links.length);
     links.push([t.slice(0, 120), h]);
     if (links.length >= %d) break;
   }
+  const images = [], seenImg = new Set();
+  for (const img of document.images) {
+    const src = img.currentSrc || img.src;
+    if (!src || seenImg.has(src) || !/^https?:/.test(src)) continue;
+    if (img.naturalWidth && img.naturalWidth < 40 && img.naturalHeight < 40) continue;  // icons
+    seenImg.add(src);
+    const link = img.closest('a[href]');
+    images.push([(img.alt || img.title || '').trim().slice(0, 120), src, link ? link.href : '']);
+    if (images.length >= %d) break;
+  }
   const body = document.body ? document.body.innerText : '';
-  return JSON.stringify({title: document.title, url: location.href, text: body, links: links});
+  return JSON.stringify({title: document.title, url: location.href, text: body, links: links, images: images});
 })()"""
 LENGTH = "document.body ? document.body.innerText.length : 0"
 
@@ -161,7 +180,7 @@ class Browser:
                 except (TypeError, ValueError):
                     finish(error="the page could not be read")
 
-            self.page.runJavaScript(EXTRACT % int(cfg["links_limit"]), 0, got)
+            self.page.runJavaScript(EXTRACT % (int(cfg["links_limit"]), int(cfg.get("images_limit", 40))), 0, got)
 
         def settle() -> None:
             # wait for the page's scripts to fill it in: its text stops growing, or the time is up
@@ -197,6 +216,39 @@ def _limit(text: str, offset: int, size: int) -> dict[str, Any]:
     return out
 
 
+def _fetch_images(results: list[dict[str, Any]], cfg: dict[str, Any], robots: SiteRules, seen: set[str],
+                  folder: Path) -> list[str]:
+    """Fetch each result's image once (``images.fetch``: the catalog's hosts, robots.txt, GussetBot, the size cap)
+    into ``folder`` as ``image-<n>.<kind>`` (``image_file``); a refused one is dropped from its result. Only an
+    image the browser saw on a page it opened, and only when the catalog may fetch images (``images``)."""
+    from .images import ImageError, fetch
+
+    problems: list[str] = []
+    fetched: dict[str, str] = {}
+    for n, r in enumerate(results):
+        url = str(r.pop("image", "") or "").strip()
+        if not url:
+            continue
+        if not cfg.get("images"):
+            continue  # a catalog that searches the web, or a vendor whose policy keeps its images out
+        if url not in seen:
+            problems.append(f"{url}: not an image of a page this search opened")
+            continue
+        if url not in fetched:
+            try:
+                data, kind = fetch(url, cfg["hosts"], cfg["user_agent"], int(float(cfg.get("image_max_kb", 768)) * 1024),
+                                   float(cfg.get("image_timeout_s", 15)), robots.allowed)
+            except ImageError as exc:
+                problems.append(str(exc)[:300])
+                continue
+            name = f"image-{n}.{kind}"
+            (folder / name).write_bytes(data)
+            fetched[url] = name
+        r["image"] = url
+        r["image_file"] = fetched[url]
+    return problems
+
+
 def build_server(browser: Browser | None, cfg: dict[str, Any]):
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
@@ -205,14 +257,15 @@ def build_server(browser: Browser | None, cfg: dict[str, Any]):
         "A background browser on one catalog's site. open_page loads a page of it (only its hosts, a few pages per "
         "search); page_text reads more of the last page; report_results gives Gusset the parts you found, each with "
         "its exact product page. Call report_results once, at the end."))
-    state: dict[str, Any] = {"pages": 0, "last": None, "opened": []}
+    state: dict[str, Any] = {"pages": 0, "last": None, "opened": [], "images": set()}
     lock = asyncio.Lock()
     robots = SiteRules(cfg["user_agent"])
 
     @server.tool(structured_output=True)
     async def open_page(url: str) -> dict[str, Any]:
         """Open a page of the catalog's site (an absolute https URL on its hosts) and return its title, its text
-        (the first part; page_text reads on) and its links on the site."""
+        (the first part; page_text reads on), its links on the site and its images (a product's picture, with the
+        link it sits in, for report_results' image)."""
         if not cfg.get("browse", True):
             raise ToolError("this catalog searches the web, not the site: use WebSearch")
         parts = urllib.parse.urlsplit(url)
@@ -236,12 +289,20 @@ def build_server(browser: Browser | None, cfg: dict[str, Any]):
             href = from_browser(href)
             if host_in(urllib.parse.urlsplit(href).hostname, cfg["hosts"]):
                 links.append({"text": text, "url": href})
+        images = []
+        for alt, src, link in page.get("images") or []:
+            src = from_browser(src)
+            if host_in(urllib.parse.urlsplit(src).hostname, cfg["hosts"]):
+                images.append({"alt": alt, "url": src, **({"link": from_browser(link)} if link else {})})
+                state["images"].add(src)
         state["last"] = {"url": final, "text": page.get("text") or ""}
         if not state["last"]["text"].strip():
             raise ToolError(f"{final}: the site sent Gusset's robot (GussetBot) an empty page; it does not serve "
                             "automated browsers. Do not try other pages: report what you have (maybe nothing).")
         out = {"url": final, "title": page.get("title") or "", "pages_left": int(cfg["max_pages"]) - state["pages"],
                **_limit(state["last"]["text"], 0, int(cfg["text_limit"])), "links": links}
+        if cfg.get("images"):
+            out["images"] = images
         return out
 
     @server.tool(structured_output=True)
@@ -256,18 +317,25 @@ def build_server(browser: Browser | None, cfg: dict[str, Any]):
     async def report_results(results: list[dict[str, Any]]) -> dict[str, Any]:
         """The parts you found, best first: each {"title": short title with the specs that tell it apart,
         "part_number": the site's part number, "url": its exact product page on the site, "description": optional,
-        "specs": optional {name: value}}. At most the number the search asked for."""
+        "specs": optional {name: value}, "image": optional, the URL of the part's own picture from open_page's
+        images (never a logo or a banner)}. At most the number the search asked for."""
         good = []
         for r in results or []:
             if isinstance(r, dict) and str(r.get("title") or "").strip() and (r.get("url") or r.get("part_number")):
-                good.append({k: r[k] for k in ("title", "part_number", "url", "description", "specs") if r.get(k)})
+                good.append({k: r[k] for k in ("title", "part_number", "url", "description", "specs", "image")
+                             if r.get(k)})
         good = good[:int(cfg["results"])]
         out = Path(cfg["out"])
+        problems = await asyncio.to_thread(_fetch_images, good, cfg, robots, state["images"], out.parent)
         tmp = out.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"results": good, "opened": state["opened"]}), encoding="utf-8")
+        tmp.write_text(json.dumps({"results": good, "opened": state["opened"], "image_problems": problems}),
+                       encoding="utf-8")
         state["reported"] = True
         tmp.replace(out)
-        return {"reported": len(good), "note": "Gusset shows these to the user. You are done."}
+        reply: dict[str, Any] = {"reported": len(good), "note": "Gusset shows these to the user. You are done."}
+        if problems:
+            reply["images_refused"] = problems
+        return reply
 
     return server
 

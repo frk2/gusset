@@ -13,6 +13,7 @@ import os
 import shutil
 import socket
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,8 @@ if "GUSSET_MAKER_DATA" not in os.environ:
         shutil.copy(_f, _maker_data / _f.name)  # a fresh file time: "up to date"
     os.environ["GUSSET_MAKER_DATA"] = str(_maker_data)
 os.environ.setdefault("GUSSET_NO_NETWORK", "1")
+# Gusset's cache folder (built-in catalog renders): a scratch folder, never the user's
+os.environ.setdefault("GUSSET_CACHE", tempfile.mkdtemp(prefix="gusset-test-cache-"))
 os.environ.setdefault("GUSSET_STOCK_AUTO", "0")
 EXAMPLE = REPO / "examples" / "demo_bracket"
 VIOLATIONS = REPO / "examples" / "dfm_violations"
@@ -319,6 +322,19 @@ def standin_mcmaster(monkeypatch, step_files):
 
     site = StandinSite(step_files["bushing_mm"].read_bytes())
     monkeypatch.setenv("GUSSET_BROWSER_REWRITE", f"https://www.mcmaster.com={site.url}")
+    yield site
+    site.close()
+
+
+@pytest.fixture
+def standin_shop(monkeypatch, step_files, standin_mcmaster):
+    """A second stand-in site, ``https://shop.example.test`` (not a vendor Gusset has), beside the McMaster stand-in:
+    a user's agentic catalog searches it with the background browser, product images and all."""
+    from tests.fixtures.standin_site import StandinSite
+
+    site = StandinSite(step_files["bushing_mm"].read_bytes())
+    monkeypatch.setenv("GUSSET_BROWSER_REWRITE", f"https://www.mcmaster.com={standin_mcmaster.url},"
+                                                 f"https://shop.example.test={site.url}")
     yield site
     site.close()
 

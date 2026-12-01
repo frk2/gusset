@@ -260,6 +260,7 @@ class MainWindow(QMainWindow):
         self.tasks_panel = TasksPanel()
         self.tasks_dock = self._dock("Tasks", self.tasks_panel, Qt.DockWidgetArea.RightDockWidgetArea, 380)
         self.components = ComponentsPanel()
+        self.components.set_kernel(self.controller.kernel)  # the built-in catalog's images render there
         self.components_dock = self._dock("Components", self.components, Qt.DockWidgetArea.RightDockWidgetArea, 380)
         self.tabifyDockWidget(self.agent_dock, self.tasks_dock)
         self.tabifyDockWidget(self.tasks_dock, self.components_dock)

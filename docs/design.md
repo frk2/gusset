@@ -568,7 +568,28 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
     is reported at once: some sites send robots nothing.
   - `web`: the CLI's WebSearch limited to the catalog's site, plus `report_results`; no browser starts and the
     agent never loads the site's pages. For a site that serves robots nothing.
-  Reported parts must be on the catalog's hosts (a part number alone becomes the vendor's product page). The agent's replies about
+  Reported parts must be on the catalog's hosts (a part number alone becomes the vendor's product page).
+- **Result images** (`catalog/images.py`, `catalog/thumbnail.py`, decided 2026-12-01). Every row in the
+  Components panel starts with the part's image (56 px), filled in on background threads (`ThumbLoader`) so the
+  panel stays live; until then, and for a part without one, an outlined placeholder:
+  - the built-in catalog: rendered in the kernel worker (kernel op `catalog_thumbnail`) from the generated model
+    by a small numpy rasterizer (no OpenGL: headless, never the viewer's context), in the finish the viewer gives
+    the family (`appearance.toml`), with outline and feature edges on transparency; a long rail, shaft or screw
+    is drawn as a stub. Cached as a PNG in the user's cache folder (`$XDG_CACHE_HOME/gusset/thumbnails`,
+    `%LOCALAPPDATA%\Gusset\Cache`, `~/Library/Caches/Gusset`; `GUSSET_CACHE`) per generator, size, params and
+    look (`data/catalog.toml [thumbnail]`). Gusset's own parts, so a global cache is fine;
+  - a local catalog: a part's optional `image`, a PNG, JPEG, GIF or WebP file next to the catalog file or an https
+    URL (fetched as below, from that URL's host, kept in memory);
+  - an agentic catalog with `search = "browser"`: `open_page` lists the page's images (on the catalog's hosts)
+    with the link each sits in; the agent reports a part's `image`; `report_results` fetches each once
+    (`images.fetch`, the only image download: the catalog's hosts only, also across redirects; robots.txt for
+    GussetBot; GussetBot's user agent; at most `image_max_kb`; a real PNG, JPEG, GIF or WebP by its bytes, not the
+    server's word) and hands the bytes to Gusset, which keeps them in memory only, never on disk, whatever the
+    vendor's `may_cache_globally`;
+  - McMaster-Carr (`search = "web"`): none. Web search gives no images, mcmaster.com sends GussetBot an empty page,
+    and McMaster's policy (`product_images = false`) refuses its hosts everywhere: a placeholder.
+
+  The agent's replies about
   bridge variants give the recommendation and reasons (the cards are the comparison), and the agent
   panel renders a Markdown table as a no-wrap table when it fits, or a list when the panel is narrow.
 
@@ -580,8 +601,8 @@ Code: `src/gusset/vendors/` (`base.py` the interface, `registry.py`, `settings.p
 
 - **Interface.** A vendor is a `Vendor` subclass: `id`, `name`, `homepage`; `capabilities` (browse,
   search, lookup, cad, price) and `needs_settings` (the ones that need its settings); a `policy`
-  (`cad_redistributable`, `may_add_to_library`, `may_cache_globally`, `agent_may_fetch`, and a line on
-  its terms); `settings_schema()` for Settings → Vendors (secret fields go to the OS keyring through
+  (`cad_redistributable`, `may_add_to_library`, `may_cache_globally`, `agent_may_fetch`, `product_images`, and a
+  line on its terms); `settings_schema()` for Settings → Vendors (secret fields go to the OS keyring through
   `keyring`, never into a project, a log or the settings file); `browse_url(query)`,
   `product_url(pn)` and `part_number_from(url, filename)` for the in-app browser and downloads;
   `search(query, limit)`, `lookup(pn)`, `price(pn)`, `fetch_cad(pn, dest)` (a file in the project's
@@ -600,7 +621,9 @@ Code: `src/gusset/vendors/` (`base.py` the interface, `registry.py`, `settings.p
   tree, the DFM panel and IN THIS PROJECT; its instance is placed from its `[frames]` (joints and DOF
   count) and left out of the interference checks. `may_cache_globally = false`: nothing outside the project (API data in
   `.gusset/vendors/<id>/`, the STEP cache in `.gusset/cache/`). `agent_may_fetch = false`: the agent's
-  vendor_lookup/vendor_fetch_cad are refused (the user's own Get STEP is not).
+  vendor_lookup/vendor_fetch_cad are refused (the user's own Get STEP is not). `product_images = false`
+  (McMaster): no image of the vendor's is ever fetched for the Components panel (`catalog/images.py` refuses its
+  hosts, a catalog may not name one) and its rows show a placeholder.
 - **In-app browser** (`app/vendor_browser.py`, Qt WebEngine): a dock with back, forward, reload, the
   address and "Open in my browser ↗". Gusset opens it at the page the user (or the agent, once the user
   agrees) asked for and does nothing else to it: no injected JavaScript, no reading of the page or

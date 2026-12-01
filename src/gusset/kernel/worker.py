@@ -48,6 +48,10 @@ def handle(request: dict) -> dict:
         from ..processes.imported import inspect
 
         return inspect(request["path"])
+    if op == "catalog_thumbnail":
+        from ..catalog.thumbnail import render_entry
+
+        return render_entry(request["entry"], request.get("choices"), request["out"])
     if op == "drop_overlay":
         from .runner import drop_overlay
 

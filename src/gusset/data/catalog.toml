@@ -53,6 +53,27 @@ page_timeout_s = 45
 text_limit = 24000
 links_limit = 300
 user_agent = "GussetBot/{version} (+https://github.com/frk2/gusset)"
+# A part's image (catalog/images.py): a browser-mode catalog's agent reports one per part from the page's images
+# (open_page lists up to `images_limit`), and the background browser fetches it once, only from the catalog's
+# hosts, as GussetBot, within robots.txt. An image larger than `image_max_kb` or not a PNG, JPEG, GIF or WebP is
+# refused. Images stay in memory (never on disk).
+images_limit = 40
+image_max_kb = 768
+image_timeout_s = 15
+
+[thumbnail]
+# The Components panel's result images. Built-in catalog entries are rendered in the kernel worker from the
+# generated model (catalog/thumbnail.py: a small software rasterizer, no OpenGL) and cached in the user's cache
+# folder per entry, size and params. `px` is the rendered square (the row shows it at 56 px, sharp at 2x);
+# `supersample` smooths the edges; the view is isometric from `view` (x, y, z towards the eye), lit from `light`.
+px = 112
+supersample = 3
+view = [1.0, -1.0, 0.8]
+light = [0.45, -0.75, 1.0]
+ambient = 0.32
+edge = 0.55        # how dark the outline and feature edges are drawn (0 none, 1 black)
+crease_deg = 35    # neighbouring faces at more than this angle get a feature edge
+max_aspect = 3.5   # a part with a length (rail, shaft, screw) longer than this many times its width is drawn shorter
 
 [library]
 # My library: the user's own STEP parts and other vendors' parts (never McMaster's).

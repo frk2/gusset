@@ -209,8 +209,8 @@ CHECK_AFTER = {"add_joint": "check_assembly", "fasten": "check_assembly", "set_j
 async def catalog_turn(argv: list[str], prompt: str, server: dict, record: dict) -> str:
     """An agentic catalog's search (catalog/agentic.py): open the start page in the background browser, read its
     links to product pages and report them; with search="web" (the CLI's WebSearch), report canned results, one
-    of them off the catalog's site. FAKE_CLAUDE_CATALOG=blank opens the stand-in's empty page instead, =orders a
-    page robots.txt disallows."""
+    of them off the catalog's site. A row's image is the picture inside its link on the page (open_page's images).
+    FAKE_CLAUDE_CATALOG=blank opens the stand-in's empty page instead, =orders a page robots.txt disallows."""
     import re
 
     from mcp.client import Client
@@ -249,10 +249,14 @@ async def catalog_turn(argv: list[str], prompt: str, server: dict, record: dict)
             ok, page = await call("open_page", {"url": start})
             rows = []
             if ok:
+                pictures = {i["link"]: i["url"] for i in page.get("images") or [] if i.get("link")}
                 for link in page["links"]:
                     m = re.search(r"/([0-9]{3,5}[A-Z][0-9]{1,4})/?$", link["url"])
-                    if m:
-                        rows.append({"title": link["text"], "part_number": m.group(1), "url": link["url"]})
+                    if m and link["text"]:
+                        row = {"title": link["text"], "part_number": m.group(1), "url": link["url"]}
+                        if link["url"] in pictures:  # the picture inside the product's link
+                            row["image"] = pictures[link["url"]]
+                        rows.append(row)
                 record["page_title"] = page["title"]
         ok, out = await call("report_results", {"results": rows})
         return f"Reported {len(rows)} parts."

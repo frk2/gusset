@@ -3,12 +3,12 @@ Tasks tab; the user marks up the view to request changes, the agent revises the 
 as one undoable step. Runs against the mock CLI (tests/fake_claude.py)."""
 
 import pytest
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import open_window
+from tests.ui.helpers import open_window, review_buttons
 
 pytestmark = pytest.mark.gl
 
@@ -50,13 +50,19 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     assert "Previewing T-1" in w.task_banner_label.text()
     assert w.items["bracket"]["metrics"]["volume"] < vol
     # the card in the chat and the row in the Tasks tab
-    qtbot.waitUntil(lambda: "Approve & apply" in w.agent.transcript.toPlainText(), timeout=5000)
+    qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent.transcript), timeout=5000)
+    buttons = review_buttons(w.agent.transcript)
+    assert [b.text() for b in sorted(buttons.values(), key=lambda b: (b.y(), b.x()))] == [
+        "Approve", "Change", "Reject", "Diff", "Preview"]
     chat = w.agent.transcript.toPlainText()
     assert "T-1 · Bigger cable hole in the bracket" in chat and "Cable hole Ø8.5 → Ø10.5" in chat
     assert "before" in chat and "after" in chat and "nothing in the project has changed yet" in chat
     assert w.agent.transcript.document().toHtml().count("<img") >= 2
-    assert w.tasks_panel.list.count() == 1 and "Proposed" in w.tasks_panel.list.item(0).text()
+    assert w.tasks_panel.list.count() == 1 and "Proposed" in w.tasks_panel.row_text(0)
     capture_window(w, w.viewer, evidence_dir / "task-proposed.png")
+    w.controller.set_preview(False)
+    qtbot.mouseClick(buttons["preview"], Qt.MouseButton.LeftButton)
+    assert w.controller.previewing
     w.tasks_dock.raise_()
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "task-tab.png")
@@ -76,7 +82,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
 
     def open_markup() -> None:
         QTimer.singleShot(400, draw)
-        w.task_action("changes", "T-1")
+        qtbot.mouseClick(review_buttons(w.agent.transcript)["changes"], Qt.MouseButton.LeftButton)
 
     w.agent.input.clear()
     with qtbot.waitSignal(w.session.busyChanged, timeout=30000, check_params_cb=lambda b: b):
@@ -96,27 +102,27 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     assert rev2["parts"][0]["changes"][0]["mark"] == "A" and rev2["checks"]["marks_open"] == []
     qtbot.waitUntil(lambda: "revised as rev 2 below" in w.agent.transcript.toPlainText(), timeout=5000)
     text = lambda: w.agent.transcript.toPlainText()  # noqa: E731
-    # after the turn the card sits below the agent's reply, with its review links
-    qtbot.waitUntil(lambda: "Approve & apply" in text() and text().index("Revised T-1 as rev 2") < text().rindex(
-        "T-1 · Bigger cable hole"), timeout=10000)
+    # after the turn the card sits below the agent's reply, with its review buttons
+    qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent.transcript)
+                    and text().index("Revised T-1 as rev 2") < text().rindex("T-1 · Bigger cable hole"), timeout=10000)
     capture_window(w, w.viewer, evidence_dir / "task-rev2.png")
 
     # 3. approve: one history step in the project, the preview ends, the Tasks tab says Applied
-    w.task_action("approve", "T-1")
+    qtbot.mouseClick(review_buttons(w.agent.transcript)["approve"], Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: task(w)["status"] == "applied", timeout=60000)
     qtbot.waitUntil(lambda: not w.controller.previewing and not w.task_banner.isVisible(), timeout=10000)
     assert "sm.hole(12.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text()
     steps = w.controller.service.history.steps()
     assert steps[-1]["title"] == "T-1: Bigger cable hole in the bracket" and steps[-1]["kind"] == "task"
     qtbot.waitUntil(lambda: w.items["bracket"]["metrics"]["volume"] < vol, timeout=30000)
-    qtbot.waitUntil(lambda: "Applied" in w.tasks_panel.list.item(0).text(), timeout=5000)
+    qtbot.waitUntil(lambda: "Applied" in w.tasks_panel.row_text(0), timeout=5000)
     capture_window(w, w.viewer, evidence_dir / "task-applied.png")
 
     # 4. undo takes the whole task back; the Tasks tab follows
     w.undo()
     qtbot.waitUntil(lambda: task(w)["status"] == "undone", timeout=60000)
     assert (demo_project / "parts" / "bracket.py").read_text() == source
-    qtbot.waitUntil(lambda: "Undone" in w.tasks_panel.list.item(0).text(), timeout=5000)
+    qtbot.waitUntil(lambda: "Undone" in w.tasks_panel.row_text(0), timeout=5000)
 
 
 def test_reject_leaves_the_project_alone(qtbot, demo_project, fake_cli):
@@ -125,7 +131,8 @@ def test_reject_leaves_the_project_alone(qtbot, demo_project, fake_cli):
     source = (demo_project / "parts" / "bracket.py").read_text()
     run_turn(qtbot, w, "make the bracket's cable hole bigger")
     qtbot.waitUntil(lambda: task(w)["status"] == "proposed", timeout=60000)
-    w.task_action("reject", "T-1")
+    qtbot.waitUntil(lambda: "reject" in review_buttons(w.agent.transcript), timeout=5000)
+    qtbot.mouseClick(review_buttons(w.agent.transcript)["reject"], Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: task(w)["status"] == "rejected", timeout=30000)
     qtbot.waitUntil(lambda: not w.controller.previewing, timeout=10000)
     assert (demo_project / "parts" / "bracket.py").read_text() == source

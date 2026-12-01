@@ -3,10 +3,14 @@ when it fits, a list when the panel is narrow (the M4 live run's variant table w
 per line). The prompt tells the agent the cards show the variants."""
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 from gusset.agent.prompt import SYSTEM_PROMPT
 from gusset.agent.stream import AgentEvent
 from gusset.app.agent_panel import AgentPanel, split_tables, table_html
+from gusset.app.task_buttons import TaskReviewBrowser
+from tests.ui.helpers import review_buttons
 
 pytestmark = pytest.mark.gl
 
@@ -60,7 +64,125 @@ def test_narrow_panel_shows_a_list_wide_panel_a_table(qtbot, evidence_dir):
     capture_window(panel, None, evidence_dir / "ui-agent-table-wide.png")
 
 
+def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, evidence_dir):
+    from gusset.app.capture import capture_window
+    from gusset.app.window import STYLE
+
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    panel.setStyleSheet(STYLE)
+    panel.resize(430, 550)
+    panel.task_root = tmp_path
+    panel.set_status(True, "Claude Code ready")
+    panel.show()
+    qtbot.waitExposed(panel)
+
+    def transcript():
+        return panel.transcript.toPlainText()
+
+    def toggle(name):
+        cursor = panel.transcript.document().find(name)
+        assert not cursor.isNull()
+        cursor.setPosition(cursor.selectionStart() + 1)
+        point = panel.transcript.cursorRect(cursor).center()
+        assert panel.transcript.anchorAt(point).startswith("gusset-tool:")
+        qtbot.mouseClick(panel.transcript.viewport(), Qt.MouseButton.LeftButton, pos=point)
+
+    panel.add_entry("user", "Check the mounting clearance.")
+    panel.set_busy(True)
+    panel.on_event(AgentEvent("tool_use", "mcp__gusset__dfm", {"id": "a", "input": {"part": "bracket"}}))
+    panel.on_event(AgentEvent("tool_use", "mcp__gusset__joint_frames", {
+        "id": "b", "input": {"component": "<unknown>"},
+    }))
+    panel.on_event(AgentEvent("tool_result", "No instance named <unknown>.", {"id": "b", "is_error": True}))
+    panel.show_task({"id": "T-1", "title": "Check mounting clearance", "status": "proposed",
+                     "revisions": [{"rev": 1, "parts": [], "files": ["assembly.py"]}]})
+    qtbot.waitUntil(lambda: "✗ ▸ joint_frames" in transcript())
+    assert "… ▸ dfm" in transcript()
+    assert "bracket" not in transcript() and "<unknown>" not in transcript()
+    assert set(review_buttons(panel.transcript)) == {"preview"}
+
+    toggle("dfm")
+    assert "… ▾ dfm(part='bracket')" in transcript()
+    panel.on_event(AgentEvent("tool_result", "No DFM findings.", {"id": "a"}))
+    panel.on_event(AgentEvent("text_delta", "The bracket is ready."))
+    panel.set_busy(False)
+    qtbot.waitUntil(lambda: "The bracket is ready." in transcript() and "approve" in review_buttons(panel.transcript))
+    assert "✓ ▾ dfm(part='bracket')" in transcript()
+    assert "No DFM findings." in transcript()
+    assert "<unknown>" not in transcript()
+
+    toggle("joint_frames")
+    assert "✗ ▾ joint_frames(component='<unknown>')" in transcript()
+    assert "No instance named <unknown>." in transcript()
+    toggle("dfm")
+    assert "✓ ▸ dfm" in transcript()
+    assert "part='bracket'" not in transcript() and "No DFM findings." not in transcript()
+    assert "No instance named <unknown>." in transcript()
+    toggle("joint_frames")
+    assert "<unknown>" not in transcript()
+    capture_window(panel, None, evidence_dir / "ui-agent-tool-calls-with-review-buttons.png")
+    with qtbot.waitSignal(panel.taskAction, check_params_cb=lambda action, tid: (action, tid) == ("approve", "T-1")):
+        qtbot.mouseClick(review_buttons(panel.transcript)["approve"], Qt.MouseButton.LeftButton)
+
+
+def test_expanding_an_earlier_tool_call_keeps_the_reading_position(qtbot):
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    panel.resize(420, 320)
+    panel.show()
+    qtbot.waitExposed(panel)
+
+    panel.add_entry("assistant", "Earlier reply\n\n" * 20)
+    panel.on_event(AgentEvent("tool_use", "mcp__gusset__dfm", {"id": "a", "input": {"part": "bracket"}}))
+    panel.add_entry("assistant", "Later reply\n\n" * 20)
+    qtbot.waitUntil(lambda: "Later reply" in panel.transcript.toPlainText())
+
+    cursor = panel.transcript.document().find("dfm")
+    cursor.setPosition(cursor.selectionStart() + 1)
+    panel.transcript.setTextCursor(cursor)
+    bar = panel.transcript.verticalScrollBar()
+    scroll = bar.value()
+    assert 0 < scroll < bar.maximum()
+    point = panel.transcript.cursorRect(cursor).center()
+    qtbot.mouseClick(panel.transcript.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert "dfm(part='bracket')" in panel.transcript.toPlainText()
+    assert bar.value() == scroll
+
+    panel.on_event(AgentEvent("text_delta", "Still working."))
+    qtbot.waitUntil(lambda: "Still working." in panel.transcript.toPlainText())
+    assert bar.value() == scroll
+
+
 def test_prompt_says_the_cards_show_the_variants():
     assert "The cards ARE the comparison: do not repeat the variants as a table" in SYSTEM_PROMPT
     assert "no Markdown tables" in SYSTEM_PROMPT
     assert "Report\n     them in a short table" not in SYSTEM_PROMPT
+
+
+def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
+    browser = TaskReviewBrowser()
+    qtbot.addWidget(browser)
+    browser.resize(240, 180)
+    browser.show()
+    qtbot.waitExposed(browser)
+    actions = [("approve", "Approve"), ("changes", "Change"), ("reject", "Reject"),
+               ("taskdiff", "Diff"), ("preview", "Preview")]
+    browser.set_report_html("<p>Earlier chat</p>" * 20 + "<p>" + browser.review_buttons("T-1", actions) + "</p>")
+    bar = browser.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    QApplication.processEvents()
+    buttons = review_buttons(browser)
+    assert len({b.y() for b in buttons.values()}) > 1
+    assert all(browser.viewport().rect().contains(b.geometry()) for b in buttons.values())
+    bar.setValue(0)
+    assert buttons["preview"].y() >= browser.viewport().height()
+
+    browser.activateWindow()
+    qtbot.waitUntil(browser.isActiveWindow)
+    with qtbot.waitSignal(browser.reviewAction, check_params_cb=lambda a, t: (a, t) == ("taskdiff", "T-1")):
+        buttons["taskdiff"].setFocus()
+        qtbot.keyClick(buttons["taskdiff"], Qt.Key.Key_Space)
+    assert browser.viewport().rect().contains(buttons["taskdiff"].geometry())
+    browser.set_report_html(browser.review_buttons("T-1", actions[3:]))
+    assert list(review_buttons(browser)) == ["taskdiff", "preview"]

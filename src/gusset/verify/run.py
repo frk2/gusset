@@ -49,8 +49,9 @@ Steps (each one a pytest group or a direct check):
               price, CAD into the project as one step, backoff after a rate limit, one re-login after a
               401, refusal without credentials)
   render      offscreen OCCT render snapshots (GL; --gpu adds the hardware-GPU check)
-  ui          pytest-qt smoke tests of the main window, selection and chips, the Components panel and
-              the in-app vendor browser on a local stand-in site (GL, Qt WebEngine); agent tasks: a request
+  ui          pytest-qt smoke tests of the main window, depth-tested body/face/edge hover, selection and chips,
+              the Components panel and the in-app vendor browser on a local stand-in site (GL, Qt WebEngine);
+              agent tasks: a request
               staged as a task with its report card and Tasks tab row, markup of the frozen view with the
               faces under a mark, the agent's revision, Approve as one step, undo, Reject
   agent       scripted agent scenarios with the mock CLI (changes approved as tasks), and the standalone

@@ -1,22 +1,48 @@
 """The whole-task diff in the app: a task that changes two parts and the assembly (a joint's value, a fastener
-removed) shows its assembly changes on the report with the note numbers; View task diff in the Tasks tab shows every
-part the task touched in place, outlined and named, the instances it moved or removed, a pin on each change and the
-rest of the assembly dimmed; Part and Whole task switch between one part and the task; marks pick the diffed parts'
+removed) shows its assembly changes on the report with the note numbers; Diff in the Tasks tab shows every
+part the task touched in place, outlined and named, the instances it moved or removed, short notes on the model and
+the rest of the assembly dimmed; Part and Whole task switch between one part and the task; marks pick the diffed parts'
 faces; the agent's render_view(diff="T-1") draws the same. Runs against the mock CLI (tests/fake_claude.py)."""
 
 import base64
 import json
 
 import pytest
-from PySide6.QtCore import QUrl
+from OCP.AIS import AIS_TextLabel
+from PySide6.QtCore import Qt
 
 from gusset.app.capture import capture_window
-from gusset.app.task_panel import handle_link
 from tests.conftest import read_log
-from tests.ui.helpers import open_window
+from tests.ui.helpers import open_window, review_buttons
 from tests.ui.test_diff_ui import run_turn, share, task
 
 pytestmark = pytest.mark.gl
+
+
+def test_task_diff_calls_out_each_note_once(qtbot, demo_project, fake_cli, evidence_dir):
+    w = open_window(qtbot, demo_project)
+    w.resize(1600, 1000)
+    call = w.controller.call_tool
+    call("edit_part", {"name": "bracket", "find": "result = sm.part()",
+                       "replace": "sm.hole(3.5, at=[(16, -10), (16, 10)], on=base)\nresult = sm.part()"})
+    call("edit_part", {"name": "bracket", "find": "sm.hole(8.5,", "replace": "sm.hole(10.5,"})
+    call("propose_task", {"title": "Bracket ventilation and cable opening", "changes": [
+        {"part": "bracket", "what": "Two vent holes Ø3.5"},
+        {"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"},
+    ]})
+    w.agent_dock.raise_()
+    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.transcript), timeout=5000)
+    assert all(w.agent.transcript.viewport().rect().contains(b.geometry())
+               for b in review_buttons(w.agent.transcript).values())
+    capture_window(w, w.viewer, evidence_dir / "numbered-notes-card.png")
+    qtbot.mouseClick(review_buttons(w.agent.transcript)["taskdiff"], Qt.MouseButton.LeftButton)
+    capture_window(w, w.viewer, evidence_dir / "numbered-notes-diff.png")
+    body = w.viewer.core.diff_spec["bodies"][0]
+    assert sorted((p["label"], p["text"]) for p in body["pins"]) == [
+        ("1", "Two vent holes Ø3.5"), ("2", "Cable hole Ø8.5 → Ø10.5")]
+    labels = {a.Text().ToExtString().strip() for a in w.viewer.core.diff_ais if isinstance(a, AIS_TextLabel)}
+    assert {"1 · Two vent holes Ø3.5", "2 · Cable hole Ø8.5 → Ø10.5"} <= labels
+    assert w.diff_side.changes.isHidden() and w.diff_side.changes_label.isHidden()
 
 
 def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
@@ -35,24 +61,24 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     rev = task(w)["revisions"][-1]
     assert [(c["pin"], c["text"]) for c in rev["assembly"]["changes"]] == [
         (3, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), (4, "− fastener screw_2 from bracket")]
-    qtbot.waitUntil(lambda: "View task diff" in w.agent.transcript.toPlainText(), timeout=5000)
+    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.transcript), timeout=5000)
     chat = w.agent.transcript.toPlainText()
     assert "Staged T-1" in chat and "3 shaft_spin: angle 0 → 90°" in chat
     assert "found: shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)" in chat
     assert "found: − fastener screw_2 from bracket" in chat
     capture_window(w, w.viewer, evidence_dir / "task-diff-report-card.png")
 
-    # 2. the Tasks tab's View task diff: every touched part in place, the rest dimmed, the assembly's pins
+    # 2. the Tasks tab's Diff button: every touched part in place, the rest dimmed, the assembly's pins
     w.task_action("show", "T-1")
-    qtbot.waitUntil(lambda: "View task diff" in w.tasks_panel.detail_text(), timeout=5000)
-    assert "task:taskdiff:T-1" in w.tasks_panel.detail.toHtml()
-    handle_link(QUrl("task:taskdiff:T-1"), w.tasks_panel.actionRequested.emit)
+    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.tasks_panel.detail), timeout=5000)
+    qtbot.mouseClick(review_buttons(w.tasks_panel.detail)["taskdiff"], Qt.MouseButton.LeftButton)
     core = w.viewer.core
     assert w.diff is not None and w.diff["scope"] == "task" and w.diff["task"] == "T-1"
     assert w.controller.previewing  # an open task: the rest is its staged project
     spec = core.diff_spec
     assert spec["mode"] == "overlay" and set(spec["hide"]) == {"bracket", "knob", "shaft", "knob_set_screw", "screw_2"}
-    assert [p["label"] for p in spec["pins"]] == ["3", "4"]
+    assert [(p["label"], p["text"]) for p in spec["pins"]] == [
+        ("3", "Knob turned to 90° on shaft_spin"), ("4", "Dropped screw_2: one screw holds the bracket")]
     assert [b["label"] for b in spec["bodies"] if b.get("label")] == ["bracket · changed", "knob · changed"]
     for name in core.items:
         shown = core.context.IsDisplayed(core.ais[name])
@@ -64,10 +90,7 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     assert not w.diff_bar.mode_buttons["side"].isVisible()  # side by side is for one part
     assert [w.diff_side.versions.item(i).text() for i in range(w.diff_side.versions.count())] == [
         "bracket · changed", "knob · changed"]
-    rows = [w.diff_side.changes.item(i).text() for i in range(w.diff_side.changes.count())]
-    assert rows == ["1  bracket: hole Ø8.5 → Ø10.5", "2  knob: +91.8 mm³ added",
-                    "3  assembly: shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)",
-                    "4  assembly: − fastener screw_2 from bracket"], rows
+    assert w.diff_side.changes.isHidden() and w.diff_side.changes_label.isHidden()
     assert "Diff T-1</b> rev 1 · 2 parts, 2 in assembly" in w.diff_bar.title.text()
     overlay = evidence_dir / "task-diff-viewer-overlay.png"
     capture_window(w, w.viewer, overlay)

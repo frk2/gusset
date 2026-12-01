@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +19,9 @@ from PySide6.QtCore import QUrl
 from .theme import ACCENT, ACCENT_TINT, BORDER_SOFT, ERROR, MUTE, OK, ON_ACCENT, WARN
 
 STATUS_TEXT = {"open": "Staging…", "proposed": "Proposed", "changes": "Changes requested", "applied": "Applied",
-               "undone": "Undone", "rejected": "Rejected", "failed": "Failed"}
-STATUS_COLOR = {"open": MUTE, "proposed": ACCENT, "changes": WARN, "applied": OK, "undone": MUTE, "rejected": MUTE,
-                "failed": ERROR}
+               "undone": "Undone", "reverted": "Reverted", "rejected": "Rejected", "failed": "Failed"}
+STATUS_COLOR = {"open": MUTE, "proposed": ACCENT, "changes": WARN, "applied": OK, "undone": MUTE, "reverted": MUTE,
+                "rejected": MUTE, "failed": ERROR}
 PICTURE = (480, 320)  # rendered size; shown at about half that in the chat
 
 
@@ -148,10 +149,8 @@ def _pin(n: Any, color: str = ACCENT) -> str:
     return (f'<span style="background:{color}; color:{ON_ACCENT}; font-weight:bold">&nbsp;{_esc(n)}&nbsp;</span>')
 
 
-def link(action: str, task_id: str, text: str, primary: bool = False) -> str:
-    style = (f"background:{ACCENT}; color:{ON_ACCENT}; text-decoration:none; font-weight:bold" if primary
-             else f"color:{ACCENT}; text-decoration:none")
-    return f'<a href="task:{action}:{_esc(task_id)}" style="{style}">&nbsp;{_esc(text)}&nbsp;</a>'
+def link(action: str, task_id: str, text: str) -> str:
+    return f'<a href="task:{action}:{_esc(task_id)}" style="color:{ACCENT}; text-decoration:none">{_esc(text)}</a>'
 
 
 def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width: int) -> str:
@@ -281,8 +280,9 @@ def feedback_html(fb: dict[str, Any], task_dir: Path, width: int) -> str:
 
 
 def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy: bool = False,
-                   rev_index: int = -1, history: bool = False) -> str:
-    """The task's card: its latest revision (or ``rev_index``) with the review links while it waits for the
+                   rev_index: int = -1, history: bool = False, *,
+                   buttons: Callable[[str, list[tuple[str, str]]], str]) -> str:
+    """The task's card: its latest revision (or ``rev_index``) with the review buttons while it waits for the
     user; ``history`` lists every revision (the Tasks tab)."""
     status = task["status"]
     revs = task.get("revisions") or []
@@ -319,21 +319,23 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
         body.append(revision_html(task, rev, task_dir, width))
     if task.get("error"):
         body.append(f'<p style="color:{ERROR}">{_esc(task["error"])}</p>')
-    links = []
+    actions = []
+    footer = ""
     tid = task["id"]
     if status == "proposed":
         if busy:
-            links.append(f'<span style="color:{MUTE}">The agent is working; review when it is done.</span>')
+            footer = f'<p style="color:{MUTE}">The agent is working; review when it is done.</p>'
         else:
-            links += [link("approve", tid, "Approve & apply", primary=True), link("changes", tid, "Request changes…"),
-                      link("reject", tid, "Reject")]
+            actions += [("approve", "Approve"), ("changes", "Change"), ("reject", "Reject")]
     if rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
-        links.append(link("taskdiff", tid, "View task diff"))
+        actions.append(("taskdiff", "Diff"))
     if status in ("open", "proposed", "changes"):
-        links.append(link("preview", tid, "Preview"))
+        actions.append(("preview", "Preview"))
     elif status == "applied":
-        links.append(f'<span style="color:{MUTE}">One undoable step: Edit ▸ Undo (Ctrl+Z) takes it back.</span>')
-    if not history:
-        links.append(link("show", tid, "Tasks tab"))
-    foot = (f'</td></tr><tr><td style="border-top:1px solid {BORDER_SOFT}">' + " &nbsp; ".join(links)) if links else ""
+        footer = f'<p style="color:{MUTE}">One undoable step: Edit ▸ Undo (Ctrl+Z) takes it back.</p>'
+    elif status == "reverted":
+        footer = (f'<p style="color:{MUTE}">A later Revert to took this back; undoing that revert brings it '
+                  'back.</p>')
+    footer += buttons(tid, actions)
+    foot = f'</td></tr><tr><td style="border-top:1px solid {BORDER_SOFT}">{footer}' if footer else ""
     return head + "".join(body) + foot + "</td></tr></table>"

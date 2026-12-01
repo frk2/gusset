@@ -8,7 +8,7 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
@@ -43,16 +43,20 @@ from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
 from .diff_view import STYLE as DIFF_STYLE
 from .diff_view import DiffBar, DiffSide, version_spec
+from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
-from .task_panel import TasksPanel
+from .task_panel import TasksPanel, task_parts
 from .theme import CURRENT, MUTE, Theme, qss
 from .viewer import OCCViewerWidget
 
 STYLE_TEMPLATE = """
 QMainWindow, QWidget { background: $window; color: $text; font-size: 13px; }
-QToolBar { background: $chrome; border: 0; border-bottom: 1px solid $border; spacing: 4px; padding: 3px; }
-QToolBar QLabel#brand { color: $brand; }
+QToolBar { background: $chrome; border: 0; border-bottom: 1px solid $border; spacing: 3px; padding: 5px; }
+QToolBar QWidget#brandLockup, QToolBar QLabel { background: transparent; }
+QToolBar QLabel#brand { color: $brand; letter-spacing: 1px; font-weight: 700; }
+QToolBar::separator { width: 1px; margin: 4px 6px; background: $border; }
+QToolBar QToolButton:disabled { color: $disabled; }
 QToolButton { border: 1px solid transparent; border-radius: ${radius}px; padding: 3px 8px; background: transparent; }
 QToolButton:hover { border-color: $border; background: $surface; }
 QToolButton:checked { border-color: $accent; color: $accent; background: $surface; }
@@ -77,6 +81,14 @@ QToolButton#chip { border: 1px solid $accent; color: $accent; background: $accen
                    padding: 1px 8px; font-size: 11px; }
 QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: $surface; border-radius: 6px;
                          padding: 3px 14px; font-weight: 600; }
+QPushButton#taskReviewButton { border: 1px solid $border; border-radius: ${radius}px; padding: 3px 7px;
+                               background: $surface; }
+QPushButton#taskReviewButton:hover, QPushButton#taskReviewButton:focus { border-color: $accent; }
+QPushButton#taskReviewButton:pressed { background: $accent_soft; }
+QPushButton#taskReviewButton[primary="true"] { border-color: $accent; color: $on_accent; background: $accent;
+                                              font-weight: 600; }
+QPushButton#taskReviewButton[primary="true"]:hover, QPushButton#taskReviewButton[primary="true"]:focus,
+QPushButton#taskReviewButton[primary="true"]:pressed { border-color: $text; background: $accent_hover; }
 QWidget#viewBar { background: $surface_alt; border-bottom: 1px solid $border; }
 QWidget#viewBar QToolButton { font-size: 11px; padding: 1px 7px; border: 1px solid $border; background: $surface; }
 QWidget#viewBar QToolButton:checked { border-color: $accent; color: $accent; }
@@ -87,9 +99,14 @@ QWidget#taskBanner QToolButton { font-size: 11px; padding: 1px 8px; border: 1px 
                                  background: $surface; border-radius: ${radius_sm}px; }
 QWidget#tasksPanel { background: $agent_bg; }
 QTextBrowser#taskDetail { background: $agent_bg; border: 0; }
-QListWidget#taskList { background: $surface; border: 1px solid $border_soft; font-size: 12px; }
-QListWidget#taskList::item { padding: 4px 6px; border-bottom: 1px solid $border_soft; }
+QListWidget#taskList { background: $surface; border: 1px solid $border_soft; font-size: 13px; outline: 0; }
+QListWidget#taskList::item { padding: 0; border-bottom: 1px solid $border_soft; }
+QListWidget#taskList::item:hover { background: $surface_alt; }
 QListWidget#taskList::item:selected { background: $accent_soft; color: $text; }
+QWidget#taskRow, QWidget#taskRow QLabel { background: transparent; }
+QWidget#taskRowBar { background: transparent; }
+QWidget#taskRowBar[selected="true"] { background: $accent; }
+QPushButton#taskReviewButton:disabled { color: $disabled; }
 QStatusBar { background: $chrome; color: $mute; }
 QSplitter::handle { background: $border; }
 QTabWidget#bottomTabs::pane { border: 0; border-top: 1px solid $border; background: $surface; }
@@ -107,14 +124,12 @@ QMenuBar { background: $chrome; border-bottom: 1px solid $border_soft; }
 QMenuBar::item { padding: 4px 10px; border-radius: ${radius_sm}px; background: transparent; }
 QMenuBar::item:selected { background: $accent_soft; }
 QMenu { background: $surface; border: 1px solid $border; padding: 4px; }
-QMenu::item { padding: 5px 22px 5px 14px; border-radius: ${radius_sm}px; }
+QMenu::item { padding: 5px 22px 5px 16px; border-radius: ${radius_sm}px; }
 QMenu::item:selected { background: $accent_soft; color: $text; }
 QMenu::item:disabled { color: $disabled; }
 QMenu::separator { height: 1px; background: $border_soft; margin: 4px 6px; }
 QToolTip { background: $surface; color: $text; border: 1px solid $border; padding: 4px 6px; }
-QToolBar { padding: 4px; }
-QToolBar QLabel, QWidget#viewBar QLabel, QStatusBar QLabel { background: transparent; }
-QToolBar QLabel#brand { letter-spacing: 1px; }
+QWidget#viewBar QLabel, QStatusBar QLabel { background: transparent; }
 QToolButton { padding: 3px 9px; }
 QToolButton:pressed { background: $accent_soft; }
 QPushButton { border: 1px solid $border; border-radius: ${radius}px; padding: 3px 12px; background: $surface; }
@@ -314,6 +329,7 @@ class MainWindow(QMainWindow):
         c.previewChanged.connect(self._on_preview_changed)
         self.agent.taskAction.connect(self.task_action)
         self.tasks_panel.actionRequested.connect(self.task_action)
+        self.tasks_panel.partsClicked.connect(self.highlight_parts)
         self.tasks_panel.autoApplyChanged.connect(self._save_auto_apply)
         auto = QSettings("Gusset", "Gusset").value("agent/auto_apply", False, type=bool)
         self.tasks_panel.auto_apply.setChecked(auto)
@@ -354,16 +370,24 @@ class MainWindow(QMainWindow):
         bar = QToolBar("Main")
         bar.setObjectName("mainToolbar")
         bar.setMovable(False)
+        bar.setIconSize(QSize(18, 18))
+        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(bar)
-        title = QLabel("  <b>GUSSET</b>  ")
-        title.setObjectName("brand")
-        bar.addWidget(title)
-        self.project_label = QLabel("")
-        bar.addWidget(self.project_label)
+        brand = QWidget(objectName="brandLockup")
+        lockup = QHBoxLayout(brand)
+        lockup.setContentsMargins(5, 0, 3, 0)
+        lockup.setSpacing(6)
+        mark = QLabel()
+        mark.setPixmap(brand_icon().pixmap(QSize(24, 24), self.devicePixelRatioF()))
+        lockup.addWidget(mark)
+        lockup.addWidget(QLabel("GUSSET", objectName="brand"))
+        bar.addWidget(brand)
         bar.addSeparator()
-        self.act_open = QAction("Open…", self, shortcut=QKeySequence.StandardKey.Open, triggered=self.choose_project)
-        self.act_new = QAction("New project…", self, triggered=self.new_project)
-        self.act_regen = QAction("Regenerate", self, shortcut=QKeySequence("Ctrl+R"), triggered=lambda: self.controller.regen_async())
+        self.act_open = QAction(action_icon("open"), "Open…", self, shortcut=QKeySequence.StandardKey.Open,
+                                triggered=self.choose_project)
+        self.act_new = QAction(action_icon("new"), "New project…", self, triggered=self.new_project)
+        self.act_regen = QAction(action_icon("regenerate"), "Regenerate", self, shortcut=QKeySequence("Ctrl+R"),
+                                 triggered=lambda: self.controller.regen_async())
         for act in (self.act_open, self.act_new, self.act_regen):
             bar.addAction(act)
         file_menu = self.menuBar().addMenu("&File")
@@ -371,48 +395,57 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_open)
         file_menu.addAction(self.act_regen)
         self.examples_menu = file_menu.addMenu("Open example")
+        self.examples_menu.setIcon(action_icon("examples"))
+        project_icon = action_icon("project")
         for example in runtime.example_projects():
-            self.examples_menu.addAction(QAction(example.name, self, triggered=lambda _=False, n=example.name:
-                                                 self.open_example(n)))
+            self.examples_menu.addAction(QAction(project_icon, example.name, self,
+                                                 triggered=lambda _=False, n=example.name: self.open_example(n)))
         self.examples_menu.setEnabled(bool(self.examples_menu.actions()))
         file_menu.addSeparator()
-        file_menu.addAction(QAction("Quit", self, shortcut=QKeySequence.StandardKey.Quit, triggered=self.close))
-        self.act_undo = QAction("Undo", self, shortcut=QKeySequence("Ctrl+Z"), triggered=self.undo)
-        self.act_redo = QAction("Redo", self, shortcut=QKeySequence("Ctrl+Shift+Z"), triggered=self.redo)
-        self.act_undo.setEnabled(False)
-        self.act_redo.setEnabled(False)
+        file_menu.addAction(QAction(action_icon("quit"), "Quit", self, shortcut=QKeySequence.StandardKey.Quit,
+                                    triggered=self.close))
+        self.act_undo = QAction(action_icon("undo"), "Undo", self, shortcut=QKeySequence("Ctrl+Z"), triggered=self.undo)
+        self.act_redo = QAction(action_icon("redo"), "Redo", self, shortcut=QKeySequence("Ctrl+Shift+Z"),
+                                triggered=self.redo)
+        # Keep the toolbar labels fixed while Edit describes the next history step.
+        for act in (self.act_undo, self.act_redo):
+            act.setIconText(act.text())
+            act.setToolTip(act.text())
+            act.setEnabled(False)
         edit_menu = self.menuBar().addMenu("&Edit")
         edit_menu.addAction(self.act_undo)
         edit_menu.addAction(self.act_redo)
         bar.addSeparator()
         bar.addAction(self.act_undo)
         bar.addAction(self.act_redo)
-        self.act_components = QAction("Components", self, shortcut=QKeySequence("Ctrl+Shift+K"),
+        self.act_components = QAction(action_icon("components"), "Components", self, shortcut=QKeySequence("Ctrl+Shift+K"),
                                       triggered=self.show_components)
         self.act_components.setToolTip("Find a bought part in the catalog, McMaster or My library (Ctrl+Shift+K)")
-        bar.addSeparator()
-        bar.addAction(self.act_components)
         insert_menu = self.menuBar().addMenu("&Insert")
         insert_menu.addAction(self.act_components)
-        insert_menu.addAction(QAction("Import STEP…", self, triggered=self.components._choose_file))
-        self.act_import_part = QAction("Import part from STEP…", self, triggered=self.choose_part_step)
+        insert_menu.addAction(QAction(action_icon("import"), "Import STEP…", self, triggered=self.components._choose_file))
+        self.act_import_part = QAction(action_icon("import_part"), "Import part from STEP…", self,
+                                       triggered=self.choose_part_step)
         self.act_import_part.setToolTip("A part you designed elsewhere, made by a maker (sheet metal, printed, "
                                         "machined or turned), with DFM and quotes")
         insert_menu.addAction(self.act_import_part)
-        self.act_mcmaster = QAction("Search McMaster-Carr in Gusset", self,
+        self.act_mcmaster = QAction(action_icon("search"), "Search McMaster-Carr in Gusset", self,
                                     triggered=lambda: self.open_vendor_browser("mcmaster"))
         insert_menu.addAction(self.act_mcmaster)
         settings_menu = self.menuBar().addMenu("&Settings")
-        self.act_vendor_settings = QAction("Vendors…", self, triggered=lambda: self.show_vendor_settings(None))
+        self.act_vendor_settings = QAction(action_icon("vendors"), "Vendors…", self,
+                                           triggered=lambda: self.show_vendor_settings(None))
         settings_menu.addAction(self.act_vendor_settings)
-        self.act_maker_settings = QAction("Manufacturers…", self, triggered=lambda: self.show_maker_settings(None))
+        self.act_maker_settings = QAction(action_icon("manufacturers"), "Manufacturers…", self,
+                                          triggered=lambda: self.show_maker_settings(None))
         settings_menu.addAction(self.act_maker_settings)
         from .stock import StockRefresher
 
         self.stock = StockRefresher(self, service_getter=lambda: self.controller.service)
         self.stock.started.connect(self._on_stock_started)
         self.stock.finished.connect(self._on_stock_refreshed)
-        self.act_refresh_stock = QAction("Refresh all maker stock", self, triggered=lambda: self.refresh_stock(None))
+        self.act_refresh_stock = QAction(action_icon("stock"), "Refresh all maker stock", self,
+                                         triggered=lambda: self.refresh_stock(None))
         self.act_refresh_stock.setObjectName("refreshAllStock")
         self.act_refresh_stock.setToolTip("Download every maker's current sheet and tube stock for the DFM checks "
                                           "(OSH Cut, RMFG, SendCutSend), from their public sources")
@@ -420,8 +453,9 @@ class MainWindow(QMainWindow):
         # first start (no stock yet) or stock older than the setting: in the background, never blocking the window
         QTimer.singleShot(0, self.stock.start_due)
         help_menu = self.menuBar().addMenu("&Help")
-        self.act_claude_setup = QAction("Set up Claude Code…", self, triggered=self.show_claude_setup)
-        self.act_about = QAction("About Gusset", self, triggered=self.show_about)
+        self.act_claude_setup = QAction(action_icon("terminal"), "Set up Claude Code…", self,
+                                        triggered=self.show_claude_setup)
+        self.act_about = QAction(action_icon("about"), "About Gusset", self, triggered=self.show_about)
         help_menu.addAction(self.act_claude_setup)
         help_menu.addSeparator()
         help_menu.addAction(self.act_about)
@@ -622,8 +656,7 @@ class MainWindow(QMainWindow):
     def _on_project_opened(self, service) -> None:
         if self.diff is not None:
             self.exit_diff()
-        self.project_label.setText(f"{service.project.name}  ·  {service.root}")
-        self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name}")
+        self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name} · {service.root}")
         self.session.project_root = service.root
         self.session.reset()
         self.tree.set_items([])
@@ -1391,12 +1424,13 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------- history
     def _refresh_history(self) -> None:
         service = self.controller.service
-        summary = service.history_summary() if service else None
-        self.tree.set_history(summary)
-        self.act_undo.setEnabled(bool(summary and summary["can_undo"]))
-        self.act_redo.setEnabled(bool(summary and summary["can_redo"]))
-        self.act_undo.setText(f"Undo {summary['undo']}" if summary and summary["undo"] else "Undo")
-        self.act_redo.setText(f"Redo {summary['redo']}" if summary and summary["redo"] else "Redo")
+        summary = service.history_summary(limit=0) if service else {}
+        for verb, act in (("undo", self.act_undo), ("redo", self.act_redo)):
+            step = summary.get(verb)
+            label = act.iconText()
+            act.setEnabled(bool(summary.get(f"can_{verb}")))
+            act.setText(label + " " + step.replace("&", "&&") if step else label)
+        self._refresh_tasks()  # the Tasks tab is the project's history too: reverts, Revert to
 
     def undo(self) -> None:
         service = self.controller.service
@@ -1494,8 +1528,13 @@ class MainWindow(QMainWindow):
 
     def _refresh_tasks(self, select: str | None = None) -> None:
         tasks = self.controller.tasks
+        service = self.controller.project_service
+        try:
+            steps = service.history.steps() if service else []
+        except Exception:  # noqa: BLE001 - an unreadable history log: no revert rows
+            steps = []
         self.tasks_panel.set_tasks([tasks.public(t) for t in tasks.tasks()] if tasks else [], self._task_root(),
-                                   select=select)
+                                   select=select, history=steps)
 
     def _build_task_banner(self) -> QWidget:
         bar = QWidget()
@@ -1542,6 +1581,10 @@ class MainWindow(QMainWindow):
 
     def _on_task_event(self, kind: str, task: dict[str, Any]) -> None:
         self.agent.task_root = self._task_root()
+        if kind == "reverted":
+            self._refresh_tasks(select=task["id"])
+            self.statusBar().showMessage(f"Reverted to {task['id']} as one step (Ctrl+Z undoes it)", 8000)
+            return
         if kind == "discarded":
             self.agent.entries = [e for e in self.agent.entries
                                   if not (e["role"] == "task" and e["task"]["id"] == task["id"])]
@@ -1554,13 +1597,13 @@ class MainWindow(QMainWindow):
                "proposed": f"{task['id']} is ready for your review",
                "applied": f"Applied {task['id']} as one step (Ctrl+Z undoes it)",
                "rejected": f"Rejected {task['id']}: the project did not change"}.get(kind)
-        if kind == "changed" and task["status"] in ("applied", "undone"):
+        if kind == "changed" and task["status"] in ("applied", "undone", "reverted"):
             msg = f"{task['id']} {task['status']}"
         if msg:
             self.statusBar().showMessage(msg, 8000)
 
     def task_action(self, action: str, task_id: str) -> None:
-        """A task card's link or the Tasks tab's: approve, changes, reject, preview, show, chat."""
+        """Handle an action from the chat card or the Tasks tab (taskdiff, revert and the review actions)."""
         tasks = self.controller.tasks
         if tasks is None or not task_id:
             return
@@ -1582,10 +1625,79 @@ class MainWindow(QMainWindow):
             self.agent.scroll_to_task(task_id)
         elif action == "taskdiff":
             self.show_task_diff(task_id)
+        elif action == "revert":
+            self.revert_to_task(task_id)
         elif action in ("diff", "markup") and "/" in task_id:
             tid, part = task_id.split("/", 1)
             then = (lambda: self.mark_up(tid if tasks.open_id == tid else None)) if action == "markup" else None
             self.show_part_diff(part, task=tid, then=then)
+
+    def highlight_parts(self, label: str, names: list[str]) -> None:
+        """A row of the Tasks tab was clicked: highlight every part, component and instance it touched."""
+        if self.viewer.core is None or self.diff is not None:
+            return
+        refs = [{"component": n, "topology": "body", "id": f"{n}/body"} for n in names]
+        self.viewer.clear_selection()
+        shown = self.viewer.highlight(refs, "info") if refs else 0
+        if not refs:
+            self.viewer.clear_highlight()
+            self.statusBar().showMessage(f"{label} changed no parts", 6000)
+        elif not shown:
+            self.statusBar().showMessage(f"{label}: {', '.join(names)} not in the view", 6000)
+        else:
+            seen = [n for n in names if self.viewer.core.items_for(n)]
+            self.statusBar().showMessage(f"{label}: {', '.join(seen)} highlighted", 8000)
+
+    def highlight_task(self, task_id: str) -> None:
+        tasks = self.controller.tasks
+        if tasks is not None:
+            self.highlight_parts(task_id, task_parts(tasks.get(task_id)))
+
+    def revert_to_task(self, task_id: str, confirm: bool = True) -> None:
+        """Revert to: put the project back as it was right after ``task_id``, as one undoable step, once the user
+        confirms what it takes back."""
+        tasks = self.controller.tasks
+        if tasks is None:
+            return
+        if self.session.busy:
+            self.statusBar().showMessage("The agent is working; revert when it is done", 6000)
+            return
+        try:
+            if tasks.open_id is not None:
+                raise RuntimeError(f"{tasks.open_id} waits for review; approve or reject it first")
+            plan = tasks.revert_plan(task_id)
+        except Exception as exc:  # noqa: BLE001 - said in the status bar
+            self.statusBar().showMessage(str(exc), 8000)
+            return
+        if not plan["files"]:
+            self.statusBar().showMessage(f"Nothing changed since {task_id}", 6000)
+            return
+        if confirm and not self._confirm_revert(plan):
+            return
+        self.controller.run_async(tasks.revert_to, task_id, busy=f"Reverting to {task_id}…")
+
+    def _confirm_revert(self, plan: dict[str, Any]) -> bool:
+        tid = plan["task"]
+        later = plan["tasks"] + plan["steps"]
+        what = (", ".join(later[:6]) + (f" and {len(later) - 6} more" if len(later) > 6 else "")) if later else \
+            "the changes made since"
+        files = plan["files"]
+        text = (f"This takes back {what}, in {len(files)} file{'s' if len(files) != 1 else ''}: "
+                + ", ".join(files[:8]) + (" …" if len(files) > 8 else "") + ".")
+        if plan["outside"]:
+            text += "\n\nChanged outside Gusset since, and overwritten: " + ", ".join(plan["outside"]) + "."
+        box = QMessageBox(self)
+        box.setStyleSheet("QLabel#qt_msgbox_informativelabel { min-width: 380px; }")
+        box.setWindowTitle("Revert to " + tid)
+        box.setText(f"Revert the project to just after {tid}?")
+        box.setInformativeText(text + "\n\nOne step in the history: Edit ▸ Undo (Ctrl+Z) brings them back. "
+                               "Later tasks stay in the Tasks list, marked Reverted.")
+        revert = box.addButton("Revert", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(revert)
+        self.revert_box = box
+        box.exec()
+        return box.clickedButton() is revert
 
     def request_changes(self, task_id: str) -> None:
         """Request changes on a proposed task: preview it, then mark up the view and send the marks and
@@ -1769,15 +1881,12 @@ class MainWindow(QMainWindow):
         else:
             self.diff_side.set_versions(timeline, state.get("a"), state.get("b"))
         noted = bool(state.get("task"))
-        groups = [dict(g, noted=noted) for g in spec.get("groups", [])]
-        legend = ("Green: material added · red: removed. Numbers are the report's notes; ? is a change the agent did "
-                  "not note." if noted else "Green: material added · red: removed.")
-        if state.get("scope") == "task":
-            legend = ("Each part the task touched is outlined; the rest is dimmed. Green: added · red: removed. "
-                      "Numbers are the report's notes; ? is a change the agent did not note.")
-        self.diff_side.set_changes(groups, legend)
+        legend = "Green: added · red: removed."
+        if noted:
+            legend += " Numbers match the report. ? means no agent note."
+        self.diff_side.set_changes(None if noted else spec.get("groups", []), legend)
         self.diff_bar.show()
-        self.diff_side.show()
+        self.diff_side.setVisible(not noted or self.diff_side.versions.count() > 0)
         self.viewer.clear_selection()
         self._apply_diff(fit=True)
         self.statusBar().showMessage("Diff: Space flips before and after, Esc or Exit diff returns to the model", 6000)

@@ -16,8 +16,9 @@ workspace Scratchpad "Gusset — design & mockups".
 |---|---|
 | App stack | Python. PySide6 (Qt 6) desktop app. OCCT's native V3d/AIS viewer (OpenGL, hardware accelerated) embedded in a Qt widget, picking exact B-rep faces/edges/bodies. build123d + OCP run in a separate kernel worker process. Native on Ubuntu and Windows. |
 | Agent | The user's own **Claude Code subscription**: Gusset drives the installed, signed-in `claude` CLI headless (directly, or through the Python `claude-agent-sdk`, which launches that CLI). Gusset never sets or asks for `ANTHROPIC_API_KEY`. Gusset's tools are an MCP server the CLI loads; the same server also lets an interactive Claude Code session drive Gusset. |
-| Layout | Layout A: model tree left, viewport center, process/DFM panel under the viewport, agent panel docked right with selection chips. |
+| Layout | Layout A: model tree left, viewport center, process/DFM panel under the viewport, Agent, Tasks and Components docked right. The project name and path live in the window title. Menus and the main toolbar use icons, with the Gusset mark beside the wordmark. |
 | Viewport look | Bodies look like what they are made of: physically based (PBR) shading lit by a generated studio environment (image-based lighting baked once per view; the background stays the plain gradient), 8x MSAA. A made part takes the finish of its material's family (aluminium, stainless, steel, brass, plastic …), a bought part the finish of its catalog family (black oxide screws, polished bearing steel, anodized extrusion, a painted motor can); finishes live in `data/appearance.toml`. Process stays visible as the tag in the tree; a bridge ghost keeps its process colour. Drivers without PBR fall back to Phong with the same finishes. |
+| Viewport hover | Hover highlights for bodies, faces and edges use the scene's depth, so opaque geometry in front hides the covered portions. |
 | UI look | On Linux the Ubuntu theme (Yaru-like: orange `#E95420` accent, neutral greys, Ubuntu Sans), elsewhere the classic blue on warm grey; `GUSSET_THEME=ubuntu\|classic` overrides. All colours come from `app/theme.py`. View changes glide (eased camera), bars and tabs fade in; `GUSSET_REDUCED_MOTION=1` makes them instant. |
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
@@ -399,8 +400,10 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
   touches four). Undo restores every file byte-for-byte (removing files and folders the step
   created) and rebuilds; redo replays; a new step after undo drops the redo steps; undo refuses
   when a file changed since the step (unless forced). Part edits, assembly edits and material
-  definitions are steps too. UI: the tree's History section, Edit ▸ Undo/Redo, Ctrl+Z /
-  Ctrl+Shift+Z; agent tools `undo`, `redo`, `history`.
+  definitions are steps too. The toolbar has compact Undo and Redo buttons, and Edit ▸ Undo/Redo
+  names the next step (Ctrl+Z / Ctrl+Shift+Z). The Tasks tab lists agent tasks (and each Revert to, as its own
+  row), not direct edits or bridge steps; Revert to on a task goes back to just after it. The full step log
+  remains available through the `history` tool.
 - **Not in assembly**: with a solved assembly, parts and components that are not instanced are
   hidden from the assembly view and listed in the tree's "Not in assembly" group. Opening one
   there (or the part the agent just built) shows it beside the assembly.
@@ -635,12 +638,15 @@ Details, sizes and the Windows hand checks: `docs/packaging.md`; licenses: `docs
 - **No maker's stock ships** (installed or checkout): every maker's stock is downloaded on the user's machine
   (see "Maker stock" under Manufacturers); `packaging/check_bundle.py` fails a build that contains a
   `stock_*.toml`.
-- **Release CI** (`.github/workflows/release.yml`): builds both, installs each on a fresh runner, smoke-tests the
+- **Release CI** (`.github/workflows/release.yml`): builds affected installers on `main` and both on a release
+  tag or manual dispatch. It installs each on a fresh runner, smoke-tests the
   installed app (`gusset/smoke.py`: catalog_demo builds in the worker, an offscreen render, Qt WebEngine on a
-  local page and its sandbox, the MCP server's tools, every maker's first stock download from a local stand-in of
+  local page, the MCP server's tools, every maker's first stock download from a local stand-in of
   the makers' sources, `tests/fixtures/stock_server.py`), uninstalls, and attaches the
-  installers with checksums to a draft release. `gusset-verify --package` runs the smoke test and the bundle
-  check on the local build.
+  installers with checksums to a draft release only for a tag or a requested manual draft. Pull requests use
+  focused checkout checks and build a wheel only when dependency inputs change. Only tagged releases and
+  manual builds assert that Chromium's namespace sandbox is active in the installed `.deb`.
+  `gusset-verify --package` runs the smoke test and the bundle check on the local build.
 
 ## Manufacturers (M7)
 
@@ -838,6 +844,9 @@ Every agent request that changes the project is a **task**, reviewed like a pull
 stages its changes and Gusset reports them graphically in the chat. Nothing reaches the project's files
 until the user approves.
 
+Tool calls in the Agent chat start collapsed to their name and status. Click a call to see its
+arguments and a result preview, or click again to collapse it.
+
 - **Opening** (`src/gusset/tasks.py`). The first tool call of a turn that would change the project
   opens task `T-<n>`, titled after the user's request. Every agent tool except the read-only ones,
   exports and `maker_stock` counts as such a change (`is_mutating`). Opening copies the project's files,
@@ -863,8 +872,8 @@ until the user approves.
   (marked "the agent did not describe these changes"). A task with nothing staged is forgotten.
 - **The report** is a card in the chat. Each revision gets its own card, and earlier revisions
   collapse to one line. A card shows each part's before and after pictures, the agent's numbered notes,
-  the mass, size and DFM change, the assembly line, Gusset's warnings, and the links **Approve &
-  apply**, **Request changes…**, **Reject**, **Preview** and **Tasks tab**. The review links wait until
+  the mass, size and DFM change, the assembly line, Gusset's warnings, and the buttons **Approve**,
+  **Change**, **Reject**, **Diff** and **Preview**. Approve, Change and Reject wait until
   the agent's turn ends. A card shown during a turn moves below the agent's reply.
 - **Preview.** While a task is open, the viewport shows the sandbox's builds. A banner says "Previewing
   T-n … not applied" and has a Show project / Preview T-n toggle. The UI acts on the shown project, so
@@ -875,7 +884,7 @@ until the user approves.
   something that built in the sandbox fails in the project. It copies the task's exports to `exports/`
   and removes the sandbox. Undo and redo of that step mark the task Undone and Applied again
   (`sync_history`). **Reject** removes the sandbox, and the project is unchanged.
-- **Markup** (`app/markup.py`). Request changes… previews the task, freezes the view (an offscreen
+- **Markup** (`app/markup.py`). Change previews the task, freezes the view (an offscreen
   render at the window's pixels, since Qt cannot paint over the OCCT window) and opens the markup
   dialog. The user draws circles, arrows, pen strokes and pins, labels A, B, … each with a note, and
   adds an overall note. Gusset picks what lies under each mark in the live view at the same camera
@@ -884,10 +893,21 @@ until the user approves.
   `view_markup` returns the picture and `get_task` returns the record. The agent revises the same task,
   and `mark` on each note links a change to the mark it answers. Mark up on the view bar works without a
   task: the marks go with a new request.
-- **Tasks tab.** It sits next to Agent and lists every task, newest first, with its status: Staging,
-  Proposed, Changes requested, Applied, Undone, Rejected or Failed. The selected task shows the request,
-  every revision with its pictures and the user's feedback, and its links (View task diff among them). The
-  auto-apply switch is here too.
+- **Tasks tab.** It sits next to Agent and is the project's history: every task, newest first, one row each
+  at the Model tree's text size. A row shows the task's number and title (wrapped to the panel), its status
+  (Staging, Proposed, Changes requested, Applied, Undone, Reverted, Rejected or Failed), when it started
+  ("Today 1:55 PM", "Nov 28, 9:14 AM") and the parts it touched, and the buttons **Diff** (the whole-task
+  diff) and **Revert to…**. Clicking a row highlights every part, component and instance the task touched in
+  the viewport. The selected task shows the request, every revision with its pictures and the user's
+  feedback, and its links. The auto-apply switch is here too.
+- **Revert to.** On an applied (or reverted) task, when the project is not as it was right after it: it puts
+  the project back to just after that task, keeping the task's own change. After a confirmation that names
+  the later tasks and steps it takes back and the files it writes (and any changed outside Gusset since,
+  which it overwrites), it writes those files back as one new history step (`kind="revert"`,
+  `info = {revert_to, step}`, `History.revert_plan`, `ProjectService.revert_to`) and rebuilds. Nothing is
+  deleted: the later tasks stay in the list marked Reverted (`History.live_steps`, `sync_history`), the
+  revert gets a row of its own, and Ctrl+Z takes the revert back. It is disabled while the agent works or a
+  task waits for review, and only the user's click reverts (`TaskManager.revert_to` is not an agent tool).
 - **The skill.** Gusset ships a Claude Code plugin (`src/gusset/agent/plugin/`) with the skill
   `gusset:gusset-task` and loads it on every turn with `--plugin-dir`, with `--tools Skill`. It tells
   the agent to plan one task, stage and check (`regen`, `dfm`, `check_assembly`), propose once with one
@@ -921,7 +941,9 @@ until the user approves.
   the rest of the assembly one see-through grey and not pickable (the Assembly slider, 15 % by default), and
   the pins. Overlay (after, added green, removed red and see-through), Side by side, Before and After (Space
   flips them; Esc exits). The side list shows the part's versions (click one to compare it with the one
-  before, or pick any two in the bar) and the changes with their pins. Mark up works on the diff: marks pick
+  before, or pick any two in the bar). Task diffs overlay the report's numbers and brief note text on the model
+  instead of listing changes on the side. One note gets one callout even if it describes a pattern of features.
+  Standalone version comparisons still list the measured changes. Mark up works on the diff: marks pick
   faces of the part's shown build. Clicking a report picture opens that part's diff straight into markup.
 - **The whole-task diff** (`taskdiff.py`, `ViewerCore.set_diff` with `bodies`). `propose_task` also compares the
   assembly before and after the task (the solver's results): joints and fasteners added, removed or changed (a
@@ -931,13 +953,13 @@ until the user approves.
   assembly put each instance before and after (`scene`). Notes with `part: "assembly"` (or naming an instance)
   are numbered after the parts' notes, as the card numbers them; a change takes the number of the note that names
   its joint or one of its instances, then the notes left in order, else "?" (Unexplained when the agent wrote
-  assembly notes). Components are diffed like parts. **View task diff** (the card, the Tasks tab, or Whole task on
+  assembly notes). Components are diffed like parts. **Diff** (the card or the Tasks tab, or Whole task on
   a task's part diff) shows every part the task touched where the assembly puts it, with its own diff colouring and
   a dashed outline naming it (its versions once applied), the instances added (green), removed (red) or moved (in
-  place; Before shows where they were, the overlay a see-through red where a move is far), a pin on each assembly
-  change at its joint or instance, and the rest of the assembly dimmed (the Assembly slider). Overlay, Before and
+  place; Before shows where they were, the overlay a see-through red where a move is far), numbered callouts at
+  the matching assembly changes, and the rest of the assembly dimmed (the Assembly slider). Overlay, Before and
   After (Space); side by side is for one part. The side list shows the task's parts (click one for its own diff)
-  and every change with its number. Marks pick the diffed parts' faces. `render_view(diff="T-n")` draws it, in the
+  while the model carries the short notes. Marks pick the diffed parts' faces. `render_view(diff="T-n")` draws it, in the
   app and the standalone server (`python -m gusset.render PROJECT --task T-n`).
 - **Later.** A feature list from the builders themselves (sheet flanges, machined setups) could name more changes
   than round holes and bosses.

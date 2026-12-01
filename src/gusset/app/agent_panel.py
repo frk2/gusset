@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
-    QTextBrowser,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from .. import topology
 from ..agent.cli import ModelOption
 from ..agent.stream import AgentEvent, short_tool_name
+from .task_buttons import TaskReviewBrowser
 from .theme import ACCENT, BORDER, CHROME, ERROR, MUTE, NOTICE_BG, NOTICE_BORDER, OK, SURFACE_ALT
 
 
@@ -280,12 +281,13 @@ class AgentPanel(QWidget):
     newChatRequested = Signal()
     chipRemoved = Signal(str)  # reference id
     turnOptionsChanged = Signal(str, str)  # model, effort (empty means Claude's default)
-    taskAction = Signal(str, str)  # a task card's link: action (approve, changes, reject, preview, show), task id
+    taskAction = Signal(str, str)  # a task card's action and task id
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("agentPanel")
         self.entries: list[dict[str, Any]] = []
+        self._tool_links = count()
         self._streaming_index: int | None = None
         self._streamed = False
         self.chip_refs: list[dict[str, Any]] = []
@@ -301,10 +303,10 @@ class AgentPanel(QWidget):
         header.addWidget(self.status, 1)
         header.addWidget(self.new_chat)
 
-        self.transcript = QTextBrowser()
-        self.transcript.setObjectName("transcript")
-        self.transcript.setOpenLinks(False)  # task cards' links come back as actions; others open outside
+        self.transcript = TaskReviewBrowser(objectName="transcript")
+        self.transcript.setOpenLinks(False)  # tool and task links are handled here; others open outside
         self.transcript.anchorClicked.connect(self._on_link)
+        self.transcript.reviewAction.connect(self.taskAction)
         self.task_root: Path | None = None  # .gusset/tasks of the open project (the cards' pictures)
 
         self.chips = ChipArea()
@@ -389,7 +391,7 @@ class AgentPanel(QWidget):
                 self._streaming_index = None
         self._busy = busy
         if any(e["role"] == "task" for e in self.entries):
-            self._render_timer.start()  # review links wait for the turn to end
+            self._render_timer.start()  # review buttons wait for the turn to end
         self._update_turn_options()
         self.send_button.setText("Stop" if busy else "Send")
         self.send_button.setProperty("busy", busy)
@@ -485,6 +487,14 @@ class AgentPanel(QWidget):
         self._render_timer.start()
 
     def _on_link(self, url) -> None:
+        link = url.toString()
+        if link.startswith("gusset-tool:"):
+            entry = next((e for e in self.entries if e.get("tool_link") == link), None)
+            if entry is not None:
+                entry["expanded"] = not entry.get("expanded", False)
+                self._render(follow_tail=False)
+            return
+
         from .task_panel import handle_link
 
         handle_link(url, self.taskAction.emit)
@@ -528,11 +538,13 @@ class AgentPanel(QWidget):
             brief = ", ".join(f"{k}={v!r}" for k, v in args.items() if k != "code" and v is not None)
             if "code" in args:
                 brief = (brief + ", " if brief else "") + f"code=<{len(str(args['code']).splitlines())} lines>"
-            self.add_entry("tool", f"{short_tool_name(ev.text)}({brief})", tool_id=ev.data.get("id"))
+            name = short_tool_name(ev.text)
+            self.add_entry("tool", f"{name}({brief})", tool_id=ev.data.get("id"), tool_name=name,
+                           tool_link=f"gusset-tool:{next(self._tool_links)}")
             self._streaming_index = None
         elif ev.kind == "tool_result":
             for entry in reversed(self.entries):
-                if entry.get("tool_id") == ev.data.get("id"):
+                if entry["role"] == "tool" and entry.get("tool_id") == ev.data.get("id"):
                     entry["result"] = "error" if ev.data.get("is_error") else "ok"
                     entry["detail"] = ev.text[:300]
                     break
@@ -560,7 +572,7 @@ class AgentPanel(QWidget):
                 e["role"] == "task" for e in self.entries):
             self._render_timer.start()  # tables become lists (or tables again) at the new width
 
-    def _render(self) -> None:
+    def _render(self, *, follow_tail: bool = True) -> None:
         from PySide6.QtGui import QFontMetrics
 
         fm = QFontMetrics(self.transcript.font())
@@ -579,24 +591,36 @@ class AgentPanel(QWidget):
             elif role == "assistant":
                 parts.append(f'<div style="margin-top:6px">{markdown_html(text, width, fm.horizontalAdvance)}</div>')
             elif role == "tool":
-                mark = {"ok": "✓", "error": "✗"}.get(e.get("result", ""), "…")
-                color = {"ok": OK, "error": ERROR}.get(e.get("result", ""), MUTE)
-                detail = ""
-                if e.get("result") == "error" and e.get("detail"):
-                    detail = f'<br><span style="color:{ERROR}">{html.escape(e["detail"])}</span>'
-                parts.append(
-                    f'<div style="color:{MUTE}; font-family:monospace; font-size:11px; margin-top:4px">'
-                    f'<span style="color:{color}">{mark}</span> {html.escape(text)}{detail}</div>'
-                )
+                parts.append(self._tool_html(e))
             elif role == "task":
                 parts.append(self._task_html(e, width))
             elif role == "error":
                 parts.append(f'<div style="color:{ERROR}; margin-top:6px">{html.escape(text).replace(chr(10), "<br>")}</div>')
             else:
                 parts.append(f'<div style="color:{MUTE}; font-size:11px; margin-top:4px">{html.escape(text)}</div>')
-        self.transcript.setHtml("".join(parts))
         bar = self.transcript.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        at_tail = follow_tail and bar.value() == bar.maximum()
+        scroll = bar.value()
+        self.transcript.set_report_html("".join(parts))
+        bar.setValue(bar.maximum() if at_tail else scroll)
+
+    def _tool_html(self, e: dict[str, Any]) -> str:
+        result = e.get("result")
+        mark, color = {"ok": ("✓", OK), "error": ("✗", ERROR)}.get(result, ("…", MUTE))
+        name, link = e["tool_name"], e["tool_link"]
+        expanded = e.get("expanded", False)
+        arrow = "▾" if expanded else "▸"
+        args = html.escape(e["text"][len(name):]) if expanded else ""
+        detail = ""
+        if expanded and e.get("detail"):
+            preview = html.escape(e["detail"]).replace("\n", "<br>")
+            detail = f'<br><span style="color:{ERROR if result == "error" else MUTE}">{preview}</span>'
+        return (
+            f'<div style="color:{MUTE}; font-family:monospace; font-size:11px; margin-top:4px">'
+            f'<span style="color:{color}">{mark}</span> '
+            f'<a href="{link}" style="color:{ACCENT}; text-decoration:none">{arrow} {html.escape(name)}</a>'
+            f'{args}{detail}</div>'
+        )
 
     def _task_html(self, e: dict[str, Any], width: int) -> str:
         from .task_report import task_card_html
@@ -611,7 +635,8 @@ class AgentPanel(QWidget):
             return (f'{anchor}<div style="color:{MUTE}; margin-top:6px">▸ {html.escape(task["id"])} rev {e["rev"]}: '
                     f'{html.escape(task["title"])} · revised as rev {later} below</div>')
         idx = next((i for i, r in enumerate(revs) if r["rev"] == e["rev"]), -1)
-        return anchor + task_card_html(task, self.task_root / task["id"], width, busy=self._busy, rev_index=idx)
+        return anchor + task_card_html(task, self.task_root / task["id"], width, busy=self._busy, rev_index=idx,
+                                       buttons=self.transcript.review_buttons)
 
     def transcript_text(self) -> str:
         return "\n".join(f"{e['role']}: {e['text']}" for e in self.entries)

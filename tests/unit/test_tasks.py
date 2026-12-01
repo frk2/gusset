@@ -3,7 +3,7 @@
 import pytest
 
 from gusset.service import ProjectService
-from gusset.tasks import TaskError, TaskManager, is_mutating, what_changed
+from gusset.tasks import TaskError, TaskManager, diff_view, is_mutating, what_changed
 from tests.fake_claude import PLATE_CODE
 
 
@@ -19,6 +19,20 @@ def bigger_hole(sb) -> None:
     src = sb.read_part("bracket")["source"]
     assert "sm.hole(8.5, at=(0, 18)" in src
     sb.edit_part("bracket", find="sm.hole(8.5, at=(0, 18)", replace="sm.hole(10.5, at=(0, 18)")
+
+
+def test_part_diff_keeps_two_distinct_notes_on_the_same_feature_group(tmp_path):
+    points = [[10, -20, 0], [10, 20, 0]]
+    entry = {"name": "bracket", "changes": [
+        {"n": 1, "group": "G1", "what": "Left mount hole"},
+        {"n": 2, "group": "G1", "what": "Right mount hole"},
+    ], "diff": {
+        "groups": [{"id": "G1", "pin": 1, "points": points, "kind": "removed"}],
+        "match": {"points": points},
+    }}
+    pins = diff_view(tmp_path, entry)["pins"]
+    assert [(p["label"], p["text"], p["point"]) for p in pins] == [
+        ("1", "Left mount hole", points[0]), ("2", "Right mount hole", points[1])]
 
 
 def test_tool_classification():
@@ -86,6 +100,54 @@ def test_edit_is_staged_until_applied(setup, demo_project):
     assert b"sm.hole(8.5" in (demo_project / "parts" / "bracket.py").read_bytes()
     service.redo()
     assert tasks.get("T-1")["status"] == "applied"
+
+
+def test_revert_to_a_task_takes_later_tasks_back_as_one_step(setup, demo_project):
+    service, tasks = setup
+    bracket = demo_project / "parts" / "bracket.py"
+    original = bracket.read_bytes()
+
+    def task(edit) -> str:
+        tasks.request = "change"
+        sb = tasks.ensure_open()
+        edit(sb)
+        tasks.propose(title="change")
+        tid = tasks.open_id
+        tasks.apply(tid)
+        return tid
+
+    t1 = task(bigger_hole)
+    after_t1 = bracket.read_bytes()
+    t2 = task(lambda sb: sb.edit_part("bracket", find="sm.hole(10.5, at=(0, 18)", replace="sm.hole(11.5, at=(0, 18)"))
+    assert bracket.read_bytes() != after_t1
+    plan = tasks.revert_plan(t1)
+    assert plan["files"] == ["parts/bracket.py"] and plan["tasks"] == [t2] and plan["outside"] == []
+
+    tasks.request = "another"
+    tasks.ensure_open()  # an open task blocks a revert
+    with pytest.raises(TaskError, match="approve or reject"):
+        tasks.revert_to(t1)
+    tasks.reject(tasks.open_id)
+
+    out = tasks.revert_to(t1)
+    assert out["files"] == ["parts/bracket.py"] and bracket.read_bytes() == after_t1
+    assert tasks.get(t1)["status"] == "applied" and tasks.get(t2)["status"] == "reverted"
+    step = service.history.steps()[-1]
+    assert step["kind"] == "revert" and step["info"] == {"revert_to": t1, "step": tasks.get(t1)["step"]}
+    assert b"sm.hole(10.5" in bracket.read_bytes()
+    with pytest.raises(TaskError, match="nothing changed"):
+        tasks.revert_to(t1)
+
+    service.undo()  # the revert: T-2 is back
+    assert tasks.get(t2)["status"] == "applied" and b"sm.hole(11.5" in bracket.read_bytes()
+    service.redo()
+    assert tasks.get(t2)["status"] == "reverted"
+    service.undo()
+    service.undo()  # T-2 itself
+    assert tasks.get(t2)["status"] == "undone"
+    with pytest.raises(TaskError, match="only an applied task"):
+        tasks.revert_plan(t2)
+    assert original != after_t1
 
 
 def test_unproposed_changes_are_proposed_at_turn_end_and_empty_tasks_vanish(setup, demo_project):

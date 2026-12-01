@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import ctypes
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -1004,8 +1006,21 @@ class ViewerCore:
         self.redraw()
 
     # ----------------------------------------------------------------- output
-    def render_png(self, path: str | Path, width: int, height: int) -> Path:
-        """Render the current view offscreen at the given size and save it as PNG."""
+    @contextmanager
+    def held(self) -> Iterator[None]:
+        """Draw nothing on screen inside, until an explicit ``redraw``: with the view's immediate update on, OCCT
+        draws a frame inside its camera calls (``SetProj``, ``FitAll``). An agent's render poses and frames the
+        scene for ``render_png`` only; the user's viewport keeps showing what it showed."""
+        old = self.view.SetImmediateUpdate(False)
+        try:
+            yield
+        finally:
+            self.view.SetImmediateUpdate(old)
+
+    def render_png(self, path: str | Path, width: int, height: int, redraw: bool = True) -> Path:
+        """Render the current view offscreen at the given size and save it as PNG. ``redraw=False``: the caller
+        draws the window again itself (after putting back a camera or scene it changed for this render), so the
+        screen never shows the render's view."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         image = Image_AlienPixMap()
@@ -1022,7 +1037,7 @@ class ViewerCore:
             if rescale:
                 self._scale_cube(self.scale)
                 self.context.Redisplay(self.cube, False)
-            if rescale or (width, height) != (win_w, win_h):
+            if redraw and (rescale or (width, height) != (win_w, win_h)):
                 self.redraw()
         if not ok:
             raise RuntimeError("offscreen render failed (V3d_View::ToPixMap)")

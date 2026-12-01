@@ -207,7 +207,7 @@ def test_reopen_offers_the_refetch_of_a_gitignored_model(qtbot, plate_project, m
 
 
 def test_a_part_that_leaves_offers_to_release_its_subscription(qtbot, plate_project, my_library, fake_cli,
-                                                                mcmaster_api, evidence_dir):
+                                                                mcmaster_api, evidence_dir, monkeypatch):
     w = open_window(qtbot, plate_project, count=1)
     qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
     panel = w.components
@@ -216,6 +216,18 @@ def test_a_part_that_leaves_offers_to_release_its_subscription(qtbot, plate_proj
     panel.refresh_vendors()
     assert sec.fetch_row.isVisible() and sec.api_status.text() == "API: configured"
     sec.part_number.setText("12345A678")
+
+    history = w.controller.service.history
+    record = history.record
+    before_commit = []
+
+    def record_after_results(title, files, kind="edit", info=None):
+        if kind == "import":
+            # Drain the result events already queued by the import before letting its worker commit.
+            before_commit.append(w.controller.run_on_main(lambda: (bool(panel.project_rows), w.act_undo.isEnabled())))
+        return record(title, files, kind, info)
+
+    monkeypatch.setattr(history, "record", record_after_results)
     w.last_import = None
     sec.fetch_button.click()
     qtbot.waitUntil(lambda: w.last_import is not None, timeout=60000)
@@ -223,6 +235,8 @@ def test_a_part_that_leaves_offers_to_release_its_subscription(qtbot, plate_proj
     assert w.last_import["provenance"]["cad_origin"] == "vendor_api" and mcmaster_api.count("PUT", "/v1/products") == 1
     assert "Fetched 12345A678 through the mcmaster API" in w.agent.transcript_text()
     qtbot.waitUntil(lambda: comp in panel.project_rows, timeout=30000)
+    assert before_commit == [(True, False)]  # the component was visible before it was undoable
+    assert w.act_undo.isEnabled()
     w.act_undo.trigger()  # the part leaves the project
     key = "unsub:mcmaster:12345A678"
     qtbot.waitUntil(lambda: key in panel.notices, timeout=60000)

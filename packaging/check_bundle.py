@@ -38,6 +38,8 @@ ALLOWED_DATA = {
     "gusset/data/catalog.toml": re.compile(r"(order_as|McMaster search|^\s*#)", re.I),
     "gusset/data/catalog_index.json": re.compile(r"order_as", re.I),
     "gusset/data/bridge.toml": re.compile(r"order_as", re.I),
+    # the McMaster-Carr catalog's definition: Gusset's own search prompt and notes, the vendor id; no McMaster data
+    "gusset/data/catalogs/mcmaster.toml": re.compile(r".*"),
     # the examples' bought components: the McMaster search term Gusset wrote for ordering
     "component.toml": re.compile(r"order_as\s*=", re.I),
     "licenses/licenses.md": re.compile(r".*"),

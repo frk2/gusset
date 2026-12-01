@@ -2,8 +2,10 @@
 # register through the `gusset.vendors` entry point group and carry their own data.
 #
 # McMaster-Carr (researched 2026-11-29, https://www.mcmaster.com/help/api/ updated 11/13/25, and the
-# terms of use): the terms bar scrapers, robots and automatic devices, robots.txt disallows AI agents,
-# and CAD models may not be redistributed. So Gusset reaches McMaster only two ways:
+# terms of use; re-checked 2026-11-30): the terms allow only a robot that names itself "bot" and is used to
+# decide what to buy, robots.txt bars AI training crawlers, mcmaster.com sends a robot (GussetBot) an empty
+# page, and CAD models may not be redistributed. So Gusset reaches McMaster only two ways (its catalog,
+# data/catalogs/mcmaster.toml, finds part numbers with a web search of the site and never loads its pages):
 #   * the in-app browser (app/vendor_browser.py): the user browses mcmaster.com themselves; Gusset
 #     opens the search or product page they asked for and takes the STEP they download. It never
 #     scripts the page (no injected JavaScript, no DOM reading, no automated clicks or navigation).

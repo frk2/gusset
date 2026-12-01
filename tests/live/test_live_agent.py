@@ -416,3 +416,19 @@ def test_live_change_is_a_proposed_task(qtbot, demo_project, evidence_dir, monke
     assert bracket["after"]["dfm"]["errors"] == 0
     approve_task(qtbot, w)
     assert (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8") != source
+
+
+def test_live_mcmaster_catalog_finds_parts_by_web_search(evidence_dir, monkeypatch):
+    """The McMaster-Carr catalog over the real subscription: its search agent finds a 608 bearing's McMaster part
+    numbers and product pages with a web search of mcmaster.com, and never loads McMaster's pages."""
+    from gusset.catalog import agentic, sources
+
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
+    agentic.clear_cache()
+    progress: list[str] = []
+    out = agentic.AgenticSearch(sources.get("mcmaster"), "608 bearing", progress.append).run(use_cache=False)
+    (evidence_dir / "agent-live-mcmaster-catalog.json").write_text(json.dumps({**out, "progress": progress}, indent=1),
+                                                                   encoding="utf-8")
+    assert out["results"], out
+    assert all(h["url"].startswith("https://www.mcmaster.com/") and h["part_number"] in h["url"] for h in out["results"])
+    assert out["opened"] == [] and any(p.startswith("searching the web") for p in progress), out

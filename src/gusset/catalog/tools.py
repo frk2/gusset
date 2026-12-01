@@ -25,7 +25,7 @@ from typing import Any
 from .. import vendors
 from ..assembly import source as src
 from ..vendors.base import ORIGIN_DROPPED, Vendor
-from . import component_file, library
+from . import component_file, library, sources
 from .index import CatalogError, Entry, entry, entry_for_library
 from .search import describe_query, search
 
@@ -36,12 +36,13 @@ SHORT = {"bearing": "bearing", "screw": "screw", "set_screw": "set_screw", "nut"
          "pem": "pem"}
 STEP_SUFFIXES = (".step", ".stp")
 NOT_FOUND_NOTE = (
-    "The built-in catalog has no exact match ({missing}). Never browse or fetch a vendor's website yourself. Give "
-    "the user the search term {term!r} and offer to open McMaster-Carr in Gusset's browser for them "
-    "(vendor_browse(vendor=\"mcmaster\", query=...), only once they agree): the STEP they download there is "
-    "imported into this project. If the user gives a McMaster part number and McMaster's API is configured "
-    "(vendors[].available has \"cad\"), vendor_lookup and vendor_fetch_cad get it directly; a vendor with "
-    "\"results\" below found it by its own search.")
+    "The built-in catalog has no exact match ({missing}). Never browse or fetch a vendor's website yourself: "
+    "catalog_search(query={term!r}, catalog=\"mcmaster\") searches McMaster-Carr with Gusset's background browser "
+    "agent and returns parts with their part number and product page. Offer the one the user picks in Gusset's "
+    "browser (vendor_browse(vendor=\"mcmaster\", part_number=...), once they agree): the STEP they download there "
+    "is imported into this project. If McMaster's API is configured (vendors[].available has \"cad\"), "
+    "vendor_fetch_cad gets a part number's STEP directly; a vendor with \"results\" below found it by its own "
+    "search.")
 GITIGNORE_HEADER = ("# Vendor CAD that may not be redistributed (added by Gusset; component.toml stays committed and "
                     "Gusset re-fetches the model by part number)")
 
@@ -59,9 +60,13 @@ class CatalogToolsMixin:
     assembly tools (``_ref``, ``_write``, ``_source_text``, ``_unique``, ``_names``)."""
 
     # ------------------------------------------------------------------ search
-    def catalog_search(self, query: str, category: str | None = None, limit: int | None = None) -> dict[str, Any]:
+    def catalog_search(self, query: str, category: str | None = None, limit: int | None = None,
+                       catalog: str | None = None) -> dict[str, Any]:
         """Search the built-in catalog (and My library) offline: ranked entries with size, specs,
-        choices and the McMaster order term."""
+        choices and the McMaster order term; the user's local catalogs too, and each agentic catalog's
+        way to run. ``catalog``: search that one catalog only (an agentic catalog runs its agent)."""
+        if catalog:
+            return self._search_one_catalog(catalog, query, limit)
         results = search(query, category, limit)
         out: dict[str, Any] = {"query": query, "parsed": describe_query(query), "results": results}
         mine = library.search(query)
@@ -83,7 +88,78 @@ class CatalogToolsMixin:
             out["exact"] = True
             out["next"] = ("place(component=<id>, choices={...}, target=<a face of another component>) drops it in "
                            "with the suggested joint")
+        out["catalogs"] = self._other_catalogs(query, int(limit or 5))
         return out
+
+    def _other_catalogs(self, query: str, limit: int) -> list[dict[str, Any]]:
+        """The user's local catalogs' hits, and how to run each agentic catalog (it costs a search agent's turn)."""
+        rows = []
+        for cat in sources.catalogs(include_disabled=False):
+            if cat.kind in sources.SPECIAL:
+                continue
+            row: dict[str, Any] = {"catalog": cat.id, "name": cat.name, "kind": cat.kind}
+            if cat.agentic:
+                row["run"] = (f"catalog_search(query=..., catalog={cat.id!r}) searches {cat.name} with a background "
+                              "browser agent (slower; it returns parts with their exact product page)")
+            else:
+                row["results"] = sources.search_local(cat, query, limit)
+            rows.append(row)
+        return rows
+
+    def _search_one_catalog(self, catalog: str, query: str, limit: int | None) -> dict[str, Any]:
+        try:
+            cat = sources.get(catalog)
+        except sources.CatalogSourceError as exc:
+            raise self._error(str(exc)) from exc
+        if not cat.enabled:
+            raise self._error(f"{cat.name} is turned off (catalog_save({cat.id!r}, {{\"enabled\": true}}) turns it on)")
+        if cat.agentic:
+            from .agentic import AgenticError, AgenticSearch
+
+            try:
+                out = AgenticSearch(cat, query).run()
+            except AgenticError as exc:
+                raise self._error(str(exc)) from exc
+        else:
+            out = {"catalog": cat.id, "query": query, "results": sources.search_offline(cat, query, int(limit or 8))}
+        out["name"] = cat.name
+        out["next"] = ("a hit with \"drop\" goes in with place(component=drop.entry), import_step(drop.step, url=...) or "
+                       "vendor_fetch_cad(vendor, part_number); a hit without it is opened for the user "
+                       "(vendor_browse(vendor, part_number=...)), who downloads its STEP there")
+        return out
+
+    # ------------------------------------------------------------------ catalogs (the user's, not the project's)
+    def catalogs(self, catalog: str | None = None) -> dict[str, Any]:
+        """Every catalog the Components panel searches, or one catalog's whole definition."""
+        if catalog:
+            try:
+                cat = sources.get(catalog)
+            except sources.CatalogSourceError as exc:
+                raise self._error(str(exc)) from exc
+            builtin = sources.builtin_definitions().get(cat.id)
+            return {**cat.summary(), "definition": {k: v for k, v in cat.definition.items() if not k.startswith("_")},
+                    "builtin_definition": builtin, "user_error": cat.definition.get("_user_error"),
+                    "user_dir": str(sources.user_dir()), "schema": sources.SCHEMA}
+        return {"catalogs": [c.summary() for c in sources.catalogs()], "user_dir": str(sources.user_dir()),
+                "schema": sources.SCHEMA}
+
+    def catalog_save(self, catalog: str, definition: dict[str, Any], replace: bool = False) -> dict[str, Any]:
+        """Add a catalog or customize one, in the user's catalogs folder (never Gusset's own files)."""
+        if not isinstance(definition, dict):
+            raise self._error("definition is a table of the catalog's fields")
+        try:
+            cat = sources.save(catalog, definition, replace=replace)
+        except sources.CatalogSourceError as exc:
+            raise self._error(str(exc)) from exc
+        return {**cat.summary(), "saved": str(cat.path),
+                "note": "The Components panel shows it now; the user's search runs it with the others."}
+
+    def catalog_remove(self, catalog: str) -> dict[str, Any]:
+        """Remove the user's catalog, or the user's changes to a built-in one."""
+        try:
+            return sources.remove(catalog)
+        except sources.CatalogSourceError as exc:
+            raise self._error(str(exc)) from exc
 
     def _vendor_options(self, query: str, term: str, exact: bool) -> list[dict[str, Any]]:
         """Each registered vendor's way to the part: the search term, the in-app browser, its API

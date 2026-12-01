@@ -85,9 +85,9 @@ def test_search_in_gusset_and_an_intercepted_download(qtbot, plate_project, my_l
     w.show_components()
     panel.search_box.setText("6215-2RS bearing 75 mm bore")
     panel.run_search()
-    assert "Not in the built-in catalog: search McMaster in Gusset" in panel.empty.text()
-    assert assert_panel_reflows(panel)[:2] == ["notices", "vendor:mcmaster"] or \
-        assert_panel_reflows(panel)[0] == "vendor:mcmaster"
+    assert "Not in the built-in catalog: press Enter to search McMaster-Carr" in panel.empty.text()
+    order = assert_panel_reflows(panel)
+    assert order[0] == "catalog:mcmaster" and order.index("vendor:mcmaster") < order.index("builtin"), order
     sec = panel.vendor_sections["mcmaster"]
     assert sec.browse_button.text() == "Search in Gusset ↗" and "API: not configured" in sec.api_status.text()
     assert sec.header.text() == "MCMASTER-CARR · IN-APP BROWSER" and not sec.fetch_row.isVisible()

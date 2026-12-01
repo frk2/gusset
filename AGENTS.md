@@ -79,7 +79,10 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     kernel only, load cases from data/bridge.toml), propose/apply tools (tools.py)
   catalog/          the catalog: index (index.py, data/catalog.toml + catalog_index.json), search, Gusset's
                     generators incl. ISO 15 bearings and the kernel build (generators.py, build.py), STEP
-                    import (stepfile.py), My library (library.py), service tools (tools.py)
+                    import (stepfile.py), My library (library.py), service tools (tools.py); catalogs
+                    (sources.py: data/catalogs/*.toml and the user's <config>/catalogs), agentic catalogs' search
+                    agent (agentic.py), its background browser (browser_server.py) and robots.txt (robots.py)
+  webguard.py       what Gusset's Qt WebEngine browsers share: the tests' rewrites and McMaster guard
   vendors/          vendor addons: the Vendor interface (base.py), registry (built-ins + entry points),
                     settings (keyring), McMaster-Carr (mcmaster.py, API client mcmaster_api.py), tools.py
   assembly/         assembly.py model (model.py), joint frames (frames.py, library.py), pose math (pose.py),
@@ -150,11 +153,18 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   talks only to the `Vendor` interface and applies the vendor's policy. McMaster-Carr is reached only
   through the in-app browser the user drives (`app/vendor_browser.py`: never inject JavaScript, read
   the page or navigate for the user) and the Product Information API for approved accounts
-  (`vendors/mcmaster_api.py`); no other code may reach McMaster, and the agent never browses a
-  vendor's site. Tests and CI never contact mcmaster.com or api.mcmaster.com (mock API, local stand-in
+  (`vendors/mcmaster_api.py`); no other code may reach McMaster. The McMaster-Carr catalog finds parts with a
+  web search of its site (`search = "web"`), never by loading its pages: mcmaster.com sends GussetBot an empty
+  page, and Gusset never hides that it is a robot (design.md, "McMaster-Carr rules"). Tests and CI never contact mcmaster.com or api.mcmaster.com (mock API, local stand-in
   pages). McMaster's CAD stays in its project (git-ignored, never in My library or a global cache);
   never commit McMaster CAD. Vendor secrets live only in the OS keyring. McMaster URLs are data in
   `data/vendors.toml`.
+- Catalogs are data (`data/catalogs/*.toml`, the user's `<config>/catalogs/*.toml`), never code; the agent writes
+  only the user's folder (`catalog_save`), never Gusset's files or the project. An agentic catalog's search is one
+  agent turn with only its own tools: the background browser (`catalog/browser_server.py`: the catalog's hosts
+  only, `max_pages`, robots.txt for GussetBot, says it is GussetBot, an off-the-record profile) or the CLI's
+  WebSearch, plus `report_results`; parts it reports keep to the catalog's hosts. Tests run it with the mock CLI on
+  the local stand-in site.
 - Bought parts come from the catalog. A catalog family and its dimensions live in `data/catalog.toml`
   (bd_warehouse sizes in the generated `catalog_index.json`), never in code; a new family needs a
   representative size in `tests/catalog/test_catalog.py`.

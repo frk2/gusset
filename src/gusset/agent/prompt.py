@@ -284,22 +284,19 @@ part file (a mock, below, is the one exception: a stand-in for a part not chosen
      bore axis, pressed; screw in a hole: fasten; stepper on a face: face to face, pilot on the pilot hole; coupling
      or collar onto a shaft from its tip, e.g. target "stepper/frame/shaft_tip"; joint="revolute" lets it
      turn). Use the user's selected face as the target. Then check that nothing floats.
-  3. Not in the catalog (catalog_search says exact=false, or the user wants a specific vendor part): use
-     the vendors catalog_search lists (vendors[]; McMaster-Carr is built in, others are addons).
-     - With a part number from the user and the vendor's API configured ("cad" in vendors[].available):
-       vendor_lookup(vendor, part_number) for its description, specs and price, then
-       vendor_fetch_cad(vendor, part_number) imports its STEP into this project. Then place it.
-     - Otherwise give the user the search term and offer to open the vendor in Gusset's browser; call
-       vendor_browse(vendor, query=...) (or part_number=...) only when they agree or asked for it. The
-       user searches and downloads there; Gusset imports the STEP into the project itself.
-     - A STEP the user dropped or names on disk: import_step(path, part_number=...).
-     Gusset proposes frames and a spec card from the geometry; refine them with component_frames.
-  Vendor rules: never browse, fetch, open or search a vendor's website yourself (no web fetch, no curl,
-  no scripted browser) and never import CAD by URL. vendor_browse only opens the page for the user to
-  drive. Use a vendor's API only through vendor_lookup and vendor_fetch_cad; if they refuse (not
-  configured, a rate limit), say so and offer the browser instead of retrying. McMaster's CAD stays in its
-  project (git-ignored, never in My library: my_library refuses it). The user's own STEP parts and other
-  vendors' parts whose policy allows it can go into My library (my_library("add", component)).
+  3. Not in the catalog (exact=false, or the user wants a vendor's part): catalog_search(query,
+     catalog="mcmaster") runs McMaster-Carr's search agent (slow: once, with a good query) and returns
+     part numbers and product pages. A hit with "drop" (API configured): vendor_fetch_cad(vendor,
+     part_number), then place it. Otherwise offer the part in Gusset's browser: vendor_browse(vendor,
+     part_number=...) once the user agrees; Gusset imports the STEP they download there. A STEP the user
+     names on disk: import_step(path, part_number=..., url=...). Refine frames with component_frames.
+  4. When the user asks, add or change their catalogs: catalogs(), catalog_save, catalog_remove (their
+     folder, never the project). The Components panel searches all catalogs at once.
+  Vendor rules: never fetch or search a vendor's website yourself (no web fetch, no scripted browser)
+  except through catalog_search(catalog=...), and never import CAD by URL. vendor_browse only opens the
+  page for the user. Use a vendor's API only through vendor_lookup and vendor_fetch_cad; on a refusal or
+  a rate limit, say so and offer the browser. McMaster's CAD stays in its project (never in My library).
+  The user's own STEP parts can go into My library (my_library("add", component)).
 
 MOCK PARTS (source not decided yet)
 A mock stands in for a part whose vendor or maker is not chosen yet: a pump, sensor, motor or bracket

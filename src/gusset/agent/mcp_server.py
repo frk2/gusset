@@ -37,9 +37,11 @@ INSTRUCTIONS = (
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
     "downloaded), component_frames, my_library; a part the user designed elsewhere becomes a made part with "
-    "import_part_step; vendors (McMaster-Carr, addons): vendor_lookup and "
-    "vendor_fetch_cad through a configured vendor API, vendor_browse opens the vendor in Gusset's browser for "
-    "the user. Never browse or fetch a vendor's site yourself. A part whose source is not decided yet is a mock: "
+    "import_part_step; catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
+    "include agentic ones such as McMaster-Carr, searched by catalog_search(catalog=...) with a background browser "
+    "agent; vendors (McMaster-Carr, addons): vendor_lookup and vendor_fetch_cad through a configured vendor API, "
+    "vendor_browse opens a vendor's page in Gusset's browser for the user. Never fetch a vendor's site yourself "
+    "outside catalog_search. A part whose source is not decided yet is a mock: "
     "new_mock (PART = mock(...), plain build123d, joined at its attach points), mocks, lock_mock (to a bought "
     "component). In the Gusset app every change is staged as a task the user reviews: your first change opens it, "
     "the tools then work on its staged copy, and propose_task(title, summary, changes) shows the user a before/after "
@@ -498,18 +500,45 @@ def build_server(backend=None) -> MCPServer:
 
     # ------------------------------------------------------------------ catalog
     @server.tool(structured_output=True)
-    def catalog_search(query: str, category: str | None = None, limit: int = 10) -> dict[str, Any]:
-        """Search Gusset's built-in catalog of bought parts offline (bd_warehouse and Gusset's own
-        generators: bearings, screws, nuts, washers, heat-set inserts, O-rings, retaining rings, keys, gears,
-        sprockets, couplings, collars, shafts, NEMA steppers, T-slot and V-slot extrusions, PEM hardware, pipe,
-        flanges) and the user's My library. The query is text with parameters: "deep groove bearing 10 mm bore
-        sealed", "M4 x 12 socket head", "nema 17", "608", "2020 extrusion 300 mm". Returns ranked entries (id,
-        title, specs, choices such as length or seals, the McMaster order term as text) and "vendors": each
-        vendor's search term, what it can do now (browse; lookup/cad when its API is configured) and, for a
-        vendor whose API searches, its results. "unmatched" on a result and exact=false mean the catalog lacks
-        it: then use the vendors (see vendor_browse, vendor_lookup). category: bearing, screw, nut, washer,
-        insert, motor, extrusion, shaft, coupler, gear, ..."""
-        return call("catalog_search", query=query, category=category, limit=limit)
+    def catalog_search(query: str, category: str | None = None, limit: int = 10,
+                       catalog: str | None = None) -> dict[str, Any]:
+        """Search the catalogs of bought parts. Without catalog: Gusset's built-in parametric catalog offline
+        (bd_warehouse and Gusset's own generators: bearings, screws, nuts, washers, heat-set inserts, O-rings,
+        retaining rings, keys, gears, sprockets, couplings, collars, shafts, NEMA steppers, T-slot and V-slot
+        extrusions, PEM hardware, pipe, flanges), the user's My library and their local catalogs, plus how to run
+        each agentic catalog. The query is text with parameters: "deep groove bearing 10 mm bore sealed", "M4 x 12
+        socket head", "nema 17", "608", "2020 extrusion 300 mm". Returns ranked entries (id, title, specs, choices such
+        as length or seals, the McMaster order term as text), "vendors" (each vendor's search term and what it can do
+        now) and "catalogs". "unmatched" on a result and exact=false mean the built-in catalog lacks it. catalog=<id>
+        searches that one catalog; an agentic one (McMaster-Carr: catalog="mcmaster") runs a search agent with a
+        background browser on the vendor's site and returns parts with their part number and exact product page (it
+        takes a while; run it when the built-in catalog lacks the part or the user asks). category: bearing, screw,
+        nut, washer, insert, motor, extrusion, shaft, coupler, gear, ..."""
+        return call("catalog_search", query=query, category=category, limit=limit, catalog=catalog)
+
+    @server.tool(structured_output=True)
+    def catalogs(catalog: str | None = None) -> dict[str, Any]:
+        """The catalogs the Components panel searches (all at once, grouped by catalog): Gusset's built-in ones
+        (bd_warehouse, My library, McMaster-Carr) and the user's own, with their kind, source and settings; with
+        catalog=<id>, its whole definition and the catalog file format (schema)."""
+        return call("catalogs", catalog=catalog)
+
+    @server.tool(structured_output=True)
+    def catalog_save(catalog: str, definition: dict[str, Any], replace: bool = False) -> dict[str, Any]:
+        """Add a catalog or customize one, when the user asks: written to the user's own catalogs folder (an update
+        of Gusset never overwrites it), not to the project. definition: the catalog's fields (see catalogs(<id>)'s
+        schema): name, kind "local" ([[part]] list: title, part_number, url, specs, keywords, and component or
+        step for Drop in) or "agentic" (prompt: how to search the site; hosts: the only sites its background
+        browser may open; start_url with {query}; max_pages, results, model ...), vendor, order, enabled. For a
+        built-in catalog's id give only the fields to change (enabled=false hides it); the fields are merged into
+        the user's earlier changes unless replace=true."""
+        return call("catalog_save", catalog=catalog, definition=definition, replace=replace)
+
+    @server.tool(structured_output=True)
+    def catalog_remove(catalog: str) -> dict[str, Any]:
+        """Remove one of the user's catalogs, or the user's changes to a built-in catalog (it is as shipped again).
+        Only when the user asks."""
+        return call("catalog_remove", catalog=catalog)
 
     @server.tool(structured_output=True)
     def place(component: str, size: str | None = None, name: str | None = None, choices: dict[str, Any] | None = None,

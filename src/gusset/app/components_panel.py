@@ -1,11 +1,18 @@
-"""Components panel (Ctrl+Shift+K): search the built-in catalog and drop parts in, the vendors
+"""Components panel (Ctrl+Shift+K): search every catalog at once and drop parts in, the vendors
 (McMaster-Carr and addons: the in-app browser, their APIs), the project's imported STEP components,
 and My library.
 
-Sections, as in the agreed mockup:
+Sections, as in the agreed mockups:
 
-* BUILT-IN · PARAMETRIC · OFFLINE - ranked catalog results with size and specs, a choice (length,
-  seals) and Drop in; the top result's McMaster order term as text.
+* One group per catalog (``catalog/sources.py``), in the catalogs' order, each with its own results:
+  - BD_WAREHOUSE · BUILT-IN · PARAMETRIC · OFFLINE - ranked catalog results with size and specs, a choice
+    (length, seals) and Drop in; the top result's McMaster order term as text;
+  - MY LIBRARY and the user's local catalogs - searched as the user types; each hit drops in (a catalog entry,
+    a STEP file) or opens its exact product page;
+  - agentic catalogs (McMaster-Carr) - run when the user presses Enter, all at once, in the background: what
+    the search agent is reading, Stop, then its parts with Open ↗ (the exact product page, in Gusset's browser
+    for a vendor it has) or Drop in (the vendor's API, when configured). The catalogs the agent adds to the
+    user's folder appear without a restart.
 * One section per registered vendor (``gusset.vendors``): "Search in Gusset ↗" opens the vendor in
   the in-app browser at the search for the query (the user browses and downloads; the STEP is
   imported), the API status (Settings → Vendors) and, when the API is configured, "Get STEP" by part
@@ -26,7 +33,7 @@ import html
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QFileSystemWatcher, QSettings, QStandardPaths, Qt, QTimer, Signal
+from PySide6.QtCore import QFileSystemWatcher, QObject, QSettings, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -678,6 +685,198 @@ class VendorSection(QWidget):
             self.result_rows.append(row)
 
 
+class HitRow(QFrame):
+    """A part from a catalog other than the built-in one: Drop in (when the catalog can bring it into the
+    project: a catalog entry, a STEP file or the vendor's API) and Open (its exact product page)."""
+
+    dropRequested = Signal(dict)  # the hit
+    openRequested = Signal(dict)  # the hit
+
+    def __init__(self, hit: dict[str, Any], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.hit = hit
+        self.setObjectName("hitRow")
+        self.setStyleSheet(f"QFrame#hitRow {{ border-bottom:1px solid {BORDER_SOFT}; }} QLabel {{ background:transparent; }}")
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 4, 0, 4)
+        col.setSpacing(2)
+        specs = spec_text(hit.get("specs") or {}) if all(isinstance(v, (int, float, str)) for v in
+                                                         (hit.get("specs") or {}).values()) else ""
+        self.title = QLabel(f"<b>{html.escape(hit['title'])}</b>"
+                            + (f"&nbsp;<span style='color:{MUTE}'>{html.escape(specs)}</span>" if specs else ""))
+        self.title.setTextFormat(Qt.TextFormat.RichText)
+        self.title.setWordWrap(True)
+        self.title.setToolTip("\n".join(x for x in (hit.get("description"), hit.get("url")) if x))
+        col.addWidget(self.title)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        bits = [hit.get("part_number") or "", hit.get("description") or ""]
+        self.detail = QLabel(" · ".join(b for b in bits if b)[:200])
+        self.detail.setTextFormat(Qt.TextFormat.PlainText)
+        self.detail.setWordWrap(True)
+        self.detail.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        row.addWidget(self.detail, 1)
+        self.open = QPushButton("Open ↗")
+        self.open.setObjectName("hitOpen")
+        self.open.setToolTip(f"Open its page: {hit.get('url', '')}")
+        self.open.setVisible(bool(hit.get("url")))
+        self.open.clicked.connect(lambda: self.openRequested.emit(self.hit))
+        row.addWidget(self.open)
+        self.drop = QPushButton("Drop in")
+        self.drop.setObjectName("hitDropIn")
+        self.drop.setVisible(bool(hit.get("drop")))
+        self.drop.clicked.connect(lambda: self.dropRequested.emit(self.hit))
+        row.addWidget(self.drop)
+        col.addLayout(row)
+
+
+class CatalogGroup(QWidget):
+    """One catalog's results in the panel. An offline catalog searches as the user types; an agentic one when
+    they press Enter (or click Search), in the background, with what it is reading and its results here."""
+
+    dropRequested = Signal(dict)
+    openRequested = Signal(dict)
+    searchRequested = Signal(str)  # catalog id
+    cancelRequested = Signal(str)  # catalog id
+
+    KIND = {"library": "OFFLINE", "local": "YOUR CATALOG · OFFLINE", "agentic": "AGENTIC · PRESS ENTER"}
+
+    def __init__(self, cat, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.cat = cat
+        self.setObjectName(f"catalog_{cat.id}")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        self.header = section_label(" · ".join([cat.name.upper(), self.KIND.get(cat.kind, cat.kind.upper())]))
+        self.header.setToolTip(cat.definition.get("description", ""))
+        lay.addWidget(self.header)
+        top = QHBoxLayout()
+        self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.RichText)  # its texts are escaped HTML
+        self.status.setObjectName(f"catalogStatus_{cat.id}")
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        top.addWidget(self.status, 1)
+        self.search_button = QPushButton("Search")
+        self.search_button.setObjectName(f"catalogSearch_{cat.id}")
+        self.search_button.setToolTip(f"Search {cat.name} with a search agent in a background browser (your Claude "
+                                      "subscription)")
+        self.search_button.clicked.connect(self._search_clicked)
+        self.search_button.setVisible(cat.agentic)
+        top.addWidget(self.search_button)
+        lay.addLayout(top)
+        self.results_box = QVBoxLayout()
+        self.results_box.setSpacing(0)
+        lay.addLayout(self.results_box)
+        self.rows: list[HitRow] = []
+        self.query: str | None = None  # what the rows were found for (an offline catalog)
+        self.running = False
+        self.started = 0.0
+        self.activity = ""
+        self.ticker = QTimer(self, interval=1000)
+        self.ticker.timeout.connect(self._tick)
+        self.set_idle("")
+
+    def _search_clicked(self) -> None:
+        if self.running:
+            self.cancelRequested.emit(self.cat.id)
+        else:
+            self.searchRequested.emit(self.cat.id)
+
+    def clear(self) -> None:
+        for r in self.rows:
+            self.results_box.removeWidget(r)
+            r.hide()
+            r.deleteLater()
+        self.rows = []
+
+    def set_hits(self, hits: list[dict[str, Any]], note: str = "") -> None:
+        self.clear()
+        for hit in hits:
+            row = HitRow(hit)
+            row.dropRequested.connect(self.dropRequested)
+            row.openRequested.connect(self.openRequested)
+            self.results_box.addWidget(row)
+            if self.isVisible():
+                row.show()
+            self.rows.append(row)
+        self.set_idle(note)
+
+    def set_idle(self, text: str) -> None:
+        self.running = False
+        self.ticker.stop()
+        self.search_button.setText("Search")
+        self.status.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.status.setText(html.escape(text))  # plain text in, escaped here
+        self.status.setVisible(bool(text))
+
+    def set_running(self, activity: str = "") -> None:
+        import time
+
+        if not self.running:
+            self.started = time.monotonic()
+        self.running = True
+        self.activity = activity or self.activity or f"searching {self.cat.name}…"
+        self.search_button.setText("Stop")
+        self.ticker.start()
+        self._tick()
+
+    def _tick(self) -> None:
+        import time
+
+        secs = int(time.monotonic() - self.started)
+        self.status.setStyleSheet(f"color:{ACCENT}; font-size:11px")
+        self.status.setText(f"⟳ {html.escape(_breakable(self.activity))} · {secs} s")
+        self.status.setVisible(True)
+
+    def set_error(self, text: str) -> None:
+        self.clear()
+        self.set_idle("")
+        self.status.setStyleSheet(f"color:{ERROR}; font-size:11px")
+        self.status.setText(html.escape(text))
+        self.status.setVisible(True)
+
+
+class AgenticRun(QObject):
+    """One agentic catalog's search on a background thread; its signals reach the panel on the UI thread."""
+
+    progress = Signal(str, str)  # catalog id, what it is doing
+    finished = Signal(str, dict)  # catalog id, the result
+    failed = Signal(str, str)  # catalog id, why
+
+    def __init__(self, cat, query: str, parent: QObject | None = None):
+        super().__init__(parent)
+        from ..catalog.agentic import AgenticSearch
+
+        self.cat = cat
+        self.query = query
+        self.search = AgenticSearch(cat, query, progress=lambda text: self.progress.emit(cat.id, text))
+
+    def start(self) -> None:
+        import threading
+
+        threading.Thread(target=self._run, daemon=True, name=f"catalog-{self.cat.id}").start()
+
+    def _run(self) -> None:
+        from ..catalog.agentic import AgenticError
+
+        try:
+            out = self.search.run()
+        except AgenticError as exc:
+            if not self.search.cancelled:
+                self.failed.emit(self.cat.id, str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001 - shown in the group, never a crash
+            self.failed.emit(self.cat.id, f"{type(exc).__name__}: {exc}")
+            return
+        if not self.search.cancelled:
+            self.finished.emit(self.cat.id, out)
+
+    def cancel(self) -> None:
+        self.search.cancel()
+
+
 class ComponentsPanel(QWidget):
     """See the module docstring."""
 
@@ -691,6 +890,8 @@ class ComponentsPanel(QWidget):
     vendorSettingsRequested = Signal(str)  # vendor id
     refetchRequested = Signal(str)  # a component whose vendor model is missing
     unsubscribeRequested = Signal(str, str)  # vendor id, part number
+    hitDropRequested = Signal(dict)  # a hit of another catalog: drop it in (its "drop" says how)
+    hitOpenRequested = Signal(dict)  # a hit of another catalog: open its product page
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -738,7 +939,9 @@ class ComponentsPanel(QWidget):
         self.sections: dict[str, QWidget] = {}
 
         lay = self._section("builtin")
-        lay.addWidget(section_label("BUILT-IN · PARAMETRIC · OFFLINE"))
+        self.builtin_header = section_label("BD_WAREHOUSE · BUILT-IN · PARAMETRIC · OFFLINE")
+        self.builtin_header.setObjectName("builtinHeader")
+        lay.addWidget(self.builtin_header)
         self.empty = QLabel()  # above the results: what the search found, or why not
         self.empty.setObjectName("catalogEmpty")
         self.empty.setWordWrap(True)
@@ -753,6 +956,10 @@ class ComponentsPanel(QWidget):
         self.order.setStyleSheet(f"color:{MUTE}; font-size:11px; padding:2px 0 6px 0")
         lay.addWidget(self.order)
 
+        self.catalog_groups: dict[str, CatalogGroup] = {}  # every catalog but the built-in one, by id
+        self.runs: dict[str, AgenticRun] = {}  # agentic searches running, by catalog id
+        self.catalog_signature: tuple = ()
+        self.catalog_list: list[Any] = []
         self.notice_box = self._section("notices")
         self.notice_box.setSpacing(3)
         for v in vendors.vendors().values():
@@ -830,11 +1037,16 @@ class ComponentsPanel(QWidget):
         self.body.addStretch(1)
         self.order_default = list(self.sections)
         self.vendors_lead = False
+        self.catalog_watcher = QFileSystemWatcher(self)
+        self.catalog_watcher.directoryChanged.connect(lambda _p: self.reload_catalogs())
+        self.catalog_watcher.fileChanged.connect(lambda _p: self.reload_catalogs())
+        self.reload_catalogs()
 
         self._timer = QTimer(self, singleShot=True, interval=150)
         self._timer.timeout.connect(self.run_search)
         self.search_box.textChanged.connect(lambda _t: self._timer.start())
         self.search_box.returnPressed.connect(self.run_search)
+        self.search_box.returnPressed.connect(self.search_agentic)
 
         self.watcher = QFileSystemWatcher(self)
         self.watcher.directoryChanged.connect(self._downloads_changed)
@@ -867,16 +1079,185 @@ class ComponentsPanel(QWidget):
         if on == self.vendors_lead:
             return
         self.vendors_lead = on
+        self._apply_order()
+        for sec in self.vendor_sections.values():
+            sec.set_leading(on)
+
+    def _apply_order(self) -> None:
         names = list(self.order_default)
-        if on:
-            vend = [n for n in names if n.startswith("vendor:")]
-            names = ["notices", *vend] + [n for n in names if n not in vend and n != "notices"]
+        if self.vendors_lead:
+            lead = [n for n in names if n.startswith("catalog:") and self.catalog_groups[n[8:]].cat.agentic]
+            lead += [n for n in names if n.startswith("vendor:")]
+            names = ["notices", *lead] + [n for n in names if n not in lead and n != "notices"]
         for n in names:
             self.body.removeWidget(self.sections[n])
         for i, n in enumerate(names):
             self.body.insertWidget(i, self.sections[n])
-        for sec in self.vendor_sections.values():
-            sec.set_leading(on)
+
+    # ------------------------------------------------------------------ catalogs
+    def _catalog_files(self) -> tuple:
+        from ..catalog import sources
+
+        root = sources.user_dir()
+        try:
+            return tuple(sorted((p.name, p.stat().st_mtime_ns) for p in root.glob("*.toml")))
+        except OSError:
+            return ()
+
+    def reload_catalogs(self, force: bool = False) -> None:
+        """Read the catalogs again (Gusset's and the user's folder, which the agent writes) and lay their groups
+        out in their order. Cheap: a few small files; only a change rebuilds anything."""
+        from ..catalog import sources
+
+        sig = self._catalog_files()
+        if sig == self.catalog_signature and self.catalog_list and not force:
+            return
+        self.catalog_signature = sig
+        root = sources.user_dir()
+        watched = self.catalog_watcher.directories() + self.catalog_watcher.files()
+        if watched:
+            self.catalog_watcher.removePaths(watched)
+        if root.is_dir():
+            self.catalog_watcher.addPath(str(root))
+            for p in root.glob("*.toml"):
+                self.catalog_watcher.addPath(str(p))
+        cats = sources.catalogs(include_disabled=False)
+        self.catalog_list = cats
+        builtin = next((c for c in cats if c.kind == "builtin"), None)
+        self.sections["builtin"].setVisible(builtin is not None)
+        if builtin is not None:
+            self.builtin_header.setText(f"{builtin.name.upper()} · BUILT-IN · PARAMETRIC · OFFLINE")
+            self.builtin_header.setToolTip(builtin.definition.get("description", ""))
+        keep = {c.id for c in cats if c.kind != "builtin"}
+        for cid in list(self.catalog_groups):
+            group = self.catalog_groups[cid]
+            if cid not in keep or group.cat.definition != next(c for c in cats if c.id == cid).definition:
+                if cid in self.runs:
+                    self.runs.pop(cid).cancel()
+                self.body.removeWidget(group)
+                group.hide()
+                group.deleteLater()
+                del self.catalog_groups[cid]
+                del self.sections[f"catalog:{cid}"]
+        for c in cats:
+            if c.kind == "builtin" or c.id in self.catalog_groups:
+                continue
+            group = CatalogGroup(c)
+            group.dropRequested.connect(self.hitDropRequested)
+            group.openRequested.connect(self.hitOpenRequested)
+            group.searchRequested.connect(lambda cid: self.search_agentic([cid]))
+            group.cancelRequested.connect(self.cancel_agentic)
+            self.body.insertWidget(0, group)
+            self.catalog_groups[c.id] = group
+            self.sections[f"catalog:{c.id}"] = group
+        ordered = [("builtin" if c.kind == "builtin" else f"catalog:{c.id}") for c in cats]
+        rest = [n for n in self.order_default if n in self.sections and n not in ordered and n != "builtin"
+                and not n.startswith("catalog:")]
+        self.order_default = ordered + rest + (["builtin"] if builtin is None else [])
+        self._apply_order()
+        self._search_offline_catalogs(self.search_box.text().strip())
+        self.relayout()
+
+    def _search_offline_catalogs(self, query: str) -> None:
+        from ..catalog import sources
+
+        for group in self.catalog_groups.values():
+            cat = group.cat
+            if cat.agentic:
+                if group.running:
+                    continue
+                if not group.rows:
+                    group.set_idle(f"Press Enter to search {cat.name}" if query else
+                                   f"Type a search and press Enter: {cat.definition.get('description', '')}")
+                continue
+            if group.query == query:
+                continue  # the same search: keep the rows (and the buttons the user may be about to click)
+            group.query = query
+            try:
+                hits = sources.search_offline(cat, query, 8) if query else []
+            except Exception as exc:  # noqa: BLE001 - a broken catalog shows its error, the others go on
+                group.set_error(f"{cat.name}: {exc}")
+                continue
+            group.set_hits(hits, "" if hits or not query else "No matches")
+            group.setVisible(bool(query))
+
+    def search_agentic(self, ids: list[str] | None = None) -> None:
+        """Run the agentic catalogs (all, or ``ids``) for the search box's text, all at once, in the background.
+        A new search stops the one before it."""
+        query = self.search_box.text().strip()
+        if not query:
+            return
+        for cid, group in self.catalog_groups.items():
+            if not group.cat.agentic or (ids is not None and cid not in ids):
+                continue
+            if cid in self.runs:
+                self.runs.pop(cid).cancel()
+            run = AgenticRun(group.cat, query, self)
+            run.progress.connect(self._agentic_progress)
+            run.finished.connect(self._agentic_done)
+            run.failed.connect(self._agentic_failed)
+            self.runs[cid] = run
+            group.clear()
+            group.activity = ""
+            group.set_running(f"searching {group.cat.name} for “{query}”…")
+            run.start()
+        self.relayout()
+
+    def cancel_agentic(self, cid: str) -> None:
+        run = self.runs.pop(cid, None)
+        if run is not None:
+            run.cancel()
+        group = self.catalog_groups.get(cid)
+        if group is not None:
+            group.set_idle("Stopped.")
+        self.relayout()
+
+    def _current_run(self, cid: str) -> bool:
+        run = self.runs.get(cid)
+        return run is not None and run is self.sender()
+
+    def _agentic_progress(self, cid: str, text: str) -> None:
+        group = self.catalog_groups.get(cid)
+        if group is not None and self._current_run(cid):
+            group.set_running(text)
+            self.relayout()
+
+    def _agentic_done(self, cid: str, out: dict) -> None:
+        if not self._current_run(cid):
+            return
+        self.runs.pop(cid, None)
+        group = self.catalog_groups.get(cid)
+        if group is None:
+            return
+        hits = out.get("results") or []
+        q = out.get("query", "")
+        if hits:
+            note = f"{len(hits)} part{'s' if len(hits) != 1 else ''} for “{q}”"
+            note += " (from a search a moment ago)" if out.get("cached") else f" · {out.get('seconds', 0):g} s"
+        else:
+            why = out.get("agent_said") or "; ".join(out.get("problems") or []) or ""
+            note = f"Nothing found for “{q}”" + (f": {why}" if why else ".")
+        group.set_hits(hits, note)
+        self.relayout()
+
+    def _agentic_failed(self, cid: str, why: str) -> None:
+        if not self._current_run(cid):
+            return
+        self.runs.pop(cid, None)
+        group = self.catalog_groups.get(cid)
+        if group is not None:
+            group.set_error(why)
+        self.relayout()
+
+    def hit_rows(self, cid: str) -> list[HitRow]:
+        group = self.catalog_groups.get(cid)
+        return list(group.rows) if group is not None else []
+
+    def shutdown(self) -> None:
+        """Stop the agentic searches still running (the window is closing)."""
+        for run in list(self.runs.values()):
+            run.cancel()
+        self.runs.clear()
 
     def relayout(self) -> None:
         """Lay the sections out now (not at the next event): word-wrapped labels get their height
@@ -919,6 +1300,8 @@ class ComponentsPanel(QWidget):
     # ------------------------------------------------------------------ search
     def run_search(self) -> None:
         query = self.search_box.text().strip()
+        self.reload_catalogs()
+        self._search_offline_catalogs(query)
         for r in self.rows:
             self.results_box.removeWidget(r)
             r.hide()
@@ -936,18 +1319,18 @@ class ComponentsPanel(QWidget):
             self.empty.setText("Type what you need: a bearing, a screw, a motor, an extrusion …")
             self.order.setText("")
         elif not self.results:
-            self.empty.setText("Nothing in the built-in catalog. Search McMaster in Gusset below and download the STEP "
-                               "there, or drop a STEP here.")
+            self.empty.setText("Nothing in the built-in catalog. Press Enter to search McMaster-Carr, open it in Gusset's "
+                               "browser below and download the STEP there, or drop a STEP here.")
             self.order.setText("")
         else:
             top = self.results[0]
             if top.get("far"):
-                self.empty.setText(f"<b>Not in the built-in catalog: search McMaster in Gusset.</b> Nothing near "
-                                   f"{html.escape(top['far'])}; the nearest are listed below.")
+                self.empty.setText(f"<b>Not in the built-in catalog: press Enter to search McMaster-Carr.</b> Nothing "
+                                   f"near {html.escape(top['far'])}; the nearest are listed below.")
                 self.order.setText("")
             elif top.get("unmatched"):
                 self.empty.setText(f"No exact match ({html.escape(', '.join(top['unmatched']))}); the nearest are listed. "
-                                   "For the exact part, search McMaster in Gusset and download its STEP.")
+                                   "For the exact part, press Enter to search McMaster-Carr.")
             else:
                 self.empty.setText("")
             if not top.get("far"):

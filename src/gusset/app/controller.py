@@ -379,7 +379,7 @@ class AppController(QObject):
             if restore is not None:
                 core.set_placements(restore, redraw=False)
             core.view.Camera().Copy(saved)
-            core.view.Redraw()
+            core.redraw()
         return {"png_base64": base64.b64encode(data).decode(), "view": view, "joints": joints or {}}
 
     def diff_spec_for(self, diff: Any) -> dict[str, Any]:
@@ -431,7 +431,7 @@ class AppController(QObject):
         finally:
             core.set_diff(shown, redraw=False)
             core.view.Camera().Copy(saved)
-            core.view.Redraw()
+            core.redraw()
         changes = [{"n": g.get("pin"), "part": g.get("part"), "change": g.get("text")} for g in spec["groups"]]
         return {"png_base64": base64.b64encode(data).decode(), "view": view, "diff": spec["task"], "rev": spec["rev"],
                 "changes": changes}

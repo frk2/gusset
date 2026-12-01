@@ -7,8 +7,9 @@ import base64
 import json
 
 import pytest
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QWidget
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
@@ -23,19 +24,83 @@ def test_diff_controls_offer_the_right_modes_and_emit_changes(qtbot):
 
     bar = DiffBar()
     qtbot.addWidget(bar)
-    bar.set_scope("task")
-    assert bar.scope_buttons["task"].isChecked() and bar.mode_buttons["side"].isHidden()
-    with qtbot.waitSignal(bar.scopeChanged) as scope:
-        bar.scope_buttons["part"].click()
-    assert scope.args == ["part"]
-    bar.set_scope("part")
+    bar.set_whole_task(True)
+    assert bar.mode_buttons["side"].isHidden()
+    bar.set_whole_task(False)
     assert not bar.mode_buttons["side"].isHidden()
+    timeline = [{"v": 1, "label": "as opened"}, {"v": 2, "label": "T-1", "state": "undone"},
+                {"v": 3, "label": "T-2", "state": "current", "title": "Bigger hole"}]
+    bar.set_versions(timeline, 1, 3)
+    assert not bar.from_box.isHidden() and not bar.to_box.isHidden()
+    assert bar.from_box.itemText(1) == "v2 · T-1"
+    assert bar.from_box.itemData(1, Qt.ItemDataRole.ToolTipRole) == "undone"
+    assert bar.to_box.itemData(2, Qt.ItemDataRole.ToolTipRole) == "current · Bigger hole"
+    with qtbot.waitSignal(bar.versionsPicked) as picked:
+        bar.set_versions(timeline, 2, 3)
+        bar.from_box.setCurrentIndex(0)
+        bar.from_box.activated.emit(0)
+    assert picked.args == [1, 3]  # non-adjacent endpoints can be picked directly
+    bar.set_versions(timeline, 1, 3)
+    with qtbot.waitSignal(bar.versionsPicked) as reversed_:
+        bar.from_box.setCurrentIndex(2)
+        bar.from_box.activated.emit(2)
+    assert reversed_.args == [3, 1]  # selecting the other endpoint swaps the versions
+    bar.set_versions([], None, None)
+    assert bar.from_box.isHidden() and bar.to_box.isHidden()
     with qtbot.waitSignal(bar.modeChanged) as mode:
         bar.mode_buttons["before"].click()
     assert mode.args == ["before"] and not bar.mode_buttons["overlay"].isChecked()
     with qtbot.waitSignal(bar.contextChanged) as context:
         bar.context.setValue(25)
     assert context.args == [0.75] and bar.context_label.text() == "25 %"
+
+
+@pytest.mark.pr_ui
+def test_diff_balloons_render_with_leaders_and_follow_the_view(qtbot, evidence_dir):
+    from PySide6.QtGui import QColor
+
+    from gusset.app.theme import CURRENT
+    from gusset.app.viewer import OCCViewerWidget
+
+    w = OCCViewerWidget()
+    qtbot.addWidget(w)
+    w.resize(640, 420)
+    w.show()
+    core = w.ensure_core()
+    pins = [{"label": str(i), "text": label, "point": [0, 0, 0]}
+            for i, label in enumerate(("Hole Ø8.5 → Ø10.5", "New vent"), 1)]
+    core.set_diff({"captions": True, "pins": pins})
+    first, second = core.diff_callouts.balloons
+    assert not first.rect.intersects(second.rect)
+    assert first.anchor == second.anchor
+    path = core.render_png(evidence_dir / "diff-crowded-callouts.png", *core.window.Size())
+    img = QImage(str(path))
+    ink = QColor(CURRENT.text)
+
+    def dark_at(point):
+        x, y = round(point.x()), round(point.y())
+        return any(abs(img.pixelColor(x + dx, y + dy).lightness() - ink.lightness()) < 15
+                   for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)))
+
+    for balloon in (first, second):
+        assert dark_at(balloon.rect.center() + (balloon.rect.topLeft() - balloon.rect.center()) * 0.8)
+        # Between the balloon and its feature, the native overlay has drawn the leader.
+        edge = balloon.tail() * 0.45 + balloon.anchor * 0.55
+        assert dark_at(edge)
+
+    core.move_camera(core.view.Pan, 26, 0)
+    moved = core.diff_callouts.balloons
+    assert moved[0].anchor.x() - first.anchor.x() == pytest.approx(26, abs=1)
+    w.resize(450, 360)
+    ratio = w.devicePixelRatioF()
+    qtbot.waitUntil(lambda: core.window.Size() == (round(450 * ratio), round(360 * ratio)))
+    assert core.diff_callouts.balloons[0].anchor != moved[0].anchor
+    assert len(core.diff_callouts.balloons) == 2
+    core.set_diff(None)
+    assert not core.diff_callouts.balloons
+    core.set_diff({"captions": True, "pins": pins})
+    w.close()  # release an active overlay with the native view
+    assert w.core is None
 
 
 def run_turn(qtbot, w, text: str, timeout: int = 120000) -> None:
@@ -101,14 +166,15 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     # 2. View diff: the part in place, the assembly see-through, the pins; the modes and Space
     w.task_action("diff", "T-1/bracket")
     core = w.viewer.core
-    assert w.diff is not None and w.diff_bar.isVisible() and w.diff_side.isVisible()
+    assert w.diff is not None and w.diff_bar.isVisible()
+    assert w.findChild(QWidget, "diffSide") is None
     assert core.diff_spec["part"] == "bracket" and core.diff_spec["mode"] == "overlay"
     assert w.controller.previewing  # the open task's staged project is the scene
     assert not any(core.context.IsDisplayed(core.ais[n]) for n, i in core.items.items() if i.source == "bracket")
     assert all(core.ais[n].Transparency() == pytest.approx(0.85, abs=0.01) for n, i in core.items.items()
                if i.source != "bracket")
     assert [p["label"] for p in core.diff_spec["pins"]] == ["1"]
-    assert w.diff_side.changes.isHidden()
+    assert len(core.diff_callouts.balloons) == 1
     capture_window(w, w.viewer, evidence_dir / "diff-viewer-overlay.png")
     w.diff_bar.mode_buttons["side"].click()
     assert core.diff_spec["mode"] == "side"
@@ -153,16 +219,22 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     assert [(v["v"], v["label"], v["state"]) for v in timeline] == [(1, "as opened", "applied"), (2, "T-1", "current")]
     qtbot.waitUntil(lambda: "Versions: bracket v1 → v2" in w.tasks_panel.detail_text(), timeout=10000)
 
-    # 5. ⇄ Versions on the selected part: v1 → v2 with the timeline beside the view
+    # 5. ⇄ Versions on the selected part: v1 → v2 with both version pickers in the top bar
     qtbot.waitUntil(lambda: not w.controller.previewing, timeout=10000)
     w.viewer.select_body("bracket")
     qtbot.waitUntil(lambda: w.versions_button.isEnabled(), timeout=5000)
     w.versions_button.click()
     qtbot.waitUntil(lambda: w.diff is not None and w.diff.get("b") == 2, timeout=60000)
-    assert w.diff["a"] == 1 and "v1 → v2" in w.diff_bar.title.text()
-    assert w.diff_side.versions.count() == 2 and "T-1" in w.diff_side.versions.item(0).text()
-    assert w.diff_side.changes.item(0).text() == "1  hole Ø8.5 → Ø12.5"
+    assert w.diff["a"] == 1 and "Diff bracket" in w.diff_bar.title.text()
+    assert w.diff_bar.from_box.currentData() == 1 and w.diff_bar.to_box.currentData() == 2
+    assert "T-1" in w.diff_bar.to_box.currentText()
+    assert [balloon.text for balloon in core.diff_callouts.balloons] == ["1 · hole Ø8.5 → Ø12.5"]
     capture_window(w, w.viewer, evidence_dir / "diff-versions.png")
+    box = w.diff_bar.from_box
+    box.setCurrentIndex(box.findData(2))
+    box.activated.emit(box.currentIndex())
+    qtbot.waitUntil(lambda: w.diff["a"] == 2 and w.diff["b"] == 1, timeout=60000)
+    assert [b.text for b in core.diff_callouts.balloons] == ["1 · hole Ø12.5 → Ø8.5"]
 
     # 6. the agent's render_view(diff=...) draws the same diff; versions and part_diff read the timeline
     out = w.controller.call_tool("render_view", {"view": "iso", "width": 480, "height": 320, "diff": "bracket"})

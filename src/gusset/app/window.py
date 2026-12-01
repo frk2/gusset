@@ -34,6 +34,7 @@ from ..assembly import joins, pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
 from ..vendors.base import ORIGIN_IN_APP, VendorError
+from ..versions import version_spec
 from . import motion
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
@@ -42,7 +43,7 @@ from .bridge_panels import SelectionBar
 from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
 from .diff_view import STYLE as DIFF_STYLE
-from .diff_view import DiffBar, DiffSide, version_spec
+from .diff_view import DiffBar
 from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
@@ -227,15 +228,7 @@ class MainWindow(QMainWindow):
         vlayout.addWidget(self.diff_bar)
         vlayout.addWidget(sel_row)
         vlayout.addWidget(self.mate_bar)
-        view_row = QWidget()
-        hlayout = QHBoxLayout(view_row)
-        hlayout.setContentsMargins(0, 0, 0, 0)
-        hlayout.setSpacing(0)
-        hlayout.addWidget(self.viewer, 1)
-        self.diff_side = DiffSide()
-        self.diff_side.hide()
-        hlayout.addWidget(self.diff_side)
-        vlayout.addWidget(view_row, 1)
+        vlayout.addWidget(self.viewer, 1)
         self.diff: dict[str, Any] | None = None  # the diff shown in the viewer: part, task or versions, mode
         self._build_diff_wiring(viewport)
 
@@ -1827,19 +1820,15 @@ class MainWindow(QMainWindow):
         bar.modeChanged.connect(self.set_diff_mode)
         bar.contextChanged.connect(self._set_diff_context)
         bar.versionsPicked.connect(lambda a, b: self.diff and self.show_part_diff(self.diff["part"], a=a, b=b))
-        bar.scopeChanged.connect(self._diff_scope)
-        self.diff_side.partClicked.connect(lambda part: self.diff and self.show_part_diff(
-            part, task=self.diff.get("task"), rev=self.diff.get("rev")))
         bar.markupRequested.connect(self._diff_markup)
         bar.exitRequested.connect(self.exit_diff)
-        self.diff_side.versionClicked.connect(self._diff_version_clicked)
         flip = QShortcut(QKeySequence(Qt.Key.Key_Space), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         flip.activated.connect(self.flip_diff)
         leave = QShortcut(QKeySequence(Qt.Key.Key_Escape), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         leave.activated.connect(lambda: self.diff and self.exit_diff())
 
     def show_versions(self, name: str | None = None) -> None:
-        """⇄ Versions: the shown part's last change in the viewer's diff mode, with its version timeline."""
+        """⇄ Versions: the shown part's last change, with the version pickers in the diff bar."""
         name = name or self.process_panel.property("item")
         item = self.items.get(name or "")
         if not item or item.get("kind") != "part":
@@ -1856,8 +1845,6 @@ class MainWindow(QMainWindow):
         tasks = self.controller.tasks
         if service is None or self.viewer.core is None:
             return
-        store = service.versions
-        timeline = store.timeline(part) if store is not None else []
         if task:
             try:
                 spec = tasks.diff_spec(task, part, rev)
@@ -1871,9 +1858,10 @@ class MainWindow(QMainWindow):
             what = "the project → staged" if open_task else "before → after"
             self._enter_diff({"part": part, "task": task, "rev": spec.get("rev"), "a": None, "b": None,
                               "scope": "part"}, spec,
-                             f"<b>Diff {html_escape(part)}</b> · {task} rev {spec.get('rev')}: {what}", timeline, then)
+                             f"<b>Diff {html_escape(part)}</b> · {task} rev {spec.get('rev')}: {what}", [], then)
             return
-        if store is None or (len(timeline) < 2 and a is None):
+        store = service.versions
+        if store is None or (len(store.timeline(part)) < 2 and a is None):
             self.statusBar().showMessage(f"{part} has one version so far: when a change is applied to it, its "
                                          "versions and their diffs appear here", 8000)
             return
@@ -1882,8 +1870,9 @@ class MainWindow(QMainWindow):
         def done(raw: dict[str, Any]) -> None:
             spec = version_spec(raw, provenance)
             va, vb = raw["before"], raw["after"]
-            title = (f"<b>Diff {html_escape(part)}</b> · v{va['v']} → v{vb['v']}"
-                     + (f" ({html_escape(str(vb.get('label')))})" if vb.get("label") else ""))
+            title = f"<b>Diff {html_escape(part)}</b>"
+            if not spec["groups"]:
+                title += " · No shape change"
             self._enter_diff({"part": part, "task": None, "rev": None, "a": va["v"], "b": vb["v"]}, spec, title,
                              store.timeline(part), then)
 
@@ -1912,18 +1901,6 @@ class MainWindow(QMainWindow):
         self._enter_diff({"part": None, "task": task, "rev": spec["rev"], "a": None, "b": None, "scope": "task"},
                          spec, f"<b>Diff {html_escape(task)}</b> rev {spec['rev']} · {what}", [], then)
 
-    def _diff_scope(self, scope: str) -> None:
-        """The bar's Part and Whole task, on a task's diff."""
-        d = self.diff
-        if d is None or not d.get("task") or scope == d.get("scope"):
-            return
-        if scope == "task":
-            self.show_task_diff(d["task"], d.get("rev"))
-            return
-        parts = (d.get("spec") or {}).get("parts") or []
-        if parts:
-            self.show_part_diff(d.get("last_part") or parts[0]["name"], task=d["task"], rev=d.get("rev"))
-
     def _enter_diff(self, state: dict[str, Any], spec: dict[str, Any], title: str,
                     timeline: list[dict[str, Any]], then=None) -> None:
         core = self.viewer.core
@@ -1936,23 +1913,12 @@ class MainWindow(QMainWindow):
         if mode == "side" and state.get("scope") == "task":
             mode = "overlay"  # side by side is for one part
         context = (self.diff or {}).get("context", 1.0 - self.diff_bar.context.value() / 100.0)
-        last = state.get("part") or (self.diff or {}).get("last_part")
-        self.diff = dict(state, mode=mode, context=context, spec=spec, last_part=last)
+        self.diff = dict(state, mode=mode, context=context, spec=spec)
         self.diff_bar.set_title(title)
         self.diff_bar.set_mode(mode)
-        self.diff_bar.set_scope(state.get("scope"))
+        self.diff_bar.set_whole_task(state.get("scope") == "task")
         self.diff_bar.set_versions(timeline, state.get("a"), state.get("b"))
-        if state.get("scope") == "task":
-            self.diff_side.set_parts(spec.get("parts") or [])
-        else:
-            self.diff_side.set_versions(timeline, state.get("a"), state.get("b"))
-        noted = bool(state.get("task"))
-        legend = "Green: added · red: removed."
-        if noted:
-            legend += " Numbers match the report. ? means no agent note."
-        self.diff_side.set_changes(None if noted else spec.get("groups", []), legend)
         self.diff_bar.show()
-        self.diff_side.setVisible(not noted or self.diff_side.versions.count() > 0)
         self.viewer.clear_selection()
         self._apply_diff(fit=True)
         self.statusBar().showMessage("Diff: Space flips before and after, Esc or Exit diff returns to the model", 6000)
@@ -1987,16 +1953,6 @@ class MainWindow(QMainWindow):
             self.diff["context"] = transparency
             self._apply_diff()
 
-    def _diff_version_clicked(self, v: int) -> None:
-        if self.diff is None:
-            return
-        service = self.controller.project_service
-        prev = service.versions.previous(self.diff["part"], v) if service and service.versions else None
-        if prev is None:
-            self.statusBar().showMessage(f"v{v} is {self.diff['part']}'s first version", 5000)
-            return
-        self.show_part_diff(self.diff["part"], a=prev, b=v)
-
     def _diff_markup(self) -> None:
         """Mark up the diff: on an open task's diff, changes to that task; otherwise a new request."""
         tasks = self.controller.tasks
@@ -2007,13 +1963,12 @@ class MainWindow(QMainWindow):
         core = self.viewer.core
         self.diff = None
         self.diff_bar.hide()
-        self.diff_side.hide()
         if core is not None:
             core.set_diff(None, redraw=False)
             cam = getattr(self, "_diff_camera", None)
             if cam is not None:
                 core.view.Camera().Copy(cam)
-            core.view.Redraw()
+            core.redraw()
 
     def _save_auto_apply(self, on: bool) -> None:
         QSettings("Gusset", "Gusset").setValue("agent/auto_apply", bool(on))

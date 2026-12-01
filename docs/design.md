@@ -980,12 +980,13 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **Diff mode in the viewer** (`app/diff_view.py`, `ViewerCore.set_diff`). From a report's View diff, a Tasks
   tab version link, or ⇄ Versions on the view bar (the selected part): the part where the assembly puts it,
   the rest of the assembly one see-through grey and not pickable (the Assembly slider, 15 % by default), and
-  the pins. Overlay (after, added green, removed red and see-through), Side by side, Before and After (Space
-  flips them; Esc exits). The side list shows the part's versions (click one to compare it with the one
-  before, or pick any two in the bar). Task diffs overlay the report's numbers and brief note text on the model
-  instead of listing changes on the side. One note gets one callout even if it describes a pattern of features.
-  Standalone version comparisons still list the measured changes. Mark up works on the diff: marks pick
-  faces of the part's shown build. Clicking a report picture opens that part's diff straight into markup.
+  the change balloons. Overlay (after, added green, removed red and see-through), Side by side, Before
+  and After (Space flips them; Esc exits). In Versions, pick any two versions in the top bar. Versions
+  and task diffs share the same viewport and short, opaque callouts. A version comparison shows one
+  measured caption per change group. A task shows one caption per report note, or `?` and the measured
+  change when no note matches. Balloons move away from crowded points with arrows back to the change.
+  Mark up works on the diff: marks pick faces of the part's shown build. Clicking a report picture
+  opens that part's diff straight into markup.
 - **The whole-task diff** (`taskdiff.py`, `ViewerCore.set_diff` with `bodies`). `propose_task` also compares the
   assembly before and after the task (the solver's results): joints and fasteners added, removed or changed (a
   joint's moved values name what moves with it, "shaft_spin: angle 0 → 90° (moves shaft, knob)"), instances
@@ -994,14 +995,13 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   assembly put each instance before and after (`scene`). Notes with `part: "assembly"` (or naming an instance)
   are numbered after the parts' notes, as the card numbers them; a change takes the number of the note that names
   its joint or one of its instances, then the notes left in order, else "?" (Unexplained when the agent wrote
-  assembly notes). Components are diffed like parts. **Diff** (the card or the Tasks tab, or Whole task on
-  a task's part diff) shows every part the task touched where the assembly puts it, with its own diff colouring and
-  a dashed outline naming it (its versions once applied), the instances added (green), removed (red) or moved (in
+  assembly notes). Components are diffed like parts. **Diff** (the card or the Tasks tab) shows every
+  part the task touched where the assembly puts it, with its own diff colouring and a dashed outline naming it (its versions once applied), the instances added (green), removed (red) or moved (in
   place; Before shows where they were, the overlay a see-through red where a move is far), numbered callouts at
   the matching assembly changes, and the rest of the assembly dimmed (the Assembly slider). Overlay, Before and
-  After (Space); side by side is for one part. The side list shows the task's parts (click one for its own diff)
-  while the model carries the short notes. Marks pick the diffed parts' faces. `render_view(diff="T-n")` draws it, in the
-  app and the standalone server (`python -m gusset.render PROJECT --task T-n`).
+  After (Space); side by side is for one part. The viewer has no inner sidebar or part navigation.
+  Open a specific part's diff from its View diff link in the report. Marks pick the diffed parts' faces.
+  `render_view(diff="T-n")` draws it in the app and the standalone server (`python -m gusset.render PROJECT --task T-n`).
 - **Later.** A feature list from the builders themselves (sheet flanges, machined setups) could name more changes
   than round holes and bosses.
 

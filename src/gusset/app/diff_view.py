@@ -1,20 +1,7 @@
-"""The viewer's diff mode: the bar above the viewport and the side list of versions and changes.
-
-A part diff shows one part where the assembly puts it, the rest of the assembly see-through and not pickable,
-added material in green and removed material in red, with a numbered pin on each change
-(``ViewerCore.set_diff``). The bar switches between Overlay, Side by side, Before and After (Space flips
-Before and After), sets how much of the assembly shows, marks up the view and exits. The side list shows the
-part's versions (pick any two) and the changes with their pins.
-
-A task's diff can show one part or the whole task (the bar's Part and Whole task): every part the task touched,
-before and after, each in a dashed outline naming it, the instances the assembly added, removed or moved, the rest
-of the assembly dimmed, and brief callouts numbered as in the report. Its side list shows the task's parts
-(click one for its own diff); the notes are on the model.
-"""
+"""Controls shared by task diffs and part-version comparisons."""
 
 from __future__ import annotations
 
-import html
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -23,24 +10,15 @@ from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QSlider,
     QToolButton,
-    QVBoxLayout,
     QWidget,
 )
-
-from ..versions import version_spec  # noqa: F401 - the window builds version diffs with it
-from .theme import DISABLED, MUTE, WARN
 
 MODES = (("overlay", "Overlay"), ("side", "Side by side"), ("before", "Before"), ("after", "After"))
 STYLE = """
 QWidget#diffBar { background: $accent_tint; border-bottom: 1px solid $accent_soft; }
 QWidget#diffBar QLabel { background: transparent; font-size: 12px; }
-QWidget#diffSide { background: $surface_alt; border-left: 1px solid $border_soft; }
-QWidget#diffSide QLabel { font-size: 11px; color: $mute; }
-QListWidget#diffVersions, QListWidget#diffChanges { background: $surface; border: 1px solid $border_soft; font-size: 12px; }
 """
 
 
@@ -50,7 +28,6 @@ class DiffBar(QWidget):
     modeChanged = Signal(str)
     contextChanged = Signal(float)  # how see-through the rest of the assembly is (0 solid .. 1 hidden)
     versionsPicked = Signal(int, int)  # from, to
-    scopeChanged = Signal(str)  # part or task: one part of a task, or the whole task
     markupRequested = Signal()
     exitRequested = Signal()
 
@@ -63,27 +40,17 @@ class DiffBar(QWidget):
         self.title = QLabel("")
         self.title.setObjectName("diffTitle")
         layout.addWidget(self.title)
-        self.scope_group = QButtonGroup(self)
-        self.scope_group.setExclusive(True)
-        self.scope_buttons: dict[str, QToolButton] = {}
-        for key, text in (("part", "Part"), ("task", "Whole task")):
-            btn = QToolButton(text=text, checkable=True, objectName=f"diffScope_{key}")
-            btn.clicked.connect(lambda _=False, k=key: self.scopeChanged.emit(k))
-            self.scope_group.addButton(btn)
-            self.scope_buttons[key] = btn
-            layout.addWidget(btn)
-        self.scope_buttons["part"].setToolTip("The part alone, in place")
-        self.scope_buttons["task"].setToolTip("Every part the task touched and its assembly changes; the rest dimmed")
         self.from_box = QComboBox(objectName="diffFrom")
         self.to_box = QComboBox(objectName="diffTo")
         self.arrow = QLabel("→")
-        for box in (self.from_box, self.to_box):
+        for box, name in ((self.from_box, "Before version"), (self.to_box, "After version")):
+            box.setAccessibleName(name)
             box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-            box.setMinimumContentsLength(9)
+        self._versions: tuple[int | None, int | None] = (None, None)
         for w in (self.from_box, self.arrow, self.to_box):
             layout.addWidget(w)
-        self.from_box.activated.connect(self._picked)
-        self.to_box.activated.connect(self._picked)
+        self.from_box.activated.connect(lambda _: self._picked(self.from_box))
+        self.to_box.activated.connect(lambda _: self._picked(self.to_box))
         layout.addSpacing(10)
         self.mode_group = QButtonGroup(self)
         self.mode_group.setExclusive(True)
@@ -95,6 +62,7 @@ class DiffBar(QWidget):
             self.mode_buttons[key] = btn
             layout.addWidget(btn)
         self.mode_buttons["overlay"].setChecked(True)
+        self.mode_buttons["overlay"].setToolTip("Green is added material. Red is removed material.")
         self.mode_buttons["before"].setToolTip("Space flips Before and After")
         layout.addSpacing(10)
         layout.addWidget(QLabel("Assembly"))
@@ -124,122 +92,43 @@ class DiffBar(QWidget):
     def set_title(self, text: str) -> None:
         self.title.setText(text)
 
-    def set_scope(self, scope: str | None) -> None:
-        """Part or Whole task, for a task's diff; hidden for a diff between two versions. Side by side is for one
-        part."""
-        for key, btn in self.scope_buttons.items():
-            btn.setVisible(scope is not None)
-            btn.setChecked(key == scope)
-        self.mode_buttons["side"].setVisible(scope != "task")
+    def set_whole_task(self, on: bool) -> None:
+        self.mode_buttons["side"].setVisible(not on)
 
     def set_versions(self, versions: list[dict[str, Any]], a: int | None, b: int | None) -> None:
         """Version pickers (hidden for a task's diff, whose two sides are the project and the staged copy)."""
+        self._versions = a, b
         shown = a is not None and b is not None and len(versions) > 1
         for box, pick in ((self.from_box, a), (self.to_box, b)):
             box.blockSignals(True)
             box.clear()
             for v in versions:
-                box.addItem(f"v{v['v']} · {v.get('label', '')}", v["v"])
+                label = v.get("label")
+                details = [f"v{v['v']}", "opened" if label == "as opened" else label]
+                box.addItem(" · ".join(x for x in details if x), v["v"])
+                state = v.get("state")
+                tooltip = " · ".join(x for x in (
+                    state if state in ("current", "undone") else None,
+                    v.get("title"), str(v.get("when") or "")[:16].replace("T", " "),
+                ) if x)
+                box.setItemData(box.count() - 1, tooltip, Qt.ItemDataRole.ToolTipRole)
             if pick is not None:
                 box.setCurrentIndex(max(0, box.findData(pick)))
             box.blockSignals(False)
+            details = box.currentData(Qt.ItemDataRole.ToolTipRole)
+            box.setToolTip(" · ".join(x for x in (box.accessibleName(), box.currentText(), details) if x))
             box.setVisible(shown)
         self.arrow.setVisible(shown)
 
-    def _picked(self, *_: Any) -> None:
+    def _picked(self, changed: QComboBox) -> None:
         a, b = self.from_box.currentData(), self.to_box.currentData()
-        if a is not None and b is not None and a != b:
-            self.versionsPicked.emit(int(a), int(b))
-
-
-class DiffSide(QWidget):
-    """Navigation beside the viewport, plus the change list for standalone version comparisons."""
-
-    versionClicked = Signal(int)
-    partClicked = Signal(str)  # a whole-task diff's part: show its own diff
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setObjectName("diffSide")
-        self.setFixedWidth(230)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(4)
-        self.versions_label = QLabel("VERSIONS")
-        layout.addWidget(self.versions_label)
-        self.versions = QListWidget(objectName="diffVersions")
-        self.versions.itemClicked.connect(self._clicked)
-        layout.addWidget(self.versions, 2)
-        self.hint = QLabel("Click a version to compare it with the one before; pick any two above.")
-        self.hint.setWordWrap(True)
-        layout.addWidget(self.hint)
-        self.changes_label = QLabel("CHANGES")
-        layout.addWidget(self.changes_label)
-        self.changes = QListWidget(objectName="diffChanges")
-        self.changes.setWordWrap(True)
-        layout.addWidget(self.changes, 3)
-        self.legend = QLabel("")
-        self.legend.setWordWrap(True)
-        self.legend.setTextFormat(Qt.TextFormat.RichText)
-        layout.addWidget(self.legend)
-
-    def _clicked(self, item: QListWidgetItem) -> None:
-        data = item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(data, str):
-            self.partClicked.emit(data)
-        elif data is not None:
-            self.versionClicked.emit(int(data))
-
-    def set_parts(self, parts: list[dict[str, Any]]) -> None:
-        """A whole-task diff: the parts the task touched in the list where a part's versions go."""
-        self.versions_label.setText("PARTS")
-        self.versions.clear()
-        for p in parts:
-            item = QListWidgetItem(p["label"])
-            item.setData(Qt.ItemDataRole.UserRole, p["name"])
-            item.setToolTip(f"Show {p['name']}'s own diff")
-            self.versions.addItem(item)
-        self.versions_label.setVisible(bool(parts))
-        self.versions.setVisible(bool(parts))
-        self.hint.setText("Click a part to see its own diff.")
-        self.hint.setVisible(bool(parts))
-
-    def set_versions(self, versions: list[dict[str, Any]], a: int | None, b: int | None) -> None:
-        self.versions_label.setText("VERSIONS")
-        self.hint.setText("Click a version to compare it with the one before; pick any two above.")
-        self.versions.clear()
-        for v in reversed(versions):
-            mark = "  ◀ after" if v["v"] == b else ("  ◀ before" if v["v"] == a else "")
-            state = {"current": " · current", "undone": " · undone"}.get(v.get("state"), "")
-            item = QListWidgetItem(f"v{v['v']}  {v.get('label', '')}{state}{mark}\n{v.get('title', '')}")
-            item.setData(Qt.ItemDataRole.UserRole, v["v"])
-            item.setToolTip(f"{v.get('title', '')} · {str(v.get('when', ''))[:16].replace('T', ' ')}")
-            if v.get("state") == "undone":
-                from PySide6.QtGui import QBrush, QColor
-
-                item.setForeground(QBrush(QColor(DISABLED)))
-            self.versions.addItem(item)
-        self.versions_label.setVisible(bool(versions))
-        self.versions.setVisible(bool(versions))
-        self.hint.setVisible(len(versions) > 1)
-
-    def set_changes(self, groups: list[dict[str, Any]] | None, legend: str) -> None:
-        self.setFixedWidth(176 if groups is None else 230)
-        self.legend.setText(f'<span style="color:{MUTE}">{html.escape(legend)}</span>' if legend else "")
-        self.changes_label.setVisible(groups is not None)
-        self.changes.setVisible(groups is not None)
-        self.changes.clear()
-        if groups is None:
-            return  # task notes are drawn on the model
-        for g in groups:
-            pin = str(g.get("pin", "?"))
-            where = f"{g['part']}: " if g.get("part") else ""
-            item = QListWidgetItem(f"{pin}  {where}{g.get('text', '')}")
-            if pin == "?":
-                from PySide6.QtGui import QBrush, QColor
-
-                item.setForeground(QBrush(QColor(WARN)))
-            self.changes.addItem(item)
-        if not groups:
-            self.changes.addItem(QListWidgetItem("No change in the part's shape"))
-
+        if a == b:  # picking the opposite endpoint reverses the comparison
+            old_a, old_b = self._versions
+            if changed is self.from_box:
+                b = old_a
+            else:
+                a = old_b
+        for box, v in zip((self.from_box, self.to_box), self._versions, strict=True):
+            box.setCurrentIndex(box.findData(v))  # keep the bar in sync with the view until the diff is ready
+        if a is not None and b is not None and (a, b) != self._versions:
+            self.versionsPicked.emit(a, b)

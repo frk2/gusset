@@ -140,7 +140,9 @@ runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
 - **Pushes to `main`** run full checkout verification for affected platforms and the full installer checks
   for affected installers. Shared app and dependency changes select both installers. A change confined to
   a platform's packaging inputs selects that installer only. Source-test changes do not build installers.
-- **Tags matching `v*` and manual runs** build and test both installers. Only these events can create a
+- **Manually running CI** (`gh workflow run ci.yml --ref <branch>`) runs full checkout verification on
+  both platforms without building installers.
+- **Tags matching `v*` and manual Release runs** build and test both installers. Only these events can create a
   draft release. Ordinary documentation changes skip builds, and unclassified paths are treated as shared.
   If the Git comparison is unavailable, CI checks both platforms using the profile for that event,
   without building a PR wheel unless a dependency change is confirmed.

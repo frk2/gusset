@@ -175,10 +175,12 @@ def test_reopen_offers_the_refetch_of_a_gitignored_model(qtbot, plate_project, m
     # not downloaded is a state, not a build error: amber in the tree, no error in the checks, still listed,
     # still joined and counted in the DOF, left out of the interference checks
     item = w.items[comp]
-    assert item["missing_model"] and "does not build" not in w.tree.tag_of(comp)
-    assert "model not downloaded" in w.tree.tag_of(comp)
     inst = next(i for i in w.assembly["instances"] if i["source"] == comp)
+    assert item["missing_model"] and "does not build" not in w.tree.instance_text(inst["name"])
+    assert "model not downloaded · 12345A678 · Re-fetch in Components" in w.tree.instance_text(inst["name"])
     assert inst["ok"] and inst["missing_model"] and inst["name"] in w.tree.instance_rows
+    w.tree.setCurrentItem(w.tree.instance_rows[inst["name"]])
+    assert w.process_panel.property("item") == comp
     assert w.assembly["summary"]["errors"] == 0 and w.assembly["floating"] == []
     assert w.assembly["dof"]["total"] == dof and all(j.get("status") == "ok" for j in w.assembly["joints"])
     assert "✗" not in w.bottom_tabs.tabText(1)

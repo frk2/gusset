@@ -98,7 +98,7 @@ def test_window_refreshes_stale_stock_on_start_and_rebuilds(qtbot, maker_dir, se
     w = open_window(qtbot, project, count=6)
     qtbot.waitUntil(lambda: not w.stock.running, timeout=30000)  # the start's attempt failed: offline
     assert w.stock.last["stock"]["oshcut"]["offline"]  # the status bar said so; the build's line followed it
-    w.tree.setCurrentItem(w.tree.rows["motor_bracket"])
+    w.tree.setCurrentItem(w.tree.instance_rows["motor_bracket"])
     head = w.process_panel.header.text()
     assert "catalog not downloaded" in head and 'href="stock:refresh:oshcut"' in head
     assert any(f["rule"] == "assembly.frame_moved" for f in w.assembly["findings"])
@@ -121,7 +121,7 @@ def test_window_refreshes_stale_stock_on_start_and_rebuilds(qtbot, maker_dir, se
         assert w.isEnabled()  # never blocks the window
     qtbot.waitUntil(lambda: "motor_bracket" in w.process_panel.stock_notes, timeout=60000)
     assert "is now 2 mm (was 2.032 mm)" in w.statusBar().currentMessage()
-    w.tree.setCurrentItem(w.tree.rows["motor_bracket"])
+    w.tree.setCurrentItem(w.tree.instance_rows["motor_bracket"])
     assert "stock changed: OSH Cut" in w.process_panel.header.text()
     capture_window(w, w.viewer, evidence_dir / "ui-stock-gauge-changed.png")
     assert w.act_refresh_stock.text() == "Refresh all maker stock"

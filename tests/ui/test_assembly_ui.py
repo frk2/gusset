@@ -55,21 +55,49 @@ def _face_ref(w, instance, index):
     return ref
 
 
-def test_tree_lists_instances_and_joints(qtbot, demo_project, fake_cli, evidence_dir):
+@pytest.mark.pr_ui
+def test_tree_lists_parts_and_joints_without_axes_by_default(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: bool(w.tree.joint_rows), timeout=30000)
+    assert w.tree.topLevelItemCount() == 2
+    assert [w.tree.topLevelItem(i).text(0).split()[0] for i in range(2)] == ["PARTS", "JOINTS"]
     assert set(w.tree.instance_rows) == {"base_plate", "bearing", "shaft", "knob", "bracket", "screw_1", "screw_2",
                                         "knob_set_screw"}
+    assert set(w.tree.rows) == {"handle"} and w.tree.parts_root.childCount() == 9
     assert "grounded" in w.tree.instance_text("base_plate") and "MACHINED" in w.tree.instance_text("base_plate")
+    assert "✓ DFM" in w.tree.instance_text("bracket") and "OSH Cut" in w.tree.instance_text("bracket")
     assert "BOUGHT" in w.tree.instance_text("screw_2") and "screw_m5x12" in w.tree.instance_text("screw_2")
+    w.tree.setCurrentItem(w.tree.instance_rows["screw_2"])
+    assert [ref["id"] for ref in w.controller.selection] == ["screw_2/body"]
+    assert w.process_panel.property("item") == "screw_m5x12"
     text = w.tree.joint_text("shaft_spin")
     assert "REVOLUTE" in text and "bearing ↔ shaft" in text and "0°" in text
     assert "FASTEN" in w.tree.joint_text("fasten_screw_1")
-    assert "1 DOF" in w.tree.assembly_root.text(0) and "(7)" in w.tree.joints_root.text(0)
-    assert set(w.viewer.core.glyphs) == {j["name"] for j in w.assembly["joints"]}  # axes drawn for every joint
+    assert "1 DOF" in w.tree.parts_root.text(0) and "(7)" in w.tree.joints_root.text(0)
+    assert not w.glyph_button.isChecked() and not w.viewer.core.glyphs
+    w.glyph_button.click()
+    assert w.glyph_button.isChecked() and set(w.viewer.core.glyphs) == set(w.tree.joint_rows)
+    w.glyph_button.click()
+    assert not w.glyph_button.isChecked() and not w.viewer.core.glyphs
     # the viewer shows the instances where the joints put them
     assert _pos(w, "bearing") == [0, 0, 2] and _pos(w, "knob") == [0, 0, 42] and _pos(w, "bracket") == [-40, 0, 8]
     capture_window(w, w.viewer, evidence_dir / "ui-assembly.png")
+
+
+@pytest.mark.pr_ui
+def test_parts_remain_accessible_when_assembly_fails(qtbot):
+    from gusset.app.panels import ModelTree
+
+    tree = ModelTree()
+    qtbot.addWidget(tree)
+    items = [{"name": "plate", "kind": "part", "ok": True}, {"name": "motor", "kind": "component", "ok": True}]
+    tree.set_model(items, {"ok": False, "error": "assembly.py failed\nTraceback"})
+    assert "assembly error" in tree.parts_root.text(0) and tree.joints_root.isHidden()
+    assert tree.parts_root.child(0).toolTip(0) == "assembly.py failed\nTraceback"
+    assert set(tree.rows) == {"plate", "motor"}
+    with qtbot.waitSignal(tree.itemActivated_) as activated:
+        tree.setCurrentItem(tree.rows["motor"])
+    assert activated.args == ["motor"]
 
 
 def agent_ready(qtbot, w) -> None:
@@ -278,7 +306,7 @@ def test_undo_redo_refreshes_every_panel(qtbot, demo_project, fake_cli, evidence
     assert "knob" not in w.assembly["floating"]
 
     # a part edit: the DFM panel shows the part as it is after each step
-    w.tree.setCurrentItem(w.tree.rows["bracket"])
+    w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
     assert w.process_panel.property("item") == "bracket"
     vol = w.items["bracket"]["metrics"]["volume"]
     w.controller.run_async(w.controller.service.edit_part, "bracket", find="sm.hole(8.5, at=(0, 18), on=wall)",

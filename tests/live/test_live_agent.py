@@ -70,7 +70,7 @@ def test_live_sheet_bracket_is_dfm_clean_with_dxf(qtbot, demo_project, evidence_
     part = w.items[name]
     (evidence_dir / "agent-live-bracket.json").write_text(json.dumps(part, indent=1, default=str), encoding="utf-8")
     (evidence_dir / "agent-live-bracket.py").write_text((demo_project / "parts" / f"{name}.py").read_text(encoding="utf-8"), encoding="utf-8")
-    w.tree.setCurrentItem(w.tree.rows[name])
+    w.tree.setCurrentItem(w.tree.instance_rows.get(name) or w.tree.rows[name])  # placed, or not in the assembly
     w.viewer.core.fit_to([name])
     capture_window(w, w.viewer, evidence_dir / "agent-live-bracket.png")
     assert part["ok"], part.get("error")
@@ -116,7 +116,7 @@ def test_live_tube_handle_is_dfm_clean_with_bend_table(qtbot, demo_project, evid
     part = w.items[name]
     (evidence_dir / "agent-live-tube.json").write_text(json.dumps(part, indent=1, default=str), encoding="utf-8")
     (evidence_dir / "agent-live-tube.py").write_text((demo_project / "parts" / f"{name}.py").read_text(encoding="utf-8"), encoding="utf-8")
-    w.tree.setCurrentItem(w.tree.rows[name])
+    w.tree.setCurrentItem(w.tree.instance_rows.get(name) or w.tree.rows[name])  # placed, or not in the assembly
     w.viewer.core.fit_to([name])
     capture_window(w, w.viewer, evidence_dir / "agent-live-tube.png")
     assert part["ok"], part.get("error")

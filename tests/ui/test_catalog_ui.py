@@ -261,12 +261,18 @@ def test_catalogs_search_at_once_grouped_with_drop_in_and_open(qtbot, plate_proj
     assert hit.open.isVisible() and not hit.drop.isVisible()  # no McMaster API here: opened, not dropped in
     assert_panel_reflows(panel)
     capture_window(w, w.viewer, evidence_dir / "ui-catalogs-grouped.png")
-    # Open: the exact product page in Gusset's browser (the stand-in), where the user downloads the STEP
+    # Open: the exact product page in Gusset's browser, where the user downloads the STEP (the browser itself
+    # loading pages is test_vendor_browser.py's; no Qt WebEngine here, so this probe leaves no GL state behind)
+    opened_pages = []
+    w.open_vendor_browser = lambda vendor, **kw: opened_pages.append((vendor, kw))  # the window's own, recorded
     hit.open.click()
-    browser = w.vendor_browsers["mcmaster"]
-    qtbot.waitUntil(lambda: browser.current_url() == "https://www.mcmaster.com/12345A678/"
-                    and not browser.view.page().isLoading(), timeout=30000)
-    w.components_dock.raise_()
+    del w.open_vendor_browser  # the real method again (only this instance attribute was set)
+    assert opened_pages == [("mcmaster", {"url": "https://www.mcmaster.com/12345A678/"})]
+    from gusset.vendors.base import VendorError
+
+    with pytest.raises(VendorError, match="not a page of McMaster-Carr"):
+        w.open_vendor_browser("mcmaster", url="https://example.com/12345A678/")
+    assert "mcmaster" not in w.vendor_browsers
     # Drop in from the user's catalog: its built-in entry, with the seals the catalog chose
     w.last_placed = None
     panel.hit_rows("shop_bin")[1].drop.click()

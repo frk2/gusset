@@ -1,14 +1,14 @@
 """The maker in the UI: the tree and process panel show each part's maker, the maker chip opens the
-maker dialog (every maker ranked with its DFM there) and "Use <maker>" switches it as one undoable
-step; Settings → Manufacturers lists the makers and edits the Homegrown shop."""
+maker dialog (every maker ranked with its DFM there) and "Use <maker>" asks the agent to switch it (a
+shortcut task); Settings → Manufacturers lists the makers and edits the Homegrown shop."""
 
 import shutil
 
 import pytest
 
 from gusset.app.capture import capture_window
-from tests.conftest import MAKER_FIXTURES
-from tests.ui.helpers import open_window
+from tests.conftest import MAKER_FIXTURES, read_log
+from tests.ui.helpers import approve_task, open_window
 
 pytestmark = pytest.mark.gl
 
@@ -24,6 +24,7 @@ def test_tree_and_panel_show_the_maker(qtbot, demo_project, fake_cli):
 
 def test_maker_dialog_ranks_and_switches(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
     w.tree.setCurrentItem(w.tree.rows["bracket"])
     with qtbot.waitSignal(w.process_panel.makerChangeRequested, timeout=2000):
         w.process_panel._on_link("maker:change")
@@ -43,7 +44,11 @@ def test_maker_dialog_ranks_and_switches(qtbot, demo_project, fake_cli, evidence
     row = names.index("RMFG")
     dlg.table.selectRow(row)
     assert dlg.use.isEnabled() and dlg.use.text() == "Use RMFG"
-    dlg.use.click()
+    dlg.use.click()  # a shortcut: the agent switches the maker in a task, applied when approved
+    approve_task(qtbot, w, timeout=120000)
+    log = read_log(fake_cli)[-1]
+    assert log["prompt"].startswith("Make bracket with RMFG")
+    assert [c["tool"] for c in log["tool_calls"]] == ["set_maker", "dfm", "propose_task"]
     qtbot.waitUntil(lambda: (w.items["bracket"].get("provenance") or {}).get("maker") == "rmfg", timeout=60000)
     assert 'by="rmfg"' in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")
     w.tree.setCurrentItem(w.tree.rows["bracket"])

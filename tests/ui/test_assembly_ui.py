@@ -1,5 +1,6 @@
 """Assembly UI: instances and joints in the tree, the Mate flow, joint sliders and animation,
-joint glyphs, and DOF / interference results that highlight when clicked."""
+joint glyphs, and DOF / interference results that highlight when clicked. Mate and Keep pose are
+shortcuts: the mock CLI makes the change in a task, which the test approves."""
 
 import shutil
 
@@ -8,8 +9,8 @@ import pytest
 from gusset import topology
 from gusset.app.capture import capture_window
 from gusset.geometry import indexed_map
-from tests.conftest import REPO
-from tests.ui.helpers import click_point, open_window
+from tests.conftest import REPO, read_log
+from tests.ui.helpers import approve_task, click_point, open_window
 
 pytestmark = pytest.mark.gl
 
@@ -53,9 +54,21 @@ def test_tree_lists_instances_and_joints(qtbot, demo_project, fake_cli, evidence
     capture_window(w, w.viewer, evidence_dir / "ui-assembly.png")
 
 
-def test_joint_slider_poses_and_writes_the_value(qtbot, demo_project, fake_cli, evidence_dir):
+def agent_ready(qtbot, w) -> None:
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+
+
+def shortcut_of(fake_cli) -> dict:
+    import json
+
+    prompt = read_log(fake_cli)[-1]["prompt"]
+    return json.loads(prompt.split("<gusset-shortcut>", 1)[1].split("</gusset-shortcut>", 1)[0])
+
+
+def test_joint_slider_poses_and_keep_pose_asks_the_agent(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: "shaft_spin" in w.joints_panel.sliders, timeout=30000)
+    agent_ready(qtbot, w)
     w.bottom_tabs.setCurrentWidget(w.joints_panel)
     knob_pin = _point(w, "knob", (12.99, 7.5, 6))  # a grip hole of the knob, off the axis
     w.joints_panel.drag("shaft_spin", "angle", 90, release=False)
@@ -65,11 +78,32 @@ def test_joint_slider_poses_and_writes_the_value(qtbot, demo_project, fake_cli, 
     assert "angle=0" in (demo_project / "assembly.py").read_text(encoding="utf-8")
     w.viewer.core.fit_to(["shaft", "knob", "bearing", "base_plate"])
     capture_window(w, w.viewer, evidence_dir / "ui-joint-slider-90.png")
-    # release: the value goes into assembly.py and the assembly re-solves
+    # release: still only the view; the row offers Keep pose and Reset
     w.joints_panel.drag("shaft_spin", "angle", 90, release=True)
+    keep, reset = w.joints_panel.keep_buttons["shaft_spin"], w.joints_panel.reset_buttons["shaft_spin"]
+    assert keep.isVisible() and reset.isVisible() and keep.isEnabled()
+    assert "angle=0" in (demo_project / "assembly.py").read_text(encoding="utf-8")
+    capture_window(w, w.viewer, evidence_dir / "ui-joint-keep-pose.png")
+    # Reset: back to the value in assembly.py
+    reset.click()
+    assert w.joints_panel.sliders["shaft_spin"]["angle"].value() == 0 and not keep.isVisible()
+    assert _point(w, "knob", (12.99, 7.5, 6)) == pytest.approx(knob_pin, abs=1e-3)
+    # Keep pose: a shortcut; the agent sets the value in a task, and approving it writes assembly.py
+    w.joints_panel.drag("shaft_spin", "angle", 90, release=True)
+    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
+        keep.click()
+    assert not keep.isEnabled()  # the agent is working
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=120000)
+    sc = shortcut_of(fake_cli)
+    assert sc == {"shortcut": "pose", "tool": "set_joint_value", "args": {"name": "shaft_spin", "angle": 90}}
+    assert [c["tool"] for c in read_log(fake_cli)[-1]["tool_calls"]] == ["set_joint_value", "check_assembly",
+                                                                          "propose_task"]
+    assert "angle=0" in (demo_project / "assembly.py").read_text(encoding="utf-8")
+    task = approve_task(qtbot, w)
+    assert task["title"] == "Keep pose: shaft_spin at angle 90°"
     qtbot.waitUntil(lambda: "90°" in w.tree.joint_text("shaft_spin"), timeout=30000)
     assert "angle=90" in (demo_project / "assembly.py").read_text(encoding="utf-8")
-    assert w.joints_panel.sliders["shaft_spin"]["angle"].value() == 90
+    assert w.joints_panel.sliders["shaft_spin"]["angle"].value() == 90 and not w.joints_panel.posed("shaft_spin")
     assert w.assembly["summary"]["errors"] == 0
 
 
@@ -105,6 +139,7 @@ def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     (demo_project / "assembly.py").write_text(text, encoding="utf-8")
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: bool(w.assembly) and "knob" in w.assembly["floating"], timeout=30000)
+    agent_ready(qtbot, w)
     assert "floating" in w.tree.instance_text("knob")
     # selecting two faces on one component offers no mate
     click_point(w, "base_plate", (25, 0, 8))
@@ -119,7 +154,18 @@ def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     assert "shaft · face 2 (cylinder)" in w.mate_bar.text() and "knob · face 28 (cylinder)" in w.mate_bar.text()
     capture_window(w, w.viewer, evidence_dir / "ui-mate-bar.png")
     w.mate_bar.choose("rigid")
+    # Mate is a shortcut: the agent adds the joint in a task; the project changes when it is approved
     w.mate_bar.button.click()
+    qtbot.waitUntil(lambda: not w.session.busy and w.controller.tasks.open_id is not None, timeout=120000)
+    sc = shortcut_of(fake_cli)
+    assert sc["shortcut"] == "mate" and sc["tool"] == "add_joint" and sc["args"]["type"] == "rigid"
+    assert {sc["args"]["a"]["component"], sc["args"]["b"]["component"]} == {"shaft", "knob"}
+    assert "<gusset-selection>" in read_log(fake_cli)[-1]["prompt"]
+    assert "knob_rigid" not in (demo_project / "assembly.py").read_text(encoding="utf-8")
+    assert "Mate: rigid joint" in w.agent.transcript_text()
+    capture_window(w, w.viewer, evidence_dir / "ui-mate-task.png")
+    task = approve_task(qtbot, w)
+    assert task["title"].startswith("Mate: rigid joint")
     qtbot.waitUntil(lambda: "knob_rigid" in w.tree.joint_rows, timeout=30000)
     assert 'ASSEMBLY.rigid("knob_rigid", face("shaft", 2,' in (demo_project / "assembly.py").read_text(encoding="utf-8")
     assert "knob" not in w.assembly["floating"] and _pos(w, "knob") == [0, 0, 40]
@@ -181,12 +227,14 @@ def test_undo_redo_refreshes_every_panel(qtbot, demo_project, fake_cli, evidence
     (demo_project / "assembly.py").write_text(text, encoding="utf-8")
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: bool(w.assembly) and "knob" in w.assembly["floating"], timeout=30000)
+    agent_ready(qtbot, w)
     floating_checks = w.assembly_panel.toPlainText()
 
-    # Mate: the knob onto the shaft, then undo and redo it
+    # Mate (a task the agent stages and the test approves): the knob onto the shaft, then undo and redo it
     w.controller.set_selection([_face_ref(w, "shaft", 2), _face_ref(w, "knob", 28)])
     w.mate_bar.choose("rigid")
     w.mate_bar.button.click()
+    approve_task(qtbot, w, timeout=120000)
     qtbot.waitUntil(lambda: "knob_rigid" in w.tree.joint_rows, timeout=30000)
     assert "knob" not in w.assembly["floating"]
     w.act_undo.trigger()
@@ -212,8 +260,10 @@ def test_undo_redo_refreshes_every_panel(qtbot, demo_project, fake_cli, evidence
     qtbot.waitUntil(lambda: w.items["bracket"]["metrics"]["volume"] > vol, timeout=60000)
     assert w.process_panel.toPlainText() == edited
 
-    # an assembly edit from the joint slider: undo puts the slider back
+    # an assembly edit from the joint slider's Keep pose (a task): undo puts the slider back
     w.joints_panel.drag("shaft_spin", "angle", 90, release=True)
+    w.joints_panel.keep_buttons["shaft_spin"].click()
+    approve_task(qtbot, w, timeout=120000)
     qtbot.waitUntil(lambda: "90°" in w.tree.joint_text("shaft_spin"), timeout=30000)
     w.act_undo.trigger()
     qtbot.waitUntil(lambda: "0°" in w.tree.joint_text("shaft_spin") and "90°" not in w.tree.joint_text("shaft_spin"),

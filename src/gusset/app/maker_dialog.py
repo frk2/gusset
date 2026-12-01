@@ -2,8 +2,8 @@
 
 ``MakerDialog`` (the maker chip's "Change…" in the process panel) ranks every maker for the part:
 it builds the part at each one in staging (``ProjectService.compare_makers``) and shows a row per
-maker with its stock, tooling, DFM there, how a price is had and its lead time; "Use <maker>"
-rewrites the part's ``made(by=...)`` as one undoable step (``set_maker``). For OSH Cut and RMFG,
+maker with its stock, tooling, DFM there, how a price is had and its lead time; "Use <maker>" is a
+shortcut: the agent rewrites the part's ``made(by=...)`` (``set_maker``) in a task the user reviews. For OSH Cut and RMFG,
 "Check live" asks the maker itself (``maker_quote``: its DFM findings and a price per lead time;
 the first time it asks whether this project may send geometry there) and "Prepare cart…" puts the
 project's parts in a cart at the maker and opens its page, where the user checks out (Gusset never
@@ -18,9 +18,10 @@ stock is refreshed on start) and edits the Homegrown shop: the user's machines f
 from __future__ import annotations
 
 import html
+from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -133,9 +134,13 @@ class MakerDialog(QDialog):
 
     COLUMNS = ("Maker", "Verdict", "DFM there", "Stock", "Its tooling / machines", "Notes", "Price", "Lead time")
 
+    useRequested = Signal(str, str, str)  # part, maker id, maker name: the window asks the agent (a shortcut)
+
     def __init__(self, controller, part: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("makerDialog")
+        # whether the agent can take the change now, and why not (the window sets it)
+        self.agent_ready: Callable[[], tuple[bool, str]] = lambda: (True, "")
         self.controller = controller
         self.part = part
         self.rows: list[dict[str, Any]] = []
@@ -265,7 +270,9 @@ class MakerDialog(QDialog):
         if live:
             self.cart.setText(f"Prepare {r['name']} cart…")
         self.use.setText(f"Use {r['name']}")
-        self.use.setEnabled(not r.get("current") and makes)
+        ok, why = self.agent_ready()
+        self.use.setEnabled(not r.get("current") and makes and ok)
+        self.use.setToolTip(f"Ask the agent to make {self.part} with {r['name']} (a task you approve)" if ok else why)
         self.show_detail(r["maker"])
 
     # ------------------------------------------------------------------ live
@@ -417,11 +424,11 @@ class MakerDialog(QDialog):
         return self.rows[rows[0].row()] if rows else None
 
     def _use(self) -> None:
+        """A shortcut: the agent switches the maker in a task the user reviews."""
         r = self.selected()
-        service = self.controller.service
-        if r is None or service is None:
+        if r is None:
             return
-        self.controller.run_async(service.set_maker, self.part, r["maker"], busy=f"Switching to {r['name']}…")
+        self.useRequested.emit(self.part, r["maker"], r["name"])
         self.accept()
 
 

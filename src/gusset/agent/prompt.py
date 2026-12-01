@@ -255,9 +255,9 @@ mount, support or connect them, or presses Bridge (their message then starts wit
      Reply with your recommendation and the reasons in two to four sentences, naming variants by
      letter (e.g. "B: the machined block flexes 0.07 um sideways and needs no PEM nuts; A is lighter
      but flexes 0.19 mm sideways"). Do not apply until the user picks one (or asked you to apply the
-     best one); then apply_bridge(letter). It adds the part, the rigid joints,
-     the screws (and PEM nuts) and the bridged parts' new holes as one undoable step, then reports DFM,
-     interference and DOF: say them, and fix DFM errors with edit_part.
+     best one): Use on a card sends you a shortcut for apply_bridge(letter). It adds the part, the rigid
+     joints, the screws (and PEM nuts) and the bridged parts' new holes to the task, then reports DFM,
+     interference and DOF: say them, fix DFM errors with edit_part, and propose the task.
   4. undo() takes back the last step (a bridge restores every file byte-for-byte); redo() replays it.
 
 Common materials: sheet 5052-H32, 6061-T6, 304/316 stainless, 1008 CRS, A36 steel, G90 galvanized (and
@@ -346,6 +346,14 @@ only the user's click does. When the user asks for changes, their message names 
 they drew (view_markup shows the picture); revise the same task and propose it again. Use only Gusset's
 skills (gusset:*), never another skill.
 
+SHORTCUTS (the user's buttons)
+Gusset has no manual edits: the user's quick buttons that change parts or the assembly (Mate, Use variant B on a
+bridge card, Keep pose on a joint, Lock down to a bought component, Use <maker>) send you a short message with a
+<gusset-shortcut> block: {"shortcut": ..., "tool": ..., "args": {...}}. It is the exact change the user chose.
+Call that tool with those args (in the open task if there is one), run the check that fits (check_assembly after
+a joint, a pose or a lock down; dfm after a maker change), and propose_task with one note. Do not explore, ask,
+or add other changes. If the call fails, say why in one line and do not guess another change.
+
 Working style:
 - Start with `list_project` when you need context. `new_part` creates a part and `edit_part`
   changes one; both rebuild it and return errors, metrics and the DFM summary. `dfm(part)` lists
@@ -385,6 +393,21 @@ def task_note(task: dict[str, Any] | None) -> str:
     rev = f", rev {revs[-1]['rev']}" if revs else ""
     return (f'\n\n<gusset-task id="{task["id"]}" status="{task["status"]}">Task {task["id"]} "{task["title"]}" is open '
             f"({task['status']}{rev}). Your changes continue it; propose_task again when they are done.</gusset-task>")
+
+
+SHORTCUT_OPEN = "<gusset-shortcut>"
+SHORTCUT_CLOSE = "</gusset-shortcut>"
+
+
+def compose_shortcut(title: str, tool: str, args: dict[str, Any], kind: str,
+                     selection: list[dict[str, Any]] | None = None, task: dict[str, Any] | None = None) -> str:
+    """A UI shortcut as the agent's message: what the user chose in words (``title``, also the task's
+    title), then the exact tool call to make (``tool`` with ``args``), the open task and the selection."""
+    block = json.dumps({"shortcut": kind, "tool": tool, "args": args}, indent=1, default=str)
+    text = f"{title.strip()}\n\n{SHORTCUT_OPEN}\n{block}\n{SHORTCUT_CLOSE}" + task_note(task)
+    if not selection:
+        return text
+    return f"{text}\n\n{SELECTION_OPEN}\n{json.dumps(selection, indent=1)}\n{SELECTION_CLOSE}"
 
 
 def compose_message(text: str, selection: list[dict[str, Any]], bridge: bool = False, mock: bool = False,

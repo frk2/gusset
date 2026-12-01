@@ -23,6 +23,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
 | Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
+| No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, Import STEP, Undo/Redo, Revert to and settings stay direct. Decided with Faraz on 2026-11-30; see "UI shortcuts". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators) and vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. The agent never browses a vendor's site. See "Vendors" and "McMaster-Carr rules". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
@@ -280,12 +281,14 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
 The UI's tree lists the instances (tag, source, grounded/floating) and a Joints section
 (type, component A ↔ B, value). Selecting faces or edges on two components shows a **Mate**
 bar that suggests the joint type (two round faces: revolute; two planes: rigid; two spheres:
-ball; two lines: linear; a library screw and a hole: fasten) and adds it. The bottom area
+ball; two lines: linear; a library screw and a hole: fasten); its Mate button is a shortcut that asks the
+agent to add it (see "UI shortcuts"). The bottom area
 has tabs: Process / DFM, **Assembly checks** (DOF and every check's findings; clicking one
 highlights its faces or components, and a motion collision poses the joint where it hits)
-and **Joints** (a slider per joint value that poses the viewport at once and writes the
-value into `assembly.py` on release, and an Animate toggle that sweeps the joint over its
-limits). The viewer draws each joint's axis or frame as a glyph.
+and **Joints** (a slider per joint value that poses the viewport at once, and an Animate toggle that sweeps
+the joint over its limits). A slider only poses the view: a joint shown away from its value in `assembly.py`
+gets **Keep pose** (a shortcut: the agent sets the value in a task) and **Reset**. The viewer draws each
+joint's axis or frame as a glyph.
 
 Agent tools: `list_assembly`, `joint_frames(component)`, `add_component`, `add_joint`,
 `edit_joint`, `set_joint_value`, `remove`, `fasten`, `check_assembly` and `export_bom`;
@@ -298,9 +301,9 @@ fires every check.
 
 Select two or more bodies/faces, choose Bridge. The agent proposes 2–3 variants
 on different processes (default process from the parts being joined), previews
-each as a ghost with mass and stiffness, and on apply adds the new made part,
-rigid joints, fasteners from the catalog, then runs DFM, interference and DOF
-checks. One undoable history step.
+each as a ghost with mass and stiffness. **Use** on a card is a shortcut: the agent applies that
+variant in a task (the new made part, rigid joints, fasteners from the catalog, then DFM,
+interference and DOF checks), and the user's Approve makes it one undoable history step.
 
 ## Bridge and history (M4)
 
@@ -358,6 +361,10 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
 - **Ghosts**: hovering a variant card draws its part translucent in its process colour, its
   screws grey and the bridged parts' new holes orange; clicking pins it; `render_view(ghost="A")`
   renders it.
+- **Use** on a card sends the agent a shortcut for `apply_bridge(letter, bridge)`. The agent's call opens a
+  task (or joins the open one); a task's sandbox takes a copy of the proposals made on the project
+  (`adopt_bridge_proposals`), so a variant proposed before the task opened applies there. While the agent works
+  the cards' Use is off.
 - **Apply** (`apply_bridge`): checks that the touched files did not change since the proposal,
   writes the new part, the bridged parts' changes, new screw components and `assembly.py` in one
   history transaction, rebuilds, and rolls everything back if any file fails to run. Then it
@@ -367,8 +374,8 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
 - **Thread engagement**: a fastened library screw whose overlap with another component is a ring
   inside its major diameter (a tapped hole) is reported as info, not interference.
 - **Undo and the UI**: which variant of a proposal is applied is read from the history (the apply
-  step records the proposal's id), so undoing an apply makes every card appliable again and redo marks
-  it applied. After any rebuild the DFM panel shows the current build of its part or clears, and the
+  step records the proposal's id; a task step lists the variants its sandbox applied in `info.bridges`), so
+  undoing it makes every card usable again and redo marks it applied. Rejecting the task does the same. After any rebuild the DFM panel shows the current build of its part or clears, and the
   selection forgets components that no longer exist.
 - **History** (`history.py`): every change is one step of `.gusset/history/log.json` with each
   file's bytes before and after (`blobs/<sha256>`); a step can span several files (a bridge
@@ -724,7 +731,7 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   process, else the first maker that makes it in that material.
 - **UI.** The tree shows "OSH Cut · 5052-H32 · 1.6 mm"; the process panel's maker chip ("OSH Cut ▾")
   opens the maker dialog (a row per maker with verdict, stock, tooling or machines, DFM there, price
-  mode, lead time and notes; "Use <maker>" switches it, one undoable step); Settings -> Manufacturers
+  mode, lead time and notes; "Use <maker>" is a shortcut: the agent calls `set_maker` in a task); Settings -> Manufacturers
   lists the makers with their data, each maker's stock (Stock tab) and edits the Homegrown shop. The BOM has a maker column, groups made parts by maker and names the maker that presses
   PEM hardware.
 - **Agent tools**: `makers`, `compare_makers`, `set_maker`, `maker_stock(action, maker, user_asked)`,
@@ -805,9 +812,10 @@ gear pump not chosen yet, on the 2020 rail and driven by the NEMA 17 through the
   - *Bought*: Lock down lists the project's bought components with their size against the mock's (largest side
     to largest side) and maps each attach point to a frame of the chosen one (same names preselected); "Find a
     part…" opens Components searched for the description (drop it in or import its STEP, then Lock down again).
-    `lock_mock(part, component, frame_map)` makes every instance of the mock an instance of the component,
-    renames the frames in its joints, removes the mock's file and reports each instance's size change, as one
-    history step (undo brings the mock back). Joints on a mock's faces or edges, not its named frames, are
+    The dialog's choice is a shortcut: the agent calls `lock_mock(part, component, frame_map)` in a task, which
+    makes every instance of the mock an instance of the component, renames the frames in its joints, removes
+    the mock's file and reports each instance's size change; approved, it is one history step (undo brings the
+    mock back). Joints on a mock's faces or edges, not its named frames, are
     refused.
   - *Made*: the agent compares makers for the process, the user picks, and the agent rewrites the file as
     `made(by=..., process=...)` through the builder with the same `FRAMES`, so the joints hold; from then on it
@@ -821,6 +829,37 @@ until the user approves.
 
 Tool calls in the Agent chat start collapsed to their name and status. Click a call to see its
 arguments and a result preview, or click again to collapse it.
+
+### UI shortcuts (no manual edits)
+
+Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is a task,
+and the user's quick buttons are shortcuts to the agent, not edits of their own. Decided with Faraz on
+2026-11-30.
+
+| Button | Shortcut message | The agent's call |
+|---|---|---|
+| Mate (Mate bar, selection bar) | "Mate: rigid joint shaft · face 2 ↔ knob · face 28" + the two picks | `add_joint(type, a, b)`, or `fasten(screw, hole)` |
+| Use on a bridge variant card | "Use bridge variant B: …" | `apply_bridge(variant, bridge)` |
+| Keep pose (Joints tab) | "Keep pose: shaft_spin at angle 90°" | `set_joint_value(name, …)` |
+| Lock down… → bought component | "Lock down the mock pump to gear_pump" | `lock_mock(part, component, frame_map)` |
+| Use <maker> (maker dialog) | "Make bracket with RMFG" | `set_maker(part, maker)` |
+
+- **The message** (`compose_shortcut` in `agent/prompt.py`): the first line says what the user chose and
+  titles the task; a `<gusset-shortcut>` block gives the exact call, `{"shortcut", "tool", "args"}`; then the
+  open task's note and the selection, as in any request. The system prompt and the `gusset:gusset-task` skill
+  tell the agent to make exactly that call, run the check that fits (`check_assembly`, or `dfm` after a maker
+  change), propose the task with one note and reply in one line, without exploring or adding changes.
+- **Review.** A shortcut task is reviewed like any task: Approve, Change or Reject, or the auto-apply switch.
+  With a task already open, the shortcut joins it and the agent proposes it again.
+- **No agent.** Without a signed-in `claude` CLI, or while the agent's turn runs, the shortcut buttons (and
+  Bridge and Mock…, which already ask the agent) are off, with the reason as a tooltip. Nothing falls back to
+  writing files directly.
+- **Stays direct.** Drop in (catalog, this project, My library), Import STEP (a file, a vendor download,
+  Fetch, Re-fetch), Undo, Redo, Revert to and the settings (maker consent, Homegrown machines, Vendors, stock,
+  auto-apply) act at once, as one history step where they change files. Moving a joint slider or animating
+  it changes nothing.
+- Without the app (the standalone MCP server) there is no UI and no tasks: an external agent's tools apply
+  directly, as before.
 
 - **Opening** (`src/gusset/tasks.py`). The first tool call of a turn that would change the project
   opens task `T-<n>`, titled after the user's request. Every agent tool except the read-only ones,
@@ -851,8 +890,8 @@ arguments and a result preview, or click again to collapse it.
   **Change**, **Reject**, **Diff** and **Preview**. Approve, Change and Reject wait until
   the agent's turn ends. A card shown during a turn moves below the agent's reply.
 - **Preview.** While a task is open, the viewport shows the sandbox's builds. A banner says "Previewing
-  T-n … not applied" and has a Show project / Preview T-n toggle. The UI acts on the shown project, so
-  an edit made while previewing joins the task.
+  T-n … not applied" and has a Show project / Preview T-n toggle. The UI's direct actions (Drop in,
+  Import STEP) act on the shown project, so one made while previewing joins the task.
 - **Apply.** Only the user's click applies a task, or the auto-apply switch (off by default). Apply
   first checks that no file the task touches changed in the project since it opened. It then writes the
   staged files as one history step (`kind="task"`, titled `T-n: <title>`), rebuilds, and rolls back if

@@ -17,6 +17,7 @@ support part.
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import json
 import re
@@ -682,15 +683,46 @@ class BridgeToolsMixin:
         self._emit_bridge("applied", report)
         return report
 
-    def sync_bridge_applied(self) -> dict[str, str | None]:
-        """Which variant of each proposal is applied now, read from the history (an undone apply
-        is not applied; redo applies it again). Updates the proposals and tells the listeners."""
+    def adopt_bridge_proposals(self, other: Any) -> None:
+        """Take a copy of ``other``'s proposals (a task's sandbox from the project's): a variant proposed
+        before the task opened can be applied in it. Their files and bases are the project's, which the
+        sandbox starts from."""
+        src, st = other._bridge, self._bridge
+        with src["lock"]:
+            props = copy.deepcopy(src["proposals"])
+            order, nxt = list(src["order"]), src["next"]
+        with st["lock"]:
+            for pid in order:
+                if pid not in st["proposals"]:
+                    st["proposals"][pid] = props[pid]
+                    st["order"].append(pid)
+            st["next"] = max(st["next"], nxt)
+
+    def applied_bridges(self) -> list[list[str]]:
+        """The bridge variants applied (and not undone) in this project's history, as [uid, letter]."""
+        return sorted([list(k) for k in self._live_bridges()])
+
+    def _live_bridges(self) -> set[tuple[str, str]]:
         try:
             steps = self.history.steps()
         except Exception:  # noqa: BLE001 - an unreadable log: nothing is applied
             steps = []
-        live = {(s["info"].get("uid"), s["info"].get("variant")) for s in steps
-                if s.get("applied") and s.get("kind") == "bridge" and (s.get("info") or {}).get("uid")}
+        live: set[tuple[str, str]] = set()
+        for s in steps:
+            info = s.get("info") or {}
+            if not s.get("applied"):
+                continue
+            if s.get("kind") == "bridge" and info.get("uid"):
+                live.add((info["uid"], info.get("variant")))
+            elif s.get("kind") == "task":  # a task that applied a variant in its sandbox
+                live.update((uid, letter) for uid, letter in info.get("bridges") or [])
+        return live
+
+    def sync_bridge_applied(self) -> dict[str, str | None]:
+        """Which variant of each proposal is applied now, read from the history (an undone apply
+        is not applied; redo applies it again; a task step counts the variants it applied). Updates
+        the proposals and tells the listeners."""
+        live = self._live_bridges()
         state: dict[str, str | None] = {}
         for pid, prop in self._bridge["proposals"].items():
             state[pid] = None

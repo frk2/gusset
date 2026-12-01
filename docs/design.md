@@ -843,7 +843,9 @@ gear pump not chosen yet, on the 2020 rail and driven by the NEMA 17 through the
     makes every instance of the mock an instance of the component, renames the frames in its joints, removes
     the mock's file and reports each instance's size change; approved, it is one history step (undo brings the
     mock back). Joints on a mock's faces or edges, not its named frames, are
-    refused.
+    refused. A rigid joint the mock did not have to say how it is held must say it once the part is bought: that
+    is an error the lock down adds, so the agent fixes it in the task (`edit_joint(join=...)`) or, when how it
+    is held is the user's call, asks before the task can be approved ("No change with errors").
   - *Made*: the agent compares makers for the process, the user picks, and the agent rewrites the file as
     `made(by=..., process=...)` through the builder with the same `FRAMES`, so the joints hold; from then on it
     is an ordinary made part with its maker's DFM and quotes.

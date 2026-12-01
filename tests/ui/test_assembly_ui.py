@@ -220,27 +220,25 @@ def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     assert "knob_rigid" not in (demo_project / "assembly.py").read_text(encoding="utf-8")
     assert "Mate: rigid joint" in w.agent.transcript_text()
     capture_window(w, w.viewer, evidence_dir / "ui-mate-task.png")
+    # the Mate as picked puts both frames at the faces' starts: the shaft's last 2 mm run into the knob and nothing
+    # clamps it. Gusset refuses to propose a change with errors, so the agent fixes them in the task, then proposes
+    calls = read_log(fake_cli)[-1]["tool_calls"]
+    assert [c["tool"] for c in calls] == ["add_joint", "check_assembly", "propose_task", "edit_joint",
+                                          "check_assembly", "propose_task"]
+    refused = str(calls[2]["result"])
+    assert calls[2]["is_error"] and "adds errors" in refused
+    assert "knob and shaft overlap" in refused and "names no clamp" in refused
+    assert not calls[-1]["is_error"]
     task = approve_task(qtbot, w)
     assert task["title"].startswith("Mate: rigid joint")
+    assert [c["what"] for c in task["revisions"][-1]["assembly"]["notes"]][-1] == (
+        "knob_rigid: knob lifted 2 mm, clamped by knob_set_screw")
     qtbot.waitUntil(lambda: "knob_rigid" in w.tree.joint_rows, timeout=30000)
     text = (demo_project / "assembly.py").read_text(encoding="utf-8")
-    assert 'ASSEMBLY.rigid("knob_rigid", face("shaft", 4,' in text and "join=clamped()" in text
-    assert "knob" not in w.assembly["floating"] and _pos(w, "knob") == [0, 0, 40]
-    # clamped by nothing yet: the joint's row says so
-    row = w.tree.joint_text("knob_rigid")
-    assert "RIGID · CLAMPED" in row and "names no clamp" in row
-    # both frames sit at the faces' starts, so the shaft's last 2 mm run into the knob: the check says so
-    inter = [f for f in w.assembly["findings"] if f["rule"] == "assembly.interference"]
-    assert len(inter) == 1 and inter[0]["components"] == ["knob", "shaft"]
-    w.bottom_tabs.setCurrentWidget(w.assembly_panel)
-    w.assembly_panel.activate(w.assembly_panel.index_of("assembly.interference"))
-    assert {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"knob", "shaft"}
-    w.viewer.core.fit_to(["knob", "shaft"])
-    capture_window(w, w.viewer, evidence_dir / "ui-mate-interference.png")
-    # lift it 2 mm and name the set screw that clamps it: clean
-    w.controller.service.edit_joint("knob_rigid", offset=2, join={"kind": "clamped", "clamps": ["knob_set_screw"]})
-    qtbot.waitUntil(lambda: w.assembly["summary"]["errors"] == 0, timeout=30000)
-    assert _pos(w, "knob") == [0, 0, 42]
+    assert 'ASSEMBLY.rigid("knob_rigid", face("shaft", 4,' in text and 'join=clamped("knob_set_screw")' in text
+    assert "knob" not in w.assembly["floating"] and _pos(w, "knob") == [0, 0, 42]
+    assert w.assembly["summary"]["errors"] == 0, w.assembly["findings"]
+    assert "RIGID · CLAMPED" in w.tree.joint_text("knob_rigid")
     w.viewer.core.fit_to(["base_plate", "knob"])
     capture_window(w, w.viewer, evidence_dir / "ui-mate-done.png")
 

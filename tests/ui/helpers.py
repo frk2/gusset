@@ -61,6 +61,10 @@ def approve_task(qtbot, window, timeout: int = 60000) -> dict:
     qtbot.waitUntil(lambda: not tasks.turn_active and tasks.open_id is not None
                     and tasks.get(tasks.open_id)["status"] == "proposed", timeout=timeout)
     tid = tasks.open_id
+    from gusset.tasks import blocking
+
+    errors = blocking(tasks.get(tid))  # a change with errors has no Approve: say why instead of timing out
+    assert not errors, f"{tid} adds errors, so it cannot be approved: {errors}"
     window.task_action("approve", tid)
     qtbot.waitUntil(lambda: tasks.get(tid)["status"] == "applied" and not window.controller.previewing, timeout=timeout)
     return tasks.get(tid)

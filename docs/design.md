@@ -319,7 +319,9 @@ toggle is off when the app opens. Turn it on to draw each joint's axis or frame 
 
 Agent tools: `list_assembly`, `joint_frames(component)`, `add_component`, `add_joint`,
 `edit_joint`, `set_joint_value`, `remove`, `fasten`, `check_assembly` and `export_bom`;
-`render_view` renders the assembly as posed and takes `joints={name: value}`. Each edit is
+`render_view` renders the assembly as posed and takes `joints={name: value}`. It renders offscreen: the
+user's viewport never shows the agent's named view, joint values, ghost or diff, and its camera and scene come
+back as they were. Each edit is
 a history step (M4), and an edit that makes `assembly.py` fail to run is rolled back. `examples/demo_bracket` is an assembly (1 DOF, no interference over the full
 turn), `examples/joints_zoo` uses all five joints (7 DOF) and `examples/assembly_problems`
 fires every check.

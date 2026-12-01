@@ -221,6 +221,31 @@ def test_import_dialog_my_library_and_downloads(qtbot, plate_project, my_library
 
 
 @pytest.mark.pr_ui
+def test_catalog_groups_in_order_with_a_user_catalog(qtbot, my_library):
+    """The panel alone: one group per catalog in their order; a user catalog's hits drop in or open; the agentic
+    one waits for Enter."""
+    from gusset.app.components_panel import ComponentsPanel
+    from gusset.catalog import sources
+
+    sources.save("shop_bin", {"name": "Shop bin", "kind": "local", "part": [
+        {"title": "Skate bearing", "component": "deep_groove", "size": "608", "keywords": ["bearing"]},
+        {"title": "Mystery bearing", "url": "https://example.com/m"}]})
+    panel = ComponentsPanel()
+    qtbot.addWidget(panel)
+    panel.search_box.setText("bearing")
+    panel.run_search()
+    assert [n for n in panel.order_default if n == "builtin" or n.startswith("catalog:")] == [
+        "builtin", "catalog:library", "catalog:mcmaster", "catalog:shop_bin"]
+    rows = panel.hit_rows("shop_bin")
+    assert [r.hit["title"] for r in rows] == ["Skate bearing", "Mystery bearing"]  # a tie keeps the catalog's order
+    assert rows[1].drop.isHidden() and not rows[1].open.isHidden()  # only a page: opened, not dropped in
+    with qtbot.waitSignal(panel.hitDropRequested) as drop:
+        rows[0].drop.click()
+    assert drop.args[0]["drop"] == {"entry": "deep_groove", "size": "608", "choices": {}}
+    mc = panel.catalog_groups["mcmaster"]
+    assert not mc.running and panel.hit_rows("mcmaster") == [] and "Press Enter" in mc.status.text()
+
+
 def test_catalogs_search_at_once_grouped_with_drop_in_and_open(qtbot, plate_project, my_library, fake_cli,
                                                               standin_mcmaster, evidence_dir, monkeypatch):
     """Every catalog searches the box's text, each in its own group: the offline ones as the user types (the

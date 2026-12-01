@@ -58,6 +58,8 @@ def test_maker_dialog_ranks_and_switches(qtbot, demo_project, fake_cli, evidence
     assert dlg.use.isEnabled() and dlg.use.text() == "Use RMFG"
     dlg.use.click()  # a shortcut: the agent switches the maker in a task, applied when approved
     approve_task(qtbot, w, timeout=120000)
+    report = w.controller.report_renderer.widget  # the task's report pictures were rendered offscreen ...
+    assert report is not None and not report.core.window.IsMapped()  # ... with no blank window on screen
     log = read_log(fake_cli)[-1]
     assert log["prompt"].startswith("Make bracket with RMFG")
     assert [c["tool"] for c in log["tool_calls"]] == ["set_maker", "dfm", "propose_task"]

@@ -62,6 +62,22 @@ def test_render_snapshots(hidden_viewer, scene, evidence_dir):
         assert 0.03 < cov < 0.9, f"{view}: {cov:.3f} of the image is geometry"
 
 
+def test_hidden_viewers_stay_off_screen(hidden_viewer, qtbot):
+    """A view not meant for the screen (WA_DontShowOnScreen) keeps its native window unmapped. OCCT mapped
+    it itself, so the task report's renderer put a blank 480 × 320 window on the desktop once an agent task
+    (such as Use <maker>) rendered its report. It still renders offscreen (the snapshots here)."""
+    from gusset.app.task_report import PICTURE, ReportRenderer
+
+    assert not hidden_viewer.core.window.IsMapped()
+    renderer = ReportRenderer()
+    try:
+        renderer._core()
+        assert renderer.widget.size().toTuple() == PICTURE
+        assert not renderer.widget.core.window.IsMapped()
+    finally:
+        renderer.close()
+
+
 def test_each_part_renders(hidden_viewer, scene, evidence_dir):
     items = items_from_results(scene)
     for item in items:

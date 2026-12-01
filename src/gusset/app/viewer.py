@@ -219,7 +219,7 @@ class ViewerCore:
         release_qt_gl()
         return self._context
 
-    def __init__(self, window_handle: int, scale: float = 1.0):
+    def __init__(self, window_handle: int, scale: float = 1.0, show: bool = True):
         if ViewerCore._driver is None:
             ViewerCore._display = Aspect_DisplayConnection()
             ViewerCore._driver = OpenGl_GraphicDriver(ViewerCore._display, True)
@@ -235,7 +235,10 @@ class ViewerCore:
 
             self.window = Xw_Window(ViewerCore._display, int(window_handle))
         self.view.SetWindow(self.window)
-        if not self.window.IsMapped():
+        # Map the window only for a view on screen. Xw_Window::Map() bypasses Qt, so it would put a widget
+        # that is not meant to be on screen (WA_DontShowOnScreen: the task report's pictures, the render CLI)
+        # on the desktop as a blank top-level window; those render offscreen (render_png) unmapped.
+        if show and not self.window.IsMapped():
             self.window.Map()
         # Draw only when asked. By default V3d_View draws a frame inside each camera call (SetProj,
         # FitAll even with update off, Rotation, Pan): a glide that sets its end camera first would
@@ -1102,7 +1105,8 @@ class OCCViewerWidget(QWidget):
 
     def ensure_core(self) -> ViewerCore:
         if self.core is None:
-            self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF())
+            self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF(),
+                                   show=not self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen))
             if self._pending is not None:
                 items, fit = self._pending
                 self._pending = None

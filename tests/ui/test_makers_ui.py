@@ -30,14 +30,14 @@ def test_tree_and_panel_show_the_maker(qtbot, demo_project, fake_cli):
     assert "OSH Cut · 5052-H32" in w.tree.tag_of("bracket")
     assert "JLCCNC · 6061-T6" in w.tree.tag_of("base_plate")
     assert "Homegrown · PETG" in w.tree.tag_of("knob")
-    w.tree.setCurrentItem(w.tree.rows["bracket"])
+    w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
     assert 'href="maker:change"' in w.process_panel.header.text() and "OSH Cut ▾" in w.process_panel.header.text()
 
 
 def test_maker_dialog_ranks_and_switches(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
-    w.tree.setCurrentItem(w.tree.rows["bracket"])
+    w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
     with qtbot.waitSignal(w.process_panel.makerChangeRequested, timeout=2000):
         w.process_panel._on_link("maker:change")
     dlg = w.maker_dialog
@@ -63,7 +63,7 @@ def test_maker_dialog_ranks_and_switches(qtbot, demo_project, fake_cli, evidence
     assert [c["tool"] for c in log["tool_calls"]] == ["set_maker", "dfm", "propose_task"]
     qtbot.waitUntil(lambda: (w.items["bracket"].get("provenance") or {}).get("maker") == "rmfg", timeout=60000)
     assert 'by="rmfg"' in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")
-    w.tree.setCurrentItem(w.tree.rows["bracket"])
+    w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
     assert "RMFG ▾" in w.process_panel.header.text()
     capture_window(w, w.viewer, evidence_dir / "ui-maker-rmfg.png")
     w.controller.run_async(w.controller.service.undo)
@@ -110,7 +110,7 @@ def test_maker_dialog_live_check_cart_and_get_quote(qtbot, demo_project, fake_cl
                         lambda parent, name, part: asked.append((name, part)) or True)
     oshcut_api.findings = [NARROW]
     w = open_window(qtbot, demo_project)
-    w.tree.setCurrentItem(w.tree.rows["bracket"])
+    w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
     w.process_panel._on_link("maker:change")
     dlg = w.maker_dialog
     opened = []

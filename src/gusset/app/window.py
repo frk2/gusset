@@ -493,7 +493,6 @@ class MainWindow(QMainWindow):
         self.glyph_button = QToolButton(text="Joint axes", checkable=True)
         self.glyph_button.setObjectName("glyph_toggle")
         self.glyph_button.setToolTip("Draw each joint's axis and frame")
-        self.glyph_button.setChecked(True)
         self.glyph_button.toggled.connect(lambda on: self.viewer.core and self.viewer.core.set_glyphs_visible(on))
         layout.addWidget(self.glyph_button)
         layout.addSpacing(10)
@@ -661,8 +660,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name} · {service.root}")
         self.session.project_root = service.root
         self.session.reset()
-        self.tree.set_items([])
-        self.tree.set_assembly(None)
+        self.tree.set_model([], None)
         self.flat_view.clear()
         self.process_panel.show_item(None)
         self.assembly_panel.set_assembly(None)
@@ -690,15 +688,14 @@ class MainWindow(QMainWindow):
         if len(changed) == 1 and changed[0] in self.loose:
             self.loose_shown = {changed[0]}  # the part being worked on shows beside the assembly
         self.loose_shown &= self.loose
-        self.tree.set_items(event["items"], self.loose)
+        self.assembly = event.get("assembly")
+        self.tree.set_model(event["items"], self.assembly)
         self.components.set_project_components(event["items"])
         self._vendor_state(first=self._first_load)
         self._refresh_history()
         self.animator.stop()
         self.joints_panel.stop_animations()
-        self.assembly = event.get("assembly")
         self.preview.clear()
-        self.tree.set_assembly(self.assembly)
         self.assembly_panel.set_assembly(self.assembly)
         self.joints_panel.set_assembly(self.assembly)
         hidden = self.loose - self.loose_shown
@@ -770,7 +767,10 @@ class MainWindow(QMainWindow):
         self.agent.add_entry("error", message)
 
     def _on_viewer_ready(self) -> None:
-        info = self.viewer.core.gl_info() if self.viewer.core else {}
+        core = self.viewer.core
+        if core is not None:
+            core.set_glyphs_visible(self.glyph_button.isChecked())
+        info = core.gl_info() if core else {}
         self.gl_label.setText(f"  {info.get('GLdevice', 'OpenGL')} · GL {info.get('GLversion', '?').split(' ')[0]}  ")
         self.gl_info = info
 
@@ -821,9 +821,9 @@ class MainWindow(QMainWindow):
         self.selection_row.show()
 
     def _on_instance_activated(self, name: str) -> None:
-        item = next((i for i in self.scene_items if i.name == name), None)
-        if item is not None:
-            self._show_item(item.source)
+        instance = self._instance_info(name)
+        if instance is not None:
+            self._show_item(instance["source"])
         self.viewer.select_body(name)
 
     def _on_joint_activated(self, name: str) -> None:

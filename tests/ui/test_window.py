@@ -93,13 +93,13 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
 def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli):
     w = open_window(qtbot, demo_project)
     expect = {"base_plate": "MACHINED", "bracket": "SHEET", "handle": "TUBE", "knob": "PRINTED", "shaft": "TURNED",
-              "bearing_6000": "BOUGHT", "screw_m5x12": "BOUGHT"}
+              "bearing": "BOUGHT", "screw_1": "BOUGHT"}
     for name, tag in expect.items():
         assert tag in w.tree.tag_of(name), name
-    assert "catalog · 6000-2RS · order: McMaster &quot;6000-2RS&quot;" in w.tree.tag_of("bearing_6000")
-    # parts that are not instanced (handle) sit in their own group and stay out of the assembly view
-    assert w.tree.parts_root.childCount() == 4 and w.tree.components_root.childCount() == 3
-    assert w.tree.loose_root.childCount() == 1 and "handle" in w.tree.loose and not w.tree.loose_root.isHidden()
+    assert "catalog · 6000-2RS · order: McMaster &quot;6000-2RS&quot;" in w.tree.instance_text("bearing")
+    # Unplaced parts share the Parts list without being added to the viewport.
+    assert w.tree.rows["handle"].parent() is w.tree.parts_root
+    assert "Not in assembly" in w.tree.tag_of("handle")
     assert "handle" not in w.viewer.core.items
 
 
@@ -151,7 +151,7 @@ def test_body_and_edge_filters(qtbot, demo_project, fake_cli):
 
 def test_tree_click_selects_body(qtbot, demo_project, fake_cli):
     w = open_window(qtbot, demo_project)
-    w.tree.setCurrentItem(w.tree.rows["knob"])
+    w.tree.setCurrentItem(w.tree.instance_rows["knob"])
     assert [r["id"] for r in w.controller.selection] == ["knob/body"]
     assert "knob" in w.process_panel.toPlainText() and "PRINTED" in w.process_panel.toPlainText()
 

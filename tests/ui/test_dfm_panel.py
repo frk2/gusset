@@ -96,9 +96,9 @@ def test_clicking_a_result_highlights_its_faces(qtbot, violations_project, fake_
 
 def test_flat_pattern_toggle(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
-    w.tree.setCurrentItem(w.tree.rows["knob"])
+    w.tree.setCurrentItem(w.tree.instance_rows["knob"])
     assert not w.flat_button.isEnabled()
-    w.tree.setCurrentItem(w.tree.rows["bracket"])
+    w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
     assert w.flat_button.isEnabled() and not w.flat_button.isChecked()
     folded = w.viewer.core.items["bracket"]
     assert not folded.flat

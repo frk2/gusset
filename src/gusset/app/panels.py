@@ -153,11 +153,8 @@ def joint_sides_text(j: dict[str, Any]) -> str:
 
 _SECTION_ICON_SIZE = 24
 _SECTION_GLYPHS = {
-    "ASSEMBLY": "M4 8l8-4 8 4-8 4z M4 12l8 4 8-4 M4 16l8 4 8-4",
     "JOINTS": "M10 10l4 4 M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
     "PARTS": "M12 4l7 4v8l-7 4-7-4V8z M5 8l7 4 7-4 M12 12v8",
-    "COMPONENTS": "M5 5h5v5H5z M14 5h5v5h-5z M5 14h5v5H5z M14 14h5v5h-5z",
-    "NOT IN ASSEMBLY": "M10 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4 M11 13l8-8 M14 5h5v5",
 }
 
 
@@ -177,8 +174,7 @@ def _section_icon(glyph: str) -> QIcon:
 
 
 class ModelTree(QTreeWidget):
-    """The assembly's component instances and joints, then the parts and components they come
-    from, each with its provenance tag and a one-line source."""
+    """Placed and unplaced parts, with no extra source row for a placed part, plus joints."""
 
     itemActivated_ = Signal(str)  # part or component name
     instanceActivated = Signal(str)  # instance name
@@ -192,31 +188,26 @@ class ModelTree(QTreeWidget):
         self.setIconSize(QSize(_SECTION_ICON_SIZE, _SECTION_ICON_SIZE))
         self.setMouseTracking(True)
         self.setObjectName("modelTree")
-        self.assembly_root = QTreeWidgetItem(["ASSEMBLY"])
-        self.joints_root = QTreeWidgetItem(["JOINTS"])
         self.parts_root = QTreeWidgetItem(["PARTS"])
-        self.components_root = QTreeWidgetItem(["COMPONENTS"])
-        self.loose_root = QTreeWidgetItem(["NOT IN ASSEMBLY"])
+        self.joints_root = QTreeWidgetItem(["JOINTS"])
         heading = QFont(self.font())
         heading.setPixelSize(12)
         heading.setBold(True)
         heading.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.7)
-        for root in (self.assembly_root, self.joints_root, self.parts_root, self.components_root, self.loose_root):
+        for root in (self.parts_root, self.joints_root):
             root.setFlags(Qt.ItemFlag.ItemIsEnabled)
             root.setFont(0, heading)
             root.setIcon(0, _section_icon(_SECTION_GLYPHS[root.text(0)]))
             root.setSizeHint(0, QSize(0, 44))
             self.addTopLevelItem(root)
             root.setExpanded(True)
-        self.assembly_root.setHidden(True)
         self.joints_root.setHidden(True)
-        self.loose_root.setHidden(True)
-        self.loose: set[str] = set()
         self.rows: dict[str, QTreeWidgetItem] = {}
         self.labels: dict[str, QLabel] = {}
         self.instance_rows: dict[str, QTreeWidgetItem] = {}
+        self.instance_labels: dict[str, QLabel] = {}
         self.joint_rows: dict[str, QTreeWidgetItem] = {}
-        self.row_labels: dict[int, QLabel] = {}
+        self.joint_labels: dict[str, QLabel] = {}
         self.itemSelectionChanged.connect(self._on_selection)
 
     def drawRow(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
@@ -249,49 +240,76 @@ class ModelTree(QTreeWidget):
         row.setSizeHint(0, label.sizeHint())
         return row
 
-    def set_assembly(self, asm: dict[str, Any] | None) -> None:
-        """Component instances (tag, source, grounded / floating) and joints (type, A ↔ B, value)."""
-        for root in (self.assembly_root, self.joints_root):
+    def set_model(self, items: list[dict[str, Any]], asm: dict[str, Any] | None) -> None:
+        """Show each placed instance, then any sources not used by those instances."""
+        for root in (self.parts_root, self.joints_root):
             root.takeChildren()
+        self.rows.clear()
+        self.labels.clear()
         self.instance_rows.clear()
+        self.instance_labels.clear()
         self.joint_rows.clear()
-        self.instance_labels: dict[str, QLabel] = {}
-        self.joint_labels: dict[str, QLabel] = {}
-        has = bool(asm)
-        self.assembly_root.setHidden(not has)
-        self.joints_root.setHidden(not has)
-        if not asm:
-            return
-        if not asm.get("ok"):
+        self.joint_labels.clear()
+        solved = asm is not None and asm.get("ok")
+        self.joints_root.setHidden(not solved)
+        if asm and not solved:
             err = html.escape((asm.get("error") or "assembly.py failed").splitlines()[0])
-            self._add_row(self.assembly_root, "", "error", f'<span style="color:{ERROR_COLOR}">✗ {err}</span>',
+            self._add_row(self.parts_root, "", "error", f'<span style="color:{ERROR_COLOR}">✗ {err}</span>',
                           asm.get("error") or "")
-            self.assembly_root.setText(0, "ASSEMBLY  (error)")
-            self.joints_root.setText(0, "JOINTS")
-            return
-        for inst in asm["instances"]:
-            prov = inst.get("provenance") or {}
-            tag = inst.get("tag") or prov.get("tag", "")
-            mark = ""
-            if inst.get("ground"):
-                mark = f'&nbsp;&nbsp;<span style="color:{OK}">⏚ grounded</span>'
-            elif inst.get("floating"):
-                mark = f'&nbsp;&nbsp;<span style="color:{WARN}; font-weight:700">⚠ floating</span>'
-            head = f"<b>{html.escape(inst['name'])}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}{mark}"
-            detail = html.escape(inst["source"] + (" · " + provenance_detail(prov) if prov else ""))
-            if inst.get("missing_model"):
-                detail = (f'<span style="color:{AMBER}">⚠ {MISSING_MODEL} · Re-fetch in Components · '
-                          f'{html.escape(inst["source"])}</span>')
-            elif not inst.get("ok"):
-                detail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape(inst["source"])} does not build</span>'
-            else:
-                detail = f'<span style="color:{MUTE}">{detail}</span>'
-            row = self._add_row(self.assembly_root, inst["name"], "instance", f"{head}<br>{detail}",
-                                f"instance of {inst['source']}" + (f", placed by {inst['placed_by']}"
-                                                                    if inst.get("placed_by") else ""))
-            self.instance_rows[inst["name"]] = row
-            self.instance_labels[inst["name"]] = self.itemWidget(row, 0)
-        for j in asm["joints"]:
+        sources = {item["name"]: item for item in items}
+        instances = asm["instances"] if solved else []
+        used = {inst["source"] for inst in instances}
+        for inst in instances:
+            self._add_instance(inst, sources.get(inst["source"], {}))
+        for name, item in sources.items():
+            if name in used:
+                continue
+            row = self._add_row(self.parts_root, name, "part", self._row_html(item, loose=solved),
+                                item.get("error") or provenance_detail(item.get("provenance") or {}))
+            self.rows[name] = row
+            self.labels[name] = self.itemWidget(row, 0)
+        summary = [str(len(self.instance_rows) + len(self.rows))]
+        if solved:
+            summary.append(f"{asm['dof']['total']} DOF")
+            mocks = sum(1 for i in instances if (i.get("provenance") or {}).get("kind") == "mock")
+            if mocks:
+                summary.append(f"{mocks} mock")
+        elif asm:
+            summary.append("assembly error")
+        self.parts_root.setText(0, f"PARTS  ({' · '.join(summary)})")
+        self._set_joints(asm["joints"] if solved else [])
+
+    def _add_instance(self, inst: dict[str, Any], item: dict[str, Any]) -> None:
+        name, source = inst["name"], inst["source"]
+        prov = inst.get("provenance") or {}
+        tag = inst.get("tag") or prov.get("tag", "")
+        mark = ""
+        if inst.get("ground"):
+            mark = f'&nbsp;&nbsp;<span style="color:{OK}">⏚ grounded</span>'
+        elif inst.get("floating"):
+            mark = f'&nbsp;&nbsp;<span style="color:{WARN}; font-weight:700">⚠ floating</span>'
+        head = f"<b>{html.escape(name)}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}{mark}"
+        badge = dfm_badge_html(item.get("dfm_summary"))
+        detail = html.escape(" · ".join(filter(None, (source if name != source else "", provenance_detail(prov)))))
+        tip = f"instance of {source}" + (f", placed by {inst['placed_by']}" if inst.get("placed_by") else "")
+        if inst.get("missing_model"):
+            pn = html.escape(prov.get("part_number") or "")
+            detail = (f'<span style="color:{AMBER}">⚠ {MISSING_MODEL}'
+                      f'{" · " + pn if pn else ""} · Re-fetch in Components</span>')
+        elif not inst.get("ok"):
+            error = item.get("error") or f"{source} does not build"
+            detail = self._error_html(error)
+            tip += f"\n{error}"
+        else:
+            if badge:
+                head += f"&nbsp;&nbsp;{badge}"
+            detail = f'<span style="color:{MUTE}">{detail}</span>'
+        row = self._add_row(self.parts_root, name, "instance", f"{head}<br>{detail}", tip)
+        self.instance_rows[name] = row
+        self.instance_labels[name] = self.itemWidget(row, 0)
+
+    def _set_joints(self, joints: list[dict[str, Any]]) -> None:
+        for j in joints:
             kind = "FASTEN" if j.get("fasten") else JOINT_LABELS.get(j["type"], j["type"].upper())
             join, join_error = j.get("join"), j.get("join_error")
             if j["type"] == "rigid" and not j.get("fasten"):
@@ -318,65 +336,45 @@ class ModelTree(QTreeWidget):
             row = self._add_row(self.joints_root, j["name"], "joint", f"{head}<br>{tail}", tip)
             self.joint_rows[j["name"]] = row
             self.joint_labels[j["name"]] = self.itemWidget(row, 0)
-        mocks = sum(1 for i in asm["instances"] if (i.get("provenance") or {}).get("kind") == "mock")
-        self.assembly_root.setText(0, f"ASSEMBLY  ({len(asm['instances'])} · {asm['dof']['total']} DOF"
-                                      + (f" · {mocks} mock" if mocks else "") + ")")
-        self.joints_root.setText(0, f"JOINTS  ({len(asm['joints'])})")
+        self.joints_root.setText(0, f"JOINTS  ({len(joints)})")
 
     def instance_text(self, name: str) -> str:
-        label = getattr(self, "instance_labels", {}).get(name)
+        label = self.instance_labels.get(name)
         return label.text() if label else ""
 
     def joint_text(self, name: str) -> str:
-        label = getattr(self, "joint_labels", {}).get(name)
+        label = self.joint_labels.get(name)
         return label.text() if label else ""
 
-    def set_items(self, items: list[dict[str, Any]], loose: set[str] | None = None) -> None:
-        """The parts and components; ``loose`` ones (not instanced in the assembly) go in the
-        "Not in assembly" group, so they stay one click away without cluttering the assembly."""
-        self.loose = set(loose or ())
-        for root in (self.parts_root, self.components_root, self.loose_root):
-            root.takeChildren()
-        self.rows.clear()
-        self.labels.clear()
-        for item in items:
-            parent = self.parts_root if item["kind"] == "part" else self.components_root
-            if item["name"] in self.loose:
-                parent = self.loose_root
-            error = item.get("error")
-            row = self._add_row(parent, item["name"], "part", self._row_html(item),
-                                error or provenance_detail(item.get("provenance") or {}))
-            self.rows[item["name"]] = row
-            self.labels[item["name"]] = self.itemWidget(row, 0)
-        self.parts_root.setText(0, f"PARTS  ({self.parts_root.childCount()})")
-        self.components_root.setText(0, f"COMPONENTS  ({self.components_root.childCount()})")
-        self.loose_root.setText(0, f"NOT IN ASSEMBLY  ({self.loose_root.childCount()})")
-        self.loose_root.setHidden(not self.loose_root.childCount())
+    @staticmethod
+    def _error_html(error: str) -> str:
+        first = error.splitlines()[0]
+        if len(first) > 70:
+            first = first[:67] + "…"
+        return f'<span style="color:{ERROR_COLOR}">✗ {html.escape(first)}</span>'
 
     @staticmethod
-    def _row_html(item: dict[str, Any]) -> str:
+    def _row_html(item: dict[str, Any], loose: bool = False) -> str:
         prov = item.get("provenance") or {}
         name = html.escape(item["name"])
         tag = prov.get("tag")
         head = f"<b>{name}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}"
+        loose_label = f'<span style="color:{MUTE}">Not in assembly</span>' if loose else ""
         if item.get("missing_model"):
             pn = prov.get("part_number") or ""
-            return (f'{head}<br><span style="color:{AMBER}">⚠ {MISSING_MODEL}'
-                    f'{" · " + html.escape(pn) if pn else ""} · Re-fetch in Components</span>')
-        if not item.get("ok"):
-            err = html.escape((item.get("error") or "error").splitlines()[0])
-            if len(err) > 70:
-                err = err[:67] + "…"
-            return f'{head}<br><span style="color:{ERROR_COLOR}">✗ {err}</span>'
-        detail = html.escape(provenance_detail(prov))
-        badge = dfm_badge_html(item.get("dfm_summary"))
-        if badge:
-            head += f"&nbsp;&nbsp;{badge}"
-        return f'{head}<br><span style="color:{MUTE}">{detail}</span>'
+            detail = (f'<span style="color:{AMBER}">⚠ {MISSING_MODEL}'
+                      f'{" · " + html.escape(pn) if pn else ""} · Re-fetch in Components</span>')
+        elif not item.get("ok"):
+            detail = ModelTree._error_html(item.get("error") or "error")
+        else:
+            detail = f'<span style="color:{MUTE}">{html.escape(provenance_detail(prov))}</span>'
+            if badge := dfm_badge_html(item.get("dfm_summary")):
+                head += f"&nbsp;&nbsp;{badge}"
+        return f"{head}<br>" + (f"{loose_label} · " if loose else "") + detail
 
     def tag_of(self, name: str) -> str:
         label = self.labels.get(name)
-        return label.text() if label else ""
+        return label.text() if label else self.instance_text(name)
 
     def select_name(self, name: str) -> None:
         row = self.instance_rows.get(name) or self.rows.get(name)

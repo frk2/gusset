@@ -303,8 +303,10 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   and size, and the order reference (`order_as`, e.g. a McMaster part number as text).
   `exports/bom.csv` and `exports/bom.md`.
 
-The UI's tree lists the instances (tag, source, grounded/floating) and a Joints section
-(type, component A ↔ B, value). Selecting faces or edges on two components shows a **Mate**
+The UI's tree has **Parts** and **Joints**. Parts lists placed instances (tag, source,
+grounded/floating, and the source part's DFM badge) without a second row for each source.
+Each copy of a repeated part is independently selectable. Joints lists the type, component
+A ↔ B and value. Selecting faces or edges on two components shows a **Mate**
 bar that suggests the joint type (two round faces: revolute; two planes: rigid; two spheres:
 ball; two lines: linear; a library screw and a hole: fasten); its Mate button is a shortcut that asks the
 agent to add it (see "UI shortcuts"). The bottom area
@@ -312,8 +314,8 @@ has tabs: Process / DFM, **Assembly checks** (DOF and every check's findings; cl
 highlights its faces or components, and a motion collision poses the joint where it hits)
 and **Joints** (a slider per joint value that poses the viewport at once, and an Animate toggle that sweeps
 the joint over its limits). A slider only poses the view: a joint shown away from its value in `assembly.py`
-gets **Keep pose** (a shortcut: the agent sets the value in a task) and **Reset**. The viewer draws each
-joint's axis or frame as a glyph.
+gets **Keep pose** (a shortcut: the agent sets the value in a task) and **Reset**. The **Joint axes**
+toggle is off when the app opens. Turn it on to draw each joint's axis or frame as a glyph.
 
 Agent tools: `list_assembly`, `joint_frames(component)`, `add_component`, `add_joint`,
 `edit_joint`, `set_joint_value`, `remove`, `fasten`, `check_assembly` and `export_bom`;
@@ -412,7 +414,7 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
   row), not direct edits or bridge steps; Revert to on a task goes back to just after it. The full step log
   remains available through the `history` tool.
 - **Not in assembly**: with a solved assembly, parts and components that are not instanced are
-  hidden from the assembly view and listed in the tree's "Not in assembly" group. Opening one
+  hidden from the assembly view and marked "Not in assembly" under Parts. Opening one
   there (or the part the agent just built) shows it beside the assembly.
 
 ## Catalog (M5)

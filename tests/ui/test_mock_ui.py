@@ -51,8 +51,8 @@ def test_mock_in_tree_and_panel(qtbot, project, fake_cli, evidence_dir):
     w = open_window(qtbot, project, count=5)
     qtbot.waitUntil(lambda: _ready(w), timeout=60000)
     assert "MOCK" in w.tree.instance_text("pump") and "undecided · becomes bought" in w.tree.instance_text("pump")
-    assert "1 mock" in w.tree.assembly_root.text(0)
-    w.tree.setCurrentItem(w.tree.rows["pump"])
+    assert "1 mock" in w.tree.parts_root.text(0)
+    w.tree.setCurrentItem(w.tree.instance_rows["pump"])
     head = w.process_panel.header.text()
     assert "Undecided ▾" in head and 'href="mock:lock"' in head and "Lock down…" in head
     assert "attach points: mount, shaft" in head and "0.35 kg" in head and "Gear pump" in head
@@ -103,7 +103,7 @@ def test_mock_button_asks_the_agent(qtbot, project, fake_cli, evidence_dir, monk
     assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
     assert w.items["sensor"]["provenance"]["kind"] == "mock"
     assert w.assembly["summary"]["errors"] == 0, w.assembly["findings"]
-    assert "2 mock" in w.tree.assembly_root.text(0)
+    assert "2 mock" in w.tree.parts_root.text(0)
     assert w.controller.service.history_summary()["steps"][0]["title"] == "new mock sensor"
     w.viewer.clear_selection()
     w.viewer.core.fit_to(["rail", "sensor", "pump"])
@@ -121,7 +121,7 @@ def test_lock_down_to_a_bought_component(qtbot, project, fake_cli, evidence_dir,
         "feet": {"origin": [0, 0, 0], "z": [0, 0, -1], "x": [1, 0, 0], "kind": "plane"},
         "drive": {"origin": [-31.5, 0, 30], "z": [-1, 0, 0], "kind": "axis"}})
     qtbot.waitUntil(lambda: "gear_pump" in w.items, timeout=60000)
-    w.tree.setCurrentItem(w.tree.rows["pump"])
+    w.tree.setCurrentItem(w.tree.instance_rows["pump"])
     seen = {}
 
     def choose(dialog):
@@ -154,7 +154,7 @@ def test_lock_down_to_a_bought_component(qtbot, project, fake_cli, evidence_dir,
     qtbot.waitUntil(lambda: "pump" not in w.items, timeout=60000)
     inst = next(i for i in w.assembly["instances"] if i["name"] == "pump")
     assert inst["source"] == "gear_pump" and inst["tag"] == "BOUGHT"
-    assert "mock" not in w.tree.assembly_root.text(0)
+    assert "mock" not in w.tree.parts_root.text(0)
     # a real pump now: its rigid joint on the rail must say how it is held (the mock's did not have to)
     errors = [f for f in w.assembly["findings"] if f["severity"] == "error"]
     assert [(f["rule"], f.get("joint")) for f in errors] == [("assembly.rigid_join", "pump_on_rail")]

@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 from .. import runtime, vendors
 from ..agent.cli import setup_help
 from ..agent.prompt import compose_feedback, compose_message, compose_shortcut
-from ..assembly import pose
+from ..assembly import joins, pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
 from ..vendors.base import ORIGIN_IN_APP, VendorError
@@ -859,7 +859,9 @@ class MainWindow(QMainWindow):
         a, b = picks
         ia, ib = self._instance_info(a["component"]), self._instance_info(b["component"])
         joint_type, why = suggest(a, b, ia.get("provenance"), ib.get("provenance"))
-        self.mate_bar.show_for(picks, joint_type, why)
+        pa, pb = ia.get("provenance") or {}, ib.get("provenance") or {}
+        join = None if joins.exempt(pa, pb) else joins.suggest(pa, pb, (a["component"], b["component"]))
+        self.mate_bar.show_for(picks, joint_type, why, join)
 
     def mate(self, joint_type: str) -> None:
         """Mate is a shortcut: ask the agent to add the joint the Mate bar offers between the two selected
@@ -887,8 +889,12 @@ class MainWindow(QMainWindow):
             self.send_shortcut(f"Mate: fasten {screw['component']} into {topology.label(hole)}", "fasten",
                                {"screw": screw["component"], "hole": side(hole)}, "mate", [screw, hole])
             return
-        self.send_shortcut(f"Mate: {joint_type} joint {topology.label(a)} ↔ {topology.label(b)}", "add_joint",
-                           {"type": joint_type, "a": side(a), "b": side(b)}, "mate", [a, b])
+        # a rigid joint says how it is held: the Mate bar's "Held by" choice goes with it
+        join = self.mate_bar.join() if joint_type == "rigid" else None
+        held = f", {join['kind']}" if join else ""
+        self.send_shortcut(f"Mate: {joint_type} joint{held} {topology.label(a)} ↔ {topology.label(b)}", "add_joint",
+                           {"type": joint_type, "a": side(a), "b": side(b), **({"join": join} if join else {})},
+                           "mate", [a, b])
 
     # -------------------------------------------------------------- shortcuts
     def shortcut_ready(self) -> tuple[bool, str]:

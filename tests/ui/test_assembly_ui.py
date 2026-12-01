@@ -58,13 +58,14 @@ def _face_ref(w, instance, index):
 def test_tree_lists_instances_and_joints(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: bool(w.tree.joint_rows), timeout=30000)
-    assert set(w.tree.instance_rows) == {"base_plate", "bearing", "shaft", "knob", "bracket", "screw_1", "screw_2"}
+    assert set(w.tree.instance_rows) == {"base_plate", "bearing", "shaft", "knob", "bracket", "screw_1", "screw_2",
+                                        "knob_set_screw"}
     assert "grounded" in w.tree.instance_text("base_plate") and "MACHINED" in w.tree.instance_text("base_plate")
     assert "BOUGHT" in w.tree.instance_text("screw_2") and "screw_m5x12" in w.tree.instance_text("screw_2")
     text = w.tree.joint_text("shaft_spin")
     assert "REVOLUTE" in text and "bearing ↔ shaft" in text and "0°" in text
     assert "FASTEN" in w.tree.joint_text("fasten_screw_1")
-    assert "1 DOF" in w.tree.assembly_root.text(0) and "(6)" in w.tree.joints_root.text(0)
+    assert "1 DOF" in w.tree.assembly_root.text(0) and "(7)" in w.tree.joints_root.text(0)
     assert set(w.viewer.core.glyphs) == {j["name"] for j in w.assembly["joints"]}  # axes drawn for every joint
     # the viewer shows the instances where the joints put them
     assert _pos(w, "bearing") == [0, 0, 2] and _pos(w, "knob") == [0, 0, 42] and _pos(w, "bracket") == [-40, 0, 8]
@@ -150,7 +151,7 @@ def test_animate_sweeps_a_joint(qtbot, tmp_path, fake_cli, evidence_dir):
 def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     text = (demo_project / "assembly.py").read_text(encoding="utf-8")
     start = text.index('ASSEMBLY.rigid("knob_on_shaft"')
-    end = text.index('ASSEMBLY.rigid("bracket_on_plate"')
+    end = text.index('ASSEMBLY.rigid("knob_set_screw_in_knob"')  # the set screw stays in the knob
     text = text[:start] + text[end:]
     text = text.replace('ASSEMBLY.add("knob")', 'ASSEMBLY.add("knob", at=(70, 0, 0))')
     (demo_project / "assembly.py").write_text(text, encoding="utf-8")
@@ -166,17 +167,27 @@ def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     assert w.mate_bar.isVisible() and w.mate_bar.suggested == "rigid"
     w.mate_bar.dismiss()
     # the shaft's 8 mm end and the knob's bore: round faces, revolute suggested; the user picks rigid
-    w.controller.set_selection([_face_ref(w, "shaft", 2), _face_ref(w, "knob", 28)])
+    w.controller.set_selection([_face_ref(w, "shaft", 4), _face_ref(w, "knob", 28)])
     assert w.mate_bar.isVisible() and w.mate_bar.suggested == "revolute"
-    assert "shaft · face 2 (cylinder)" in w.mate_bar.text() and "knob · face 28 (cylinder)" in w.mate_bar.text()
+    assert "shaft · face 4 (cylinder)" in w.mate_bar.text() and "knob · face 28 (cylinder)" in w.mate_bar.text()
+    assert not w.mate_bar.held.isVisibleTo(w.mate_bar)  # a revolute joint moves: no join
     capture_window(w, w.viewer, evidence_dir / "ui-mate-bar.png")
     w.mate_bar.choose("rigid")
+    # rigid: the bar asks how the two are held (two made parts: fastened is offered first); no edge is
+    # selected, so it cannot be welded
+    assert w.mate_bar.held.isVisibleTo(w.mate_bar) and w.mate_bar.held.currentData() == "fastened"
+    welded = w.mate_bar.held.findData("welded")
+    assert not w.mate_bar.held.model().item(welded).isEnabled()
+    w.mate_bar.held.setCurrentIndex(w.mate_bar.held.findData("clamped"))
+    assert "Held by: Clamped" in w.mate_bar.text()
+    capture_window(w, w.viewer, evidence_dir / "ui-mate-held-by.png")
     # Mate is a shortcut: the agent adds the joint in a task; the project changes when it is approved
     w.mate_bar.button.click()
     qtbot.waitUntil(lambda: not w.session.busy and w.controller.tasks.open_id is not None, timeout=120000)
     sc = shortcut_of(fake_cli)
     assert sc["shortcut"] == "mate" and sc["tool"] == "add_joint" and sc["args"]["type"] == "rigid"
     assert {sc["args"]["a"]["component"], sc["args"]["b"]["component"]} == {"shaft", "knob"}
+    assert sc["args"]["join"] == {"kind": "clamped", "clamps": []}  # the Mate bar's "Held by" goes with it
     assert "<gusset-selection>" in read_log(fake_cli)[-1]["prompt"]
     assert "knob_rigid" not in (demo_project / "assembly.py").read_text(encoding="utf-8")
     assert "Mate: rigid joint" in w.agent.transcript_text()
@@ -184,8 +195,12 @@ def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     task = approve_task(qtbot, w)
     assert task["title"].startswith("Mate: rigid joint")
     qtbot.waitUntil(lambda: "knob_rigid" in w.tree.joint_rows, timeout=30000)
-    assert 'ASSEMBLY.rigid("knob_rigid", face("shaft", 2,' in (demo_project / "assembly.py").read_text(encoding="utf-8")
+    text = (demo_project / "assembly.py").read_text(encoding="utf-8")
+    assert 'ASSEMBLY.rigid("knob_rigid", face("shaft", 4,' in text and "join=clamped()" in text
     assert "knob" not in w.assembly["floating"] and _pos(w, "knob") == [0, 0, 40]
+    # clamped by nothing yet: the joint's row says so
+    row = w.tree.joint_text("knob_rigid")
+    assert "RIGID · CLAMPED" in row and "names no clamp" in row
     # both frames sit at the faces' starts, so the shaft's last 2 mm run into the knob: the check says so
     inter = [f for f in w.assembly["findings"] if f["rule"] == "assembly.interference"]
     assert len(inter) == 1 and inter[0]["components"] == ["knob", "shaft"]
@@ -194,8 +209,8 @@ def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     assert {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"knob", "shaft"}
     w.viewer.core.fit_to(["knob", "shaft"])
     capture_window(w, w.viewer, evidence_dir / "ui-mate-interference.png")
-    # lift it 2 mm: clean
-    w.controller.service.edit_joint("knob_rigid", offset=2)
+    # lift it 2 mm and name the set screw that clamps it: clean
+    w.controller.service.edit_joint("knob_rigid", offset=2, join={"kind": "clamped", "clamps": ["knob_set_screw"]})
     qtbot.waitUntil(lambda: w.assembly["summary"]["errors"] == 0, timeout=30000)
     assert _pos(w, "knob") == [0, 0, 42]
     w.viewer.core.fit_to(["base_plate", "knob"])
@@ -238,7 +253,7 @@ def test_undo_redo_refreshes_every_panel(qtbot, demo_project, fake_cli, evidence
     checks, the joint sliders and the selection all follow the project's files."""
     text = (demo_project / "assembly.py").read_text(encoding="utf-8")
     start = text.index('ASSEMBLY.rigid("knob_on_shaft"')
-    end = text.index('ASSEMBLY.rigid("bracket_on_plate"')
+    end = text.index('ASSEMBLY.rigid("knob_set_screw_in_knob"')  # the set screw stays in the knob
     text = text[:start] + text[end:]
     text = text.replace('ASSEMBLY.add("knob")', 'ASSEMBLY.add("knob", at=(70, 0, 0))')
     (demo_project / "assembly.py").write_text(text, encoding="utf-8")
@@ -248,7 +263,7 @@ def test_undo_redo_refreshes_every_panel(qtbot, demo_project, fake_cli, evidence
     floating_checks = w.assembly_panel.toPlainText()
 
     # Mate (a task the agent stages and the test approves): the knob onto the shaft, then undo and redo it
-    w.controller.set_selection([_face_ref(w, "shaft", 2), _face_ref(w, "knob", 28)])
+    w.controller.set_selection([_face_ref(w, "shaft", 4), _face_ref(w, "knob", 28)])
     w.mate_bar.choose("rigid")
     w.mate_bar.button.click()
     approve_task(qtbot, w, timeout=120000)

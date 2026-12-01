@@ -1,0 +1,19 @@
+[source]
+kind = "bought"
+vendor = "library"
+description = "Set screw M3 x 4, ISO 4026"
+cad_origin = "parametric"
+retrieved = "2026-11-30"
+
+[library]
+generator = "bd_warehouse.fastener.SetScrew"
+size = "M3-0.5"
+family = "set_screw"
+params = { fastener_type = "iso4026", length = 4 }
+order_as = { vendor = "mcmaster", search = "M3 x 4 mm set screw" }
+
+[spec]
+major = 3
+pitch = 0.5
+thread = "M3"
+length = 4

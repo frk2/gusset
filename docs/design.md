@@ -215,11 +215,14 @@ ASSEMBLY.add("base_plate", ground=True)          # instance name = source name
 ASSEMBLY.add("bearing", "bearing_6000")          # instance "bearing" of components/bearing_6000
 ASSEMBLY.add("screw_1", "screw_m5x12")           # a source may be instanced any number of times
 
-ASSEMBLY.rigid("bearing_in_bore", face("base_plate", 13, type="cylinder", radius=13, center=(0, 0, 5)),
-               frame("bearing", "outer"))
+ASSEMBLY.rigid("bearing_in_bore", face("base_plate", 12, type="cylinder", radius=13, center=(0, 0, 5)),
+               frame("bearing", "outer"), join=pressed())
 ASSEMBLY.revolute("shaft_spin", frame("bearing", "bore"),
-                  face("shaft", 8, type="cylinder", radius=5, center=(0, 0, 17.2495), at=(0, 0, 0)),
+                  face("shaft", 11, type="cylinder", radius=5, center=(0, 0, 17.25), at=(0, 0, 0)),
                   angle=0, limits=(0, 360), offset=-2)
+ASSEMBLY.rigid("bracket_on_plate", face("base_plate", 13, type="cylinder", radius=2.1, center=(-30, 20, 4), at="end"),
+               face("bracket", 11, type="cylinder", radius=2.75, center=(10, 20, 0.8)),
+               join=fastened("screw_1", "screw_2"))
 ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75, center=(10, -20, 0.8)))
 ```
 
@@ -273,6 +276,28 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   pierces the seat face (default: the planar face around the hole at its +z end) to the
   screw's `head` frame (underside of the head), so the screw's axis lies on the hole's and
   the head sits on the face.
+- **How a rigid joint is held** (`join=`, checked by `assembly.rigid_join`, an error). Every
+  rigid joint names its join; a rigid joint without one is not allowed:
+  - `fastened("screw_1", ...)`: screws placed with `fasten` in a hole of one of the two
+    components, each ending in a nut (a catalog nut, insert or PEM joined to the screw or threaded
+    by it, or a PEM nut a sheet part's process records) or a tapped thread in the other component
+    (the screw's shank runs along a hole narrower than its thread, or its thread overlaps the hole's
+    wall). A screw that is not a library screw with a metric size cannot be checked (warning).
+  - `clamped("clamp", ...)`: the component instance(s) that clamp the two together (a clamp, its
+    halves and their screws, a set screw), joined to the assembly. A coupler or collar clamps
+    itself and may be one of the two sides; any other clamp is a third component.
+  - `welded(edge(inst, n, ...))`: an edge of one of the two components that lies along the other
+    one at the solved pose (sampled along its length, within `data/joins.toml` `max_gap`).
+  - `pressed()`: a press fit; one side must be a press-in part (bearing, bushing, PEM, insert).
+  The categories (hardware, nuts, self-clamping, press-in) are data in `data/joins.toml`, matched
+  against a library component's catalog category. A rigid joint with hardware on a side (a nut on
+  a screw, a washer, a set screw in its hole) or a mock part needs no join, and `fasten` joints are
+  the screws themselves. Gusset's tools refuse to write a new rigid joint without a join
+  (`add_joint`, `edit_joint`, Mate's "Held by" choice); `fasten` adds its screw to the fastened
+  rigid joint it holds (`holds=`, or the only one on the hole's component, or the one whose other
+  side the screw threads into); catalog `place`, bridge variants and lock-down write or ask for
+  the join. A file that still has a rigid joint without one loads and solves, with this error on
+  the joint until it says how it is held.
 - **BOM** (`assembly/bom.py`): one line per source, quantity = instances; made parts with
   process, material and stock; bought parts with vendor, part number or library generator
   and size, and the order reference (`order_as`, e.g. a McMaster part number as text).

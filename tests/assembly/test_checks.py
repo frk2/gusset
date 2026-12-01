@@ -55,6 +55,47 @@ def test_check_cases(case_project, kernel, evidence_dir):
     (evidence_dir / "assembly-check-cases.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
 
 
+RIGID_JOIN = [
+    # (join code, the message it fires with, or None when it holds)
+    ('welded(edge("block", 24, type="line", center=(0, -5, 0)))', None),
+    ('welded(edge("block", 8, type="line", center=(0, -5, 10)))', "strays 10.00 mm from plate"),
+    ('welded(edge("block", 10, type="line", center=(-7, -5, 5)))', "strays 10.00 mm from plate"),
+    ("pressed()", "neither plate nor block is a press-in part"),
+    ('clamped("block")', "clamp block is one of the two clamped components"),
+    ('clamped("ghost")', "clamp ghost is not a component of the assembly"),
+    ('clamped("spare")', "clamp spare is not joined to the assembly"),
+    ("clamped()", "is clamped but names no clamp"),
+    ('fastened("spare")', "screw spare is not fastened into a hole"),
+    ("fastened()", "is fastened but names no screws"),
+]
+
+
+def test_rigid_join_holds_up(case_project, kernel):
+    """Each join's own test: a weld edge that does not lie along the other part, a press fit
+    without a press-in part, a clamp that is a side, missing or floating, screws that are not there."""
+    for join, message in RIGID_JOIN:
+        body = ('ASSEMBLY.add("block", "stop_block")\nASSEMBLY.add("spare", "stop_block", at=(80, 0, 0))\n'
+                f'ASSEMBLY.rigid("seat", frame("plate", "block_seat"), origin("block"), join={join})\n')
+        (case_project / "assembly.py").write_text(HEAD + body, encoding="utf-8")
+        asm = kernel.build(case_project, parts=[], components=False)["assembly"]
+        assert asm["ok"], asm.get("error")
+        hits = [f["message"] for f in _fired(asm, "assembly.rigid_join")]
+        seat = next(j for j in asm["joints"] if j["name"] == "seat")
+        if message is None:
+            assert hits == [] and seat["join_ok"], (join, hits)
+        else:
+            assert len(hits) == 1 and message in hits[0], (join, hits)
+            assert not seat["join_ok"] and message in seat["join_error"]
+    # a mock part, or hardware on a side, needs no join
+    (case_project / "assembly.py").write_text(
+        HEAD + 'ASSEMBLY.add("sensor", "sensor_mock")\n'
+               'ASSEMBLY.rigid("sensor_seat", frame("plate", "block_seat"), frame("sensor", "mount"))\n',
+        encoding="utf-8")
+    asm = kernel.build(case_project, parts=[], components=False)["assembly"]
+    assert not _fired(asm, "assembly.rigid_join")
+    assert next(j for j in asm["joints"] if j["name"] == "sensor_seat")["join_exempt"] == "mock"
+
+
 def test_demo_assembly_poses_and_dof(demo_project, kernel):
     asm = kernel.build(demo_project)["assembly"]
     assert asm["ok"] and asm["summary"]["errors"] == 0 and asm["summary"]["warnings"] == 0, asm["findings"]
@@ -66,11 +107,19 @@ def test_demo_assembly_poses_and_dof(demo_project, kernel):
     assert poses["bracket"]["position"] == [-40, 0, 8]
     for n, y in (("screw_1", -20), ("screw_2", 20)):
         assert poses[n]["position"] == [-30, y, 9.6]  # under the head on the bracket's 1.6 mm base
+    assert poses["knob_set_screw"]["position"] == [7.2, 0, 47]  # its tip on the shaft's D-flat (x = 3.2)
     assert asm["dof"]["total"] == 1 and asm["dof"]["joints"]["shaft_spin"] == 1
+    joins = {j["name"]: (j.get("join"), j.get("join_exempt"), j.get("join_ok")) for j in asm["joints"]}
+    assert joins["bearing_in_bore"] == ({"kind": "pressed"}, None, True)
+    assert joins["knob_on_shaft"] == ({"kind": "clamped", "clamps": ["knob_set_screw"]}, None, True)
+    assert joins["bracket_on_plate"] == ({"kind": "fastened", "screws": ["screw_1", "screw_2"]}, None, True)
+    assert joins["knob_set_screw_in_knob"] == (None, "hardware", None)
+    threads = {i["name"]: i.get("threads_into") for i in asm["instances"]}
+    assert threads["screw_1"] == threads["screw_2"] == ["base_plate"]  # the plate's tapped M5 holes
     assert {j["name"]: j["type"] for j in asm["joints"]}["shaft_spin"] == "revolute"
     motion = {m["joint"]: m for m in asm["motion"]}
     assert motion["shaft_spin"]["samples"] == 12 and motion["shaft_spin"]["collisions"] == 0
-    assert set(motion["shaft_spin"]["moving"]) == {"shaft", "knob"}
+    assert set(motion["shaft_spin"]["moving"]) == {"shaft", "knob", "knob_set_screw"}
     # provenance flows to every instance
     prov = {i["name"]: i["provenance"] for i in asm["instances"]}
     assert prov["screw_2"]["vendor"] == "library" and prov["shaft"]["tag"] == "TURNED"
@@ -99,7 +148,9 @@ def test_problems_fire_every_check(tmp_path, kernel, evidence_dir):
     fired = {f["rule"] for f in asm["findings"] if f["severity"] in ("error", "warning")}
     assert fired >= {"assembly.ground", "assembly.joint_target", "assembly.frame_lost", "assembly.limits",
                      "assembly.floating", "assembly.loop", "assembly.interference",
-                     "assembly.motion_interference", "assembly.mock_unattached"}, fired
+                     "assembly.motion_interference", "assembly.mock_unattached", "assembly.rigid_join"}, fired
+    held = [f for f in asm["findings"] if f["rule"] == "assembly.rigid_join"]
+    assert [f["joint"] for f in held] == ["post_seat"] and "does not say how it is held" in held[0]["message"]
     mock = next(f for f in asm["findings"] if f["rule"] == "assembly.mock_unattached")
     assert "loose_sensor" in mock["message"] and "mount" in mock["message"]
     loop = next(f for f in asm["findings"] if f["rule"] == "assembly.loop")
@@ -145,13 +196,13 @@ def test_frames_refound_after_rebuild(demo_project, kernel):
     asm_file = demo_project / "assembly.py"
     text = asm_file.read_text(encoding="utf-8")
     # the index the file remembers is stale (as after a rebuild that renumbers faces); the signature is not
-    asm_file.write_text(text.replace('face("base_plate", 13,', 'face("base_plate", 3,'), encoding="utf-8")
+    asm_file.write_text(text.replace('face("base_plate", 12,', 'face("base_plate", 3,'), encoding="utf-8")
     asm = kernel.build(demo_project, parts=[], components=False)["assembly"]
     moved = [f for f in asm["findings"] if f["rule"] == "assembly.frame_moved"]
     assert asm["summary"]["errors"] == 0, asm["findings"]
     assert moved and all(f["severity"] == "info" and "is now face" in f["message"] for f in moved)
     assert {i["name"]: i["pose"]["position"] for i in asm["instances"]}["bearing"] == [0, 0, 2]
-    assert "face 3 is now face 13" in moved[0]["message"]
+    assert "face 3 is now face 12" in moved[0]["message"]
     asm_file.write_text(text, encoding="utf-8")
     # the pocket moves 1 mm deeper: the only r13 cylinder is re-found where it is now, with a warning
     plate = demo_project / "parts" / "base_plate.py"
@@ -211,8 +262,13 @@ def test_screw_in_a_tapped_hole_is_thread_engagement(tmp_path, kernel, tapped, s
     up = next(f["ref"] for f in s.joint_frames("block")["faces"] if f["type"] == "plane" and f.get("normal") == [0, 0, 1])
     down = next(f["ref"] for f in s.joint_frames("plate")["faces"] if f["type"] == "plane"
                 and f.get("normal") == [0, 0, -1])
-    s.add_joint("rigid", up, down)
-    s.fasten("screw_m4x12", next(f["ref"] for f in s.joint_frames("plate")["faces"] if f["type"] == "cylinder"))
+    s.add_joint("rigid", up, down, join="fastened")
+    out = s.fasten("screw_m4x12", next(f["ref"] for f in s.joint_frames("plate")["faces"] if f["type"] == "cylinder"))
+    assert out["holds"] == "plate_rigid"
     found = [f for f in s.assembly["findings"] if f["rule"] == "assembly.interference"]
     assert [f["severity"] for f in found] == [severity]
     assert ("engages a tapped hole" in found[0]["message"]) == tapped
+    # the fastened joint holds when the screw ends in the tapped hole, and not in solid stock
+    held = [f["message"] for f in s.assembly["findings"] if f["rule"] == "assembly.rigid_join"]
+    assert held == ([] if tapped else ["rigid joint 'plate_rigid': screw screw_m4x12_1 ends in neither a nut nor a "
+                                       "tapped thread: tap the hole in block for it, or put a nut on it"])

@@ -251,7 +251,7 @@ def test_whole_task_diff_numbers_the_assembly_changes(setup):
              {"part": "assembly", "what": "Knob turned to 90°"}]
     out = tasks.propose(title="Gland, grip and knob", changes=notes)
     assert [(f["pin"], f["change"]) for f in out["assembly"]["found"]] == [
-        (3, "shaft_spin: angle 0 → 90° (moves shaft, knob)"), ("?", "− fastener screw_2 from bracket")]
+        (3, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), ("?", "− fastener screw_2 from bracket")]
     assert out["checks"]["unexplained"] == [{"part": "assembly", "text": "− fastener screw_2 from bracket",
                                              "group": "A2"}]
     rev = tasks.get("T-1")["revisions"][-1]
@@ -269,8 +269,8 @@ def test_whole_task_diff_numbers_the_assembly_changes(setup):
     placed = {(b["instance"], b.get("ghost", False)): b for b in spec["bodies"]}
     assert placed[("bracket", False)]["placement"][3::4] == [-40.0, 0.0, 8.0]
     assert set(placed) == {("bracket", False), ("knob", False), ("shaft", False), ("shaft", True),
-                           ("screw_2", False)}
-    assert set(spec["hide"]) == {"bracket", "knob", "shaft", "screw_2"}
+                           ("knob_set_screw", False), ("knob_set_screw", True), ("screw_2", False)}
+    assert set(spec["hide"]) == {"bracket", "knob", "shaft", "knob_set_screw", "screw_2"}
 
     # naming the fastener explains it; a later revision is numbered again
     out = tasks.propose(changes=notes + [{"part": "assembly", "what": "Dropped screw_2"}])

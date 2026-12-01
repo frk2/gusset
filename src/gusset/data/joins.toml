@@ -1,0 +1,48 @@
+# How a rigid joint is held (the assembly check assembly.rigid_join, gusset.assembly.joins).
+#
+# Every rigid joint names its join:
+#   fastened(screws...)  screws placed with ASSEMBLY.fasten(), each ending in a nut or a tapped thread
+#   clamped(parts...)    the part(s) that clamp the two together (a clamp, its halves and their screws)
+#   welded(edge(...))    the edge of one of the two components the weld runs along
+#   pressed()            a press fit: one side is a press-in part
+# The lists below are catalog categories (data/catalog.toml `category`). A library component has its
+# family's category; any other bought component (a vendor's or the user's STEP) is matched by the words of
+# its description: a category's name ("bushing", "set screw") or one of the [words] below.
+
+[hardware]
+# A rigid joint with one of these on a side is part of a fastened or clamped join (a nut on a screw,
+# a washer, a set screw in its hole, a retaining ring in its groove): it needs no join of its own.
+categories = ["screw", "set_screw", "nut", "washer", "insert", "pem", "o_ring", "retaining_ring", "shaft_key",
+              "thread"]
+
+[fastened]
+# A fastened screw's thread ends in one of these (joined to the screw, or the screw's thread engages it),
+# or in a tapped hole of the other joined component.
+nuts = ["nut", "insert", "pem"]
+
+[clamped]
+# Parts that clamp what they sit on with their own screws: clamped("<it>") may name one of the joint's
+# two sides. Any other clamp is a third component.
+self_clamping = ["coupler", "collar"]
+
+[pressed]
+# A rigid joint may be pressed only when one side is one of these.
+categories = ["bearing", "bushing", "pem", "insert"]
+
+[welded]
+# The weld edge (on one component) must lie on the other component, within this distance (mm), at the
+# solved pose: the weld runs where the two meet.
+max_gap = 0.5
+
+[words]
+# Words in a bought component's description that name a catalog category (singular, lower case).
+coupling = "coupler"
+"snap ring" = "retaining_ring"
+"circlip" = "retaining_ring"
+"e-clip" = "retaining_ring"
+"grub screw" = "set_screw"
+"heat-set insert" = "insert"
+"threaded insert" = "insert"
+"t-nut" = "nut"
+"sleeve bearing" = "bushing"
+"bolt" = "screw"

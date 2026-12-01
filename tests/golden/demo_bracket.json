@@ -1,6 +1,6 @@
 {
  "base_plate": {
-  "area": 12310.299764,
+  "area": 12284.57012,
   "bbox": {
    "max": [
     40.0,
@@ -23,7 +23,7 @@
   "solids": 1,
   "valid": true,
   "vertices": 36,
-  "volume": 34002.396714
+  "volume": 34160.858647
  },
  "bearing_6000": {
   "area": 2897.360218,
@@ -104,7 +104,7 @@
   "volume": 121365.285094
  },
  "knob": {
-  "area": 2820.093616,
+  "area": 2886.638199,
   "bbox": {
    "max": [
     14.925,
@@ -122,12 +122,12 @@
     12.0
    ]
   },
-  "edges": 78,
-  "faces": 29,
+  "edges": 83,
+  "faces": 30,
   "solids": 1,
   "valid": true,
-  "vertices": 52,
-  "volume": 7336.212556
+  "vertices": 55,
+  "volume": 7289.123075
  },
  "screw_m5x12": {
   "area": 442.430699,
@@ -155,8 +155,34 @@
   "vertices": 17,
   "volume": 424.217299
  },
+ "set_screw_m3x4": {
+  "area": 50.78572,
+  "bbox": {
+   "max": [
+    1.229367,
+    1.229367,
+    0.0
+   ],
+   "min": [
+    -1.229367,
+    -1.229367,
+    -4.0
+   ],
+   "size": [
+    2.458734,
+    2.458734,
+    4.0
+   ]
+  },
+  "edges": 21,
+  "faces": 10,
+  "solids": 1,
+  "valid": true,
+  "vertices": 14,
+  "volume": 15.094987
+ },
  "shaft": {
-  "area": 1729.422211,
+  "area": 1727.555746,
   "bbox": {
    "max": [
     5.0,
@@ -174,11 +200,11 @@
     52.0
    ]
   },
-  "edges": 16,
-  "faces": 11,
+  "edges": 23,
+  "faces": 13,
   "solids": 1,
   "valid": true,
-  "vertices": 10,
-  "volume": 3718.507897
+  "vertices": 15,
+  "volume": 3695.518714
  }
 }

@@ -154,7 +154,11 @@ def test_lock_down_to_a_bought_component(qtbot, project, fake_cli, evidence_dir,
     qtbot.waitUntil(lambda: "pump" not in w.items, timeout=60000)
     inst = next(i for i in w.assembly["instances"] if i["name"] == "pump")
     assert inst["source"] == "gear_pump" and inst["tag"] == "BOUGHT"
-    assert w.assembly["summary"]["errors"] == 0 and "mock" not in w.tree.assembly_root.text(0)
+    assert "mock" not in w.tree.assembly_root.text(0)
+    # a real pump now: its rigid joint on the rail must say how it is held (the mock's did not have to)
+    errors = [f for f in w.assembly["findings"] if f["severity"] == "error"]
+    assert [(f["rule"], f.get("joint")) for f in errors] == [("assembly.rigid_join", "pump_on_rail")]
+    assert "NOT HELD" in w.tree.joint_text("pump_on_rail")
     assert not (project / "parts" / "pump.py").exists()
     w.viewer.core.fit_to(["pump", "coupler", "motor_bracket"])
     capture_window(w, w.viewer, evidence_dir / "ui-mock-locked.png")

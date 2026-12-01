@@ -1,4 +1,5 @@
-"""Base plate: carries the bearing and bolts down with four M5 screws."""
+"""Base plate: carries the bearing, bolts down with two M5 screws and takes the bracket's two M5
+screws in tapped holes."""
 
 from build123d import *
 from gusset import Machined, made
@@ -18,7 +19,8 @@ top.face(depth=10 - T)  # face the top down to the 8 mm plate; depths below coun
 top.profile(Rectangle(L, W), corner_radius=4)  # outside contour, through, r4 corners
 top.bore(BEARING_OD, depth=6)  # bearing pocket (the bearing sits 2 mm proud)
 top.drill(14, through=True)  # shaft clearance
-top.drill(5.5, through=True, at=[(x, y) for x in (-30, 30) for y in (-20, 20)])  # M5 clearance
+top.drill(5.5, through=True, at=[(30, y) for y in (-20, 20)])  # M5 clearance: bolts down
+top.tap("M5", depth=8, through=True, at=[(-30, y) for y in (-20, 20)])  # the bracket's screws
 top.chamfer(m.part().edges().group_by(Axis.Z)[-1].filter_by(GeomType.LINE), 0.5, note="top outer edges")
 
 result = m.part()

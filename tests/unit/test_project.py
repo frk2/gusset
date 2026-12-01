@@ -18,7 +18,7 @@ def test_example_project_lists_parts_and_components():
     p = load_project(EXAMPLE)
     assert p.name == "Demo bracket" and p.units == "mm"
     assert [x.name for x in p.parts] == ["base_plate", "bracket", "handle", "knob", "shaft"]
-    assert [c.name for c in p.components] == ["bearing_6000", "screw_m5x12"]
+    assert [c.name for c in p.components] == ["bearing_6000", "screw_m5x12", "set_screw_m3x4"]
     assert all(c.error is None for c in p.components)
 
 

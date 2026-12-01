@@ -119,6 +119,11 @@ def test_apply_then_undo_restores_every_file(proposed, evidence_dir):
     assert joints["bearing_bracket_on_base_plate"]["type"] == "rigid"
     assert {joints["bearing_bracket_on_base_plate"]["a"]["instance"],
             joints["bearing_on_bearing_bracket"]["b"]["instance"]} == {"base_plate", "bearing"}
+    # how each is held: the bracket by its two screws into the PEM nuts pressed into the plate, the bearing pressed in
+    mount, seat = joints["bearing_bracket_on_base_plate"], joints["bearing_on_bearing_bracket"]
+    assert mount["join"]["kind"] == "fastened" and len(mount["join"]["screws"]) == 2 and mount["join_ok"], mount
+    assert seat["join"] == {"kind": "pressed"} and seat["join_ok"]
+    assert not [e for e in report["checks"]["errors"] if "rigid joint" in e], report["checks"]["errors"]
     assert report["checks"]["floating"] == [] and report["checks"]["dof"] == 1  # 0 DOF added
     assert report["checks"]["interference"] == [] and report["checks"]["motion_interference"] == []
     bom = {r["name"]: r for r in report["bom"]}
@@ -262,8 +267,11 @@ def test_tube_strut_welds_between_made_plates(tmp_path, kernel, evidence_dir):
     assert v["ok"], v
     assert v["tag"] == "TUBE" and v["dfm"]["errors"] == 0 and v["dfm"]["warnings"] == 0
     assert v["fasteners"] == [] and v["changes"] == [] and v["flex_mm"] > 0
+    assert v["checks"]["errors"] == []  # both ends welded along the tube's end edges
     rep = service.apply_bridge("A")
     assert rep["checks"]["floating"] == [] and rep["checks"]["interference"] == []
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert text.count('join=welded(edge("lid_strut",') == 2
 
 
 def test_template_params_are_honoured_or_refused(bridge_project, kernel):

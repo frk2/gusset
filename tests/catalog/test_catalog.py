@@ -241,6 +241,7 @@ def test_drop_in_suggests_the_joint(service, plate_project, evidence_dir):
     out = service.place("bearing_deep_groove/M10-26-8", choices={"seal": "2RS"}, target=bore)
     assert out["new_component"] and out["component"] == "bearing_6000_2rs" and out["placed"] == "bearing"
     assert out["joint"]["type"] == "rigid" and 'frame("bearing", "outer")' in out["joint"]["b"]
+    assert out["joint"]["join"] == {"kind": "pressed"} and "join=pressed()" in out["code"][1]
     assert out["assembly"]["floating"] == [] and out["assembly"]["dof"] == 0
     assert _world(service, "bearing") == [-30.0, 0.0, 0.0]  # on the bore's axis
     toml = (root / "components/bearing_6000_2rs/component.toml").read_text(encoding="utf-8")
@@ -250,24 +251,31 @@ def test_drop_in_suggests_the_joint(service, plate_project, evidence_dir):
     bottom = _face(service, "plate", "plane", normal=[0.0, 0.0, -1.0])
     out = service.place("nema_stepper/17-48", target=bottom)
     assert out["joint"]["type"] == "rigid" and "pilot is centred" in out["joint"]["why"]
+    assert out["joint"]["join"] == {"kind": "fastened", "screws": []}  # its screws join it as they go in
     assert _world(service, "stepper") == [30.0, 0.0, 0.0]
     assert _world(service, "stepper", (0, 0, 24)) == [30.0, 0.0, 24.0]  # the shaft goes up through the hole
     # a coupling onto its shaft (the shaft face): it slides on from the tip
     shaft = _face(service, "stepper", "cylinder", radius=2.5)
     out = service.place("flexible_coupler/8mm", target=shaft)
     assert 'frame("stepper", "shaft_tip")' in out["joint"]["a"] and "offset=-12.5" in out["code"][1]
+    assert out["joint"]["join"] == {"kind": "clamped", "clamps": ["coupler"]}  # a coupler clamps itself
     assert _world(service, "coupler") == [30.0, 0.0, 11.5]
     # a screw into an M4 hole: fasten
     hole = _face(service, "plate", "cylinder", radius=2.25)
     out = service.place("shcs/M4-0.7", choices={"length": 12}, target=hole)
     assert out["joint"]["type"] == "fasten" and out["component"] == "shcs_m4x12"
+    assert out["joint"]["holds"] == "stepper_on_plate"  # the one fastened joint on the plate
     # the same entry again reuses its component (a second instance)
     hole2 = [f["ref"] for f in service.joint_frames("plate")["faces"]
              if f["type"] == "cylinder" and abs(f.get("radius", 0) - 2.25) < 1e-3][1]
     out = service.place("shcs/M4-0.7", choices={"length": 12}, target=hole2)
     assert not out["new_component"] and out["component"] == "shcs_m4x12" and out["placed"] == "screw_1"
     check = service.check_assembly()
-    assert check["floating"] == [] and check["interference"] == [] and check["errors"] == [], check
+    assert check["floating"] == [] and check["interference"] == [], check
+    # the plate's M4 holes are not the motor's: the screws hold nothing, and the check says so
+    assert [e["message"] for e in check["errors"]] == [
+        f"rigid joint 'stepper_on_plate': screw {s} ends in neither a nut nor a tapped thread: tap the hole in "
+        "stepper for it, or put a nut on it" for s in ("screw", "screw_1")], check
     bom = {r["name"]: r for r in service.export_bom("csv")["rows"]}
     assert bom["shcs_m4x12"]["qty"] == 2 and "M4 x 12 mm socket head cap screw" in bom["shcs_m4x12"]["order_ref"]
     _save(evidence_dir, "catalog-drop-in.json", {"assembly": (root / "assembly.py").read_text(encoding="utf-8"),

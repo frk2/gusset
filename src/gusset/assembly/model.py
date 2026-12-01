@@ -11,7 +11,7 @@
     ASSEMBLY.add("shaft")
 
     ASSEMBLY.rigid("bearing_seat", face("base_plate", 9, type="cylinder", radius=13, center=(0, 0, 5)),
-                   frame("bearing", "outer"))
+                   frame("bearing", "outer"), join=pressed())
     ASSEMBLY.revolute("shaft_spin", frame("bearing", "bore"), face("shaft", 4, type="cylinder", radius=5),
                       angle=0, limits=(0, 360), offset=-2)
 
@@ -24,6 +24,11 @@ Joints connect components only: each side of a joint is a component instance, a 
 frame of it, or one of its faces or edges (``origin``, ``frame``, ``face``, ``edge``, or the
 same methods on the ``Instance`` that ``add`` returns). Anything else is recorded as an
 ``assembly.joint_target`` error.
+
+A rigid joint says how it is held with ``join=``: ``fastened("screw_1", "screw_2")`` (screws
+placed with ``fasten``), ``clamped("clamp")`` (the part or parts that clamp), ``welded(edge(...))``
+(the edge the weld runs along) or ``pressed()`` (a press-in part such as a bearing). The kernel
+checks it (``assembly.rigid_join``).
 """
 
 from __future__ import annotations
@@ -38,11 +43,17 @@ __all__ = [
     "AssemblyError",
     "Instance",
     "JOINT_TYPES",
+    "JOIN_KINDS",
+    "Join",
     "Ref",
+    "clamped",
     "edge",
     "face",
+    "fastened",
     "frame",
     "origin",
+    "pressed",
+    "welded",
 ]
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -56,6 +67,7 @@ DEFAULT_LIMITS = {
     "ball": {"rx": (-45.0, 45.0), "ry": (-45.0, 45.0), "rz": (-45.0, 45.0)},
 }
 AT_WORDS = ("start", "mid", "end", "center")
+JOIN_KINDS = ("fastened", "clamped", "welded", "pressed")
 
 
 class AssemblyError(ValueError):
@@ -202,6 +214,78 @@ def origin(component: Any) -> Ref:
     return Ref(_instance_name(component), "origin")
 
 
+# ---------------------------------------------------------------------------------- joins
+
+
+@dataclass(frozen=True)
+class Join:
+    """How a rigid joint is held: ``kind`` is fastened (``screws``: screw instances), clamped
+    (``clamps``: the instances that clamp), welded (``edge``: the weld's edge on one of the two
+    components) or pressed."""
+
+    kind: str
+    screws: tuple[str, ...] = ()
+    clamps: tuple[str, ...] = ()
+    edge: Ref | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"kind": self.kind}
+        if self.kind == "fastened":
+            out["screws"] = list(self.screws)
+        elif self.kind == "clamped":
+            out["clamps"] = list(self.clamps)
+        elif self.kind == "welded" and self.edge is not None:
+            out["edge"] = self.edge.to_dict()
+        return out
+
+    def label(self) -> str:
+        if self.kind == "fastened":
+            return "fastened" + (f" by {', '.join(self.screws)}" if self.screws else "")
+        if self.kind == "clamped":
+            return "clamped" + (f" by {', '.join(self.clamps)}" if self.clamps else "")
+        if self.kind == "welded" and self.edge is not None:
+            return f"welded along {self.edge.instance} edge {self.edge.index}"
+        return self.kind
+
+
+def _names(kind: str, items: tuple[Any, ...]) -> tuple[str, ...]:
+    out = []
+    for item in items:
+        if isinstance(item, (list, tuple)):
+            out.extend(_names(kind, tuple(item)))
+            continue
+        name = _instance_name(item) if isinstance(item, (Instance, str)) else None
+        if name is None or not NAME_RE.match(name):
+            raise AssemblyError(f"{kind}(): give component instances (their names), got {item!r}")
+        if name not in out:
+            out.append(name)
+    return tuple(out)
+
+
+def fastened(*screws: Any) -> Join:
+    """Held by screws: each a screw instance placed with ``ASSEMBLY.fasten`` in a hole of one of the
+    two components, its thread ending in a nut or a tapped hole of the other."""
+    return Join("fastened", screws=_names("fastened", screws))
+
+
+def clamped(*by: Any) -> Join:
+    """Held by a clamp: the component instance(s) that clamp the two together (a clamp part, or its
+    halves and their screws). A coupler or collar clamps itself: it may be one of the two sides."""
+    return Join("clamped", clamps=_names("clamped", by))
+
+
+def welded(along: Any) -> Join:
+    """Welded along an edge of one of the two components (where the weld bead sits)."""
+    if not (isinstance(along, Ref) and along.kind == "edge"):
+        raise AssemblyError(f"welded(): give the weld's edge, edge(component, index, ...), got {_describe(along)}")
+    return Join("welded", edge=along)
+
+
+def pressed() -> Join:
+    """A press fit: one side is a press-in part (a bearing, bushing, PEM or insert)."""
+    return Join("pressed")
+
+
 # ------------------------------------------------------------------------------ instances
 
 
@@ -247,6 +331,7 @@ class Joint:
     offset_rotate: tuple[float, float, float] = (0.0, 0.0, 0.0)
     flip: bool | None = None  # None = auto (True when both frames are planes: faces touch)
     fasten: dict[str, Any] | None = None
+    join: Join | None = None
     error: str | None = None
     line: int | None = None
 
@@ -264,6 +349,8 @@ class Joint:
                "line": self.line}
         if self.fasten is not None:
             out["fasten"] = dict(self.fasten)
+        if self.join is not None:
+            out["join"] = self.join.to_dict()
         if self.error:
             out["error"] = self.error
         return out
@@ -318,9 +405,16 @@ class Assembly:
         return inst
 
     # ------------------------------------------------------------------ joints
-    def rigid(self, name: str, a: Any, b: Any, *, offset=None, offset_rotate=None, flip: bool | None = None) -> Joint:
-        """Fix ``b`` to ``a``: b's frame on a's frame (0 DOF)."""
-        return self._joint(name, "rigid", a, b, {}, {}, offset, offset_rotate, flip)
+    def rigid(self, name: str, a: Any, b: Any, *, join: Join | None = None, offset=None, offset_rotate=None,
+              flip: bool | None = None) -> Joint:
+        """Fix ``b`` to ``a``: b's frame on a's frame (0 DOF). ``join`` says how the two are held:
+        ``fastened(screws...)``, ``clamped(parts...)``, ``welded(edge(...))`` or ``pressed()``."""
+        if join is not None and not isinstance(join, Join):
+            raise AssemblyError(f"rigid({name!r}): join must be fastened(...), clamped(...), welded(...) or "
+                                f"pressed(), got {_describe(join)}")
+        joint = self._joint(name, "rigid", a, b, {}, {}, offset, offset_rotate, flip)
+        joint.join = join
+        return joint
 
     def revolute(self, name: str, a: Any, b: Any, *, angle: float = 0.0, limits=None, offset=None,
                  offset_rotate=None, flip: bool | None = None) -> Joint:

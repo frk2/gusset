@@ -217,6 +217,11 @@ class MockToolsMixin:
             if asm.get("ok"):
                 out["assembly"] = {"dof": asm["dof"]["total"], "floating": asm["floating"], "summary": asm["summary"],
                                    "problems": [f["message"] for f in asm["findings"] if f["severity"] == "error"][:8]}
+                unheld = sorted({f["joint"] for f in asm["findings"] if f["rule"] == "assembly.rigid_join"
+                                 and f.get("joint") and set(f.get("components") or []) & set(instances)})
+                if unheld:
+                    out["note"] = (f"now that {part} is a real component, say how it is held: give "
+                                   f"{', '.join(unheld)} a join (edit_joint join=fastened, clamped, welded or pressed)")
             return out
 
     def _relink(self, text: str, part: str, comp: str, frame_map: dict[str, str], mock_frames: list[str],

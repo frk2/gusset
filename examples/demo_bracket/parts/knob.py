@@ -1,4 +1,4 @@
-"""Printed knob that presses onto the 8 mm shaft end."""
+"""Printed knob on the 8 mm shaft end, clamped by an M3 set screw on the shaft's D-flat."""
 
 from build123d import *
 from gusset import Printed, made
@@ -11,6 +11,8 @@ with BuildPart() as knob:
     Cylinder(4.1, 10, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
     with PolarLocations(15, 12):
         Cylinder(1.5, 12, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
+    with Locations(Location((0, 0, 5), (0, 90, 0))):  # the set screw's hole along +X: M3 tap drill, self-tapped
+        Cylinder(1.25, 16, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
 
 p = PART.builder()
 p.solid(knob.part)

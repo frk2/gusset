@@ -126,6 +126,16 @@ def read_log(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def native_on_screen(viewer) -> bool:
+    """Whether an OCCT viewer's native window is on screen: mapped on X11, visible on Windows (OCCT's
+    ``WNT_Window.IsMapped`` reads the window's placement, which says shown for a window never shown)."""
+    if sys.platform == "win32":
+        import ctypes
+
+        return bool(ctypes.windll.user32.IsWindowVisible(int(viewer.winId())))
+    return bool(viewer.core.window.IsMapped())
+
+
 def python() -> str:
     return sys.executable
 

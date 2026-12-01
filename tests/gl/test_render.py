@@ -67,13 +67,14 @@ def test_hidden_viewers_stay_off_screen(hidden_viewer, qtbot):
     it itself, so the task report's renderer put a blank 480 × 320 window on the desktop once an agent task
     (such as Use <maker>) rendered its report. It still renders offscreen (the snapshots here)."""
     from gusset.app.task_report import PICTURE, ReportRenderer
+    from tests.conftest import native_on_screen
 
-    assert not hidden_viewer.core.window.IsMapped()
+    assert not native_on_screen(hidden_viewer)
     renderer = ReportRenderer()
     try:
         renderer._core()
         assert renderer.widget.size().toTuple() == PICTURE
-        assert not renderer.widget.core.window.IsMapped()
+        assert not native_on_screen(renderer.widget)
     finally:
         renderer.close()
 

@@ -226,11 +226,14 @@ def test_agent_panel_reports_signed_out(qtbot, demo_project, fake_cli, monkeypat
     assert "not signed in" in w.agent.status.text()
 
 
+@pytest.mark.pr_ui
 def test_view_changes_glide_and_bars_fade_in(qtbot, demo_project, fake_cli, evidence_dir, monkeypatch):
-    """With motion on, a view button eases the camera to the same view the instant change gives,
+    """With motion on, the view cube eases the camera to the same view the instant change gives,
     the selection bar and a bottom tab fade in, and no fade effect stays on a widget afterwards."""
     monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
     w = open_window(qtbot, demo_project)
+    view_buttons = {b.text() for b in w.view_bar.findChildren(QToolButton)}
+    assert view_buttons.isdisjoint({"Fit", "ISO", "Front", "Top", "Right"})
     core = w.viewer.core
     start = core.camera()
     core.set_view("top", redraw=False)  # where Top lands, computed instantly
@@ -242,18 +245,27 @@ def test_view_changes_glide_and_bars_fade_in(qtbot, demo_project, fake_cli, evid
         e = c.Eye()
         return [round(e.X(), 3), round(e.Y(), 3), round(e.Z(), 3), round(c.Scale(), 3)]
 
-    w.findChild(QToolButton, "view_top").click()
+    # In the initial isometric view, the middle of the Top face is above the cube's anchor.
+    offset = core.cube.TransformPersistence().Offset2d()
+    scale = w.viewer.devicePixelRatioF()
+    top_face = QPoint(w.viewer.width() - round(offset.x() / scale),
+                      round((offset.y() - 0.55 * core.cube.Size()) / scale))
+    qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=top_face)
     assert w.viewer.gliding and eye(core.view.Camera()) == eye(start)  # not there yet: it glides
     seen = []
     qtbot.waitUntil(lambda: seen.append(eye(core.view.Camera())) or not w.viewer.gliding, timeout=5000)
     assert eye(core.view.Camera()) == eye(want)
     assert len({tuple(s) for s in seen}) > 2  # passed through views in between
-    # a press on the viewport stops a glide where it is
-    w.findChild(QToolButton, "view_iso").click()
-    qtbot.mouseMove(w.viewer, w.viewer.rect().center())
+    # F still fits the viewport, and a press on the viewport stops that glide where it is.
+    core.view.Camera().SetScale(want.Scale() / 2)
+    qtbot.keyClick(w.viewer, Qt.Key.Key_F)
+    assert w.viewer.gliding
     qtbot.mousePress(w.viewer, Qt.MouseButton.MiddleButton, pos=w.viewer.rect().center())
     assert not w.viewer.gliding
     qtbot.mouseRelease(w.viewer, Qt.MouseButton.MiddleButton, pos=w.viewer.rect().center())
+    qtbot.keyClick(w.viewer, Qt.Key.Key_F)
+    qtbot.waitUntil(lambda: not w.viewer.gliding, timeout=5000)
+    assert core.camera().Scale() == pytest.approx(want.Scale())
 
     w.viewer.select_body("bracket")
     qtbot.waitUntil(w.selection_row.isVisible, timeout=5000)

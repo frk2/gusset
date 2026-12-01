@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
     QDockWidget,
@@ -502,16 +502,6 @@ class MainWindow(QMainWindow):
         self.versions_button.clicked.connect(lambda: self.show_versions())
         layout.addWidget(self.versions_button)
         layout.addStretch(1)
-        group = QActionGroup(self)
-        for name in ("fit", "iso", "front", "top", "right"):
-            btn = QToolButton(text=name.capitalize() if name != "iso" else "ISO")
-            btn.setObjectName(f"view_{name}")
-            if name == "fit":
-                btn.clicked.connect(lambda: self.viewer.core and self.viewer.fit())
-            else:
-                btn.clicked.connect(lambda _=False, n=name: self.viewer.core and self.viewer.set_view(n))
-            layout.addWidget(btn)
-        del group
         return bar
 
     # ---------------------------------------------------------------- project

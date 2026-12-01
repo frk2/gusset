@@ -62,6 +62,18 @@ def test_turn_args_restrict_tools(tmp_path):
     json.dumps(cfg)
 
 
+def test_mcp_server_imports_this_gusset_from_a_checkout(tmp_path, monkeypatch):
+    """The server's env carries ``src`` on PYTHONPATH (not the user's own PYTHONPATH), so it starts where Gusset
+    is not installed in the environment (CI's pull request checks)."""
+    import gusset
+
+    monkeypatch.setenv("PYTHONPATH", "/somewhere/else")
+    env = cli.mcp_config(tmp_path, {"GUSSET_CONTROL": "127.0.0.1:1"})["mcpServers"]["gusset"]["env"]
+    assert env["PYTHONPATH"] == str(Path(gusset.__file__).resolve().parents[1])
+    assert env["GUSSET_PROJECT"] == str(tmp_path) and env["GUSSET_CONTROL"] == "127.0.0.1:1"
+    assert env["PYTHONIOENCODING"] == "utf-8"
+
+
 def test_turn_args_add_only_explicit_overrides(tmp_path):
     path = tmp_path / "mcp.json"
     assert not {"--model", "--effort"} & set(cli.turn_args(path, None))
@@ -82,6 +94,7 @@ def test_mcp_config_in_a_frozen_build_runs_the_console_executable(tmp_path, monk
     want = str((tmp_path / "gusset-cli.exe").resolve()) if sys.platform == "win32" else str(exe)
     assert cfg["command"] == want
     assert cfg["args"] == ["-m", "gusset.agent.mcp_server"]
+    assert "PYTHONPATH" not in cfg["env"]  # a frozen server imports from its own bundle
 
 
 def test_setup_help_without_the_cli(monkeypatch):

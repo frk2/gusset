@@ -166,6 +166,7 @@ class MakersPanel(QWidget):
         self.rows: list[dict[str, Any]] = []
         self.cache: dict[str, tuple[str, dict[str, Any]]] = {}  # part -> (its build's signature, compare_makers)
         self.running: str | None = None  # the part being compared now
+        self._overview: tuple[str | None, dict[str, Any] | None] | None = None  # the list to show when visible
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 6, 10, 4)
         lay.setSpacing(4)
@@ -277,8 +278,11 @@ class MakersPanel(QWidget):
             item = self.items.get(part)
         if not self.comparable(item):
             self.part, self.item = None, None
-            self._show_overview(part, item)
+            self._overview = (part, item)
+            if self.isVisible():  # a hidden tab builds its list when it is shown
+                self._show_overview(part, item)
             return
+        self._overview = None
         changed = part != self.part
         self.part, self.item = part, item
         if changed:
@@ -294,6 +298,8 @@ class MakersPanel(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt
         super().showEvent(event)
+        if self._overview is not None:
+            self._show_overview(*self._overview)
         if self.part is not None and self.running != self.part:
             cached = self.cache.get(self.part)
             if not (cached and cached[0] == self._signature(self.item)):

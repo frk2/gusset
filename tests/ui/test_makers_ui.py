@@ -40,6 +40,8 @@ def test_tree_and_panel_show_the_maker(qtbot, demo_project, fake_cli):
     w.tree.setCurrentItem(None)
     w._show_item(None, switch=False)
     panel = w.makers_panel
+    assert panel.overview.rowCount() == 0  # a hidden tab builds its list only when it is shown
+    w.show_makers()
     assert panel.table.isHidden() and panel.overview.rowCount() == 6
     uses = {panel.overview.item(i, 0).text(): panel.overview.item(i, 4).text() for i in range(6)}
     assert uses["OSH Cut"] == "bracket, handle" and uses["JLC3DP"] == "—"

@@ -66,7 +66,8 @@ def test_import_dialog_made_part(qtbot, plate_project, my_library, step_files, f
     # the window imports it as a made part, in the tree with its maker and the file it came from
     w.import_step_file(str(step_files["sheet_bracket"]), values)
     qtbot.waitUntil(lambda: (getattr(w, "last_import", None) or {}).get("part") == "sheet_bracket", timeout=60000)
-    qtbot.waitUntil(lambda: "sheet_bracket" in w.tree.rows, timeout=30000)
+    # dropped in beside the assembly (an instance), or loose until it is placed
+    qtbot.waitUntil(lambda: "sheet_bracket" in w.tree.rows or "sheet_bracket" in w.tree.instance_rows, timeout=30000)
     assert "from sheet_bracket.step" in w.tree.tag_of("sheet_bracket")
     assert "Imported sheet_bracket.step as part sheet_bracket (sheet metal, made by OSH Cut)" in w.agent.transcript_text()
     w.select_component("sheet_bracket") if hasattr(w, "select_component") else None

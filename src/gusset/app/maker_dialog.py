@@ -373,13 +373,18 @@ class MakersPanel(QWidget):
                 self.overview.setItem(i, c, it)
 
     def start(self, force: bool = False) -> None:
+        """Compare the makers for the shown part. One comparison runs at a time (they build in the same staging
+        folders); when one ends and the tab shows a part (or a newer build of it) it has no result for, the next
+        starts."""
         service = self.controller.service
         part = self.part
-        if service is None or part is None or (self.running == part and not force):
+        if service is None or part is None:
             return
         if force:
             self.cache.pop(part, None)
             self._comparing()
+        if self.running is not None:
+            return  # the next starts when this one ends
         self.running = part
         sig = self._signature(self.item)
 
@@ -390,16 +395,26 @@ class MakersPanel(QWidget):
                 return {"part": part, "error": str(exc) or type(exc).__name__}
 
         def done(out: dict[str, Any]) -> None:
-            if self.running == part:
-                self.running = None
-            if out.get("error"):
-                if self.part == part:
+            self.running = None
+            if out.get("error") and self.controller.service is not service:
+                # it ran in a task's sandbox that the task's Approve or Reject removed: compare where things are now
+                if self.part is not None and self.isVisible():
+                    self.start()
+                return
+            if not out.get("error"):
+                self.cache[part] = (sig, out)
+            if self.part == part and self._signature(self.item) == sig:
+                if out.get("error"):
                     self.head.setText(f"<span style='color:{ERROR_COLOR}'>Cannot compare makers for "
                                       f"{html.escape(part)}: {html.escape(out['error'])}</span>")
-                return
-            self.cache[part] = (sig, out)
-            if self.part == part:
-                self.show_rows(out)
+                else:
+                    self.show_rows(out)
+            elif self.part is not None and self.isVisible():
+                cached = self.cache.get(self.part)
+                if cached and cached[0] == self._signature(self.item):
+                    self.show_rows(cached[1])
+                else:
+                    self.start()  # the part changed (or another was selected) while this one ran
 
         self.controller.run_async(run, busy="Comparing makers…", on_done=done)
 

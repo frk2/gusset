@@ -249,6 +249,8 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
                         f'{_esc(c["text"])}</td></tr>')
     if rows:
         out.append('<table cellspacing="0" cellpadding="2">' + "".join(rows) + "</table>")
+    for m in rev.get("makers") or []:
+        out.append(maker_html(m))
     if rev.get("other"):
         out.append(f'<p style="color:{MUTE}; font-size:11px">Also: {_esc(", ".join(rev["other"]))}</p>')
     checks = rev.get("checks") or {}
@@ -275,6 +277,31 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
     fb = rev.get("feedback")
     if fb:
         out.append(feedback_html(fb, task_dir, width))
+    return "".join(out)
+
+
+def maker_html(m: dict[str, Any]) -> str:
+    """A manufacturer the task adds for the user (``add_maker``): what it makes, its stock and where the numbers
+    came from. Approved, it is saved for the user, so every project can use it."""
+    procs = ", ".join(p.replace("_", " ") for p in m.get("processes", []))
+    facts = [x for x in (procs, m.get("location"), m.get("lead_time"),
+                         {"upload": "quotes on its site", "none": "no quote"}.get(m.get("quote", ""), "")) if x]
+    if m.get("ships_to"):
+        facts.append("ships to " + ", ".join(m["ships_to"]))
+    stock = "; ".join(f"{mat}: " + ", ".join(f"{n} {k} row(s)" for k, n in kinds.items())
+                      for mat, kinds in (m.get("materials") or {}).items())
+    verb = "replaces your maker" if m.get("replaces") else "new manufacturer"
+    out = [f'<p style="margin-top:8px"><b>{_esc(m.get("name", m.get("id")))}</b> <span style="color:{MUTE}">{verb}'
+           f' · <code>{_esc(m.get("id"))}</code></span></p>',
+           f'<p style="font-size:11px">{_esc(" · ".join(facts))}</p>']
+    if stock:
+        out.append(f'<p style="font-size:11px">Stock: {_esc(stock)}</p>')
+    srcs = m.get("sources") or []
+    if srcs:
+        out.append(f'<p style="color:{MUTE}; font-size:11px">From: ' + ", ".join(
+            f'<a href="{_esc(u)}">{_esc(u)}</a>' for u in srcs) + "</p>")
+    out.append(f'<p style="color:{MUTE}; font-size:11px">Approve saves it for you: every project can use it '
+               "(Settings → Manufacturers removes it).</p>")
     return "".join(out)
 
 
@@ -323,6 +350,8 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
         files = rev.get("files") or []
         parts = rev.get("parts") or []
         scope = f"{len(parts)} part(s) · {len(files)} file(s)"
+        if rev.get("makers"):
+            scope += f" · {len(rev['makers'])} manufacturer(s)"
         if status in ("open", "proposed", "changes"):
             scope += " · nothing in the project has changed yet"
         body.append(f'<p style="color:{MUTE}; font-size:11px">{scope}</p>')
@@ -344,7 +373,13 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
     if status in ("open", "proposed", "changes"):
         actions.append(("preview", "Preview"))
     elif status == "applied":
-        footer = f'<p style="color:{MUTE}">One undoable step: Edit ▸ Undo (Ctrl+Z) takes it back.</p>'
+        makers = (rev or {}).get("makers") or []
+        saved = (f" The manufacturer{'s' if len(makers) > 1 else ''} it added {'are' if len(makers) > 1 else 'is'} "
+                 "saved for you: Settings → Manufacturers removes it.") if makers else ""
+        if task.get("step") or not makers:
+            footer = f'<p style="color:{MUTE}">One undoable step: Edit ▸ Undo (Ctrl+Z) takes it back.{saved}</p>'
+        else:
+            footer = f'<p style="color:{MUTE}">{saved.strip()}</p>'
     elif status == "reverted":
         footer = (f'<p style="color:{MUTE}">A later Revert to took this back; undoing that revert brings it '
                   'back.</p>')

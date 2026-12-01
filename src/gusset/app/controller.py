@@ -25,7 +25,7 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
                "import_part_step",
                "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
-               "set_maker", "maker_stock", "maker_quote", "new_mock", "lock_mock", "mocks", "versions", "part_diff")
+               "set_maker", "maker_stock", "maker_quote", "add_maker", "maker_page", "new_mock", "lock_mock", "mocks", "versions", "part_diff")
 ALIASES = {"history": "history_summary", "versions": "version_timeline"}
 
 
@@ -350,36 +350,38 @@ class AppController(QObject):
                     joints: dict[str, Any] | None = None, ghost: str | None = None) -> dict[str, Any]:
         """Render the viewport as it is posed (joint values in assembly.py plus any slider
         preview); ``joints`` poses some joints at other values for this render only; ``ghost``
-        shows a bridge variant's ghost for this render."""
+        shows a bridge variant's ghost for this render. Offscreen: the user's viewport shows nothing of it
+        (no named view, pose or ghost drawn on screen), and its camera and scene come back as they were."""
         if self.viewer is None or self.viewer.core is None:
             raise ServiceError("the viewport is not ready")
         core = self.viewer.core
-        if ghost:
-            spec = self.service.ghost(ghost) if self.service else None
-            shown = core.ghost_spec
-            core.set_ghost(spec)
-            try:
-                return self.render_view(view, width, height, joints)
-            finally:
-                core.set_ghost(shown)
         from OCP.Graphic3d import Graphic3d_Camera
 
+        ghost_spec = (self.service.ghost(ghost) if self.service else None) if ghost else None
         saved = Graphic3d_Camera()
         saved.Copy(core.view.Camera())
+        shown_ghost = core.ghost_spec
         restore = None
-        if joints:
-            restore = self.pose_for_render(joints)
         try:
-            if view != "current":
-                core.set_view(view)
-            with tempfile.TemporaryDirectory() as tmp:
-                path = core.render_png(Path(tmp) / "view.png", int(width), int(height))
-                data = path.read_bytes()
+            with core.held():
+                try:
+                    if ghost:
+                        core.set_ghost(ghost_spec, redraw=False)
+                    if joints:
+                        restore = self.pose_for_render(joints)
+                    if view != "current":
+                        core.set_view(view, redraw=False)
+                    with tempfile.TemporaryDirectory() as tmp:
+                        data = core.render_png(Path(tmp) / "view.png", int(width), int(height),
+                                               redraw=False).read_bytes()
+                finally:
+                    if restore is not None:
+                        core.set_placements(restore, redraw=False)
+                    if ghost:
+                        core.set_ghost(shown_ghost, redraw=False)
+                    core.view.Camera().Copy(saved)
         finally:
-            if restore is not None:
-                core.set_placements(restore, redraw=False)
-            core.view.Camera().Copy(saved)
-            core.redraw()
+            core.redraw()  # the user's view again, as it was
         return {"png_base64": base64.b64encode(data).decode(), "view": view, "joints": joints or {}}
 
     def diff_spec_for(self, diff: Any) -> dict[str, Any]:
@@ -423,14 +425,18 @@ class AppController(QObject):
         saved.Copy(core.view.Camera())
         shown = core.diff_spec
         try:
-            core.set_diff(dict(spec, mode="overlay", context=0.85), redraw=False)
-            core.set_view("iso" if view == "current" else view, redraw=False)
-            core.fit_diff(redraw=False, margin=0.08)
-            with tempfile.TemporaryDirectory() as tmp:
-                data = core.render_png(Path(tmp) / "task.png", int(width), int(height)).read_bytes()
+            with core.held():  # the screen keeps showing the user's view until the redraw below
+                try:
+                    core.set_diff(dict(spec, mode="overlay", context=0.85), redraw=False)
+                    core.set_view("iso" if view == "current" else view, redraw=False)
+                    core.fit_diff(redraw=False, margin=0.08)
+                    with tempfile.TemporaryDirectory() as tmp:
+                        data = core.render_png(Path(tmp) / "task.png", int(width), int(height),
+                                               redraw=False).read_bytes()
+                finally:
+                    core.set_diff(shown, redraw=False)
+                    core.view.Camera().Copy(saved)
         finally:
-            core.set_diff(shown, redraw=False)
-            core.view.Camera().Copy(saved)
             core.redraw()
         changes = [{"n": g.get("pin"), "part": g.get("part"), "change": g.get("text")} for g in spec["groups"]]
         return {"png_base64": base64.b64encode(data).decode(), "view": view, "diff": spec["task"], "rev": spec["rev"],

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import ctypes
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -217,7 +219,7 @@ class ViewerCore:
         release_qt_gl()
         return self._context
 
-    def __init__(self, window_handle: int, scale: float = 1.0):
+    def __init__(self, window_handle: int, scale: float = 1.0, show: bool = True):
         if ViewerCore._driver is None:
             ViewerCore._display = Aspect_DisplayConnection()
             ViewerCore._driver = OpenGl_GraphicDriver(ViewerCore._display, True)
@@ -233,7 +235,10 @@ class ViewerCore:
 
             self.window = Xw_Window(ViewerCore._display, int(window_handle))
         self.view.SetWindow(self.window)
-        if not self.window.IsMapped():
+        # Map the window only for a view on screen. Xw_Window::Map() bypasses Qt, so it would put a widget
+        # that is not meant to be on screen (WA_DontShowOnScreen: the task report's pictures, the render CLI)
+        # on the desktop as a blank top-level window; those render offscreen (render_png) unmapped.
+        if show and not self.window.IsMapped():
             self.window.Map()
         # Draw only when asked. By default V3d_View draws a frame inside each camera call (SetProj,
         # FitAll even with update off, Rotation, Pan): a glide that sets its end camera first would
@@ -1004,8 +1009,21 @@ class ViewerCore:
         self.redraw()
 
     # ----------------------------------------------------------------- output
-    def render_png(self, path: str | Path, width: int, height: int) -> Path:
-        """Render the current view offscreen at the given size and save it as PNG."""
+    @contextmanager
+    def held(self) -> Iterator[None]:
+        """Draw nothing on screen inside, until an explicit ``redraw``: with the view's immediate update on, OCCT
+        draws a frame inside its camera calls (``SetProj``, ``FitAll``). An agent's render poses and frames the
+        scene for ``render_png`` only; the user's viewport keeps showing what it showed."""
+        old = self.view.SetImmediateUpdate(False)
+        try:
+            yield
+        finally:
+            self.view.SetImmediateUpdate(old)
+
+    def render_png(self, path: str | Path, width: int, height: int, redraw: bool = True) -> Path:
+        """Render the current view offscreen at the given size and save it as PNG. ``redraw=False``: the caller
+        draws the window again itself (after putting back a camera or scene it changed for this render), so the
+        screen never shows the render's view."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         image = Image_AlienPixMap()
@@ -1022,7 +1040,7 @@ class ViewerCore:
             if rescale:
                 self._scale_cube(self.scale)
                 self.context.Redisplay(self.cube, False)
-            if rescale or (width, height) != (win_w, win_h):
+            if redraw and (rescale or (width, height) != (win_w, win_h)):
                 self.redraw()
         if not ok:
             raise RuntimeError("offscreen render failed (V3d_View::ToPixMap)")
@@ -1087,7 +1105,8 @@ class OCCViewerWidget(QWidget):
 
     def ensure_core(self) -> ViewerCore:
         if self.core is None:
-            self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF())
+            self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF(),
+                                   show=not self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen))
             if self._pending is not None:
                 items, fit = self._pending
                 self._pending = None

@@ -95,10 +95,16 @@ def test_new_part_needs_a_maker(service):
 
 
 def test_agent_tools_and_prompt_carry_makers():
-    from gusset.agent.prompt import EXAMPLES, SYSTEM_PROMPT
+    from gusset.agent.prompt import EXAMPLES, SYSTEM_PROMPT, compose_add_maker
     from gusset.app.controller import AGENT_TOOLS
 
-    assert {"makers", "compare_makers", "set_maker"} <= set(AGENT_TOOLS)
+    assert {"makers", "compare_makers", "set_maker", "add_maker", "maker_page"} <= set(AGENT_TOOLS)
+    from gusset.agent.cli import PLUGIN_DIR
+
+    skill = (PLUGIN_DIR / "skills" / "gusset-task" / "SKILL.md").read_text(encoding="utf-8")
+    assert "maker_page" in skill and "never ask what it makes" in skill  # the skill, not the long system prompt
+    msg = compose_add_maker("Xometry")
+    assert msg.startswith("Add manufacturer: Xometry\n") and "Do not ask me what it makes" in msg
     assert "compare_makers" in SYSTEM_PROMPT and "made(by=" in SYSTEM_PROMPT and "maker.capability" in SYSTEM_PROMPT
     assert all('made(by="' in src for src in EXAMPLES.values())
 

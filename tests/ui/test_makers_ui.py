@@ -261,6 +261,7 @@ def test_add_manufacturer_is_a_task_saved_for_the_user(qtbot, demo_project, fake
     applied = approve_task(qtbot, w, timeout=120000)
     assert registry.get("bayarealaser").origin == "added" and data.added_path().is_file()
     assert applied["step"] is None  # not a project change: no history step to undo
+    assert "saved for you" in w.statusBar().currentMessage() and "Ctrl+Z" not in w.statusBar().currentMessage()
     qtbot.waitUntil(lambda: "is saved for you" in w.agent.transcript.toHtml(), timeout=10000)
     assert "One undoable step" not in w.agent.transcript.toHtml()
     qtbot.waitUntil(lambda: panel.table.rowCount() == 7, timeout=120000)  # compared again, with the new maker

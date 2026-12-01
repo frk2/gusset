@@ -335,6 +335,10 @@ def summary(mid: str, t: dict[str, Any]) -> dict[str, Any]:
             "location": t.get("location", ""), "ships_to": t.get("ships_to", []), "quote": t.get("quote", "none"),
             "lead_time": t.get("lead_time", ""), "homepage": t.get("homepage", ""), "sources": t.get("sources", []),
             "materials": {m: {k: len(v) for k, v in info.items()} for m, info in mats.items()},
+            # every field its stock rows keep (per kind), so the agent can see nothing it sent was dropped
+            "row_fields": {k: sorted({f for info in mats.values() for r in info.get(k, []) for f in r})
+                           for k in ("sheet", "tube") if any(info.get(k) for info in mats.values())},
+            "limits": dict(t.get("limits", {})),
             "replaces": mid in data.added_makers()}
 
 

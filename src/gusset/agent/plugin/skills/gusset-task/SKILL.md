@@ -24,7 +24,8 @@ sends "Add manufacturer: <name or website>"), research it yourself; never ask wh
 - Find its site with `WebSearch` when you only have a name. Read its capability, materials, design-guide,
   tolerance and quote pages with `maker_page(url)` (a vendor's site such as McMaster-Carr is refused).
 - Call `add_maker(id, maker)` with what it publishes: processes; sheet and tube stock per Gusset material
-  (`materials()` for the names) with bend radius, K-factor and minimum flange where it says; the largest blank or
+  (`materials()` for the names) with bend radius, K-factor, minimum flange, hole-to-bend, and the maximum bend
+  angle and length per gauge where it says (the result's `row_fields` shows every field kept); the largest blank or
   machine envelope; print technologies; lead time; ships_to; how it quotes; and every page you used in `sources`.
   Leave out what it does not publish: Gusset's defaults apply. Do not guess numbers.
 - `propose_task` with a note naming the maker (part "project"), what it makes and what you could not find.

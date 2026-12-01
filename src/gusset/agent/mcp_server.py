@@ -283,8 +283,10 @@ def build_server(backend=None) -> MCPServer:
         required) and per process its limits (machined: envelope [x, y, z], axes, materials, min_wall; turned:
         max_diameter, max_length, materials; printed: {"<technology>": {volume, min_wall, min_hole, materials}},
         min_size). Sheet metal and tube need its stock as material = {"<Gusset material>": {"sheet": [{t, radius,
-        k, flange, hole_to_bend, bend, max: [l, w]}], "tube": [{shape, size, wall}]}} (materials() for the names;
-        an added maker is strict: what it does not list it does not make) and limits {max_blank, max_bend_length}.
+        k, flange, flange_obtuse, hole_to_bend, hole_to_edge, min_hole, max_angle, max_bend_length, bend, max: [l, w],
+        tol: [+, -]}], "tube": [{shape, size, wall, max_length}]}} (every field per row is kept and checked; the
+        result's row_fields lists them; materials() for the names; an added maker is strict: what it does not list it
+        does not make) and limits {max_blank, max_bend_length, max_angle_thin, max_angle_thick, thick_from}.
         Put only numbers the maker publishes; leave out what it does not say (Gusset's defaults apply). The same
         id again replaces it. A part can use it (set_maker) only after the user approves the task."""
         return call("add_maker", id=id, maker=maker)

@@ -127,7 +127,7 @@ def _notes_text(row: dict[str, Any]) -> str:
     for f in (row.get("dfm") or {}).get("findings", [])[:2]:
         if not ("not downloaded" in f and any("not downloaded" in b for b in bits)):
             bits.append(f.split(": ", 1)[-1])
-    return "; ".join(bits)
+    return "; ".join(dict.fromkeys(bits))  # two holes too near a bend read the same: say it once
 
 
 def _dfm_text(row: dict[str, Any]) -> tuple[str, str]:

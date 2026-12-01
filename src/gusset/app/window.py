@@ -1694,7 +1694,10 @@ class MainWindow(QMainWindow):
         self._update_task_banner()
         msg = {"opened": f"{task['id']}: staging the agent's changes in a copy of the project",
                "proposed": f"{task['id']} is ready for your review",
-               "applied": f"Applied {task['id']} as one step (Ctrl+Z undoes it)",
+               "applied": (f"Applied {task['id']} as one step (Ctrl+Z undoes it)" if task.get("step") or not
+                           (task.get("revisions") or [{}])[-1].get("makers") else
+                           f"Applied {task['id']}: the manufacturer is saved for you (Settings → Manufacturers "
+                           "removes it)"),
                "rejected": f"Rejected {task['id']}: the project did not change"}.get(kind)
         if kind == "changed" and task["status"] in ("applied", "undone", "reverted"):
             msg = f"{task['id']} {task['status']}"

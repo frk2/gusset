@@ -117,6 +117,7 @@ def test_add_maker_in_a_task_is_saved_for_the_user_on_approve(service):
                            changes=[{"part": "project", "what": "Bay Area Laser: sheet 5052"}])
     assert report["files"] == [] and report["makers"][0]["id"] == "baylaser"
     assert report["makers"][0]["materials"] == {"5052-H32": {"sheet": 2}}
+    assert report["makers"][0]["row_fields"]["sheet"] == ["bend", "flange", "k", "radius", "t"]
     applied = tasks.apply(report["task"])
     assert applied["makers"] == ["baylaser"] and applied["step"] is None and applied["files"] == []
     assert registry.get("baylaser").origin == "added" and "baylaser" in added.added()

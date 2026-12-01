@@ -237,6 +237,10 @@ class ViewerCore:
         self.view.SetWindow(self.window)
         if not self.window.IsMapped():
             self.window.Map()
+        # Draw only when asked. By default V3d_View draws a frame inside each camera call (SetProj,
+        # FitAll even with update off, Rotation, Pan): a glide that sets its end camera first would
+        # flash that end view before it starts from the old one (a click on a view cube face).
+        self.view.SetImmediateUpdate(False)
         self.view.SetProj(VIEWS["iso"])
         self.pbr = look.setup_view(self.view, ViewerCore._driver, self._set_background)
         self._set_background()
@@ -996,15 +1000,9 @@ class ViewerCore:
         self.view.Redraw()
 
     def move_camera(self, change, *args) -> None:
-        """Keep screen-space labels attached while dragging or zooming the model."""
-        if not self.diff_callouts.pins:
-            change(*args)
-            return
-        old = self.view.SetImmediateUpdate(False)
-        try:
-            change(*args)
-        finally:
-            self.view.SetImmediateUpdate(old)
+        """Drag or zoom the model (``view.Rotation``, ``Pan``, ``ZoomAtPoint``) and draw the frame,
+        with screen-space labels kept attached."""
+        change(*args)
         self.redraw()
 
     # ----------------------------------------------------------------- output
@@ -1137,8 +1135,7 @@ class OCCViewerWidget(QWidget):
         super().resizeEvent(event)
         if self.core is not None:
             self.core.view.MustBeResized()
-            if self.core.diff_callouts.pins:
-                self.core.redraw()
+            self.core.redraw()
 
     # ----------------------------------------------------------------- camera
     def glide(self, change) -> None:

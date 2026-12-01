@@ -4,7 +4,7 @@
 # cases marked pr_ui from it. "*" means all probes, never the full UI suite.
 ALL_UI_PROBES = frozenset({"*"})
 WINDOW = "test_window.py"
-VIEWPORT = ("test_gl_contexts.py", "test_hover.py", "test_view_glide.py", WINDOW)
+VIEWPORT = ("test_gl_contexts.py", "test_hover.py", "test_render_view_screen.py", "test_view_glide.py", WINDOW)
 AGENT = ("test_agent_panel.py",)
 ASSEMBLY = ("test_assembly_ui.py",)
 BRIDGE = ("test_bridge_ui.py",)

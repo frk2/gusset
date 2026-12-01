@@ -9,7 +9,7 @@ import shutil
 import pytest
 
 from gusset.app.capture import capture_window
-from tests.conftest import MAKER_FIXTURES, read_log
+from tests.conftest import MAKER_FIXTURES, native_on_screen, read_log
 from tests.ui.helpers import approve_task, open_window
 
 pytestmark = pytest.mark.gl
@@ -273,6 +273,8 @@ def test_add_manufacturer_is_a_task_saved_for_the_user(qtbot, demo_project, fake
     # Use Bay Area Laser: a shortcut, the agent switches the maker in a task; approved, the part builds there
     panel.use.click()
     approve_task(qtbot, w, timeout=120000)
+    report = w.controller.report_renderer.widget  # the task's report pictures were rendered offscreen ...
+    assert report is not None and not native_on_screen(report)  # ... with no blank window on screen
     log = read_log(fake_cli)[-1]
     assert log["prompt"].startswith("Make bracket with Bay Area Laser")
     assert [c["tool"] for c in log["tool_calls"]] == ["set_maker", "dfm", "propose_task"]

@@ -224,18 +224,9 @@ Part files may name frames: FRAMES = {"mount": Location(...), "pivot": Axis(...)
 (build123d objects in the part's own coordinates). Library components have them already: a bearing
 has bore, outer (axes, origin on its bottom face), top, bottom; a screw has axis, head (underside of
 the head), tip.
-  - fasten(screw, hole, seat=None, holds=None): screw axis on the hole's axis, head seated on the face
-    around it; the screw joins the fastened rigid joint it holds (holds=<joint>, or found on its own).
-Every rigid joint says how the two are held (join=; check rule assembly.rigid_join, an error):
-  - "fastened": screws placed with fasten, each ending in a tapped hole of the other part (tap it:
-    machined tap("M5", ...)) or a nut joined to it (rigid "<screw>/frame/head" -> "<nut>/frame/axis",
-    offset = the clamped thickness). Add the joint with join "fastened", then fasten its screws.
-  - "clamped": {"kind": "clamped", "clamps": [...]} the part(s) that clamp (a clamp, its halves and
-    screws, a set screw); a coupler or collar clamps itself and may be one of the two sides.
-  - "welded": {"kind": "welded", "edge": "inst/edge/<n>"}, an edge of one side lying along the other.
-  - "pressed": a press-in part on one side (bearing, bushing, PEM, heat-set insert).
-  A nut, washer, set screw or ring on a side, or a mock part, needs no join. Pick what the design
-  really does; when it is not clear, ask the user rather than guess.
+  - fasten(screw, hole, seat=None, holds=None): screw axis on the hole's axis, head seated on it.
+A rigid joint needs join= (add_joint): fastened (screws into a tapped hole or a nut), clamped,
+welded or pressed; pick what the design does, or ask.
   - Limits: revolute default (0, 360) deg, linear (0, 100) mm, ball +-45 deg; set them to the real range.
 After assembly changes, run check_assembly: DOF per joint and in total, floating components (not
 connected to the grounded one), loops (a joint that closes a loop must fit; there is no loop solver),

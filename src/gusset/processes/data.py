@@ -36,9 +36,18 @@ class MaterialError(ProvenanceError):
 
 
 @functools.cache
-def _stock_table() -> dict[str, str]:
-    """Stock file -> its maker, in makers.toml order."""
+def _packaged_stock_table() -> dict[str, str]:
     return {t["stock"]: mid for mid, t in _load_packaged("makers")["maker"].items() if t.get("stock")}
+
+
+def _stock_table() -> dict[str, str]:
+    """Stock file -> its maker, in makers.toml order, then the makers the user added (each with stock rows has a
+    virtual ``stock_<id>`` built from its table in ``added.toml``)."""
+    out = dict(_packaged_stock_table())
+    for mid, t in added_makers().items():
+        if t.get("material") and f"stock_{mid}" not in out:
+            out[f"stock_{mid}"] = mid
+    return out
 
 
 def stock_files() -> tuple[str, ...]:
@@ -51,8 +60,10 @@ def stock_maker(name: str) -> str | None:
 
 
 def runtime_stock() -> tuple[str, ...]:
-    """The stock files downloaded into ``maker_data_dir()``: all of them but the curated ones."""
-    return tuple(n for n in stock_files() if n not in CURATED_STOCK)
+    """The stock files downloaded into ``maker_data_dir()``: all of them but the curated ones and the makers
+    the user added."""
+    packaged = _packaged_stock_table()
+    return tuple(n for n in packaged if n not in CURATED_STOCK)
 
 
 def maker_data_dir() -> Path:
@@ -85,6 +96,61 @@ def _load_runtime(key: tuple[str, int]) -> dict[str, Any]:
         return {"material": {}, "source": {"missing": True, "broken": str(exc)}}
 
 
+# ------------------------------------------------------------- added makers
+# Makers the user added (the agent researched them and the user approved the task): one TOML file in the maker
+# data folder, ``added.toml``, with the schema of makers.toml plus each maker's stock rows (``[maker.<id>.material.
+# "<Gusset material>"]`` with ``sheet`` and ``tube`` rows) and its ``[maker.<id>.limits]`` (a stock file's
+# ``[limits]``). ``gusset.makers.added`` validates and writes it; this module only reads it.
+ADDED_FILE = "added.toml"
+
+
+def added_path() -> Path:
+    return maker_data_dir() / ADDED_FILE
+
+
+def added_key() -> tuple[str, int]:
+    path = added_path()
+    try:
+        return (str(path), path.stat().st_mtime_ns)
+    except OSError:
+        return (str(path), 0)
+
+
+@functools.lru_cache(maxsize=4)
+def _load_added(key: tuple[str, int]) -> dict[str, dict[str, Any]]:
+    if key[1] == 0:
+        return {}
+    try:
+        doc = tomllib.loads(Path(key[0]).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):  # edited by hand and broken: none added
+        return {}
+    makers = doc.get("maker", {})
+    return {mid: t for mid, t in makers.items() if isinstance(t, dict)} if isinstance(makers, dict) else {}
+
+
+def added_makers() -> dict[str, dict[str, Any]]:
+    """The makers the user added: id -> its table (``added.toml``), ``{}`` when there are none."""
+    return _load_added(added_key())
+
+
+def is_added(maker: str | None) -> bool:
+    return bool(maker) and maker in added_makers() and maker not in _load_packaged("makers")["maker"]
+
+
+def _added_stock(maker: str) -> dict[str, Any]:
+    """An added maker's stock rows as a stock file (``[source]``, ``[limits]``, one material per Gusset material
+    its rows ``link`` to)."""
+    t = added_makers().get(maker, {})
+    name = t.get("name", maker)
+    sources = list(t.get("sources", []))
+    mats = {}
+    for mat, info in (t.get("material") or {}).items():
+        mats[f"{name} {mat}"] = {"link": mat, **{k: list(info.get(k, [])) for k in ("sheet", "tube") if info.get(k)}}
+    return {"source": {"vendor": name, "maker": maker, "url": sources[0] if sources else t.get("homepage", ""),
+                       "added": t.get("added")},
+            "limits": dict(t.get("limits", {})), "material": mats}
+
+
 @functools.cache
 def _load_packaged(name: str) -> dict[str, Any]:
     text = resources.files("gusset.data").joinpath(f"{name}.toml").read_text(encoding="utf-8")
@@ -96,6 +162,9 @@ def load(name: str) -> dict[str, Any]:
     ``[source] missing = true``, until it is downloaded)."""
     if name in CURATED_STOCK:
         return _load_packaged(CURATED_STOCK[name])
+    maker = _stock_table().get(name)
+    if maker is not None and name not in _packaged_stock_table():
+        return _added_stock(maker)
     if name in stock_files():
         return _load_runtime(_runtime_key(name))
     if name not in FILES:
@@ -106,7 +175,8 @@ def load(name: str) -> dict[str, Any]:
 def clear_caches() -> None:
     """Forget cached data (after maker data was downloaded, or a shop changed)."""
     _load_runtime.cache_clear()
-    _stock_table.cache_clear()
+    _load_added.cache_clear()
+    _packaged_stock_table.cache_clear()
     _materials.cache_clear()
 
 
@@ -286,7 +356,7 @@ def _rows(info: dict[str, Any], key: str, source: str, maker: str | None = None)
 
 
 def _runtime_keys() -> tuple[tuple[str, int], ...]:
-    return tuple(_runtime_key(n) for n in runtime_stock())
+    return tuple(_runtime_key(n) for n in runtime_stock()) + (added_key(),)
 
 
 def stock_stamp() -> tuple[tuple[str, int], ...]:
@@ -510,10 +580,21 @@ def sheet_limits(material_name: str, thickness: float, maker: str | None = None)
 
 
 def maker_table(maker: str | None) -> dict[str, Any]:
-    """A built-in maker's table in makers.toml (``{}`` for an unknown id or ``None``)."""
+    """A built-in maker's table in makers.toml, or an added maker's (``origin = "added"``, ``stock`` naming its
+    virtual stock file when it has stock rows); ``{}`` for an unknown id or ``None``."""
     if not maker:
         return {}
-    return dict(load("makers")["maker"].get(maker, {}))
+    builtin = load("makers")["maker"]
+    if maker in builtin:
+        return dict(builtin[maker])
+    t = added_makers().get(maker)
+    if t is None:
+        return {}
+    out = {k: v for k, v in t.items() if k not in ("material", "limits")}
+    out["origin"] = "added"
+    if t.get("material"):
+        out["stock"] = f"stock_{maker}"
+    return out
 
 
 def maker_stock_limits(maker: str | None) -> dict[str, Any]:
@@ -537,6 +618,8 @@ def stock_source(name: str = "stock_oshcut") -> tuple[str, Path | None]:
     yet) or ``("curated", None)`` (Gusset's own curated facts, shipped with Gusset)."""
     if name in CURATED_STOCK:
         return "curated", None
+    if name in _stock_table() and name not in _packaged_stock_table():
+        return "added", added_path()
     path = maker_data_dir() / f"{name}.toml"
     return ("downloaded", path) if path.is_file() else ("missing", None)
 

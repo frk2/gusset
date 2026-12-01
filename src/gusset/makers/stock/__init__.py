@@ -74,7 +74,7 @@ def makers_with_stock() -> list[str]:
 
     out = []
     for m in registry.makers().values():
-        if m.stock and (m.id in CURATED or source(m.id) is not None):
+        if m.stock and (m.id in CURATED or m.origin == "added" or source(m.id) is not None):
             out.append(m.id)
     return out
 
@@ -177,6 +177,12 @@ def status(maker: str, max_age_days: int | None = None) -> dict[str, Any]:
 
     table = data.maker_table(maker)
     out: dict[str, Any] = {"maker": maker, "name": table.get("name", maker), "stock": table.get("stock")}
+    if table.get("origin") == "added":
+        doc = data.load(table["stock"]) if table.get("stock") else {"material": {}}
+        sources = list(table.get("sources", []))
+        return {**out, "state": "added", "url": sources[0] if sources else table.get("homepage", ""),
+                "updated": table.get("added"), "added": table.get("added"), "error": None,
+                "path": str(data.added_path()), "downloadable": False, **_counts(doc)}
     if maker in CURATED:
         doc = data.load(table["stock"])
         src = doc.get("source", {})

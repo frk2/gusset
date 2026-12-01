@@ -29,11 +29,12 @@ def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
     agent_area = w.dockWidgetArea(w.agent_dock)
     assert tree_area == Qt.DockWidgetArea.LeftDockWidgetArea
     assert agent_area == Qt.DockWidgetArea.RightDockWidgetArea
-    # viewport above the process panel in the centre splitter; assembly checks and joints share its area
+    # viewport above the process panel in the centre splitter; manufacturers, assembly checks and joints share its area
     assert w.center.widget(0).isAncestorOf(w.viewer)
     assert w.center.widget(1) is w.bottom_tabs
     assert w.bottom_tabs.indexOf(w.process_panel) == 0
-    assert [w.bottom_tabs.tabText(i).split(" ✓")[0] for i in range(3)] == ["Process / DFM", "Assembly checks", "Joints"]
+    assert [w.bottom_tabs.tabText(i).split(" ✓")[0] for i in range(4)] == [
+        "Process / DFM", "Manufacturers", "Assembly checks", "Joints"]
     assert w.viewer.geometry().width() > 300 and w.process_panel.height() > 60
     assert {d.windowTitle() for d in w.findChildren(QDockWidget)} == {"Model", "Agent", "Tasks", "Components"}
     assert not w.agent_dock.visibleRegion().isEmpty()  # the agent panel shows; Tasks and Components are tabs beside it

@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from .. import runtime, vendors
 from ..agent.cli import setup_help
-from ..agent.prompt import compose_feedback, compose_message, compose_shortcut
+from ..agent.prompt import ADD_MAKER_PREFIX, compose_add_maker, compose_feedback, compose_message, compose_shortcut
 from ..assembly import joins, pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
@@ -233,11 +233,15 @@ class MainWindow(QMainWindow):
         self._build_diff_wiring(viewport)
 
         self.process_panel = DfmPanel()
+        from .maker_dialog import MakersPanel
+
+        self.makers_panel = MakersPanel(self.controller)
         self.assembly_panel = AssemblyPanel()
         self.joints_panel = JointsPanel()
         self.bottom_tabs = QTabWidget()
         self.bottom_tabs.setObjectName("bottomTabs")
         self.bottom_tabs.addTab(self.process_panel, "Process / DFM")
+        self.bottom_tabs.addTab(self.makers_panel, "Manufacturers")
         self.bottom_tabs.addTab(self.assembly_panel, "Assembly checks")
         self.bottom_tabs.addTab(self.joints_panel, "Joints")
         motion.fade_tabs(self.bottom_tabs)
@@ -285,7 +289,11 @@ class MainWindow(QMainWindow):
         self.tree.instanceActivated.connect(self._on_instance_activated)
         self.tree.jointActivated.connect(self._on_joint_activated)
         self.process_panel.findingActivated.connect(self.show_finding)
-        self.process_panel.makerChangeRequested.connect(self.show_maker_dialog)
+        self.process_panel.makerChangeRequested.connect(self.show_makers)
+        self.makers_panel.agent_ready = self.shortcut_ready
+        self.makers_panel.useRequested.connect(lambda p, m, n: self.send_shortcut(
+            f"Make {p} with {n}", "set_maker", {"part": p, "maker": m}, "maker"))
+        self.makers_panel.addRequested.connect(self.ask_add_maker)
         self.process_panel.stockRefreshRequested.connect(lambda m: self.refresh_stock([m]))
         self.assembly_panel.findingActivated.connect(self.show_assembly_finding)
         self.joints_panel.previewChanged.connect(self.preview_joint)
@@ -646,6 +654,9 @@ class MainWindow(QMainWindow):
         self.tree.set_model([], None)
         self.flat_view.clear()
         self.process_panel.show_item(None)
+        self.makers_panel.cache.clear()
+        self.makers_panel.set_items({})
+        self.makers_panel.show_part(None)
         self.assembly_panel.set_assembly(None)
         self.joints_panel.set_assembly(None)
         self.mate_bar.hide()
@@ -666,6 +677,7 @@ class MainWindow(QMainWindow):
     def _on_results(self, event: dict[str, Any]) -> None:
         old = set(self.items)
         self.items = {i["name"]: i for i in event["items"]}
+        self.makers_panel.set_items(self.items)
         self.loose = set(loose_names(event["items"], event.get("assembly")))
         changed = event.get("changed") or []
         if len(changed) == 1 and changed[0] in self.loose:
@@ -915,6 +927,8 @@ class MainWindow(QMainWindow):
         self.selection_bar.set_agent(ok, why)
         self.agent.variants.set_agent(ok, why)
         self.joints_panel.set_agent(ok, why)
+        if self.makers_panel.rows:
+            self.makers_panel._selected()  # Use <maker> follows whether the agent can take it
 
     def preview_joint(self, name: str, values: dict[str, float]) -> None:
         """Pose the viewport at new joint values at once (pose math in this process)."""
@@ -989,12 +1003,14 @@ class MainWindow(QMainWindow):
         return shown
 
     def _show_item(self, name: str | None, switch: bool = True) -> None:
-        if switch and name in self.items and self.bottom_tabs.currentWidget() is not self.process_panel:
-            if not (self.bottom_tabs.currentWidget() is self.joints_panel and self.animator.running):
+        here = self.bottom_tabs.currentWidget()
+        if switch and name in self.items and here not in (self.process_panel, self.makers_panel):
+            if not (here is self.joints_panel and self.animator.running):
                 self.bottom_tabs.setCurrentWidget(self.process_panel)
         self.process_panel.setProperty("item", name)
         item = self.items.get(name)
         self.process_panel.show_item(item)
+        self.makers_panel.show_part(name, item)
         self.versions_button.setEnabled(bool(item and item.get("kind") == "part"))
         has_flat = bool(item and item.get("ok") and item.get("flat"))
         self.flat_button.blockSignals(True)
@@ -1177,17 +1193,46 @@ class MainWindow(QMainWindow):
 
         return ask_live_consent(self, maker_name, part)
 
-    def show_maker_dialog(self, part: str) -> None:
-        """The maker chip's Change…: rank the makers for the part; Use <maker> asks the agent to switch it."""
-        from .maker_dialog import MakerDialog
+    def show_makers(self, part: str | None = None) -> None:
+        """"Compare makers →": the Manufacturers tab, every maker ranked for the part; Use <maker> asks the agent
+        to switch it."""
+        if part is not None:
+            self.makers_panel.show_part(part, self.items.get(part))
+        self.bottom_tabs.setCurrentWidget(self.makers_panel)
 
-        dialog = MakerDialog(self.controller, part, self)
-        self.maker_dialog = dialog
-        dialog.agent_ready = self.shortcut_ready
-        dialog.useRequested.connect(lambda p, m, n: self.send_shortcut(
-            f"Make {p} with {n}", "set_maker", {"part": p, "maker": m}, "maker"))
-        dialog.start()
+    def makers_refresh(self) -> None:
+        """The makers changed (one added or removed): the Manufacturers tab forgets its comparisons."""
+        self.makers_panel.cache.clear()
+        name = self.process_panel.property("item")
+        self.makers_panel.part = None
+        self.makers_panel.show_part(name, self.items.get(name) if name else None)
+
+    def ask_add_maker(self) -> None:
+        """"+ Add manufacturer…": the user names a maker; the agent researches it and proposes it as a task."""
+        from .maker_dialog import AddMakerDialog
+
+        ok, why = self.shortcut_ready()
+        if not ok:
+            self.statusBar().showMessage(why, 8000)
+            return
+        dialog = AddMakerDialog(self)
+        self.add_maker_dialog = dialog
+        dialog.accepted.connect(lambda: self.send_add_maker(dialog.text()))
         dialog.open()
+
+    def send_add_maker(self, query: str) -> bool:
+        query = query.strip()
+        ok, why = self.shortcut_ready()
+        if not query or not ok:
+            if why:
+                self.statusBar().showMessage(why, 8000)
+            return False
+        title = f"{ADD_MAKER_PREFIX}{query}"
+        self.agent.add_entry("user", title)
+        sent = self._send(compose_add_maker(query, task=self._open_task()), title)
+        if sent:
+            self.statusBar().showMessage(f"asked the agent: {title}", 6000)
+        return sent
 
     def show_maker_settings(self, select: str | None = None) -> None:
         from .maker_dialog import ManufacturerSettingsDialog
@@ -1195,6 +1240,7 @@ class MainWindow(QMainWindow):
         dialog = ManufacturerSettingsDialog(self, controller=self.controller, select=select)
         self.maker_settings_dialog = dialog
         dialog.exec()
+        self.makers_refresh()
 
     def show_vendor_settings(self, vendor: str | None = None) -> None:
         from .vendor_settings import VendorSettingsDialog
@@ -1642,6 +1688,8 @@ class MainWindow(QMainWindow):
             self.agent.show_task(task)
         if kind in ("rejected", "discarded"):
             self._sync_variant_cards()
+        if kind == "applied" and task.get("revisions") and task["revisions"][-1].get("makers"):
+            self.makers_refresh()  # a maker the user approved: compare again with it
         self._refresh_tasks(select=task["id"])
         self._update_task_banner()
         msg = {"opened": f"{task['id']}: staging the agent's changes in a copy of the project",

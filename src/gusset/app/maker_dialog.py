@@ -1,16 +1,21 @@
-"""Choosing a part's manufacturer, and Settings → Manufacturers.
+"""Choosing a part's manufacturer (the Manufacturers tab), and Settings → Manufacturers.
 
-``MakerDialog`` (the maker chip's "Change…" in the process panel) ranks every maker for the part:
-it builds the part at each one in staging (``ProjectService.compare_makers``) and shows a row per
-maker with its stock, tooling, DFM there, how a price is had and its lead time; "Use <maker>" is a
-shortcut: the agent rewrites the part's ``made(by=...)`` (``set_maker``) in a task the user reviews. For OSH Cut and RMFG,
+``MakersPanel``, the bottom panel's Manufacturers tab beside Process / DFM, ranks every maker for the selected
+made part: it builds the part at each one in staging (``ProjectService.compare_makers``, when the tab is shown;
+kept per part until the part changes) and shows a row per maker with its verdict, DFM there, stock, tooling, how
+a price is had and its lead time; the selected maker's notes and live results go below the table. "Use <maker>"
+is a shortcut: the agent rewrites the part's ``made(by=...)`` (``set_maker``) in a task the user reviews; it is
+off for a maker at which the part has DFM errors. "+ Add manufacturer…" asks the agent to research a maker and
+add it (``add_maker``, a task; approved, it is saved for the user). With no made part selected the tab lists the
+makers the project can use and the parts each makes. For OSH Cut and RMFG,
 "Check live" asks the maker itself (``maker_quote``: its DFM findings and a price per lead time;
 the first time it asks whether this project may send geometry there) and "Prepare cart…" puts the
 project's parts in a cart at the maker and opens its page, where the user checks out (Gusset never
 does). For the makers that quote on their own site, "Get quote ↗" exports the files they take
 (``quote_files``) and opens their upload page.
 
-``ManufacturerSettingsDialog`` lists the makers (what they make, where their data comes from), each
+``ManufacturerSettingsDialog`` lists the makers (what they make, where their data comes from; a maker the user
+added can be removed), each
 maker's stock (Stock: source, last updated, state, a Refresh per maker and Refresh all, the age after which
 stock is refreshed on start) and edits the Homegrown shop: the user's machines from the templates in ``data/machines.toml``.
 """
@@ -116,6 +121,15 @@ def _price_text(row: dict[str, Any]) -> str:
     return text + (" (stale)" if got.get("stale") else "")
 
 
+def _notes_text(row: dict[str, Any]) -> str:
+    """A row's notes and its first DFM findings there (the detail strip and the Maker cell's tooltip)."""
+    bits = list(row.get("notes") or ([row["reason"]] if row.get("reason") else []))
+    for f in (row.get("dfm") or {}).get("findings", [])[:2]:
+        if not ("not downloaded" in f and any("not downloaded" in b for b in bits)):
+            bits.append(f.split(": ", 1)[-1])
+    return "; ".join(bits)
+
+
 def _dfm_text(row: dict[str, Any]) -> tuple[str, str]:
     d = row.get("dfm")
     if d is None:
@@ -129,51 +143,76 @@ def _dfm_text(row: dict[str, Any]) -> tuple[str, str]:
     return ("clean", OK_COLOR)
 
 
-class MakerDialog(QDialog):
-    """Rank the makers for one part and switch its maker (see the module docstring)."""
+class MakersPanel(QWidget):
+    """The Manufacturers tab beside Process / DFM (see the module docstring): every maker ranked for the selected
+    made part, built there; with no made part selected, the makers this project can use."""
 
-    COLUMNS = ("Maker", "Verdict", "DFM there", "Stock", "Its tooling / machines", "Notes", "Price", "Lead time")
+    COLUMNS = ("Maker", "Verdict", "DFM there", "Stock", "Its tooling / machines", "Price", "Lead time")
+    PRICE = 5
+    OVERVIEW = ("Maker", "Makes", "Where", "Data", "Parts here")
 
     useRequested = Signal(str, str, str)  # part, maker id, maker name: the window asks the agent (a shortcut)
+    addRequested = Signal()  # "+ Add manufacturer…": the window asks for the maker and sends the agent
 
-    def __init__(self, controller, part: str, parent: QWidget | None = None):
+    def __init__(self, controller, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setObjectName("makerDialog")
+        self.setObjectName("makersPanel")
         # whether the agent can take the change now, and why not (the window sets it)
         self.agent_ready: Callable[[], tuple[bool, str]] = lambda: (True, "")
         self.controller = controller
-        self.part = part
+        self.part: str | None = None
+        self.item: dict[str, Any] | None = None
+        self.items: dict[str, dict[str, Any]] = {}
         self.rows: list[dict[str, Any]] = []
-        self.setWindowTitle(f"Manufacturer for {part}")
-        self.resize(1080, 420)
+        self.cache: dict[str, tuple[str, dict[str, Any]]] = {}  # part -> (its build's signature, compare_makers)
+        self.running: str | None = None  # the part being compared now
         lay = QVBoxLayout(self)
-        self.head = QLabel(f"Comparing makers for <b>{html.escape(part)}</b>: building it at each one…")
+        lay.setContentsMargins(10, 6, 10, 4)
+        lay.setSpacing(4)
+        top = QHBoxLayout()
+        self.head = QLabel("")
         self.head.setObjectName("makerDialogHead")
         self.head.setWordWrap(True)
-        lay.addWidget(self.head)
+        self.head.setTextFormat(Qt.TextFormat.RichText)
+        top.addWidget(self.head, 1)
+        self.again = QPushButton("↻ Compare again")
+        self.again.setObjectName("makerCompareAgain")
+        self.again.setToolTip("Build the part at every maker again")
+        self.again.clicked.connect(lambda: self.start(force=True))
+        self.add = QPushButton("+ Add manufacturer…")
+        self.add.setObjectName("makerAdd")
+        self.add.setToolTip("The agent looks the manufacturer up, works out what it makes and proposes it as a task; "
+                            "approved, every project can use it")
+        self.add.clicked.connect(self.addRequested.emit)
+        top.addWidget(self.again, 0, Qt.AlignmentFlag.AlignTop)
+        top.addWidget(self.add, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(top)
         self.table = QTableWidget(0, len(self.COLUMNS))
         self.table.setObjectName("makerTable")
         self.table.setHorizontalHeaderLabels(self.COLUMNS)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setWordWrap(False)
-        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.overview = QTableWidget(0, len(self.OVERVIEW))
+        self.overview.setObjectName("makerOverview")
+        self.overview.setHorizontalHeaderLabels(self.OVERVIEW)
+        for t in (self.table, self.overview):
+            t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+            t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            t.verticalHeader().setVisible(False)
+            t.setWordWrap(False)
+            t.setTextElideMode(Qt.TextElideMode.ElideRight)
+            lay.addWidget(t, 1)
         hdr = self.table.horizontalHeader()
-        for i in range(5):
+        for i in range(3):
             hdr.setSectionResizeMode(i, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)  # notes wrap
-        for i, width in ((6, 150), (7, 170)):
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)  # tooling: the rest of the width
+        for i, width in ((3, 120), (5, 150), (6, 170)):  # long texts elide; the cell's tooltip has all of it
             hdr.setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
             self.table.setColumnWidth(i, width)
+        ohdr = self.overview.horizontalHeader()
+        for i in range(len(self.OVERVIEW)):
+            ohdr.setSectionResizeMode(i, QHeaderView.ResizeMode.ResizeToContents)
+        ohdr.setSectionResizeMode(len(self.OVERVIEW) - 1, QHeaderView.ResizeMode.Stretch)
         self.table.itemSelectionChanged.connect(self._selected)
-        lay.addWidget(self.table, 1)
-        self.note = QLabel("")
-        self.note.setObjectName("makerDialogNote")
-        self.note.setWordWrap(True)
-        self.note.setStyleSheet(f"color:{MUTE}")
-        lay.addWidget(self.note)
         self.detail = QLabel("")
         self.detail.setObjectName("makerLiveDetail")
         self.detail.setWordWrap(True)
@@ -183,7 +222,7 @@ class MakerDialog(QDialog):
         lay.addWidget(self.detail)
         # opens the maker's page in the user's browser; tests replace it
         self.open_url = lambda url: QDesktopServices.openUrl(QUrl(url))
-        self.live: dict[str, dict[str, Any]] = {}  # maker -> last maker_quote result in this dialog
+        self.live: dict[str, dict[str, Any]] = {}  # maker -> last maker_quote result for this part
         buttons = QHBoxLayout()
         self.check = QPushButton("Check live")
         self.check.setObjectName("makerCheckLive")
@@ -202,58 +241,201 @@ class MakerDialog(QDialog):
             b.setVisible(False)
             buttons.addWidget(b)
         buttons.addStretch(1)
-        self.cancel = QPushButton("Cancel")
-        self.cancel.clicked.connect(self.reject)
         self.use = QPushButton("Use…")
         self.use.setObjectName("makerUse")
-        self.use.setDefault(True)
         self.use.setEnabled(False)
         self.use.clicked.connect(self._use)
-        buttons.addWidget(self.cancel)
         buttons.addWidget(self.use)
-        lay.addLayout(buttons)
+        self.buttons = QWidget()
+        self.buttons.setLayout(buttons)
+        buttons.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.buttons)
+        self.show_part(None)
 
-    def start(self) -> None:
-        service = self.controller.service
-        if service is None:
+    # ---------------------------------------------------------------- what it shows
+    @staticmethod
+    def _signature(item: dict[str, Any] | None) -> str:
+        """What a comparison depends on: the part's build (its provenance, size and DFM)."""
+        import json
+
+        i = item or {}
+        return json.dumps([i.get("ok"), i.get("provenance"), i.get("metrics"), i.get("dfm_summary"),
+                           i.get("error")], sort_keys=True, default=str)
+
+    @staticmethod
+    def comparable(item: dict[str, Any] | None) -> bool:
+        prov = (item or {}).get("provenance") or {}
+        return bool(item and item.get("kind") == "part" and item.get("ok") and prov.get("kind") == "made")
+
+    def set_items(self, items: dict[str, dict[str, Any]]) -> None:
+        self.items = items
+
+    def show_part(self, part: str | None, item: dict[str, Any] | None = None) -> None:
+        """Show the makers for a made part (compared when the tab is visible; kept until the part changes), or the
+        project's makers."""
+        if part is not None and item is None:
+            item = self.items.get(part)
+        if not self.comparable(item):
+            self.part, self.item = None, None
+            self._show_overview(part, item)
             return
-        self.controller.run_async(service.compare_makers, self.part, busy="Comparing makers…", on_done=self.show_rows)
+        changed = part != self.part
+        self.part, self.item = part, item
+        if changed:
+            self.live = {}
+        cached = self.cache.get(part)
+        if cached and cached[0] == self._signature(item):
+            if changed or not self.rows:
+                self.show_rows(cached[1])
+            return
+        self._comparing()
+        if self.isVisible():
+            self.start()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt
+        super().showEvent(event)
+        if self.part is not None and self.running != self.part:
+            cached = self.cache.get(self.part)
+            if not (cached and cached[0] == self._signature(self.item)):
+                self.start()
+
+    def _comparing(self) -> None:
+        self.table.show()
+        self.overview.hide()
+        self.again.show()
+        self.table.setRowCount(0)
+        self.rows = []
+        self.buttons.show()
+        self.use.setEnabled(False)
+        self.use.setText("Use…")
+        for b in (self.check, self.cart, self.getquote):
+            b.setVisible(False)
+        self.detail.setText("")
+        self.head.setText(f"Comparing makers for <b>{html.escape(self.part or '')}</b>: building it at each one…")
+
+    def _show_overview(self, part: str | None, item: dict[str, Any] | None) -> None:
+        from ..makers import registry
+
+        self.table.hide()
+        self.again.hide()
+        self.buttons.hide()
+        self.detail.setText("")
+        self.overview.show()
+        self.rows = []
+        prov = (item or {}).get("provenance") or {}
+        if item is None:
+            why = "Select a made part to compare the makers for it."
+        elif prov.get("kind") == "mock":
+            why = f"<b>{html.escape(part or '')}</b> is a mock: lock it down to a made part to choose its maker."
+        elif item.get("kind") != "part" or prov.get("kind") != "made":
+            why = f"<b>{html.escape(part or '')}</b> is bought: makers make made parts."
+        else:
+            why = f"<b>{html.escape(part or '')}</b> does not build; fix it to compare the makers."
+        allowed = None
+        service = self.controller.service if self.controller is not None else None
+        if service is not None:
+            allowed = service.maker_settings().get("allowed")
+        makers = [m for m in registry.makers().values() if allowed is None or m.id in allowed]
+        self.head.setText(f"{why}<br><span style='color:{MUTE}'>The makers this project can use"
+                          + (" (gusset.toml [makers] allowed)" if allowed is not None else "") + ".</span>")
+        uses: dict[str, list[str]] = {}
+        for name, it in sorted(self.items.items()):
+            mk = ((it.get("provenance") or {}).get("maker"))
+            if mk:
+                uses.setdefault(mk, []).append(name)
+        self.overview.setRowCount(len(makers))
+        for i, m in enumerate(makers):
+            st = m.stock_status()
+            if m.origin == "added":
+                data = f"added by you · {m.added}" if m.added else "added by you"
+            elif not st.get("stock"):
+                data = "your machines" if m.kind == "homegrown" else "curated"
+            elif st.get("state") == "curated":
+                data = "curated by Gusset"
+            elif st.get("missing"):
+                data = "stock not downloaded"
+            else:
+                data = f"stock {st.get('state')}"
+            name = m.name + ("  (added)" if m.origin == "added" else "")
+            cells = (name, ", ".join(p.replace("_", " ") for p in m.processes), m.location or "—", data,
+                     ", ".join(uses.get(m.id, [])) or "—")
+            for c, text in enumerate(cells):
+                it = QTableWidgetItem(text)
+                it.setToolTip(text if c else (m.homepage or text))
+                if c == 3 and m.origin == "added":
+                    it.setForeground(QBrush(QColor(theme.ACCENT)))
+                self.overview.setItem(i, c, it)
+
+    def start(self, force: bool = False) -> None:
+        service = self.controller.service
+        part = self.part
+        if service is None or part is None or (self.running == part and not force):
+            return
+        if force:
+            self.cache.pop(part, None)
+            self._comparing()
+        self.running = part
+        sig = self._signature(self.item)
+
+        def run() -> dict[str, Any]:
+            try:
+                return service.compare_makers(part)
+            except Exception as exc:  # noqa: BLE001 - shown in the tab
+                return {"part": part, "error": str(exc) or type(exc).__name__}
+
+        def done(out: dict[str, Any]) -> None:
+            if self.running == part:
+                self.running = None
+            if out.get("error"):
+                if self.part == part:
+                    self.head.setText(f"<span style='color:{ERROR_COLOR}'>Cannot compare makers for "
+                                      f"{html.escape(part)}: {html.escape(out['error'])}</span>")
+                return
+            self.cache[part] = (sig, out)
+            if self.part == part:
+                self.show_rows(out)
+
+        self.controller.run_async(run, busy="Comparing makers…", on_done=done)
 
     def show_rows(self, out: dict[str, Any]) -> None:
+        from ..makers import registry
+
+        self.table.show()
+        self.overview.hide()
+        self.again.show()
+        self.buttons.show()
         self.rows = list(out.get("makers", []))
         ship = out.get("ship_to")
-        self.head.setText(f"<b>{html.escape(self.part)}</b> · {html.escape(str(out.get('process', '')).replace('_', ' '))}"
+        self.head.setText(f"<b>{html.escape(str(out.get('part') or self.part))}</b> · "
+                          f"{html.escape(str(out.get('process', '')).replace('_', ' '))}"
                           f" · {html.escape(str(out.get('material', '')))}"
                           + (f" · ships to {html.escape(ship)}" if ship else "")
-                          + f"<br><span style='color:{MUTE}'>Each maker's stock and tooling define the part: the "
-                            "DFM column is the part built at that maker (nothing in parts/ changes until you "
-                            "choose one).</span>")
+                          + f" <span style='color:{MUTE}'>· built at each maker</span>")
+        self.head.setToolTip("Each maker's stock and tooling define the part: DFM there is the part built at that "
+                             "maker. Nothing in parts/ changes until you choose one.")
         self.table.setRowCount(len(self.rows))
         current_row = 0
         for i, r in enumerate(self.rows):
             verdict, vcolor = VERDICT.get(r["verdict"], (r["verdict"], MUTE))
             dfm, dcolor = _dfm_text(r)
-            name = r["name"] + ("  (current)" if r.get("current") else "")
+            m = registry.get(r["maker"])
+            name = r["name"] + ("  (current)" if r.get("current") else "") + (
+                "  (added)" if m is not None and m.origin == "added" else "")
             if r.get("current"):
                 current_row = i
-            stock = r.get("stock") or ""
-            bits = list(r.get("notes") or ([r["reason"]] if r.get("reason") else []))
-            for f in (r.get("dfm") or {}).get("findings", [])[:2]:
-                if not ("not downloaded" in f and any("not downloaded" in b for b in bits)):
-                    bits.append(f.split(": ", 1)[-1])
-            notes = "; ".join(bits)
-            cells = (name, verdict, dfm, stock, _tooling_text(r), notes, _price_text(r), r.get("lead_time", ""))
+            cells = (name, verdict, dfm, r.get("stock") or "", _tooling_text(r), _price_text(r),
+                     r.get("lead_time", ""))
             for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
-                it.setToolTip(text)
+                it.setToolTip(text + (f"\n{_notes_text(r)}" if c == 0 and _notes_text(r) else ""))
                 if c in (1, 2):
                     it.setForeground(QBrush(QColor(vcolor if c == 1 else dcolor)))
                 self.table.setItem(i, c, it)
         if self.rows:
             self.table.selectRow(current_row)
-        self.note.setText("Makes it · check: makes it, read the notes · cannot: not without changes. Prices: OSH Cut "
-                          "and RMFG check and price the part themselves (Check live); the others quote on their own "
-                          "site (Get quote ↗). Hover a cell for its full text.")
+        self.table.setToolTip("Makes it · check: makes it, read the notes · cannot: not without changes. OSH Cut "
+                              "and RMFG check and price the part themselves (Check live); the others quote on "
+                              "their own site (Get quote ↗).")
 
     def _selected(self) -> None:
         r = self.selected()
@@ -271,8 +453,19 @@ class MakerDialog(QDialog):
             self.cart.setText(f"Prepare {r['name']} cart…")
         self.use.setText(f"Use {r['name']}")
         ok, why = self.agent_ready()
-        self.use.setEnabled(not r.get("current") and makes and ok)
-        self.use.setToolTip(f"Ask the agent to make {self.part} with {r['name']} (a task you approve)" if ok else why)
+        errors = (r.get("dfm") or {}).get("errors") or 0
+        blocked = r["verdict"] == "no" or errors or "error" in (r.get("dfm") or {})
+        self.use.setEnabled(bool(not r.get("current") and makes and ok and not blocked))
+        if r.get("current"):
+            tip = f"{r['name']} makes {self.part} now"
+        elif blocked:
+            tip = (f"{self.part} would have {errors} DFM error(s) at {r['name']}" if errors
+                   else f"{r['name']} cannot make {self.part}: {_notes_text(r) or 'see the notes'}")
+        elif not ok:
+            tip = why
+        else:
+            tip = f"Ask the agent to make {self.part} with {r['name']} (a task you approve)"
+        self.use.setToolTip(tip)
         self.show_detail(r["maker"])
 
     # ------------------------------------------------------------------ live
@@ -290,16 +483,32 @@ class MakerDialog(QDialog):
         return allowed
 
     def show_detail(self, maker: str) -> None:
+        """The selected maker below the table: where it is, its notes, then how a price is had (and the live
+        check's result)."""
         r = self._row(maker)
         if r is None:
             return
+        from ..makers import registry
+
+        m = registry.get(maker)
+        lead = f"<b>{html.escape(r['name'])}</b>"
+        if m is not None and m.location:
+            lead += f" <span style='color:{MUTE}'>· {html.escape(m.location)}</span>"
+        notes = _notes_text(r)
+        if notes:
+            lead += f" <span style='color:{MUTE}'>· {html.escape(notes)}</span>"
+        if m is not None and m.origin == "added":
+            lead += f" <span style='color:{MUTE}'>· added by you" + (
+                f" from <a href='{html.escape(m.sources[0])}'>its site</a>" if m.sources else "") + "</span>"
+        price = self._price_detail(r, maker)
+        self.detail.setText(lead + ("<br>" + price if price else ""))
+
+    def _price_detail(self, r: dict[str, Any], maker: str) -> str:
         if r.get("quote") == "upload":
-            self.detail.setText(f"{html.escape(r['name'])} quotes on its own site: Get quote ↗ exports the files it "
-                                "takes and opens its upload page.")
-            return
+            return (f"{html.escape(r['name'])} quotes on its own site: Get quote ↗ exports the files it takes and "
+                    "opens its upload page.")
         if r.get("quote") != "live":
-            self.detail.setText("")
-            return
+            return ""
         got = self.live.get(maker) or r.get("live")
         consent = self.controller.service.live_consent().get(maker) if self.controller.service else None
         state = {True: f"Live checks at {html.escape(r['name'])} are on for this project · "
@@ -307,8 +516,7 @@ class MakerDialog(QDialog):
                  False: f"Live checks at {html.escape(r['name'])} are off for this project (Check live asks again)",
                  None: f"Check live sends the part to {html.escape(r['name'])} (it asks first)"}[consent]
         if not got:
-            self.detail.setText(f"<span style='color:{MUTE}'>{state}</span>")
-            return
+            return f"<span style='color:{MUTE}'>{state}</span>"
         lines = []
         price = got.get("price") or {}
         when = str(got.get("at", ""))[:16].replace("T", " ")
@@ -332,7 +540,7 @@ class MakerDialog(QDialog):
         if got.get("note"):
             lines.append(f"<span style='color:{MUTE}'>{html.escape(got['note'])}</span>")
         lines.append(f"<span style='color:{MUTE}'>{state}</span>")
-        self.detail.setText("<br>".join(lines))
+        return "<br>".join(lines)
 
     def _on_link(self, href: str) -> None:
         r = self.selected()
@@ -359,7 +567,7 @@ class MakerDialog(QDialog):
                 row["live"] = {"at": out.get("at"), "stale": False, "qty": out.get("qty"), "dfm": out.get("dfm"),
                                "price": std, "note": out.get("note")}
                 i = self.rows.index(row)
-                self.table.setItem(i, 6, QTableWidgetItem(_price_text(row)))
+                self.table.setItem(i, self.PRICE, QTableWidgetItem(_price_text(row)))
             if self.selected() is not None and self.selected()["maker"] == maker:
                 self.show_detail(maker)
 
@@ -426,10 +634,41 @@ class MakerDialog(QDialog):
     def _use(self) -> None:
         """A shortcut: the agent switches the maker in a task the user reviews."""
         r = self.selected()
-        if r is None:
+        if r is None or self.part is None:
             return
         self.useRequested.emit(self.part, r["maker"], r["name"])
-        self.accept()
+
+
+class AddMakerDialog(QDialog):
+    """"+ Add manufacturer…": the user names a maker; the agent works out the rest and proposes it as a task."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("addMakerDialog")
+        self.setWindowTitle("Add a manufacturer")
+        lay = QVBoxLayout(self)
+        intro = QLabel("The agent looks the manufacturer up, works out what it makes, its stock and limits, and "
+                       "proposes it as a task. Approved, it is saved for you: every project can use it.")
+        intro.setWordWrap(True)
+        intro.setStyleSheet(f"color:{MUTE}")
+        lay.addWidget(intro)
+        lay.addWidget(QLabel("Name or website"))
+        self.query = QLineEdit()
+        self.query.setObjectName("addMakerQuery")
+        self.query.setPlaceholderText("e.g. Xometry, or https://www.example-laser.com")
+        lay.addWidget(self.query)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.ok = box.button(QDialogButtonBox.StandardButton.Ok)
+        self.ok.setText("Ask agent")
+        self.ok.setEnabled(False)
+        self.query.textChanged.connect(lambda t: self.ok.setEnabled(bool(t.strip())))
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+        self.resize(460, self.sizeHint().height())
+
+    def text(self) -> str:
+        return self.query.text().strip()
 
 
 class CartDialog(QDialog):
@@ -591,7 +830,7 @@ def _local_date(iso: str) -> str:
 
 
 STATE_COLOR = {"up to date": OK_COLOR, "stale": AMBER, "not downloaded": AMBER, "failed": ERROR_COLOR,
-               "curated": MUTE, "refreshing": MUTE}
+               "curated": MUTE, "added": MUTE, "refreshing": MUTE}
 
 
 def stock_cells(st: dict[str, Any], running: bool = False) -> tuple[str, str, str]:
@@ -601,6 +840,9 @@ def stock_cells(st: dict[str, Any], running: bool = False) -> tuple[str, str, st
         return (f"curated by Gusset, {st.get('curated') or '?'}", "curated · no download",
                 "Gusset's own numeric limits, restated by hand from the maker's public page; its terms do not "
                 "allow downloading it (docs/licenses.md)")
+    if state == "added":
+        return (f"added by you, {st.get('added') or '?'}", "added · no download",
+                "Numbers from the maker's public pages, researched by the agent; you approved them")
     updated = "—"
     if st.get("updated"):
         updated = f"{_local_date(st['updated'])} · {st.get('age') or ''}".rstrip(" ·")
@@ -746,11 +988,26 @@ class ManufacturerSettingsDialog(QDialog):
             self.overview.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.overview.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.overview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.overview.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.overview.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         page = QWidget()
         pl = QVBoxLayout(page)
-        pl.addWidget(QLabel("A made part names its maker in its header, made(by=...). The maker's stock, tooling "
-                            "and limits are the part's DFM; the agent compares them with compare_makers."))
+        intro = QLabel("A made part names its maker in its header, made(by=...). The maker's stock, tooling and "
+                       "limits are the part's DFM; the agent compares them with compare_makers. Makers you added "
+                       "(the Manufacturers tab's + Add manufacturer…) are yours: every project can use them.")
+        intro.setWordWrap(True)
+        pl.addWidget(intro)
         pl.addWidget(self.overview, 1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.remove = QPushButton("Remove added maker")
+        self.remove.setObjectName("removeAddedMaker")
+        self.remove.setEnabled(False)
+        self.remove.setToolTip("Forget a maker you added; parts that name it stop building until they name another")
+        self.remove.clicked.connect(self.remove_selected)
+        row.addWidget(self.remove)
+        pl.addLayout(row)
+        self.overview.itemSelectionChanged.connect(self._overview_selected)
         self.tabs.addTab(page, "Makers")
         self.stock = StockPage(self)
         self.tabs.addTab(self.stock, "Stock")
@@ -767,11 +1024,49 @@ class ManufacturerSettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
 
+    def _overview_selected(self) -> None:
+        m = self.selected_maker()
+        self.remove.setEnabled(bool(m is not None and m.origin == "added"))
+        self.remove.setText(f"Remove {m.name}" if m is not None and m.origin == "added" else "Remove added maker")
+
+    def selected_maker(self):
+        rows = self.overview.selectionModel().selectedRows() if self.overview.selectionModel() else []
+        return self.makers[rows[0].row()] if rows and rows[0].row() < len(self.makers) else None
+
+    def remove_selected(self, confirm: bool = True) -> None:
+        from ..makers import added, registry
+        from ..processes import data
+
+        m = self.selected_maker()
+        if m is None or m.origin != "added":
+            return
+        if confirm:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle(f"Remove {m.name}?")
+            box.setText(f"Remove {m.name} from your makers? Every project loses it; a part that names it does not "
+                        "build until it names another maker.")
+            yes = box.addButton("Remove", QMessageBox.ButtonRole.DestructiveRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            if box.clickedButton() is not yes:
+                return
+        service = self.controller.service if self.controller is not None else None
+        if service is not None:
+            service.remove_added_maker(m.id)
+        else:
+            added.remove(m.id)
+            data.clear_caches()
+        self.makers = list(registry.makers().values())
+        self.refresh()
+
     def refresh(self) -> None:
         self.overview.setRowCount(len(self.makers))
         for i, m in enumerate(self.makers):
             st = m.stock_status()
-            if not st.get("stock"):
+            if m.origin == "added":
+                data = f"added by you · {m.added}" if m.added else "added by you"
+            elif not st.get("stock"):
                 data = "machines" if m.kind == "homegrown" else "makers.toml (curated)"
             elif st.get("state") == "curated":
                 data = f"curated · {st.get('curated') or '?'}"

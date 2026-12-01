@@ -1,6 +1,7 @@
 """Maker operations of the project service, shared by the agent tools and the app: ``makers``,
-``compare_makers``, ``set_maker``, ``maker_stock`` (each maker's stock and its refresh) and, for the app,
-``homegrown_shop``, ``save_homegrown_shop`` and ``refresh_stock``. Mixed into ``gusset.service.ProjectService``.
+``compare_makers``, ``set_maker``, ``maker_stock`` (each maker's stock and its refresh), ``add_maker`` and
+``maker_page`` (a maker the user asked the agent to add) and, for the app, ``homegrown_shop``,
+``save_homegrown_shop``, ``remove_added_maker`` and ``refresh_stock``. Mixed into ``gusset.service.ProjectService``.
 
 ``compare_makers`` without a part reads each maker's data for a process and material (before
 geometry). With a part it also builds the part at every maker in ``.gusset/staging/makers/<maker>/``
@@ -182,6 +183,11 @@ class MakerToolsMixin:
         maker's stock and tooling then define the part, so its DFM and flat pattern can change."""
         m = registry.get(maker)
         if m is None:
+            from . import added
+
+            if (maker or "").strip().lower() in added.staged(self.root):
+                raise self._error(f"{maker!r} is added in this task and is not a maker yet: propose the task; once the "
+                                  "user approves it, set_maker can use it (in a new task)")
             raise self._error(f"no maker {maker!r}; makers: {', '.join(registry.ids())}")
         path = self._part_path(part, must_exist=True)
         old = path.read_text(encoding="utf-8")
@@ -213,6 +219,54 @@ class MakerToolsMixin:
                    dfm_before={k: (before.get("dfm_summary") or {}).get(k) for k in ("errors", "warnings")},
                    dfm_after={k: (after.get("dfm") or {}).get(k) for k in ("errors", "warnings")})
         return out
+
+    # ------------------------------------------------------------ added makers
+    @property
+    def in_task(self) -> bool:
+        """Whether this service is an app task's sandbox (``.gusset/staging/tasks/<id>``)."""
+        return ".gusset" in self.root.parts
+
+    def add_maker(self, id: str, maker: dict[str, Any]) -> dict[str, Any]:  # noqa: A002 - the tool's argument
+        """Add a manufacturer for the user (``gusset.makers.added``): in the app it is staged in the open task and
+        saved for the user (every project) when they approve it; without the app it is saved at once. The same id
+        again replaces what this task (or the user's earlier approval) added."""
+        from . import added
+
+        mid = str(id or "").strip().lower()
+        try:
+            if self.in_task:
+                table = added.stage(self.root, mid, maker)
+                where = "staged in this task: saved for the user (every project) when they approve it"
+            else:
+                added.save({mid: maker})
+                table = added.added()[mid]
+                where = f"saved for the user in {added.data.added_path()}"
+        except MakerError as exc:
+            raise self._error(str(exc)) from exc
+        return {"maker": added.summary(mid, table), "where": where,
+                "next": "propose_task with a note naming the maker and where its numbers came from"
+                        if self.in_task else "compare_makers(part=...) shows it beside the others"}
+
+    def remove_added_maker(self, maker: str) -> dict[str, Any]:
+        """Settings → Manufacturers: forget a maker the user added (a setting, not a project change)."""
+        from . import added
+
+        removed = added.remove(maker)
+        users = [n for n, i in self.results.items() if ((i.get("provenance") or {}).get("maker")) == maker]
+        out: dict[str, Any] = {"maker": maker, "removed": removed, "parts": users}
+        if removed and users:
+            out.update(self.regen(users))
+        return out
+
+    def maker_page(self, url: str) -> dict[str, Any]:
+        """One public page of a manufacturer as text (its title, text and links), to research a maker before
+        add_maker. Never a vendor's site; robots.txt is honoured."""
+        from . import added
+
+        try:
+            return added.read_page(url)
+        except MakerError as exc:
+            raise self._error(str(exc)) from exc
 
     # ------------------------------------------------------------- the app
     def homegrown_shop(self) -> dict[str, Any]:

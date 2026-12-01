@@ -19,6 +19,23 @@ pytestmark = pytest.mark.gl
 MOCK_DEMO = REPO / "examples" / "mock_demo"
 
 
+@pytest.mark.pr_ui
+def test_mock_dialog_builds_the_request_without_starting_the_agent(qtbot):
+    refs = [{"id": "plate/face/1"}, {"id": "plate/face/2"}]
+    dialog = MockDialog(refs, ["plate top", "plate edge"], "  Pump  ")
+    qtbot.addWidget(dialog)
+    assert dialog.refs == refs and dialog.values() == {"what": "Pump", "becomes": "bought", "mass": None}
+    assert not dialog.process.isEnabled()
+    dialog.buttons["made"].click()
+    assert dialog.process.isEnabled()
+    dialog.process.setCurrentIndex(dialog.process.findData("machined"))
+    dialog.mass.setValue(0.35)
+    assert dialog.values() == {"what": "Pump", "becomes": "machined", "mass": 0.35}
+    assert "Mass about 0.35 kg." in dialog.message() and "2 selected item(s)" in dialog.message()
+    with qtbot.waitSignal(dialog.accepted):
+        dialog.ask.click()
+
+
 @pytest.fixture
 def project(tmp_path):
     dest = tmp_path / "mock_demo"

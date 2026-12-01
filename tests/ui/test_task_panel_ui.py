@@ -24,6 +24,7 @@ def _task(n, status, step=None, created="2026-11-30T10:00:00-08:00", title="t"):
                            "assembly": {}, "checks": {}, "images": {}}]}
 
 
+@pytest.mark.pr_ui
 def test_rows_wrap_and_offer_diff_and_revert(panel, tmp_path: Path):
     long = "Fillet every outside corner of the bracket, the bracket tab and the standoff at 2 mm " * 2
     tasks = [_task(3, "applied", 3, "2026-11-30T12:00:00-08:00", long), _task(2, "applied", 2), _task(1, "rejected")]
@@ -59,6 +60,7 @@ def test_rows_wrap_and_offer_diff_and_revert(panel, tmp_path: Path):
     assert got == [("revert", "T-2"), ("taskdiff", "T-2"), ("T-2", ["bracket"])]
 
 
+@pytest.mark.pr_ui
 def test_a_revert_gets_its_own_row(panel, tmp_path: Path):
     tasks = [_task(2, "reverted", 2, "2026-11-30T11:00:00-08:00"), _task(1, "applied", 1)]
     history = [{"id": 1, "kind": "task", "applied": True, "files": []},

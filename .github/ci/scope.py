@@ -5,6 +5,9 @@ import os
 import subprocess
 import tomllib
 from pathlib import Path
+from typing import NamedTuple
+
+from ui_scope import ALL_UI_PROBES, ui_probes
 
 UBUNTU = "ubuntu-latest"
 WINDOWS_RUNNER = "windows-latest"
@@ -22,7 +25,13 @@ QUICK_STEPS = frozenset({"unit", "geometry", "provenance"})
 # Match gusset-verify step names for directly edited suites. Hardware,
 # subscription and frozen-build tests keep their existing opt-in behavior.
 PR_TEST_STEPS = frozenset({"unit", "geometry", "dfm", "assembly", "bridge", "catalog", "makers", "stock",
-                           "vendors", "render", "ui", "agent"})
+                           "vendors", "render", "agent"})
+
+
+class CheckPlan(NamedTuple):
+    jobs: frozenset[str]
+    steps: dict[str, frozenset[str]]
+    ui: dict[str, frozenset[str]]
 
 
 def path_scope(path: str) -> frozenset[str]:
@@ -62,9 +71,10 @@ def path_scope(path: str) -> frozenset[str]:
     return ALL
 
 
-def pr_scope(paths: list[str]) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+def pr_scope(paths: list[str]) -> CheckPlan:
     checks = frozenset()
     steps: dict[str, frozenset[str]] = {}
+    ui: dict[str, frozenset[str]] = {}
     for path in paths:
         affected = path_scope(path)
         checks |= affected & VERIFY
@@ -79,9 +89,15 @@ def pr_scope(paths: list[str]) -> tuple[frozenset[str], dict[str, frozenset[str]
             step = "render" if folder[1] == "gl" else folder[1]
             if step in PR_TEST_STEPS:
                 wanted |= {step}
+        probes = ui_probes(path)
+        if probes:
+            wanted |= {"ui"}
         for runner in affected & VERIFY_RUNNERS:
             steps[runner] = steps.get(runner, frozenset()) | wanted
-    return checks, steps
+            if probes:
+                combined = ui.get(runner, frozenset()) | probes
+                ui[runner] = ALL_UI_PROBES if ALL_UI_PROBES <= combined else combined
+    return CheckPlan(checks, steps, ui)
 
 
 def changed_paths(base: str) -> list[str]:
@@ -118,8 +134,11 @@ def dependencies_changed(base: str, paths: list[str]) -> bool:
         return False
 
 
-def fallback_scope(event: str) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
-    return (VERIFY, dict.fromkeys(VERIFY_RUNNERS, QUICK_STEPS)) if event == "pull_request" else (ALL, {})
+def fallback_scope(event: str) -> CheckPlan:
+    if event == "pull_request":
+        return CheckPlan(VERIFY, dict.fromkeys(VERIFY_RUNNERS, QUICK_STEPS | {"ui"}),
+                         dict.fromkeys(VERIFY_RUNNERS, ALL_UI_PROBES))
+    return CheckPlan(ALL, {}, {})
 
 
 def pull_request_base(pull: dict) -> str | None:
@@ -135,7 +154,7 @@ def pull_request_base(pull: dict) -> str | None:
     return pull.get("base", {}).get("sha")
 
 
-def event_scope(event: str, payload: dict) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+def event_scope(event: str, payload: dict) -> CheckPlan:
     if event == "pull_request":
         try:
             base = pull_request_base(payload.get("pull_request", {}))
@@ -163,11 +182,11 @@ def event_scope(event: str, payload: dict) -> tuple[frozenset[str], dict[str, fr
             print("README.md is missing or unreadable as build metadata. Checking all platforms for this event.")
             return fallback_scope(event)
     if event == "pull_request":
-        checks, steps = pr_scope(paths)
+        plan = pr_scope(paths)
         if dependencies_changed(base, paths):
-            checks |= BUILD_WHEEL
-        return checks, steps
-    return frozenset().union(*(path_scope(path) for path in paths)), {}
+            return plan._replace(jobs=plan.jobs | BUILD_WHEEL)
+        return plan
+    return CheckPlan(frozenset().union(*(path_scope(path) for path in paths)), {}, {})
 
 
 def main() -> None:
@@ -176,11 +195,12 @@ def main() -> None:
         payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         print("GitHub event payload unreadable. Checking all platforms for this event.")
-        scope, steps = fallback_scope(event)
+        scope, steps, ui = fallback_scope(event)
     else:
-        scope, steps = event_scope(event, payload)
+        scope, steps, ui = event_scope(event, payload)
     outputs = "".join(f"{job}={str(job in scope).lower()}\n" for job in sorted(LINT | INSTALLERS | BUILD_WHEEL))
-    matrix = [{"os": runner, "pr_steps": ",".join(sorted(steps.get(runner, ())))}
+    matrix = [{"os": runner, "pr_steps": ",".join(sorted(steps.get(runner, ()))),
+               "pr_ui": ",".join(sorted(ui.get(runner, ())))}
               for runner in sorted(scope & VERIFY_RUNNERS)]
     outputs += f"verify_matrix={json.dumps(matrix)}\n"
     print(outputs, end="")

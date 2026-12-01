@@ -21,6 +21,7 @@ ANIMATED = ("<html><body><canvas id=c width=300 height=300></canvas><script>let 
             "x.fillRect(0,0,300,300);document.title=String(t);requestAnimationFrame(f)}f()</script></body></html>")
 
 
+@pytest.mark.pr_ui
 def test_occt_calls_release_qts_context(qtbot, plate_project, fake_cli):
     w = open_window(qtbot, plate_project, count=1)
     ctx, surface = QOpenGLContext(), QOffscreenSurface()
@@ -35,6 +36,7 @@ def test_occt_calls_release_qts_context(qtbot, plate_project, fake_cli):
     ctx.doneCurrent()
 
 
+@pytest.mark.pr_ui
 def test_viewer_beside_a_webengine_view_draws_cleanly(qtbot, plate_project, fake_cli, evidence_dir, capfd):
     from PySide6.QtWebEngineWidgets import QWebEngineView
 

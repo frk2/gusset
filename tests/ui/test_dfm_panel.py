@@ -9,6 +9,23 @@ from tests.ui.helpers import open_window
 pytestmark = pytest.mark.gl
 
 
+@pytest.mark.pr_ui
+def test_dfm_panel_forwards_the_selected_finding(qtbot):
+    from gusset.app.panels import DfmPanel
+
+    panel = DfmPanel()
+    qtbot.addWidget(panel)
+    finding = {"rule": "sheet.hole", "severity": "warning", "message": "Hole too close to edge",
+               "refs": [{"id": "plate/face/1"}]}
+    panel.show_item({"name": "plate", "ok": True, "dfm": [finding]})
+    assert "Hole too close to edge" in panel.findings.topLevelItem(0).text(1)
+    with qtbot.waitSignal(panel.findingActivated) as selected:
+        panel.findings.itemClicked.emit(panel.findings.topLevelItem(0), 1)
+    assert selected.args == [finding]
+    panel.show_item(None)
+    assert panel.findings.topLevelItemCount() == 0 and panel.findings.isHidden()
+
+
 def _row_index(w, rule):
     return next(i for i, f in enumerate(w.process_panel.rows) if f["rule"] == rule and f["refs"])
 

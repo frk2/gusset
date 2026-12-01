@@ -14,6 +14,20 @@ from tests.ui.helpers import open_window
 pytestmark = pytest.mark.gl
 
 
+@pytest.mark.pr_ui
+def test_first_run_without_claude_shows_setup_before_opening_a_project(qtbot, monkeypatch):
+    from gusset.app.window import MainWindow
+
+    monkeypatch.setenv("GUSSET_CLAUDE", "no-such-claude-binary")
+    window = MainWindow()
+    qtbot.addWidget(window)
+    qtbot.waitUntil(lambda: window.session.status is not None, timeout=20000)
+    assert window.controller.service is None
+    assert window.agent.setup.help["state"] == "missing"
+    assert "claude auth login" in window.agent.setup.text.text()
+    assert window.windowTitle() == f"Gusset {__version__}" and __version__ in window.about_html()
+
+
 def test_missing_cli_shows_how_to_install_and_sign_in(qtbot, demo_project, monkeypatch, evidence_dir):
     monkeypatch.setenv("GUSSET_CLAUDE", "no-such-claude-binary")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-never-shown")
@@ -72,6 +86,7 @@ def test_settings_offers_refresh_all_maker_stock(qtbot, demo_project, fake_cli):
     assert not w.stock.running  # tests turn the refresh on start off (GUSSET_STOCK_AUTO=0)
 
 
+@pytest.mark.pr_ui
 def test_links_open_with_the_users_environment(qtbot, monkeypatch):
     """An installed Linux build opens links through xdg-open without its bundled library path."""
     import subprocess

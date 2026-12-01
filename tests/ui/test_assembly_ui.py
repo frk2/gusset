@@ -15,6 +15,23 @@ from tests.ui.helpers import approve_task, click_point, open_window
 pytestmark = pytest.mark.gl
 
 
+@pytest.mark.pr_ui
+def test_joint_slider_distinguishes_preview_from_commit(qtbot):
+    from gusset.app.assembly_panels import JointSlider
+
+    slider = JointSlider("angle", -90, 90, 0)
+    qtbot.addWidget(slider)
+    with qtbot.assertNotEmitted(slider.released), qtbot.waitSignal(slider.moved) as preview:
+        slider.set_value(30, emit=True)
+    assert preview.args == ["angle", 30.0]
+    with qtbot.waitSignal(slider.released) as commit:
+        slider.slider.sliderReleased.emit()
+    assert commit.args == ["angle", 30.0]
+    with qtbot.assertNotEmitted(slider.moved):
+        slider.set_value(100)  # refreshing from the model clamps without issuing a new edit
+    assert slider.value() == 90
+
+
 def _pos(w, name):
     t = w.viewer.core.items[name].trsf()
     tr = t.TranslationPart()

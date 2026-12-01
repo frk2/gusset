@@ -13,6 +13,18 @@ from tests.ui.helpers import open_window
 pytestmark = pytest.mark.gl
 
 
+@pytest.mark.pr_ui
+def test_made_step_import_dialog_collects_sheet_parameters(qtbot):
+    dialog = ImportDialog("cover.step", prefill={"made": True})
+    qtbot.addWidget(dialog)
+    dialog.process.setCurrentIndex(dialog.process.findData("sheet_metal"))
+    dialog.thickness.setText("2")
+    assert dialog.made and not dialog.thickness.isHidden()
+    values = dialog.values()
+    assert values["kind"] == "made" and values["path"] == "cover.step"
+    assert values["process"] == "sheet_metal" and values["thickness"] == 2.0
+
+
 def test_import_dialog_made_part(qtbot, plate_project, my_library, step_files, fake_cli, evidence_dir):
     w = open_window(qtbot, plate_project, count=1)
     qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)

@@ -12,10 +12,14 @@ uv sync --locked
 uv run gusset-verify                    # headless set, as CI runs it
 uv run gusset-verify --gpu --live       # on a workstation: + hardware-GPU check + a real agent turn
 uv run gusset-verify --only unit,geometry   # a subset while iterating
+uv run gusset-verify --only ui --pr-ui=test_mock_ui.py   # short PR probes for one feature
 uv run gusset-verify --only package --package   # the installed (frozen) build, Linux
 ```
 
 Linux without a display: `xvfb-run -a -s "-screen 0 1920x1080x24" uv run gusset-verify` (Mesa llvmpipe).
+
+PR CI runs only the short UI cases marked `pr_ui` in the affected modules. Use `--pr-ui='*'` to run all
+short probes. Omit `--pr-ui` for every UI case, including multi-step journeys, as on main and manual CI.
 
 ## What runs
 

@@ -19,9 +19,11 @@ from scope import (
     WINDOWS_RUNNER,
     path_scope,
 )
+from ui_scope import TEST_AREAS
 
 QUICK = "geometry,provenance,unit"
-PR_SHARED = (VERIFY, {UBUNTU: QUICK, WINDOWS_RUNNER: QUICK})
+QUICK_UI = "geometry,provenance,ui,unit"
+PR_SHARED = (VERIFY, dict.fromkeys(VERIFY_RUNNERS, QUICK_UI))
 PR_DEPENDENCIES = (VERIFY | BUILD_WHEEL, PR_SHARED[1])
 
 
@@ -66,6 +68,13 @@ class PathsTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(path_scope(path), expected)
 
+    def test_ui_route_targets_exist(self):
+        ui = Path(__file__).resolve().parents[2] / "tests" / "ui"
+        for name, targets in TEST_AREAS.items():
+            with self.subTest(name=name):
+                self.assertTrue((ui / name).is_file())
+                self.assertTrue(all((ui / target).is_file() for target in targets))
+
 
 class GitEventTest(unittest.TestCase):
     def setUp(self):
@@ -103,14 +112,17 @@ class GitEventTest(unittest.TestCase):
         self.assertEqual(outputs.keys(), LINT | INSTALLERS | BUILD_WHEEL | {"verify_matrix"})
         matrix = json.loads(outputs.pop("verify_matrix"))
         runners = {row["os"]: row["pr_steps"] for row in matrix}
+        self.ui_targets = {row["os"]: row["pr_ui"] for row in matrix if row["pr_ui"]}
         self.assertEqual(list(runners), sorted(set(runners) & VERIFY_RUNNERS))
         self.assertEqual(len(runners), len(matrix))
         self.assertTrue(set(outputs.values()) <= {"true", "false"})
         jobs = set(runners) | {job for job, enabled in outputs.items() if enabled == "true"}
         if event == "pull_request":
             self.assertFalse(jobs & INSTALLERS)
+            self.assertEqual(set(self.ui_targets), {os for os, steps in runners.items() if "ui" in steps.split(",")})
             return jobs, runners
         self.assertTrue(all(value == "" for value in runners.values()))
+        self.assertFalse(self.ui_targets)
         return jobs
 
     def pr(self, base=None, head=None):
@@ -143,6 +155,8 @@ class GitEventTest(unittest.TestCase):
     def test_python_only_change_tests_both_platforms_without_building(self):
         self.commit("src/gusset/app/viewer.py")
         self.assertEqual(self.pr(), PR_SHARED)
+        self.assertEqual(self.ui_targets, dict.fromkeys(
+            VERIFY_RUNNERS, "test_diff_ui.py,test_gl_contexts.py,test_hover.py,test_window.py"))
         self.assertEqual(self.push(), ALL)
         self.assertEqual(self.select("push", {"ref": "refs/tags/v0.6.0"}), ALL)
 
@@ -193,7 +207,37 @@ class GitEventTest(unittest.TestCase):
     def test_test_only_change_runs_edited_suites_without_installer(self):
         self.commit("tests/ui/test_window.py", "tests/gl/test_render.py", "tests/live/test_real.py")
         self.assertEqual(self.pr(), (VERIFY, dict.fromkeys(VERIFY_RUNNERS, "geometry,provenance,render,ui,unit")))
+        self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "test_window.py"))
         self.assertEqual(self.push(), VERIFY)
+
+    def test_leaf_features_are_unioned_even_when_no_ui_test_was_edited(self):
+        self.commit("src/gusset/app/vendor_browser.py", "src/gusset/mocks.py", "src/gusset/app/mock_dialog.py")
+        self.assertEqual(self.pr(), PR_SHARED)
+        self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "test_mock_ui.py,test_vendor_browser.py"))
+
+    def test_long_task_test_routes_to_short_task_probes(self):
+        self.commit("tests/ui/test_task_diff_ui.py")
+        self.assertEqual(self.pr(), PR_SHARED)
+        self.assertEqual(self.ui_targets, dict.fromkeys(
+            VERIFY_RUNNERS, "test_agent_panel.py,test_diff_ui.py,test_task_panel_ui.py"))
+
+    def test_shared_ui_edit_expands_only_to_all_probes(self):
+        self.commit("src/gusset/app/mock_dialog.py", "src/gusset/app/controller.py")
+        self.assertEqual(self.pr(), PR_SHARED)
+        self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "*"))
+
+    def test_shared_test_helper_and_new_modules_use_all_probes(self):
+        helper = self.commit("tests/ui/helpers.py")
+        self.assertEqual(self.pr(), PR_SHARED)
+        self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "*"))
+        self.commit("tests/ui/test_new_area.py")
+        self.assertEqual(self.pr(helper), PR_SHARED)
+        self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "*"))
+
+    def test_non_ui_test_edit_does_not_add_ui(self):
+        self.commit("tests/unit/test_history.py")
+        self.assertEqual(self.pr(), (VERIFY, dict.fromkeys(VERIFY_RUNNERS, QUICK)))
+        self.assertFalse(self.ui_targets)
 
     def test_release_workflow_change_selects_both_platforms_without_a_pr_installer(self):
         self.commit(".github/workflows/release.yml")
@@ -220,6 +264,7 @@ class GitEventTest(unittest.TestCase):
 
     def test_missing_baseline_and_full_release_triggers(self):
         self.assertEqual(self.pr("bogus"), PR_SHARED)
+        self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "*"))
         self.assertEqual(self.pr("a" * 40), PR_SHARED)
         self.assertEqual(self.push("0" * 40), ALL)
         self.assertEqual(self.select("push", {"ref": "refs/tags/v0.6.0"}), ALL)

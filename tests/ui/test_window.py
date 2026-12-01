@@ -13,6 +13,16 @@ from tests.ui.helpers import click_point, open_window
 pytestmark = pytest.mark.gl
 
 
+@pytest.mark.pr_ui
+def test_single_part_project_connects_tree_selection_to_viewer(qtbot, plate_project, fake_cli):
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: "plate" in w.tree.instance_rows)
+    w.tree.setCurrentItem(w.tree.instance_rows["plate"])
+    assert [ref["id"] for ref in w.controller.selection] == ["plate/body"]
+    assert "plate" in w.viewer.core.items
+    assert "MACHINED" in w.process_panel.header.text()
+
+
 def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
     w = open_window(qtbot, demo_project)
     tree_area = w.dockWidgetArea(w.tree_dock)

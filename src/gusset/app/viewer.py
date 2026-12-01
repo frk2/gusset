@@ -48,7 +48,7 @@ from OCP.TCollection import TCollection_AsciiString
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCP.V3d import V3d_TypeOfOrientation, V3d_View, V3d_Viewer
 from PySide6.QtCore import QEasingCurve, QPoint, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtGui import QMouseEvent, QOpenGLContext, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
 from .. import topology
@@ -179,19 +179,51 @@ def _capsule(handle: int):
     return new(handle, None, None)
 
 
+def release_qt_gl() -> None:
+    """Let go of Qt's OpenGL context before OCCT draws.
+
+    OCCT makes its own GLX/WGL context current behind Qt's back. Qt caches which of its contexts is
+    current per thread and skips ``makeCurrent`` when it believes its context still is, so once Qt
+    composites a window with OpenGL (any Qt WebEngine view, such as the vendor browser) it would issue
+    its GL calls into OCCT's context: OCCT's buffers and textures then fail ("glBufferData ... failed",
+    "Main FBO ... initialization has failed") and the window flickers. Releasing Qt's context first
+    clears that cache, so Qt makes its own context current again before its next GL call."""
+    ctx = QOpenGLContext.currentContext()
+    if ctx is not None:
+        ctx.doneCurrent()
+
+
 class ViewerCore:
-    """The OCCT viewer, view and interactive context bound to one native window."""
+    """The OCCT viewer, view and interactive context bound to one native window.
+
+    ``view``, ``viewer`` and ``context`` release Qt's OpenGL context (``release_qt_gl``) on every access, so
+    each OCCT call that may draw, here or in the app, starts with Qt's cache clear."""
 
     _display: Aspect_DisplayConnection | None = None
     _driver: OpenGl_GraphicDriver | None = None
+
+    @property
+    def view(self) -> V3d_View:
+        release_qt_gl()
+        return self._view
+
+    @property
+    def viewer(self) -> V3d_Viewer:
+        release_qt_gl()
+        return self._viewer
+
+    @property
+    def context(self) -> AIS_InteractiveContext:
+        release_qt_gl()
+        return self._context
 
     def __init__(self, window_handle: int, scale: float = 1.0):
         if ViewerCore._driver is None:
             ViewerCore._display = Aspect_DisplayConnection()
             ViewerCore._driver = OpenGl_GraphicDriver(ViewerCore._display, True)
-        self.viewer = V3d_Viewer(ViewerCore._driver)
+        self._viewer = V3d_Viewer(ViewerCore._driver)
         look.setup_lights(self.viewer)
-        self.view: V3d_View = self.viewer.CreateView()
+        self._view: V3d_View = self.viewer.CreateView()
         if sys.platform == "win32":
             from OCP.WNT import WNT_Window
 
@@ -206,7 +238,7 @@ class ViewerCore:
         self.view.SetProj(VIEWS["iso"])
         self.pbr = look.setup_view(self.view, ViewerCore._driver, self._set_background)
         self._set_background()
-        self.context = AIS_InteractiveContext(self.viewer)
+        self._context = AIS_InteractiveContext(self.viewer)
         self.context.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value, False)
         self.context.SetAutoActivateSelection(False)
         dyn = self.context.HighlightStyle(Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_LocalDynamic)

@@ -21,6 +21,21 @@ from tests.ui.helpers import assert_panel_reflows, open_window
 pytestmark = pytest.mark.gl
 
 
+@pytest.mark.pr_ui
+def test_catalog_panel_finds_bearing_and_offers_drop_in(qtbot, my_library):
+    from gusset.app.components_panel import ComponentsPanel
+
+    panel = ComponentsPanel()
+    qtbot.addWidget(panel)
+    panel.search_box.setText("6000-2RS bearing")
+    panel.run_search()
+    assert "6000-2RS" in panel.results[0]["title"]
+    assert panel.rows[0].drop.isEnabled()
+    with qtbot.waitSignal(panel.dropInRequested) as drop:
+        panel.rows[0].drop.click()
+    assert drop.args[0] == panel.results[0]["id"]
+
+
 def face_ref(w, instance, kind, radius=None, normal=None):
     from OCP.TopAbs import TopAbs_FACE
 

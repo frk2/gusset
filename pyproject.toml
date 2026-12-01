@@ -48,6 +48,7 @@ packages = ["src/gusset"]
 testpaths = ["tests"]
 markers = [
     "gl: needs an OpenGL context (hardware GPU, or software GL such as Mesa llvmpipe in CI)",
+    "pr_ui: short UI behavior probe selected by affected feature in PR CI",
     "gpu: needs a hardware GPU; skipped unless --gpu",
     "live: drives the real Claude Code subscription; skipped unless --live",
     "package: runs the frozen (installed) build; skipped unless --package",

@@ -25,6 +25,7 @@ REPLY = """Three variants are ready:
 I recommend **B**: it is the stiffest."""
 
 
+@pytest.mark.pr_ui
 def test_split_tables_finds_the_table():
     pieces = split_tables(REPLY)
     assert [k for k, _ in pieces] == ["md", "table", "md"]
@@ -34,6 +35,7 @@ def test_split_tables_finds_the_table():
     assert split_tables("a | b without a separator") == [("md", "a | b without a separator")]
 
 
+@pytest.mark.pr_ui
 def test_table_or_list_by_width():
     header, rows = split_tables(REPLY)[1][1]
     wide, kind = table_html(header, rows, width=2000)
@@ -43,6 +45,7 @@ def test_table_or_list_by_width():
     assert "<b><b>B</b></b>" in narrow and "Flex:</span> 0.19 mm sideways" in narrow
 
 
+@pytest.mark.pr_ui
 def test_narrow_panel_shows_a_list_wide_panel_a_table(qtbot, evidence_dir):
     from gusset.app.capture import capture_window
 
@@ -64,6 +67,7 @@ def test_narrow_panel_shows_a_list_wide_panel_a_table(qtbot, evidence_dir):
     capture_window(panel, None, evidence_dir / "ui-agent-table-wide.png")
 
 
+@pytest.mark.pr_ui
 def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, evidence_dir):
     from gusset.app.capture import capture_window
     from gusset.app.window import STYLE
@@ -126,6 +130,7 @@ def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, ev
         qtbot.mouseClick(review_buttons(panel.transcript)["approve"], Qt.MouseButton.LeftButton)
 
 
+@pytest.mark.pr_ui
 def test_expanding_an_earlier_tool_call_keeps_the_reading_position(qtbot):
     panel = AgentPanel()
     qtbot.addWidget(panel)
@@ -154,12 +159,14 @@ def test_expanding_an_earlier_tool_call_keeps_the_reading_position(qtbot):
     assert bar.value() == scroll
 
 
+@pytest.mark.pr_ui
 def test_prompt_says_the_cards_show_the_variants():
     assert "The cards ARE the comparison: do not repeat the variants as a table" in SYSTEM_PROMPT
     assert "no Markdown tables" in SYSTEM_PROMPT
     assert "Report\n     them in a short table" not in SYSTEM_PROMPT
 
 
+@pytest.mark.pr_ui
 def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
     browser = TaskReviewBrowser()
     qtbot.addWidget(browser)

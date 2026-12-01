@@ -13,6 +13,18 @@ from tests.ui.helpers import open_window
 pytestmark = pytest.mark.gl
 
 
+@pytest.mark.pr_ui
+def test_maker_cart_uses_quantities_and_leaves_out_zero(qtbot):
+    from gusset.app.maker_dialog import CartDialog
+
+    dialog = CartDialog("OSH Cut", [{"part": "plate", "qty": 2}, {"part": "tab", "qty": 1}])
+    qtbot.addWidget(dialog)
+    assert dialog.quantities() == {"plate": 2, "tab": 1}
+    dialog.spins["plate"].setValue(5)
+    dialog.spins["tab"].setValue(0)
+    assert dialog.quantities() == {"plate": 5}
+
+
 def test_tree_and_panel_show_the_maker(qtbot, demo_project, fake_cli):
     w = open_window(qtbot, demo_project)
     assert "OSH Cut · 5052-H32" in w.tree.tag_of("bracket")

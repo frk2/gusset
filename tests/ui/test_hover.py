@@ -13,6 +13,7 @@ pytestmark = pytest.mark.gl
 
 
 @pytest.mark.parametrize("mode", ["body", "face", "edge"])
+@pytest.mark.pr_ui
 def test_hover_highlight_stays_behind_nearer_part(qtbot, evidence_dir, mode):
     viewer = OCCViewerWidget()
     qtbot.addWidget(viewer)

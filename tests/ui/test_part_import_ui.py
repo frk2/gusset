@@ -63,11 +63,14 @@ def test_import_dialog_made_part(qtbot, plate_project, my_library, step_files, f
     dialog._accept()
     assert "Setups are sides" in dialog.error.text()
     dialog.close()
-    # the window imports it as a made part, in the tree with its maker and the file it came from
+    # the window imports it as a made part and drops it in: the tree's Parts lists the placed instance (no
+    # separate source row), with its maker and the file it came from
     w.import_step_file(str(step_files["sheet_bracket"]), values)
     qtbot.waitUntil(lambda: (getattr(w, "last_import", None) or {}).get("part") == "sheet_bracket", timeout=60000)
-    qtbot.waitUntil(lambda: "sheet_bracket" in w.tree.rows, timeout=30000)
-    assert "from sheet_bracket.step" in w.tree.tag_of("sheet_bracket")
+    assert w.last_import["placed"]["placed"] == "sheet_bracket"
+    qtbot.waitUntil(lambda: "sheet_bracket" in w.tree.instance_rows, timeout=30000)
+    assert "sheet_bracket" not in w.tree.rows
+    assert "from sheet_bracket.step" in w.tree.instance_text("sheet_bracket")
     assert "Imported sheet_bracket.step as part sheet_bracket (sheet metal, made by OSH Cut)" in w.agent.transcript_text()
     w.select_component("sheet_bracket") if hasattr(w, "select_component") else None
     capture_window(w, w.viewer, evidence_dir / "ui-import-part-tree.png")

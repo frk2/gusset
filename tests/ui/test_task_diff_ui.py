@@ -1,15 +1,15 @@
 """The whole-task diff in the app: a task that changes two parts and the assembly (a joint's value, a fastener
 removed) shows its assembly changes on the report with the note numbers; Diff in the Tasks tab shows every
 part the task touched in place, outlined and named, the instances it moved or removed, short notes on the model and
-the rest of the assembly dimmed; Part and Whole task switch between one part and the task; marks pick the diffed parts'
+the rest of the assembly dimmed; there is no part navigation in the diff; marks pick the diffed parts'
 faces; the agent's render_view(diff="T-1") draws the same. Runs against the mock CLI (tests/fake_claude.py)."""
 
 import base64
 import json
 
 import pytest
-from OCP.AIS import AIS_TextLabel
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QWidget
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
@@ -40,9 +40,10 @@ def test_task_diff_calls_out_each_note_once(qtbot, demo_project, fake_cli, evide
     body = w.viewer.core.diff_spec["bodies"][0]
     assert sorted((p["label"], p["text"]) for p in body["pins"]) == [
         ("1", "Two vent holes Ø3.5"), ("2", "Cable hole Ø8.5 → Ø10.5")]
-    labels = {a.Text().ToExtString().strip() for a in w.viewer.core.diff_ais if isinstance(a, AIS_TextLabel)}
-    assert {"1 · Two vent holes Ø3.5", "2 · Cable hole Ø8.5 → Ø10.5"} <= labels
-    assert w.diff_side.changes.isHidden() and w.diff_side.changes_label.isHidden()
+    balloons = w.viewer.core.diff_callouts.balloons
+    assert sorted(b.text for b in balloons) == ["1 · Two vent holes Ø3.5", "2 · Cable hole Ø8.5 → Ø10.5"]
+    assert not balloons[0].rect.intersects(balloons[1].rect)
+    assert w.findChild(QWidget, "diffSide") is None
 
 
 def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
@@ -86,11 +87,9 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
             assert not shown, name
         else:
             assert shown and core.ais[name].Transparency() == pytest.approx(0.85, abs=0.01), name
-    assert w.diff_bar.scope_buttons["task"].isChecked() and w.diff_bar.scope_buttons["part"].isVisible()
     assert not w.diff_bar.mode_buttons["side"].isVisible()  # side by side is for one part
-    assert [w.diff_side.versions.item(i).text() for i in range(w.diff_side.versions.count())] == [
-        "bracket · changed", "knob · changed"]
-    assert w.diff_side.changes.isHidden() and w.diff_side.changes_label.isHidden()
+    assert w.findChild(QWidget, "diffSide") is None
+    assert w.findChild(QWidget, "diffScope_part") is None
     assert "Diff T-1</b> rev 1 · 2 parts, 2 in assembly" in w.diff_bar.title.text()
     overlay = evidence_dir / "task-diff-viewer-overlay.png"
     capture_window(w, w.viewer, overlay)
@@ -106,14 +105,12 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     refs = core.pick_refs([(x, y)])
     assert refs and refs[0]["component"] == "knob" and refs[0]["build"] == "after", refs
 
-    # 4. a part in the side list: its own diff; Whole task: back to the task
-    w.diff_side.versions.itemClicked.emit(w.diff_side.versions.item(1))
-    assert w.diff["scope"] == "part" and w.diff["part"] == "knob" and core.diff_spec["part"] == "knob"
-    assert w.diff_bar.mode_buttons["side"].isVisible() and w.diff_bar.scope_buttons["part"].isChecked()
-    w.diff_bar.scope_buttons["task"].click()
+    # 4. Clicking geometry in a whole-task diff keeps that scope. A report link can still open a specific part.
+    w.viewer.click_at(x, y)
     assert w.diff["scope"] == "task" and "bodies" in core.diff_spec
-    w.diff_bar.scope_buttons["part"].click()
-    assert w.diff["scope"] == "part" and w.diff["part"] == "knob"  # the part last shown
+    w.task_action("diff", "T-1/knob")
+    assert w.diff["scope"] == "part" and core.diff_spec["part"] == "knob"
+    assert w.diff_bar.mode_buttons["side"].isVisible()
     w.exit_diff()
     assert core.diff_spec is None and all(core.context.IsDisplayed(a) for a in core.ais.values())
 

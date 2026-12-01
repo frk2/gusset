@@ -11,7 +11,6 @@ from __future__ import annotations
 import ctypes
 import sys
 from pathlib import Path
-from textwrap import shorten
 from typing import Any
 
 from OCP.AIS import (
@@ -54,6 +53,7 @@ from PySide6.QtWidgets import QWidget
 from .. import topology
 from ..geometry import indexed_map
 from . import look, motion
+from .diff_callouts import DiffCallouts
 from .scene import ACCENT, BODY_COLORS, HOVER, SceneItem, arrange, tag_group
 from .theme import CURRENT
 
@@ -275,6 +275,7 @@ class ViewerCore:
         self.ghosts: list[AIS_Shape] = []  # a bridge variant's preview (not pickable)
         self.ghost_spec: dict[str, Any] | None = None
         self._ghost_shapes: dict[str, Any] = {}
+        self.diff_callouts = DiffCallouts(self.viewer.StructureManager())
         self.diff_ais: list[Any] = []  # a part diff's presentations
         self.diff_bodies: list[tuple[Any, Any, Any, str, str, str]] = []  # (ais, shape, placement, side, part,
         # kind): marks pick these
@@ -343,7 +344,7 @@ class ViewerCore:
             self.set_diff(self.diff_spec, redraw=False)
         if fit:
             self.fit()
-        self.view.Redraw()
+        self.redraw()
 
     # ------------------------------------------------------------------ diff
     def set_diff(self, spec: dict[str, Any] | None, redraw: bool = True) -> None:
@@ -358,6 +359,7 @@ class ViewerCore:
         Both: ``mode`` (overlay: after with added material green and removed red; before; after; side: before and
         after next to each other, one part only) and ``context``: how see-through the rest of the scene is (0
         solid, 1 hidden). The rest is not pickable."""
+        self.diff_callouts.clear()
         for ais in self.diff_ais:
             self.context.Remove(ais, False)
         self.diff_ais = []
@@ -379,7 +381,7 @@ class ViewerCore:
                 self.apply_filters()
                 self._draw_glyphs()
             if redraw:
-                self.view.Redraw()
+                self.redraw()
             return
         from OCP.Bnd import Bnd_Box
         from OCP.gp import gp_Trsf
@@ -421,14 +423,14 @@ class ViewerCore:
         if mode == "side" and len(bodies) > 1:
             mode = "overlay"  # side by side is for one part
         box = Bnd_Box()
-        captions = bool(spec.get("task"))  # task diffs carry the card's notes; report thumbnails stay number-only
+        captions = bool(spec.get("task") or spec.get("captions"))  # report thumbnails stay number-only
         for b, trsf in placed:
             self._diff_body(b, trsf, mode, box, outline=task, captions=captions)
         for pin in spec.get("pins") or [] if task else []:
             self._pin(pin, gp_Trsf(), captions)
         self.diff_box = None if box.IsVoid() else box
         if redraw:
-            self.view.Redraw()
+            self.redraw()
 
     def _diff_body(self, spec: dict[str, Any], trsf, mode: str, box, *, outline: bool, captions: bool) -> None:
         """Draw one part's diff at ``trsf`` (``set_diff``) and add what it shows to ``box``."""
@@ -550,14 +552,11 @@ class ViewerCore:
         from OCP.gp import gp_Pnt
         from OCP.TCollection import TCollection_ExtendedString
 
-        label = str(pin["label"])
-        if captions and pin.get("text"):
-            text = shorten(pin["text"], width=32, placeholder="…")
-            if text == "…":
-                text = pin["text"][:31] + "…"
-            if text:
-                label = f"{label} · {text}"
         p = gp_Pnt(*[float(v) for v in pin["point"]]).Transformed(where)
+        if captions:
+            self.diff_callouts.add(pin, p)
+            return
+        label = str(pin["label"])
         ais = AIS_TextLabel()
         ais.SetText(TCollection_ExtendedString(f" {label} ", True))
         ais.SetPosition(p)
@@ -567,9 +566,6 @@ class ViewerCore:
         Quantity_Color.ColorFromHex_s(CURRENT.on_accent, foreground)
         ais.SetColor(foreground)
         background = _color(DIFF["unexplained"] if pin.get("unexplained") else CURRENT.select)
-        if captions:
-            Quantity_Color.ColorFromHex_s(CURRENT.warn if pin.get("unexplained") else CURRENT.accent_hover, background)
-            ais.SetFont(CURRENT.font[0] if CURRENT.font else "Arial")
         ais.SetColorSubTitle(background)
         ais.SetFontAspect(Font_FA_Bold)
         ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
@@ -579,12 +575,12 @@ class ViewerCore:
     def fit_diff(self, redraw: bool = True, margin: float = 0.25) -> None:
         """Fit the view around the diffed part (and, side by side, its before copy)."""
         if self.diff_box is None:
-            self.fit(redraw)
-            return
-        self.view.FitAll(self.diff_box, margin, False)
+            self.view.FitAll(0.08, False)
+        else:
+            self.view.FitAll(self.diff_box, margin, False)
         self.view.ZFitAll()
         if redraw:
-            self.view.Redraw()
+            self.redraw()
 
     # ---------------------------------------------------------------- ghosts
     def _ghost_shape(self, path: str):
@@ -644,7 +640,7 @@ class ViewerCore:
                     self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
                     self.ghosts.append(ais)
         if redraw:
-            self.view.Redraw()
+            self.redraw()
 
     # ------------------------------------------------------------- assembly
     def set_placements(self, placements: dict[str, Any], redraw: bool = True) -> None:
@@ -666,13 +662,13 @@ class ViewerCore:
         if moved:
             self._place_glyphs()
         if redraw:
-            self.view.Redraw()
+            self.redraw()
 
     def set_joints(self, joints: list[dict[str, Any]]) -> None:
         """Joints whose axes and frames are drawn as glyphs (the kernel's solved joints)."""
         self.glyph_joints = [j for j in joints if j.get("frame_a") and j.get("status") in ("ok", "loop_ok", "loop")]
         self._draw_glyphs()
-        self.view.Redraw()
+        self.redraw()
 
     def _glyph_size(self) -> float:
         from OCP.Bnd import Bnd_Box
@@ -722,7 +718,7 @@ class ViewerCore:
     def set_glyphs_visible(self, on: bool) -> None:
         self.show_glyphs = on
         self._draw_glyphs()
-        self.view.Redraw()
+        self.redraw()
 
     def apply_filters(self) -> None:
         for name, ais in self.ais.items():
@@ -739,10 +735,13 @@ class ViewerCore:
                 self.context.Activate(ais, MODE_EDGE, False)
 
     def fit(self, redraw: bool = True) -> None:
+        if self.diff_box is not None:
+            self.fit_diff(redraw)
+            return
         self.view.FitAll(0.08, False)
         self.view.ZFitAll()
         if redraw:
-            self.view.Redraw()
+            self.redraw()
 
     def set_view(self, name: str, redraw: bool = True) -> None:
         self.view.SetProj(VIEWS[name])
@@ -764,7 +763,7 @@ class ViewerCore:
         else:
             blend_cameras(start, end, t, self.view.Camera())
         self.view.ZFitAll()
-        self.view.Redraw()
+        self.redraw()
 
     # -------------------------------------------------------------- highlight
     def highlight(self, refs: list[dict[str, Any]], severity: str = "error") -> int:
@@ -774,7 +773,7 @@ class ViewerCore:
         for ref in refs:
             for item in self.items_for(ref.get("component", "")):
                 self._highlight_one(item, ref, color)
-        self.view.Redraw()
+        self.redraw()
         return len(self.highlights)
 
     def _highlight_one(self, item: SceneItem, ref: dict[str, Any], color) -> None:
@@ -825,7 +824,7 @@ class ViewerCore:
             self.context.Remove(ais, False)
         self.highlights = []
         if redraw:
-            self.view.Redraw()
+            self.redraw()
 
     def fit_to(self, names: list[str], redraw: bool = True) -> None:
         """Fit the view around the named items (or all when none are given)."""
@@ -843,7 +842,7 @@ class ViewerCore:
         self.view.FitAll(box, 0.15, False)
         self.view.ZFitAll()
         if redraw:
-            self.view.Redraw()
+            self.redraw()
 
     # -------------------------------------------------------------- selection
     def _name_of(self, interactive) -> str | None:
@@ -882,7 +881,7 @@ class ViewerCore:
 
     def clear_selection(self) -> None:
         self.context.ClearSelected(False)
-        self.view.Redraw()
+        self.redraw()
 
     def select_body(self, name: str, add: bool = False) -> None:
         items = self.items_for(name)
@@ -977,25 +976,56 @@ class ViewerCore:
             self.apply_filters()
         return refs
 
+    def _project_callouts(self, width: int, height: int, cube_scale: float) -> None:
+        if not self.diff_callouts.pins or width < 1 or height < 1:
+            return
+        camera = self.view.Camera()
+        aspect = width / height
+        if abs(camera.Aspect() - aspect) > 1e-6:
+            # ToPixMap uses the output's aspect ratio, which may differ from the native window.
+            camera = self.camera()
+            camera.SetAspect(aspect)
+        cube_size = 140 * cube_scale if self.context.IsDisplayed(self.cube) else 0
+        self.diff_callouts.update(camera, width, height, self.scale, cube_size)
+
+    def redraw(self) -> None:
+        if self.diff_callouts.pins:
+            self._project_callouts(*self.window.Size(), self.scale)
+        self.view.Redraw()
+
+    def move_camera(self, change, *args) -> None:
+        """Keep screen-space labels attached while dragging or zooming the model."""
+        if not self.diff_callouts.pins:
+            change(*args)
+            return
+        old = self.view.SetImmediateUpdate(False)
+        try:
+            change(*args)
+        finally:
+            self.view.SetImmediateUpdate(old)
+        self.redraw()
+
     # ----------------------------------------------------------------- output
     def render_png(self, path: str | Path, width: int, height: int) -> Path:
         """Render the current view offscreen at the given size and save it as PNG."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         image = Image_AlienPixMap()
-        win_w, _win_h = self.window.Size()
+        win_w, win_h = self.window.Size()
         factor = width / win_w if win_w else 1.0
         rescale = abs(factor - 1.0) > 0.05
         if rescale:  # keep the view cube the same share of the image as on screen
             self._scale_cube(self.scale * factor)
             self.context.Redisplay(self.cube, False)
         try:
+            self._project_callouts(width, height, self.scale * (factor if rescale else 1.0))
             ok = self.view.ToPixMap(image, width, height, Graphic3d_BufferType.Graphic3d_BT_RGB)
         finally:
             if rescale:
                 self._scale_cube(self.scale)
                 self.context.Redisplay(self.cube, False)
-                self.view.Redraw()
+            if rescale or (width, height) != (win_w, win_h):
+                self.redraw()
         if not ok:
             raise RuntimeError("offscreen render failed (V3d_View::ToPixMap)")
         if not image.Save(TCollection_AsciiString(str(path))):
@@ -1004,6 +1034,7 @@ class ViewerCore:
 
     def close(self) -> None:
         """Release the view before its native window goes away."""
+        self.diff_callouts.clear()
         self.context.RemoveAll(False)
         self.view.Remove()
 
@@ -1085,12 +1116,14 @@ class OCCViewerWidget(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         if self.core is not None:
-            self.core.view.Redraw()
+            self.core.redraw()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if self.core is not None:
             self.core.view.MustBeResized()
+            if self.core.diff_callouts.pins:
+                self.core.redraw()
 
     # ----------------------------------------------------------------- camera
     def glide(self, change) -> None:
@@ -1248,10 +1281,10 @@ class OCCViewerWidget(QWidget):
             self._last = (px, py)
         if self._dragging:
             if self._button == Qt.MouseButton.LeftButton and not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
-                self.core.view.Rotation(x, y)
+                self.core.move_camera(self.core.view.Rotation, x, y)
             else:
                 lx, ly = self._last
-                self.core.view.Pan(x - lx, ly - y)
+                self.core.move_camera(self.core.view.Pan, x - lx, ly - y)
                 self._last = (x, y)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
@@ -1276,7 +1309,7 @@ class OCCViewerWidget(QWidget):
         x, y = self._px(event.position())
         step = int(event.angleDelta().y() / 8)
         self.core.view.StartZoomAtPoint(x, y)
-        self.core.view.ZoomAtPoint(x, y, x + step, y + step)
+        self.core.move_camera(self.core.view.ZoomAtPoint, x, y, x + step, y + step)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_F and self.core:

@@ -1,5 +1,5 @@
 """Render snapshots of a part diff: the offscreen CLI (``python -m gusset.render --diff``, what the standalone MCP
-server's ``render_view(diff=...)`` runs) draws removed material red, added material green and the pins."""
+server's ``render_view(diff=...)`` runs) draws removed material red, added material green and the measured callouts."""
 
 import pytest
 from PySide6.QtGui import QImage
@@ -38,7 +38,8 @@ def test_diff_render_snapshot(kernel, demo_project, evidence_dir, monkeypatch, t
     diff = service.part_diff("bracket", 1, 3)
     assert [c["change"] for c in diff["changes"]] == ["hole Ø8.5 → Ø12.5", "hole Ø5.5 moved 3 mm ×2"]
     spec = version_spec(service.versions.diff(kernel, "bracket", 1, 3), service.results["bracket"]["provenance"])
-    assert [p["label"] for p in spec["pins"]] == ["1", "2", "2"]
+    assert [(p["label"], p["text"]) for p in spec["pins"]] == [("1", "hole Ø8.5 → Ø12.5"),
+                                                           ("2", "hole Ø5.5 moved 3 mm ×2")]
     monkeypatch.setenv("GUSSET_THEME", theme)  # the renderer starts in a fresh process
     out = render_offscreen(demo_project, "iso", 800, 600, diff=spec)
     suffix = "" if theme == choose(env={}).name else f"-{theme}"

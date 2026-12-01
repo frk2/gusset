@@ -59,7 +59,10 @@ class Maker:
         self.account: str = t.get("account", "")
         self.stock: str | None = t.get("stock")
         # every maker's stock is downloaded on the user's machine, except the data Gusset curates
-        self.runtime: bool = bool(self.stock) and self.id not in _curated()
+        self.origin: str = t.get("origin", "builtin")  # builtin, addon (the registry sets it) or added (by the user)
+        self.sources: list[str] = list(t.get("sources", []))
+        self.added: str = str(t.get("added", ""))
+        self.runtime: bool = bool(self.stock) and self.id not in _curated() and self.origin != "added"
         self.minimum_order: float | None = t.get("minimum_order")
 
     # ----------------------------------------------------------------- facts
@@ -131,6 +134,8 @@ class Maker:
                "location": self.location, "ships_to": self.ships_to, "quote": self.quote,
                "lead_time": self.lead_time, "services": self.services, "homepage": self.homepage,
                "terms": self.terms}
+        if self.origin == "added":
+            out.update(origin="added", sources=self.sources, added=self.added)
         for key in ("account", "upload_url", "minimum_order"):
             if getattr(self, key):
                 out[key] = getattr(self, key)

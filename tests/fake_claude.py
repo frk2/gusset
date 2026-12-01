@@ -103,6 +103,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
         low = prompt.lower()
         if "<gusset-shortcut>" in prompt:
             return await shortcut(call, prompt)
+        if low.startswith("add manufacturer:"):
+            return await add_maker(call, prompt)
         if low.startswith("changes requested on task"):
             return await revise_task(call, prompt)
         if "gland, grip and knob" in low:
@@ -171,6 +173,33 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return f"new_part failed: {out}"
         await call("list_project", {})
         return "The project is loaded."
+
+
+# what the fake agent "finds" on a maker's page (tests serve the page on the loopback)
+ADDED_MAKER = {
+    "name": "Bay Area Laser", "location": "Oakland, CA, US", "ships_to": ["US"], "processes": ["sheet_metal"],
+    "quote": "upload", "upload_files": {"sheet_metal": ["step", "dxf"]}, "lead_time": "5-7 business days",
+    "limits": {"max_blank": [1200, 600]},
+    "material": {"5052-H32": {"sheet": [{"t": 1.6, "radius": 1.6, "k": 0.42, "flange": 6.0, "bend": True}]}},
+}
+
+
+async def add_maker(call, prompt: str) -> str:
+    """"+ Add manufacturer…": research the maker (its page), add it, propose; never ask what it makes."""
+    query = prompt.splitlines()[0].split(":", 1)[1].strip()
+    ok, page = await call("maker_page", {"url": query})
+    if not ok:
+        return f"cannot read {query}: {page}"
+    base = query.rsplit("/", 1)[0]
+    table = {**ADDED_MAKER, "homepage": base + "/", "upload_url": base + "/quote", "sources": [query]}
+    ok, out = await call("add_maker", {"id": "bayarealaser", "maker": table})
+    if not ok:
+        return f"add_maker failed: {out}"
+    ok, prop = await call("propose_task", {
+        "title": "Add Bay Area Laser", "summary": f"Bay Area Laser, from {page.get('title') or query}.",
+        "changes": [{"part": "project", "what": "Bay Area Laser: laser cut and bent 5052 sheet, 1.6 mm",
+                     "why": "the user asked to add it"}]})
+    return "Added Bay Area Laser: approve to save it for every project." if ok else f"propose_task failed: {prop}"
 
 
 CHECK_AFTER = {"add_joint": "check_assembly", "fasten": "check_assembly", "set_joint_value": "check_assembly",

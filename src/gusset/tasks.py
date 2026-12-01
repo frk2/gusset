@@ -32,6 +32,12 @@ from typing import Any
 
 from .taskdiff import assembly_changes, number_changes, scene_of, task_spec
 
+
+def maker_summary(mid: str, table: dict[str, Any]) -> dict[str, Any]:
+    from .makers.added import summary
+
+    return summary(mid, table)
+
 TASKS_DIR = Path(".gusset") / "tasks"
 STAGING_DIR = Path(".gusset") / "staging" / "tasks"
 SKIP_TOP = {".gusset", ".git", "exports", ".gusset-verify", ".venv"}
@@ -44,7 +50,7 @@ STATUSES = ("open", "proposed", "changes", "applied", "undone", "reverted", "rej
 READ_TOOLS = frozenset({
     "list_project", "get_selection", "read_part", "regen", "dfm", "materials", "list_assembly",
     "joint_frames", "check_assembly", "bridge_context", "propose_bridge", "history", "catalog_search",
-    "my_library", "vendor_lookup", "vendor_browse", "makers", "compare_makers", "maker_quote", "mocks",
+    "my_library", "vendor_lookup", "vendor_browse", "makers", "compare_makers", "maker_quote", "maker_page", "mocks",
     "render_view", "part_diff", "catalogs",
 })
 # Exports write manufacturing files for the user (exports/, not a project file): in a task they are written from
@@ -388,9 +394,26 @@ class TaskManager:
         out += [{"path": p, "status": "deleted"} for p in base if p not in now]
         return sorted(out, key=lambda f: f["path"])
 
+    def staged_makers(self, task_id: str | None = None) -> dict[str, dict[str, Any]]:
+        """The makers the task adds for the user (``add_maker``): not project files, saved to the user's
+        ``added.toml`` when the task is applied."""
+        from .makers import added
+
+        task_id = task_id or self._open
+        if task_id is None:
+            return {}
+        try:
+            return added.staged(self.sandbox_root(task_id))
+        except Exception:  # noqa: BLE001 - a damaged staged file adds nothing
+            return {}
+
     def _fingerprint(self, files: list[dict[str, str]]) -> str:
+        from .makers.added import STAGED
+
         root = self.sandbox_root(self._open or "")
         h = hashlib.sha256()
+        if (root / STAGED).is_file():
+            h.update(_sha((root / STAGED).read_bytes()).encode())
         for f in files:
             h.update(f["path"].encode())
             p = root / f["path"]
@@ -418,7 +441,8 @@ class TaskManager:
             task = self._load(self._open)
             sb = self.sandbox()
             files = self.changed_files()
-            if not files:
+            makers = self.staged_makers()
+            if not files and not makers:
                 raise TaskError(f"{task['id']} has no changes to propose")
             touched = what_changed(files)
             names = sorted(n for n, s in {**touched["parts"], **touched["components"]}.items() if s != "deleted")
@@ -480,6 +504,7 @@ class TaskManager:
                                        for c in numbered]},
                 "scene": {"before": scene_of(main.assembly), "after": scene_of(after_asm)},
                 "other": touched["other"],
+                "makers": [maker_summary(mid, t) for mid, t in makers.items()],
                 "assembly_notes": [c["what"] for c in asm_notes],
                 "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open,
                            "unexplained": unexplained, "no_change": no_change},
@@ -670,6 +695,7 @@ class TaskManager:
                             for c in r["assembly"]["changes"]]
         return {"task": task["id"], "rev": r["rev"], "status": task["status"], "title": r["title"],
                 "files": r["files"], "parts": [compact_entry(e) for e in r["parts"]], "assembly": asm,
+                **({"makers": r["makers"]} if r.get("makers") else {}),
                 "checks": r["checks"],
                 "note": ("Shown to the user as a card with before/after pictures. Wait for them to approve, ask "
                          "for changes or reject it; never apply it yourself.") if task["status"] == "proposed" else
@@ -684,9 +710,10 @@ class TaskManager:
                 return None
             task = self._load(self._open)
             files = self.changed_files()
+            makers = self.staged_makers()
             last = task["revisions"][-1] if task["revisions"] else None
-            stale = bool(files) and not (last and last.get("fingerprint") == self._fingerprint(files))
-            if not files and not task["revisions"]:
+            stale = bool(files or makers) and not (last and last.get("fingerprint") == self._fingerprint(files))
+            if not files and not makers and not task["revisions"]:
                 tid = task["id"]
                 self._drop_sandbox(tid)
                 shutil.rmtree(self.task_dir(tid), ignore_errors=True)
@@ -722,7 +749,8 @@ class TaskManager:
         with self._lock:
             task = self._require_open(task_id)
             files = self.changed_files(task_id)
-            if not files:
+            makers = self.staged_makers(task_id)
+            if not files and not makers:
                 raise TaskError(f"{task_id} has no changes to apply")
             base = task.get("base", {})
             conflicts = []
@@ -747,31 +775,14 @@ class TaskManager:
             bridges = sandbox.applied_bridges() if sandbox is not None else []
             if bridges:
                 info["bridges"] = bridges  # the bridge variants the task applied: their cards show Applied
+            if makers:
+                info["makers"] = sorted(makers)
+            step = None
             with main._lock:
-                tx = main.history.transaction(title, kind="task", info=info)
-                for f in files:
-                    if f["status"] == "deleted":
-                        tx.delete(f["path"])
-                    else:
-                        tx.write(f["path"], (sb_root / f["path"]).read_bytes())
-                try:
-                    main._rebuild_paths(paths)
-                except Exception as exc:
-                    tx.rollback()
-                    main._rebuild_paths(paths)
-                    self._forget_versions(had)
-                    raise TaskError(f"{task_id} was rolled back: {exc}") from exc
-                staged_ok = {n for n, i in (sandbox.results.items() if sandbox else []) if i.get("ok")}
-                names = set(touched["parts"]) | set(touched["components"])
-                failed = [n for n in names if n in staged_ok and not (main.results.get(n) or {}).get("ok")]
-                sb_asm_ok = bool(sandbox and (sandbox.assembly or {}).get("ok"))
-                if failed or (sb_asm_ok and not (main.assembly or {}).get("ok")):
-                    tx.rollback()
-                    main._rebuild_paths(paths)
-                    self._forget_versions(had)
-                    why = ", ".join(failed) or "assembly.py"
-                    raise TaskError(f"{task_id} was rolled back (no files changed): {why} did not build in the project")
-                step = tx.commit()
+                if files:
+                    step = self._apply_files(task_id, main, files, sandbox, touched, title, info, had, sb_root)
+                if makers:
+                    self._save_makers(main, makers)
             exported = self._copy_exports(sb_root)
             self._drop_sandbox(task_id)
             task = self._load(task_id)
@@ -783,7 +794,52 @@ class TaskManager:
             self._save(task)
         self._emit("applied", task)
         return {"task": task_id, "applied": True, "rev": rev, "step": task["step"], "files": paths,
-                "exports": exported, "assembly": assembly_snapshot(main.assembly)}
+                "makers": sorted(makers), "exports": exported, "assembly": assembly_snapshot(main.assembly)}
+
+    def _apply_files(self, task_id: str, main, files: list[dict[str, str]], sandbox, touched: dict[str, Any],
+                     title: str, info: dict[str, Any], had: dict[str, int], sb_root: Path) -> dict[str, Any] | None:
+        """Write the task's files into the project as one history step and rebuild; roll back when something
+        that built in the sandbox does not build here."""
+        paths = [f["path"] for f in files]
+        tx = main.history.transaction(title, kind="task", info=info)
+        for f in files:
+            if f["status"] == "deleted":
+                tx.delete(f["path"])
+            else:
+                tx.write(f["path"], (sb_root / f["path"]).read_bytes())
+        try:
+            main._rebuild_paths(paths)
+        except Exception as exc:
+            tx.rollback()
+            main._rebuild_paths(paths)
+            self._forget_versions(had)
+            raise TaskError(f"{task_id} was rolled back: {exc}") from exc
+        staged_ok = {n for n, i in (sandbox.results.items() if sandbox else []) if i.get("ok")}
+        names = set(touched["parts"]) | set(touched["components"])
+        failed = [n for n in names if n in staged_ok and not (main.results.get(n) or {}).get("ok")]
+        sb_asm_ok = bool(sandbox and (sandbox.assembly or {}).get("ok"))
+        if failed or (sb_asm_ok and not (main.assembly or {}).get("ok")):
+            tx.rollback()
+            main._rebuild_paths(paths)
+            self._forget_versions(had)
+            why = ", ".join(failed) or "assembly.py"
+            raise TaskError(f"{task_id} was rolled back (no files changed): {why} did not build in the project")
+        return tx.commit()
+
+    @staticmethod
+    def _save_makers(main, makers: dict[str, dict[str, Any]]) -> None:
+        """The makers a task adds go to the user's ``added.toml`` (every project), not the project; a part that
+        already names one of them (a maker replaced) rebuilds with its new data."""
+        from .makers import added
+        from .makers.base import MakerError
+
+        try:
+            added.save(makers)
+        except MakerError as exc:
+            raise TaskError(f"the maker could not be saved: {exc}") from exc
+        users = [n for n, i in main.results.items() if (i.get("provenance") or {}).get("maker") in makers]
+        if users:
+            main.regen(users)
 
     def _forget_versions(self, had: dict[str, int]) -> None:
         """An apply that rolled back: drop the versions its rebuild recorded."""

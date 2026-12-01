@@ -1,13 +1,15 @@
-"""The maker in the UI: the tree and process panel show each part's maker, the maker chip opens the
-maker dialog (every maker ranked with its DFM there) and "Use <maker>" asks the agent to switch it (a
-shortcut task); Settings → Manufacturers lists the makers and edits the Homegrown shop."""
+"""The maker in the UI: the tree and process panel show each part's maker, "Compare makers →" opens the
+Manufacturers tab beside Process / DFM (every maker ranked with its DFM there), "Use <maker>" asks the agent to
+switch it (a shortcut task) and "+ Add manufacturer…" asks the agent to research and add one (a task; approved, it
+is saved for the user); Settings → Manufacturers lists the makers, removes an added one and edits the Homegrown
+shop."""
 
 import shutil
 
 import pytest
 
 from gusset.app.capture import capture_window
-from tests.conftest import MAKER_FIXTURES, read_log
+from tests.conftest import MAKER_FIXTURES, native_on_screen, read_log
 from tests.ui.helpers import approve_task, open_window
 
 pytestmark = pytest.mark.gl
@@ -31,16 +33,31 @@ def test_tree_and_panel_show_the_maker(qtbot, demo_project, fake_cli):
     assert "JLCCNC · 6061-T6" in w.tree.tag_of("base_plate")
     assert "Homegrown · PETG" in w.tree.tag_of("knob")
     w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
-    assert 'href="maker:change"' in w.process_panel.header.text() and "OSH Cut ▾" in w.process_panel.header.text()
+    head = w.process_panel.header.text()
+    assert 'href="maker:change"' in head and "Compare makers →" in head and "▾" not in head
+    assert ">OSH Cut</span>" in head  # the chip is a plain label now
+    # with no made part selected the Manufacturers tab lists the project's makers and the parts each makes
+    w.tree.setCurrentItem(None)
+    w._show_item(None, switch=False)
+    panel = w.makers_panel
+    assert panel.overview.rowCount() == 0  # a hidden tab builds its list only when it is shown
+    w.show_makers()
+    assert panel.table.isHidden() and panel.overview.rowCount() == 6
+    uses = {panel.overview.item(i, 0).text(): panel.overview.item(i, 4).text() for i in range(6)}
+    assert uses["OSH Cut"] == "bracket, handle" and uses["JLC3DP"] == "—"
 
 
-def test_maker_dialog_ranks_and_switches(qtbot, demo_project, fake_cli, evidence_dir):
+def test_manufacturers_tab_ranks_and_switches(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    w.resize(1500, 950)
     w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
+    assert w.bottom_tabs.currentWidget() is w.process_panel
     with qtbot.waitSignal(w.process_panel.makerChangeRequested, timeout=2000):
         w.process_panel._on_link("maker:change")
-    dlg = w.maker_dialog
+    dlg = w.makers_panel
+    assert w.bottom_tabs.currentWidget() is dlg  # a tab beside Process / DFM, not a dialog
+    assert w.bottom_tabs.tabText(w.bottom_tabs.indexOf(dlg)) == "Manufacturers"
     qtbot.waitUntil(lambda: dlg.table.rowCount() == 6, timeout=120000)
     names = [dlg.table.item(i, 0).text() for i in range(6)]
     assert names[0] == "OSH Cut  (current)"
@@ -50,24 +67,23 @@ def test_maker_dialog_ranks_and_switches(qtbot, demo_project, fake_cli, evidence
     assert names[-1] == "JLC3DP"  # cannot make sheet metal at all: last
     assert dfm["OSH Cut"] == "clean" and "error" in dfm["JLCCNC"]
     assert not dlg.use.isEnabled()  # the current maker is selected
-    dlg.resize(1280, 460)
+    dlg.table.selectRow(names.index("JLCCNC"))  # DFM errors there: Use is off and says why
+    assert not dlg.use.isEnabled() and "DFM error" in dlg.use.toolTip()
+    w.center.setSizes([520, 380])
     qtbot.wait(100)
-    dlg.grab().save(str(evidence_dir / "ui-maker-dialog.png"))
-    row = names.index("RMFG")
-    dlg.table.selectRow(row)
-    assert dlg.use.isEnabled() and dlg.use.text() == "Use RMFG"
-    dlg.use.click()  # a shortcut: the agent switches the maker in a task, applied when approved
-    approve_task(qtbot, w, timeout=120000)
-    log = read_log(fake_cli)[-1]
-    assert log["prompt"].startswith("Make bracket with RMFG")
-    assert [c["tool"] for c in log["tool_calls"]] == ["set_maker", "dfm", "propose_task"]
-    qtbot.waitUntil(lambda: (w.items["bracket"].get("provenance") or {}).get("maker") == "rmfg", timeout=60000)
-    assert 'by="rmfg"' in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")
+    capture_window(w, w.viewer, evidence_dir / "ui-manufacturers-tab.png")
+    # another part and back: the comparison is kept until the part changes
+    w.tree.setCurrentItem(w.tree.instance_rows["knob"])
+    assert w.bottom_tabs.currentWidget() is dlg  # selecting a part keeps the tab
+    qtbot.waitUntil(lambda: dlg.part == "knob" and dlg.table.rowCount() == 6 and dlg.running is None,
+                    timeout=120000)
     w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
-    assert "RMFG ▾" in w.process_panel.header.text()
-    capture_window(w, w.viewer, evidence_dir / "ui-maker-rmfg.png")
-    w.controller.run_async(w.controller.service.undo)
-    qtbot.waitUntil(lambda: (w.items["bracket"].get("provenance") or {}).get("maker") == "oshcut", timeout=60000)
+    assert dlg.part == "bracket" and dlg.table.rowCount() == 6 and dlg.running is None
+    # RMFG cannot make this bracket as drawn (its stock and tooling give DFM errors): Use is off and says why, so a
+    # maker change never brings errors (the Use shortcut itself: test_add_manufacturer_is_a_task_saved_for_the_user)
+    dlg.table.selectRow(names.index("RMFG"))
+    assert dlg.use.text() == "Use RMFG" and not dlg.use.isEnabled()
+    assert "DFM error(s) at RMFG" in dlg.use.toolTip() or "cannot make" in dlg.use.toolTip()
 
 
 def test_manufacturer_settings(qtbot, demo_project, fake_cli, evidence_dir, tmp_path, monkeypatch):
@@ -112,28 +128,29 @@ def test_maker_dialog_live_check_cart_and_get_quote(qtbot, demo_project, fake_cl
     w = open_window(qtbot, demo_project)
     w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
     w.process_panel._on_link("maker:change")
-    dlg = w.maker_dialog
+    dlg = w.makers_panel
     opened = []
     dlg.open_url = opened.append
     qtbot.waitUntil(lambda: dlg.table.rowCount() == 6, timeout=120000)
     names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(6)]
-    assert dlg.table.item(names.index("OSH Cut"), 6).text() == "live · Check live"
+    assert dlg.table.item(names.index("OSH Cut"), dlg.PRICE).text() == "live · Check live"
     assert dlg.check.isVisible() and dlg.cart.isVisible() and not dlg.getquote.isVisible()
     assert "it asks first" in dlg.detail.text()
     dlg.check.click()
     qtbot.waitUntil(lambda: "oshcut" in dlg.live, timeout=60000)
     assert asked == [("OSH Cut", "bracket")]
-    assert dlg.table.item(names.index("OSH Cut"), 6).text() == "$10.35 standard"
+    assert dlg.table.item(names.index("OSH Cut"), dlg.PRICE).text() == "$10.35 standard"
     assert "Narrow features" in dlg.detail.text() and "Standard $10.35" in dlg.detail.text()
     assert "are on for this project" in dlg.detail.text()
-    dlg.resize(1280, 560)
+    w.resize(1500, 950)
+    w.center.setSizes([500, 400])
     qtbot.wait(100)
     dlg.grab().save(str(evidence_dir / "ui-maker-live-oshcut.png"))
     # RMFG: its own consent, then its quote
     dlg.table.selectRow(names.index("RMFG"))
     dlg.check.click()
     qtbot.waitUntil(lambda: "rmfg" in dlg.live, timeout=60000)
-    assert asked[-1] == ("RMFG", "bracket") and "$18.50" in dlg.table.item(names.index("RMFG"), 6).text()
+    assert asked[-1] == ("RMFG", "bracket") and "$18.50" in dlg.table.item(names.index("RMFG"), dlg.PRICE).text()
     # Prepare cart: the quantities dialog, then the cart page opens; Gusset never checks out
     dlg.table.selectRow(names.index("OSH Cut"))
     monkeypatch.setattr(maker_dialog.CartDialog, "exec", lambda self: maker_dialog.QDialog.DialogCode.Accepted)
@@ -157,13 +174,139 @@ def test_maker_dialog_live_check_cart_and_get_quote(qtbot, demo_project, fake_cl
     dlg.table.selectRow(names.index("OSH Cut"))
     dlg._on_link("live:off")
     assert w.controller.service.live_consent()["oshcut"] is False
-    dlg.reject()
     # the agent's maker_quote: the app asks the user (the window's prompt) and records the answer
     w.controller.service.set_live_consent("rmfg", None)
     w.controller.consent_prompt = lambda name, part: asked.append(("agent", name, part)) or False
     with pytest.raises(Exception, match="did not allow sending geometry to RMFG"):
         w.controller.call_tool("maker_quote", {"part": "bracket", "maker": "rmfg", "refresh": True})
     assert asked[-1] == ("agent", "RMFG", "bracket") and w.controller.service.live_consent()["rmfg"] is False
+
+
+@pytest.fixture
+def maker_site():
+    """A manufacturer's public page on the loopback (tests never reach a real maker)."""
+    import http.server
+    import threading
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = {"/robots.txt": "User-agent: *\nAllow: /\n",
+                    "/capabilities": "<html><head><title>Bay Area Laser · Capabilities</title></head><body>"
+                                     "<h1>Laser cutting and bending</h1><p>5052-H32 aluminum, 0.063 in</p>"
+                                     "</body></html>"}.get(self.path)
+            self.send_response(200 if body else 404)
+            self.end_headers()
+            if body:
+                self.wfile.write(body.encode())
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+@pytest.fixture
+def no_added_makers():
+    from gusset.processes import data
+
+    data.added_path().unlink(missing_ok=True)
+    data.clear_caches()
+    yield
+    data.added_path().unlink(missing_ok=True)
+    data.clear_caches()
+
+
+def test_add_manufacturer_is_a_task_saved_for_the_user(qtbot, demo_project, fake_cli, evidence_dir, maker_site,
+                                                       no_added_makers, monkeypatch):
+    """"+ Add manufacturer…" asks only for a name or website; the agent reads the maker's page, works out what it
+    makes and stages it in a task (nothing saved yet); Approve saves it for the user, and the Manufacturers tab
+    then builds the part there too. Settings → Manufacturers removes it."""
+    from gusset.app import maker_dialog
+    from gusset.makers import registry
+    from gusset.processes import data
+
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    w.resize(1500, 950)
+    w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
+    w.show_makers("bracket")
+    panel = w.makers_panel
+    qtbot.waitUntil(lambda: panel.table.rowCount() == 6, timeout=120000)
+    panel.add.click()
+    dlg = w.add_maker_dialog
+    assert dlg.isVisible() and not dlg.ok.isEnabled()
+    assert [type(c).__name__ for c in dlg.findChildren(maker_dialog.QLineEdit)] == ["QLineEdit"]  # one field
+    dlg.query.setText(f"{maker_site}/capabilities")
+    dlg.grab().save(str(evidence_dir / "ui-add-maker-dialog.png"))
+    dlg.ok.click()
+    tasks = w.controller.tasks
+    qtbot.waitUntil(lambda: not tasks.turn_active and tasks.open_id is not None
+                    and tasks.get(tasks.open_id)["status"] == "proposed", timeout=120000)
+    log = read_log(fake_cli)[-1]
+    assert log["prompt"].startswith(f"Add manufacturer: {maker_site}/capabilities")
+    assert "Do not ask me what it makes" in log["prompt"]
+    assert [c["tool"] for c in log["tool_calls"]] == ["maker_page", "add_maker", "propose_task"]
+    assert log["tool_calls"][0]["result"]["title"] == "Bay Area Laser · Capabilities"
+    task = tasks.get(tasks.open_id)
+    rev = task["revisions"][-1]
+    assert rev["files"] == [] and rev["makers"][0]["name"] == "Bay Area Laser"
+    assert registry.get("bayarealaser") is None and not data.added_path().exists()  # nothing saved before Approve
+    qtbot.waitUntil(lambda: "new manufacturer" in w.agent.transcript.toHtml(), timeout=10000)
+    card = w.agent.transcript.toHtml()
+    assert "Bay Area Laser" in card and "every project can use it" in card and "1 manufacturer(s)" in card
+    capture_window(w, w.viewer, evidence_dir / "ui-add-maker-task.png")
+    applied = approve_task(qtbot, w, timeout=120000)
+    assert registry.get("bayarealaser").origin == "added" and data.added_path().is_file()
+    assert applied["step"] is None  # not a project change: no history step to undo
+    assert "saved for you" in w.statusBar().currentMessage() and "Ctrl+Z" not in w.statusBar().currentMessage()
+    qtbot.waitUntil(lambda: "is saved for you" in w.agent.transcript.toHtml(), timeout=10000)
+    assert "One undoable step" not in w.agent.transcript.toHtml()
+    qtbot.waitUntil(lambda: panel.table.rowCount() == 7, timeout=120000)  # compared again, with the new maker
+    names = [panel.table.item(i, 0).text() for i in range(7)]
+    row = names.index("Bay Area Laser  (added)")
+    assert panel.table.item(row, 1).text() == "makes it" and panel.table.item(row, 2).text() == "clean"
+    panel.table.selectRow(row)
+    assert panel.use.isEnabled() and panel.getquote.isVisible() and "added by you" in panel.detail.text()
+    w.center.setSizes([520, 380])
+    qtbot.wait(100)
+    capture_window(w, w.viewer, evidence_dir / "ui-manufacturers-added.png")
+    # Use Bay Area Laser: a shortcut, the agent switches the maker in a task; approved, the part builds there
+    panel.use.click()
+    approve_task(qtbot, w, timeout=120000)
+    report = w.controller.report_renderer.widget  # the task's report pictures were rendered offscreen ...
+    assert report is not None and not native_on_screen(report)  # ... with no blank window on screen
+    log = read_log(fake_cli)[-1]
+    assert log["prompt"].startswith("Make bracket with Bay Area Laser")
+    assert [c["tool"] for c in log["tool_calls"]] == ["set_maker", "dfm", "propose_task"]
+    qtbot.waitUntil(lambda: (w.items["bracket"].get("provenance") or {}).get("maker") == "bayarealaser",
+                    timeout=60000)
+    assert w.items["bracket"]["ok"] and w.items["bracket"]["dfm_summary"]["errors"] == 0
+    assert ">Bay Area Laser</span>" in w.process_panel.header.text()
+    qtbot.waitUntil(lambda: panel.table.rowCount() == 7 and "Bay Area Laser  (current)  (added)" in [
+        panel.table.item(i, 0).text() for i in range(7)], timeout=120000)  # the part changed: compared again
+    capture_window(w, w.viewer, evidence_dir / "ui-manufacturers-used-added.png")
+    w.controller.run_async(w.controller.service.undo)
+    qtbot.waitUntil(lambda: (w.items["bracket"].get("provenance") or {}).get("maker") == "oshcut", timeout=60000)
+    # Settings → Manufacturers lists it as yours and removes it
+    settings = maker_dialog.ManufacturerSettingsDialog(None, controller=w.controller)
+    qtbot.addWidget(settings)
+    settings.show()
+    ids = [m.id for m in settings.makers]
+    i = ids.index("bayarealaser")
+    assert settings.overview.item(i, 4).text().startswith("added by you")
+    settings.overview.selectRow(ids.index("oshcut"))
+    assert not settings.remove.isEnabled()
+    settings.overview.selectRow(i)
+    assert settings.remove.isEnabled() and settings.remove.text() == "Remove Bay Area Laser"
+    settings.resize(900, 520)
+    qtbot.wait(50)
+    settings.grab().save(str(evidence_dir / "ui-manufacturers-settings-added.png"))
+    settings.remove_selected(confirm=False)
+    assert registry.get("bayarealaser") is None and len(settings.makers) == 6
+    settings.close()
 
 
 def test_live_consent_prompt(qtbot, evidence_dir):

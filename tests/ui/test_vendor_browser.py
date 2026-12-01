@@ -183,7 +183,7 @@ def test_reopen_offers_the_refetch_of_a_gitignored_model(qtbot, plate_project, m
     assert w.process_panel.property("item") == comp
     assert w.assembly["summary"]["errors"] == 0 and w.assembly["floating"] == []
     assert w.assembly["dof"]["total"] == dof and all(j.get("status") == "ok" for j in w.assembly["joints"])
-    assert "✗" not in w.bottom_tabs.tabText(1)
+    assert "✗" not in w.bottom_tabs.tabText(w.bottom_tabs.indexOf(w.assembly_panel))
     assert not any(f["rule"] == "assembly.interference" and inst["name"] in (f.get("components") or [])
                    for f in w.assembly["findings"])
     assert comp in panel.project_rows and "model not downloaded" in panel.project_rows[comp].findChild(

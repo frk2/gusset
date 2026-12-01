@@ -31,7 +31,7 @@ INSTRUCTIONS = (
     "Gusset CAD project tools. Parts are build123d files with a provenance header "
     "(PART = made(by=<maker>, process=...)) built with their process's builder (PART.builder()); every build runs "
     "the process's DFM rules with the maker's stock, tooling and limits. Makers: makers, compare_makers, "
-    "set_maker, maker_stock (each maker's stock age; refresh only when the user asks or it is missing), maker_quote (OSH Cut's and RMFG's live check and price, once the user allows it). assembly.py places component instances and connects them with joints "
+    "set_maker, maker_stock (each maker's stock age; refresh only when the user asks or it is missing), maker_quote (OSH Cut's and RMFG's live check and price, once the user allows it), add_maker (a manufacturer the user asks for, researched with maker_page and saved for the user on approval). assembly.py places component instances and connects them with joints "
     "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only, and a rigid "
     "joint says how it is held (join: fastened, clamped, welded or pressed). "
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
@@ -263,8 +263,35 @@ def build_server(backend=None) -> MCPServer:
         for this project; Gusset asks them itself the first time (outside the app: tell the user). Cached
         until the part changes (cached, stale). Report every finding (findings, with the maker's wording)
         and the price per lead time (price.options, US dollars, before shipping and tax). Never orders:
-        carts are the user's to prepare in the maker dialog. Other makers quote on their own site."""
+        carts are the user's to prepare in the Manufacturers tab. Other makers quote on their own site."""
         return call("maker_quote", part=part, maker=maker, quantity=quantity, refresh=refresh)
+
+    @server.tool(structured_output=True)
+    def maker_page(url: str) -> dict[str, Any]:
+        """Read one public page of a manufacturer as text (title, text, links) to research it before add_maker:
+        its capabilities, materials and thicknesses, bend radii and K-factors, minimum flange, largest blank or
+        machine envelope, print technologies, lead time, where it ships and how it quotes. robots.txt is
+        honoured; a vendor's site (McMaster-Carr) is refused. Find the site from a name with WebSearch."""
+        return call("maker_page", url=url)
+
+    @server.tool(structured_output=True)
+    def add_maker(id: str, maker: dict[str, Any]) -> dict[str, Any]:  # noqa: A002 - the maker's id
+        """Add a manufacturer for the user (they asked for it): saved for the user, so every project can use it,
+        once they approve the task (in the app it is staged in the task; propose_task shows it). Work out what it
+        makes yourself from its public pages (maker_page); never ask the user what it makes. id: a-z, 0-9, _
+        (not a built-in maker's). maker: name, homepage, location, ships_to (ISO codes), processes (sheet_metal,
+        tube, machined, turned, printed), quote ("upload" with upload_url, or "none"), upload_files (process ->
+        ["step", "dxf", ...]), lead_time, services, minimum_order, sources (every page a number came from,
+        required) and per process its limits (machined: envelope [x, y, z], axes, materials, min_wall; turned:
+        max_diameter, max_length, materials; printed: {"<technology>": {volume, min_wall, min_hole, materials}},
+        min_size). Sheet metal and tube need its stock as material = {"<Gusset material>": {"sheet": [{t, radius,
+        k, flange, flange_obtuse, hole_to_bend, hole_to_edge, min_hole, max_angle, max_bend_length, bend, max: [l, w],
+        tol: [+, -]}], "tube": [{shape, size, wall, max_length}]}} (every field per row is kept and checked; the
+        result's row_fields lists them; materials() for the names; an added maker is strict: what it does not list it
+        does not make) and limits {max_blank, max_bend_length, max_angle_thin, max_angle_thick, thick_from}.
+        Put only numbers the maker publishes; leave out what it does not say (Gusset's defaults apply). The same
+        id again replaces it. A part can use it (set_maker) only after the user approves the task."""
+        return call("add_maker", id=id, maker=maker)
 
     @server.tool(structured_output=True)
     def define_material(name: str, family: str | None = None, processes: list[str] | None = None,

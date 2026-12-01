@@ -91,7 +91,7 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     qtbot.waitUntil(lambda: getattr(w, "last_placed", None) is not None, timeout=10000)
     assert w.last_placed["joint"]["type"] == "rigid" and w.assembly["floating"] == []
     assert "Dropped in 6000-2RS as bearing: rigid" in w.agent.transcript_text()
-    assert "catalog · 6000-2RS" in w.tree.tag_of("bearing_6000_2rs") and "6000-2RS bearing" in w.tree.tag_of("bearing_6000_2rs")
+    assert "catalog · 6000-2RS" in w.tree.instance_text("bearing") and "6000-2RS bearing" in w.tree.instance_text("bearing")
     assert "RIGID" in w.tree.joint_text("bearing_in_plate")
     w.viewer.core.fit_to(["plate", "bearing"])
     capture_window(w, w.viewer, evidence_dir / "ui-components-drop-in.png")

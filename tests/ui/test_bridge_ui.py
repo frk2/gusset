@@ -65,8 +65,8 @@ def project(bridge_project):
 def test_parts_not_in_the_assembly_stay_out_of_the_view(qtbot, project, fake_cli, evidence_dir):
     w = open_window(qtbot, project, count=4)
     qtbot.waitUntil(lambda: bool(w.assembly) and "spare_lever" in w.items, timeout=30000)
-    assert w.tree.loose == {"spare_lever"} and "spare_lever" in w.tree.rows
-    assert not w.tree.loose_root.isHidden() and w.tree.loose_root.childCount() == 1
+    assert set(w.tree.rows) == {"spare_lever"}
+    assert "Not in assembly" in w.tree.tag_of("spare_lever")
     assert "spare_lever" not in w.viewer.core.items  # hidden from the assembly view
     assert set(w.viewer.core.items) == {"base_plate", "lever", "bearing"}
     capture_window(w, w.viewer, evidence_dir / "ui-not-in-assembly.png")
@@ -144,7 +144,7 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     qtbot.waitUntil(lambda: "bearing_block" in w.items, timeout=120000)
     assert cards["B"].apply.text() == "Applied"
     assert w.viewer.core.ghosts == []
-    w.tree.setCurrentItem(w.tree.rows["bearing_block"])
+    w.tree.setCurrentItem(w.tree.instance_rows["bearing_block"])
     assert w.process_panel.property("item") == "bearing_block" and "MACHINED" in w.process_panel.toPlainText()
     assert w.bottom_tabs.tabText(w.bottom_tabs.indexOf(w.assembly_panel)) == "Assembly checks ✓"
     assert w.assembly["floating"] == [] and w.assembly["dof"]["total"] == 1

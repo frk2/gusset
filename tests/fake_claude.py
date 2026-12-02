@@ -268,17 +268,45 @@ async def shortcut(call, prompt: str) -> str:
         return f"{title} failed: {str(out)[:300]}"
     check = CHECK_AFTER.get(sc["tool"])
     if check == "dfm":
-        await call("dfm", {"part": sc["args"]["part"]})
+        ok, dfm = await call("dfm", {"part": sc["args"]["part"]})
+        errors = [f for f in (dfm.get("findings") or []) if f.get("severity") == "error"] if ok else []
+        if errors:  # the skill: a fix this scripted agent cannot make is the user's decision; ask, do not propose
+            return (f"{title} causes {len(errors)} DFM error(s): " + "; ".join(f["message"] for f in errors)
+                    + ". I did not propose it. Should I change the part to fix it?")
     elif check:
         await call(check, {})
     part = sc["args"].get("part") if sc["tool"] in ("set_maker",) else "assembly"
     if sc["tool"] == "apply_bridge":
         part = out.get("part", "assembly") if isinstance(out, dict) else "assembly"
-    ok, prop = await call("propose_task", {"title": title[:60], "summary": title + ".",
-                                           "changes": [{"part": part, "what": title, "why": "the user's shortcut"}]})
+    changes = [{"part": part, "what": title, "why": "the user's shortcut"}]
+    ok, prop = await call("propose_task", {"title": title[:60], "summary": title + ".", "changes": changes})
+    if not ok and "adds errors" in str(prop):  # Gusset refused: fix the errors the call caused, or ask
+        fix = scripted_fix(sc, out)
+        if fix is None:
+            return (f"{title} adds errors I cannot fix without your decision: {str(prop)[:400]}. I did not propose "
+                    "it. How should I fix it?")
+        tool, args, note = fix
+        await call(tool, args)
+        await call("check_assembly", {})
+        ok, prop = await call("propose_task", {"title": title[:60], "summary": title + ".",
+                                               "changes": [*changes, note]})
     if not ok:
         return f"propose_task failed: {prop}"
     return f"{title}. Approve to apply it."
+
+
+def scripted_fix(sc: dict, out) -> tuple[str, dict, dict] | None:
+    """The fix a real agent makes for the errors a scripted scene's shortcut causes (the gusset-task skill: fix it in
+    the task with a note), as (tool, args, note); None when it needs the user's decision (the agent asks)."""
+    args = sc["args"]
+    if sc["tool"] == "add_joint" and {args["a"].get("component"), args["b"].get("component")} == {"shaft", "knob"}:
+        # Mate puts both frames at the faces' starts: the shaft's last 2 mm run into the knob, and nothing clamps it
+        joint = out.get("joint") if isinstance(out, dict) else None
+        name = joint.get("name") if isinstance(joint, dict) else joint
+        return ("edit_joint", {"name": name, "offset": 2, "join": {"kind": "clamped", "clamps": ["knob_set_screw"]}},
+                {"part": "assembly", "what": f"{name}: knob lifted 2 mm, clamped by knob_set_screw",
+                 "why": "the shaft ran 2 mm into the knob and nothing held it"})
+    return None
 
 
 async def cable_hole_task(call) -> str:

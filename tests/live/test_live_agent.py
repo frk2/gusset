@@ -418,6 +418,43 @@ def test_live_change_is_a_proposed_task(qtbot, demo_project, evidence_dir, monke
     assert (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8") != source
 
 
+def test_live_maker_switch_with_a_dfm_error_is_fixed_before_it_is_proposed(qtbot, demo_project, evidence_dir,
+                                                                            monkeypatch):
+    """"Use SendCutSend" on the base plate: its 10 mm stock is under SendCutSend's 12.7 mm smallest part, a DFM
+    error. The real agent never proposes a change with errors: it fixes the error in the same task (a noted change)
+    and proposes a clean task, or asks the user without proposing; nothing with errors can be approved."""
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None, timeout=60000)
+    assert w.session.status.ok, w.session.status.message
+    assert w.send_shortcut("Make base_plate with SendCutSend", "set_maker",
+                           {"part": "base_plate", "maker": "sendcutsend"}, "maker")
+    qtbot.waitUntil(lambda: w.session.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not w.session.busy, timeout=900000)
+    tasks = w.controller.tasks
+    qtbot.waitUntil(lambda: not tasks.turn_active and tasks.open_id is not None
+                    and tasks.get(tasks.open_id)["status"] == "proposed", timeout=120000)
+    transcript = w.agent.transcript_text()
+    (evidence_dir / "agent-live-maker-dfm-transcript.txt").write_text(transcript, encoding="utf-8")
+    task = tasks.get(tasks.open_id)
+    (evidence_dir / "agent-live-maker-dfm-task.json").write_text(json.dumps(tasks.public(task), indent=1),
+                                                                 encoding="utf-8")
+    capture_window(w, w.viewer, evidence_dir / "agent-live-maker-dfm.png")
+    assert 'by="jlccnc"' in (demo_project / "parts" / "base_plate.py").read_text(encoding="utf-8")  # staged only
+    for rev in task["revisions"]:
+        assert rev["auto"] or not rev.get("errors"), f"the agent proposed a revision with errors: {rev['errors']}"
+    rev = task["revisions"][-1]
+    if rev.get("errors"):  # the agent asked instead: the card cannot be approved
+        assert rev["auto"], transcript
+        return
+    assert not rev["auto"], "the agent did not propose its task"
+    plate = next(e for e in rev["parts"] if e["name"] == "base_plate")
+    assert plate["after"]["maker"] == "sendcutsend" and plate["after"]["dfm"]["errors"] == 0
+    assert len(plate["changes"]) >= 2, plate["changes"]  # the maker change and the fix, each noted
+    approve_task(qtbot, w)
+    assert 'by="sendcutsend"' in (demo_project / "parts" / "base_plate.py").read_text(encoding="utf-8")
+
+
 def test_live_mcmaster_catalog_finds_parts_by_web_search(evidence_dir, monkeypatch):
     """The McMaster-Carr catalog over the real subscription: its search agent finds a 608 bearing's McMaster part
     numbers and product pages with a web search of mcmaster.com, and never loads McMaster's pages."""

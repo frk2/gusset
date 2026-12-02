@@ -223,16 +223,18 @@ def test_a_change_the_agent_did_not_note_is_unexplained(setup):
     tasks.turn_active = True
     sb = tasks.ensure_open()
     bigger_hole(sb)
-    sb.edit_part("bracket", find="at=[(10, -20), (10, 20)]", replace="at=[(12, -20), (12, 20)]")
+    # an unnoted vent hole (moving the mount holes would lose the fasteners' frames: a change with errors)
+    sb.edit_part("bracket", find="sm.hole(5.5, at=[(10, -20), (10, 20)], on=base)",
+                 replace="sm.hole(5.5, at=[(10, -20), (10, 20)], on=base)\nsm.hole(4, at=(16, 0), on=base)")
     out = tasks.propose(changes=[{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"}])
-    assert out["checks"]["unexplained"] == [{"part": "bracket", "text": "hole Ø5.5 moved 2 mm ×2", "group": "G2"}]
+    assert out["checks"]["unexplained"] == [{"part": "bracket", "text": "new hole Ø4", "group": "G2"}]
     found = out["parts"][0]["found"]
-    assert [(f["pin"], f["change"]) for f in found] == [(1, "hole Ø8.5 → Ø10.5"), ("?", "hole Ø5.5 moved 2 mm ×2")]
+    assert [(f["pin"], f["change"]) for f in found] == [(1, "hole Ø8.5 → Ø10.5"), ("?", "new hole Ø4")]
     # the agent can ask for the diff so far, and describe it
     staged = tasks.staged_diff("bracket")
-    assert [c["change"] for c in staged["changes"]] == ["hole Ø8.5 → Ø10.5", "hole Ø5.5 moved 2 mm ×2"]
+    assert [c["change"] for c in staged["changes"]] == ["hole Ø8.5 → Ø10.5", "new hole Ø4"]
     out = tasks.propose(changes=[{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"},
-                                 {"part": "bracket", "what": "Mounting holes moved 2 mm out", "where": [12, 20, 0.8]}])
+                                 {"part": "bracket", "what": "New Ø4 vent hole", "where": [16, 0, 0.8]}])
     assert out["checks"]["unexplained"] == [] and [f["pin"] for f in out["parts"][0]["found"]] == [1, 2]
 
 
@@ -276,3 +278,84 @@ def test_whole_task_diff_numbers_the_assembly_changes(setup):
     out = tasks.propose(changes=notes + [{"part": "assembly", "what": "Dropped screw_2"}])
     assert [f["pin"] for f in out["assembly"]["found"]] == [3, 4] and out["checks"]["unexplained"] == []
     assert tasks.task_diff_spec("T-1")["rev"] == 2 and tasks.task_diff_spec("T-1", rev=1)["rev"] == 1
+
+
+def to_sendcutsend(sb) -> None:
+    """The user's "Use SendCutSend" on the base plate: its 10 mm stock is under SendCutSend's smallest part."""
+    sb.set_maker("base_plate", "sendcutsend")
+    assert any(f["rule"] == "maker.size" for f in sb.results["base_plate"]["dfm"] if f["severity"] == "error")
+
+
+def thicker_stock(sb) -> None:
+    sb.edit_part("base_plate", find="stock=(85, 65, 10)", replace="stock=(85, 65, 13)")
+    sb.edit_part("base_plate", find="top.face(depth=10 - T)", replace="top.face(depth=13 - T)")
+
+
+def test_a_change_that_adds_errors_cannot_be_proposed_until_fixed(setup, demo_project):
+    service, tasks = setup
+    tasks.request = "Make base_plate with SendCutSend"
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    to_sendcutsend(sb)
+    with pytest.raises(TaskError, match=r"not proposed: it adds errors.*base_plate: .*SendCutSend's smallest part"):
+        tasks.propose(title="Make base_plate with SendCutSend",
+                      changes=[{"part": "base_plate", "what": "Maker JLCCNC -> SendCutSend"}])
+    assert tasks.get("T-1")["revisions"] == [] and tasks.get("T-1")["status"] == "open"
+
+    # the agent fixes the error it caused in the same task, checks and proposes: the user can approve it
+    thicker_stock(sb)
+    assert not [f for f in sb.results["base_plate"]["dfm"] if f["severity"] == "error"]
+    out = tasks.propose(title="Make base_plate with SendCutSend", changes=[
+        {"part": "base_plate", "what": "Maker JLCCNC -> SendCutSend"},
+        {"part": "base_plate", "what": "Stock 85 x 65 x 10 -> 85 x 65 x 13 mm", "why": "SendCutSend's 12.7 mm minimum"}])
+    assert out["status"] == "proposed" and out["errors"] == []
+    tasks.end_turn()
+    tasks.apply("T-1")
+    assert 'by="sendcutsend"' in (demo_project / "parts" / "base_plate.py").read_text()
+
+
+def test_an_errored_change_gusset_proposes_at_turn_end_cannot_be_approved(setup, demo_project):
+    service, tasks = setup
+    tasks.auto_apply = True  # even the user's auto-apply does not apply it
+    tasks.turn_active = True
+    to_sendcutsend(tasks.ensure_open())
+    task = tasks.end_turn()  # the agent stopped (to ask the user, say) without proposing
+    assert task["status"] == "proposed" and tasks.open_id == "T-1"
+    (err,) = task["revisions"][-1]["errors"]
+    assert err["part"] == "base_plate" and err["rule"] == "maker.size"
+    with pytest.raises(TaskError, match="cannot be applied: it adds errors"):
+        tasks.apply("T-1")
+    assert 'by="jlccnc"' in (demo_project / "parts" / "base_plate.py").read_text()
+
+    # the user asks for changes; the agent fixes it and the next revision applies
+    tasks.request_changes("T-1", "fix the DFM error", [])
+    tasks.turn_active = True
+    thicker_stock(tasks.ensure_open())
+    tasks.end_turn()  # auto-proposed without errors, and auto-apply applies it
+    assert tasks.get("T-1")["status"] == "applied"
+
+
+def test_errors_the_project_already_had_do_not_block(setup, demo_project):
+    service, tasks = setup
+    service.set_maker("base_plate", "sendcutsend")  # the project already has the error
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    sb.edit_part("base_plate", find="corner_radius=4", replace="corner_radius=5")  # the error stays, nothing new
+    bigger_hole(sb)
+    out = tasks.propose(title="Rounder corners and a bigger hole", changes=[
+        {"part": "base_plate", "what": "Corner radius 4 -> 5 mm"}, {"part": "bracket", "what": "Hole Ø8.5 -> Ø10.5"}])
+    assert out["status"] == "proposed" and out["errors"] == []
+
+
+def test_a_change_that_breaks_the_build_cannot_be_proposed(setup):
+    service, tasks = setup
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    try:
+        sb.edit_part("bracket", find="sm.hole(8.5, at=(0, 18)", replace="sm.hole(8.5, at=(0, 18), oops=1")
+    except Exception:  # noqa: BLE001 - edit_part may refuse it; the file is staged either way
+        pass
+    if (sb.results.get("bracket") or {}).get("ok"):
+        pytest.skip("edit_part rolled the broken edit back")
+    with pytest.raises(TaskError, match="bracket: does not build"):
+        tasks.propose(title="Break it")

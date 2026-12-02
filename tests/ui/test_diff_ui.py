@@ -67,12 +67,18 @@ def test_diff_balloons_render_with_leaders_and_follow_the_view(qtbot, evidence_d
     w.resize(640, 420)
     w.show()
     core = w.ensure_core()
-    pins = [{"label": str(i), "text": label, "point": [0, 0, 0]}
-            for i, label in enumerate(("Hole Ø8.5 → Ø10.5", "New vent"), 1)]
+    note = "Hole Ø8.5 → Ø10.5 with enough clearance to install the cable gland"
+    pins = [
+        {"label": "1", "part": "bracket", "text": note, "point": [0, 0, 0],
+         "points": [[0, 0, 0], [0.1, -0.1, 0]]},
+        {"label": "2", "part": "bracket", "text": "New vent", "point": [0, 0, 0]},
+        {"label": "3", "text": "Joint changed", "point": [0, 0, 0]},
+    ]
     core.set_diff({"captions": True, "pins": pins})
     first, second = core.diff_callouts.balloons
     assert not first.rect.intersects(second.rect)
-    assert first.anchor == second.anchor
+    assert " ".join(first.lines) == f"1 · {note} 2 · New vent"
+    assert len(first.anchors) == 2 and first.anchors[:1] == second.anchors
     path = core.render_png(evidence_dir / "diff-crowded-callouts.png", *core.window.Size())
     img = QImage(str(path))
     ink = QColor(CURRENT.text)
@@ -85,16 +91,17 @@ def test_diff_balloons_render_with_leaders_and_follow_the_view(qtbot, evidence_d
     for balloon in (first, second):
         assert dark_at(balloon.rect.center() + (balloon.rect.topLeft() - balloon.rect.center()) * 0.8)
         # Between the balloon and its feature, the native overlay has drawn the leader.
-        edge = balloon.tail() * 0.45 + balloon.anchor * 0.55
-        assert dark_at(edge)
+        for anchor in balloon.anchors:
+            edge = balloon.tail(anchor) * 0.45 + anchor * 0.55
+            assert dark_at(edge)
 
     core.move_camera(core.view.Pan, 26, 0)
     moved = core.diff_callouts.balloons
-    assert moved[0].anchor.x() - first.anchor.x() == pytest.approx(26, abs=1)
+    assert moved[0].anchors[0].x() - first.anchors[0].x() == pytest.approx(26, abs=1)
     w.resize(450, 360)
     ratio = w.devicePixelRatioF()
     qtbot.waitUntil(lambda: core.window.Size() == (round(450 * ratio), round(360 * ratio)))
-    assert core.diff_callouts.balloons[0].anchor != moved[0].anchor
+    assert core.diff_callouts.balloons[0].anchors != moved[0].anchors
     assert len(core.diff_callouts.balloons) == 2
     core.set_diff(None)
     assert not core.diff_callouts.balloons
@@ -228,13 +235,13 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     assert w.diff["a"] == 1 and "Diff bracket" in w.diff_bar.title.text()
     assert w.diff_bar.from_box.currentData() == 1 and w.diff_bar.to_box.currentData() == 2
     assert "T-1" in w.diff_bar.to_box.currentText()
-    assert [balloon.text for balloon in core.diff_callouts.balloons] == ["1 · hole Ø8.5 → Ø12.5"]
+    assert [balloon.lines for balloon in core.diff_callouts.balloons] == [("1 · hole Ø8.5 → Ø12.5",)]
     capture_window(w, w.viewer, evidence_dir / "diff-versions.png")
     box = w.diff_bar.from_box
     box.setCurrentIndex(box.findData(2))
     box.activated.emit(box.currentIndex())
     qtbot.waitUntil(lambda: w.diff["a"] == 2 and w.diff["b"] == 1, timeout=60000)
-    assert [b.text for b in core.diff_callouts.balloons] == ["1 · hole Ø12.5 → Ø8.5"]
+    assert [b.lines for b in core.diff_callouts.balloons] == [("1 · hole Ø12.5 → Ø8.5",)]
 
     # 6. the agent's render_view(diff=...) draws the same diff; versions and part_diff read the timeline
     out = w.controller.call_tool("render_view", {"view": "iso", "width": 480, "height": 320, "diff": "bracket"})

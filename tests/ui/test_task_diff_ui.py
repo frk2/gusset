@@ -19,15 +19,17 @@ from tests.ui.test_diff_ui import run_turn, share, task
 pytestmark = pytest.mark.gl
 
 
-def test_task_diff_calls_out_each_note_once(qtbot, demo_project, fake_cli, evidence_dir):
+@pytest.mark.pr_ui
+def test_task_diff_combines_full_notes_with_every_hole_target(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     w.resize(1600, 1000)
     call = w.controller.call_tool
     call("edit_part", {"name": "bracket", "find": "result = sm.part()",
                        "replace": "sm.hole(3.5, at=[(16, -10), (16, 10)], on=base)\nresult = sm.part()"})
     call("edit_part", {"name": "bracket", "find": "sm.hole(8.5,", "replace": "sm.hole(10.5,"})
+    long_note = "Two vent holes Ø3.5 in the base, 20 mm apart, open above the mounting surface"
     call("propose_task", {"title": "Bracket ventilation and cable opening", "changes": [
-        {"part": "bracket", "what": "Two vent holes Ø3.5"},
+        {"part": "bracket", "what": long_note},
         {"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"},
     ]})
     w.agent_dock.raise_()
@@ -39,10 +41,10 @@ def test_task_diff_calls_out_each_note_once(qtbot, demo_project, fake_cli, evide
     capture_window(w, w.viewer, evidence_dir / "numbered-notes-diff.png")
     body = w.viewer.core.diff_spec["bodies"][0]
     assert sorted((p["label"], p["text"]) for p in body["pins"]) == [
-        ("1", "Two vent holes Ø3.5"), ("2", "Cable hole Ø8.5 → Ø10.5")]
-    balloons = w.viewer.core.diff_callouts.balloons
-    assert sorted(b.text for b in balloons) == ["1 · Two vent holes Ø3.5", "2 · Cable hole Ø8.5 → Ø10.5"]
-    assert not balloons[0].rect.intersects(balloons[1].rect)
+        ("1", long_note), ("2", "Cable hole Ø8.5 → Ø10.5")]
+    balloon, = w.viewer.core.diff_callouts.balloons
+    assert " ".join(balloon.lines) == f"1 · {long_note} 2 · Cable hole Ø8.5 → Ø10.5"
+    assert len(balloon.lines) >= 3 and len(balloon.anchors) == 3
     assert w.findChild(QWidget, "diffSide") is None
 
 

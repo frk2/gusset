@@ -118,6 +118,41 @@ def test_task_diff_does_not_repeat_an_assembly_note_that_explains_two_changes(tm
         {"rev": 1, "assembly": {"changes": changes, "notes": notes}}]})
     explained = [p for p in spec["pins"] if not p["unexplained"]]
     assert [(p["label"], p["text"]) for p in explained] == [("1", "Swapped screw_2 for screw_3")]
+    assert explained[0]["points"] == [[30.0, 20.0, 8.0], [-30.0, 20.0, 8.0]]
+
+
+def test_mounting_pattern_keeps_all_holes_and_screws_in_old_task(tmp_path):
+    """T2 shape: one new screw source, four placements, and an old host-only match for every fastener."""
+    holes = [[0, y, z] for z in (10, 40) for y in (-15, 15)]
+    screws = [f"screw_{i}" for i in range(4)]
+    before = asm([inst("plate")], [])
+    pattern = list(zip(screws, holes, strict=True))
+    after = asm([inst("plate"), inst("motor"), *(inst(n, "m3", at(0, y, z)) for n, (_, y, z) in pattern)],
+                [joint("motor_mount", "plate", "motor", origin=(0, 0, 25)),
+                 *(joint(f"fasten_{n}", "plate", n, origin=p, fasten=n) for n, p in pattern)])
+    changes = assembly_changes(before, after, touched={"plate": "modified", "m3": "added", "motor": "added"})
+    notes = number_changes(changes, [{"what": "motor_mount seats the motor on the plate"},
+                                     {"what": f"Installed {', '.join(screws)} through the plate"}], first=3)
+    assert [c["pin"] for c in changes] == [3, 4, 4, 4, 4]
+    for c in changes:
+        c.pop("screw", None)
+        c["pin"] = 3  # snapshots saved before the screw-specific matching
+    parts = [
+        {"name": "plate", "status": "modified", "diff": {"after": "plate.brep", "groups": [
+            {"id": "G1", "pin": 1, "points": holes, "text": "four holes"}]}},
+        {"name": "m3", "status": "added", "diff": {"after": "m3.brep", "groups": [
+            {"id": "G1", "pin": 2, "points": [[1, 0, 0]], "text": "new screw"}]}},
+    ]
+    spec = task_spec(tmp_path, {"id": "T-2", "revisions": [{"rev": 2, "parts": parts,
+                     "scene": {"after": {e["name"]: e for e in after["instances"]}},
+                     "assembly": {"changes": changes, "notes": notes}}]})
+    assert spec["bodies"][0]["pins"][0]["points"] == holes
+    assert [b["instance"] for b in spec["bodies"][1:]] == screws
+    assert all(b["pins"][0]["points"] == [[1, 0, 0]] for b in spec["bodies"][1:])
+    motor_note, fastener_note = spec["pins"]
+    assert motor_note["label"] == "3" and motor_note["points"] == [[0, 0, 25]]
+    assert fastener_note["label"] == "4" and fastener_note["part"] == "m3"
+    assert fastener_note["points"] == [[1, y, z] for _, y, z in holes]
 
 
 def test_task_spec_places_every_part_and_numbers_every_pin(tmp_path):

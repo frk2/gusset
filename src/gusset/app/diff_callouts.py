@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from functools import lru_cache
 from itertools import pairwise
 from math import hypot
-from textwrap import shorten
 from typing import Any
 
 from OCP.Aspect import Aspect_IS_SOLID, Aspect_TOTP_LEFT_UPPER
@@ -21,7 +20,7 @@ from OCP.Graphic3d import (
     Graphic3d_AspectFillArea3d,
     Graphic3d_AspectText3d,
     Graphic3d_Group,
-    Graphic3d_HTA_CENTER,
+    Graphic3d_HTA_LEFT,
     Graphic3d_Structure,
     Graphic3d_Text,
     Graphic3d_TMF_2d,
@@ -41,29 +40,58 @@ FONT = CURRENT.font[0] if CURRENT.font else "Arial"
 
 @dataclass
 class Balloon:
-    text: str
-    anchor: QPointF
+    lines: tuple[str, ...]
+    anchors: tuple[QPointF, ...]
     rect: QRectF
     unexplained: bool = False
 
-    def tail(self) -> QPointF:
+    def tail(self, anchor: QPointF) -> QPointF:
         """The nearest point on the balloon, where the arrow starts."""
-        inner = self.rect.adjusted(2, 2, -2, -2)
-        return QPointF(min(max(self.anchor.x(), inner.left()), inner.right()),
-                       min(max(self.anchor.y(), inner.top()), inner.bottom()))
+        return _nearest(self.rect.adjusted(2, 2, -2, -2), anchor)
 
 
+def _nearest(rect: QRectF, point: QPointF) -> QPointF:
+    return QPointF(min(max(point.x(), rect.left()), rect.right()),
+                   min(max(point.y(), rect.top()), rect.bottom()))
 
-def place_balloons(anchors: list[QPointF], widths: list[float], height: float, viewport: QRectF,
+
+def _crosses(rect: QRectF, a: QPointF, b: QPointF) -> bool:
+    """Does a leader cross the interior of a box on its way to the target?"""
+    for start, end, other, delta, edges, low, high in (
+        (a.x(), b.x(), a.y(), b.y() - a.y(), (rect.left(), rect.right()), rect.top(), rect.bottom()),
+        (a.y(), b.y(), a.x(), b.x() - a.x(), (rect.top(), rect.bottom()), rect.left(), rect.right()),
+    ):
+        if start != end:
+            for edge in edges:
+                t = (edge - start) / (end - start)
+                if 0 < t < 1 and low < other + t * delta < high:
+                    return True
+    return False
+
+
+def place_balloons(anchors: list[tuple[QPointF, ...]], sizes: list[tuple[float, float]], viewport: QRectF,
                    reserved: QRectF, scale: float) -> list[QRectF | None]:
-    """Prefer just above the point. Move outwards when a label would overlap another or hide a point."""
+    """Place variable-size boxes just outside their own targets, clear of all targets and other boxes."""
     pad, gap = 4 * scale, 9 * scale
     area = viewport.adjusted(pad, pad, -pad, -pad)
-    blocked = [reserved]
-    targets = [QRectF(p.x() - pad, p.y() - pad, 2 * pad, 2 * pad) for p in anchors]
-    positions: list[QRectF | None] = []
-    for p, width in zip(anchors, widths, strict=True):
-        def at(x: float, y: float, width: float = width) -> QRectF:
+    blocked = [reserved] if not reserved.isEmpty() else []
+    targets = [QRectF(p.x() - pad, p.y() - pad, 2 * pad, 2 * pad) for group in anchors for p in group]
+    footprint = QRectF()
+    for target in targets:
+        footprint = footprint.united(target)
+    leaders: list[tuple[QPointF, QPointF]] = []
+    positions: list[QRectF | None] = [None] * len(anchors)
+    # Give the boxes with the fewest placement options first pick of the space.
+    for i in sorted(range(len(anchors)), key=lambda i: -sizes[i][0] * sizes[i][1]):
+        width, height = sizes[i]
+        if width > area.width() or height > area.height():
+            continue
+        group = anchors[i]
+        x0, x1 = min(p.x() for p in group), max(p.x() for p in group)
+        y0, y1 = min(p.y() for p in group), max(p.y() for p in group)
+        x, y = (x0 + x1) / 2, (y0 + y1) / 2
+
+        def at(x: float, y: float, width: float = width, height: float = height) -> QRectF:
             x = min(max(x, area.left()), area.right() - width)
             y = min(max(y, area.top()), area.bottom() - height)
             return QRectF(x, y, width, height)
@@ -71,27 +99,35 @@ def place_balloons(anchors: list[QPointF], widths: list[float], height: float, v
         def fits(r: QRectF) -> bool:
             return area.contains(r) and not any(r.intersects(other) for other in blocked + targets)
 
-        x, y = p.x(), p.y()
-        rect = None
-        for distance in (gap, gap + height, gap + 2 * height, gap + 3 * height):
-            above, below = y - distance - height, y + distance
-            left, right = x - distance - width, x + distance
-            candidates = (at(x - width / 2, above), at(right, y - height / 2), at(left, y - height / 2),
-                          at(x - width / 2, below), at(right, above), at(left, above),
-                          at(right, below), at(left, below))
-            rect = next((r for r in candidates if fits(r)), None)
-            if rect is not None:
-                break
+        candidates = []
+        for distance in (gap, gap + 2 * gap, gap + height):
+            above, below = y0 - distance - height, y1 + distance
+            left, right = x0 - distance - width, x1 + distance
+            candidates.extend((at(x - width / 2, above), at(right, y - height / 2), at(left, y - height / 2),
+                               at(x - width / 2, below), at(right, above), at(left, above),
+                               at(right, below), at(left, below), at(right, reserved.bottom() + pad)))
+
+        def score(r: QRectF, group=group, center=QPointF(x, y)) -> tuple[int, float, float]:
+            hidden = sum(_crosses(r, a, b) for a, b in leaders)
+            hidden += sum(_crosses(b, _nearest(r, anchor), anchor) for b in blocked for anchor in group)
+            covered = r.intersected(footprint)
+            return hidden, covered.width() * covered.height(), (r.center() - center).manhattanLength()
+
+        rect = min((r for r in candidates if fits(r)), key=score, default=None)
         if rect is None:
-            # A dense cluster can spill into free space elsewhere in the viewport.
-            step = max(1, round(height + pad))
-            grid = (at(gx, gy) for gy in range(round(area.top()), round(area.bottom()), step)
-                    for gx in range(round(area.left()), round(area.right()), step))
-            rect = min((r for r in grid if fits(r)), default=None,
-                       key=lambda r: (r.center() - p).manhattanLength())
+            # A coarse grid can miss the free strip beside another box. Try its edges and the
+            # viewport's edges, plus the preferred centre, for each axis.
+            xs = [x - width / 2, area.left(), area.right() - width]
+            ys = [y - height / 2, area.top(), area.bottom() - height]
+            for b in blocked + targets:
+                xs.extend((b.left() - width, b.right()))
+                ys.extend((b.top() - height, b.bottom()))
+            grid = (at(gx, gy) for gx in sorted(set(xs)) for gy in sorted(set(ys)))
+            rect = min((r for r in grid if fits(r)), key=score, default=None)
         if rect is not None:
             blocked.append(rect.adjusted(-pad, -pad, pad, pad))
-        positions.append(rect)
+            leaders.extend((_nearest(rect, anchor), anchor) for anchor in group)
+        positions[i] = rect
     return positions
 
 
@@ -106,19 +142,27 @@ def _width(text: str, size: int) -> float:
     return sum(font.AdvanceX(c, n) for c, n in pairwise(text + "\0")) if font else 0.68 * size * len(text)
 
 
-def _caption(label: str, text: str, size: int, available: float) -> str:
-    # Preserve dates, dimensions and similar short phrases intact when they fit.
-    text = " ".join(text.split())
-    cap = shorten(text, width=33, placeholder="…")
-    if cap == "…":
-        cap = text[:32] + "…"
-    caption = f"{label} · {cap}" if cap else label
-    if _width(caption, size) > available:
-        caption = caption.rstrip("…")
-        while len(caption) > len(label) and _width(caption + "…", size) > available:
-            caption = caption[:-1]
-        caption = caption.rstrip() + "…"
-    return caption
+def wrap_caption(caption: str, size: int, available: float) -> tuple[str, ...]:
+    """Wrap by measured width, breaking long identifiers only when a whole word cannot fit."""
+    lines: list[str] = []
+    line = ""
+    for word in caption.split():
+        phrase = f"{line} {word}" if line else word
+        if _width(phrase, size) <= available:
+            line = phrase
+            continue
+        if line:
+            lines.append(line)
+        while _width(word, size) > available and len(word) > 1:
+            end = 1
+            while end < len(word) and _width(word[:end + 1], size) <= available:
+                end += 1
+            lines.append(word[:end])
+            word = word[end:]
+        line = word
+    if line:
+        lines.append(line)
+    return tuple(lines)
 
 
 def _ink(token: str) -> Quantity_Color:
@@ -154,8 +198,7 @@ def _fill(structure, token: str):
     return group
 
 
-def _arrow(group, balloon: Balloon, scale: float, outline: float = 0) -> None:
-    tail, tip = balloon.tail(), balloon.anchor
+def _arrow(group, tail: QPointF, tip: QPointF, scale: float, outline: float = 0) -> None:
     dx, dy = tip.x() - tail.x(), tip.y() - tail.y()
     length = hypot(dx, dy)
     if length < 1:
@@ -175,7 +218,7 @@ class DiffCallouts:
     def __init__(self, manager):
         self.manager = manager
         self.structure = None
-        self.pins: list[tuple[dict[str, Any], gp_Pnt]] = []
+        self.pins: list[tuple[str | None, dict[str, Any], list[gp_Pnt]]] = []
         self.balloons: list[Balloon] = []
         self._scale = 0
 
@@ -183,8 +226,8 @@ class DiffCallouts:
         self.pins.clear()
         self._replace([], 0)
 
-    def add(self, pin: dict[str, Any], point: gp_Pnt) -> None:
-        self.pins.append((pin, point))
+    def add(self, part: str | None, pin: dict[str, Any], points: list[gp_Pnt]) -> None:
+        self.pins.append((part, pin, points))
 
     def update(self, camera, width: int, height: int, scale: float, cube_size: float) -> None:
         if not self.pins:
@@ -192,21 +235,40 @@ class DiffCallouts:
         viewport = QRectF(0, 0, width, height)
         reserved = QRectF(width - cube_size, 0, cube_size, cube_size)
         size = max(11, round(14 * scale))
-        box_height = size + 10 * scale
-        captions, anchors, widths, unknown = [], [], [], []
-        for pin, point in self.pins:
-            p = camera.Project(point)
-            anchor = QPointF(round((p.X() + 1) * width / 2), round((1 - p.Y()) * height / 2))
-            if not viewport.contains(anchor):
-                continue
-            text = _caption(str(pin["label"]), pin.get("text") or "", size, width - 28 * scale)
-            captions.append(text)
-            anchors.append(anchor)
-            widths.append(_width(text, size) + 18 * scale)
-            unknown.append(bool(pin.get("unexplained")))
-        rects = place_balloons(anchors, widths, box_height, viewport, reserved, scale)
-        self._replace([Balloon(text, p, rect, missing) for text, p, rect, missing
-                       in zip(captions, anchors, rects, unknown, strict=True) if rect is not None], scale)
+        groups = {}
+        for index, (part, pin, points) in enumerate(self.pins):
+            notes, anchors = groups.setdefault(part if part is not None else index, ({}, {}))
+            text = " ".join((pin.get("text") or "").split())
+            label = str(pin["label"])
+            notes[label, text] = bool(pin.get("unexplained"))
+            for point in points:
+                p = camera.Project(point)
+                x, y = round((p.X() + 1) * width / 2), round((1 - p.Y()) * height / 2)
+                if viewport.contains(x, y):
+                    anchors[x, y] = None
+        visible = [(tuple(QPointF(x, y) for x, y in anchors), notes)
+                   for notes, anchors in groups.values() if anchors]
+        anchors = [points for points, _ in visible]
+        # Prefer a readable column of wrapped text. If it doesn't all fit, try tighter and wider
+        # columns before giving up on boxes that cannot fit at this viewport size.
+        best = []
+        for fraction, cap in ((0.45, 380), (0.33, 300), (0.65, 540), (0.85, 700)):
+            available = min(cap * scale, width * fraction - 26 * scale)
+            captions = [
+                tuple(line for label, text in sorted(notes, key=lambda n: int(n[0]) if n[0].isdigit() else float("inf"))
+                      for line in wrap_caption(f"{label} · {text}" if text else label, size, available))
+                for _, notes in visible
+            ]
+            sizes = [(max(_width(line, size) for line in lines) + 18 * scale,
+                      len(lines) * (size + 4 * scale) + 6 * scale) for lines in captions]
+            rects = place_balloons(anchors, sizes, viewport, reserved, scale)
+            balloons = [Balloon(lines, points, rect, any(notes.values())) for lines, (points, notes), rect
+                        in zip(captions, visible, rects, strict=True) if rect is not None]
+            if len(balloons) > len(best):
+                best = balloons
+            if len(best) == len(visible):
+                break
+        self._replace(best, scale)
 
     def _replace(self, balloons: list[Balloon], scale: float) -> None:
         if balloons == self.balloons and scale == self._scale:
@@ -225,10 +287,12 @@ class DiffCallouts:
             self.structure.SetTransformPersistence(Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_UPPER))
         light = _fill(self.structure, CURRENT.surface)
         for balloon in balloons:
-            _arrow(light, balloon, scale, outline=1.0)
+            for point in balloon.anchors:
+                _arrow(light, balloon.tail(point), point, scale, outline=1.0)
         dark = _fill(self.structure, CURRENT.text)
         for balloon in balloons:
-            _arrow(dark, balloon, scale)
+            for point in balloon.anchors:
+                _arrow(dark, balloon.tail(point), point, scale)
         for missing, token in ((False, CURRENT.surface), (True, CURRENT.notice_border)):
             border = _fill(self.structure, token)
             for balloon in balloons:
@@ -242,12 +306,16 @@ class DiffCallouts:
         style.SetFont(FONT)
         style.SetColor(_ink(CURRENT.surface))
         group.SetPrimitivesAspect(style)
+        size = max(11, round(14 * scale))
+        line_height = size + 4 * scale
         for balloon in balloons:
-            text = Graphic3d_Text(max(11, round(14 * scale)))
-            p = balloon.rect.center()
-            text.SetPosition(gp_Pnt(p.x(), -p.y(), 0))
-            text.SetText(balloon.text)
-            text.SetHorizontalAlignment(Graphic3d_HTA_CENTER)
-            text.SetVerticalAlignment(Graphic3d_VTA_CENTER)
-            group.AddText(text, True)
+            for i, line in enumerate(balloon.lines):
+                text = Graphic3d_Text(size)
+                x = balloon.rect.left() + 9 * scale
+                y = balloon.rect.top() + 3 * scale + (i + 0.5) * line_height
+                text.SetPosition(gp_Pnt(x, -y, 0))
+                text.SetText(line)
+                text.SetHorizontalAlignment(Graphic3d_HTA_LEFT)
+                text.SetVerticalAlignment(Graphic3d_VTA_CENTER)
+                group.AddText(text, True)
         self.structure.Display()

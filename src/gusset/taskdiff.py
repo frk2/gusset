@@ -174,6 +174,8 @@ def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None
         changes.append({"kind": "fastener" if cur.get("fasten") else "joint", "change": change, "name": name,
                         "text": _joint_text(change, cur, old), "point": joint_point(cur, insts),
                         "instances": [s for s in _sides(cur) if s in ai or s in bi], "bodies": []})
+        if cur.get("fasten"):
+            changes[-1]["screw"] = cur["fasten"].get("screw")
     # a fastener added or removed with its own screw: one change
     screws = {(c["change"], (aj.get(c["name"]) or bj.get(c["name"]) or {}).get("fasten", {}).get("screw")): c
               for c in changes if c["kind"] == "fastener" and c["change"] in ("added", "removed")}
@@ -239,6 +241,24 @@ def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9_]+", text.lower()))
 
 
+def _screw(change: dict[str, Any]) -> str | None:
+    # The screw is side B of a fastener. Old revisions only stored its two sides.
+    instances = change.get("instances") or []
+    return change.get("screw") or (instances[1] if len(instances) > 1 else None)
+
+
+def _named_note(change, notes, *, instances: bool = True):
+    """A joint name beats a mention of its parts, and a screw beats the part its hole is in."""
+    keys = [{change["name"].lower()}]
+    screw = _screw(change) if change["kind"] == "fastener" else None
+    if screw:
+        keys.append({screw.lower()})
+    if instances:
+        keys.append({i.lower() for i in change.get("instances", [])})
+    words = [_words(f"{n.get('part', '')} {n.get('what', '')}") for n in notes]
+    return next((n for group in keys for n, names in zip(notes, words, strict=True) if group & names), None)
+
+
 def number_changes(changes: list[dict[str, Any]], notes: list[dict[str, Any]], first: int) -> list[dict[str, Any]]:
     """Give each assembly change the number of the note that explains it: the agent's assembly notes are numbered
     from ``first`` (after the parts' notes, as the report numbers them). A note names a change when it names its
@@ -247,13 +267,10 @@ def number_changes(changes: list[dict[str, Any]], notes: list[dict[str, Any]], f
     explains."""
     numbered = [dict(c, n=first + i, changes=[]) for i, c in enumerate(notes)]
     for c in changes:
-        c["pin"] = "?"
-        keys = {c["name"].lower(), *(i.lower() for i in c.get("instances", []))}
-        for note in numbered:
-            if keys & _words(f"{note.get('part', '')} {note.get('what', '')}"):
-                c["pin"] = note["n"]
-                note["changes"].append(c["id"])
-                break
+        note = _named_note(c, numbered)
+        c["pin"] = note["n"] if note is not None else "?"
+        if note is not None:
+            note["changes"].append(c["id"])
     idle = [note for note in numbered if not note["changes"]]
     for c in changes:
         if c["pin"] == "?" and idle:
@@ -287,6 +304,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
     hide_sources: set[str] = set()
     groups: list[dict[str, Any]] = []
     parts: list[dict[str, Any]] = []
+    part_anchors: dict[str, list[float]] = {}
     word = {"added": "new", "deleted": "removed", "modified": "changed"}
     for e in r.get("parts", []):
         diff = e.get("diff") or {}
@@ -305,14 +323,17 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
         for k, n in enumerate(insts):
             bodies.append(dict(base, instance=n, placement=side[n].get("placement"),
                                before_placement=(was.get(n) or {}).get("placement"),
-                               pins=view["pins"] if k == 0 else [], label=label if k == 0 else None))
+                               label=label if k == 0 else None))
+            if e["status"] in ("added", "deleted") and view["pins"]:
+                part_anchors[n] = apply(side[n].get("placement"), view["pins"][0]["point"])
             hide.add(n)
         parts.append({"name": e["name"], "status": e["status"], "label": label, "kind": e.get("kind", "part")})
         groups += [dict(g, part=e["name"]) for g in view["groups"]]
-    pins = []
     assembly = r.get("assembly") or {}
-    note_text = {n["n"]: n["what"] for n in assembly.get("notes") or [] if n.get("n") and n.get("what")}
-    seen_notes = set()
+    notes = [n for n in assembly.get("notes") or [] if n.get("n") and n.get("what")]
+    note_text = {n["n"]: n["what"] for n in notes}
+    assembly_pins: dict[str | int, dict[str, Any]] = {}
+    targets: dict[str | int, set[str | None]] = {}
     for c in assembly.get("changes") or []:
         for b in c.get("bodies", []):
             path = _rel(task_dir, b.get("file"))
@@ -331,14 +352,33 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
                                        placement=b["before_placement"], ghost=True))
             hide.add(b["instance"])
         pin = c.get("pin", "?")
-        if c.get("point") and (pin == "?" or pin not in seen_notes):
-            pins.append({"label": str(pin), "point": c["point"], "unexplained": pin == "?",
-                         "side": "removed" if c["change"] == "removed" else "added",
-                         "text": note_text.get(pin, c["text"])})
-            seen_notes.add(pin)
+        if c["kind"] == "fastener":
+            # Older tasks could match a fastener to a note naming only the host, before the screw's own note.
+            named = _named_note(c, notes, instances=False)
+            if named is not None:
+                pin = named["n"]
+            instance = _screw(c)
+        else:
+            instance = c["name"] if c["kind"] in ("component", "moved") else None
+        point = part_anchors.get(instance) if c["kind"] == "fastener" else None
+        point = point or c.get("point")
+        if point:
+            side = "before" if c["change"] == "removed" else "after"
+            source = ((scene.get(side) or {}).get(instance) or {}).get("source")
+            key = c["id"] if pin == "?" else pin
+            targets.setdefault(key, set()).add(source)
+            p = assembly_pins.setdefault(key, {"label": str(pin), "point": point, "points": [],
+                                              "unexplained": pin == "?", "text": note_text.get(pin, c["text"]),
+                                              "side": "removed" if side == "before" else "added"})
+            if point not in p["points"]:
+                p["points"].append(point)
         groups.append({"id": c["id"], "pin": pin, "text": c["text"], "part": "assembly", "kind": c["change"]})
+    for key, sources in targets.items():
+        if len(sources) == 1 and None not in sources:
+            assembly_pins[key]["part"] = next(iter(sources))
     title = f"{task['id']} rev {r['rev']}"
-    return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies, "pins": pins,
+    return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies,
+            "pins": list(assembly_pins.values()),
             "hide": sorted(hide), "hide_sources": sorted(hide_sources), "groups": groups, "parts": parts}
 
 

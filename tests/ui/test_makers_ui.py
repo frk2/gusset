@@ -334,3 +334,48 @@ def test_live_consent_prompt(qtbot, evidence_dir):
     assert "the agent cannot change it" in seen["text"]
     QTimer.singleShot(50, lambda: answer("Not now"))
     assert ask_live_consent(None, "RMFG", None) is False
+
+
+def test_a_maker_switch_with_dfm_errors_cannot_be_approved(qtbot, demo_project, fake_cli, evidence_dir):
+    """Making the base plate with SendCutSend raises a DFM error (its 10 mm stock is under SendCutSend's smallest
+    part). The Manufacturers tab keeps Use off for it, but the same change can still reach the agent (typed, or a
+    shortcut sent before the comparison changed): the agent does not propose it but asks; Gusset's own proposal of
+    the staged change shows the error and has no Approve, and applying it is refused: the project keeps JLCCNC."""
+    from tests.ui.helpers import review_buttons
+
+    w = open_window(qtbot, demo_project)
+    w.resize(1600, 1000)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    w.tree.setCurrentItem(w.tree.instance_rows["base_plate"])
+    with qtbot.waitSignal(w.process_panel.makerChangeRequested, timeout=2000):
+        w.process_panel._on_link("maker:change")
+    dlg = w.makers_panel
+    qtbot.waitUntil(lambda: dlg.part == "base_plate" and dlg.table.rowCount() == 6 and dlg.running is None,
+                    timeout=120000)
+    names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(6)]
+    dlg.table.selectRow(names.index("SendCutSend"))
+    assert dlg.use.text() == "Use SendCutSend" and not dlg.use.isEnabled()
+    assert w.send_shortcut("Make base_plate with SendCutSend", "set_maker",
+                           {"part": "base_plate", "maker": "sendcutsend"}, "maker")
+    tasks = w.controller.tasks
+    qtbot.waitUntil(lambda: not tasks.turn_active and tasks.open_id is not None
+                    and tasks.get(tasks.open_id)["status"] == "proposed", timeout=120000)
+    log = read_log(fake_cli)[-1]
+    assert [c["tool"] for c in log["tool_calls"]] == ["set_maker", "dfm"]  # it asked instead of proposing
+    task = tasks.get(tasks.open_id)
+    (err,) = task["revisions"][-1]["errors"]
+    assert err["part"] == "base_plate" and err["rule"] == "maker.size"
+    qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.transcript), timeout=10000)
+    assert "approve" not in review_buttons(w.agent.transcript)
+    chat = w.agent.transcript.toPlainText()
+    assert "Cannot be approved: this change adds 1 error(s)." in chat and "SendCutSend's smallest part" in chat
+    assert "I did not propose it" in chat
+    w.agent_dock.show()
+    w.agent.scroll_to_task(task["id"])
+    qtbot.wait(300)
+    capture_window(w, w.viewer, evidence_dir / "ui-task-blocked-by-dfm-error.png")
+    with qtbot.waitSignal(w.controller.errorRaised, timeout=20000) as refused:
+        w.task_action("approve", task["id"])  # even a stray Approve (an old card, a script) is refused
+    assert "cannot be applied: it adds errors" in refused.args[0]
+    assert tasks.get(task["id"])["status"] == "proposed"
+    assert 'by="jlccnc"' in (demo_project / "parts" / "base_plate.py").read_text(encoding="utf-8")

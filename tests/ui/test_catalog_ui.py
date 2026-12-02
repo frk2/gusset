@@ -221,6 +221,31 @@ def test_import_dialog_my_library_and_downloads(qtbot, plate_project, my_library
 
 
 @pytest.mark.pr_ui
+def test_catalog_groups_in_order_with_a_user_catalog(qtbot, my_library):
+    """The panel alone: one group per catalog in their order; a user catalog's hits drop in or open; the agentic
+    one waits for Enter."""
+    from gusset.app.components_panel import ComponentsPanel
+    from gusset.catalog import sources
+
+    sources.save("shop_bin", {"name": "Shop bin", "kind": "local", "part": [
+        {"title": "Skate bearing", "component": "deep_groove", "size": "608", "keywords": ["bearing"]},
+        {"title": "Mystery bearing", "url": "https://example.com/m"}]})
+    panel = ComponentsPanel()
+    qtbot.addWidget(panel)
+    panel.search_box.setText("bearing")
+    panel.run_search()
+    assert [n for n in panel.order_default if n == "builtin" or n.startswith("catalog:")] == [
+        "builtin", "catalog:library", "catalog:mcmaster", "catalog:shop_bin"]
+    rows = panel.hit_rows("shop_bin")
+    assert [r.hit["title"] for r in rows] == ["Skate bearing", "Mystery bearing"]  # a tie keeps the catalog's order
+    assert rows[1].drop.isHidden() and not rows[1].open.isHidden()  # only a page: opened, not dropped in
+    with qtbot.waitSignal(panel.hitDropRequested) as drop:
+        rows[0].drop.click()
+    assert drop.args[0]["drop"] == {"entry": "deep_groove", "size": "608", "choices": {}}
+    mc = panel.catalog_groups["mcmaster"]
+    assert not mc.running and panel.hit_rows("mcmaster") == [] and "Press Enter" in mc.status.text()
+
+
 def test_catalogs_search_at_once_grouped_with_drop_in_and_open(qtbot, plate_project, my_library, fake_cli,
                                                               standin_mcmaster, evidence_dir, monkeypatch):
     """Every catalog searches the box's text, each in its own group: the offline ones as the user types (the
@@ -261,12 +286,18 @@ def test_catalogs_search_at_once_grouped_with_drop_in_and_open(qtbot, plate_proj
     assert hit.open.isVisible() and not hit.drop.isVisible()  # no McMaster API here: opened, not dropped in
     assert_panel_reflows(panel)
     capture_window(w, w.viewer, evidence_dir / "ui-catalogs-grouped.png")
-    # Open: the exact product page in Gusset's browser (the stand-in), where the user downloads the STEP
+    # Open: the exact product page in Gusset's browser, where the user downloads the STEP (the browser itself
+    # loading pages is test_vendor_browser.py's; no Qt WebEngine here, so this probe leaves no GL state behind)
+    opened_pages = []
+    w.open_vendor_browser = lambda vendor, **kw: opened_pages.append((vendor, kw))  # the window's own, recorded
     hit.open.click()
-    browser = w.vendor_browsers["mcmaster"]
-    qtbot.waitUntil(lambda: browser.current_url() == "https://www.mcmaster.com/12345A678/"
-                    and not browser.view.page().isLoading(), timeout=30000)
-    w.components_dock.raise_()
+    del w.open_vendor_browser  # the real method again (only this instance attribute was set)
+    assert opened_pages == [("mcmaster", {"url": "https://www.mcmaster.com/12345A678/"})]
+    from gusset.vendors.base import VendorError
+
+    with pytest.raises(VendorError, match="not a page of McMaster-Carr"):
+        w.open_vendor_browser("mcmaster", url="https://example.com/12345A678/")
+    assert "mcmaster" not in w.vendor_browsers
     # Drop in from the user's catalog: its built-in entry, with the seals the catalog chose
     w.last_placed = None
     panel.hit_rows("shop_bin")[1].drop.click()

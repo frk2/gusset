@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QDialog
 from gusset.app.capture import capture_window
 from gusset.app.mock_dialog import LockDownDialog, MockDialog
 from tests.conftest import REPO, read_log
-from tests.ui.helpers import approve_task, open_window
+from tests.ui.helpers import open_window, review_buttons
 from tests.ui.test_catalog_ui import face_ref
 
 pytestmark = pytest.mark.gl
@@ -145,25 +145,35 @@ def test_lock_down_to_a_bought_component(qtbot, project, fake_cli, evidence_dir,
         w.process_panel._on_link("mock:lock")
     assert seen["made"]
     # a shortcut: the agent calls lock_mock with the dialog's choices in a task; approving it applies it
-    approve_task(qtbot, w, timeout=120000)
+    # a shortcut: the agent calls lock_mock with the dialog's choices in a task. A real pump's rigid joint on the
+    # rail must say how it is held (the mock's did not have to); that is the user's decision, so the agent asks
+    # instead of proposing, and the change cannot be approved until it is fixed
+    tasks = w.controller.tasks
+    qtbot.waitUntil(lambda: not tasks.turn_active and tasks.open_id is not None
+                    and tasks.get(tasks.open_id)["status"] == "proposed", timeout=120000)
     log = read_log(fake_cli)[-1]
     assert log["prompt"].startswith("Lock down the mock pump to gear_pump")
     call = log["tool_calls"][0]
     assert call["tool"] == "lock_mock" and not call["is_error"], call
     assert call["result"]["component"] == "gear_pump" and call["result"]["size"]["pump"]["difference"] == [0, 0, 0]
+    assert log["tool_calls"][-1]["tool"] == "propose_task" and log["tool_calls"][-1]["is_error"]
+    assert "I did not propose it. How should I fix it?" in w.agent.transcript_text()
+    task = tasks.get(tasks.open_id)
+    assert [(e["part"], e["rule"]) for e in task["revisions"][-1]["errors"]] == [("assembly", "assembly.rigid_join")]
+    qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.transcript), timeout=10000)
+    assert "approve" not in review_buttons(w.agent.transcript)
+    # the preview shows the staged project: a real pump, its joint not held
     qtbot.waitUntil(lambda: "pump" not in w.items, timeout=60000)
     inst = next(i for i in w.assembly["instances"] if i["name"] == "pump")
     assert inst["source"] == "gear_pump" and inst["tag"] == "BOUGHT"
     assert "mock" not in w.tree.parts_root.text(0)
-    # a real pump now: its rigid joint on the rail must say how it is held (the mock's did not have to)
-    errors = [f for f in w.assembly["findings"] if f["severity"] == "error"]
-    assert [(f["rule"], f.get("joint")) for f in errors] == [("assembly.rigid_join", "pump_on_rail")]
     assert "NOT HELD" in w.tree.joint_text("pump_on_rail")
-    assert not (project / "parts" / "pump.py").exists()
     w.viewer.core.fit_to(["pump", "coupler", "motor_bracket"])
     capture_window(w, w.viewer, evidence_dir / "ui-mock-locked.png")
-    # undo brings the mock back
-    w.controller.run_async(service.undo)
+    # nothing reached the project; rejecting the task brings the mock back
+    assert (project / "parts" / "pump.py").exists()
+    w.task_action("reject", task["id"])
+    qtbot.waitUntil(lambda: tasks.get(task["id"])["status"] == "rejected", timeout=60000)
     qtbot.waitUntil(lambda: "pump" in w.items and (w.items["pump"].get("provenance") or {}).get("kind") == "mock",
                     timeout=60000)
 

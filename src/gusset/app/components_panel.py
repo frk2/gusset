@@ -4,7 +4,11 @@ and My library.
 
 Sections, as in the agreed mockups:
 
-* One group per catalog (``catalog/sources.py``), in the catalogs' order, each with its own results:
+* One group per catalog (``catalog/sources.py``), in the catalogs' order, each with its own results; every row
+  starts with the part's image (56 px; ``ThumbLoader`` fills it in when ready, a placeholder until then or when
+  there is none): a built-in entry's render from the kernel worker (cached in the user's cache folder), a local
+  catalog part's image file or URL, a browser-mode agentic catalog's image the background browser fetched (in
+  memory only); McMaster-Carr's rows keep the placeholder:
   - BD_WAREHOUSE · BUILT-IN · PARAMETRIC · OFFLINE - ranked catalog results with size and specs, a choice
     (length, seals) and Drop in; the top result's McMaster order term as text;
   - MY LIBRARY and the user's local catalogs - searched as the user types; each hit drops in (a catalog entry,
@@ -33,7 +37,8 @@ import html
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, QSettings, QStandardPaths, Qt, QTimer, Signal
+from PySide6.QtCore import QFileSystemWatcher, QObject, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -68,10 +73,12 @@ from .theme import (
     NOTICE_BORDER,
     OK,
     ON_ACCENT,
+    SURFACE_ALT,
     WARN,
 )
 
 STEP_SUFFIXES = (".step", ".stp")
+THUMB = 56  # a result's image, px (logical)
 SETTING_WATCH = "catalog/watch_downloads"
 SPEC_ORDER = ("bore", "od", "width", "thread", "length", "shaft", "frame", "flange", "torque_nm", "slot",
               "load_dynamic_kn", "id", "cross_section", "head", "hole")
@@ -115,17 +122,285 @@ def section_label(text: str) -> QLabel:
     return lab
 
 
+class Thumb(QWidget):
+    """A result's image at the left of its row: a placeholder (an outlined box) until ``ThumbLoader`` sets it, and
+    for a part that has none (McMaster-Carr's, My library's)."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("resultThumb")
+        self.setFixedSize(THUMB, THUMB)
+        self.key: str | None = None
+        self.image: QImage | None = None
+        self.why = ""  # why there is no image (the tooltip)
+
+    @property
+    def has_image(self) -> bool:
+        return self.image is not None
+
+    def set_image(self, image: QImage | None, why: str = "") -> None:
+        self.image = image
+        self.why = why
+        self.setToolTip(why)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        box = QRectF(0.5, 0.5, THUMB - 1, THUMB - 1)
+        frame = QPainterPath()
+        frame.addRoundedRect(box, 5, 5)
+        p.fillPath(frame, QColor(SURFACE_ALT))
+        p.setPen(QPen(QColor(BORDER_SOFT), 1))
+        p.drawPath(frame)
+        if self.image is not None and not self.image.isNull():
+            p.setClipPath(frame)
+            img = self.image
+            ratio = img.devicePixelRatio() or 1.0
+            w, h = img.width() / ratio, img.height() / ratio  # logical size: at most THUMB, never enlarged
+            k = min(1.0, (THUMB - 4) / max(w, 1), (THUMB - 4) / max(h, 1))
+            p.drawImage(QRectF((THUMB - w * k) / 2, (THUMB - h * k) / 2, w * k, h * k), img)
+        else:  # an outlined box, in the muted colour
+            c = QColor(MUTE)
+            c.setAlphaF(0.55)
+            p.setPen(QPen(c, 1.2))
+            m, s = THUMB / 2, THUMB * 0.2
+            top = [QPointF(m, m - s), QPointF(m + s, m - s / 2), QPointF(m, m), QPointF(m - s, m - s / 2)]
+            p.drawPolygon(top)
+            p.drawLine(top[3], QPointF(m - s, m + s / 2))
+            p.drawLine(top[1], QPointF(m + s, m + s / 2))
+            p.drawLine(top[2], QPointF(m, m + s))
+            p.drawLine(QPointF(m - s, m + s / 2), QPointF(m, m + s))
+            p.drawLine(QPointF(m + s, m + s / 2), QPointF(m, m + s))
+        p.end()
+
+
+class ThumbLoader(QObject):
+    """Fills the rows' images in the background, so the panel stays live: a built-in entry's render (the kernel
+    worker; read from the user's cache when it was rendered before), a local catalog part's file or https image
+    (``images.fetch``, kept in memory), an agentic catalog's image the background browser fetched (memory). One
+    thread for the kernel's renders and one for files and downloads; a request whose rows are gone is skipped.
+    Without a kernel (``set_kernel``) built-in rows keep the placeholder."""
+
+    ready = Signal(str, QImage)
+    failed = Signal(str, str)
+
+    def __init__(self, parent: QObject | None = None):
+        super().__init__(parent)
+        import queue
+
+        self.kernel = None
+        self.ratio = 2.0  # rendered sharp for a 2x screen
+        self.cache: dict[str, QImage] = {}
+        self.failures: dict[str, str] = {}
+        self.waiting: dict[str, list[Thumb]] = {}
+        self.live: set[str] = set()  # keys a row still shows (read by the threads)
+        self.pending: dict[str, tuple[str, Any]] = {}  # key -> (lane, job), queued or running
+        self.queues = {"kernel": queue.Queue(), "io": queue.Queue()}
+        self.threads: dict[str, Any] = {}
+        self.closed = False
+        self.ready.connect(self._ready)
+        self.failed.connect(self._failed)
+
+    # -------------------------------------------------------------- requests (UI thread)
+    def show_builtin(self, thumb: Thumb, entry_id: str, choices: dict[str, Any]) -> None:
+        from ..catalog import images
+
+        try:
+            path = images.thumbnail_path(entry_id, choices)
+        except ValueError as exc:
+            thumb.set_image(None, str(exc))
+            return
+        if path.is_file():
+            self._show(thumb, f"file:{path}", "io", lambda: path.read_bytes())
+            return
+        if self.kernel is None:
+            self._release(thumb)
+            thumb.set_image(None, "")
+            return
+        kernel = self.kernel
+
+        def render() -> bytes:
+            kernel.catalog_thumbnail(entry_id, choices, path)
+            return path.read_bytes()
+
+        self._show(thumb, f"file:{path}", "kernel", render)
+
+    def show_hit(self, thumb: Thumb, hit: dict[str, Any]) -> None:
+        """A hit of a catalog other than the built-in one: its ``image`` (a file, a local catalog's URL, or an
+        agentic catalog's image in memory), else the placeholder."""
+        from ..catalog import images, sources
+
+        image = str(hit.get("image") or "")
+        if not image:
+            self._release(thumb)
+            thumb.set_image(None, "")
+            return
+        if not image.startswith("https://"):
+            self._show(thumb, f"file:{image}", "io", lambda: images.local_file(image))
+            return
+        try:
+            cat = sources.get(hit.get("catalog", ""))
+        except sources.CatalogSourceError:
+            cat = None
+        if cat is not None and cat.kind == "local":  # the user's own catalog names the URL: fetch it, keep it in memory
+            def download() -> bytes:
+                import urllib.parse
+
+                from ..catalog.browser_server import SiteRules
+
+                data = images.recall(image)
+                if data is None:
+                    ua = images.robot_user_agent()
+                    defaults = sources.agentic_defaults()
+                    data, _kind = images.fetch(image, [urllib.parse.urlsplit(image).hostname or ""], ua,
+                                               int(float(defaults.get("image_max_kb") or 768) * 1024),
+                                               float(defaults.get("image_timeout_s") or 15), SiteRules(ua).allowed)
+                    images.remember(image, data)
+                return data
+
+            self._show(thumb, f"url:{image}", "io", download)
+            return
+
+        def from_memory() -> bytes:  # an agentic catalog's image: its browser fetched it; never fetched again here
+            data = images.recall(image)
+            if data is None:
+                raise images.ImageError("the image is no longer in memory")
+            return data
+
+        self._show(thumb, f"mem:{image}", "io", from_memory)
+
+    def _show(self, thumb: Thumb, key: str, lane: str, job) -> None:
+        self._release(thumb)
+        thumb.key = key
+        if key in self.cache:
+            thumb.set_image(self.cache[key])
+            return
+        if key in self.failures:
+            thumb.set_image(None, self.failures[key])
+            return
+        thumb.set_image(None, "")
+        self.waiting.setdefault(key, []).append(thumb)
+        self.live.add(key)
+        if key in self.pending:
+            return
+        self.pending[key] = (lane, job)
+        self._start(lane)
+        self.queues[lane].put((key, job))
+
+    def _release(self, thumb: Thumb) -> None:
+        key = thumb.key
+        if key is None:
+            return
+        rows = [t for t in self.waiting.get(key, []) if t is not thumb]
+        if rows:
+            self.waiting[key] = rows
+        else:
+            self.waiting.pop(key, None)
+            self.live.discard(key)
+        thumb.key = None
+
+    def release(self, widget: QWidget) -> None:
+        """The rows under ``widget`` are going away: their images are no longer wanted."""
+        for thumb in widget.findChildren(Thumb):
+            self._release(thumb)
+
+    def set_kernel(self, kernel) -> None:
+        self.kernel = kernel
+
+    def shutdown(self) -> None:
+        self.closed = True
+        for q in self.queues.values():
+            q.put(None)
+
+    # -------------------------------------------------------------- the threads
+    def _start(self, lane: str) -> None:
+        import threading
+
+        if lane not in self.threads:
+            t = threading.Thread(target=self._work, args=(lane,), daemon=True, name=f"thumbs-{lane}")
+            self.threads[lane] = t
+            t.start()
+
+    def _work(self, lane: str) -> None:
+        q = self.queues[lane]
+        while True:
+            item = q.get()
+            if item is None or self.closed:
+                return
+            key, job = item
+            if key not in self.live:  # its rows are gone (a newer search): skip it
+                self._emit(self.failed, key, "")
+                continue
+            try:
+                data = job()
+                img = QImage.fromData(data)
+                if img.isNull():
+                    raise ValueError("the image could not be read")
+                side = int(THUMB * self.ratio)
+                if img.width() > side or img.height() > side:
+                    img = img.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+                img.setDevicePixelRatio(max(1.0, img.width() / THUMB) if img.width() >= img.height()
+                                        else max(1.0, img.height() / THUMB))
+                self._emit(self.ready, key, img)
+            except Exception as exc:  # noqa: BLE001 - a row without its image, never a crash
+                self._emit(self.failed, key, f"No image: {exc}"[:300])
+
+    def _emit(self, signal, *args) -> None:
+        if self.closed:
+            return
+        try:
+            signal.emit(*args)
+        except RuntimeError:  # the panel was deleted while a job ran
+            pass
+
+    # -------------------------------------------------------------- results (UI thread)
+    def _ready(self, key: str, img: QImage) -> None:
+        self.pending.pop(key, None)
+        self.cache[key] = img
+        if len(self.cache) > 400:
+            self.cache.pop(next(iter(self.cache)))
+        for thumb in self.waiting.pop(key, []):
+            if thumb.key == key:
+                thumb.set_image(img)
+        self.live.discard(key)
+
+    def _failed(self, key: str, why: str) -> None:
+        lane, job = self.pending.pop(key, (None, None))
+        if not why:  # skipped (no row wanted it); a row that asked since gets it queued again
+            if self.waiting.get(key) and job is not None:
+                self.pending[key] = (lane, job)
+                self.queues[lane].put((key, job))
+            return
+        if not key.startswith("mem:"):
+            self.failures[key] = why
+        for thumb in self.waiting.pop(key, []):
+            if thumb.key == key:
+                thumb.set_image(None, why)
+        self.live.discard(key)
+
+
 class ResultRow(QFrame):
     dropRequested = Signal(str, dict)  # entry id, choices
 
-    def __init__(self, result: dict[str, Any], primary: bool, parent: QWidget | None = None):
+    def __init__(self, result: dict[str, Any], primary: bool, parent: QWidget | None = None,
+                 thumbs: ThumbLoader | None = None):
         super().__init__(parent)
         self.result = result
+        self.thumbs = thumbs
         self.setObjectName("resultRow")
         self.setStyleSheet(f"QFrame#resultRow {{ border-bottom:1px solid {BORDER_SOFT}; }} QLabel {{ background:transparent; }}")
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 4, 0, 4)
+        line = QHBoxLayout(self)
+        line.setContentsMargins(0, 4, 0, 4)
+        line.setSpacing(8)
+        self.thumb = Thumb()
+        line.addWidget(self.thumb, 0, Qt.AlignmentFlag.AlignTop)
+        outer = QVBoxLayout()
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(2)
+        line.addLayout(outer, 1)
         row = QHBoxLayout()
         row.setSpacing(6)
         self.title = QLabel(f"<b>{html.escape(result['title'])}</b>&nbsp;<span style='color:{MUTE}'>"
@@ -161,6 +436,11 @@ class ResultRow(QFrame):
         self.drop.setObjectName("dropInPrimary" if primary else "dropIn")
         self.drop.clicked.connect(lambda: self.dropRequested.emit(result["id"], self.choices()))
         row.addWidget(self.drop)
+        self.show_thumb()
+
+    def show_thumb(self) -> None:
+        if self.thumbs is not None:
+            self.thumbs.show_builtin(self.thumb, self.result["id"], self.choices())
 
     def choices(self) -> dict[str, Any]:
         out = dict(self.result.get("choices_used") or {})
@@ -178,6 +458,7 @@ class ResultRow(QFrame):
             return
         self.title.setText(f"<b>{html.escape(title)}</b>&nbsp;<span style='color:{MUTE}'>"
                            f"{html.escape(spec_text(e.spec_table(self.choices())))}</span>")
+        self.show_thumb()  # a length is another model
 
 
 class DropZone(QFrame):
@@ -692,14 +973,20 @@ class HitRow(QFrame):
     dropRequested = Signal(dict)  # the hit
     openRequested = Signal(dict)  # the hit
 
-    def __init__(self, hit: dict[str, Any], parent: QWidget | None = None):
+    def __init__(self, hit: dict[str, Any], parent: QWidget | None = None, thumbs: ThumbLoader | None = None):
         super().__init__(parent)
         self.hit = hit
         self.setObjectName("hitRow")
         self.setStyleSheet(f"QFrame#hitRow {{ border-bottom:1px solid {BORDER_SOFT}; }} QLabel {{ background:transparent; }}")
-        col = QVBoxLayout(self)
-        col.setContentsMargins(0, 4, 0, 4)
+        line = QHBoxLayout(self)
+        line.setContentsMargins(0, 4, 0, 4)
+        line.setSpacing(8)
+        self.thumb = Thumb()
+        line.addWidget(self.thumb, 0, Qt.AlignmentFlag.AlignTop)
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(2)
+        line.addLayout(col, 1)
         specs = spec_text(hit.get("specs") or {}) if all(isinstance(v, (int, float, str)) for v in
                                                          (hit.get("specs") or {}).values()) else ""
         self.title = QLabel(f"<b>{html.escape(hit['title'])}</b>"
@@ -728,6 +1015,8 @@ class HitRow(QFrame):
         self.drop.clicked.connect(lambda: self.dropRequested.emit(self.hit))
         row.addWidget(self.drop)
         col.addLayout(row)
+        if thumbs is not None:
+            thumbs.show_hit(self.thumb, hit)
 
 
 class CatalogGroup(QWidget):
@@ -741,9 +1030,10 @@ class CatalogGroup(QWidget):
 
     KIND = {"library": "OFFLINE", "local": "YOUR CATALOG · OFFLINE", "agentic": "AGENTIC · PRESS ENTER"}
 
-    def __init__(self, cat, parent: QWidget | None = None):
+    def __init__(self, cat, parent: QWidget | None = None, thumbs: ThumbLoader | None = None):
         super().__init__(parent)
         self.cat = cat
+        self.thumbs = thumbs
         self.setObjectName(f"catalog_{cat.id}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -786,6 +1076,8 @@ class CatalogGroup(QWidget):
 
     def clear(self) -> None:
         for r in self.rows:
+            if self.thumbs is not None:
+                self.thumbs.release(r)
             self.results_box.removeWidget(r)
             r.hide()
             r.deleteLater()
@@ -794,7 +1086,7 @@ class CatalogGroup(QWidget):
     def set_hits(self, hits: list[dict[str, Any]], note: str = "") -> None:
         self.clear()
         for hit in hits:
-            row = HitRow(hit)
+            row = HitRow(hit, thumbs=self.thumbs)
             row.dropRequested.connect(self.dropRequested)
             row.openRequested.connect(self.openRequested)
             self.results_box.addWidget(row)
@@ -907,6 +1199,7 @@ class ComponentsPanel(QWidget):
         self.offered: list[str] = []  # Downloads files offered for import
         self._seen_downloads: set[str] = set()
         self.target_text = ""
+        self.thumbs = ThumbLoader(self)  # the rows' images (set_kernel: built-in renders)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(8, 8, 8, 8)
@@ -1142,7 +1435,7 @@ class ComponentsPanel(QWidget):
         for c in cats:
             if c.kind == "builtin" or c.id in self.catalog_groups:
                 continue
-            group = CatalogGroup(c)
+            group = CatalogGroup(c, thumbs=self.thumbs)
             group.dropRequested.connect(self.hitDropRequested)
             group.openRequested.connect(self.hitOpenRequested)
             group.searchRequested.connect(lambda cid: self.search_agentic([cid]))
@@ -1253,11 +1546,19 @@ class ComponentsPanel(QWidget):
         group = self.catalog_groups.get(cid)
         return list(group.rows) if group is not None else []
 
+    def set_kernel(self, kernel) -> None:
+        """The kernel worker that renders the built-in catalog's images (the window's)."""
+        self.thumbs.set_kernel(kernel)
+        for row in self.rows:
+            if not row.thumb.has_image:
+                row.show_thumb()
+
     def shutdown(self) -> None:
-        """Stop the agentic searches still running (the window is closing)."""
+        """Stop the agentic searches still running and the image threads (the window is closing)."""
         for run in list(self.runs.values()):
             run.cancel()
         self.runs.clear()
+        self.thumbs.shutdown()
 
     def relayout(self) -> None:
         """Lay the sections out now (not at the next event): word-wrapped labels get their height
@@ -1303,13 +1604,15 @@ class ComponentsPanel(QWidget):
         self.reload_catalogs()
         self._search_offline_catalogs(query)
         for r in self.rows:
+            self.thumbs.release(r)
             self.results_box.removeWidget(r)
             r.hide()
             r.deleteLater()
         self.rows = []
         self.results = search(query, limit=8) if query else []
+        self.thumbs.ratio = max(2.0, self.devicePixelRatioF())  # sharp on a 2x (or denser) screen
         for i, res in enumerate(self.results):
-            row = ResultRow(res, primary=i == 0)
+            row = ResultRow(res, primary=i == 0, thumbs=self.thumbs)
             row.dropRequested.connect(self.dropInRequested)
             self.results_box.addWidget(row)
             if self.isVisible():

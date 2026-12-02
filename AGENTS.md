@@ -79,7 +79,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   bridge/           bridge context (context.py), part templates (templates.py), FE stiffness (stiffness.py,
                     kernel only, load cases from data/bridge.toml), propose/apply tools (tools.py)
   catalog/          the catalog: index (index.py, data/catalog.toml + catalog_index.json), search, Gusset's
-                    generators incl. ISO 15 bearings and the kernel build (generators.py, build.py), STEP
+                    generators incl. ISO 15 bearings and the kernel build (generators.py, build.py), the result
+                    images (images.py: cache, memory, the guarded image fetch; thumbnail.py: the kernel's render), STEP
                     import (stepfile.py), My library (library.py), service tools (tools.py); catalogs
                     (sources.py: data/catalogs/*.toml and the user's <config>/catalogs), agentic catalogs' search
                     agent (agentic.py), its background browser (browser_server.py) and robots.txt (robots.py)
@@ -167,7 +168,10 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   agent turn with only its own tools: the background browser (`catalog/browser_server.py`: the catalog's hosts
   only, `max_pages`, robots.txt for GussetBot, says it is GussetBot, an off-the-record profile) or the CLI's
   WebSearch, plus `report_results`; parts it reports keep to the catalog's hosts. Tests run it with the mock CLI on
-  the local stand-in site.
+  the local stand-in site. Result images (design.md, "Result images"): built-in renders run in the kernel worker and
+  are cached in the user's cache folder; an image from the network comes only through `catalog/images.py`'s
+  `fetch` (the catalog's hosts, robots.txt, GussetBot, size-capped) and stays in memory; never for a vendor whose
+  policy says `product_images = false` (McMaster: a placeholder).
 - Bought parts come from the catalog. A catalog family and its dimensions live in `data/catalog.toml`
   (bd_warehouse sizes in the generated `catalog_index.json`), never in code; a new family needs a
   representative size in `tests/catalog/test_catalog.py`.

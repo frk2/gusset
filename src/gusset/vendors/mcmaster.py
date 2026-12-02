@@ -65,7 +65,7 @@ class McMasterVendor(Vendor):
     capabilities = frozenset({"browse", "lookup", "cad", "price"})
     needs_settings = frozenset({"lookup", "cad", "price"})
     policy = VendorPolicy(cad_redistributable=False, may_add_to_library=False, may_cache_globally=False,
-                          agent_may_fetch=True, terms=TERMS)
+                          agent_may_fetch=True, product_images=False, terms=TERMS)
     requires_part_number = True
     part_number_pattern = r"^[0-9]{3,5}[A-Z][0-9]{1,4}$"
     web_hosts = ("mcmaster.com",)

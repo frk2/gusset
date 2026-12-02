@@ -151,6 +151,10 @@ class KernelClient:
         turned size (``gusset.processes.imported.inspect``)."""
         return self.request("inspect_part_step", timeout=max(self.timeout, 600.0), path=str(path))
 
+    def catalog_thumbnail(self, entry: str, choices: dict | None, out: str | Path) -> dict:
+        """Render a built-in catalog entry's image for the Components panel (``catalog/thumbnail.py``)."""
+        return self.request("catalog_thumbnail", entry=entry, choices=choices or {}, out=str(out), timeout=120)
+
     def drop_overlay(self, overlay: str | Path) -> dict:
         return self.request("drop_overlay", overlay=str(overlay))
 

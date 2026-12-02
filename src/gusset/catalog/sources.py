@@ -17,7 +17,8 @@ Kinds:
 
 * ``local`` - a list of parts (``[[part]]``) searched offline as the user types. A part is dropped in
   from a built-in catalog entry (``component``), a STEP file (``step``, next to the catalog file or an
-  absolute path), or only opened (``url``, its exact product page).
+  absolute path), or only opened (``url``, its exact product page). Its ``image`` (optional) is shown in the
+  panel: a file next to the catalog file (or an absolute path) or an https URL.
 * ``agentic`` - a search prompt for an agent with a background browser. It runs when the user presses
   Enter (each run costs the user's Claude subscription usage), may open only the catalog's ``hosts``,
   at most ``max_pages`` pages, and reports up to ``results`` parts with their exact product page.
@@ -25,7 +26,7 @@ Kinds:
   ``enabled`` can be customized).
 
 Every hit is a dict: ``catalog``, ``id``, ``title``, ``description``, ``part_number``, ``url`` (the exact
-product page), ``specs``, ``vendor`` and ``drop`` (how Drop in brings it in: a catalog entry, a My
+product page), ``specs``, ``vendor``, ``image`` (a file path or URL of its picture, ``catalog/images.py``) and ``drop`` (how Drop in brings it in: a catalog entry, a My
 library entry, a STEP file or the vendor's API) - a hit without ``drop`` is opened, not dropped in.
 """
 
@@ -48,7 +49,7 @@ AGENTIC_KEYS = COMMON_KEYS | {"prompt", "search", "start_url", "hosts", "max_pag
                               "effort", "cache_minutes", "settle_s", "page_timeout_s"}
 SEARCH_MODES = ("browser", "web")
 PART_KEYS = {"id", "title", "description", "part_number", "url", "keywords", "specs", "component", "size",
-             "choices", "step"}
+             "choices", "step", "image"}
 SCHEMA = (
     "A catalog is a TOML file in the user's catalogs folder: id (a-z, 0-9, _), name, kind, description, "
     "enabled (default true), order (lower first), vendor (optional: a registered vendor id such as \"mcmaster\"; "
@@ -56,7 +57,8 @@ SCHEMA = (
     "tables with title (required), description, part_number, url (the exact product page), keywords (list), "
     "specs (table), and how Drop in brings it in: component (a built-in catalog id such as "
     "\"bearing_deep_groove/M8-22-7\", with size and choices) or step (a STEP file path, relative to the catalog "
-    "file); a part with only a url is opened, not dropped in. kind \"agentic\": prompt (how to search; {query} is "
+    "file); a part with only a url is opened, not dropped in; image (optional: the part's picture in the panel, a PNG, "
+    "JPEG, GIF or WebP file next to the catalog file, or an https URL). kind \"agentic\": prompt (how to search; {query} is "
     "the user's search), search (\"browser\": a background browser on the site, which says it is GussetBot and "
     "keeps to robots.txt; \"web\": a web search engine's results for the site, for a site that serves robots "
     "nothing), hosts (the site: the only hosts the browser may open and results may point to), start_url (with "
@@ -244,9 +246,29 @@ def validate(cid: str, doc: dict[str, Any], builtin: dict[str, Any] | None = Non
                     entry(p["component"], p.get("size"))
                 except CatalogError as exc:
                     raise CatalogSourceError(f"{cid}: part {i + 1}: {exc}") from exc
+            if p.get("image") is not None:
+                _check_image(cid, i, p["image"])
             if not (p.get("component") or p.get("step") or p.get("url")):
                 raise CatalogSourceError(f"{cid}: part {i + 1} needs a component, a step file or a url")
     return eff
+
+
+def _check_image(cid: str, i: int, image: Any) -> None:
+    import urllib.parse
+
+    from .images import refused_by_vendor
+
+    if not isinstance(image, str) or not image.strip():
+        raise CatalogSourceError(f"{cid}: part {i + 1}: image is a file path or an https URL")
+    parts = urllib.parse.urlsplit(image)
+    if parts.scheme and len(parts.scheme) > 1:  # (a Windows drive letter is a path)
+        if parts.scheme != "https" or not parts.hostname:
+            raise CatalogSourceError(f"{cid}: part {i + 1}: an image URL is https")
+        why = refused_by_vendor(parts.hostname)
+        if why:
+            raise CatalogSourceError(f"{cid}: part {i + 1}: {why}")
+    elif Path(image).suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
+        raise CatalogSourceError(f"{cid}: part {i + 1}: image is a PNG, JPEG, GIF or WebP file")
 
 
 def catalogs(include_disabled: bool = True) -> list[Catalog]:
@@ -355,6 +377,14 @@ def _local_hit(cat: Catalog, part: dict[str, Any], index: int) -> dict[str, Any]
             hit[k] = part[k]
     if cat.vendor:
         hit["vendor"] = cat.vendor
+    if part.get("image"):
+        image = str(part["image"])
+        if not image.startswith("https://"):
+            path = Path(image).expanduser()
+            if not path.is_absolute() and cat.path is not None:
+                path = cat.path.parent / path
+            image = str(path)
+        hit["image"] = image
     if part.get("component"):
         hit["drop"] = {"entry": part["component"], "size": part.get("size"), "choices": part.get("choices") or {}}
     elif part.get("step"):
@@ -466,6 +496,13 @@ def finish_agentic_hit(cat: Catalog, raw: dict[str, Any], index: int) -> dict[st
     if isinstance(specs, dict) and specs:
         hit["specs"] = {str(k)[:40]: (v if isinstance(v, (int, float)) else str(v)[:80]) for k, v in
                         list(specs.items())[:12]}
+    image = str(raw.get("image") or "").strip()
+    if image:  # fetched by the background browser from the catalog's site, kept in memory (images.recall)
+        from .images import host_in, refused_by_vendor
+
+        ihost = urllib.parse.urlparse(image).hostname
+        if host_in(ihost, cat.hosts()) and not refused_by_vendor(ihost):
+            hit["image"] = image
     if cat.vendor:
         hit["vendor"] = cat.vendor
         if pn:

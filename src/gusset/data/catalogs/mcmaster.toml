@@ -1,0 +1,27 @@
+# McMaster-Carr, searched by an agent when the user presses Enter (catalog/agentic.py). Its hosts and product page
+# addresses are McMaster's vendor data (data/vendors.toml).
+#
+# Researched 2026-11-30. McMaster's robots.txt bars AI training crawlers (ClaudeBot, GPTBot ...) and lets other
+# robots read its search and product pages; its terms allow a robot that names itself "bot" in its user agent when
+# it is used to decide what to buy from McMaster, not to copy its content into a competing database or compare its
+# prices with other sellers'. But mcmaster.com answers a browser that says it is GussetBot with an empty page (HTTP
+# 200, no content), and Gusset never hides that it is a robot. So this catalog searches the web instead
+# (search = "web"): the agent reads a web search engine's results for mcmaster.com and never loads McMaster's pages.
+# The user opens a result in Gusset's browser (or drops it in through McMaster's API) as before. The results stay in
+# memory only (McMaster's data stays out of global caches) and carry no prices.
+name = "McMaster-Carr"
+kind = "agentic"
+vendor = "mcmaster"
+search = "web"
+description = "McMaster-Carr's catalog, found by an agent through a web search of mcmaster.com when you press Enter"
+order = 30
+max_pages = 3
+results = 8
+prompt = '''
+McMaster-Carr's product pages are addressed by part number (four or five digits, a letter, one to four digits, such
+as 5972K91 or 91290A115), and their search-result titles name the product and the specs that tell it apart. Search
+mcmaster.com for the user's search with McMaster's own words (e.g. "ball bearing" rather than "608 bearing", plus the
+size: "8 mm shaft 22 mm OD"). Report the parts whose results show their part number, with a short title in
+McMaster's words and the specs from the result (e.g. "Ball bearing, sealed, 8 mm shaft, 22 mm OD, 7 mm wide"). Leave
+prices out.
+'''

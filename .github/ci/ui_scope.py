@@ -30,7 +30,8 @@ SOURCE_AREAS = (
     (BRIDGE + MOCK + ASSEMBLY, ("app/bridge_panels.py",)),
     (BRIDGE, ("bridge/", "data/bridge.toml", "data/mechanics.toml")),
     (CATALOG + PART_IMPORT + VENDOR, ("app/components_panel.py",)),
-    (CATALOG, ("catalog/", "data/catalog.toml", "data/catalog_index.json")),
+    (CATALOG, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
+    (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
     (DFM + MOCK + ASSEMBLY + MAKERS, ("app/panels.py",)),
     (DFM + MAKERS + PART_IMPORT, ("processes/", "makers/")),
@@ -53,7 +54,7 @@ def ui_probes(path: str) -> frozenset[str]:
         name = path.removeprefix("tests/ui/")
         return frozenset(TEST_AREAS.get(name, ALL_UI_PROBES))
     if path == "tests/fake_claude.py":
-        return frozenset(TASKS + FIRST_RUN + MOCK)
+        return frozenset(TASKS + FIRST_RUN + MOCK + CATALOG)
     if path == "tests/conftest.py" or path.startswith(("tests/fixtures/", "examples/")):
         return ALL_UI_PROBES
     if path in {".python-version", "uv.lock", "pyproject.toml", ".github/workflows/ci.yml",

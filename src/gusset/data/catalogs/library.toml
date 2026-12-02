@@ -1,0 +1,5 @@
+# My library: the user's own STEP parts across projects, searched offline as the user types.
+name = "My library"
+kind = "library"
+description = "Your own STEP parts, shared by your projects"
+order = 20

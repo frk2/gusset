@@ -11,77 +11,39 @@ reading of the page or its DOM, no automated clicks or navigation. What it does:
   hands it to the import (part number from the page URL and the file name, one confirm dialog);
   anything else is cancelled with a note.
 
-Tests: ``GUSSET_BROWSER_REWRITE="<the vendor's site>=http://127.0.0.1:8000"`` serves the vendor's
-pages from a local stand-in, and ``GUSSET_BROWSER_BLOCK="mcmaster.com"`` blocks (and records) any
-request to those hosts, so no test reaches McMaster.
+Tests: ``GUSSET_BROWSER_REWRITE`` and ``GUSSET_BROWSER_BLOCK`` (``gusset.webguard``) serve the vendor's
+pages from a local stand-in and block any request to McMaster.
 """
 
 from __future__ import annotations
 
 import html
-import os
 import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, QUrl, Signal
+from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWebEngineCore import (
     QWebEngineDownloadRequest,
     QWebEnginePage,
     QWebEngineProfile,
-    QWebEngineUrlRequestInterceptor,
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from ..vendors.base import Vendor
+from ..webguard import BLOCKED, blocked_hosts, from_browser, make_guard, to_browser  # noqa: F401 - tests read BLOCKED
 from .panels import MUTE
 from .theme import ACCENT, BORDER, CHROME, DISABLED, ERROR, OK, SURFACE_ALT
 
 STEP_SUFFIXES = (".step", ".stp")
 _PROFILES: dict[str, QWebEngineProfile] = {}
-BLOCKED: list[str] = []  # requests the test guard blocked
-
-
-def _rewrites() -> list[tuple[str, str]]:
-    out = []
-    for pair in filter(None, (os.environ.get("GUSSET_BROWSER_REWRITE") or "").split(",")):
-        real, _, local = pair.partition("=")
-        if real and local:
-            out.append((real.rstrip("/"), local.rstrip("/")))
-    return out
 
 
 def _encoded(url: QUrl) -> str:
     return bytes(url.toEncoded()).decode("ascii", "replace")
-
-
-def to_browser(url: str) -> str:
-    for real, local in _rewrites():
-        if url.startswith(real):
-            return local + url[len(real):]
-    return url
-
-
-def from_browser(url: str) -> str:
-    for real, local in _rewrites():
-        if url.startswith(local):
-            return real + url[len(local):]
-    return url
-
-
-class _Guard(QWebEngineUrlRequestInterceptor):
-    def __init__(self, hosts: list[str], parent: QObject | None = None):
-        super().__init__(parent)
-        self.hosts = [h.lower() for h in hosts]
-
-    def interceptRequest(self, info) -> None:  # noqa: N802 - Qt override
-        host = info.requestUrl().host().lower()
-        if any(host == h or host.endswith("." + h) for h in self.hosts):
-            BLOCKED.append(info.requestUrl().toString())
-            info.block(True)
 
 
 def profile_for(vendor_id: str) -> QWebEngineProfile:
@@ -98,9 +60,9 @@ def profile_for(vendor_id: str) -> QWebEngineProfile:
     prof.setPersistentStoragePath(str(root / "storage"))
     prof.setCachePath(str(root / "cache"))
     prof.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
-    blocked = [h for h in (os.environ.get("GUSSET_BROWSER_BLOCK") or "").split(",") if h.strip()]
+    blocked = blocked_hosts()
     if blocked:
-        prof._guard = _Guard(blocked, prof)  # keep a reference
+        prof._guard = make_guard(blocked, prof)  # keep a reference
         prof.setUrlRequestInterceptor(prof._guard)
     _PROFILES[vendor_id] = prof
     return prof

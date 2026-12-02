@@ -105,10 +105,10 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     panel.search_box.setText("6215-2RS bearing 75 mm bore")
     panel.run_search()
     # nothing close (ISO 15 stops at 50 mm): said plainly, the nearest bore first, McMaster leads
-    assert "Not in the built-in catalog: search McMaster in Gusset" in panel.empty.text()
+    assert "Not in the built-in catalog: press Enter to search McMaster-Carr" in panel.empty.text()
     assert panel.rows[0].result["specs"]["bore"] == 50 and panel.rows[0].result["far"].startswith("bore 75 mm")
     order = assert_panel_reflows(panel)
-    assert order.index("vendor:mcmaster") < order.index("builtin"), order
+    assert order.index("catalog:mcmaster") < order.index("vendor:mcmaster") < order.index("builtin"), order
     assert f"background:{theme.ACCENT}" in panel.mcmaster_button.styleSheet()  # the primary (filled) style
     capture_window(w, w.viewer, evidence_dir / "ui-components-not-in-catalog.png")
     # narrow: the same, reflowed
@@ -218,3 +218,95 @@ def test_import_dialog_my_library_and_downloads(qtbot, plate_project, my_library
     qtbot.waitUntil(lambda: getattr(w, "last_import", None) is not None, timeout=60000)
     assert w.last_import["component"].startswith("new_bushing")
     panel.set_watch_downloads(False, save=False)
+
+
+@pytest.mark.pr_ui
+def test_catalog_groups_in_order_with_a_user_catalog(qtbot, my_library):
+    """The panel alone: one group per catalog in their order; a user catalog's hits drop in or open; the agentic
+    one waits for Enter."""
+    from gusset.app.components_panel import ComponentsPanel
+    from gusset.catalog import sources
+
+    sources.save("shop_bin", {"name": "Shop bin", "kind": "local", "part": [
+        {"title": "Skate bearing", "component": "deep_groove", "size": "608", "keywords": ["bearing"]},
+        {"title": "Mystery bearing", "url": "https://example.com/m"}]})
+    panel = ComponentsPanel()
+    qtbot.addWidget(panel)
+    panel.search_box.setText("bearing")
+    panel.run_search()
+    assert [n for n in panel.order_default if n == "builtin" or n.startswith("catalog:")] == [
+        "builtin", "catalog:library", "catalog:mcmaster", "catalog:shop_bin"]
+    rows = panel.hit_rows("shop_bin")
+    assert [r.hit["title"] for r in rows] == ["Skate bearing", "Mystery bearing"]  # a tie keeps the catalog's order
+    assert rows[1].drop.isHidden() and not rows[1].open.isHidden()  # only a page: opened, not dropped in
+    with qtbot.waitSignal(panel.hitDropRequested) as drop:
+        rows[0].drop.click()
+    assert drop.args[0]["drop"] == {"entry": "deep_groove", "size": "608", "choices": {}}
+    mc = panel.catalog_groups["mcmaster"]
+    assert not mc.running and panel.hit_rows("mcmaster") == [] and "Press Enter" in mc.status.text()
+
+
+def test_catalogs_search_at_once_grouped_with_drop_in_and_open(qtbot, plate_project, my_library, fake_cli,
+                                                              standin_mcmaster, evidence_dir, monkeypatch):
+    """Every catalog searches the box's text, each in its own group: the offline ones as the user types (the
+    built-in parametric catalog, My library, a catalog the agent added to the user's folder), the agentic one
+    (McMaster-Carr: a search agent, the mock CLI here) on Enter. A hit drops in the way its catalog says, or opens
+    its exact product page in Gusset's browser (the stand-in site)."""
+    from gusset.catalog import agentic, sources
+
+    agentic.clear_cache()
+    sources.save("shop_bin", {"name": "Shop bin", "kind": "local", "description": "What is in the drawer", "part": [
+        {"title": "Skate bearing from the drawer", "component": "deep_groove", "size": "608",
+         "choices": {"seal": "2RS"}, "keywords": ["bearing", "skate"], "part_number": "BIN-608"},
+        {"title": "Mystery sleeve bearing", "url": "https://example.com/sleeve", "keywords": ["bearing"]}]})
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
+    panel = w.components
+    w.show_components()
+    panel.search_box.setText("sleeve bearing")
+    panel.run_search()
+    order = assert_panel_reflows(panel)
+    assert order.index("builtin") < order.index("catalog:library") < order.index("catalog:mcmaster") \
+        < order.index("catalog:shop_bin"), order
+    assert panel.builtin_header.text() == "BD_WAREHOUSE · BUILT-IN · PARAMETRIC · OFFLINE"
+    bin_rows = panel.hit_rows("shop_bin")
+    assert [r.hit["title"] for r in bin_rows] == ["Mystery sleeve bearing", "Skate bearing from the drawer"]
+    assert not bin_rows[0].drop.isVisible() and bin_rows[0].open.isVisible()  # only a page: opened
+    assert bin_rows[1].drop.isVisible() and not bin_rows[1].open.isVisible()
+    mc = panel.catalog_groups["mcmaster"]
+    assert mc.header.text() == "MCMASTER-CARR · AGENTIC · PRESS ENTER" and panel.hit_rows("mcmaster") == []
+    assert "Press Enter to search McMaster-Carr" in mc.status.text()
+    # Enter: the agentic catalog runs in the background while the panel stays live
+    qtbot.keyClick(panel.search_box, Qt.Key.Key_Return)
+    assert mc.running and "searching McMaster-Carr" in mc.status.text() and mc.search_button.text() == "Stop"
+    qtbot.waitUntil(lambda: bool(panel.hit_rows("mcmaster")), timeout=90000)
+    hit = panel.hit_rows("mcmaster")[0]
+    assert hit.hit["part_number"] == "12345A678" and hit.hit["url"] == "https://www.mcmaster.com/12345A678/"
+    assert "1 part for “sleeve bearing”" in mc.status.text() and not mc.running
+    assert hit.open.isVisible() and not hit.drop.isVisible()  # no McMaster API here: opened, not dropped in
+    assert_panel_reflows(panel)
+    capture_window(w, w.viewer, evidence_dir / "ui-catalogs-grouped.png")
+    # Open: the exact product page in Gusset's browser, where the user downloads the STEP (the browser itself
+    # loading pages is test_vendor_browser.py's; no Qt WebEngine here, so this probe leaves no GL state behind)
+    opened_pages = []
+    w.open_vendor_browser = lambda vendor, **kw: opened_pages.append((vendor, kw))  # the window's own, recorded
+    hit.open.click()
+    del w.open_vendor_browser  # the real method again (only this instance attribute was set)
+    assert opened_pages == [("mcmaster", {"url": "https://www.mcmaster.com/12345A678/"})]
+    from gusset.vendors.base import VendorError
+
+    with pytest.raises(VendorError, match="not a page of McMaster-Carr"):
+        w.open_vendor_browser("mcmaster", url="https://example.com/12345A678/")
+    assert "mcmaster" not in w.vendor_browsers
+    # Drop in from the user's catalog: its built-in entry, with the seals the catalog chose
+    w.last_placed = None
+    panel.hit_rows("shop_bin")[1].drop.click()
+    qtbot.waitUntil(lambda: getattr(w, "last_placed", None) is not None, timeout=60000)
+    assert w.last_placed["component"] == "bearing_608_2rs", w.last_placed
+    # the agent adds a catalog to the user's folder: the panel shows it without a restart
+    sources.save("pumps", {"name": "Pumps", "kind": "local", "part": [
+        {"title": "Gear pump, 12 V", "url": "https://example.com/pump", "keywords": ["pump"]}]})
+    qtbot.waitUntil(lambda: "pumps" in panel.catalog_groups, timeout=10000)
+    panel.search_box.setText("pump")
+    panel.run_search()
+    assert [r.hit["title"] for r in panel.hit_rows("pumps")] == ["Gear pump, 12 V"]

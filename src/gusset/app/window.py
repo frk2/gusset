@@ -320,6 +320,8 @@ class MainWindow(QMainWindow):
         self.components.vendorSettingsRequested.connect(self.show_vendor_settings)
         self.components.refetchRequested.connect(self.refetch_model)
         self.components.unsubscribeRequested.connect(self.unsubscribe_vendor_part)
+        self.components.hitDropRequested.connect(self.drop_in_hit)
+        self.components.hitOpenRequested.connect(self.open_hit)
         self.vendor_browsers: dict[str, Any] = {}  # vendor id -> VendorBrowser (WebEngine loads on first use)
         self.vendor_docks: dict[str, QDockWidget] = {}
         self._vendor_parts: set[tuple[str, str, str]] | None = None
@@ -1037,7 +1039,7 @@ class MainWindow(QMainWindow):
             return
         self.components.set_target(pick, topology.label(pick))
 
-    def drop_in(self, entry_id: str, choices: dict[str, Any]) -> None:
+    def drop_in(self, entry_id: str, choices: dict[str, Any], size: str | None = None) -> None:
         """Drop a catalog entry, a My library entry ("lib:<name>") or a project component in, mated
         with the selected face when there is one (one history step)."""
         service = self.controller.service
@@ -1047,9 +1049,42 @@ class MainWindow(QMainWindow):
         target = ({"component": ref["component"], "topology": ref["topology"], "index": ref.get("index")}
                   if ref else None)
         self.viewer.clear_selection()
-        self.controller.run_async(service.place, entry_id, choices=choices or None, target=target,
+        self.controller.run_async(service.place, entry_id, size=size, choices=choices or None, target=target,
                                   busy="Dropping in…", on_done=self._on_placed)
         self.statusBar().showMessage(f"dropping in {entry_id}…", 6000)
+
+    def drop_in_hit(self, hit: dict[str, Any]) -> None:
+        """Drop in a part another catalog found, the way its catalog says (``drop``): a catalog or My library
+        entry, a STEP file (imported with the part's product page), or the vendor's API (which keeps it too)."""
+        drop = hit.get("drop") or {}
+        if drop.get("entry"):
+            self.drop_in(drop["entry"], drop.get("choices") or {}, drop.get("size"))
+        elif drop.get("step"):
+            prefill = {"vendor": hit.get("vendor") or "own", "part_number": hit.get("part_number"),
+                       "description": hit.get("title"), "page_url": hit.get("url"),
+                       "filename": Path(drop["step"]).name}
+            self.import_step_file(drop["step"], prefill={k: v for k, v in prefill.items() if v})
+        elif drop.get("vendor_cad") and hit.get("part_number"):
+            self.fetch_vendor_part(drop["vendor_cad"], hit["part_number"])
+
+    def open_hit(self, hit: dict[str, Any]) -> None:
+        """Open a part's exact product page: in Gusset's browser for a vendor it has (the STEP the user downloads
+        there comes in with that page), else in the user's own browser."""
+        url = hit.get("url")
+        if not url:
+            return
+        v = vendors.get(hit.get("vendor"))
+        if v is not None and "browse" in v.capabilities:
+            try:
+                self.open_vendor_browser(v.id, url=url)
+                return
+            except VendorError as exc:
+                self.statusBar().showMessage(str(exc), 8000)
+                return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl(url))  # the user's own browser (app/external.py routes it)
 
     def _on_placed(self, out: dict[str, Any]) -> None:
         self.last_placed = out
@@ -1118,13 +1153,22 @@ class MainWindow(QMainWindow):
         return service.root / ".gusset" / "staging" / "downloads" if service is not None else None
 
     def open_vendor_browser(self, vendor: str = "mcmaster", query: str | None = None,
-                            part_number: str | None = None) -> dict[str, Any]:
-        """Open the vendor in Gusset's browser at the search for ``query`` or a part's page (the user's
-        or the agent's request); the user browses and downloads there."""
+                            part_number: str | None = None, url: str | None = None) -> dict[str, Any]:
+        """Open the vendor in Gusset's browser at the search for ``query``, a part's page or a page of its site
+        (``url``: a catalog's hit; the user's or the agent's request); the user browses and downloads there."""
         v = vendors.require(vendor)
         if "browse" not in v.capabilities:
             raise VendorError(f"{v.name} has no browser page")
-        url = v.product_url(v.normalize(part_number)) if part_number else v.browse_url(query)
+        if url:
+            import urllib.parse
+
+            from ..webguard import host_in
+
+            parts = urllib.parse.urlsplit(url)
+            if parts.scheme != "https" or not host_in(parts.hostname, v.web_hosts):
+                raise VendorError(f"{url} is not a page of {v.name}")
+        else:
+            url = v.product_url(v.normalize(part_number)) if part_number else v.browse_url(query)
         browser = self.vendor_browsers.get(v.id)
         if browser is None:
             from .vendor_browser import VendorBrowser
@@ -2018,6 +2062,7 @@ class MainWindow(QMainWindow):
         self.controller.set_auto_apply(on)
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self.components.shutdown()
         for browser in self.vendor_browsers.values():
             browser.shutdown()
         self.animator.stop()

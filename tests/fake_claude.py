@@ -80,6 +80,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
     from mcp.client.stdio import StdioServerParameters
 
     config = json.loads(open(arg_value(argv, "--mcp-config"), encoding="utf-8").read())
+    if "catalog_browser" in config["mcpServers"]:
+        return await catalog_turn(argv, prompt, config["mcpServers"]["catalog_browser"], record)
     server = config["mcpServers"]["gusset"]
     params = StdioServerParameters(command=server["command"], args=server["args"], env=server.get("env"))
     calls = record.setdefault("tool_calls", [])
@@ -202,6 +204,58 @@ async def add_maker(call, prompt: str) -> str:
 
 CHECK_AFTER = {"add_joint": "check_assembly", "fasten": "check_assembly", "set_joint_value": "check_assembly",
                "lock_mock": "check_assembly", "apply_bridge": None, "set_maker": "dfm"}
+
+
+async def catalog_turn(argv: list[str], prompt: str, server: dict, record: dict) -> str:
+    """An agentic catalog's search (catalog/agentic.py): open the start page in the background browser, read its
+    links to product pages and report them; with search="web" (the CLI's WebSearch), report canned results, one
+    of them off the catalog's site. FAKE_CLAUDE_CATALOG=blank opens the stand-in's empty page instead, =orders a
+    page robots.txt disallows."""
+    import re
+
+    from mcp.client import Client
+    from mcp.client.stdio import StdioServerParameters
+
+    params = StdioServerParameters(command=server["command"], args=server["args"], env=server.get("env"))
+    calls = record.setdefault("tool_calls", [])
+    record["catalog"] = True
+    async with Client(params) as client:
+        record["tools"] = sorted(t.name for t in (await client.list_tools()).tools)
+
+        async def call(name: str, args: dict):
+            tid = f"toolu_{uuid.uuid4().hex[:12]}"
+            emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid,
+                                                                "name": f"mcp__catalog_browser__{name}", "input": args}]}})
+            result = await client.call_tool(name, args)
+            text = "\n".join(getattr(c, "text", "") for c in result.content)
+            data = result.structured_content if getattr(result, "structured_content", None) else text
+            calls.append({"tool": name, "args": args, "is_error": bool(result.is_error),
+                          "result": data if isinstance(data, dict) else text[:2000]})
+            emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid,
+                                                           "is_error": bool(result.is_error),
+                                                           "content": [{"type": "text", "text": text[:4000]}]}]}})
+            return (not result.is_error), data
+
+        if arg_value(argv, "--tools") == "WebSearch":
+            emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_web", "name": "WebSearch",
+                                                                "input": {"query": "site:mcmaster.com sleeve bearing"}}]}})
+            rows = [{"title": "Flanged sleeve bearing, 8 mm ID, 22 mm OD", "part_number": "12345a678"},
+                    {"title": "Not the catalog's site", "url": "https://example.com/12345A678/"}]
+        else:
+            start = re.search(r"Start page: (\S+)", prompt).group(1)
+            mode = os.environ.get("FAKE_CLAUDE_CATALOG", "")
+            if mode:
+                start = start.split("/", 3)[0] + "//" + start.split("/", 3)[2] + ("/blank/" if mode == "blank" else "/orders/")
+            ok, page = await call("open_page", {"url": start})
+            rows = []
+            if ok:
+                for link in page["links"]:
+                    m = re.search(r"/([0-9]{3,5}[A-Z][0-9]{1,4})/?$", link["url"])
+                    if m:
+                        rows.append({"title": link["text"], "part_number": m.group(1), "url": link["url"]})
+                record["page_title"] = page["title"]
+        ok, out = await call("report_results", {"results": rows})
+        return f"Reported {len(rows)} parts."
 
 
 async def shortcut(call, prompt: str) -> str:

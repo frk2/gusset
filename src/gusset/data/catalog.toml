@@ -35,6 +35,25 @@ designations = [
 # How many results catalog_search returns by default.
 limit = 10
 
+[agentic]
+# Agentic catalogs (data/catalogs/*.toml and the user's <config>/catalogs): an agent with a background
+# browser searches the catalog's site when the user presses Enter. These are the defaults a catalog
+# may change, and the caps no catalog may exceed. The browser says who it is (`user_agent` is added to
+# the browser's own), checks the site's robots.txt for it, opens only the catalog's hosts and at most
+# `max_pages` pages per search, and caches a search's results in memory for `cache_minutes`.
+max_pages = 4
+max_pages_cap = 10
+results = 8
+results_cap = 20
+timeout_s = 240
+timeout_cap_s = 900
+cache_minutes = 60
+settle_s = 2.5
+page_timeout_s = 45
+text_limit = 24000
+links_limit = 300
+user_agent = "GussetBot/{version} (+https://github.com/frk2/gusset)"
+
 [library]
 # My library: the user's own STEP parts and other vendors' parts (never McMaster's).
 # Linux: $XDG_DATA_HOME/gusset/library (~/.local/share/gusset/library); Windows: %APPDATA%\Gusset\library;

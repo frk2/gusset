@@ -1,0 +1,6 @@
+# Gusset's parametric library: bd_warehouse (Apache-2.0) and Gusset's own generators, searched offline as
+# the user types (data/catalog.toml and catalog_index.json). The user may rename, reorder or hide it.
+name = "bd_warehouse"
+kind = "builtin"
+description = "Built-in parametric parts: bd_warehouse and Gusset's own generators (bearings, screws, nuts, washers, inserts, motors, extrusions, gears, couplings, shafts, pipe), offline"
+order = 10

@@ -5,6 +5,8 @@
   the page.
 * API (customers McMaster has approved; Settings → Vendors → McMaster-Carr): lookup, price and the
   STEP of a known part number through ``McMasterApi``. No search: McMaster's API has none.
+* Catalog: the McMaster-Carr catalog (data/catalogs/mcmaster.toml) finds part numbers and product pages with
+  a web search of mcmaster.com; it never loads McMaster's pages.
 * Policy: McMaster's CAD may not be redistributed, so it stays in its project (git-ignored, never
   in My library, never cached outside the project); the agent may use the API tools when the user
   configured them, and never browses McMaster itself.

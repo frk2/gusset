@@ -1,5 +1,5 @@
-"""A local stand-in for a vendor's web pages, for the in-app browser tests (never McMaster's site):
-a search page, a product page with a "Download STEP" link, the STEP (served as an attachment
+"""A local stand-in for a vendor's web pages, for the in-app browser and the catalogs' background browser tests
+(never McMaster's site): a robots.txt, a page that is empty for robots, a search page, a product page with a "Download STEP" link, the STEP (served as an attachment
 whose name has no part number, so Gusset must read it from the page URL) and a PDF (not a STEP:
 the browser refuses it). Everything is generated here."""
 
@@ -20,6 +20,18 @@ main { padding: 14px 18px; max-width: 760px; }
 a.button { display: inline-block; background: #2f6fde; color: #fff; padding: 6px 12px; border-radius: 4px;
            text-decoration: none; margin-top: 8px; }
 table { border-collapse: collapse; margin-top: 8px; } td { border: 1px solid #e3ded4; padding: 4px 10px; }
+"""
+
+
+ROBOTS = """User-agent: ClaudeBot
+User-agent: GPTBot
+Disallow: /
+
+User-agent: *
+Allow: /*.css
+Disallow: /orders
+Disallow: /?
+Disallow: /_
 """
 
 
@@ -65,6 +77,10 @@ class StandinSite:
                             "<a class='button' href='/cad/12345A678/bushing.STEP'>Download 3-D STEP</a> "
                             "<a class='button' href='/cad/12345A678/drawing.pdf'>Download PDF drawing</a>")
                     return self._send(200, _page("12345A678 Flanged Sleeve Bearing", body))
+                if path == "/robots.txt":  # like McMaster's: training crawlers barred, the rest kept off a few paths
+                    return self._send(200, ROBOTS.encode(), "text/plain")
+                if path.rstrip("/") == "/blank":  # what a site that serves robots nothing answers
+                    return self._send(200, b"", "text/html")
                 if path == "/":
                     return self._send(200, _page("Stand-in vendor", "<p>Search for a part.</p>"))
                 query = path.strip("/")

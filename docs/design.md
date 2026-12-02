@@ -25,7 +25,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
 | No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, Import STEP, Undo/Redo, Revert to and settings stay direct. Decided with Faraz on 2026-11-30; see "UI shortcuts". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
-| Catalog | Built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators) and vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. The agent never browses a vendor's site. See "Vendors" and "McMaster-Carr rules". |
+| Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
 | License | GPL-3.0-or-later (decided 2026-11-29 with the gmsh question): releases bundle gmsh (GPL-2.0-or-later) and carry their source. See `docs/licenses.md`. |
 
@@ -521,8 +521,9 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   needs no entry. Drop in copies the entry into the
   project.
 - **Components panel** (Ctrl+Shift+K, Insert ▸ Components; docked with the agent panel): the search
-  box, BUILT-IN · PARAMETRIC · OFFLINE (rows with specs, a choice and Drop in, the top result's order
-  term), a section per registered vendor (MCMASTER-CARR · IN-APP BROWSER [· API]: "Search in Gusset ↗",
+  box, one group per catalog in the catalogs' order (see "Catalogs" below): BD_WAREHOUSE · BUILT-IN ·
+  PARAMETRIC · OFFLINE (rows with specs, a choice and Drop in, the top result's order term), MY LIBRARY ·
+  OFFLINE, MCMASTER-CARR · AGENTIC · PRESS ENTER and the user's catalogs; then a section per registered vendor (MCMASTER-CARR · IN-APP BROWSER [· API]: "Search in Gusset ↗",
   the API status with Settings…, Get STEP by part number when the API is configured, a vendor's own
   search results when its API searches; notices to re-fetch a missing vendor model or release an API
   subscription), STEP FILES (the drop zone, Choose STEP file…, the Downloads opt-in), IN THIS PROJECT (imported
@@ -530,13 +531,44 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   tree shows each component's source ("catalog · 6000-2RS · order: McMaster …", "McMaster 91290A115 ·
   your download, this project only", "own part · STEP"); the BOM lists the generator, vendor and part
   number and the order reference.
-- **Agent**: `catalog_search` (with each vendor's search term, what it can do now, and an API search's
-  results), `place`, `import_step`, `import_part_step`, `component_frames`, `my_library`, `vendor_lookup`,
+- **Agent**: `catalog_search` (with each vendor's search term, what it can do now, an API search's
+  results, the user's local catalogs' hits and how to run each agentic catalog; `catalog=<id>` searches one
+  catalog, running an agentic one), `catalogs`, `catalog_save`, `catalog_remove`, `place`, `import_step`, `import_part_step`, `component_frames`, `my_library`, `vendor_lookup`,
   `vendor_fetch_cad`, `vendor_browse`. The prompt says bought parts come from the catalog (never model
-  one), that a part the user designed elsewhere is `import_part_step` (ask how it is made), how drop in mates, and the vendor rules: never browse or fetch a vendor's site; with a part
-  number and a configured API use vendor_lookup/vendor_fetch_cad; otherwise give the search term and
-  offer the in-app browser (vendor_browse only once the user agrees). The CLI runs with no built-in tools
-  (`--tools ""`), so it cannot fetch a page at all. The agent's replies about
+  one), that a part the user designed elsewhere is `import_part_step` (ask how it is made), how drop in mates, and the vendor rules: never fetch a vendor's site outside `catalog_search(catalog=...)`; with a part
+  number and a configured API use vendor_lookup/vendor_fetch_cad; otherwise offer the part's page in the in-app
+  browser (vendor_browse only once the user agrees). The CLI runs with no built-in tools
+  (`--tools ""`), so it cannot fetch a page at all; an agentic catalog's search is a separate agent turn
+  with only its own tools (below).
+- **Catalogs** (`catalog/sources.py`, decided 2026-11-30). A catalog is data, never code: Gusset's in
+  `data/catalogs/*.toml` (`builtin`: the parametric library; `library`: My library; `mcmaster`), the user's in
+  `<config>/catalogs/<id>.toml`, so an update never overwrites them. The agent adds one or customizes one when
+  the user asks (`catalog_save`): for a built-in id the user's file holds only the changes, laid over Gusset's
+  definition (`enabled = false` hides it; `catalog_remove` restores it); any other id is a new catalog. Kinds:
+  `local` (a `[[part]]` list searched offline as the user types; a part drops in from a built-in catalog entry
+  (`component`, `size`, `choices`) or a STEP file next to it (`step`), or is only opened (`url`)) and `agentic`
+  (a search prompt for an agent: runs on Enter). Every hit carries its exact product page (`url`) and how it drops
+  in: a catalog or My library entry, a STEP import with the page kept as `[source] url`, or the vendor's API
+  (`vendor_fetch_cad`, which keeps it too); a hit that cannot drop in shows Open ↗, which opens the page in
+  Gusset's browser for a vendor it has (the STEP the user downloads there comes in with that page), else in the
+  user's browser. The panel reloads the catalogs when the user's folder changes. A broken user file shows its
+  error in `catalogs` and never hides a built-in catalog.
+- **Agentic catalogs** (`catalog/agentic.py`). Enter runs every agentic catalog at once, each on a thread: one
+  headless turn of the user's `claude` CLI (`-p`, stream-json, `--strict-mcp-config`, `--no-session-persistence`,
+  `--permission-mode dontAsk`, no `ANTHROPIC_API_KEY`) whose only tools are the catalog's. The group shows what
+  the agent reads, the seconds, Stop, then the parts or why there are none (the agent's last line and the tools'
+  refusals). A new search stops the one before it; results stay in memory for `cache_minutes` (never on disk).
+  Two ways to search (`search`), with defaults and caps in `data/catalog.toml [agentic]`:
+  - `browser`: Gusset's background browser (`catalog/browser_server.py`, an MCP server with an offscreen Qt
+    WebEngine page and an off-the-record profile): `open_page` (title, text and the site's links), `page_text`,
+    `report_results`. It opens only the catalog's `hosts`, at most `max_pages` pages, never downloads, keeps
+    the page on the site (main-frame navigation elsewhere is refused), says who it is (`GussetBot/<version>`
+    added to the user agent) and keeps to the site's robots.txt for GussetBot (`catalog/robots.py`, RFC 9309:
+    longest match, `*` and `$`; Python's `urllib.robotparser` reads `Disallow: /?` as `Disallow: /`). An empty page
+    is reported at once: some sites send robots nothing.
+  - `web`: the CLI's WebSearch limited to the catalog's site, plus `report_results`; no browser starts and the
+    agent never loads the site's pages. For a site that serves robots nothing.
+  Reported parts must be on the catalog's hosts (a part number alone becomes the vendor's product page). The agent's replies about
   bridge variants give the recommendation and reasons (the cards are the comparison), and the agent
   panel renders a Markdown table as a no-wrap table when it fits, or a list when the panel is narrow.
 
@@ -599,7 +631,16 @@ Researched 2026-11-29 (https://www.mcmaster.com/help/api/, updated 11/13/25, and
   endpoint: lookup is by part number only. Subscriptions and CAD downloads are rate-limited, with
   daily add caps per user. API data is for use within the customer's company only.
 
-Therefore McMaster is a built-in vendor reached two ways, and the agent never scrapes:
+Re-checked 2026-11-30 (robots.txt and the terms): the robots.txt opens "McMaster-Carr content may not be used to
+train or fine-tune artificial intelligence" and bars only training crawlers (ClaudeBot, GPTBot, Google-Extended …);
+other robots may read search and product pages (`*` keeps them off orders, account, `/catalog/`, query URLs and
+PDFs). The terms (Prohibited Uses (iii)) allow a robot "identified as a 'robot' or 'bot' in the user agent name"
+that does not reproduce or commercially exploit the content, build a competing database or compare prices with
+competitors, and limit use to deciding whether to buy from McMaster; (iv) bars AI training with the content. But
+mcmaster.com answers a browser that says it is GussetBot with HTTP 200 and an empty page, and Gusset never hides
+that it is a robot.
+
+Therefore McMaster is a built-in vendor reached three ways, and nothing of Gusset reads McMaster's own pages:
 
 1. **In-app browser (the user searches).** "Search in Gusset ↗" in the Components panel, or the agent's
    `vendor_browse` once the user agrees, opens mcmaster.com in Gusset's browser at the search for the
@@ -617,11 +658,17 @@ Therefore McMaster is a built-in vendor reached two ways, and the agent never sc
    cap); after a 429 or a limit message no request at all until the backoff has passed (Retry-After,
    else a base that doubles, `data/vendors.toml`); one re-login after a 401 is the only retry. Without
    credentials the agent gives the search term and offers the in-app browser.
+3. **The McMaster-Carr catalog (agentic, `data/catalogs/mcmaster.toml`, `search = "web"`).** On Enter (or the
+   agent's `catalog_search(catalog="mcmaster")`) a search agent runs web searches limited to mcmaster.com and
+   reports parts with their part number and product page (`vendors.toml` `product_url`). It never loads
+   McMaster's pages; the user opens a result in the in-app browser (1) or drops it in through the API (2). The
+   results are for the user's own search, kept in memory only, with no prices.
 
 McMaster's CAD stays in its project: git-ignored, never in My library or a cache outside the project;
 the API data stays in the project too. McMaster's URLs are data (`data/vendors.toml`), and only two
 modules reach McMaster: `vendors/mcmaster_api.py` (the API) and `app/vendor_browser.py` (the user's
-browsing). Tests use a mock API with client-certificate TLS and a local stand-in site, a guard fails
+browsing). The background browser of agentic catalogs (`catalog/browser_server.py`) could reach a catalog's
+hosts, but McMaster's catalog does not use it (`search = "web"`). Tests use a mock API with client-certificate TLS and a local stand-in site, a guard fails
 any lookup of mcmaster.com, and the browser blocks McMaster's hosts in tests. Library parts may carry
 a McMaster search term or part number as plain text for ordering.
 

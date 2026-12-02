@@ -1102,9 +1102,10 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   the rest of the assembly one see-through grey and not pickable (the Assembly slider, 15 % by default), and
   the change balloons. Overlay (after, added green, removed red and see-through), Side by side, Before
   and After (Space flips them; Esc exits). In Versions, pick any two versions in the top bar. Versions
-  and task diffs share the same viewport and short, opaque callouts. A version comparison shows one
-  measured caption per change group. A task shows one caption per report note, or `?` and the measured
-  change when no note matches. Balloons move away from crowded points with arrows back to the change.
+  and task diffs share the same viewport and opaque callouts. A version comparison shows one
+  measured caption per change group. A task shows the full text of each report note, or `?` and the measured
+  change when no note matches. Captions for the same part share one wrapping balloon. Balloons move away from
+  crowded points with arrows back to each changed feature, including every hole in a repeated pattern.
   Mark up works on the diff: marks pick faces of the part's shown build. Clicking a report picture
   opens that part's diff straight into markup.
 - **The whole-task diff** (`taskdiff.py`, `ViewerCore.set_diff` with `bodies`). `propose_task` also compares the
@@ -1119,8 +1120,9 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   them), then the notes left in order, else "?" (Unexplained when the agent wrote
   assembly notes). Components are diffed like parts. **Diff** (the card or the Tasks tab) shows every
   part the task touched where the assembly puts it, with its own diff colouring and a dashed outline naming it (its versions once applied), the instances added (green), removed (red) or moved (in
-  place; Before shows where they were, the overlay a see-through red where a move is far), numbered callouts at
-  the matching assembly changes, and the rest of the assembly dimmed (the Assembly slider). Overlay, Before and
+  place; Before shows where they were, the overlay a see-through red where a move is far), numbered callouts
+  with arrows to every matching assembly change and every instance of a new part, and the rest of the assembly
+  dimmed (the Assembly slider). Overlay, Before and
   After (Space); side by side is for one part. The viewer has no inner sidebar or part navigation.
   Open a specific part's diff from its View diff link in the report. Marks pick the diffed parts' faces.
   `render_view(diff="T-n")` draws it in the app and the standalone server (`python -m gusset.render PROJECT --task T-n`).

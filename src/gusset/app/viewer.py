@@ -361,7 +361,7 @@ class ViewerCore:
 
         One part: ``part`` (its own items are hidden), ``placement`` (a placement list; default: where the scene
         shows the part, else its origin), BREP paths ``before``, ``after``, ``added`` and ``removed``, ``pins``
-        [{label, point (part coordinates), unexplained, side, text}] and ``provenance`` for the part's finish.
+        [{label, point, points (part coordinates), unexplained, side, text}] and ``provenance`` for the part's finish.
         A whole task (``taskdiff.task_spec``): ``bodies``, each like one part with its ``instance``, ``placement``,
         ``kind`` and ``label`` (drawn with a dashed outline), ``pins`` in world coordinates (the assembly's
         changes), and ``hide`` and ``hide_sources``, the scene's instances the diff draws itself.
@@ -509,7 +509,7 @@ class ViewerCore:
             change("removed", trsf, 0.45)
         for pin in spec.get("pins") or []:
             where = before_trsf if (mode == "side" and pin.get("side") == "removed") else trsf
-            self._pin(pin, where, captions)
+            self._pin(pin, where, captions, part or None)
         from OCP.Bnd import Bnd_Box
 
         mine = Bnd_Box()
@@ -554,17 +554,18 @@ class ViewerCore:
         material.SetColor(_color(DIFF_CONTEXT))
         return material
 
-    def _pin(self, pin: dict[str, Any], where, captions: bool) -> None:
-        """A numbered callout at a model point, drawn on top of the geometry."""
+    def _pin(self, pin: dict[str, Any], where, captions: bool, part: str | None = None) -> None:
+        """Add a note and its targets to the part's balloon, or draw one numbered thumbnail pin."""
         from OCP.AIS import AIS_TextLabel
         from OCP.Aspect import Aspect_TODT_SUBTITLE
         from OCP.gp import gp_Pnt
         from OCP.TCollection import TCollection_ExtendedString
 
-        p = gp_Pnt(*[float(v) for v in pin["point"]]).Transformed(where)
         if captions:
-            self.diff_callouts.add(pin, p)
+            points = [gp_Pnt(*p).Transformed(where) for p in pin.get("points") or [pin["point"]]]
+            self.diff_callouts.add(part or pin.get("part"), pin, points)
             return
+        p = gp_Pnt(*[float(v) for v in pin["point"]]).Transformed(where)
         label = str(pin["label"])
         ais = AIS_TextLabel()
         ais.SetText(TCollection_ExtendedString(f" {label} ", True))

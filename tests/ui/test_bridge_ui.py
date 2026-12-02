@@ -2,12 +2,12 @@
 variant in a task the user approves), undo and redo, and parts that are not in the assembly kept out of
 the assembly view (mock CLI drives the agent turns)."""
 
-import hashlib
 import shutil
 
 import pytest
 
 from gusset.app.capture import capture_window
+from gusset.tasks import project_files
 from tests.conftest import read_log
 from tests.ui.helpers import approve_task, click_point, open_window
 
@@ -37,8 +37,7 @@ PROMPT = "hold this bearing 58 mm above the plate; it has to be stiff"
 
 
 def snapshot(root):
-    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*")
-            if p.is_file() and ".gusset" not in p.parts and "exports" not in p.parts}
+    return project_files(root)  # the project's files: not .gusset/, exports/ or the task records in tasks/
 
 
 def select_bearing_and_plate_top(w):

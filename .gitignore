@@ -10,3 +10,5 @@ target/
 .pytest_cache/
 .ruff_cache/
 examples/*/exports/
+# tasks made while trying an example locally; a user's own project commits its tasks/
+examples/*/tasks/

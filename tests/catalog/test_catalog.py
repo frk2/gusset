@@ -5,7 +5,6 @@ and no McMaster network access outside the in-app browser and the API client."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import tomllib
@@ -19,6 +18,7 @@ from gusset.catalog.search import search
 from gusset.kernel.client import KernelClient
 from gusset.provenance import parse_bought
 from gusset.service import ProjectService, ServiceError
+from gusset.tasks import project_files
 from gusset.vendors import mcmaster
 from tests.conftest import REPO
 
@@ -202,8 +202,7 @@ def service(plate_project, my_library):
 
 
 def _snapshot(root: Path) -> dict[str, str]:
-    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*")
-            if p.is_file() and ".gusset" not in p.parts and "exports" not in p.parts}
+    return project_files(root)  # the project's files: not .gusset/, exports/ or the task records in tasks/
 
 
 def _face(service, inst, kind, **want):

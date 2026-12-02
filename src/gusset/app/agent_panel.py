@@ -307,7 +307,7 @@ class AgentPanel(QWidget):
         self.transcript.setOpenLinks(False)  # tool and task links are handled here; others open outside
         self.transcript.anchorClicked.connect(self._on_link)
         self.transcript.reviewAction.connect(self.taskAction)
-        self.task_root: Path | None = None  # .gusset/tasks of the open project (the cards' pictures)
+        self.task_root: Path | None = None  # tasks/ of the open project (the cards' pictures)
 
         self.chips = ChipArea()
         self.chips.setObjectName("chips")

@@ -415,9 +415,9 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
 
 def load_spec(root: Path, task_id: str, rev: int | None = None) -> dict[str, Any]:
     """``task_spec`` for a task of the project at ``root`` read from its folder (no app needed: the render CLI)."""
-    from .tasks import TASKS_DIR
+    from .tasks import tasks_dir
 
-    d = Path(root) / TASKS_DIR / task_id
+    d = tasks_dir(Path(root)) / task_id
     try:
         task = json.loads((d / "task.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:

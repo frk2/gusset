@@ -33,6 +33,7 @@ from ..agent.prompt import ADD_MAKER_PREFIX, compose_add_maker, compose_feedback
 from ..assembly import joins, pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
+from ..tasks import TASKS_DIR
 from ..vendors.base import ORIGIN_IN_APP, VendorError
 from ..versions import version_spec
 from . import motion
@@ -1664,7 +1665,7 @@ class MainWindow(QMainWindow):
 
     def _task_root(self) -> Path | None:
         service = self.controller.project_service
-        return service.root / ".gusset" / "tasks" if service else None
+        return service.root / TASKS_DIR if service else None
 
     def _refresh_tasks(self, select: str | None = None) -> None:
         tasks = self.controller.tasks

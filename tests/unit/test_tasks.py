@@ -3,7 +3,7 @@
 import pytest
 
 from gusset.service import ProjectService
-from gusset.tasks import TaskError, TaskManager, diff_view, is_mutating, what_changed
+from gusset.tasks import TaskError, TaskManager, diff_view, is_mutating, project_files, tasks_dir, what_changed
 from tests.fake_claude import PLATE_CODE
 
 
@@ -100,6 +100,42 @@ def test_edit_is_staged_until_applied(setup, demo_project):
     assert b"sm.hole(8.5" in (demo_project / "parts" / "bracket.py").read_bytes()
     service.redo()
     assert tasks.get("T-1")["status"] == "applied"
+
+
+def test_task_records_are_part_of_the_project(setup, demo_project):
+    """A task's record lives in the project's tasks/ folder (it goes with the project), never in its sandbox, its
+    base or the files a task changes."""
+    service, tasks = setup
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    record = demo_project / "tasks" / "T-1" / "task.json"
+    assert tasks.dir == demo_project / "tasks" and record.is_file()
+    assert not (demo_project / ".gusset" / "tasks").exists()
+    assert not (sb.root / "tasks").exists() and not any(f.startswith("tasks/") for f in tasks.get("T-1")["base"])
+    bigger_hole(sb)
+    tasks.propose(changes=[{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"}])
+    assert {"r1-bracket-after.brep", "task.json"} <= {p.name for p in record.parent.iterdir()}
+    tasks.end_turn()
+    assert tasks.apply("T-1")["files"] == ["parts/bracket.py"]
+    assert not any(f.startswith("tasks/") for f in project_files(demo_project))
+    assert all(not f["path"].startswith("tasks/") for f in service.history.steps()[-1]["files"])
+    tasks.turn_active = True
+    tasks.ensure_open()  # the second task does not see the first one's record as a change
+    assert tasks.changed_files() == []
+
+
+def test_records_kept_in_the_old_place_move_into_the_project(kernel, demo_project):
+    old = demo_project / ".gusset" / "tasks"
+    (old / "T-1").mkdir(parents=True)
+    (old / "T-1" / "task.json").write_text('{"id": "T-1", "n": 1, "title": "Old", "status": "applied", '
+                                           '"revisions": []}', encoding="utf-8")
+    (old / "T-1" / "r1-bracket-after.brep").write_bytes(b"brep")
+    (old / "markup-pending.png").write_bytes(b"png")
+    assert tasks_dir(demo_project) == old  # read-only callers (the render CLI) read the old place until it moves
+    tasks = TaskManager(ProjectService(demo_project, kernel))
+    assert [t["title"] for t in tasks.tasks()] == ["Old"] and not old.exists()
+    assert (demo_project / "tasks" / "T-1" / "r1-bracket-after.brep").read_bytes() == b"brep"
+    assert tasks_dir(demo_project) == demo_project / "tasks"
 
 
 def test_revert_to_a_task_takes_later_tasks_back_as_one_step(setup, demo_project):
@@ -213,7 +249,7 @@ def test_marks_sent_before_a_task_go_with_it(setup):
     bigger_hole(tasks.ensure_open())
     task = tasks.get("T-1")
     assert task["request_markup"]["note"] == "make this hole bigger" and task["request_markup"]["image"] == "r0-markup.png"
-    assert tasks.markup_image("T-1") == b"png" and not (tasks.dir / "markup-pending.png").exists()
+    assert tasks.markup_image("T-1") == b"png" and not tasks.pending_path.exists()
     rev = tasks.propose(changes=[{"part": "bracket", "what": "Ø8.5 → Ø10.5"}])
     assert rev["checks"]["marks_open"] == ["A"]  # no change named mark A
 

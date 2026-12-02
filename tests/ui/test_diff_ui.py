@@ -57,6 +57,7 @@ def test_diff_controls_offer_the_right_modes_and_emit_changes(qtbot):
 
 @pytest.mark.pr_ui
 def test_diff_balloons_render_with_leaders_and_follow_the_view(qtbot, evidence_dir):
+    from OCP.gp import gp_Pnt
     from PySide6.QtGui import QColor
 
     from gusset.app.theme import CURRENT
@@ -68,9 +69,11 @@ def test_diff_balloons_render_with_leaders_and_follow_the_view(qtbot, evidence_d
     w.show()
     core = w.ensure_core()
     note = "Hole Ø8.5 → Ø10.5 with enough clearance to install the cable gland"
+    # Space the two modeled points apart on screen even on OCCT's empty-scene camera.
+    target = core.view.Camera().UnProject(gp_Pnt(0.15, 0, 0)).Coord()
     pins = [
         {"label": "1", "part": "bracket", "text": note, "point": [0, 0, 0],
-         "points": [[0, 0, 0], [0.1, -0.1, 0]]},
+         "points": [[0, 0, 0], list(target)]},
         {"label": "2", "part": "bracket", "text": "New vent", "point": [0, 0, 0]},
         {"label": "3", "text": "Joint changed", "point": [0, 0, 0]},
     ]

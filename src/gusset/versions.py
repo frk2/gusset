@@ -288,7 +288,8 @@ def version_spec(raw: dict[str, Any], provenance: dict[str, Any] | None = None) 
         points = g.get("points") or [regions[i]["centroid"] for i in g.get("regions", []) if i in regions]
         if points:
             pins.append({"label": str(g["pin"]), "point": points[0], "unexplained": False,
-                         "side": "removed" if g.get("kind") == "removed" else "added", "text": g.get("text", "")})
+                         "points": points, "side": "removed" if g.get("kind") == "removed" else "added",
+                         "text": g.get("text", "")})
     return {"part": raw.get("part"), "before": (raw.get("before") or {}).get("path"),
             "after": (raw.get("after") or {}).get("path"), "added": raw.get("added"), "removed": raw.get("removed"),
             "pins": pins, "groups": groups, "provenance": provenance or {}, "captions": True}

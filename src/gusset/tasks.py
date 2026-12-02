@@ -158,7 +158,7 @@ def snapshot(item: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, Any]:
-    """Absolute BREP paths and one callout per matched card note (or "?" per unexplained group)."""
+    """Absolute BREP paths and the text and targets of each matched note (or unexplained group)."""
     diff = entry.get("diff") or {}
     regions = {r["id"]: r for r in diff.get("regions", [])}
     notes = entry.get("changes", [])
@@ -176,10 +176,11 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
             for i, note in matched:
                 at = locations[i] if i < len(locations) else None
                 pins.append({"label": str(note["n"]), "point": at or points[0], "unexplained": False,
+                             "points": [at, *points] if at and at not in points else points,
                              "side": side, "text": note.get("what") or g.get("text", "")})
         else:
             pins.append({"label": str(pin), "point": points[0], "unexplained": pin == "?",
-                         "side": side, "text": g.get("text", "")})
+                         "points": points, "side": side, "text": g.get("text", "")})
     prov = (entry.get("after") or entry.get("before") or {})
     out = {"part": entry["name"], "kind": entry.get("kind", "part"), "pins": pins, "groups": diff.get("groups", []),
            "provenance": {k: prov.get(k) for k in ("tag", "maker", "material", "process") if prov.get(k)}}

@@ -466,7 +466,9 @@ def build_server(backend=None) -> MCPServer:
         """Propose the open task (everything you changed since the user's request, staged in the task's copy of the
         project) for the user's review. Gusset shows it as a card in the chat with before/after pictures of each
         changed part, your notes and the change in mass, size, DFM and the assembly; the user approves, asks for
-        changes or rejects it. You never apply it. title: short and imperative. summary: one or two sentences.
+        changes or rejects it. You never apply it. It refuses a change that adds errors (a changed part that does
+        not build, a new DFM error, an assembly that fails or a new assembly error) and lists them: fix each in the
+        task and propose again, or ask the user when a fix needs their decision. title: short and imperative. summary: one or two sentences.
         changes: one entry per change the user should see: {"part": <part or component, or "assembly" for a joint,
         fastener or component added, removed or moved: name it in "what">, "what":
         "<from -> to, with numbers>", "why": "<short reason>", "mark": "<the letter of the user's mark it answers>",

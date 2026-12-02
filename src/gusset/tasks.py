@@ -211,6 +211,67 @@ def assembly_snapshot(asm: dict[str, Any] | None) -> dict[str, Any] | None:
             "errors": asm.get("summary", {}).get("errors", 0), "warnings": asm.get("summary", {}).get("warnings", 0)}
 
 
+def _error_findings(findings: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    return [f for f in findings or [] if f.get("severity") == "error"]
+
+
+def _new_by_rule(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The error findings in ``after`` beyond what ``before`` already had, rule by rule."""
+    had: dict[str, int] = {}
+    for f in before:
+        had[f.get("rule", "")] = had.get(f.get("rule", ""), 0) + 1
+    out = []
+    for f in after:
+        rule = f.get("rule", "")
+        if had.get(rule, 0) > 0:
+            had[rule] -= 1
+        else:
+            out.append(f)
+    return out
+
+
+def added_errors(touched: dict[str, Any], before: dict[str, dict[str, Any]], after: dict[str, dict[str, Any]],
+                 asm_before: dict[str, Any] | None, asm_after: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The errors a staged change adds to the project: a changed part or component that does not build, a DFM error
+    its project build did not have, an assembly that stops building or an assembly check error it did not have.
+    Errors the project already had do not count. Each is ``{"part", "rule", "message"}``; a revision with any of
+    them cannot be proposed by the agent or approved by the user."""
+    out: list[dict[str, Any]] = []
+    for name, status in sorted({**touched["parts"], **touched["components"]}.items()):
+        if status == "deleted":
+            continue
+        new = after.get(name) or {}
+        old = {} if status == "added" else (before.get(name) or {})
+        if not new.get("ok"):
+            if status == "added" or old.get("ok"):
+                out.append({"part": name, "rule": "build",
+                            "message": f"does not build: {str(new.get('error') or 'no result')[:300]}"})
+            continue
+        for f in _new_by_rule(_error_findings(old.get("dfm")) if old.get("ok") else [], _error_findings(new.get("dfm"))):
+            out.append({"part": name, "rule": f.get("rule", "dfm"), "message": f.get("message", "")})
+    if asm_after is not None:
+        if not asm_after.get("ok"):
+            if asm_before is None or asm_before.get("ok"):
+                out.append({"part": "assembly", "rule": "build",
+                            "message": f"does not build: {str(asm_after.get('error') or 'no result')[:300]}"})
+        else:
+            old = _error_findings((asm_before or {}).get("findings")) if (asm_before or {}).get("ok") else []
+            for f in _new_by_rule(old, _error_findings(asm_after.get("findings"))):
+                out.append({"part": "assembly", "rule": f.get("rule", "assembly"), "message": f.get("message", "")})
+    return out
+
+
+def blocking(task: dict[str, Any]) -> list[dict[str, Any]]:
+    """The errors that keep a task's latest revision from being applied (none: it can be approved)."""
+    revs = task.get("revisions") or []
+    return list(revs[-1].get("errors") or []) if revs else []
+
+
+def errors_text(errors: list[dict[str, Any]]) -> str:
+    return "; ".join(f"{e['part']}: {e['message']}" + (f" [{e['rule']}]" if e["rule"] != "build" else "")
+                     for e in errors)
+
+
 class TaskManager:
     """The project's tasks and the open one's sandbox.
 
@@ -452,6 +513,16 @@ class TaskManager:
                 sb.regen(parts, components=[n for n in names if n in touched["components"]] or None)
                 built = dict(sb.results)
             main = self.service
+            errors = added_errors(touched, main.results, built, main.assembly, sb.assembly)
+            if errors and not auto:
+                raise TaskError(
+                    f"{task['id']} was not proposed: it adds errors, and the user cannot approve a change with errors. "
+                    f"{errors_text(errors)}. Fix each one in this task with the smallest change that does it (for a "
+                    "DFM error after a maker or material change: the feature the new maker cannot make), note each fix "
+                    "in changes, check again (regen, dfm, check_assembly) and call propose_task once they are gone. If "
+                    "no fix keeps what the user asked for, or it needs their decision (another maker, material or "
+                    "a design change they did not ask for), do not propose: tell the user each error and the change "
+                    "you suggest, and ask.")
             entries = []
             notes = [dict(c) for c in (changes or []) if isinstance(c, dict)]
             rev = len(task["revisions"]) + 1
@@ -508,7 +579,7 @@ class TaskManager:
                 "assembly_notes": [c["what"] for c in asm_notes],
                 "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open,
                            "unexplained": unexplained, "no_change": no_change},
-                "auto": auto, "images": {}, "feedback": None,
+                "errors": errors, "auto": auto, "images": {}, "feedback": None,
                 "fingerprint": self._fingerprint(files),
             }
             task["title"] = revision["title"]
@@ -520,7 +591,7 @@ class TaskManager:
             task["status"] = "proposed"
             self._save(task)
         self._emit("proposed", task)
-        if self.auto_apply and not self.turn_active:
+        if self.auto_apply and not self.turn_active and not errors:
             return self.apply(task["id"])
         return self.report(task)
 
@@ -696,7 +767,7 @@ class TaskManager:
         return {"task": task["id"], "rev": r["rev"], "status": task["status"], "title": r["title"],
                 "files": r["files"], "parts": [compact_entry(e) for e in r["parts"]], "assembly": asm,
                 **({"makers": r["makers"]} if r.get("makers") else {}),
-                "checks": r["checks"],
+                "checks": r["checks"], "errors": r.get("errors") or [],
                 "note": ("Shown to the user as a card with before/after pictures. Wait for them to approve, ask "
                          "for changes or reject it; never apply it yourself.") if task["status"] == "proposed" else
                         f"{task['id']} is {task['status']}"}
@@ -724,7 +795,8 @@ class TaskManager:
         if stale:
             self.propose(summary="The agent staged these changes but did not describe them.", auto=True)
         task = self._load(task["id"])
-        if self.auto_apply and task["status"] == "proposed" and self._open == task["id"]:
+        if (self.auto_apply and task["status"] == "proposed" and self._open == task["id"]
+                and not blocking(task)):
             try:
                 self.apply(task["id"])
             except TaskError as exc:
@@ -752,6 +824,9 @@ class TaskManager:
             makers = self.staged_makers(task_id)
             if not files and not makers:
                 raise TaskError(f"{task_id} has no changes to apply")
+            if blocking(task):
+                raise TaskError(f"{task_id} cannot be applied: it adds errors ({errors_text(blocking(task))}). "
+                                "Ask the agent to fix them (Change), or reject it")
             base = task.get("base", {})
             conflicts = []
             for f in files:

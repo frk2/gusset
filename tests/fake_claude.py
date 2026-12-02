@@ -284,6 +284,9 @@ async def shortcut(call, prompt: str) -> str:
         part = out.get("part", "assembly") if isinstance(out, dict) else "assembly"
     changes = [{"part": part, "what": title, "why": "the user's shortcut"}]
     ok, prop = await call("propose_task", {"title": title[:60], "summary": title + ".", "changes": changes})
+    if not ok and "needs a note" in str(prop):  # Gusset refused: explain each part it lists, propose again
+        changes += explain_refused(str(prop), title)
+        ok, prop = await call("propose_task", {"title": title[:60], "summary": title + ".", "changes": changes})
     if not ok and "adds errors" in str(prop):  # Gusset refused: fix the errors the call caused, or ask
         fix = scripted_fix(sc, out)
         if fix is None:
@@ -297,6 +300,23 @@ async def shortcut(call, prompt: str) -> str:
     if not ok:
         return f"propose_task failed: {prop}"
     return f"{title}. Approve to apply it."
+
+
+def explain_refused(message: str, title: str) -> list[dict]:
+    """The notes a real agent adds when propose_task refuses unexplained parts: one per item it lists
+    ("bracket (part changed): …", "assembly + fastener screw_1 in plate: …"), each with a why."""
+    import re
+
+    body = message.split("needs a short why. ", 1)[-1].split(". Add the notes", 1)[0]
+    notes = []
+    for item in body.split("; "):
+        what = item.rsplit(": ", 1)[0]
+        m = re.match(r"(\S+) \((?:part|component) (?:added|removed|changed)\)$", what)
+        if m:
+            notes.append({"part": m.group(1), "what": f"{m.group(1)} for {title}", "why": "the user's shortcut"})
+        elif what.startswith("assembly "):
+            notes.append({"part": "assembly", "what": what.removeprefix("assembly "), "why": "the user's shortcut"})
+    return notes
 
 
 def scripted_fix(sc: dict, out) -> tuple[str, dict, dict] | None:

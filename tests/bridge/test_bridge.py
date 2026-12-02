@@ -295,7 +295,7 @@ def test_template_params_are_honoured_or_refused(bridge_project, kernel):
 def test_a_variant_proposed_before_a_task_is_used_in_it(bridge_project, kernel):
     """Use on a card is a shortcut: the agent's apply_bridge opens a task, whose sandbox has the proposal
     made on the project; the task step records the variant, so undo and redo of the task move the card."""
-    from gusset.tasks import TaskManager
+    from gusset.tasks import TaskError, TaskManager
 
     service = ProjectService(bridge_project, kernel)
     service.regen()
@@ -311,8 +311,14 @@ def test_a_variant_proposed_before_a_task_is_used_in_it(bridge_project, kernel):
     rep = sb.apply_bridge("A")
     assert snapshot(bridge_project) == before and sb.applied_bridges() == [[uid, "A"]]
     assert service.applied_bridges() == [] and not service.bridge_proposal()["variants"][0].get("applied")
-    tasks.propose(title="Use bridge variant A", summary="the printed tower",
-                  changes=[{"part": rep["part"], "what": "New printed tower", "why": "the user's pick"}])
+    with pytest.raises(TaskError, match=r"base_plate \(part changed\): no note explains it"):
+        tasks.propose(title="Use bridge variant A", summary="the printed tower",
+                      changes=[{"part": rep["part"], "what": "New printed tower", "why": "the user's pick"}])
+    tasks.propose(title="Use bridge variant A", summary="the printed tower", changes=[
+        {"part": rep["part"], "what": "New printed tower", "why": "the user's pick"},
+        {"part": "base_plate", "what": "Two holes for the tower's screws", "why": "they hold the tower"},
+        {"part": "assembly", "what": "Tower fastened to the plate with 2 × screw_m4x12 (screw_m4x12_1, screw_m4x12_2)",
+         "why": "the bridge's screws"}])
     tasks.turn_active = False
     tasks.apply("T-1")
     step = service.history.steps()[-1]

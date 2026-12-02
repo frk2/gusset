@@ -78,8 +78,8 @@ def version_info_file(path: Path) -> None:
 
 
 def stage_examples(dest: Path) -> list[str]:
-    """The examples as committed (``git ls-files``): never a local ``.gusset`` cache, an export or a
-    git-ignored vendor model."""
+    """The examples as committed (``git ls-files``): never a local ``.gusset`` cache, an export, a task record
+    made while trying an example, or a git-ignored vendor model."""
     if dest.exists():
         shutil.rmtree(dest)
     try:
@@ -87,7 +87,8 @@ def stage_examples(dest: Path) -> list[str]:
                                check=True).stdout.split("\n")
     except (OSError, subprocess.CalledProcessError):
         files = [str(p.relative_to(ROOT)) for p in (ROOT / "examples").rglob("*")
-                 if p.is_file() and ".gusset" not in p.parts and "__pycache__" not in p.parts]
+                 if p.is_file() and ".gusset" not in p.parts and "__pycache__" not in p.parts
+                 and p.relative_to(ROOT / "examples").parts[1:2] not in (("tasks",), ("exports",))]
     out = []
     for rel in filter(None, files):
         src = ROOT / rel

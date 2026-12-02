@@ -38,9 +38,15 @@ my-mechanism/
   assembly.py            # components, placements and joints
   parts/<name>.py        # made parts: provenance header + build123d code
   components/<name>/     # bought parts: component.toml + model.step (+ specs)
+  tasks/T-<n>/           # the agent's tasks: task.json, the report's pictures, markup and diff shapes
   exports/               # STEP, DXF flat patterns, 3MF, drawings
-  .gusset/               # history, caches (local only)
+  .gusset/               # history, caches, task sandboxes (local only)
 ```
+
+The task records are part of the project: they go with it into git, a copy or an archive, so whoever opens it
+sees how it got here. Gusset writes them (`tasks.py`); they are not project files a task changes, and undo does not
+touch them. Decided with Faraz on 2026-12-02; records from before then move from `.gusset/tasks/` when the
+project opens.
 
 ## Provenance metadata (required on every part)
 
@@ -990,8 +996,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 
 - **Opening** (`src/gusset/tasks.py`). The first tool call of a turn that would change the project
   opens task `T-<n>`, titled after the user's request. Every agent tool except the read-only ones,
-  exports and `maker_stock` counts as such a change (`is_mutating`). Opening copies the project's files,
-  not `.gusset/` or `exports/`, into its *sandbox* `.gusset/staging/tasks/T-<n>/` and records each file's
+  exports and `maker_stock` counts as such a change (`is_mutating`). Opening writes the task's record in
+  `tasks/T-<n>/` and copies the project's files, not `.gusset/`, `exports/` or `tasks/`, into its *sandbox* `.gusset/staging/tasks/T-<n>/` and records each file's
   sha256 as the task's base. The sandbox is an ordinary project with its own `ProjectService`. Its kernel
   build cache is seeded from the project's (`seed` op), so it builds only what the task changes. Its
   history starts from the project's log and shares its content-addressed blobs, so the agent's `undo`

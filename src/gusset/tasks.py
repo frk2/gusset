@@ -9,11 +9,17 @@ changed and the agent's note per change, with before/after numbers and pictures.
 approves it, requests changes (the agent revises the same task) or rejects it. Applying a task is
 one history step in the project. Nothing changes the project's files before that.
 
-Layout (local only, not in git)::
+Layout. A task's record is part of the project and goes with it (in git, a copy, an archive); its sandbox is
+local only::
 
-    .gusset/tasks/T-<n>/task.json        the task, its revisions and the user's feedback
-    .gusset/tasks/T-<n>/*.png            the report's pictures and the user's markup
+    tasks/T-<n>/task.json                the task, its revisions and the user's feedback
+    tasks/T-<n>/*.png, *.brep            the report's pictures, the user's markup and the diff's shapes
     .gusset/staging/tasks/T-<n>/         the sandbox while the task is open
+    .gusset/staging/markup-pending.png   marks drawn before any task opened
+
+Records written before they moved into the project (``.gusset/tasks/``) move to ``tasks/`` when the project opens
+(``migrate_tasks``). The records are Gusset's log of the project, not files the agent edits: a task's sandbox, its
+base and its changes leave ``tasks/`` out, and undo does not touch it.
 
 Pure Python: the app adds pictures through ``renderer`` and runs it on its own thread.
 """
@@ -38,9 +44,11 @@ def maker_summary(mid: str, table: dict[str, Any]) -> dict[str, Any]:
 
     return summary(mid, table)
 
-TASKS_DIR = Path(".gusset") / "tasks"
+TASKS_DIR = Path("tasks")
+LEGACY_TASKS_DIR = Path(".gusset") / "tasks"  # where records were kept before they moved into the project
 STAGING_DIR = Path(".gusset") / "staging" / "tasks"
-SKIP_TOP = {".gusset", ".git", "exports", ".gusset-verify", ".venv"}
+PENDING_MARKUP = Path(".gusset") / "staging" / "markup-pending.png"
+SKIP_TOP = {".gusset", ".git", "exports", ".gusset-verify", ".venv", TASKS_DIR.name}
 SKIP_ANY = {"__pycache__"}
 OPEN = ("open", "proposed", "changes")  # a task whose sandbox is live
 STATUSES = ("open", "proposed", "changes", "applied", "undone", "reverted", "rejected", "failed")
@@ -73,8 +81,38 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def migrate_tasks(root: Path) -> list[str]:
+    """Move the task records of a project from ``.gusset/tasks/`` into ``tasks/``; returns the ids moved. A record
+    already in ``tasks/`` wins; the old copy stays where it was."""
+    old, new = Path(root) / LEGACY_TASKS_DIR, Path(root) / TASKS_DIR
+    if not old.is_dir():
+        return []
+    moved = []
+    for d in sorted(old.iterdir()):
+        if d.is_dir() and (d / "task.json").is_file() and not (new / d.name).exists():
+            new.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(d), str(new / d.name))
+            moved.append(d.name)
+    pending = old / "markup-pending.png"
+    if pending.is_file():
+        pending.unlink()
+    try:
+        old.rmdir()  # only when nothing is left
+    except OSError:
+        pass
+    return moved
+
+
+def tasks_dir(root: Path) -> Path:
+    """The folder of a project's task records: ``tasks/``, or ``.gusset/tasks/`` for a project whose records have
+    not moved yet (read-only callers such as the render CLI do not move them)."""
+    new, old = Path(root) / TASKS_DIR, Path(root) / LEGACY_TASKS_DIR
+    return old if not new.is_dir() and old.is_dir() else new
+
+
 def project_files(root: Path) -> dict[str, str]:
-    """Every project file under ``root`` (not .gusset/, exports/ or caches), as rel path -> sha256."""
+    """Every project file under ``root`` (not .gusset/, exports/, the task records or caches), as rel path ->
+    sha256."""
     out: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = Path(dirpath).relative_to(root)
@@ -284,7 +322,9 @@ class TaskManager:
     def __init__(self, service, auto_apply: bool = False):
         self.service = service
         self.root: Path = service.root
+        migrate_tasks(self.root)
         self.dir = self.root / TASKS_DIR
+        self.pending_path = self.root / PENDING_MARKUP
         self.auto_apply = auto_apply
         self.renderer: Callable[[list[dict[str, Any]]], dict[str, dict[str, bytes | None]]] | None = None
         self.listeners: list[Callable[[str, dict[str, Any]], None]] = []
@@ -427,7 +467,7 @@ class TaskManager:
                     "created": _now(), "base": base, "revisions": [], "step": None}
             if self.pending_markup:
                 markup = dict(self.pending_markup)
-                pending = self.dir / "markup-pending.png"
+                pending = self.pending_path
                 if markup.get("image") and pending.is_file():
                     self.task_dir(task_id).mkdir(parents=True, exist_ok=True)
                     os.replace(pending, self.task_dir(task_id) / "r0-markup.png")
@@ -957,9 +997,9 @@ class TaskManager:
         with self._lock:
             if task_id is None:
                 if image:
-                    self.dir.mkdir(parents=True, exist_ok=True)
-                    (self.dir / "markup-pending.png").write_bytes(image)
-                    feedback["image"] = "../markup-pending.png"
+                    self.pending_path.parent.mkdir(parents=True, exist_ok=True)
+                    self.pending_path.write_bytes(image)
+                    feedback["image"] = self.pending_path.name
                 self.pending_markup = feedback
                 return feedback
             task = self._require_open(task_id)
@@ -978,7 +1018,7 @@ class TaskManager:
     def markup_image(self, task_id: str | None = None) -> bytes:
         """The latest marked-up picture of a task (or the one sent before any task opened)."""
         if task_id is None and self.pending_markup and self.pending_markup.get("image"):
-            return (self.dir / "markup-pending.png").read_bytes()
+            return self.pending_path.read_bytes()
         task = self.get(task_id)
         candidates = [r.get("feedback") for r in reversed(task["revisions"])] + [task.get("request_markup")]
         for fb in candidates:

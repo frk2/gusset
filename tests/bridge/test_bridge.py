@@ -2,7 +2,6 @@
 FE flex), apply as one history step, undo byte-for-byte, rollback, and the rules (components
 only, never change a bought component)."""
 
-import hashlib
 import json
 import shutil
 
@@ -10,6 +9,7 @@ import pytest
 
 from gusset.kernel.client import KernelClient
 from gusset.service import ProjectService, ServiceError
+from gusset.tasks import project_files
 from tests.conftest import BRIDGE_DEMO
 
 TOP = "base_plate/face/11"  # the plate's top face
@@ -17,8 +17,7 @@ SELECTION = ["bearing", TOP]
 
 
 def snapshot(root):
-    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*")
-            if p.is_file() and ".gusset" not in p.parts and "exports" not in p.parts}
+    return project_files(root)  # the project's files: not .gusset/, exports/ or the task records in tasks/
 
 
 @pytest.fixture(scope="module")

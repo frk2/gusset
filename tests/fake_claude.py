@@ -353,7 +353,7 @@ async def whole_task(call) -> str:
         "changes": [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"},
                     {"part": "knob", "what": "Top fillet R3 → R1.5"},
                     {"part": "assembly", "what": "Knob turned to 90° on shaft_spin"},
-                    {"part": "assembly", "what": "Dropped screw_2: one screw holds the bracket"}]})
+                    {"part": "assembly", "what": "Dropped screw_2", "why": "one screw holds the bracket"}]})
     if not ok:
         return f"propose_task failed: {rep}"
     ok, pic = await call("render_view", {"diff": rep["task"], "width": 400, "height": 300})

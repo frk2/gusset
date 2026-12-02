@@ -97,8 +97,14 @@ Call `propose_task(title, summary, changes)` when the staged state is what you w
   - Write `what` as a concrete before -> after: "Base flange 80 -> 100 mm", "4 holes Ø3.4 -> Ø5.1 on a
     47.14 mm square", "New rigid joint bracket <-> plate". Avoid "updated the geometry".
   - List every change, including small ones such as a chamfer removed, a hole moved or a material
-    changed. Gusset compares your notes with what actually changed in each part. A changed part you
-    did not describe, or a note about a part that did not change, is shown to the user as a warning.
+    changed. Gusset compares your notes with what actually changed in each part. A note about a part
+    that did not change is shown to the user as a warning.
+  - Every part and component you add, remove or change needs a note, and one you add or remove (a new
+    part, a new bought component such as a screw, a part deleted, a screw or component put in or taken
+    out of the assembly) needs a short `why`: "Added 4 × shcs_m3x5 (motor_screw_1, …)", why: "M3 holes in
+    the motor's face". `propose_task` refuses a proposal that leaves one unexplained and lists each; add
+    the notes and propose again. A note on the assembly that names a new component or one of its
+    instances explains that component too.
   - Gusset pins each note's number on the change it describes in the report's pictures. It matches a
     note by `where` (a point `[x, y, z]` in the part's own coordinates, or `"face/<n>"` of the staged
     part), else by the sizes in `what` (write both sizes: "Ø8.5 -> Ø10.5"). A change no note matches is
@@ -109,7 +115,9 @@ Call `propose_task(title, summary, changes)` when the staged state is what you w
   - Assembly changes (a joint added, removed or changed, a fastener, a component added, removed or
     moved) get notes with `"part": "assembly"`. Name the joint or the component in `what` ("Turned
     shaft_spin 0 -> 90°", "Removed screw_2 and its fastener"): Gusset finds each assembly change, pins it
-    in the whole-task diff with the number of the note that names it, and flags one no note explains.
+    in the whole-task diff with the number of the note that names it most plainly (the joint, then the
+    screw or component it is about, then a part it touches), and flags one no note explains. Name the
+    screws in the note about the screws, not only the part they go into.
 
 Call it once per turn, after the checks. If you change anything after proposing, call it again:
 Gusset re-proposes staged work you did not propose when your turn ends, but without your notes.

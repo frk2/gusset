@@ -30,7 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .taskdiff import assembly_changes, number_changes, scene_of, task_spec
+from .taskdiff import assembly_changes, names_in, number_changes, scene_of, task_spec
 
 
 def maker_summary(mid: str, table: dict[str, Any]) -> dict[str, Any]:
@@ -154,6 +154,56 @@ def snapshot(item: dict[str, Any] | None) -> dict[str, Any] | None:
     if "dfm_summary" in item:
         s = item["dfm_summary"]
         out["dfm"] = {"errors": s.get("errors", 0), "warnings": s.get("warnings", 0)}
+    return out
+
+
+def explain_by_name(entries: list[dict[str, Any]], asm_notes: list[dict[str, Any]],
+                    scene: dict[str, dict[str, Any]]) -> None:
+    """A part or component with no note of its own that another note names (by its name, else by one of its
+    instances', "Added 4 × shcs_m3x5 (screw_1, …)" for the component shcs_m3x5) is explained by that note:
+    ``explained_by`` lists the notes' numbers, and its changes Gusset measured take the first one's number."""
+    notes = [(c["n"], names_in({"part": e["name"], "what": c.get("what", "")}), e["name"])
+             for e in entries for c in e["changes"] if c.get("n")]
+    notes += [(c["n"], names_in(c), None) for c in asm_notes if c.get("n")]
+    for e in entries:
+        if e["changes"]:
+            continue
+        instances = {i.lower() for i, x in scene.items() if x.get("source") == e["name"]}
+        others = [(n, words) for n, words, owner in notes if owner != e["name"]]
+        # notes that name the component itself; else those naming one of its instances (whose name may be a word)
+        by = [n for n, words in others if e["name"].lower() in words] or [n for n, words in others
+                                                                          if instances & words]
+        if not by:
+            continue
+        e["explained_by"] = by
+        for g in (e.get("diff") or {}).get("groups", []):
+            if g.get("pin") == "?":
+                g["pin"] = by[0]
+
+
+def unexplained_parts(entries: list[dict[str, Any]], asm_changes: list[dict[str, Any]],
+                      asm_notes: list[dict[str, Any]]) -> list[str]:
+    """What a proposal leaves unexplained, which ``propose_task`` refuses: a part or component the task adds,
+    removes or changes that no note explains, one it adds or removes with no note saying why, and a component or
+    screw the assembly gains or loses with no note (or no why)."""
+    why = {c["n"]: bool(str(c.get("why") or "").strip()) for e in entries for c in e["changes"] if c.get("n")}
+    why.update({c["n"]: bool(str(c.get("why") or "").strip()) for c in asm_notes if c.get("n")})
+    word = {"added": "added", "deleted": "removed", "modified": "changed"}
+    out = []
+    for e in entries:
+        what = f"{e['name']} ({e.get('kind', 'part')} {word[e['status']]})"
+        by = [c["n"] for c in e["changes"] if c.get("n")] or e.get("explained_by") or []
+        if not by:
+            out.append(f"{what}: no note explains it")
+        elif e["status"] != "modified" and not any(why.get(n) for n in by):
+            out.append(f"{what}: its note does not say why")
+    for c in asm_changes:
+        if c["kind"] not in ("component", "fastener") or c["change"] not in ("added", "removed"):
+            continue
+        if c.get("pin") == "?":
+            out.append(f"assembly {c['text']}: no note explains it")
+        elif not why.get(c["pin"]):
+            out.append(f"assembly {c['text']}: note {c['pin']} does not say why")
     return out
 
 
@@ -555,9 +605,19 @@ class TaskManager:
                                 if c["pin"] == "?"]
             unmatched = [c for c in notes if c.get("part") and c["part"] not in names_known
                          and c["part"] not in ("assembly", "project") and not any(c is a for a in asm_notes)]
-            undescribed = [e["name"] for e in entries if not e["changes"]] if notes or not auto else []
+            explain_by_name(entries, numbered, {**scene_of(main.assembly), **scene_of(after_asm)})
+            undescribed = ([e["name"] for e in entries if not e["changes"] and not e.get("explained_by")]
+                           if notes or not auto else [])
             if asm_changes and not asm_notes and (notes or not auto):
                 undescribed.append("assembly")
+            if not auto:
+                missing = unexplained_parts(entries, asm_changes, numbered)
+                if missing:
+                    raise TaskError(
+                        f"{task['id']} was not proposed: every part or component the task adds, removes or changes "
+                        "needs a note, and one that is added or removed needs a short why. "
+                        + "; ".join(missing) + ". Add the notes to changes ({\"part\": <its name, or \"assembly\" "
+                        "naming the instance or joint>, \"what\": ..., \"why\": ...}) and call propose_task again.")
             marks_open = []
             prev = task["revisions"][-1] if task["revisions"] else None
             feedback = (prev or {}).get("feedback") or task.get("request_markup")
@@ -672,8 +732,10 @@ class TaskManager:
                     pins.setdefault(gid, n)
                 if i in match.get("no_change", []):
                     no_change.append({"part": e["name"], "what": c.get("what", ""), "n": n})
+            also = {gid: e["changes"][i]["n"] for gid, i in (match.get("also") or {}).items()
+                    if i < len(e["changes"])}
             for g in diff.get("groups", []):
-                g["pin"] = pins.get(g["id"], "?")
+                g["pin"] = pins.get(g["id"], also.get(g["id"], "?"))
                 if g["pin"] == "?" and e["changes"]:
                     unexplained.append({"part": e["name"], "text": g["text"], "group": g["id"]})
         return unexplained, no_change

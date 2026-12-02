@@ -477,7 +477,10 @@ def build_server(backend=None) -> MCPServer:
         "where": <optional: [x, y, z] in the part's own coordinates, or "face/<n>" of the staged part>}. Gusset diffs
         each part's geometry, pins every change it finds on the report's pictures with your note's number, and lists
         any change no note explains as Unexplained; it also finds the assembly's changes and matches them to your
-        "assembly" notes by the joint or component they name. Returns the revision with what changed per part and in
+        "assembly" notes by the joint or component they name. Every part or component you add, remove or change
+        needs a note (an "assembly" note naming a new component or its instance counts), and one added or removed
+        (a part, a component, a screw put in or taken out) needs a "why": it refuses a proposal without them and
+        lists each. Returns the revision with what changed per part and in
         the assembly ("found": the changes Gusset measured and the note number each got, "?" for none) and Gusset's
         checks: parts you did not
         describe, unexplained changes, notes with no change where they say, notes about parts that did not change,

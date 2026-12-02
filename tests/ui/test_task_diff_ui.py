@@ -79,7 +79,7 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     spec = core.diff_spec
     assert spec["mode"] == "overlay" and set(spec["hide"]) == {"bracket", "knob", "shaft", "knob_set_screw", "screw_2"}
     assert [(p["label"], p["text"]) for p in spec["pins"]] == [
-        ("3", "Knob turned to 90° on shaft_spin"), ("4", "Dropped screw_2: one screw holds the bracket")]
+        ("3", "Knob turned to 90° on shaft_spin"), ("4", "Dropped screw_2")]
     assert [b["label"] for b in spec["bodies"] if b.get("label")] == ["bracket · changed", "knob · changed"]
     for name in core.items:
         shown = core.context.IsDisplayed(core.ais[name])

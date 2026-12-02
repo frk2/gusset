@@ -171,6 +171,8 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
     if rev.get("summary"):
         out.append(f"<p>{_esc(rev['summary'])}</p>")
     n = 0
+    by_number = {c["n"]: c for c in (rev.get("assembly") or {}).get("notes") or [] if c.get("n")}
+    by_number.update({c["n"]: c for e in rev["parts"] for c in e.get("changes", []) if c.get("n")})
     for e in rev["parts"]:
         a, b = e.get("before"), e.get("after")
         info = b or a or {}
@@ -200,6 +202,11 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
             seen = (f'<br><span style="color:{MUTE}; font-size:11px">measured: {_esc(g["text"])}</span>'
                     if g and g.get("text") else "")
             rows.append(f"<tr><td valign=\"top\">{_pin(num)}</td><td>{_esc(c['what'])}{why}{mark}{seen}</td></tr>")
+        for num in e.get("explained_by") or []:
+            c = by_number.get(num)
+            if c:
+                why = f' <span style="color:{MUTE}">({_esc(c["why"])})</span>' if c.get("why") else ""
+                rows.append(f"<tr><td valign=\"top\">{_pin(num)}</td><td>{_esc(c.get('what', ''))}{why}</td></tr>")
         for g in diff.get("groups", []):
             if g.get("pin") == "?":
                 lead = "Unexplained" if e.get("changes") else "Found"

@@ -111,7 +111,7 @@ def test_revert_to_a_task_takes_later_tasks_back_as_one_step(setup, demo_project
         tasks.request = "change"
         sb = tasks.ensure_open()
         edit(sb)
-        tasks.propose(title="change")
+        tasks.propose(title="change", changes=[{"part": "bracket", "what": "Cable hole bigger"}])
         tid = tasks.open_id
         tasks.apply(tid)
         return tid
@@ -251,13 +251,28 @@ def test_whole_task_diff_numbers_the_assembly_changes(setup):
     sb.remove("screw_2")
     notes = [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"}, {"part": "knob", "what": "Top fillet R3 → R1.5"},
              {"part": "assembly", "what": "Knob turned to 90°"}]
-    out = tasks.propose(title="Gland, grip and knob", changes=notes)
-    assert [(f["pin"], f["change"]) for f in out["assembly"]["found"]] == [
-        (3, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), ("?", "− fastener screw_2 from bracket")]
-    assert out["checks"]["unexplained"] == [{"part": "assembly", "text": "− fastener screw_2 from bracket",
-                                             "group": "A2"}]
+    # a screw removed with no note: not proposed
+    with pytest.raises(TaskError, match=r"not proposed: every part .*assembly − fastener screw_2 from bracket: no "
+                                        r"note explains it"):
+        tasks.propose(title="Gland, grip and knob", changes=notes)
+    # a note on it without a why: not proposed either
+    with pytest.raises(TaskError, match=r"− fastener screw_2 from bracket: note 4 does not say why"):
+        tasks.propose(title="Gland, grip and knob", changes=notes + [{"part": "assembly", "what": "Dropped screw_2"}])
+    # Gusset proposes what the agent left unproposed at the end of its turn: the card flags it
+    tasks.end_turn()
     rev = tasks.get("T-1")["revisions"][-1]
-    assert rev["assembly_notes"] == ["Knob turned to 90°"] and rev["assembly"]["notes"][0]["n"] == 3
+    assert rev["auto"] and [(c["pin"], c["text"]) for c in rev["assembly"]["changes"]] == [
+        ("?", "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), ("?", "− fastener screw_2 from bracket")]
+    tasks.request_changes("T-1", "say why", [])
+    tasks.turn_active = True
+    tasks.ensure_open()
+    out = tasks.propose(title="Gland, grip and knob", changes=[
+        *notes, {"part": "assembly", "what": "Dropped screw_2", "why": "screw_1 holds the bracket alone"}])
+    assert [(f["pin"], f["change"]) for f in out["assembly"]["found"]] == [
+        (3, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), (4, "− fastener screw_2 from bracket")]
+    assert out["checks"]["unexplained"] == [] and out["rev"] == 2
+    rev = tasks.get("T-1")["revisions"][-1]
+    assert rev["assembly_notes"] == ["Knob turned to 90°", "Dropped screw_2"] and rev["assembly"]["notes"][0]["n"] == 3
     assert rev["scene"]["before"]["screw_2"]["source"] == "screw_m5x12" and "screw_2" not in rev["scene"]["after"]
     d = tasks.task_dir("T-1")
     removed = rev["assembly"]["changes"][1]["bodies"][0]
@@ -266,18 +281,52 @@ def test_whole_task_diff_numbers_the_assembly_changes(setup):
     spec = tasks.task_diff_spec("T-1")
     assert [p["name"] for p in spec["parts"]] == ["bracket", "knob"]
     assert [(g["part"], g["pin"]) for g in spec["groups"]] == [("bracket", 1), ("knob", 2), ("assembly", 3),
-                                                              ("assembly", "?")]
-    assert [p["label"] for p in spec["pins"]] == ["3", "?"]
+                                                              ("assembly", 4)]
+    assert [p["label"] for p in spec["pins"]] == ["3", "4"]
     placed = {(b["instance"], b.get("ghost", False)): b for b in spec["bodies"]}
     assert placed[("bracket", False)]["placement"][3::4] == [-40.0, 0.0, 8.0]
     assert set(placed) == {("bracket", False), ("knob", False), ("shaft", False), ("shaft", True),
                            ("knob_set_screw", False), ("knob_set_screw", True), ("screw_2", False)}
     assert set(spec["hide"]) == {"bracket", "knob", "shaft", "knob_set_screw", "screw_2"}
 
-    # naming the fastener explains it; a later revision is numbered again
-    out = tasks.propose(changes=notes + [{"part": "assembly", "what": "Dropped screw_2"}])
-    assert [f["pin"] for f in out["assembly"]["found"]] == [3, 4] and out["checks"]["unexplained"] == []
-    assert tasks.task_diff_spec("T-1")["rev"] == 2 and tasks.task_diff_spec("T-1", rev=1)["rev"] == 1
+    assert tasks.task_diff_spec("T-1", rev=1)["rev"] == 1
+
+
+def longer_screw(sb) -> None:
+    """A new bought component, an M5 x 16, in screw_2's place: the agent's usual swap of a screw."""
+    toml = (sb.root / "components" / "screw_m5x12" / "component.toml").read_text()
+    folder = sb.root / "components" / "screw_m5x16"
+    folder.mkdir()
+    (folder / "component.toml").write_text(toml.replace("length = 12", "length = 16").replace("x 12", "x 16"))
+    sb.regen()
+    sb.remove("screw_2")
+    sb.fasten("screw_m5x16", "bracket/face/11", holds="bracket_on_plate")
+
+
+def test_a_component_named_in_an_assembly_note_is_explained_by_it(setup):
+    """The agent notes a new screw on the assembly, as it usually does: that note explains the new component and the
+    fastener it adds, and a note that only names the bracket the screw goes into does not take the screw. A new
+    component no note names is not proposed."""
+    service, tasks = setup
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    longer_screw(sb)
+    sb.set_joint_value("shaft_spin", 90)
+    knob = {"part": "assembly", "what": "Knob turned to 90° so its set screw faces the bracket",
+            "why": "Reachable with a hex key"}
+    with pytest.raises(TaskError, match=r"screw_m5x16 \(component added\): no note explains it"):
+        tasks.propose(title="Longer screw", changes=[
+            knob, {"part": "assembly", "what": "Swapped screw_2 for a longer screw", "why": "More thread"}])
+    out = tasks.propose(title="Longer screw", changes=[
+        knob, {"part": "assembly", "what": "Swapped screw_2 for screw_m5x16_1, an M5 x 16",
+               "why": "Two more threads in the plate"}])
+    (entry,) = out["parts"]
+    assert entry["name"] == "screw_m5x16" and entry["status"] == "added" and entry["explained_by"] == [2]
+    assert [f["pin"] for f in entry["found"]] == [2]
+    assert [(f["pin"], f["change"]) for f in out["assembly"]["found"]] == [
+        (2, "+ fastener screw_m5x16_1 in bracket"),
+        (1, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), (2, "− fastener screw_2 from bracket")]
+    assert out["checks"]["undescribed"] == [] and out["checks"]["unexplained"] == []
 
 
 def to_sendcutsend(sb) -> None:

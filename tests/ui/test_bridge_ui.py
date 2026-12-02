@@ -133,8 +133,12 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     qtbot.waitUntil(lambda: not w.session.busy, timeout=300000)
     log = read_log(fake_cli)[-1]
     assert log["prompt"].startswith("Use bridge variant B") and '"tool": "apply_bridge"' in log["prompt"]
-    assert [c["tool"] for c in log["tool_calls"]] == ["apply_bridge", "propose_task"], log["tool_calls"]
-    assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
+    # one note on the new part is not enough: Gusset asks for the plate's holes and the screws too, and the agent
+    # explains each and proposes again
+    calls = log["tool_calls"]
+    assert [(c["tool"], c["is_error"]) for c in calls] == [("apply_bridge", False), ("propose_task", True),
+                                                           ("propose_task", False)], calls
+    assert "no note explains it" in str(calls[1]["result"])
     qtbot.waitUntil(lambda: "bearing_block" in w.items and cards["B"].apply.text() == "Applied", timeout=120000)
     assert snapshot(project) == before and w.controller.previewing  # staged in T-1, previewed
     assert "Staged B in T-1" in w.agent.transcript_text()

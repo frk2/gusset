@@ -432,7 +432,8 @@ def match_notes(groups: list[dict[str, Any]], regs: list[dict[str, Any]], notes:
     a note naming a changed feature's sizes ("Ø8.5 → Ø10.5") takes that feature's group; any other note takes
     the largest group left. Returns ``{"notes": [group id or None per note], "unexplained": [group ids],
     "no_change": [note indexes]}`` (``no_change``: a located note with no change near it), and the resolved
-    part-coordinate ``points`` for the notes."""
+    part-coordinate ``points`` for the notes; ``also``: {group id: note index} for a feature no note took that a
+    note naming its sizes explains along with its own group."""
     faces = faces or {}
     distance = DEFAULTS["match_distance"] if distance is None else distance
     by_id = {r["id"]: r for r in regs}
@@ -440,34 +441,42 @@ def match_notes(groups: list[dict[str, Any]], regs: list[dict[str, Any]], notes:
     result: list[str | None] = [None] * len(notes)
     no_change: list[int] = []
 
+    def feature_distance(g: dict[str, Any], p: list[float]) -> float:
+        ds = [math.dist(p, q) for q in (g.get("feature") or {}).get("at") or []]
+        return min(ds) if ds else math.inf
+
     def group_distance(g: dict[str, Any], p: list[float]) -> float:
         ds = [_near_box(p, by_id[i], 0.0) for i in g["regions"] if i in by_id]
         ds += [math.dist(p, q) for q in g.get("points", [])]
-        return min(ds) if ds else math.inf
+        return min(ds + [feature_distance(g, p)])
 
-    # 1. located notes
+    # 1. located notes: the nearest group; between groups the point is in or as near (a hole filled in where a new
+    # hole's material went), the one whose feature sits nearest
     points = [_where_point(note.get("where"), faces) for note in notes]
     for n, p in enumerate(points):
         if p is None:
             continue
-        best = min(groups, key=lambda g: group_distance(g, p), default=None)
+        best = min(groups, key=lambda g: (group_distance(g, p), feature_distance(g, p)), default=None)
         if best is not None and group_distance(best, p) <= distance:
             result[n] = best["id"]
             taken.add(best["id"])
         else:
             no_change.append(n)
     # 2. notes that name a feature's sizes
-    for n, note in enumerate(notes):
+    nums = [_numbers(" ".join(str(note.get(k) or "") for k in ("what", "why"))) for note in notes]
+
+    def sizes(g: dict[str, Any]) -> set[float]:
+        f = g.get("feature") or {}
+        return {round(v, 2) for v in (f.get("from"), f.get("to"), f.get("by")) if v is not None}
+
+    for n, _note in enumerate(notes):
         if result[n] is not None or n in no_change:
             continue
-        nums = _numbers(" ".join(str(note.get(k) or "") for k in ("what", "why")))
         best, score = None, 0
         for g in groups:
-            f = g.get("feature")
-            if not f or g["id"] in taken:
+            if g["id"] in taken:
                 continue
-            want = {round(v, 2) for v in (f.get("from"), f.get("to"), f.get("by")) if v is not None}
-            hit = len(want & nums)
+            hit = len(sizes(g) & nums[n])
             if hit > score:
                 best, score = g, hit
         if best is not None:
@@ -483,8 +492,17 @@ def match_notes(groups: list[dict[str, Any]], regs: list[dict[str, Any]], notes:
         best = max(left, key=lambda g: g.get("volume", 0.0))
         result[n] = best["id"]
         taken.add(best["id"])
-    unexplained = [g["id"] for g in groups if g["id"] not in taken]
-    return {"notes": result, "unexplained": unexplained, "no_change": no_change, "points": points}
+    # 4. a feature no note took, named by a note that took another ("Ø8.5 hole removed for the Ø22.5 pilot"): that
+    # note explains it too
+    also: dict[str, int] = {}
+    for g in groups:
+        if g["id"] in taken or not sizes(g):
+            continue
+        hits = [(len(sizes(g) & nums[n]), -n) for n in range(len(notes)) if result[n] is not None]
+        if hits and max(hits)[0] > 0:
+            also[g["id"]] = -max(hits)[1]
+    unexplained = [g["id"] for g in groups if g["id"] not in taken and g["id"] not in also]
+    return {"notes": result, "unexplained": unexplained, "no_change": no_change, "points": points, "also": also}
 
 
 def compact(diff: dict[str, Any]) -> dict[str, Any]:

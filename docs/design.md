@@ -1021,6 +1021,14 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   lists them in red, has no Approve (only Change and Reject), auto-apply skips it and `apply` refuses it. Decided
   with Faraz on 2026-11-30, after "Use SendCutSend" on the demo's base plate was proposed with a DFM error (its
   10 mm stock is under SendCutSend's 12.7 mm smallest part).
+- **No part without an explanation** (`unexplained_parts` in `tasks.py`). Every part and component a task adds,
+  removes or changes needs a note: its own, or another note that names it (an assembly note "Added 4 × shcs_m3x5
+  (motor_screw_1, …)" explains the component shcs_m3x5; a note naming the component wins over one that only uses
+  an instance's name). One added or removed (a part, a component, or a component or screw the assembly gains or
+  loses) needs a note with a `why`. `propose_task` refuses a revision that leaves one unexplained and lists each; a
+  revision Gusset proposes at the end of a turn is exempt and its card warns instead. The card shows the note that
+  explains a component under it too. Decided with Faraz on 2026-12-02, after a NEMA 17 mount's screws were noted
+  on the assembly but its card said the new screw component was "not described".
 - **The report** is a card in the chat. Each revision gets its own card, and earlier revisions
   collapse to one line. A card shows each part's before and after pictures, the agent's numbered notes,
   the mass, size and DFM change, the assembly line, Gusset's warnings, and the buttons **Approve**,
@@ -1081,8 +1089,10 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   removed, equal changes grouped (`hole Ø3.4 → Ø5.1 ×4`). A *change group* is a feature change with the regions
   it sits on, or equal regions together. `propose_task` diffs every changed part (project build against staged
   build, both kept with the task) and matches the agent's notes to the groups: by `where` (a point in the part's
-  coordinates or `face/<n>` of the staged part), then by the sizes named in `what`, then the largest group
-  left. A group no note matches is **Unexplained**; a located note with no change near it is flagged. The note
+  coordinates or `face/<n>` of the staged part; between groups it is as near, the one whose feature sits nearest,
+  so a note at a filled-in hole takes that hole), then by the sizes named in `what`, then the largest group left;
+  a feature no note took whose sizes a note names ("Ø8.5 removed for the Ø22.5 pilot") takes that note's number
+  too. A group no note matches is **Unexplained**; a located note with no change near it is flagged. The note
   numbers are the pins: the report's pictures are the part alone, before (removed material red) and after
   (added green) from one camera, with the numbered pins (`?` for an unexplained change); each note shows
   Gusset's measurement under it. `part_diff(part)` in a task shows the agent the same diff before it proposes,
@@ -1105,7 +1115,9 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   instances that moved for another reason. Their BREPs are kept with the task, and the revision records where the
   assembly put each instance before and after (`scene`). Notes with `part: "assembly"` (or naming an instance)
   are numbered after the parts' notes, as the card numbers them; a change takes the number of the note that names
-  its joint or one of its instances, then the notes left in order, else "?" (Unexplained when the agent wrote
+  it most plainly (its joint; then the screw or component it is about, or that one's source; then another instance
+  it involves, so a note naming only the plate does not take the screws in it; on a tie, the note naming more of
+  them), then the notes left in order, else "?" (Unexplained when the agent wrote
   assembly notes). Components are diffed like parts. **Diff** (the card or the Tasks tab) shows every
   part the task touched where the assembly puts it, with its own diff colouring and a dashed outline naming it (its versions once applied), the instances added (green), removed (red) or moved (in
   place; Before shows where they were, the overlay a see-through red where a move is far), numbered callouts

@@ -118,6 +118,14 @@ def _move_text(name: str, dist: float, angle: float) -> str:
     return f"{name} " + " and ".join(bits)
 
 
+def _subject(name: str | None, ai: dict[str, Any], bi: dict[str, Any]) -> dict[str, Any]:
+    """The instance a change is about (a fastener's screw, a component added, removed or moved) and its source."""
+    if not name:
+        return {}
+    e = ai.get(name) or bi.get(name) or {}
+    return {"subject": name, "source": e.get("source") or name}
+
+
 def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None,
                      centers: dict[str, list[float]] | None = None,
                      touched: dict[str, str] | None = None) -> list[dict[str, Any]]:
@@ -171,9 +179,11 @@ def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None
             change = "added" if j is not None else "removed"
         cur = j if j is not None else old
         insts = ai if j is not None else bi
+        screw = (cur.get("fasten") or {}).get("screw")
         changes.append({"kind": "fastener" if cur.get("fasten") else "joint", "change": change, "name": name,
                         "text": _joint_text(change, cur, old), "point": joint_point(cur, insts),
-                        "instances": [s for s in _sides(cur) if s in ai or s in bi], "bodies": []})
+                        "instances": [s for s in _sides(cur) if s in ai or s in bi], "bodies": [],
+                        **_subject(screw, ai, bi)})
         if cur.get("fasten"):
             changes[-1]["screw"] = cur["fasten"].get("screw")
     # a fastener added or removed with its own screw: one change
@@ -192,7 +202,7 @@ def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None
         src = e.get("source")
         text = f"{'+' if added else '−'} {name}" + (f" ({src})" if src and src != name else "")
         changes.append({"kind": "component", "change": "added" if added else "removed", "name": name, "text": text,
-                        "point": center(e), "instances": [name], "bodies": [b]})
+                        "point": center(e), "instances": [name], "bodies": [b], **_subject(name, ai, bi)})
     # instances that moved: under a joint the task changed (named by that joint's change), or on their own
     children: dict[str, list[tuple[str, str]]] = {}
     for s in after.get("tree", []):
@@ -228,7 +238,7 @@ def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None
                 owner["instances"].append(name)
             continue
         changes.append({"kind": "moved", "change": "moved", "name": name, "text": _move_text(name, dist, angle),
-                        "point": center(e), "instances": [name], "bodies": bodies})
+                        "point": center(e), "instances": [name], "bodies": bodies, **_subject(name, ai, bi)})
     for i, c in enumerate(changes, 1):
         c["id"] = f"A{i}"
         if c.get("moves"):
@@ -239,6 +249,24 @@ def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None
 # --------------------------------------------------------------- the numbers
 def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9_]+", text.lower()))
+
+
+def names_in(note: dict[str, Any]) -> set[str]:
+    """The names a note gives: the words of its part and what (instances, joints and components are words)."""
+    return _words(f"{note.get('part', '')} {note.get('what', '')}")
+
+
+def _score(change: dict[str, Any], words: set[str]) -> tuple[int, int, int]:
+    """How plainly a note names an assembly change: 3 its joint or fastener by name, 2 the instance it is about (a
+    fastener's screw, the component added, removed or moved) or that instance's part or component, 1 another
+    instance it involves (the plate a screw goes into names every screw in it, so it counts least), else 0; then
+    how many of the screw's or component's names it gives, then how many names in all (a note naming the screw and
+    its component beats one whose "set screw" happens to be the screw's name)."""
+    about = {str(change.get(k) or "").lower() for k in ("subject", "source")} - {""}
+    others = {i.lower() for i in change.get("instances", [])}
+    named = ({change["name"].lower()} | about | others) & words
+    level = 3 if change["name"].lower() in words else 2 if about & words else 1 if others & words else 0
+    return level, len(about & words), len(named)
 
 
 def _screw(change: dict[str, Any]) -> str | None:
@@ -261,15 +289,18 @@ def _named_note(change, notes, *, instances: bool = True):
 
 def number_changes(changes: list[dict[str, Any]], notes: list[dict[str, Any]], first: int) -> list[dict[str, Any]]:
     """Give each assembly change the number of the note that explains it: the agent's assembly notes are numbered
-    from ``first`` (after the parts' notes, as the report numbers them). A note names a change when it names its
-    joint or one of its instances (in ``what`` or as its ``part``); the notes left then take the changes left in
-    order, and a change no note explains gets "?". Returns the notes with their numbers and the changes each one
-    explains."""
+    from ``first`` (after the parts' notes, as the report numbers them). Each change takes the note that names it
+    most plainly (``_score``: its joint, then the screw or component it is about, then any instance it involves;
+    the first such note on a tie); the notes left then take the changes left in order, and a change no note
+    explains gets "?". Returns the notes with their numbers and the changes each one explains."""
     numbered = [dict(c, n=first + i, changes=[]) for i, c in enumerate(notes)]
+    words = [names_in(note) for note in numbered]
     for c in changes:
-        note = _named_note(c, numbered)
-        c["pin"] = note["n"] if note is not None else "?"
-        if note is not None:
+        c["pin"] = "?"
+        scores = [_score(c, w) for w in words]
+        if scores and max(scores)[0] > 0:
+            note = numbered[scores.index(max(scores))]
+            c["pin"] = note["n"]
             note["changes"].append(c["id"])
     idle = [note for note in numbered if not note["changes"]]
     for c in changes:

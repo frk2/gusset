@@ -28,7 +28,7 @@ def test_task_diff_render_snapshots(kernel, demo_project, evidence_dir):
     sb.remove("screw_2")
     tasks.propose(title="Gland, grip and knob", changes=[
         {"part": "bracket", "what": "Cable hole Ø8.5 → Ø12.5"}, {"part": "knob", "what": "Top fillet R3 → R1.5"},
-        {"part": "assembly", "what": "Knob turned to 90° on shaft_spin"}, {"part": "assembly", "what": "Dropped screw_2"}])
+        {"part": "assembly", "what": "Knob turned to 90° on shaft_spin"}, {"part": "assembly", "what": "Dropped screw_2", "why": "one screw holds the bracket"}])
 
     backend = StandaloneBackend(demo_project)  # no app: the task's record is read from the project's folder
     out = backend.call("render_view", diff="T-1", view="iso", width=1000, height=700)

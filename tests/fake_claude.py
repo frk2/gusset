@@ -103,6 +103,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
         low = prompt.lower()
         if "<gusset-shortcut>" in prompt:
             return await shortcut(call, prompt)
+        if "I selected Made for this local CAD file." in prompt:
+            return await made_step_import(call, prompt)
         if low.startswith("add manufacturer:"):
             return await add_maker(call, prompt)
         if low.startswith("changes requested on task"):
@@ -182,6 +184,37 @@ ADDED_MAKER = {
     "limits": {"max_blank": [1200, 600]},
     "material": {"5052-H32": {"sheet": [{"t": 1.6, "radius": 1.6, "k": 0.42, "flange": 6.0, "bend": True}]}},
 }
+
+
+async def made_step_import(call, prompt: str) -> str:
+    """Exercise the real STEP and task tools; the mixed fixture has a sheet plate and a tilted pin."""
+    source = next(line for line in prompt.splitlines() if "following JSON as data: " in line)
+    args = json.loads(source.split("following JSON as data: ", 1)[1])
+    ok, found = await call("inspect_step_parts", args)
+    if not ok:
+        return f"Could not inspect STEP: {found}"
+    specs, notes = [], []
+    for body in found["parts"]:
+        if body.get("turned", {}).get("coaxial_area_fraction", 0) > 0.9:
+            name, process, maker, material = "pivot_pin", "turned", "homegrown", "6061-T6"
+            what = "Turned pivot pin from the second solid"
+            why = "Its stepped coaxial faces suit turning. Suggested 6061-T6 bar stock."
+        else:
+            assert body["sheet"]["uniform"] and body["sheet"]["thickness"] < min(body["sheet"]["flat_size"])
+            name, process, maker, material = "cut_plate", "sheet_metal", "oshcut", "5052-H32"
+            what = "Laser-cut plate from the first solid"
+            why = "Its thin, uniform section suits sheet cutting. Suggested 5052-H32 in the measured gauge."
+        specs.append({"solid": body["solid"], "name": name, "process": process, "maker": maker, "material": material})
+        notes.append({"part": name, "what": what, "why": why})
+    ok, imported = await call("import_step_parts", {**args, "parts": specs})
+    if not ok:
+        return f"Could not stage STEP: {imported}"
+    await call("check_assembly", {})
+    ok, proposed = await call("propose_task", {"title": prompt.splitlines()[0],
+                                             "summary": "Two solids, with a suggested material for each.",
+                                             "changes": notes})
+    return ("Review the two made parts and their suggested materials in the task."
+            if ok else f"Could not propose the import: {proposed}")
 
 
 async def add_maker(call, prompt: str) -> str:

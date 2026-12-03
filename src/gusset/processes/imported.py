@@ -76,16 +76,13 @@ def _cache_dir(path: Path) -> Path | None:
     return root / ".gusset" / "cache" if root is not None else None
 
 
-def read_solid(path: str | Path) -> tuple[Any, dict[str, Any]]:
-    """The file's one solid as a build123d ``Part`` (mm, healed, cached) and what was read."""
-    from build123d import Solid
+def _read_solids(path: Path):
+    """The located solids in STEP order, in mm. Instances in different locations stay separate."""
     from OCP.TopAbs import TopAbs_SOLID
-    from OCP.TopoDS import TopoDS
 
     from ..catalog.stepfile import StepError, load_step
     from ..geometry import indexed_map
 
-    path = Path(path)
     if path.suffix.lower() not in STEP_SUFFIXES:
         raise BuilderError(f"imported(): {path.name} is not a STEP file (.step or .stp)")
     if not path.is_file():
@@ -94,17 +91,29 @@ def read_solid(path: str | Path) -> tuple[Any, dict[str, Any]]:
         shape, info = load_step(path, _cache_dir(path))
     except StepError as exc:
         raise BuilderError(f"imported(): {exc}") from exc
-    solids = indexed_map(shape, TopAbs_SOLID)
+    source = {"file": path.name, "file_units": info.get("file_units"), "healed": info.get("healed", False),
+              "valid": info.get("valid", True)}
+    return indexed_map(shape, TopAbs_SOLID), source
+
+
+def _solid_at(solids, index: int):
+    from build123d import Solid
+    from OCP.TopoDS import TopoDS
+
+    return as_part(Solid(TopoDS.Solid(solids.FindKey(index))))
+
+
+def read_solid(path: str | Path) -> tuple[Any, dict[str, Any]]:
+    """The file's one solid as a build123d ``Part`` (mm, healed, cached) and what was read."""
+    path = Path(path)
+    solids, source = _read_solids(path)
     n = solids.Extent()
     if n == 0:
         raise BuilderError(f"imported(): {path.name} has no solid (only surfaces); a made part is one solid")
     if n > 1:
-        raise BuilderError(f"imported(): {path.name} has {n} solids; a made part is one solid. Import an assembly "
-                           "as a component (Insert ▸ Import STEP…, Bought), or save each part as its own file")
-    solid = Solid(TopoDS.Solid(solids.FindKey(1)))
-    source = {"file": path.name, "file_units": info.get("file_units"), "healed": info.get("healed", False),
-              "valid": info.get("valid", True)}
-    return as_part(solid), source
+        raise BuilderError(f"imported(): {path.name} has {n} solids; use inspect_step_parts and import_step_parts "
+                           "for multiple made parts, or import as Bought for a purchased assembly")
+    return _solid_at(solids, 1), source
 
 
 def imported_builder(part: MadePart, path: str | Path, *, caller_file: str | None = None, **options: Any):
@@ -823,21 +832,55 @@ ImportedPrintedBuilder.solid = _fixed("solid")
 # --------------------------------------------------------------------------- inspect
 
 
-def inspect(path: str | Path) -> dict[str, Any]:
-    """Kernel op ``inspect_part_step``: what Gusset needs to write a part file for a STEP (its solids,
-    size, the sheet thickness when it is a sheet, the turned size when it has an axis)."""
+def inspect(path: str | Path, source_pose: bool = False) -> dict[str, Any]:
+    """Kernel op for importing a single solid as a made part."""
+    shape, source = read_solid(path)
+    return {"file": source, **_describe_solid(shape, source_pose=source_pose)}
+
+
+def inspect_parts(path: str | Path, split_dir: str | None = None) -> dict[str, Any]:
+    """Inventory the solids and optionally export them as separate one-solid STEP files."""
+    from ..geometry import write_step
+
+    solids, source = _read_solids(Path(path))
+    if not solids.Extent():
+        raise BuilderError(f"{source['file']} has no solids; surface models cannot be imported as made parts")
+    parts = []
+    for index in range(1, solids.Extent() + 1):
+        shape = _solid_at(solids, index)
+        parts.append({"solid": index, **_describe_solid(shape, details=True)})
+        if split_dir is not None and solids.Extent() > 1:
+            write_step(shape.wrapped, Path(split_dir) / f"solid_{index}.step")
+    return {"file": source, "parts": parts}
+
+
+def _describe_solid(shape, details: bool = False, source_pose: bool = False) -> dict[str, Any]:
+    from collections import Counter
+
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.TopoDS import TopoDS
+
+    from ..assembly.pose import describe
     from ..geometry import metrics
 
-    shape, source = read_solid(path)
-    out: dict[str, Any] = {"file": source, "metrics": metrics(shape.wrapped)}
+    out: dict[str, Any] = {"metrics": metrics(shape.wrapped)}
+    if details:
+        out["surfaces"] = dict(Counter(BRepAdaptor_Surface(TopoDS.Face(face)).GetType().name.removeprefix("GeomAbs_")
+                                       for face in geom.faces(shape)))
     f = sheet_features(shape)
     if f["thickness"]:
         out["sheet"] = {"thickness": f["thickness"], "uniform": not f["odd"], "bends": len(f["bends"]),
                         "holes": len(f["holes"]), "flat_size": list(f["flat_size"]) if f["flat_size"] else None}
     found = turning_axis(shape)
     if found is not None:
-        moved = _to_lathe(shape, *found) * shape
+        loc = _to_lathe(shape, *found)
+        moved = loc * shape
         bb = moved.bounding_box()
         r = max(abs(bb.min.X), abs(bb.max.X), abs(bb.min.Y), abs(bb.max.Y))
         out["turned"] = {"max_diameter": round(2 * r, 4), "length": round(bb.size.Z, 4)}
+        if source_pose:
+            out["turned"]["source_placement"] = describe(loc.inverse().wrapped.Transformation())
+        if details:
+            turned_area = sum(geom.area(face) for face in geom.faces(moved) if _about_z(face))
+            out["turned"]["coaxial_area_fraction"] = round(turned_area / moved.area, 4)
     return out

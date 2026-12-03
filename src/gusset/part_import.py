@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,7 @@ def render_part(name: str, filename: str, maker: str, cls: str, args: dict[str, 
 
     pargs = ", ".join(f"{k}={lit(v)}" for k, v in args.items())
     opts = "".join(f", {k}={lit(v)}" for k, v in (options or {}).items())
-    lines = [f'"""{description} (imported from {filename})."""', "",
+    lines = [lit(f"{description} (imported from {filename})."), "",
              f"from gusset import {cls}, made", "",
              f"PART = made(by={lit(maker)}, process={cls}({pargs}),",
              f"            description={lit(description)})", "",
@@ -62,11 +63,92 @@ def render_part(name: str, filename: str, maker: str, cls: str, args: dict[str, 
 class PartImportMixin:
     """Needs the ``ProjectService`` state (root, kernel, results, history, lock) and ``place``."""
 
+    def _step_path(self, path: str) -> Path:
+        if not isinstance(path, str) or re.match(r"^[a-z]+://", path.strip(), re.I):
+            raise self._error("use a local STEP file the user has, not a URL")
+        p = Path(path).expanduser()
+        if not p.is_absolute():
+            p = (self.root / p).resolve()
+        if not p.is_file():
+            raise self._error(f"{path} does not exist")
+        if p.suffix.lower() not in STEP_SUFFIXES:
+            raise self._error(f"{p.name} is not a STEP file (.step or .stp)")
+        return p
+
+    def _inspect_step_parts(self, path: Path, split_dir: str | None = None) -> dict[str, Any]:
+        try:
+            return self.kernel.inspect_step_parts(path, split_dir)
+        except Exception as exc:
+            raise self._error(f"{path.name} could not be read as made parts: {exc}") from exc
+
+    def inspect_step_parts(self, path: str) -> dict[str, Any]:
+        """Identify and measure every solid of a local STEP file without staging project changes."""
+        return self._inspect_step_parts(self._step_path(path))
+
+    def import_step_parts(self, path: str, parts: list[dict[str, Any]]) -> dict[str, Any]:
+        """Import one made part per solid and place them together as one history transaction."""
+        from .assembly import source as src
+
+        p = self._step_path(path)
+        with tempfile.TemporaryDirectory(prefix="gusset-step-") as folder, self._lock:
+            found = self._inspect_step_parts(p, folder)
+            solids = {r["solid"]: r for r in found["parts"]}
+            specs = {}
+            keys = {"solid", "name", "description", "process", "maker", "material", "thickness",
+                    "bar_diameter", "technology", "setups", "orient"}
+            for spec in parts:
+                if not isinstance(spec, dict) or spec.keys() - keys:
+                    raise self._error("each solid needs a part specification with name, process and material")
+                index = spec.get("solid")
+                if type(index) is not int or index not in solids or index in specs:
+                    raise self._error(f"specify each solid once (1–{len(solids)}); invalid or repeated solid {index!r}")
+                if any(not isinstance(spec.get(k), str) or not spec[k].strip()
+                       for k in ("name", "process", "material")):
+                    raise self._error(f"solid {index} needs a name, process and chosen or suggested material")
+                specs[index] = {k: v for k, v in spec.items() if k != "solid"}
+            if missing := solids.keys() - specs.keys():
+                raise self._error(f"give a plan for every solid; missing {', '.join(map(str, sorted(missing)))}")
+
+            text = self._source_text()
+            has_instances = any(statement.kind == "add" for statement in src.statements(text))
+            offset = (self._beside_assembly()[0] - min(r["metrics"]["bbox"]["min"][0] for r in solids.values())
+                      if has_instances else 0.0)
+            out = []
+            names = set()
+            with self.history.transaction(f"import {p.name} as made parts", kind="import") as tx:
+                try:
+                    for index in solids:
+                        spec = specs[index]
+                        spec.setdefault("description", f"{p.stem.replace('_', ' ')} · solid {index}"
+                                        if len(solids) > 1 else p.stem.replace("_", " "))
+                        single = p if len(solids) == 1 else Path(folder) / f"solid_{index}.step"
+                        part = self.import_part_step(str(single), **spec, _tx=tx)
+                        placement = part.pop("_source_placement", None)
+                        part.pop("history_step")
+                        out.append(dict(part, solid=index))
+                        name = part["part"]
+                        if name in self._names() or name in names:
+                            raise self._error(f"the name {name!r} is already used in assembly.py")
+                        names.add(name)
+                        at = list(placement["position"]) if placement else [0.0, 0.0, 0.0]
+                        at[0] += offset
+                        line = src.add_code(name, name, ground=not has_instances and index == 1, at=at,
+                                            rotate=placement["rotation"] if placement else None)
+                        text = src.insert(text, line, "add")
+                    self._write(text, tx=tx)
+                except Exception:
+                    tx.rollback()
+                    self._rebuild_paths(list(tx.before))
+                    raise
+        step = tx.step
+        return {"file": found["file"], "parts": out, "offset": [offset, 0, 0],
+                "history_step": step and {"id": step["id"], "title": step["title"]}}
+
     def import_part_step(self, path: str, process: str, maker: str | None = None, material: str | None = None,
                          name: str | None = None, description: str | None = None, thickness: float | None = None,
                          bar_diameter: float | None = None, technology: str | None = None,
                          setups: list[str] | None = None, orient: str | None = None,
-                         place: dict[str, Any] | None = None) -> dict[str, Any]:
+                         place: dict[str, Any] | None = None, _tx=None) -> dict[str, Any]:
         """Import a STEP file (a local path) as a made part: the user's own design, made by a maker.
         ``process``: sheet_metal, printed, machined or turned (the user's choice); ``maker`` defaults to the
         project's maker for it, ``material`` to the project's default; a sheet's thickness is measured from
@@ -78,22 +160,13 @@ class PartImportMixin:
         from .processes import data
         from .project import NAME_RE, load_project
 
-        if not isinstance(path, str) or re.match(r"^[a-z]+://", path.strip(), re.I):
-            raise self._error("import_part_step takes a local STEP file the user has, not a URL")
-        p = Path(path).expanduser()
-        if not p.is_absolute():
-            p = (self.root / p).resolve()
-        if not p.is_file():
-            raise self._error(f"{path} does not exist")
-        if p.suffix.lower() not in STEP_SUFFIXES:
-            raise self._error(f"{p.name} is not a STEP file (.step or .stp)")
+        p = self._step_path(path)
         kind = process_kind(process)
         if kind not in IMPORTABLE:
-            raise self._error(f"process must be one of sheet_metal, printed, machined or turned (got {process!r}); "
-                              "ask the user how the part is made")
+            raise self._error(f"process must be one of sheet_metal, printed, machined or turned (got {process!r})")
         project = load_project(self.root)
         try:
-            found = self.kernel.inspect_part_step(p)
+            found = self.kernel.inspect_part_step(p, source_pose=_tx is not None and kind == "turned")
         except Exception as exc:  # noqa: BLE001 - the kernel's text goes to the user
             raise self._error(f"{p.name} could not be read as a part: {exc}") from exc
 
@@ -162,7 +235,7 @@ class PartImportMixin:
         code = render_part(name, filename, m.id, PROCESS_CLASSES[kind], args, description, options, orient)
         rel_step, rel_py = f"parts/{filename}", f"parts/{name}.py"
         with self._lock:
-            tx = self.history.transaction(f"import {p.name} as part {name}", kind="import",
+            tx = _tx or self.history.transaction(f"import {p.name} as part {name}", kind="import",
                                           info={"part": name, "process": kind, "maker": m.id})
             try:
                 tx.write(rel_step, p.read_bytes())
@@ -174,9 +247,9 @@ class PartImportMixin:
                 placed = None
                 if place is not None:
                     placed = self.place(name, _tx=tx, **place)
-                step = tx.commit()
+                step = tx.commit() if _tx is None else None
             except Exception:
-                if not tx.done:
+                if _tx is None and not tx.done:
                     tx.rollback()
                     self._rebuild_paths([rel_py, "assembly.py"])
                 raise
@@ -191,4 +264,8 @@ class PartImportMixin:
                         "material or process; the geometry is the file's (import it again after a change)")}
         if placed is not None:
             out["placed"] = placed
+        if _tx is not None and kind == "turned":
+            # Turning normalizes the solid to its lathe axis. Restore the exported solid's source pose
+            # on placement, using the same round-tripped file the builder used to choose the axis.
+            out["_source_placement"] = (found.get("turned") or {}).get("source_placement")
         return out

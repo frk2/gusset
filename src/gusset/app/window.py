@@ -29,7 +29,14 @@ from PySide6.QtWidgets import (
 
 from .. import runtime, vendors
 from ..agent.cli import setup_help
-from ..agent.prompt import ADD_MAKER_PREFIX, compose_add_maker, compose_feedback, compose_message, compose_shortcut
+from ..agent.prompt import (
+    ADD_MAKER_PREFIX,
+    compose_add_maker,
+    compose_feedback,
+    compose_message,
+    compose_shortcut,
+    compose_step_import,
+)
 from ..assembly import joins, pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
@@ -429,12 +436,9 @@ class MainWindow(QMainWindow):
         self.act_components.setToolTip("Find a bought part in the catalog, McMaster or My library (Ctrl+Shift+K)")
         insert_menu = self.menuBar().addMenu("&Insert")
         insert_menu.addAction(self.act_components)
-        insert_menu.addAction(QAction(action_icon("import"), "Import STEP…", self, triggered=self.components._choose_file))
-        self.act_import_part = QAction(action_icon("import_part"), "Import part from STEP…", self,
-                                       triggered=self.choose_part_step)
-        self.act_import_part.setToolTip("A part you designed elsewhere, made by a maker (sheet metal, printed, "
-                                        "machined or turned), with DFM and quotes")
-        insert_menu.addAction(self.act_import_part)
+        self.act_import_step = QAction(action_icon("import"), "Import STEP…", self,
+                                       triggered=self.components._choose_file)
+        insert_menu.addAction(self.act_import_step)
         self.act_mcmaster = QAction(action_icon("search"), "Search McMaster-Carr in Gusset", self,
                                     triggered=lambda: self.open_vendor_browser("mcmaster"))
         insert_menu.addAction(self.act_mcmaster)
@@ -1104,18 +1108,16 @@ class MainWindow(QMainWindow):
 
     def import_step_file(self, path: str, values: dict[str, Any] | None = None,
                          prefill: dict[str, Any] | None = None, staged: bool = False) -> None:
-        """Ask for the part number and description (prefilled from the file name, or from the
-        in-app browser's page), then import the STEP into this project and drop it in, as one
-        history step (kernel worker, off the UI thread). ``staged``: the file is Gusset's own copy
-        (an in-app download), removed after the import."""
+        """Route a STEP to bought import or to a made-part agent task."""
         service = self.controller.service
         if service is None:
             QMessageBox.information(self, "Gusset", "Open a project first.")
             return
         if values is None:
             taken = {c.name for c in service.project.components} | {p.name for p in service.project.parts}
+            ready, why = self.shortcut_ready()
             dialog = ImportDialog(path, taken=taken, parent=self, prefill=prefill,
-                                  defaults=service.project.defaults, makers=service.maker_settings())
+                                  agent_available=ready, agent_reason=why)
             self.import_dialog = dialog
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 if staged:
@@ -1124,16 +1126,18 @@ class MainWindow(QMainWindow):
             values = dialog.values()
         values = {k: v for k, v in values.items() if k != "path"}
         if values.pop("kind", None) == "made":
-            def run_made() -> dict[str, Any]:
-                try:
-                    return service.import_part_step(path, **values, place={})
-                finally:
-                    if staged:
-                        Path(path).unlink(missing_ok=True)
-
-            self.controller.run_async(run_made, busy=f"Importing {Path(path).name} as a part…",
-                                      on_done=self._on_part_imported)
-            self.statusBar().showMessage(f"importing {Path(path).name} as a part…", 8000)
+            if staged:  # in-app downloads never leave the bought-component path
+                Path(path).unlink(missing_ok=True)
+                return
+            ready, why = self.shortcut_ready()
+            if not ready:
+                self.statusBar().showMessage(why, 8000)
+                return
+            source = Path(path).resolve()
+            title = f"Import {source.name} as made parts"
+            self.agent.add_entry("user", title)
+            if self._send(compose_step_import(source, task=self._open_task()), title):
+                self.statusBar().showMessage(f"Asked the agent to inspect {source.name}…", 8000)
             return
         ref = self.components.target_ref
         target = ({"component": ref["component"], "topology": ref["topology"], "index": ref.get("index")}
@@ -1372,26 +1376,6 @@ class MainWindow(QMainWindow):
         if out.get("placed"):
             self._on_placed(out["placed"])
         self.components.show_library_message("", error=False)
-        self.statusBar().showMessage(msg, 12000)
-
-    def choose_part_step(self) -> None:
-        """Insert ▸ Import part from STEP…: the import dialog, set to a made part."""
-        path, _ = QFileDialog.getOpenFileName(self, "Import a part from a STEP file", str(Path.home()),
-                                              "STEP (*.step *.stp *.STEP *.STP)")
-        if path:
-            self.import_step_file(path, prefill={"made": True})
-
-    def _on_part_imported(self, out: dict[str, Any]) -> None:
-        self.last_import = out
-        s = out.get("dfm_summary") or {}
-        dfm = (f"DFM: {s.get('errors', 0)} error(s), {s.get('warnings', 0)} warning(s)" if s else "DFM did not run")
-        info = out.get("file") or {}
-        msg = (f"Imported {info.get('file', '')} as part {out['part']} ({out['process'].replace('_', ' ')}, made by "
-               f"{(out.get('provenance') or {}).get('maker_name') or out['maker']}) · {dfm}"
-               + (f" · {'; '.join(out['notes'])}" if out.get("notes") else ""))
-        self.agent.add_entry("info", msg)
-        if out.get("placed"):
-            self._on_placed(out["placed"])
         self.statusBar().showMessage(msg, 12000)
 
     def add_to_library(self, component: str) -> None:

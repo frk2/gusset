@@ -23,7 +23,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
 | Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
-| No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, Import STEP, Undo/Redo, Revert to and settings stay direct. Decided with Faraz on 2026-11-30; see "UI shortcuts". |
+| No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
@@ -474,9 +474,11 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   face with its `end_a`. The rules are `suggest_drop` next to the Mate suggestion
   (`assembly/suggest.py`). All of it is one history step, rolled back if `assembly.py` fails to run.
   Without a target the component floats beside the assembly.
-- **STEP import** (`import_step`, kernel op `inspect_step`): a local file the user downloaded, dropped
-  on the window or the panel, or picked up from Downloads (opt-in, off by default; only files that
-  appear after it is switched on are offered, and only after asking). Gusset asks for the vendor, part
+- **One STEP import.** Insert ▸ Import STEP…, the Components file picker, file drops and Downloads offers
+  use the same dialog. A local STEP starts with a choice, **Bought** or **Made**. Recognized restricted vendor
+  CAD and in-app vendor downloads stay on the bought path. Downloads watching is opt-in, only offers new
+  files and asks first.
+- **Bought STEP** (`import_step`, kernel op `inspect_step`): Gusset asks for the vendor, part
   number and description (prefilled from the file name `<part number>_<description>.STEP` and, for an
   in-app download, the page it came from) and stores `components/<name>/model.step` and
   `component.toml` (`vendor = "mcmaster"`, `cad_origin` = `user_download` for a dropped file,
@@ -491,21 +493,21 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   and a spec card (bore, OD, width, bounding box, holes and the thread whose tap drill or clearance
   they match), stored as `[frames]` and `[spec]`; `component_frames` refines them (a frame from a face,
   a frame by numbers, spec keys) and they survive rebuilds. The file stays in the project.
-- **Made parts from STEP** (`import_part_step`, `part_import.py`; `PART.imported`,
-  `processes/imported.py`, kernel op `inspect_part_step`): a part the user designed in another CAD
-  program and wants made. The import dialog asks "This part is: Bought | Made by a maker" (a dropped
-  file starts as Bought; Insert ▸ Import part from STEP… starts as Made). Made asks how it is made, with
-  no default: sheet metal, 3D printed, machined or turned (tube cannot be imported). Then the maker (the
-  project's default for the process) and material (the maker's, or the project's default), and what the
-  process needs: a sheet's thickness (measured from the file when empty), a turned part's bar (the
-  smallest stock bar it fits), a printed part's technology, a machined part's setups (+Z, -Z). Gusset
-  writes `parts/<name>.step` (the file, byte for byte) and `parts/<name>.py` with the provenance header and
-  `result = PART.imported("<name>.step").part()`, builds it and drops it in beside the assembly, as one
-  history step (rolled back if it does not build). The file must be one solid. `PART.imported` returns the
-  process's builder with the file's solid as its geometry, so the provenance, maker, DFM, exports,
-  compare_makers, set_maker and quotes work as for a designed part. The geometry is fixed: the builder's
-  operations raise; a new version of the file is imported again. DFM runs on the geometry, since the file
-  has no operations:
+- **Made STEP** (`inspect_step_parts`, `import_step_parts` in `part_import.py`): Send to agent hands the
+  whole selected local file to the agent. The dialog does not ask for manufacturing details. The agent
+  inspects every solid's geometry, then chooses a supported process (sheet metal, machining, turning or
+  printing) and maker for each. It uses a material the user confirmed or suggests a specific material for
+  each part with a reason. If it cannot choose without missing requirements, it asks in chat before staging.
+  The batch requires one manufacturing plan per solid and stages them as separate made parts in one
+  transaction. It preserves relative pose, placing the group beside the existing assembly without
+  guessing joints. The normal task card shows each part's why, including its process and material choice.
+  The project is unchanged until the task is applied.
+- **Made STEP geometry** (`import_part_step` for a single solid, `PART.imported` and
+  `processes/imported.py`): Gusset writes a `parts/<name>.step` per part (byte for byte for a single-solid
+  source) and `parts/<name>.py` with the provenance header and `result = PART.imported("<name>.step").part()`.
+  `PART.imported` returns the process's builder with the solid as its geometry, so the provenance, maker,
+  DFM, exports, compare_makers, set_maker and quotes work as for a designed part. The geometry is fixed.
+  Import again to replace it. DFM runs on the geometry, since the file has no operations:
   sheet metal sorts the faces into the two skins (the ray-cast thickness is the sheet's), the cut edges
   (strips no wider than t) and the rest (`sheet.uniform_thickness`); bends are coaxial cylinder pairs
   (r, r + t) and sharp concave edges between the skins (inside radius 0); holes are full cylinders through
@@ -985,9 +987,9 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **Review.** A shortcut task is reviewed like any task: Approve, Change or Reject, or the auto-apply switch.
   With a task already open, the shortcut joins it and the agent proposes it again.
 - **No agent.** Without a signed-in `claude` CLI, or while the agent's turn runs, the shortcut buttons (and
-  Bridge and Mock…, which already ask the agent) are off, with the reason as a tooltip. Nothing falls back to
-  writing files directly.
-- **Stays direct.** Drop in (catalog, this project, My library), Import STEP (a file, a vendor download,
+  Bridge, Mock… and Send to agent for Made STEP imports) are off, with the reason shown. Nothing falls back
+  to writing files directly.
+- **Stays direct.** Drop in (catalog, this project, My library), bought STEP import (a file, a vendor download,
   Fetch, Re-fetch), Undo, Redo, Revert to and the settings (maker consent, Homegrown machines, Vendors, stock,
   auto-apply) act at once, as one history step where they change files. Moving a joint slider or animating
   it changes nothing.
@@ -1042,7 +1044,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   the agent's turn ends. A card shown during a turn moves below the agent's reply.
 - **Preview.** While a task is open, the viewport shows the sandbox's builds. A banner says "Previewing
   T-n … not applied" and has a Show project / Preview T-n toggle. The UI's direct actions (Drop in,
-  Import STEP) act on the shown project, so one made while previewing joins the task.
+  bought STEP import) act on the shown project, so one made while previewing joins the task.
 - **Apply.** Only the user's click applies a task, or the auto-apply switch (off by default). Apply
   first checks that no file the task touches changed in the project since it opened. It then writes the
   staged files as one history step (`kind="task"`, titled `T-n: <title>`), rebuilds, and rolls back if

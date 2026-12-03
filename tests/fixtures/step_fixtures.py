@@ -116,7 +116,7 @@ def turned_pin():
 
 
 def write_all(folder: Path) -> dict[str, Path]:
-    from build123d import Compound, Pos
+    from build123d import Box, Compound, Pos
 
     folder.mkdir(parents=True, exist_ok=True)
     b = flanged_bushing()
@@ -133,4 +133,6 @@ def write_all(folder: Path) -> dict[str, Path]:
         "boss_plate": _write(boss_plate(), folder / "boss_plate.step"),
         "pocket_block": _write(pocket_block(), folder / "pocket_block.step"),
         "turned_pin": _write(turned_pin(), folder / "turned_pin.step"),
+        "made_assembly": _write(Compound([Pos(-80, 0, 0) * Box(45, 35, 2.03), turned_pin()]),
+                                folder / "plate_and_pin.step"),
     }

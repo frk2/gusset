@@ -506,22 +506,10 @@ class DropZone(QFrame):
 
 
 class ImportDialog(QDialog):
-    """Imports a STEP file as a bought component or as a made part.
-
-    **Bought** asks for the vendor, part number and description (prefilled from the file name, and for
-    an in-app download from the page it came from) and the component's name; the vendor's policy says
-    where the file may go (McMaster's stays in this project). **Made by a maker** is a part the user
-    designed elsewhere: it asks how it is made (sheet metal, 3D printed, machined or turned, no default),
-    the maker, the material and what the process needs (a sheet's thickness and a turned part's bar are
-    measured from the file when left empty; a machined part's setups), and the part's name."""
-
-    PROCESSES = (("Sheet metal", "sheet_metal"), ("3D printed", "printed"), ("Machined", "machined"),
-                 ("Turned", "turned"))
-    TECHNOLOGIES = ("FDM", "SLA", "SLS", "MJF")
+    """Route a STEP to bought provenance or to the agent for manufacturing review."""
 
     def __init__(self, path: str, taken: set[str] | None = None, parent: QWidget | None = None,
-                 prefill: dict[str, Any] | None = None, defaults: dict[str, Any] | None = None,
-                 makers: dict[str, Any] | None = None):
+                 prefill: dict[str, Any] | None = None, agent_available: bool = False, agent_reason: str = ""):
         super().__init__(parent)
         from ..catalog.tools import _slug
 
@@ -530,8 +518,8 @@ class ImportDialog(QDialog):
         self.setObjectName("importDialog")
         self.path = path
         self.taken = set(taken or ())
-        self.defaults = dict(defaults or {})  # the project's default material per process
-        self.maker_settings = dict(makers or {})  # the project's [makers]: allowed, default
+        self.agent_available = agent_available
+        self.agent_reason = agent_reason
         self.origin = prefill.get("origin") or ORIGIN_DROPPED
         filename = prefill.get("filename") or Path(path).name
         self.vendors = [(v.name, v.id) for v in vendors.vendors().values()]
@@ -553,12 +541,12 @@ class ImportDialog(QDialog):
         head.setTextFormat(Qt.TextFormat.RichText)
         outer.addWidget(head)
 
-        # this part is: Bought | Made by a maker
+        # In-app downloads and recognized restricted vendor CAD stay on the bought path.
         kind_row = QHBoxLayout()
-        kind_row.addWidget(QLabel("This part is"))
+        kind_row.addWidget(QLabel("Is this bought or made?"))
         self.kind_bought = QPushButton("Bought")
         self.kind_bought.setObjectName("kindBought")
-        self.kind_made = QPushButton("Made by a maker")
+        self.kind_made = QPushButton("Made")
         self.kind_made.setObjectName("kindMade")
         self.kind_group = QButtonGroup(self)
         self.kind_group.setExclusive(True)
@@ -602,43 +590,11 @@ class ImportDialog(QDialog):
         form.addRow(self.note)
         outer.addWidget(self.bought_box)
 
-        # made: process, maker, material, process options, part name
-        self.made_box = QWidget()
-        self.made_form = mf = QFormLayout(self.made_box)
-        mf.setContentsMargins(0, 4, 0, 0)
-        self.process = QComboBox()
-        self.process.setObjectName("importProcess")
-        self.process.addItem("Choose how it is made…", None)
-        for label, key in self.PROCESSES:
-            self.process.addItem(label, key)
-        self.maker = QComboBox()
-        self.maker.setObjectName("importMaker")
-        self.material = QComboBox()
-        self.material.setObjectName("importMaterial")
-        self.material.setEditable(True)
-        self.thickness = QLineEdit()
-        self.thickness.setPlaceholderText("measured from the file")
-        self.bar = QLineEdit()
-        self.bar.setPlaceholderText("the smallest stock bar it fits")
-        self.technology = QComboBox()
-        self.setups = QLineEdit("+Z, -Z")
-        self.setups.setToolTip("The sides the tool comes from, one per setup: +Z (top), -Z (bottom), +X, -X, +Y, -Y")
-        self.part_name = QLineEdit(self._free(_slug(Path(filename).stem)))
-        self.part_name.setObjectName("importPartName")
-        self.made_description = QLineEdit(Path(filename).stem.replace("_", " "))
-        self.made_note = QLabel()
-        self.made_note.setWordWrap(True)
-        self.made_note.setStyleSheet(f"color:{MUTE}; font-size:11px")
-        mf.addRow("Process", self.process)
-        mf.addRow("Maker", self.maker)
-        mf.addRow("Material", self.material)
-        mf.addRow("Thickness (mm)", self.thickness)
-        mf.addRow("Bar Ø (mm)", self.bar)
-        mf.addRow("Technology", self.technology)
-        mf.addRow("Setups", self.setups)
-        mf.addRow("Part", self.part_name)
-        mf.addRow("Description", self.made_description)
-        mf.addRow(self.made_note)
+        self.made_box = QLabel(
+            "The agent will inspect the STEP, split it into parts if needed, and propose how to make each one. "
+            "Review its material choices in the task."
+        )
+        self.made_box.setWordWrap(True)
         outer.addWidget(self.made_box)
 
         self.error = QLabel()
@@ -652,13 +608,12 @@ class ImportDialog(QDialog):
         outer.addWidget(buttons)
         self.vendor.currentIndexChanged.connect(self._refresh)
         self.part_number.textChanged.connect(self._refresh)
-        self.process.currentIndexChanged.connect(self._process_changed)
-        self.maker.currentIndexChanged.connect(self._maker_changed)
         self.kind_group.buttonToggled.connect(lambda *_: self._kind_changed())
-        made = bool(prefill.get("made")) and self.origin != ORIGIN_IN_APP
-        (self.kind_made if made else self.kind_bought).setChecked(True)
+        if self.origin == ORIGIN_IN_APP or (v is not None and not v.policy.cad_redistributable):
+            self.kind_bought.setChecked(True)
+            self.kind_made.setEnabled(False)
+            self.kind_made.setToolTip("Vendor CAD is imported as a bought component.")
         self._refresh()
-        self._process_changed()
         self._kind_changed()
 
     def _free(self, base: str, keep: bool = False) -> str:
@@ -673,67 +628,14 @@ class ImportDialog(QDialog):
         return self.kind_made.isChecked()
 
     def _kind_changed(self) -> None:
-        self.bought_box.setVisible(not self.made)
+        bought = self.kind_bought.isChecked()
+        self.bought_box.setVisible(bought)
         self.made_box.setVisible(self.made)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Add part" if self.made else "Import")
-        self.error.setText("")
+        ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok.setText("Send to agent" if self.made else "Import")
+        ok.setEnabled(bought or (self.made and self.agent_available))
+        self.error.setText(self.agent_reason if self.made and not self.agent_available else "")
         self.adjustSize()
-
-    def _process_changed(self) -> None:
-        from ..makers import registry
-        from ..makers.compare import default_maker
-
-        kind = self.process.currentData()
-        self.error.setText("")
-        self.maker.blockSignals(True)
-        self.maker.clear()
-        allowed = self.maker_settings.get("allowed")
-        if kind:
-            for m in registry.for_process(kind):
-                if allowed is None or m.id in allowed:
-                    self.maker.addItem(m.name, m.id)
-            want = default_maker(kind, None, self.maker_settings)
-            ids = [self.maker.itemData(i) for i in range(self.maker.count())]
-            if want in ids:
-                self.maker.setCurrentIndex(ids.index(want))
-        self.maker.blockSignals(False)
-        for w in (self.maker, self.material, self.part_name, self.made_description):
-            w.setEnabled(bool(kind))
-        self.made_form.setRowVisible(self.thickness, kind == "sheet_metal")
-        self.made_form.setRowVisible(self.bar, kind == "turned")
-        self.made_form.setRowVisible(self.technology, kind == "printed")
-        self.made_form.setRowVisible(self.setups, kind == "machined")
-        self._maker_changed()
-        self.adjustSize()
-
-    def _maker_changed(self) -> None:
-        from ..makers import registry
-        from ..processes import data
-
-        kind = self.process.currentData()
-        m = registry.get(self.maker.currentData()) if kind else None
-        current = self.material.currentText().strip()
-        self.material.clear()
-        self.technology.clear()
-        if not kind:
-            self.made_note.setText("Choose how the part is made. Gusset checks the file's geometry against the "
-                                   "maker's limits (DFM); the geometry stays the file's.")
-            return
-        mats = (m.materials(kind) if m is not None and m.kind != "homegrown" else None) or data.known_materials(kind)
-        for name in mats:
-            self.material.addItem(name)
-        want = current if current in mats else self.defaults.get(kind)
-        if want:
-            self.material.setCurrentText(want)
-        techs = list(m.technologies()) if m is not None and m.kind != "homegrown" else []
-        for t in techs or self.TECHNOLOGIES:
-            self.technology.addItem(t)
-        notes = {"sheet_metal": "One solid of uniform thickness. Gusset finds the bends and holes in the file; the "
-                                "maker unfolds a bent part.",
-                 "printed": "Printed in the file's orientation (+Z up); change it in the part file.",
-                 "machined": "The stock is the part's bounding box; every face must be reachable from a setup.",
-                 "turned": "The turning axis is found from the round faces; the part is moved so it is Z."}
-        self.made_note.setText(notes[kind])
 
     def _vendor(self) -> Vendor | None:
         return vendors.get(self.vendor.currentData())
@@ -755,34 +657,9 @@ class ImportDialog(QDialog):
             self.url.setText("")
             self.note.setText("Stored in this project; add it to My library to use it in other projects.")
 
-    @staticmethod
-    def _number(text: str) -> float | None:
-        text = text.strip().replace(",", ".")
-        if not text:
-            return None
-        value = float(text)
-        if value <= 0:
-            raise ValueError(text)
-        return value
-
     def values(self) -> dict[str, Any]:
         if self.made:
-            kind = self.process.currentData()
-            out: dict[str, Any] = {"kind": "made", "path": self.path, "process": kind,
-                                   "maker": self.maker.currentData(),
-                                   "material": self.material.currentText().strip() or None,
-                                   "name": self.part_name.text().strip() or None,
-                                   "description": self.made_description.text().strip() or None}
-            if kind == "sheet_metal" and self.thickness.text().strip():
-                out["thickness"] = self._number(self.thickness.text())
-            if kind == "turned" and self.bar.text().strip():
-                out["bar_diameter"] = self._number(self.bar.text())
-            if kind == "printed":
-                out["technology"] = self.technology.currentText()
-            if kind == "machined":
-                out["setups"] = [s.strip().upper() for s in self.setups.text().replace(";", ",").split(",")
-                                 if s.strip()]
-            return out
+            return {"kind": "made", "path": self.path}
         key = self.vendor.currentData()
         known = {k for _, k in self.vendors} | {"own"}
         vendor = key if key in known else (self.vendor_name.text().strip().lower() or "other")
@@ -795,25 +672,10 @@ class ImportDialog(QDialog):
 
     def _accept(self) -> None:
         if self.made:
-            if not self.process.currentData():
-                self.error.setText("Choose how the part is made.")
-                return
-            if not self.maker.currentData():
-                self.error.setText("No maker of this project makes it; allow one in Settings ▸ Manufacturers.")
-                return
-            try:
-                v = self.values()
-            except ValueError:
-                self.error.setText("Thickness and bar Ø are positive numbers in mm (or empty).")
-                return
-            if v["name"] in self.taken:
-                self.error.setText(f"The project already has a part or component {v['name']!r}.")
-                return
-            if v.get("setups") is not None and (not v["setups"] or any(
-                    s not in ("+X", "-X", "+Y", "-Y", "+Z", "-Z") for s in v["setups"])):
-                self.error.setText("Setups are sides such as +Z, -Z, +X.")
-                return
-            self.accept()
+            if self.kind_made.isEnabled() and self.agent_available:
+                self.accept()
+            return
+        if not self.kind_bought.isChecked():
             return
         v = self.values()
         vend = vendors.get(v["vendor"])

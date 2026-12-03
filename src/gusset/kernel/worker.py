@@ -47,7 +47,11 @@ def handle(request: dict) -> dict:
     if op == "inspect_part_step":
         from ..processes.imported import inspect
 
-        return inspect(request["path"])
+        return inspect(request["path"], source_pose=request.get("source_pose", False))
+    if op == "inspect_step_parts":
+        from ..processes.imported import inspect_parts
+
+        return inspect_parts(request["path"], request.get("split_dir"))
     if op == "catalog_thumbnail":
         from ..catalog.thumbnail import render_entry
 

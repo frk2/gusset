@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QDialogButtonBox, QFileDialog
@@ -87,4 +89,89 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     approve_task(qtbot, w)
     assert (plate_project / "parts" / "cut_plate.step").is_file()
     assert (plate_project / "parts" / "pivot_pin.step").is_file()
+    w.close()
+
+
+@pytest.mark.pr_ui
+def test_import_bought_tube_directly(qtbot, plate_project, my_library, step_files, fake_cli, evidence_dir,
+                                    monkeypatch):
+    w = open_window(qtbot, plate_project, count=1)
+    w.resize(1450, 950)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
+    source = step_files["coped_tube"]
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(source), ""))
+
+    def choose_bought():
+        dialog = w.import_dialog
+        try:
+            dialog.kind_bought.click()
+            assert dialog.values()["vendor"] == "own"
+            dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+
+    QTimer.singleShot(0, choose_bought)
+    w.act_import_step.trigger()
+    qtbot.waitUntil(lambda: "coped_tube" in w.tree.instance_rows and getattr(w, "last_import", None) is not None,
+                    timeout=30000)
+    assert w.last_import["provenance"]["vendor"] == "own"
+    assert w.last_import["spec"]["od"] == pytest.approx(25.4)
+    assert w.last_import["spec"]["bore"] == pytest.approx(22.098)
+    assert (plate_project / "components" / "coped_tube" / "model.step").read_bytes() == source.read_bytes()
+    assert w.controller.tasks.open_id is None
+    assert not any(run.get("tool_calls") for run in read_log(fake_cli))
+    w.viewer.fit()
+    capture_window(w, w.viewer, evidence_dir / "ui-step-tube-bought.png")
+    w.close()
+
+
+@pytest.mark.pr_ui
+@pytest.mark.parametrize(("key", "operation"), [
+    ("round_tube", "Cut tube"), ("coped_tube", "Coped tube"), ("bent_tube", "Bent tube"),
+])
+def test_import_made_tube_measures_then_stages(qtbot, plate_project, my_library, step_files, fake_cli, evidence_dir,
+                                              monkeypatch, key, operation):
+    w = open_window(qtbot, plate_project, count=1)
+    w.resize(1600, 1030)
+    w.resizeDocks([w.agent_dock], [560], Qt.Orientation.Horizontal)
+    qtbot.waitUntil(lambda: w.shortcut_ready()[0] and bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
+    source = step_files[key]
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(source), ""))
+
+    def choose_made():
+        dialog = w.import_dialog
+        try:
+            dialog.kind_made.click()
+            dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+
+    QTimer.singleShot(0, choose_made)
+    w.act_import_step.trigger()
+    tasks = w.controller.tasks
+    qtbot.waitUntil(lambda: not tasks.turn_active and not w.session.busy, timeout=60000)
+    assert tasks.open_id is not None, w.agent.transcript_text()
+    assert tasks.get(tasks.open_id)["status"] == "proposed", w.agent.transcript_text()
+    assert not (plate_project / "parts" / "imported_tube.step").exists()
+    qtbot.waitUntil(lambda: "imported_tube" in w.tree.instance_rows
+                    and "approve" in review_buttons(w.agent.transcript), timeout=30000)
+    calls = [c for run in read_log(fake_cli) for c in run.get("tool_calls", [])]
+    assert [c["tool"] for c in calls] == ["inspect_step_parts", "import_step_parts", "check_assembly", "propose_task"]
+    assert not any(c["is_error"] for c in calls)
+    measured = calls[0]["result"]["parts"][0]["tube"]
+    assert (measured["size"], measured["inside_diameter"], measured["wall"]) == (25.4, 22.098, 1.651)
+    if key == "bent_tube":
+        assert all(b["radius"] == 76.2 for b in measured["bends"])
+        assert measured["centerline_length"] == pytest.approx(300 + 76.2 * math.radians(135), abs=0.0001)
+        assert "cut_length" not in measured
+    else:
+        assert measured["cut_length"] == pytest.approx(100 if key == "round_tube" else 90.2681)
+    why = calls[-1]["result"]["parts"][0]["changes"][0]["why"]
+    assert operation in why and "Suggested 4130" in why
+    w.viewer.fit()
+    capture_window(w, w.viewer, evidence_dir / f"ui-step-made-{key}.png")
+    approve_task(qtbot, w)
+    assert (plate_project / "parts" / "imported_tube.step").read_bytes() == source.read_bytes()
     w.close()

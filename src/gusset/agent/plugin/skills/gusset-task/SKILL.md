@@ -56,9 +56,17 @@ Gusset sends you a short message whose first line says what they chose, with a `
 
 For “Import … as made parts”, Gusset gives you the local file the user selected. Inspect it with
 `inspect_step_parts`. Choose a manufacturing process and allowed maker for each solid from its geometry and
-stock. Use a confirmed material or propose one for each solid. Geometry does not prove material. If missing
+stock. All Gusset manufacturing processes are eligible, but the chosen process must fit the part.
+First verify the relevant dimensions in mm, such as outside and bore diameters, length, wall or sheet
+thickness and bend radius. Do not substitute a file name, stock label or bounding box dimension for a
+measurement of the feature. If a required dimension cannot be verified, ask for it instead of guessing.
+Use a confirmed material valid for the process and maker, or propose one for each solid. Geometry
+does not prove material. If missing
 requirements make a material choice consequential, suggest a material and ask before staging. Otherwise use
 `import_step_parts` with a plan for every solid so the parts stage together without losing their relative pose.
+For recognizable stock tube, consider `process="tube"`. Use its measured profile, outside size and wall to
+check stock for the material you choose. Use the end-cut and bend hints to choose a maker that can cut, cope
+or bend it as needed. Keep those choices and the reason for the material in the part's review note.
 Check DFM and the assembly without changing the imported geometry or inventing joints. The task review names
 and explains every part, including the process and whether its material is confirmed or suggested.
 

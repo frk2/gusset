@@ -43,6 +43,13 @@ short probes. Omit `--pr-ui` for every UI case, including multi-step journeys, a
 
 ## Output
 
+The STEP import UI probes exercise real STEP files on both routes. Bought places a coped tube directly.
+Made measures a straight, coped and bent tube before choosing the process and a material through the mock
+CLI and the real MCP tools. The probes verify the source bytes after approval and capture
+`ui-step-tube-bought.png`, `ui-step-made-round_tube.png`, `ui-step-made-coped_tube.png` and
+`ui-step-made-bent_tube.png`. The DFM and catalog tests cover tilted stock, inch conversion,
+material/process validation, measured axial and centreline lengths and skipped checks.
+
 The agent step also checks that the composer's CLI-reported effort levels follow the selected
 model, that compatible options reach new and resumed turns, and that Default omits the overrides.
 It captures the selected options and resumed chat in `agent-model-effort.png`.

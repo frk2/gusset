@@ -10,7 +10,7 @@ taken from the part file's folder, then from the project's ``parts/``), converts
 caches it with the project's STEP cache. The file must hold one solid. The returned builder is the
 process's own builder with the file's shape as its geometry, so the provenance, maker, DFM, exports
 and quotes work as for a part designed in Gusset; the geometry is fixed (the builder's operations
-raise). Sheet metal, printed, machined and turned parts can be imported; tube cannot.
+raise). Sheet metal, tube, printed, machined and turned parts can be imported.
 
 DFM works from the geometry, since the file has no feature history:
 
@@ -21,6 +21,9 @@ DFM works from the geometry, since the file has no feature history:
   bend radius, angle and length, hole diameter, hole to bend and hole to edge run on those; a flat
   part's blank is its largest skin face (also the DXF). A bent part is not unfolded: the maker
   unfolds the STEP.
+* **tube** - round, square or rectangular straight stock and round analytic bends. Profile, outside
+  size and wall come from the geometry. Stock, axial span or uncut centreline length, and bend
+  tooling can be checked, but the file does not supply a bend program or the cutting operations.
 * **machined** - the stock is the part's bounding box (or ``Machined(stock=...)`` around it), the
   setups default to top and bottom (``imported(path, setups=["+Z", "-Z", "+X"])``); internal radii,
   reach, walls and floors run as for a designed part, and holes are checked for standard drills.
@@ -38,8 +41,10 @@ from pathlib import Path
 from typing import Any
 
 from ..provenance import MadePart
-from . import IMPORTABLE, data, geom
+from . import data, geom
 from .base import BuilderError, Finding, as_part, fmt
+from .tube import TubeBuilder
+from .tube_step import tube_description, tube_features
 
 STEP_SUFFIXES = (".step", ".stp")
 SETUP_NAMES = {"+Z": "top", "-Z": "bottom", "+X": "right", "-X": "left", "+Y": "back", "-Y": "front"}
@@ -119,12 +124,12 @@ def read_solid(path: str | Path) -> tuple[Any, dict[str, Any]]:
 def imported_builder(part: MadePart, path: str | Path, *, caller_file: str | None = None, **options: Any):
     """The builder of ``part``'s process with the STEP file's solid as its geometry."""
     kind = part.process.kind
-    if kind not in IMPORTABLE:
-        raise BuilderError(f"imported(): {kind.replace('_', ' ')} parts cannot be imported from STEP (only "
-                           f"{', '.join(k.replace('_', ' ') for k in IMPORTABLE)}); build it with PART.builder()")
+    cls = IMPORT_BUILDERS[kind]
+    material, info = data.material(part.process.material)
+    if material is None or kind not in info.get("processes", []):
+        raise BuilderError(f"{part.process.material!r} is not a known material for {kind.replace('_', ' ')}; "
+                           "choose one from materials or define it for this process in materials.toml")
     shape, source = read_solid(resolve(path, caller_file))
-    cls = {"sheet_metal": ImportedSheetMetalBuilder, "printed": ImportedPrintedBuilder,
-           "machined": ImportedMachinedBuilder, "turned": ImportedTurnedBuilder}[kind]
     return cls(part, shape, source, **options)
 
 
@@ -572,6 +577,57 @@ for _op in ("base_flange", "edge_flange", "tab", "cutout", "hole", "pem"):
     setattr(ImportedSheetMetalBuilder, _op, _fixed(_op))
 
 
+# ----------------------------------------------------------------------------- tube
+
+
+class ImportedTubeBuilder(ImportedMixin, TubeBuilder):
+    """Keep the source solid in place and check only what can be measured from it."""
+
+    export_kinds = ("step",)
+
+    def __init__(self, part, shape, source):
+        super().__init__(part)
+        self.source = source
+        self._imported = shape
+        found = tube_features(shape)
+        if found is None:
+            raise BuilderError(f"{source['file']} has no recognizable stock tube profile")
+        p = self.process
+        if (p.profile != found["profile"] or
+                math.dist(sorted(data._size_list(p.profile, p.size)),
+                          sorted(data._size_list(found["profile"], found["size"]))) > 0.002 or
+                abs(p.wall - found["wall"]) > 0.002):
+            raise BuilderError(f"{source['file']} measures as {found['profile']} tube with outside size "
+                               f"{found['size']} mm and wall {found['wall']} mm; match the Tube declaration to it")
+        self._tube = found
+        self.not_checked = ("tube.hole_size",)
+        if found["bends"]:
+            self.not_checked += ("tube.bend_spacing", "tube.hole_to_bend")
+            if "centerline_length" not in found:
+                self.not_checked += ("tube.length",)
+
+    def _build(self):
+        return self._imported
+
+    def _dfm(self) -> list[Finding]:
+        out = self._stock_dfm()
+        for i, bend in enumerate(self._tube["bends"], 1):
+            out.extend(self._bend_tooling_dfm(f"bend {i}", bend["radius"], bend["faces"]))
+        length = self._tube.get("cut_length", self._tube.get("centerline_length"))
+        if length is not None:
+            out.extend(self._length_dfm(length))
+        return out
+
+    def summary(self) -> dict[str, Any]:
+        row = self.stock["row"]
+        return {**tube_description(self._tube), "label": self.label, "stock": row["label"] if row else None,
+                "stock_source": row["stock"] if row else None, "tooling": self.tooling,
+                "imported": self._imported_info()}
+
+    section = place = straight = bend = centerline = hole = slot = cope = miter = cut = _fixed("tube edit")
+    bend_table = write_bend_table = centerline_points = _fixed("tube bend program")
+
+
 # ------------------------------------------------------------------------- machined
 
 from .machined import MachinedBuilder, Setup  # noqa: E402
@@ -828,6 +884,11 @@ class ImportedPrintedBuilder(ImportedMixin, PrintedBuilder):
 
 ImportedPrintedBuilder.solid = _fixed("solid")
 
+IMPORT_BUILDERS = {cls.process_cls.kind: cls for cls in (
+    ImportedSheetMetalBuilder, ImportedTubeBuilder, ImportedMachinedBuilder,
+    ImportedTurnedBuilder, ImportedPrintedBuilder,
+)}
+
 
 # --------------------------------------------------------------------------- inspect
 
@@ -867,6 +928,8 @@ def _describe_solid(shape, details: bool = False, source_pose: bool = False) -> 
     if details:
         out["surfaces"] = dict(Counter(BRepAdaptor_Surface(TopoDS.Face(face)).GetType().name.removeprefix("GeomAbs_")
                                        for face in geom.faces(shape)))
+    if tube := tube_features(shape):
+        out["tube"] = tube_description(tube)
     f = sheet_features(shape)
     if f["thickness"]:
         out["sheet"] = {"thickness": f["thickness"], "uniform": not f["odd"], "bends": len(f["bends"]),

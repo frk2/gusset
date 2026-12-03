@@ -639,7 +639,10 @@ def build_server(backend=None) -> MCPServer:
     @server.tool(structured_output=True)
     def inspect_step_parts(path: str) -> dict[str, Any]:
         """Inspect a local made STEP before importing. Returns every solid (1-based), bounds, volume, surface
-        types, sheet thickness and bends if detected, and candidate turning dimensions and coaxial area.
+        types, sheet thickness and bends, recognizable tube profile, measured section/diameters, wall,
+        straight axial length or individual bend radii and angles, uncut centreline length when measurable,
+        cut/cope/bend hints, and candidate
+        turning dimensions and coaxial area. World bounds aren't a diameter or developed bend length.
         Geometry does not identify the material. Does not change project files."""
         return call("inspect_step_parts", path=path)
 
@@ -648,7 +651,9 @@ def build_server(backend=None) -> MCPServer:
         """Stage a whole made STEP as separate parts in one operation. Use inspect_step_parts first. parts must
         cover every numbered solid once: [{solid, name, process, material, maker?, description?, thickness?,
         bar_diameter?, technology?, setups?, orient?}]. Use a specific confirmed or suggested material for each
-        part and sheet_metal, machined, turned or printed for process. All parts are built and placed together,
+        part and sheet_metal, tube, machined, turned or printed for process. The material must be valid
+        for that process, including project materials. Tube dimensions come from the
+        file. All parts are built and placed together,
         keeping the STEP's relative positions and orientations with no invented joints. Returns DFM for each
         part. In the app, propose the task with one why per part explaining the process and material choice."""
         return call("import_step_parts", path=path, parts=parts)
@@ -660,9 +665,10 @@ def build_server(backend=None) -> MCPServer:
                          setups: list[str] | None = None, orient: str | None = None) -> dict[str, Any]:
         """Import a STEP file the user designed (a local path; never a URL) as a MADE part of this project, not a
         bought component: parts/<name>.step and parts/<name>.py with the provenance header and PART.imported(...).
-        process: sheet_metal, printed, machined or turned. maker and material default to the
-        project's; a sheet's thickness is measured from the file, a turned part's bar is the smallest stock bar
-        that fits; machined setups default to ["+Z", "-Z"]; orient is a printed part's build direction. The file
+        process: sheet_metal, tube, printed, machined or turned. maker and material default to the
+        project's; sheet thickness and tube profile, outside size and wall are measured from the file. A turned
+        part's bar is the smallest stock bar that fits; machined setups default to ["+Z", "-Z"]; orient is a
+        printed part's build direction. The file
         must be one solid (otherwise inspect_step_parts and import_step_parts). Builds it with DFM on the file's geometry and adds it to the assembly beside the
         others; one history step."""
         return call("import_part_step", path=path, process=process, maker=maker, material=material, name=name,

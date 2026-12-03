@@ -115,6 +115,23 @@ def turned_pin():
     return Location((5, 6, 7), (30, 50, 0)) * pin
 
 
+def stock_tube(profile="round", *, bends=False, cope=False):
+    """Real hollow stock STEP source, tilted and offset like CAD exported from an assembly."""
+    from build123d import Location
+
+    from gusset import Tube
+    from gusset.processes import builder_for
+
+    size = {"round": 25.4, "square": 25.4, "rectangular": (38.1, 25.4)}[profile]
+    tube = builder_for(Tube(material="4130", profile=profile, size=size, wall=1.651))
+    tube.straight(100)
+    if bends:
+        tube.bend(90, radius=76.2).straight(120).bend(45, rotate=45, radius=76.2).straight(80)
+    if cope:
+        tube.cope("end", 32)
+    return Location((8, 12, 21), (10, 40, 15)) * tube.part()
+
+
 def write_all(folder: Path) -> dict[str, Path]:
     from build123d import Box, Compound, Pos
 
@@ -133,6 +150,12 @@ def write_all(folder: Path) -> dict[str, Path]:
         "boss_plate": _write(boss_plate(), folder / "boss_plate.step"),
         "pocket_block": _write(pocket_block(), folder / "pocket_block.step"),
         "turned_pin": _write(turned_pin(), folder / "turned_pin.step"),
+        "round_tube": _write(stock_tube(), folder / "round_tube.step"),
+        "coped_tube": _write(stock_tube(cope=True), folder / "coped_tube.step"),
+        "square_tube": _write(stock_tube("square"), folder / "square_tube.step"),
+        "rectangular_tube_inch": _write(stock_tube("rectangular"), folder / "rectangular_tube_inch.step", unit="INCH"),
+        "bent_tube": _write(stock_tube(bends=True), folder / "bent_tube.step"),
+        "coped_bend": _write(stock_tube(bends=True, cope=True), folder / "coped_bend.step"),
         "made_assembly": _write(Compound([Pos(-80, 0, 0) * Box(45, 35, 2.03), turned_pin()]),
                                 folder / "plate_and_pin.step"),
     }

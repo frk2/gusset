@@ -10,28 +10,28 @@ maker comparison and quotes then work as for any other part. Mixed into ``Projec
 from __future__ import annotations
 
 import json
-import math
 import re
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from .catalog.tools import STEP_SUFFIXES, _slug
-from .processes import IMPORTABLE
+from .provenance import PROCESSES
 
 PROCESS_ALIASES = {
-    "sheet": "sheet_metal", "sheet_metal": "sheet_metal", "sheet metal": "sheet_metal",
-    "printed": "printed", "3dp": "printed", "3d_printed": "printed", "3d printed": "printed", "print": "printed",
-    "machined": "machined", "machining": "machined", "cnc": "machined",
-    "turned": "turned", "turning": "turned", "lathe": "turned",
+    "sheet": "sheet_metal", "sheet metal": "sheet_metal",
+    "3dp": "printed", "3d_printed": "printed", "3d printed": "printed", "print": "printed",
+    "machining": "machined", "cnc": "machined",
+    "turning": "turned", "lathe": "turned",
 }
-PROCESS_CLASSES = {"sheet_metal": "SheetMetal", "printed": "Printed", "machined": "Machined", "turned": "Turned"}
 APPROACH_RE = re.compile(r"^[+-][XYZ]$")
 
 
 def process_kind(process: str) -> str | None:
     """The process kind for a name the user or the agent gives ("sheet", "3dp", "machining", ...)."""
-    return PROCESS_ALIASES.get((process or "").strip().lower().replace("-", "_"))
+    name = (process or "").strip().lower().replace("-", "_")
+    kind = PROCESS_ALIASES.get(name, name)
+    return kind if kind in PROCESSES else None
 
 
 def render_part(name: str, filename: str, maker: str, cls: str, args: dict[str, Any], description: str,
@@ -39,7 +39,7 @@ def render_part(name: str, filename: str, maker: str, cls: str, args: dict[str, 
     """The part file of an imported part."""
     def lit(v: Any) -> str:
         if isinstance(v, float):
-            return f"{v:g}" if abs(v - round(v)) > 1e-9 else str(int(round(v)))
+            return repr(v) if abs(v - round(v)) > 1e-9 else str(int(round(v)))
         if isinstance(v, str):
             return json.dumps(v)
         if isinstance(v, (list, tuple)):
@@ -150,9 +150,10 @@ class PartImportMixin:
                          setups: list[str] | None = None, orient: str | None = None,
                          place: dict[str, Any] | None = None, _tx=None) -> dict[str, Any]:
         """Import a STEP file (a local path) as a made part: the user's own design, made by a maker.
-        ``process``: sheet_metal, printed, machined or turned (the user's choice); ``maker`` defaults to the
+        ``process``: sheet_metal, tube, printed, machined or turned (the user's choice); ``maker`` defaults to the
         project's maker for it, ``material`` to the project's default; a sheet's thickness is measured from
-        the file, a turned part's bar is the smallest stock bar it fits. Writes parts/<name>.step and
+        the file, as are the tube's profile, size and wall. A turned part's bar is the smallest stock bar
+        it fits. Writes parts/<name>.step and
         parts/<name>.py, builds the part (DFM) and adds it to the assembly beside the others: one history
         step. ``place``: arguments of ``place`` (``{}`` to drop it in, None to leave the assembly alone)."""
         from .makers import registry
@@ -162,17 +163,24 @@ class PartImportMixin:
 
         p = self._step_path(path)
         kind = process_kind(process)
-        if kind not in IMPORTABLE:
-            raise self._error(f"process must be one of sheet_metal, printed, machined or turned (got {process!r})")
+        if kind is None:
+            raise self._error(f"process must be one of {', '.join(PROCESSES)} (got {process!r})")
         project = load_project(self.root)
         try:
             found = self.kernel.inspect_part_step(p, source_pose=_tx is not None and kind == "turned")
         except Exception as exc:  # noqa: BLE001 - the kernel's text goes to the user
             raise self._error(f"{p.name} could not be read as a part: {exc}") from exc
 
+        tube_dims = {}
+        if kind == "tube":
+            tube = found.get("tube")
+            if not tube:
+                raise self._error(f"{p.name} has no recognizable stock tube profile; Gusset detects straight "
+                                  "round, square and rectangular tube and analytic round bends")
+            tube_dims = {k: tube[k] for k in ("profile", "size", "wall")}
         material = (material or project.defaults.get(kind) or data.bridge_data()["materials"][kind]).strip()
         settings = self.maker_settings()
-        maker = (maker or default_maker(kind, material, settings) or "homegrown").strip().lower()
+        maker = (maker or default_maker(kind, material, settings, **tube_dims) or "homegrown").strip().lower()
         m = registry.get(maker)
         if m is None:
             raise self._error(f"no maker {maker!r}; {kind.replace('_', ' ')} makers: "
@@ -192,9 +200,12 @@ class PartImportMixin:
             if thickness is None:
                 if not sheet.get("thickness"):
                     raise self._error(f"{p.name} has no flat face to measure a sheet thickness from; give thickness")
-                thickness = round(float(sheet["thickness"]), 3)
+                thickness = float(sheet["thickness"])
                 notes.append(f"thickness {thickness:g} mm measured from the file")
             args["thickness"] = float(thickness)
+        elif kind == "tube":
+            args.update(tube_dims)
+            notes.append("tube profile, outside size and wall measured from the file")
         elif kind == "turned":
             turned = found.get("turned") or {}
             if bar_diameter is None:
@@ -202,7 +213,10 @@ class PartImportMixin:
                     raise self._error(f"{p.name} has no round faces, so no turning axis; is it really turned?")
                 dmax = float(turned["max_diameter"])
                 bars = [b for b in data.bar_sizes(material) if b >= dmax - 1e-6]
-                bar_diameter = min(bars) if bars else float(math.ceil(dmax))
+                if not bars:
+                    raise self._error(f"{p.name} measures Ø{dmax:g} mm, larger than the known bar sizes; "
+                                      "give a confirmed bar diameter")
+                bar_diameter = min(bars)
                 notes.append(f"Ø{bar_diameter:g} bar: the smallest stock bar the part's Ø{dmax:g} fits")
             args["bar_diameter"] = float(bar_diameter)
         elif kind == "printed":
@@ -232,7 +246,7 @@ class PartImportMixin:
                 name = f"{base}_{n}"
         description = (description or p.stem.replace("_", " ")).strip()
         filename = f"{name}.step"
-        code = render_part(name, filename, m.id, PROCESS_CLASSES[kind], args, description, options, orient)
+        code = render_part(name, filename, m.id, PROCESSES[kind].__name__, args, description, options, orient)
         rel_step, rel_py = f"parts/{filename}", f"parts/{name}.py"
         with self._lock:
             tx = _tx or self.history.transaction(f"import {p.name} as part {name}", kind="import",

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..history import live_after
+from ..taskdiff import additions_only
 from .task_buttons import TaskReviewBrowser
 from .task_report import STATUS_COLOR, STATUS_TEXT, task_card_html
 from .theme import MUTE
@@ -163,7 +164,9 @@ class TaskRow(QWidget):
         layout.addWidget(title)
         layout.addWidget(meta)
         self.buttons: dict[str, QPushButton] = {}
-        actions = [("taskdiff", "Diff")] if not is_revert and _has_diff(task) else []
+        actions = []
+        if not is_revert and _has_diff(task):
+            actions.append(("taskdiff", "View additions" if additions_only(task["revisions"][-1]) else "Diff"))
         if revert is not None:
             actions.append(("revert", "Revert to…"))
         if actions:

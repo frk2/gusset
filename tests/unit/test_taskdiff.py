@@ -140,15 +140,17 @@ def test_mounting_pattern_keeps_all_holes_and_screws_in_old_task(tmp_path):
     parts = [
         {"name": "plate", "status": "modified", "diff": {"after": "plate.brep", "groups": [
             {"id": "G1", "pin": 1, "points": holes, "text": "four holes"}]}},
-        {"name": "m3", "status": "added", "diff": {"after": "m3.brep", "groups": [
-            {"id": "G1", "pin": 2, "points": [[1, 0, 0]], "text": "new screw"}]}},
+        {"name": "m3", "status": "added", "explained_by": [2], "diff": {"after": "m3.brep",
+         "regions": [{"id": "R1", "centroid": [1, 0, 0]}],
+         "groups": [{"id": "G1", "pin": "?", "points": [[1, 0, 0]], "text": "new screw"}]}},
     ]
     spec = task_spec(tmp_path, {"id": "T-2", "revisions": [{"rev": 2, "parts": parts,
                      "scene": {"after": {e["name"]: e for e in after["instances"]}},
                      "assembly": {"changes": changes, "notes": notes}}]})
     assert spec["bodies"][0]["pins"][0]["points"] == holes
     assert [b["instance"] for b in spec["bodies"][1:]] == screws
-    assert all(b["pins"][0]["points"] == [[1, 0, 0]] for b in spec["bodies"][1:])
+    assert not spec["additions_only"]
+    assert all(b["pins"][0]["point"] == [1, 0, 0] and b["pins"][0]["label"] == "2" for b in spec["bodies"][1:])
     motor_note, fastener_note = spec["pins"]
     assert motor_note["label"] == "3" and motor_note["points"] == [[0, 0, 25]]
     assert fastener_note["label"] == "4" and fastener_note["part"] == "m3"

@@ -1036,7 +1036,9 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
     and a mark of the user's that no note answers.
   
   The app renders each changed part alone, before and after, from one camera in a hidden OCCT view
-  (`app/task_report.py`). A turn that ends with unproposed or changed staging is proposed by Gusset
+  (`app/task_report.py`). A new part has just one picture in its normal finish. Its note describes the whole
+  part, so its existing holes and other features don't get unexplained-change markers.
+  A turn that ends with unproposed or changed staging is proposed by Gusset
   (marked "the agent did not describe these changes"). A task with nothing staged is forgotten.
 - **No change with errors** (`added_errors` in `tasks.py`). Neither the agent nor the user can push a change that
   adds errors to the project: a changed or added part or component that does not build, a DFM error its project
@@ -1057,7 +1059,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   explains a component under it too. Decided with Faraz on 2026-12-02, after a NEMA 17 mount's screws were noted
   on the assembly but its card said the new screw component was "not described".
 - **The report** is a card in the chat. Each revision gets its own card, and earlier revisions
-  collapse to one line. A card shows each part's before and after pictures, the agent's numbered notes,
+  collapse to one line. A card shows each part's pictures (one for a new part), the agent's numbered notes,
   the mass, size and DFM change, the assembly line, Gusset's warnings, and the buttons **Approve**,
   **Change**, **Reject**, **Diff** and **Preview**. Approve, Change and Reject wait until
   the agent's turn ends. A card shown during a turn moves below the agent's reply.
@@ -1151,7 +1153,10 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   with arrows to every matching assembly change and every instance of a new part, and the rest of the assembly
   dimmed (the Assembly slider). Overlay, Before and
   After (Space); side by side is for one part. The viewer has no inner sidebar or part navigation.
-  Open a specific part's diff from its View diff link in the report. Marks pick the diffed parts' faces.
+  Open a specific part's diff from its View diff link in the report. For a new part, View part opens its
+  single build. A review that only adds parts, including a Made STEP import, offers View additions instead of
+  Diff and has no comparison modes. Both views keep assembly context and markup.
+  Marks pick the shown parts' faces.
   `render_view(diff="T-n")` draws it in the app and the standalone server (`python -m gusset.render PROJECT --task T-n`).
 - **Later.** A feature list from the builders themselves (sheet flanges, machined setups) could name more changes
   than round holes and bosses.

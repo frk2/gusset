@@ -429,7 +429,9 @@ class ViewerCore:
         for ais in self.overlays + list(self.glyphs.values()):
             self.context.Erase(ais, False)
         mode = spec.get("mode") if spec.get("mode") in DIFF_MODES else "overlay"
-        if mode == "side" and len(bodies) > 1:
+        if spec.get("additions_only"):
+            mode = "after"
+        elif mode == "side" and len(bodies) > 1:
             mode = "overlay"  # side by side is for one part
         box = Bnd_Box()
         captions = bool(spec.get("task") or spec.get("captions"))  # report thumbnails stay number-only
@@ -447,6 +449,8 @@ class ViewerCore:
         from OCP.gp import gp_Trsf, gp_Vec
         from OCP.TopLoc import TopLoc_Location
 
+        if mode == "before" and spec.get("additions_only"):
+            return
         shapes = {k: self._ghost_shape(spec[k]) for k in ("before", "after", "added", "removed") if spec.get(k)}
         side_shift = gp_Trsf()
         if mode == "side" and "before" in shapes and "after" in shapes:

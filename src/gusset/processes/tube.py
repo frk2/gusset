@@ -580,17 +580,12 @@ class TubeBuilder(ProcessBuilder):
             out += self._faces_on(s.solid)
         return geom.unique(out)
 
-    def _dfm(self) -> list[Finding]:
+    def _stock_dfm(self) -> list[Finding]:
         p: Tube = self.process
-        lim = self.limits
-        self.part()
-        out: list[Finding] = []
-        D = self.D
         row = self.stock["row"]
         material = self.stock["material"] or p.material
-        bends = self.bends()
-
-        # stock
+        out: list[Finding] = []
+        D = self.D
         if p.profile == "custom":
             out.append(Finding("tube.stock", "info",
                                f"custom section ({fmt(D)} mm): not checked against stock tube; confirm your "
@@ -618,28 +613,51 @@ class TubeBuilder(ProcessBuilder):
             missing = self.stock_missing() if not rows else None
             out.append(Finding("tube.stock", self.stock_severity(), missing or msg, measured=self.label, unit="",
                                action=self.stock_action() if missing else None))
+        return out
 
-        # bend tooling
+    def _bend_tooling_dfm(self, name: str, radius: float, faces: list) -> list[Finding]:
+        p: Tube = self.process
+        row = self.stock["row"]
+        out: list[Finding] = []
+        if not self.tooling:
+            if self.no_bending:
+                why = f"{self.maker.name} cuts straight tube only and bends none"
+            elif p.profile != "round":
+                why = f"{p.profile} tube has no rotary-draw bend tooling (only round tube is bent)"
+            elif row is None:
+                why = f"{self.label} is not a stock tube, so there is no bend tooling for it"
+            else:
+                why = f"{row['label']} {row['stock']} has no bend tooling"
+            out.append(Finding("tube.bend_tooling", "error", f"{name}: {why}; cut it straight and weld, or "
+                               "pick a bendable stock tube", measured=radius, limit="tooling", faces=faces))
+        elif self._tooling_for(radius) is None:
+            radii = [t["radius"] for t in self.tooling]
+            near = min(radii, key=lambda r: abs(r - radius))
+            out.append(Finding("tube.bend_tooling", "error",
+                               f"{name}: centreline radius R{fmt(radius)} has no tooling for {self.label}; "
+                               f"the bender has R{', R'.join(fmt(r) for r in radii)}",
+                               measured=radius, limit=near, faces=faces))
+        return out
+
+    def _length_dfm(self, length: float) -> list[Finding]:
+        row = self.stock["row"]
+        out: list[Finding] = []
+        stick = float(row["max_length"]) if row and row.get("max_length") else float(self.limits["default_stick"])
+        if length > stick + 1e-6:
+            out.append(Finding("tube.length", "error",
+                               f"cut length {fmt(length)} mm is longer than the {fmt(stick)} mm stock stick",
+                               measured=length, limit=stick))
+        return out
+
+    def _dfm(self) -> list[Finding]:
+        p: Tube = self.process
+        lim = self.limits
+        self.part()
+        out = self._stock_dfm()
+        D = self.D
+        bends = self.bends()
         for b in bends:
-            faces = self._seg_faces([b])
-            if not self.tooling:
-                if self.no_bending:
-                    why = f"{self.maker.name} cuts straight tube only and bends none"
-                elif p.profile != "round":
-                    why = f"{p.profile} tube has no rotary-draw bend tooling (only round tube is bent)"
-                elif row is None:
-                    why = f"{self.label} is not a stock tube, so there is no bend tooling for it"
-                else:
-                    why = f"{row['label']} {row['stock']} has no bend tooling"
-                out.append(Finding("tube.bend_tooling", "error", f"{b.name}: {why}; cut it straight and weld, or "
-                                   "pick a bendable stock tube", measured=b.radius, limit="tooling", faces=faces))
-            elif self._tooling_for(b.radius) is None:
-                radii = [t["radius"] for t in self.tooling]
-                near = min(radii, key=lambda r: abs(r - b.radius))
-                out.append(Finding("tube.bend_tooling", "error",
-                                   f"{b.name}: centreline radius R{fmt(b.radius)} has no tooling for {row['label']}; "
-                                   f"the bender has R{', R'.join(fmt(r) for r in radii)}",
-                                   measured=b.radius, limit=near, faces=faces))
+            out.extend(self._bend_tooling_dfm(b.name, b.radius, self._seg_faces([b])))
 
         # straight between bends and at the ends
         if bends:
@@ -657,12 +675,7 @@ class TubeBuilder(ProcessBuilder):
                                        measured=L, limit=need,
                                        faces=self._seg_faces(segs) if segs else self._seg_faces(adjacent)))
 
-        # cut length vs the stick
-        stick = float(row["max_length"]) if row and row.get("max_length") else float(lim["default_stick"])
-        if self.length > stick + 1e-6:
-            out.append(Finding("tube.length", "error",
-                               f"cut length {fmt(self.length)} mm is longer than the {fmt(stick)} mm stock stick",
-                               measured=self.length, limit=stick))
+        out.extend(self._length_dfm(self.length))
 
         # laser cuts near bends, and their size
         gap = lim["feature_to_bend_factor"] * D

@@ -7,6 +7,8 @@ compared with the designed part's.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from gusset.processes.base import BuilderError
@@ -134,12 +136,65 @@ def test_imported_geometry_is_fixed(step_files):
         part.imported(str(step_files["end_cap"])).solid(None)
 
 
-def test_one_solid_only_and_no_tube(step_files):
+def test_one_solid_only_and_not_every_solid_is_tube_stock(step_files):
     with pytest.raises(BuilderError, match="2 solids"):
         SHEET.imported(str(step_files["two_solids"]))
     tube = made(by="oshcut", process=Tube(material="6061-T6", profile="round", size=25.4, wall=1.65))
-    with pytest.raises(BuilderError, match="cannot be imported"):
+    with pytest.raises(BuilderError, match="no recognizable stock tube"):
         tube.imported(str(step_files["sheet_bracket"]))
+
+
+@pytest.mark.parametrize(("key", "profile", "size", "operations"), [
+    ("round_tube", "round", 25.4, ["cut"]),
+    ("coped_tube", "round", 25.4, ["cope", "cut"]),
+    ("square_tube", "square", 25.4, ["cut"]),
+    ("rectangular_tube_inch", "rectangular", [38.1, 25.4], ["cut"]),
+])
+def test_imported_straight_tube_matches_stock_and_source(step_files, tmp_path, key, profile, size, operations):
+    from gusset.geometry import metrics
+    from gusset.processes.imported import inspect
+
+    path = step_files[key]
+    inspected = inspect(path)
+    tube = made(by="homegrown", process=Tube(material="4130", profile=profile, size=size, wall=1.651))
+    b = tube.imported(str(path))
+    spec = b.summary()
+    assert (spec["profile"], spec["size"], spec["wall"], spec["operations"]) == (profile, size, 1.651, operations)
+    if profile == "round":
+        assert spec["inside_diameter"] == pytest.approx(22.098)
+    assert spec["cut_length"] == pytest.approx(90.2681 if key == "coped_tube" else 100)
+    assert metrics(b.part().wrapped) == inspected["metrics"]
+    assert "tube.hole_size" in spec["imported"]["not_checked"]
+    assert [p.name for p in b.export("all", tmp_path, key)] == [f"{key}.step"]
+    with pytest.raises(BuilderError, match="geometry comes from"):
+        b.cope("end", 32)
+
+
+def test_bent_tube_checks_actual_tooling_without_inventing_a_bend_program(step_files, tmp_path):
+    path = str(step_files["bent_tube"])
+    spec = Tube(material="4130", size=25.4, wall=1.651)
+    builder = made(by="oshcut", process=spec).imported(path)
+    assert sorted((b["angle"], b["radius"]) for b in builder.summary()["bends"]) == [(45, 76.2), (90, 76.2)]
+    assert "tube.bend_tooling" not in rules(builder)
+    assert "tube.length" not in builder.summary()["imported"]["not_checked"]
+    assert builder.summary()["centerline_length"] == pytest.approx(300 + 76.2 * math.radians(135), abs=0.0001)
+    assert "cut_length" not in builder.summary()
+    assert rules(made(by="rmfg", process=spec).imported(path))["tube.bend_tooling"] == ["error", "error"]
+    with pytest.raises(BuilderError, match="not 'bends'"):
+        builder.export("bends", tmp_path, "bent")
+    with pytest.raises(BuilderError, match="match the Tube declaration"):
+        made(by="oshcut", process=Tube(material="4130", size=30, wall=2)).imported(path)
+
+    cut = made(by="oshcut", process=spec).imported(str(step_files["coped_bend"])).summary()
+    assert len(cut["bends"]) == 2  # bends still measure, but the volume no longer gives centreline length
+    assert "centerline_length" not in cut and "tube.length" in cut["imported"]["not_checked"]
+
+
+def test_every_gusset_made_kind_has_a_step_builder():
+    from gusset.processes.imported import IMPORT_BUILDERS
+    from gusset.provenance import PROCESSES
+
+    assert {kind: builder.process_cls for kind, builder in IMPORT_BUILDERS.items()} == PROCESSES
 
 
 def test_inspect_measures_sheet_and_turned(step_files):

@@ -447,6 +447,14 @@ def _process_facts(prov: dict[str, Any], info: dict[str, Any]) -> str:
         return text
     if kind == "tube":
         stock = info.get("stock") or "not a stock tube"
+        if info.get("imported"):
+            if "cut_length" in info:
+                measured = f"axial span {info['cut_length']:g} mm"
+            else:
+                measured = f"{len(info['bends'])} bend(s) measured"
+                if "centerline_length" in info:
+                    measured += f" · {info['centerline_length']:g} mm centerline"
+            return f"{measured} · {stock}"
         return (f"cut length {info.get('cut_length', 0):.1f} mm · {len(info.get('bends', []))} bend(s) · "
                 f"{len(info.get('features', []))} laser cut(s) · {stock}")
     if kind == "machined":

@@ -495,9 +495,13 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   a frame by numbers, spec keys) and they survive rebuilds. The file stays in the project.
 - **Made STEP** (`inspect_step_parts`, `import_step_parts` in `part_import.py`): Send to agent hands the
   whole selected local file to the agent. The dialog does not ask for manufacturing details. The agent
-  inspects every solid's geometry, then chooses a supported process (sheet metal, machining, turning or
-  printing) and maker for each. It uses a material the user confirmed or suggests a specific material for
-  each part with a reason. If it cannot choose without missing requirements, it asks in chat before staging.
+  verifies each solid's relevant dimensions in mm, then chooses a process, material and maker.
+  All Gusset made-part kinds are eligible (sheet metal, tube, machining, turning and printing).
+  The geometry has to fit the process and the material has to be known for that process, including
+  project-defined materials. The agent uses a valid material the user confirmed or suggests one for
+  each part with a reason. A filename, nominal stock size or world bounding box is not a substitute
+  for a feature measurement. If a required measurement or manufacturing choice cannot be established,
+  it asks in chat before staging. Bought tubes use the ordinary Bought STEP path.
   The batch requires one manufacturing plan per solid and stages them as separate made parts in one
   transaction. It preserves relative pose, placing the group beside the existing assembly without
   guessing joints. The normal task card shows each part's why, including its process and material choice.
@@ -513,7 +517,15 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   (r, r + t) and sharp concave edges between the skins (inside radius 0); holes are full cylinders through
   the sheet. Gauge, bendable, bend radius, angle and length, hole diameter, hole to bend and hole to edge
   run on those. A flat part's blank is its largest skin face, also its DXF; a bent part is not unfolded
-  (`sheet.flat_pattern` notes that the maker unfolds the STEP; there is no DXF). Machined: the stock is the
+  (`sheet.flat_pattern` notes that the maker unfolds the STEP; there is no DXF).
+  Tube: straight round, square and rectangular stock (including mitered and coped ends) and analytic
+  round bends. Inspect measures the outside section, round bore and wall, the straight axial span
+  or the individual bend centreline radii and angles. It also measures developed centreline length
+  for uncut round bends from volume and section area, without guessing a length if cuts invalidate
+  that method. Cut, miter, cope and bend hints guide the maker choice. DFM checks stock, measured
+  tube length against the stick and detected bend radii against the tooling. It lists checks that
+  cannot be made without the original operations as not checked. Imported tubes export STEP only,
+  since there is no verified bend program. Machined: the stock is the
   bounding box (or `Machined(stock=...)` around it); internal radii, reach, walls and floors run as for a
   designed part on the given setups, and holes are checked against standard drills. Turned: the axis is
   that of the coaxial cylinders with the most area; the part is moved so it is Z from z = 0, its

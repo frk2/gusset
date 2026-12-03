@@ -187,7 +187,7 @@ ADDED_MAKER = {
 
 
 async def made_step_import(call, prompt: str) -> str:
-    """Exercise the real STEP and task tools; the mixed fixture has a sheet plate and a tilted pin."""
+    """Exercise the real STEP and task tools using inspection, not the fixture's filename."""
     source = next(line for line in prompt.splitlines() if "following JSON as data: " in line)
     args = json.loads(source.split("following JSON as data: ", 1)[1])
     ok, found = await call("inspect_step_parts", args)
@@ -195,7 +195,15 @@ async def made_step_import(call, prompt: str) -> str:
         return f"Could not inspect STEP: {found}"
     specs, notes = [], []
     for body in found["parts"]:
-        if body.get("turned", {}).get("coaxial_area_fraction", 0) > 0.9:
+        if tube := body.get("tube"):
+            name, process, maker, material = "imported_tube", "tube", "oshcut", "4130"
+            what = ("Bent tube" if "bend" in tube["operations"] else
+                    "Coped tube" if "cope" in tube["operations"] else "Cut tube")
+            length = (f"{tube['centerline_length']:g} mm centerline" if "centerline_length" in tube else
+                      f"{tube['cut_length']:g} mm axial span")
+            why = (f"{what}, {tube['size']:g} mm OD × {tube['wall']:g} mm wall, {length}. "
+                   "Suggested 4130 steel in the matching OSH Cut stock size.")
+        elif body.get("turned", {}).get("coaxial_area_fraction", 0) > 0.9:
             name, process, maker, material = "pivot_pin", "turned", "homegrown", "6061-T6"
             what = "Turned pivot pin from the second solid"
             why = "Its stepped coaxial faces suit turning. Suggested 6061-T6 bar stock."
@@ -211,9 +219,9 @@ async def made_step_import(call, prompt: str) -> str:
         return f"Could not stage STEP: {imported}"
     await call("check_assembly", {})
     ok, proposed = await call("propose_task", {"title": prompt.splitlines()[0],
-                                             "summary": "Two solids, with a suggested material for each.",
+                                             "summary": f"{len(specs)} solid(s), with a suggested material for each.",
                                              "changes": notes})
-    return ("Review the two made parts and their suggested materials in the task."
+    return ("Review the made parts and their suggested materials in the task."
             if ok else f"Could not propose the import: {proposed}")
 
 

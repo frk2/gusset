@@ -63,7 +63,7 @@ def test_turned_and_machined_defaults(service, step_files):
 
 def test_refusals_leave_the_project_unchanged(service, step_files):
     before = sorted(p.name for p in (service.root / "parts").iterdir())
-    with pytest.raises(ServiceError, match="sheet_metal, printed, machined or turned"):
+    with pytest.raises(ServiceError, match="no recognizable stock tube"):
         service.import_part_step(str(step_files["sheet_bracket"]), "tube")
     with pytest.raises(ServiceError, match="not a URL"):
         service.import_part_step("https://example.com/part.step", "sheet")
@@ -74,6 +74,55 @@ def test_refusals_leave_the_project_unchanged(service, step_files):
     with pytest.raises(ServiceError, match="already has"):
         service.import_part_step(str(step_files["end_cap"]), "printed", name="plate")
     assert sorted(p.name for p in (service.root / "parts").iterdir()) == before
+
+
+def test_part_import_requires_a_gusset_process_and_compatible_material(service, step_files):
+    path = str(step_files["round_tube"])
+    before = service.history.steps()
+    with pytest.raises(ServiceError, match="process must be one of"):
+        service.import_part_step(path, "unknown_process")
+    for material in ("PETG", "not_a_material"):
+        with pytest.raises(ServiceError, match="not a known material for tube"):
+            service.import_part_step(path, "tube", maker="homegrown", material=material, place={})
+        assert not (service.root / "parts" / "round_tube.step").exists()
+    assert service.history.steps() == before
+
+    (service.root / "materials.toml").write_text(
+        '[material."Shop tubing"]\nfamily = "steel"\nprocesses = ["tube"]\n', encoding="utf-8")
+    out = service.import_part_step(path, "tube", maker="homegrown", material="Shop tubing")
+    assert out["provenance"]["material"] == "Shop tubing"
+
+
+def test_tube_import_keeps_geometry_and_undoes_atomically(service, step_files):
+    path = step_files["coped_tube"]
+    before = service.history.steps()
+    discovered, = service.inspect_step_parts(str(path))["parts"]
+    assert discovered["tube"]["operations"] == ["cope", "cut"]
+    out = service.import_step_parts(str(path), [{"solid": 1, "name": "coped_tube", "process": "tube",
+                                                "material": "4130", "maker": "oshcut"}])
+    part, = out["parts"]
+    assert part["process"] == "tube" and part["maker"] == "oshcut" and part["dfm_summary"]["errors"] == 0
+    assert part["provenance"]["material"] == "4130" and part["provenance"]["profile"] == "round"
+    assert part["process_info"]["wall"] == pytest.approx(1.651)
+    assert (service.root / "parts" / path.name).read_bytes() == path.read_bytes()
+    assert len(service.history.steps()) == len(before) + 1
+    assert "coped_tube" in service._names()
+    service.undo()
+    assert "coped_tube" not in service._names()
+    assert not (service.root / "parts" / path.name).exists()
+
+
+def test_turned_import_does_not_invent_a_bar_size(service, tmp_path):
+    from build123d import Cylinder
+
+    from gusset.processes.data import bar_sizes
+    from tests.fixtures.step_fixtures import _write
+
+    radius = max(bar_sizes())
+    path = _write(Cylinder(radius, 40), tmp_path / "oversize.step")
+    with pytest.raises(ServiceError, match=f"measures Ø{2 * radius:g} mm.*give a confirmed bar diameter"):
+        service.import_part_step(str(path), "turned", maker="homegrown", material="6061-T6")
+    assert not (service.root / "parts" / "oversize.step").exists()
 
 
 def _made_parts():

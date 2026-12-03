@@ -6,15 +6,15 @@ allow redistribution, and SendCutSend's, whose terms bar it).
 McMaster's CAD and API data may not be redistributed (docs/design.md, "McMaster-Carr rules"). Only
 Gusset's own text may name McMaster: the URL templates in ``gusset/data/vendors.toml``, the search terms
 (``order_as``) in the catalog data, Gusset's own modules (the vendor addon, the in-app browser, the
-prompt) and the license notes. The check fails on
+prompt), the bundled task skill and the license notes. The check fails on
 
   - a CAD or vendor-data file (STEP, IGES, STL, SolidWorks, Parasolid, 3MF, a ``.gusset`` folder) outside
     the bundled examples, or an example component whose ``component.toml`` says ``vendor = "mcmaster"``,
     or a STEP whose header names McMaster;
   - "mcmaster" in any file other than the allowed data files, or in a compiled module that is not
     Gusset's own (the PYZ archive is opened and every code object's strings are read);
-  - in the allowed data files, a line naming McMaster that is not a URL template, a search term or a
-    vendor description.
+  - in data files with line constraints, a line naming McMaster that is not a URL template, a search term
+    or a vendor description.
 
 Writes a JSON report and exits 1 on a finding.
 """
@@ -40,6 +40,8 @@ ALLOWED_DATA = {
     "gusset/data/bridge.toml": re.compile(r"order_as", re.I),
     # the McMaster-Carr catalog's definition: Gusset's own search prompt and notes, the vendor id; no McMaster data
     "gusset/data/catalogs/mcmaster.toml": re.compile(r".*"),
+    # Gusset-authored agent instructions explain why maker_page refuses the vendor's website.
+    "gusset/agent/plugin/skills/gusset-task/SKILL.md": re.compile(r".*"),
     # the examples' bought components: the McMaster search term Gusset wrote for ordering
     "component.toml": re.compile(r"order_as\s*=", re.I),
     "licenses/licenses.md": re.compile(r".*"),
@@ -137,7 +139,7 @@ def check(app: Path, out: Path | None = None) -> dict:
             continue
         if f.suffix in (".so", ".dll", ".pyd", ".exe", "") and f.parent == app and f.name.lower().startswith("gusset"):
             continue  # the executables embed the PYZ (checked below)
-        pattern = next((p for key, p in ALLOWED_DATA.items() if rel.endswith(key)), None)
+        pattern = ALLOWED_DATA.get("component.toml" if f.name == "component.toml" else rel)
         if re.fullmatch(r"gusset-[^/]+\.dist-info/METADATA", rel):
             pattern = re.compile(r".*")  # Gusset's own README, as its package description
         if pattern is None:

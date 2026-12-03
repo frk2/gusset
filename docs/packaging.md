@@ -134,6 +134,7 @@ runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
   Edits in a non-UI test suite add that suite to the PR run. The jobs install locked dependencies without
   building or installing Gusset. An explicit wheel build only runs when `uv.lock`, `.python-version`, or
   dependency settings in `pyproject.toml` change.
+  The unit suite checks the real bundled agent skill with the release bundle scanner without freezing the app.
   Platform-specific packaging changes run only on their platform, with no app tests for installer-only changes.
   Packaging syntax checks do not build the app or its installers. Edits to shared packaging inputs such as
   the PyInstaller spec or release workflow select both platforms.

@@ -5,6 +5,7 @@ tests/package runs the same checks on a real frozen build."""
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -134,6 +135,27 @@ def test_stock_is_downloaded_in_checkout_and_installed_build_alike(monkeypatch, 
         monkeypatch.setattr(sys, "frozen", False, raising=False)
         data.clear_caches()
         registry.reload()
+
+
+def test_bundle_check_allows_gussets_own_task_skill_only_at_its_bundled_path(tmp_path):
+    from check_bundle import check
+
+    app = tmp_path / "gusset"
+    internal = app / "_internal"
+    skill = Path("gusset/agent/plugin/skills/gusset-task/SKILL.md")
+    bundled = internal / skill
+    bundled.parent.mkdir(parents=True)
+    shutil.copyfile(REPO / "src" / skill, bundled)
+
+    report = check(app)
+    assert report["ok"], report["findings"]
+
+    lookalike = internal / "third_party" / skill
+    lookalike.parent.mkdir(parents=True)
+    lookalike.write_text("McMaster-Carr part numbers", encoding="utf-8")
+    report = check(app)
+    assert not report["ok"]
+    assert [finding["file"] for finding in report["findings"]] == [lookalike.relative_to(internal).as_posix()]
 
 
 def test_bundle_check_flags_mcmaster_content(tmp_path):

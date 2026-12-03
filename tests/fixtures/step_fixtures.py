@@ -115,7 +115,7 @@ def turned_pin():
     return Location((5, 6, 7), (30, 50, 0)) * pin
 
 
-def stock_tube(profile="round", *, bends=False, cope=False):
+def stock_tube(profile="round", *, bends=False, cope=False, cut=None):
     """Real hollow stock STEP source, tilted and offset like CAD exported from an assembly."""
     from build123d import Location
 
@@ -129,7 +129,32 @@ def stock_tube(profile="round", *, bends=False, cope=False):
         tube.bend(90, radius=76.2).straight(120).bend(45, rotate=45, radius=76.2).straight(80)
     if cope:
         tube.cope("end", 32)
+    if cut == "hole":
+        tube.hole(12.1, at=[30, 70])
+    if cut == "slot":
+        tube.slot(24, 6, at=50)
+    if cut == "miter":
+        tube.miter("end", 45)
     return Location((8, 12, 21), (10, 40, 15)) * tube.part()
+
+
+def swingarm_legs():
+    """Two mirrored synthetic legs with half-cylinder and half-torus STEP faces."""
+    from build123d import Box, Compound, Keep, Plane, Pos, SkipClean
+
+    from gusset import Tube
+    from gusset.processes import builder_for
+
+    tube = builder_for(Tube(material="DOM steel", size=31.75, wall=3.048))
+    tube.straight(256).bend(18.6, radius=95.25).straight(201)
+    tube.hole(12.1, at=[55, 95]).miter("start", 45)
+    # The centreline starts along Z and bends in XZ. Cut a slot open at the far end.
+    end = tube.frame_at(tube.length)
+    tube.cut(end * Pos(0, 0, -8) * Box(6, 40, 24))
+    a, b = tube.part().split(Plane.XZ, keep=Keep.BOTH)
+    with SkipClean():
+        leg = a.fuse(b)
+    return Compound([Pos(90, 0, 0) * leg, Pos(-90, 0, 0) * leg.mirror(Plane.YZ)])
 
 
 def write_all(folder: Path) -> dict[str, Path]:
@@ -156,6 +181,7 @@ def write_all(folder: Path) -> dict[str, Path]:
         "rectangular_tube_inch": _write(stock_tube("rectangular"), folder / "rectangular_tube_inch.step", unit="INCH"),
         "bent_tube": _write(stock_tube(bends=True), folder / "bent_tube.step"),
         "coped_bend": _write(stock_tube(bends=True, cope=True), folder / "coped_bend.step"),
+        "swingarm_legs": _write(swingarm_legs(), folder / "swingarm_legs.step"),
         "made_assembly": _write(Compound([Pos(-80, 0, 0) * Box(45, 35, 2.03), turned_pin()]),
                                 folder / "plate_and_pin.step"),
     }

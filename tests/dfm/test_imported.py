@@ -8,6 +8,7 @@ compared with the designed part's.
 from __future__ import annotations
 
 import math
+import re
 
 import pytest
 
@@ -186,8 +187,67 @@ def test_bent_tube_checks_actual_tooling_without_inventing_a_bend_program(step_f
         made(by="oshcut", process=Tube(material="4130", size=30, wall=2)).imported(path)
 
     cut = made(by="oshcut", process=spec).imported(str(step_files["coped_bend"])).summary()
-    assert len(cut["bends"]) == 2  # bends still measure, but the volume no longer gives centreline length
-    assert "centerline_length" not in cut and "tube.length" in cut["imported"]["not_checked"]
+    assert len(cut["bends"]) == 2
+    assert cut["centerline_length"] == pytest.approx(290.2681 + 76.2 * math.radians(135), abs=0.0001)
+    assert "cope" in cut["operations"] and "tube.length" not in cut["imported"]["not_checked"]
+
+
+@pytest.mark.parametrize(("profile", "cut"), [("round", "hole"), ("round", "slot"), ("round", "miter"),
+                                              ("square", "hole")])
+def test_imported_straight_tube_with_laser_cuts(tmp_path, profile, cut):
+    from gusset.processes.imported import inspect
+    from tests.fixtures.step_fixtures import _write, stock_tube
+
+    path = _write(stock_tube(profile, cut=cut), tmp_path / "cut.step")
+    tube = inspect(path)["tube"]
+    assert (tube["profile"], tube["size"], tube["wall"]) == (profile, 25.4, 1.651)
+    assert cut in tube["operations"] and not tube["bends"]
+
+
+@pytest.mark.parametrize(("defect", "diagnostic"), [
+    ("varying", r"varying wall.*outer R15.*inner R12.*inner R10"),
+    ("eccentric", r"outer R15, inner R12: axes offset 1 mm"),
+    ("tapered", r"cone face doesn't fit.*R10–R15"),
+])
+def test_non_stock_tube_has_measured_refusal(tmp_path, defect, diagnostic):
+    from build123d import Cone, Cylinder, Pos
+
+    from gusset.processes.imported import inspect
+    from tests.fixtures.step_fixtures import _write
+
+    stock = Cylinder(15, 100)
+    if defect == "varying":
+        shape = stock - Cylinder(12, 102) + Cylinder(12.5, 30) - Cylinder(10, 102)
+    elif defect == "eccentric":
+        shape = stock - Pos(1, 0, 0) * Cylinder(12, 102)
+    else:
+        bore = (Pos(0, 0, -30) * Cylinder(10, 42) + Pos(0, 0, -5) * Cone(10, 9, 10)
+                + Pos(0, 0, 5) * Cone(9, 10, 10) + Pos(0, 0, 30) * Cylinder(10, 42))
+        shape = stock - bore
+    path = _write(shape, tmp_path / "not_stock.step")
+    result = inspect(path)
+    assert "tube" not in result
+    assert re.search(diagnostic, result["tube_rejection"])
+
+
+def test_mitered_round_tube_measures_four_transverse_sections(tmp_path, monkeypatch):
+    from gusset.processes import tube_step
+    from gusset.processes.imported import inspect
+    from tests.fixtures.step_fixtures import _write, stock_tube
+
+    section = tube_step._section_radii
+    checked = []
+
+    def capture(shape, point, axis):
+        radii = section(shape, point, axis)
+        checked.append((point, radii))
+        return radii
+
+    monkeypatch.setattr(tube_step, "_section_radii", capture)
+    path = _write(stock_tube(cut="miter"), tmp_path / "miter.step")
+    assert inspect(path)["tube"]["wall"] == 1.651
+    assert len({p for p, _ in checked}) == 4
+    assert all(r == pytest.approx([11.049, 12.7]) for _, r in checked)
 
 
 def test_every_gusset_made_kind_has_a_step_builder():

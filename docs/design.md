@@ -501,7 +501,9 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   project-defined materials. The agent uses a valid material the user confirmed or suggests one for
   each part with a reason. A filename, nominal stock size or world bounding box is not a substitute
   for a feature measurement. If a required measurement or manufacturing choice cannot be established,
-  it asks in chat before staging. Bought tubes use the ordinary Bought STEP path.
+  it asks in chat before staging. An import must use the file's geometry. If that cannot be staged,
+  the agent reports why and does not substitute a rebuilt or simplified model. Remodelling is a
+  separate last resort and requires an explicit user request. Bought tubes use the ordinary Bought STEP path.
   The batch requires one manufacturing plan per solid and stages them as separate made parts in one
   transaction. It preserves relative pose, placing the group beside the existing assembly without
   guessing joints. The normal task card shows each part's why, including its process and material choice.
@@ -518,11 +520,16 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   the sheet. Gauge, bendable, bend radius, angle and length, hole diameter, hole to bend and hole to edge
   run on those. A flat part's blank is its largest skin face, also its DXF; a bent part is not unfolded
   (`sheet.flat_pattern` notes that the maker unfolds the STEP; there is no DXF).
-  Tube: straight round, square and rectangular stock (including mitered and coped ends) and analytic
-  round bends. Inspect measures the outside section, round bore and wall, the straight axial span
-  or the individual bend centreline radii and angles. It also measures developed centreline length
-  for uncut round bends from volume and section area, without guessing a length if cuts invalidate
-  that method. Cut, miter, cope and bend hints guide the maker choice. DFM checks stock, measured
+  Tube: straight round, square and rectangular stock and analytic round bends. Inspect groups split
+  cylindrical and toroidal skins to measure the outside section, round bore and wall even with
+  holes, slots, miters and copes. For bends it measures the radii and angles and adds the lengths
+  of the analytic arcs and remaining straight axial spans to get the uncut blank length. Removed
+  material does not shorten that measurement the way volume divided by section area would. If a
+  cut obscures the round end section, Gusset checks the wall and bore at four repeatable, randomly
+  distributed transverse sections along the tube. Cut
+  hints guide maker choice. A tube plan can declare profile, outside size and wall in mm, but the
+  geometry must still establish a stock section and the declared values must agree with it.
+  DFM checks stock, measured
   tube length against the stick and detected bend radii against the tooling. It lists checks that
   cannot be made without the original operations as not checked. Imported tubes export STEP only,
   since there is no verified bend program. Machined: the stock is the

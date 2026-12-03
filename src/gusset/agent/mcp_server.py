@@ -37,7 +37,9 @@ INSTRUCTIONS = (
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
     "downloaded), component_frames, my_library; a part the user designed elsewhere becomes a made part with "
-    "inspect_step_parts and import_step_parts (or import_part_step for one solid); catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
+    "inspect_step_parts and import_step_parts (or import_part_step for one solid). Preserve the STEP geometry. "
+    "If import is blocked, explain why instead of rebuilding the part. Remodel only as a last resort and "
+    "at the user's explicit request. Catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
     "include agentic ones such as McMaster-Carr, searched by catalog_search(catalog=...) with a background browser "
     "agent; vendors (McMaster-Carr, addons): vendor_lookup and vendor_fetch_cad through a configured vendor API, "
     "vendor_browse opens a vendor's page in Gusset's browser for the user. Never fetch a vendor's site yourself "
@@ -641,7 +643,7 @@ def build_server(backend=None) -> MCPServer:
         """Inspect a local made STEP before importing. Returns every solid (1-based), bounds, volume, surface
         types, sheet thickness and bends, recognizable tube profile, measured section/diameters, wall,
         straight axial length or individual bend radii and angles, uncut centreline length when measurable,
-        cut/cope/bend hints, and candidate
+        cut, hole, slot, miter, cope and bend hints (or why tube recognition failed), and candidate
         turning dimensions and coaxial area. World bounds aren't a diameter or developed bend length.
         Geometry does not identify the material. Does not change project files."""
         return call("inspect_step_parts", path=path)
@@ -650,30 +652,34 @@ def build_server(backend=None) -> MCPServer:
     def import_step_parts(path: str, parts: list[dict[str, Any]]) -> dict[str, Any]:
         """Stage a whole made STEP as separate parts in one operation. Use inspect_step_parts first. parts must
         cover every numbered solid once: [{solid, name, process, material, maker?, description?, thickness?,
-        bar_diameter?, technology?, setups?, orient?}]. Use a specific confirmed or suggested material for each
+        bar_diameter?, technology?, setups?, orient?, profile?, size?, wall?}]. Use a specific confirmed or suggested material for each
         part and sheet_metal, tube, machined, turned or printed for process. The material must be valid
-        for that process, including project materials. Tube dimensions come from the
-        file. All parts are built and placed together,
+        for that process, including project materials. For tube, any supplied profile, outside size and wall
+        must match the measured section in mm. All parts are built and placed together,
         keeping the STEP's relative positions and orientations with no invented joints. Returns DFM for each
-        part. In the app, propose the task with one why per part explaining the process and material choice."""
+        part. If import is blocked, report the reason without substituting new geometry. In the app, propose
+        the task with one why per part explaining the process and material choice."""
         return call("import_step_parts", path=path, parts=parts)
 
     @server.tool(structured_output=True)
     def import_part_step(path: str, process: str, maker: str | None = None, material: str | None = None,
                          name: str | None = None, description: str | None = None, thickness: float | None = None,
                          bar_diameter: float | None = None, technology: str | None = None,
-                         setups: list[str] | None = None, orient: str | None = None) -> dict[str, Any]:
+                         setups: list[str] | None = None, orient: str | None = None, profile: str | None = None,
+                         size: float | list[float] | None = None, wall: float | None = None) -> dict[str, Any]:
         """Import a STEP file the user designed (a local path; never a URL) as a MADE part of this project, not a
         bought component: parts/<name>.step and parts/<name>.py with the provenance header and PART.imported(...).
         process: sheet_metal, tube, printed, machined or turned. maker and material default to the
-        project's; sheet thickness and tube profile, outside size and wall are measured from the file. A turned
+        project's; sheet thickness and tube profile, outside size and wall are measured from the file. A tube
+        plan can supply any of profile, size (diameter/side, or [width, height] for rectangular), and wall
+        in mm, but the supplied values must match the geometry. A turned
         part's bar is the smallest stock bar that fits; machined setups default to ["+Z", "-Z"]; orient is a
         printed part's build direction. The file
         must be one solid (otherwise inspect_step_parts and import_step_parts). Builds it with DFM on the file's geometry and adds it to the assembly beside the
         others; one history step."""
         return call("import_part_step", path=path, process=process, maker=maker, material=material, name=name,
                     description=description, thickness=thickness, bar_diameter=bar_diameter,
-                    technology=technology, setups=setups, orient=orient, place={})
+                    technology=technology, setups=setups, orient=orient, profile=profile, size=size, wall=wall, place={})
 
     @server.tool(structured_output=True)
     def component_frames(component: str, frames: dict[str, Any] | None = None, spec: dict[str, Any] | None = None,

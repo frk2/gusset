@@ -11,6 +11,7 @@ bought component or a made part). Missing or invalid provenance is an error; see
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, ClassVar
@@ -102,6 +103,29 @@ TUBE_PROFILES = ("round", "square", "rectangular", "custom")
 
 def _number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+_SECTION_TOL = 0.002  # mm, for a Tube declaration against STEP measurements
+
+
+def tube_section_mismatch(measured, profile, size, wall) -> str | None:
+    """Check a declaration (including optional per-field import overrides)."""
+    expected = measured["size"]
+    dims = expected if isinstance(expected, list) else [expected]
+    given = size if isinstance(size, (list, tuple)) else [size]
+
+    def number(v):
+        return type(v) in (int, float) and math.isfinite(v) and v > 0
+
+    if (profile is not None and profile != measured["profile"] or
+            size is not None and (isinstance(size, (list, tuple)) != isinstance(expected, list) or
+                                  len(given) != len(dims) or not all(number(v) for v in given) or
+                                  math.dist(sorted(given), sorted(dims)) > _SECTION_TOL) or
+            wall is not None and (not number(wall) or abs(wall - measured["wall"]) > _SECTION_TOL)):
+        return (f"measures as {measured['profile']} tube with outside size {expected} mm and wall "
+                f"{measured['wall']} mm (given profile={profile!r}, size={size!r}, wall={wall!r}; "
+                f"section tolerance {_SECTION_TOL:g} mm)")
+    return None
 
 
 @dataclass(frozen=True)

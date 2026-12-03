@@ -336,6 +336,7 @@ class MainWindow(QMainWindow):
         self._vendor_parts: set[tuple[str, str, str]] | None = None
         c.vendor_browser = self.open_vendor_browser
         c.consent_prompt = self.ask_live_consent
+        c.import_repair_prompt = self.ask_import_repair
         self.agent.variants.previewChanged.connect(self.preview_variant)
         self.agent.variants.applyRequested.connect(self.apply_variant)
         c.taskEvent.connect(self._on_task_event)
@@ -1237,6 +1238,15 @@ class MainWindow(QMainWindow):
             return [p.to_dict() for p in v.search(query, 8)]
 
         self.controller.run_async(run, busy=f"Searching {vendor}…", on_done=sec.set_results)
+
+    def ask_import_repair(self, candidate: dict, images: dict) -> bool:
+        from .import_repair import ImportRepairDialog
+
+        dialog = ImportRepairDialog(candidate, images, self)
+        try:
+            return dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            dialog.deleteLater()
 
     def ask_live_consent(self, maker_name: str, part: str | None) -> bool:
         from .maker_dialog import ask_live_consent

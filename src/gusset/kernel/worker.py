@@ -52,6 +52,11 @@ def handle(request: dict) -> dict:
         from ..processes.imported import inspect_parts
 
         return inspect_parts(request["path"], request.get("split_dir"))
+
+    if op == "preview_import_repair":
+        from ..processes.import_repairs import preview
+
+        return preview(**{k: v for k, v in request.items() if k not in {"op", "id"}})
     if op == "catalog_thumbnail":
         from ..catalog.thumbnail import render_entry
 

@@ -62,7 +62,7 @@ class ReportRenderer:
                 spec = {k: job.get(k) for k in ("before", "after", "added", "removed", "pins", "provenance")}
                 spec.update(part=job["name"], context=1.0)
                 core.set_diff(dict(spec, mode="overlay"), redraw=False)
-                core.set_view("iso", redraw=False)
+                core.set_view(job.get("view") or "iso", redraw=False)
                 core.fit_diff(redraw=False, margin=0.06)
                 pics: dict[str, bytes | None] = {"before": None, "after": None}
                 for side in sides:

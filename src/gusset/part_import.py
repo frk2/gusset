@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import re
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from .catalog.tools import STEP_SUFFIXES, _slug
+from .kernel.client import KernelError
 from .provenance import PROCESSES, tube_section_mismatch
 
 PROCESS_ALIASES = {
@@ -52,8 +54,10 @@ def render_part(name: str, filename: str, maker: str, cls: str, args: dict[str, 
              f"from gusset import {cls}, made", "",
              f"PART = made(by={lit(maker)}, process={cls}({pargs}),",
              f"            description={lit(description)})", "",
-             f"# the geometry is {filename}, next to this file; DFM runs on it",
-             f"part = PART.imported({lit(filename)}{opts})"]
+             f"# the geometry is {filename}, next to this file; DFM runs on it"]
+    if options and "round_corners" in options:
+        lines.append("# User-selected internal fillets so a round end mill can cut the corners.")
+    lines.append(f"part = PART.imported({lit(filename)}{opts})")
     if orient:
         lines.append(f"part.orient({lit(orient)})")
     lines += ["", "result = part.part()", ""]
@@ -85,7 +89,8 @@ class PartImportMixin:
         """Identify and measure every solid of a local STEP file without staging project changes."""
         return self._inspect_step_parts(self._step_path(path))
 
-    def import_step_parts(self, path: str, parts: list[dict[str, Any]]) -> dict[str, Any]:
+    def import_step_parts(self, path: str, parts: list[dict[str, Any]], *,
+                          _repair_prompt: Callable[[dict[str, Any]], bool] | None = None) -> dict[str, Any]:
         """Import one made part per solid and place them together as one history transaction."""
         from .assembly import source as src
 
@@ -122,7 +127,7 @@ class PartImportMixin:
                         spec.setdefault("description", f"{p.stem.replace('_', ' ')} · solid {index}"
                                         if len(solids) > 1 else p.stem.replace("_", " "))
                         single = p if len(solids) == 1 else Path(folder) / f"solid_{index}.step"
-                        part = self.import_part_step(str(single), **spec, _tx=tx)
+                        part = self.import_part_step(str(single), **spec, _tx=tx, _repair_prompt=_repair_prompt)
                         placement = part.pop("_source_placement", None)
                         part.pop("history_step")
                         out.append(dict(part, solid=index))
@@ -150,7 +155,8 @@ class PartImportMixin:
                          setups: list[str] | None = None, orient: str | None = None,
                          place: dict[str, Any] | None = None, *, profile: str | None = None,
                          size: float | list[float] | tuple[float, float] | None = None,
-                         wall: float | None = None, _tx=None) -> dict[str, Any]:
+                         wall: float | None = None, _tx=None,
+                         _repair_prompt: Callable[[dict[str, Any]], bool] | None = None) -> dict[str, Any]:
         """Import a STEP file (a local path) as a made part: the user's own design, made by a maker.
         ``process``: sheet_metal, tube, printed, machined or turned (the user's choice); ``maker`` defaults to the
         project's maker for it, ``material`` to the project's default; a sheet's thickness is measured from
@@ -258,6 +264,7 @@ class PartImportMixin:
         filename = f"{name}.step"
         code = render_part(name, filename, m.id, PROCESSES[kind].__name__, args, description, options, orient)
         rel_step, rel_py = f"parts/{filename}", f"parts/{name}.py"
+        repair = None
         with self._lock:
             tx = _tx or self.history.transaction(f"import {p.name} as part {name}", kind="import",
                                           info={"part": name, "process": kind, "maker": m.id})
@@ -268,6 +275,31 @@ class PartImportMixin:
                 item = self.results.get(name) or {}
                 if not item.get("ok"):
                     raise self._error(f"{name} did not build: {item.get('error', 'not built')}")
+                if kind == "machined" and _repair_prompt is not None and any(
+                    f["rule"] == "machined.internal_radius" and f.get("measured") == 0 for f in item.get("dfm", [])
+                ):
+                    with tempfile.TemporaryDirectory(prefix="gusset-import-repair-") as preview_dir:
+                        try:
+                            candidate = self.kernel.request("preview_import_repair", project=str(self.root),
+                                                            path=str(self.root / rel_step), name=name, maker=m.id,
+                                                            args=args, options=options, baseline=item["dfm"],
+                                                            out=preview_dir)
+                        except KernelError as exc:
+                            candidate = None
+                            notes.append(f"Could not evaluate a corner repair for {name}: {exc}")
+                        if candidate:
+                            repair = {k: candidate[k] for k in ("what", "why", "added_volume", "added_percent")}
+                            repair["selected"] = _repair_prompt(candidate)
+                            if repair["selected"]:
+                                code = render_part(name, filename, m.id, PROCESSES[kind].__name__, args,
+                                                   description, candidate["options"])
+                                tx.write(rel_py, code)
+                                self.regen([name], motion=False)
+                                item = self.results.get(name) or {}
+                                errors = [f["message"] for f in item.get("dfm", []) if f["severity"] == "error"]
+                                if (not item.get("ok") or item.get("dfm_error") or errors != candidate["remaining"]
+                                        or item.get("metrics") != candidate["metrics"]):
+                                    raise self._error(f"{name}: the selected repair did not reproduce its preview")
                 placed = None
                 if place is not None:
                     placed = self.place(name, _tx=tx, **place)
@@ -285,7 +317,9 @@ class PartImportMixin:
                "process_info": item.get("process_info"), "file": found.get("file"), "notes": notes,
                "history_step": step and {"id": step["id"], "title": step["title"]},
                "next": (f"dfm({name!r}) for the findings; set_maker({name!r}, ...) or edit_part to change the maker, "
-                        "material or process; the geometry is the file's (import it again after a change)")}
+                        "material or process. Do not change the STEP geometry without the user's decision.")}
+        if repair is not None:
+            out["repair"] = repair
         if placed is not None:
             out["placed"] = placed
         if _tx is not None and kind == "turned":

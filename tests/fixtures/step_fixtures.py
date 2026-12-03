@@ -103,6 +103,14 @@ def pocket_block():
     return block
 
 
+def sharp_notch(side_pocket=False):
+    """A sharp notch, optionally with a blind pocket that also needs a side setup."""
+    from build123d import Box, Pos
+
+    block = Box(60, 40, 12) - Pos(25, 0, 0) * Box(20, 16, 12)
+    return block - Pos(25, 0, 0) * Box(25, 8, 4) if side_pocket else block
+
+
 def turned_pin():
     """A stepped pin (Ø20 x 30 then Ø12 x 25), a Ø6 bore 10 deep and a Ø4 cross hole, on a tilted axis away
     from the origin (as another CAD program might place it)."""
@@ -174,6 +182,8 @@ def write_all(folder: Path) -> dict[str, Path]:
         "sharp_l": _write(sharp_l(), folder / "sharp_l.step"),
         "boss_plate": _write(boss_plate(), folder / "boss_plate.step"),
         "pocket_block": _write(pocket_block(), folder / "pocket_block.step"),
+        "sharp_notch": _write(sharp_notch(), folder / "sharp_notch.step"),
+        "sharp_side_pocket": _write(sharp_notch(side_pocket=True), folder / "sharp_side_pocket.step"),
         "turned_pin": _write(turned_pin(), folder / "turned_pin.step"),
         "round_tube": _write(stock_tube(), folder / "round_tube.step"),
         "coped_tube": _write(stock_tube(cope=True), folder / "coped_tube.step"),

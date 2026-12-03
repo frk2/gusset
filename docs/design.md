@@ -1155,7 +1155,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   After (Space); side by side is for one part. The viewer has no inner sidebar or part navigation.
   Open a specific part's diff from its View diff link in the report. For a new part, View part opens its
   single build. A review that only adds parts, including a Made STEP import, offers View additions instead of
-  Diff and has no comparison modes. Both views keep assembly context and markup.
+  Diff and has no comparison modes. Colored name balloons point to the new bodies instead of boxing them in.
+  Both views keep assembly context and markup.
   Marks pick the shown parts' faces.
   `render_view(diff="T-n")` draws it in the app and the standalone server (`python -m gusset.render PROJECT --task T-n`).
 - **Later.** A feature list from the builders themselves (sheet flanges, machined setups) could name more changes

@@ -12,6 +12,7 @@ import ctypes
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +90,21 @@ GLYPH_COLORS = {
     "cylindrical": (0.10, 0.52, 0.56),
     "ball": (0.55, 0.30, 0.70),
 }
+
+
+@lru_cache(maxsize=64)
+def _body_anchor(shape):
+    """Anchor near the part's weight centre without pointing into a void in tubes or concave shapes."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    volume = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, volume)
+    center = volume.CentreOfMass()
+    distance = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(center).Vertex(), shape)
+    return distance.PointOnShape2(1) if distance.IsDone() and distance.NbSolution() else center
 
 
 def glyph_shape(joint_type: str, size: float):
@@ -363,7 +379,8 @@ class ViewerCore:
         shows the part, else its origin), BREP paths ``before``, ``after``, ``added`` and ``removed``, ``pins``
         [{label, point, points (part coordinates), unexplained, side, text}] and ``provenance`` for the part's finish.
         A whole task (``taskdiff.task_spec``): ``bodies``, each like one part with its ``instance``, ``placement``,
-        ``kind`` and ``label`` (drawn with a dashed outline), ``pins`` in world coordinates (the assembly's
+        ``kind`` and ``label`` (drawn with a dashed outline, or a name balloon in an additions-only review),
+        ``pins`` in world coordinates (the assembly's
         changes), and ``hide`` and ``hide_sources``, the scene's instances the diff draws itself.
         Both: ``mode`` (overlay: after with added material green and removed red; before; after; side: before and
         after next to each other, one part only) and ``context``: how see-through the rest of the scene is (0
@@ -429,21 +446,24 @@ class ViewerCore:
         for ais in self.overlays + list(self.glyphs.values()):
             self.context.Erase(ais, False)
         mode = spec.get("mode") if spec.get("mode") in DIFF_MODES else "overlay"
-        if spec.get("additions_only"):
+        additions = bool(spec.get("additions_only"))
+        if additions:
             mode = "after"
         elif mode == "side" and len(bodies) > 1:
             mode = "overlay"  # side by side is for one part
         box = Bnd_Box()
         captions = bool(spec.get("task") or spec.get("captions"))  # report thumbnails stay number-only
         for b, trsf in placed:
-            self._diff_body(b, trsf, mode, box, outline=task, captions=captions)
+            self._diff_body(b, trsf, mode, box, outline=task and not additions, identify=task and additions,
+                            captions=captions)
         for pin in spec.get("pins") or [] if task else []:
             self._pin(pin, gp_Trsf(), captions)
         self.diff_box = None if box.IsVoid() else box
         if redraw:
             self.redraw()
 
-    def _diff_body(self, spec: dict[str, Any], trsf, mode: str, box, *, outline: bool, captions: bool) -> None:
+    def _diff_body(self, spec: dict[str, Any], trsf, mode: str, box, *, outline: bool, identify: bool,
+                   captions: bool) -> None:
         """Draw one part's diff at ``trsf`` (``set_diff``) and add what it shows to ``box``."""
         from OCP.BRepBndLib import BRepBndLib
         from OCP.gp import gp_Trsf, gp_Vec
@@ -511,9 +531,15 @@ class ViewerCore:
             body("before", trsf)  # a deleted part: what was there
         if mode == "after" and "after" not in shapes and "removed" in shapes and not ghost:
             change("removed", trsf, 0.45)
-        for pin in spec.get("pins") or []:
-            where = before_trsf if (mode == "side" and pin.get("side") == "removed") else trsf
-            self._pin(pin, where, captions, part or None)
+        if identify and "after" in shapes:
+            name = (spec.get("instance") or part).replace("_", " ")
+            if name:
+                point = _body_anchor(shapes["after"]).Transformed(trsf)
+                self.diff_callouts.add(None, {"label": name, "addition": True}, [point])
+        else:
+            for pin in spec.get("pins") or []:
+                where = before_trsf if (mode == "side" and pin.get("side") == "removed") else trsf
+                self._pin(pin, where, captions, part or None)
         from OCP.Bnd import Bnd_Box
 
         mine = Bnd_Box()

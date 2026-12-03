@@ -71,32 +71,40 @@ def test_diff_balloons_render_with_leaders_and_follow_the_view(qtbot, evidence_d
     note = "Hole Ø8.5 → Ø10.5 with enough clearance to install the cable gland"
     # Space the two modeled points apart on screen even on OCCT's empty-scene camera.
     target = core.view.Camera().UnProject(gp_Pnt(0.15, 0, 0)).Coord()
+    sleeve = core.view.Camera().UnProject(gp_Pnt(0.35, -0.25, 0)).Coord()
     pins = [
         {"label": "1", "part": "bracket", "text": note, "point": [0, 0, 0],
          "points": [[0, 0, 0], list(target)]},
         {"label": "2", "part": "bracket", "text": "New vent", "point": [0, 0, 0]},
         {"label": "3", "text": "Joint changed", "point": [0, 0, 0]},
+        {"label": "pivot sleeve", "addition": True, "point": list(sleeve)},
     ]
     core.set_diff({"captions": True, "pins": pins})
-    first, second = core.diff_callouts.balloons
+    first, second, named = core.diff_callouts.balloons
     assert not first.rect.intersects(second.rect)
     assert " ".join(first.lines) == f"1 · {note} 2 · New vent"
     assert len(first.anchors) == 2 and first.anchors[:1] == second.anchors
+    assert named.lines == ("pivot sleeve",) and len(named.anchors) == 1 and named.addition
+    assert not named.rect.intersects(first.rect) and not named.rect.intersects(second.rect)
     path = core.render_png(evidence_dir / "diff-crowded-callouts.png", *core.window.Size())
     img = QImage(str(path))
-    ink = QColor(CURRENT.text)
 
-    def dark_at(point):
+    def color_at(point, ink):
         x, y = round(point.x()), round(point.y())
-        return any(abs(img.pixelColor(x + dx, y + dy).lightness() - ink.lightness()) < 15
-                   for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)))
+        ink = QColor(ink)
 
-    for balloon in (first, second):
-        assert dark_at(balloon.rect.center() + (balloon.rect.topLeft() - balloon.rect.center()) * 0.8)
+        def close(color):
+            return max(abs(a - b) for a, b in zip(color.getRgb()[:3], ink.getRgb()[:3], strict=True)) < 25
+
+        return any(close(img.pixelColor(x + dx, y + dy)) for dx in range(-2, 3) for dy in range(-2, 3))
+
+    for balloon in (first, second, named):
+        ink = CURRENT.accent_hover if balloon.addition else CURRENT.text
+        assert color_at(balloon.rect.center() + (balloon.rect.topLeft() - balloon.rect.center()) * 0.8, ink)
         # Between the balloon and its feature, the native overlay has drawn the leader.
         for anchor in balloon.anchors:
             edge = balloon.tail(anchor) * 0.45 + anchor * 0.55
-            assert dark_at(edge)
+            assert color_at(edge, ink)
 
     core.move_camera(core.view.Pan, 26, 0)
     moved = core.diff_callouts.balloons
@@ -105,7 +113,7 @@ def test_diff_balloons_render_with_leaders_and_follow_the_view(qtbot, evidence_d
     ratio = w.devicePixelRatioF()
     qtbot.waitUntil(lambda: core.window.Size() == (round(450 * ratio), round(360 * ratio)))
     assert core.diff_callouts.balloons[0].anchors != moved[0].anchors
-    assert len(core.diff_callouts.balloons) == 2
+    assert len(core.diff_callouts.balloons) == 3
     core.set_diff(None)
     assert not core.diff_callouts.balloons
     core.set_diff({"captions": True, "pins": pins})

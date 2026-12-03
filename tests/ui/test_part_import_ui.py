@@ -102,6 +102,13 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     assert {b["part"] for b in w.diff["spec"]["bodies"]} == names
     assert all(not b["before"] and not b["added"] for b in w.diff["spec"]["bodies"])
     assert {p["label"] for b in w.diff["spec"]["bodies"] for p in b["pins"]} == {"1", "2"}
+    core = w.viewer.core
+    assert len(core.diff_ais) == len(core.diff_bodies) == 2  # only the shapes, no box or box label
+    balloons = core.diff_callouts.balloons
+    assert {" ".join(b.lines) for b in balloons} == {"cut plate", "pivot pin"}
+    assert all(b.addition and len(b.anchors) == 1 for b in balloons)
+    assert not balloons[0].rect.intersects(balloons[1].rect)
+    capture_window(w, w.viewer, evidence_dir / "ui-step-import-additions.png")
     w.show_part_diff("cut_plate", task["id"])
     assert "New part" in w.diff_bar.title.text() and "before" not in w.diff_bar.title.text().lower()
     assert w.diff_bar.markup.isVisible() and all(btn.isHidden() for btn in w.diff_bar.mode_buttons.values())

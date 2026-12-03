@@ -324,14 +324,8 @@ Other rules:
   an error (a mock part is the one exception: plain build123d). Never remove the header.
 - Bought parts live in `components/` (catalog components, STEP imports). export_bom lists their vendor,
   part number or catalog generator and order reference.
-- A part the user designed in another CAD program and wants made (a STEP of their own bracket, block,
-  pin or print): import_part_step(path, process) makes it a made part (parts/<name>.py with
-  `PART.imported("<name>.step")` and the file beside it), with a maker, DFM, exports and quotes.
-  For the app's Made import, inspect_step_parts(path) reads every solid and import_step_parts(path, parts)
-  stages the whole file in one operation. Choose the supported process (sheet_metal, machined, turned or
-  printed) and a material for each solid before staging, as directed by the import request. Its geometry is
-  the file's: change the maker with
-  set_maker, the material, thickness or setups with edit_part, never the shape (import the file again).
+- For made STEP, inspect_step_parts(path) measures each solid; import_step_parts stages all of them with
+  a process, maker and material per part. import_part_step handles one solid. Keep the file's geometry.
   A STEP of something bought stays import_step.
 
 TASKS (every change is reviewed like a pull request)

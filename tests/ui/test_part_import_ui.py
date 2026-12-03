@@ -113,7 +113,8 @@ def test_import_bought_tube_directly(qtbot, plate_project, my_library, step_file
 
     QTimer.singleShot(0, choose_bought)
     w.act_import_step.trigger()
-    qtbot.waitUntil(lambda: "coped_tube" in w.tree.instance_rows, timeout=30000)
+    qtbot.waitUntil(lambda: "coped_tube" in w.tree.instance_rows and getattr(w, "last_import", None) is not None,
+                    timeout=30000)
     assert w.last_import["provenance"]["vendor"] == "own"
     assert w.last_import["spec"]["od"] == pytest.approx(25.4)
     assert w.last_import["spec"]["bore"] == pytest.approx(22.098)

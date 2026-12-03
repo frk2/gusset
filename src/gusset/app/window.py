@@ -1972,10 +1972,10 @@ class MainWindow(QMainWindow):
             self.controller.set_preview(True)
         n = len(spec["parts"])
         extra = sum(1 for g in spec["groups"] if g.get("part") == "assembly")
-        label = "Additions" if spec["additions_only"] else "Diff"
+        label = "Additions · " if spec["additions_only"] else "Diff "
         what = f"{n} part{'s' if n != 1 else ''}" + (f", {extra} in assembly" if extra else "")
         self._enter_diff({"part": None, "task": task, "rev": spec["rev"], "a": None, "b": None, "scope": "task"},
-                         spec, f"<b>{label} · {html_escape(task)}</b> rev {spec['rev']} · {what}", [], then)
+                         spec, f"<b>{label}{html_escape(task)}</b> rev {spec['rev']} · {what}", [], then)
 
     def _enter_diff(self, state: dict[str, Any], spec: dict[str, Any], title: str,
                     timeline: list[dict[str, Any]], then=None) -> None:

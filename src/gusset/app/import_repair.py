@@ -31,7 +31,7 @@ class ImportRepairDialog(QDialog):
         layout.addWidget(label(candidate["why"]))
 
         row = QHBoxLayout()
-        for key, caption in (("before", "Imported geometry"), ("after", "Suggested geometry · added material in green")):
+        for key, caption in (("before", "Imported geometry"), ("after", "Suggested geometry")):
             column = QVBoxLayout()
             picture = QLabel()
             image = QPixmap()
@@ -43,6 +43,7 @@ class ImportRepairDialog(QDialog):
             column.addWidget(label(caption, muted=True))
             row.addLayout(column)
         layout.addLayout(row)
+        layout.addWidget(label("Green highlights show added material, even behind a surface.", muted=True))
         layout.addWidget(label(f"Adds {candidate['added_volume']:.3g} mm³ ({candidate['added_percent']:.3g}%) without changing "
                                "the part’s overall dimensions. Check clearance near the corners."))
         if remaining := candidate["remaining"]:

@@ -130,8 +130,8 @@ def test_import_made_step_previews_and_stages_only_selected_repair(qtbot, plate_
     qtbot.waitUntil(lambda: not tasks.turn_active and not w.session.busy, timeout=60000)
     assert len(saw_preview) == 1, w.agent.transcript_text()
     assert not (plate_project / "parts/machined_block.step").exists()
+    qtbot.waitUntil(lambda: tasks.open_id is not None and tasks.get(tasks.open_id)["status"] == "proposed", timeout=30000)
     task = tasks.get(tasks.open_id)
-    assert task["status"] == "proposed"
     staged = tasks.sandbox_root(task["id"]) / "parts"
     assert ("round_corners" in (staged / "machined_block.py").read_text()) is selected
     assert (staged / "machined_block.step").read_bytes() == source.read_bytes()

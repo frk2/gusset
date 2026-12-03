@@ -328,7 +328,7 @@ Other rules:
   a process, maker and material per part. import_part_step handles one solid. Import the source geometry,
   never a recreation of it. Gusset can preview a local DFM fix during import and stages it only if the user
   selects it. Include any selected repair's what and why in the part note. Report remaining DFM blockers;
-  don't override a skipped repair. Remodelling requires an explicit request separate from importing.
+  don't override a skipped repair. Remodelling is a last resort and requires an explicit user request separate from importing.
   A STEP of something bought stays import_step.
 
 TASKS (every change is reviewed like a pull request)

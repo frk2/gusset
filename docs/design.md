@@ -514,8 +514,8 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   the geometry diff confirms a small addition, and the same DFM checks clear the sharp corners without adding
   other findings. If reach also fails, Gusset can suggest a single additional tool approach with the fillets,
   but only if that combination clears reach on the repaired shape. The app explains the extra re-fixturing.
-  It compares the imported and suggested shapes at the same angle and scale, highlights
-  the added material, explains why, and lists unresolved errors. **Skip this fix** keeps the original shape.
+  It compares the imported and suggested shapes at the same angle and scale, highlights added material even
+  behind a surface, explains why, and lists unresolved errors. **Skip this fix** keeps the original shape.
   **Stage suggested fix** records the radius and exact corner locations in the imported part script, preserving
   the original STEP. The agent includes the repair's reason in the usual review note. Unresolved errors still
   block approval. Standalone MCP imports preserve the source geometry without interactive suggestions.

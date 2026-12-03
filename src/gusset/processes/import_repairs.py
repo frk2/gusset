@@ -119,7 +119,8 @@ def preview(project, path, name, maker, args, options, baseline, out):
                 "added_percent": 100 * added_volume / before["volume"], "options": plan, "metrics": after,
                 "remaining": [f["message"] for f in findings if f["severity"] == "error"],
                 "render": {"name": name, "before": source_brep, "after": candidate_brep, "added": delta["added"],
-                           "provenance": part.to_dict(), "view": SETUP_NAMES[extra] if extra else "iso"}}
+                           "provenance": part.to_dict(), "view": SETUP_NAMES[extra] if extra else "iso",
+                           "highlight_hidden": True}}
 
     result = try_repair()
     if (not result or result["remaining"]) and baseline_load[REACH_RULE, "error"]:

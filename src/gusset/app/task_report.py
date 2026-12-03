@@ -60,7 +60,7 @@ class ReportRenderer:
                 if not sides:
                     continue
                 spec = {k: job.get(k) for k in ("before", "after", "added", "removed", "pins", "provenance")}
-                spec.update(part=job["name"], context=1.0)
+                spec.update(part=job["name"], context=1.0, highlight_hidden=job.get("highlight_hidden", False))
                 core.set_diff(dict(spec, mode="overlay"), redraw=False)
                 core.set_view(job.get("view") or "iso", redraw=False)
                 core.fit_diff(redraw=False, margin=0.06)

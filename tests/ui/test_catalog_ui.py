@@ -197,12 +197,11 @@ def test_import_dialog_my_library_and_downloads(qtbot, plate_project, my_library
     # an own part goes in, and drops into the project from My library
     w.import_step_file(str(step_files["end_cap"]), {"name": "end_cap", "vendor": "own",
                                                     "description": "2020 rail end cap"})
-    qtbot.waitUntil(lambda: "end_cap" in panel.project_rows, timeout=60000)
+    qtbot.waitUntil(lambda: "end_cap" in panel.project_rows and "end_cap" in w.tree.instance_rows, timeout=60000)
     panel.project_rows["end_cap"].findChild(type(panel.choose_button), "addToLibrary").click()
     assert "Added end_cap to My library" in panel.library_message.text() and "end_cap" in panel.library_rows
-    n = len(w.tree.instance_rows)
     panel.library_rows["end_cap"].findChild(type(panel.choose_button), "libraryDropIn").click()
-    qtbot.waitUntil(lambda: len(w.tree.instance_rows) == n + 1, timeout=60000)
+    qtbot.waitUntil(lambda: "end_cap_1" in w.tree.instance_rows, timeout=60000)
     capture_window(w, w.viewer, evidence_dir / "ui-my-library.png")
     # Downloads: off by default; when on, only a new STEP is offered, and only after asking
     assert not panel.watch.isChecked() or True

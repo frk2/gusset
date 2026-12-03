@@ -146,10 +146,11 @@ class KernelClient:
         return self.request("inspect_step", timeout=max(self.timeout, 600.0), path=str(path),
                             cache_dir=str(cache_dir) if cache_dir else None)
 
-    def inspect_part_step(self, path: str | Path) -> dict:
+    def inspect_part_step(self, path: str | Path, source_pose: bool = False) -> dict:
         """Read a STEP file meant to be a made part (one solid): its size, its sheet thickness and its
-        turned size (``gusset.processes.imported.inspect``)."""
-        return self.request("inspect_part_step", timeout=max(self.timeout, 600.0), path=str(path))
+        turned size (``gusset.processes.imported.inspect``). A batch also asks for the pose before turning."""
+        return self.request("inspect_part_step", timeout=max(self.timeout, 600.0), path=str(path),
+                            source_pose=source_pose)
 
     def inspect_step_parts(self, path: str | Path, split_dir: str | Path | None = None) -> dict:
         """Read every solid of a STEP as a possible made part, optionally extracting them."""

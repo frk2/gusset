@@ -832,10 +832,10 @@ ImportedPrintedBuilder.solid = _fixed("solid")
 # --------------------------------------------------------------------------- inspect
 
 
-def inspect(path: str | Path) -> dict[str, Any]:
+def inspect(path: str | Path, source_pose: bool = False) -> dict[str, Any]:
     """Kernel op for importing a single solid as a made part."""
     shape, source = read_solid(path)
-    return {"file": source, **_describe_solid(shape)}
+    return {"file": source, **_describe_solid(shape, source_pose=source_pose)}
 
 
 def inspect_parts(path: str | Path, split_dir: str | None = None) -> dict[str, Any]:
@@ -854,7 +854,7 @@ def inspect_parts(path: str | Path, split_dir: str | None = None) -> dict[str, A
     return {"file": source, "parts": parts}
 
 
-def _describe_solid(shape, details: bool = False) -> dict[str, Any]:
+def _describe_solid(shape, details: bool = False, source_pose: bool = False) -> dict[str, Any]:
     from collections import Counter
 
     from OCP.BRepAdaptor import BRepAdaptor_Surface
@@ -877,8 +877,9 @@ def _describe_solid(shape, details: bool = False) -> dict[str, Any]:
         moved = loc * shape
         bb = moved.bounding_box()
         r = max(abs(bb.min.X), abs(bb.max.X), abs(bb.min.Y), abs(bb.max.Y))
-        out["turned"] = {"max_diameter": round(2 * r, 4), "length": round(bb.size.Z, 4),
-                         "source_placement": describe(loc.inverse().wrapped.Transformation())}
+        out["turned"] = {"max_diameter": round(2 * r, 4), "length": round(bb.size.Z, 4)}
+        if source_pose:
+            out["turned"]["source_placement"] = describe(loc.inverse().wrapped.Transformation())
         if details:
             turned_area = sum(geom.area(face) for face in geom.faces(moved) if _about_z(face))
             out["turned"]["coaxial_area_fraction"] = round(turned_area / moved.area, 4)

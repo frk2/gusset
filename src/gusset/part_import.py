@@ -166,7 +166,7 @@ class PartImportMixin:
             raise self._error(f"process must be one of sheet_metal, printed, machined or turned (got {process!r})")
         project = load_project(self.root)
         try:
-            found = self.kernel.inspect_part_step(p)
+            found = self.kernel.inspect_part_step(p, source_pose=_tx is not None and kind == "turned")
         except Exception as exc:  # noqa: BLE001 - the kernel's text goes to the user
             raise self._error(f"{p.name} could not be read as a part: {exc}") from exc
 

@@ -94,7 +94,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   topology.py       selection references (component, topology, index, geometry)
   kernel/           worker process (runner.py, worker.py) and its client
   service.py        project operations shared by the app and the MCP tools
-  part_import.py    import_part_step: a STEP the user designed becomes a made part (parts/<name>.py + .step)
+  part_import.py    made STEP inspection and atomic multi-solid import (parts/<name>.py + .step)
   agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel; plugin/: the
                     agent's built-in skills (gusset:gusset-task), loaded with --plugin-dir
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
@@ -196,8 +196,8 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   mutating by default (`is_mutating`); a read-only one goes in `READ_TOOLS`.
 - Gusset has no manual edits: a UI button that changes a part or the assembly (Mate, Use on a bridge card,
   Keep pose, Lock down, Use <maker>) is a shortcut that sends the agent the exact call
-  (`MainWindow.send_shortcut`, `compose_shortcut`), never a direct service call. Only Drop in, Import STEP,
-  Undo/Redo, Revert to and settings act directly (design.md, "UI shortcuts").
+  (`MainWindow.send_shortcut`, `compose_shortcut`), never a direct service call. Only Drop in, bought STEP import,
+  Undo/Redo, Revert to and settings act directly. Made STEP import goes to the agent (design.md, "UI shortcuts").
 - A bridge variant builds in `.gusset/staging/` only and never changes a bought component. Bridge
   defaults (load, processes, screws) live in `data/bridge.toml`, material densities and moduli in
   `data/mechanics.toml`.

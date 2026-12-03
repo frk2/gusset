@@ -151,6 +151,11 @@ class KernelClient:
         turned size (``gusset.processes.imported.inspect``)."""
         return self.request("inspect_part_step", timeout=max(self.timeout, 600.0), path=str(path))
 
+    def inspect_step_parts(self, path: str | Path, split_dir: str | Path | None = None) -> dict:
+        """Read every solid of a STEP as a possible made part, optionally extracting them."""
+        return self.request("inspect_step_parts", timeout=max(self.timeout, 600.0), path=str(path),
+                            split_dir=str(split_dir) if split_dir is not None else None)
+
     def catalog_thumbnail(self, entry: str, choices: dict | None, out: str | Path) -> dict:
         """Render a built-in catalog entry's image for the Components panel (``catalog/thumbnail.py``)."""
         return self.request("catalog_thumbnail", entry=entry, choices=choices or {}, out=str(out), timeout=120)

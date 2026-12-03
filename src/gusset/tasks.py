@@ -59,7 +59,7 @@ READ_TOOLS = frozenset({
     "list_project", "get_selection", "read_part", "regen", "dfm", "materials", "list_assembly",
     "joint_frames", "check_assembly", "bridge_context", "propose_bridge", "history", "catalog_search",
     "my_library", "vendor_lookup", "vendor_browse", "makers", "compare_makers", "maker_quote", "maker_page", "mocks",
-    "render_view", "part_diff", "catalogs",
+    "render_view", "part_diff", "catalogs", "inspect_step_parts",
 })
 # Exports write manufacturing files for the user (exports/, not a project file): in a task they are written from
 # its staged parts and copied to the project's exports/ when it is applied.

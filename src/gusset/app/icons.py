@@ -19,7 +19,6 @@ _GLYPHS = {
     "redo": "M16 6l5 5-5 5 M21 11H9a5 5 0 0 0 0 10",
     "components": "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
     "import": "M13 3H6v6 M6 16v5h12V8l-5-5v5h5 M2 13h11 M10 10l3 3-3 3",
-    "import_part": "M13 3l7 4v8l-7 4-4-2.3 M6 10V7l7-4 M6 7l7 4 7-4 M13 11v8 M2 14h8 M7 11l3 3-3 3",
     "search": "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0z M14.5 14.5L21 21",
     "vendors": "M3 10l2-5h14l2 5z M5 10v10h14V10 M9 20v-6h6v6",
     "manufacturers": "M3 21V10l6 3V9l6 4V4h4l2 17z M7 17h1 M11 17h1 M15 17h1",

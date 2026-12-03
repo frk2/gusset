@@ -1,76 +1,90 @@
-"""Import a part from STEP in the app: the import dialog's Bought / Made switch asks how a made part is
-made (no default), its maker, material and process options; the part lands in the tree as a made part
-from the file, with its DFM."""
+"""The one STEP import action asks Bought/Made, then sends Made to task review."""
 
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QDialogButtonBox, QFileDialog
 
 from gusset.app.capture import capture_window
 from gusset.app.components_panel import ImportDialog
-from tests.ui.helpers import open_window
+from tests.conftest import read_log
+from tests.ui.helpers import approve_task, open_window, review_buttons
 
 pytestmark = pytest.mark.gl
 
 
 @pytest.mark.pr_ui
-def test_made_step_import_dialog_collects_sheet_parameters(qtbot):
-    dialog = ImportDialog("cover.step", prefill={"made": True})
+def test_step_import_choices_and_agent_availability(qtbot):
+    dialog = ImportDialog("cover.step", agent_reason="The agent is working.")
     qtbot.addWidget(dialog)
-    dialog.process.setCurrentIndex(dialog.process.findData("sheet_metal"))
-    dialog.thickness.setText("2")
-    assert dialog.made and not dialog.thickness.isHidden()
-    values = dialog.values()
-    assert values["kind"] == "made" and values["path"] == "cover.step"
-    assert values["process"] == "sheet_metal" and values["thickness"] == 2.0
+    done = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert not dialog.kind_bought.isChecked() and not dialog.made and not done.isEnabled()
+    dialog.kind_made.click()
+    assert dialog.made and done.text() == "Send to agent" and not done.isEnabled()
+    assert dialog.error.text() == "The agent is working."
+    dialog.kind_bought.click()
+    assert done.isEnabled() and dialog.bought_box.isVisibleTo(dialog)
+    assert not dialog.made_box.isVisibleTo(dialog)
+    assert dialog.values()["path"] == "cover.step"
+
+    vendor = ImportDialog("12345A678_Flanged Bushing.STEP", agent_available=True)
+    qtbot.addWidget(vendor)
+    assert vendor.kind_bought.isChecked() and not vendor.kind_made.isEnabled()
+    assert vendor.values()["vendor"] == "mcmaster"
 
 
-def test_import_dialog_made_part(qtbot, plate_project, my_library, step_files, fake_cli, evidence_dir):
+@pytest.mark.pr_ui
+def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, step_files, fake_cli, evidence_dir,
+                                            monkeypatch):
     w = open_window(qtbot, plate_project, count=1)
-    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
-    assert w.act_import_part.text() == "Import part from STEP…"
-    service = w.controller.service
-    # a dropped file starts as Bought (as before); Insert ▸ Import part from STEP… starts as Made
-    bought = ImportDialog(str(step_files["sheet_bracket"]), taken={"plate"}, parent=w)
-    assert not bought.made and bought.bought_box.isVisibleTo(bought) and not bought.made_box.isVisibleTo(bought)
-    bought.close()
-    dialog = ImportDialog(str(step_files["sheet_bracket"]), taken={"plate"}, parent=w, prefill={"made": True},
-                          defaults=service.project.defaults, makers=service.maker_settings())
-    assert dialog.made and dialog.made_box.isVisibleTo(dialog) and not dialog.bought_box.isVisibleTo(dialog)
-    assert dialog.process.currentData() is None and not dialog.maker.isEnabled()
-    dialog._accept()
-    assert "Choose how the part is made" in dialog.error.text()
-    dialog.process.setCurrentIndex(dialog.process.findData("sheet_metal"))
-    makers = [dialog.maker.itemData(i) for i in range(dialog.maker.count())]
-    assert {"oshcut", "sendcutsend", "rmfg"} <= set(makers) and "jlc3dp" not in makers
-    assert dialog.thickness.isVisibleTo(dialog) and not dialog.bar.isVisibleTo(dialog)
-    assert dialog.thickness.placeholderText() == "measured from the file"
-    dialog.maker.setCurrentIndex(dialog.maker.findData("oshcut"))
-    dialog.material.setCurrentText("5052-H32")
-    assert dialog.part_name.text() == "sheet_bracket"
-    dialog.show()
-    qtbot.waitExposed(dialog)
-    capture_window(dialog, None, evidence_dir / "ui-import-part-dialog.png")
-    values = dialog.values()
-    assert values == {"kind": "made", "path": str(step_files["sheet_bracket"]), "process": "sheet_metal",
-                      "maker": "oshcut", "material": "5052-H32", "name": "sheet_bracket",
-                      "description": "sheet bracket"}
-    # the turned and machined options
-    dialog.process.setCurrentIndex(dialog.process.findData("turned"))
-    assert dialog.bar.isVisibleTo(dialog) and not dialog.thickness.isVisibleTo(dialog)
-    dialog.process.setCurrentIndex(dialog.process.findData("machined"))
-    dialog.setups.setText("+Z, +Q")
-    dialog._accept()
-    assert "Setups are sides" in dialog.error.text()
-    dialog.close()
-    # the window imports it as a made part and drops it in: the tree's Parts lists the placed instance (no
-    # separate source row), with its maker and the file it came from
-    w.import_step_file(str(step_files["sheet_bracket"]), values)
-    qtbot.waitUntil(lambda: (getattr(w, "last_import", None) or {}).get("part") == "sheet_bracket", timeout=60000)
-    assert w.last_import["placed"]["placed"] == "sheet_bracket"
-    qtbot.waitUntil(lambda: "sheet_bracket" in w.tree.instance_rows, timeout=30000)
-    assert "sheet_bracket" not in w.tree.rows
-    assert "from sheet_bracket.step" in w.tree.instance_text("sheet_bracket")
-    assert "Imported sheet_bracket.step as part sheet_bracket (sheet metal, made by OSH Cut)" in w.agent.transcript_text()
-    w.select_component("sheet_bracket") if hasattr(w, "select_component") else None
-    capture_window(w, w.viewer, evidence_dir / "ui-import-part-tree.png")
+    w.resize(1600, 1030)
+    w.resizeDocks([w.agent_dock], [560], Qt.Orientation.Horizontal)
+    qtbot.waitUntil(lambda: w.shortcut_ready()[0] and bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
+    insert = next(act.menu() for act in w.menuBar().actions() if act.text() == "&Insert")
+    assert [a.text() for a in insert.actions() if "STEP" in a.text()] == ["Import STEP…"]
+    source = step_files["made_assembly"]
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(source), ""))
+    original_assembly = (plate_project / "assembly.py").read_bytes()
+
+    def choose_made():
+        dialog = w.import_dialog
+        try:
+            assert not dialog.made and not dialog.kind_bought.isChecked()
+            capture_window(dialog, None, evidence_dir / "ui-step-import-choice.png")
+            dialog.kind_made.click()
+            assert dialog.made_box.isVisible() and not dialog.bought_box.isVisible()
+            assert dialog.values() == {"kind": "made", "path": str(source)}
+            capture_window(dialog, None, evidence_dir / "ui-step-import-made.png")
+            dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+
+    QTimer.singleShot(0, choose_made)
+    w.act_import_step.trigger()
+
+    tasks = w.controller.tasks
+    qtbot.waitUntil(lambda: not tasks.turn_active and not w.session.busy, timeout=60000)
+    assert tasks.open_id is not None, w.agent.transcript_text()
+    task = tasks.get(tasks.open_id)
+    assert task["status"] == "proposed"
+    assert task["title"] == "Import plate_and_pin.step as made parts"
+    assert (plate_project / "assembly.py").read_bytes() == original_assembly
+    assert not (plate_project / "parts" / "cut_plate.step").exists()
+    assert (tasks.sandbox_root(task["id"]) / "parts" / "cut_plate.step").is_file()
+    assert (tasks.sandbox_root(task["id"]) / "parts" / "pivot_pin.step").is_file()
+    names = {"cut_plate", "pivot_pin"}
+    qtbot.waitUntil(lambda: names <= w.tree.instance_rows.keys() and "Suggested 6061-T6" in w.agent.transcript_text()
+                    and "approve" in review_buttons(w.agent.transcript), timeout=30000)
+    w.viewer.fit()
+    capture_window(w, w.viewer, evidence_dir / "ui-step-import-task.png")
+    calls = [c for run in read_log(fake_cli) for c in run.get("tool_calls", [])]
+    assert [c["tool"] for c in calls] == ["inspect_step_parts", "import_step_parts", "check_assembly", "propose_task"]
+    assert not any(c["is_error"] for c in calls)
+    assert all(p["changes"][0]["why"] for p in calls[-1]["result"]["parts"])
+
+    approve_task(qtbot, w)
+    assert (plate_project / "parts" / "cut_plate.step").is_file()
+    assert (plate_project / "parts" / "pivot_pin.step").is_file()
+    w.close()

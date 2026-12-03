@@ -74,3 +74,65 @@ def test_refusals_leave_the_project_unchanged(service, step_files):
     with pytest.raises(ServiceError, match="already has"):
         service.import_part_step(str(step_files["end_cap"]), "printed", name="plate")
     assert sorted(p.name for p in (service.root / "parts").iterdir()) == before
+
+
+def _made_parts():
+    return [
+        {"solid": 1, "name": "cut_plate", "process": "sheet_metal", "maker": "oshcut", "material": "5052-H32"},
+        {"solid": 2, "name": "pivot_pin", "process": "turned", "maker": "homegrown", "material": "6061-T6"},
+    ]
+
+
+def test_step_parts_inspect_import_preserve_pose_and_undo(service, step_files):
+    from OCP.TopLoc import TopLoc_Location
+
+    from gusset.assembly import pose
+    from gusset.geometry import metrics, read_brep
+
+    path = str(step_files["made_assembly"])
+    before = service.history.steps()
+    found = service.inspect_step_parts(path)
+    assert service.history.steps() == before
+    cut, pin = found["parts"]
+    assert cut["solid"] == 1 and cut["sheet"]["uniform"]
+    assert cut["sheet"]["thickness"] == pytest.approx(2.03)
+    assert pin["solid"] == 2 and pin["turned"]["coaxial_area_fraction"] > 0.9
+
+    out = service.import_step_parts(path, _made_parts())
+    assert [p["process"] for p in out["parts"]] == ["sheet_metal", "turned"]
+    assert [p["provenance"]["material"] for p in out["parts"]] == ["5052-H32", "6061-T6"]
+    assert len(service.history.steps()) == len(before) + 1
+    assert all(service.kernel.inspect_part_step(service.root / p["files"][1]) for p in out["parts"])
+    # Compare geometry in the assembled placements to the STEP solids, allowing one shared offset.
+    items = {i["source"]: i for i in service.assembly["instances"]}
+    for r, spec in zip((cut, pin), _made_parts(), strict=True):
+        name = spec["name"]
+        built = read_brep(service.results[name]["brep"])
+        transformed = built.Moved(TopLoc_Location(pose.from_list(items[name]["placement"])))
+        actual = metrics(transformed)
+        assert actual["volume"] == pytest.approx(r["metrics"]["volume"], rel=1e-6)
+        for side in ("min", "max"):
+            expected = [v + d for v, d in zip(r["metrics"]["bbox"][side], out["offset"], strict=True)]
+            assert actual["bbox"][side] == pytest.approx(expected, abs=0.001)
+    service.undo()
+    assert "cut_plate" not in service.results and "pivot_pin" not in service.results
+    assert not (service.root / "parts" / "cut_plate.step").exists()
+
+
+def test_step_parts_import_is_all_or_nothing(service, step_files):
+    path = str(step_files["made_assembly"])
+    before = service.history.steps()
+    assembly = (service.root / "assembly.py").read_bytes()
+    specs = _made_parts()
+    with pytest.raises(ServiceError, match="missing 2"):
+        service.import_step_parts(path, specs[:1])
+    with pytest.raises(ServiceError, match="repeated solid"):
+        service.import_step_parts(path, specs[:1] * 2)
+    with pytest.raises(ServiceError, match="chosen or suggested material"):
+        service.import_step_parts(path, [specs[0], dict(specs[1], material="")])
+    with pytest.raises(ServiceError, match="already has"):
+        service.import_step_parts(path, [specs[0], dict(specs[1], name="plate")])
+    assert "cut_plate" not in service.results
+    assert not (service.root / "parts" / "cut_plate.py").exists()
+    assert (service.root / "assembly.py").read_bytes() == assembly
+    assert service.history.steps() == before

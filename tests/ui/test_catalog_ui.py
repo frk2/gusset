@@ -172,7 +172,11 @@ def test_import_dialog_my_library_and_downloads(qtbot, plate_project, my_library
     assert "part number" in dialog.error.text() and dialog.result() != QDialog.DialogCode.Accepted
     dialog.close()
     # drop the file on the panel's drop zone; the dialog is accepted as prefilled
-    monkeypatch.setattr(ImportDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    def choose_bought(self):
+        self.kind_bought.click()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(ImportDialog, "exec", choose_bought)
     mime = QMimeData()
     mime.setUrls([QUrl.fromLocalFile(str(step_files["mcmaster_named"])), QUrl.fromLocalFile(str(tmp_path / "x.txt"))])
     assert DropZone.step_paths(mime) == [str(step_files["mcmaster_named"])]

@@ -22,8 +22,8 @@ DFM works from the geometry, since the file has no feature history:
   part's blank is its largest skin face (also the DXF). A bent part is not unfolded: the maker
   unfolds the STEP.
 * **tube** - round, square or rectangular straight stock and round analytic bends. Profile, outside
-  size and wall come from the geometry. Stock, axial span or uncut centreline length, and bend
-  tooling can be checked, but the file does not supply a bend program or the cutting operations.
+  size and wall come from the analytic skins, even with cuts. Stock, axial span or developed blank
+  length, and bend tooling can be checked, but the file does not supply a bend or cut program.
 * **machined** - the stock is the part's bounding box (or ``Machined(stock=...)`` around it), the
   setups default to top and bottom (``imported(path, setups=["+Z", "-Z", "+X"])``); internal radii,
   reach, walls and floors run as for a designed part, and holes are checked for standard drills.
@@ -40,11 +40,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from ..provenance import MadePart
+from ..provenance import MadePart, tube_section_mismatch
 from . import data, geom
 from .base import BuilderError, Finding, as_part, fmt
 from .tube import TubeBuilder
-from .tube_step import tube_description, tube_features
+from .tube_step import TubeRecognitionError, tube_description, tube_features
 
 STEP_SUFFIXES = (".step", ".stp")
 SETUP_NAMES = {"+Z": "top", "-Z": "bottom", "+X": "right", "-X": "left", "+Y": "back", "-Y": "front"}
@@ -584,27 +584,24 @@ class ImportedTubeBuilder(ImportedMixin, TubeBuilder):
     """Keep the source solid in place and check only what can be measured from it."""
 
     export_kinds = ("step",)
+    # Preserve the imported faces (also referenced by bend tooling findings).
+    clean_geometry = False
 
     def __init__(self, part, shape, source):
         super().__init__(part)
         self.source = source
         self._imported = shape
-        found = tube_features(shape)
-        if found is None:
-            raise BuilderError(f"{source['file']} has no recognizable stock tube profile")
+        try:
+            found = tube_features(shape)
+        except TubeRecognitionError as exc:
+            raise BuilderError(f"{source['file']} has {exc}") from exc
         p = self.process
-        if (p.profile != found["profile"] or
-                math.dist(sorted(data._size_list(p.profile, p.size)),
-                          sorted(data._size_list(found["profile"], found["size"]))) > 0.002 or
-                abs(p.wall - found["wall"]) > 0.002):
-            raise BuilderError(f"{source['file']} measures as {found['profile']} tube with outside size "
-                               f"{found['size']} mm and wall {found['wall']} mm; match the Tube declaration to it")
+        if mismatch := tube_section_mismatch(found, p.profile, p.size, p.wall):
+            raise BuilderError(f"{source['file']} {mismatch}; match the Tube declaration to it")
         self._tube = found
         self.not_checked = ("tube.hole_size",)
         if found["bends"]:
             self.not_checked += ("tube.bend_spacing", "tube.hole_to_bend")
-            if "centerline_length" not in found:
-                self.not_checked += ("tube.length",)
 
     def _build(self):
         return self._imported
@@ -928,8 +925,10 @@ def _describe_solid(shape, details: bool = False, source_pose: bool = False) -> 
     if details:
         out["surfaces"] = dict(Counter(BRepAdaptor_Surface(TopoDS.Face(face)).GetType().name.removeprefix("GeomAbs_")
                                        for face in geom.faces(shape)))
-    if tube := tube_features(shape):
-        out["tube"] = tube_description(tube)
+    try:
+        out["tube"] = tube_description(tube_features(shape))
+    except TubeRecognitionError as exc:
+        out["tube_rejection"] = str(exc)
     f = sheet_features(shape)
     if f["thickness"]:
         out["sheet"] = {"thickness": f["thickness"], "uniform": not f["odd"], "bends": len(f["bends"]),

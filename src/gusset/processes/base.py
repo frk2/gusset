@@ -90,6 +90,7 @@ class ProcessBuilder:
     process_cls: ClassVar[type[Process]] = Process
     name: ClassVar[str] = ""  # "sheet metal", "machined", ...
     export_kinds: ClassVar[tuple[str, ...]] = ()
+    clean_geometry: ClassVar[bool] = True
 
     def __init__(self, part: MadePart | Process):
         process = part.process if isinstance(part, MadePart) else part
@@ -115,7 +116,7 @@ class ProcessBuilder:
         """The finished part (a build123d ``Part``), built from the operations so far."""
         if self._shape is None:
             shape = self._build()
-            if hasattr(shape, "clean"):
+            if self.clean_geometry and hasattr(shape, "clean"):
                 shape = shape.clean()
             shape = as_part(shape)
             try:

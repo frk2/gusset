@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .catalog.tools import STEP_SUFFIXES, _slug
-from .provenance import PROCESSES
+from .provenance import PROCESSES, tube_section_mismatch
 
 PROCESS_ALIASES = {
     "sheet": "sheet_metal", "sheet metal": "sheet_metal",
@@ -95,7 +95,7 @@ class PartImportMixin:
             solids = {r["solid"]: r for r in found["parts"]}
             specs = {}
             keys = {"solid", "name", "description", "process", "maker", "material", "thickness",
-                    "bar_diameter", "technology", "setups", "orient"}
+                    "bar_diameter", "technology", "setups", "orient", "profile", "size", "wall"}
             for spec in parts:
                 if not isinstance(spec, dict) or spec.keys() - keys:
                     raise self._error("each solid needs a part specification with name, process and material")
@@ -148,11 +148,14 @@ class PartImportMixin:
                          name: str | None = None, description: str | None = None, thickness: float | None = None,
                          bar_diameter: float | None = None, technology: str | None = None,
                          setups: list[str] | None = None, orient: str | None = None,
-                         place: dict[str, Any] | None = None, _tx=None) -> dict[str, Any]:
+                         place: dict[str, Any] | None = None, *, profile: str | None = None,
+                         size: float | list[float] | tuple[float, float] | None = None,
+                         wall: float | None = None, _tx=None) -> dict[str, Any]:
         """Import a STEP file (a local path) as a made part: the user's own design, made by a maker.
         ``process``: sheet_metal, tube, printed, machined or turned (the user's choice); ``maker`` defaults to the
         project's maker for it, ``material`` to the project's default; a sheet's thickness is measured from
-        the file, as are the tube's profile, size and wall. A turned part's bar is the smallest stock bar
+        the file, as are the tube's profile, size and wall. Any supplied tube dimensions must match the
+        measurement. A turned part's bar is the smallest stock bar
         it fits. Writes parts/<name>.step and
         parts/<name>.py, builds the part (DFM) and adds it to the assembly beside the others: one history
         step. ``place``: arguments of ``place`` (``{}`` to drop it in, None to leave the assembly alone)."""
@@ -172,12 +175,18 @@ class PartImportMixin:
             raise self._error(f"{p.name} could not be read as a part: {exc}") from exc
 
         tube_dims = {}
+        declared = {"profile": profile, "size": size, "wall": wall}
+        overrides = {k: v for k, v in declared.items() if v is not None}
+        if overrides and kind != "tube":
+            raise self._error("profile, size and wall apply to tube plans only")
         if kind == "tube":
             tube = found.get("tube")
             if not tube:
-                raise self._error(f"{p.name} has no recognizable stock tube profile; Gusset detects straight "
-                                  "round, square and rectangular tube and analytic round bends")
+                raise self._error(f"{p.name} has {found['tube_rejection']}")
+            if mismatch := tube_section_mismatch(tube, **declared):
+                raise self._error(f"{p.name} {mismatch}")
             tube_dims = {k: tube[k] for k in ("profile", "size", "wall")}
+            tube_dims.update(overrides)
         material = (material or project.defaults.get(kind) or data.bridge_data()["materials"][kind]).strip()
         settings = self.maker_settings()
         maker = (maker or default_maker(kind, material, settings, **tube_dims) or "homegrown").strip().lower()
@@ -205,7 +214,8 @@ class PartImportMixin:
             args["thickness"] = float(thickness)
         elif kind == "tube":
             args.update(tube_dims)
-            notes.append("tube profile, outside size and wall measured from the file")
+            notes.append("declared tube section verified against the file" if overrides else
+                         "tube profile, outside size and wall measured from the file")
         elif kind == "turned":
             turned = found.get("turned") or {}
             if bar_diameter is None:

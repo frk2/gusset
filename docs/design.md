@@ -518,11 +518,16 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   the sheet. Gauge, bendable, bend radius, angle and length, hole diameter, hole to bend and hole to edge
   run on those. A flat part's blank is its largest skin face, also its DXF; a bent part is not unfolded
   (`sheet.flat_pattern` notes that the maker unfolds the STEP; there is no DXF).
-  Tube: straight round, square and rectangular stock (including mitered and coped ends) and analytic
-  round bends. Inspect measures the outside section, round bore and wall, the straight axial span
-  or the individual bend centreline radii and angles. It also measures developed centreline length
-  for uncut round bends from volume and section area, without guessing a length if cuts invalidate
-  that method. Cut, miter, cope and bend hints guide the maker choice. DFM checks stock, measured
+  Tube: straight round, square and rectangular stock and analytic round bends. Inspect groups split
+  cylindrical and toroidal skins to measure the outside section, round bore and wall even with
+  holes, slots, miters and copes. For bends it measures the radii and angles and adds the lengths
+  of the analytic arcs and remaining straight axial spans to get the uncut blank length. Removed
+  material does not shorten that measurement the way volume divided by section area would. If a
+  cut obscures the round end section, Gusset checks the wall and bore at four repeatable, randomly
+  distributed transverse sections along the tube. Cut
+  hints guide maker choice. A tube plan can declare profile, outside size and wall in mm, but the
+  geometry must still establish a stock section and the declared values must agree with it.
+  DFM checks stock, measured
   tube length against the stick and detected bend radii against the tooling. It lists checks that
   cannot be made without the original operations as not checked. Imported tubes export STEP only,
   since there is no verified bend program. Machined: the stock is the

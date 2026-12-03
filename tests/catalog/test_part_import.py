@@ -112,6 +112,71 @@ def test_tube_import_keeps_geometry_and_undoes_atomically(service, step_files):
     assert not (service.root / "parts" / path.name).exists()
 
 
+@pytest.mark.parametrize("override", [{"profile": "square"}, {"size": 25}, {"wall": 1.65 - 0.01}])
+def test_single_tube_override_is_verified_before_writing(service, step_files, override):
+    path = str(step_files["round_tube"])
+    before = service.history.steps()
+    with pytest.raises(ServiceError, match=r"round tube with outside size 25.4 mm and wall 1.651 mm"):
+        service.import_part_step(path, "tube", **override)
+    assert service.history.steps() == before
+    assert not (service.root / "parts" / "round_tube.step").exists()
+
+
+def test_single_tube_override_accepts_rectangular_size_in_either_order(service, step_files):
+    path = str(step_files["rectangular_tube_inch"])
+    result = service.import_part_step(path, "tube", maker="homegrown", profile="rectangular",
+                                      size=[25.4, 38.1], wall=1.65)
+    assert result["provenance"]["size"] == [25.4, 38.1]
+    assert result["provenance"]["wall"] == 1.65
+    assert result["process_info"]["wall"] == 1.651
+
+
+def test_cut_bent_tubes_stage_as_one_import(service, step_files):
+    import math
+
+    from OCP.TopLoc import TopLoc_Location
+
+    from gusset.assembly import pose
+    from gusset.geometry import metrics, read_brep
+    from gusset.tasks import TaskManager
+
+    path = str(step_files["swingarm_legs"])
+    scanned = service.inspect_step_parts(path)["parts"]
+    specs = [dict(solid=i, name=f"leg_{i}", process="tube", maker="oshcut", material="DOM steel",
+                  profile="round", size=31.75, wall=3.048) for i in (1, 2)]
+    for solid in scanned:
+        assert solid["surfaces"]["Torus"] >= 4  # reproduce the original split-face failure
+        tube = solid["tube"]
+        assert tube["profile"] == "round"
+        assert (tube["size"], tube["wall"], tube["inside_diameter"]) == (31.75, 3.048, 25.654)
+        [bend] = tube["bends"]
+        assert bend["radius"] == 95.25 and bend["angle"] == 18.6
+        assert tube["centerline_length"] == pytest.approx(457 + 95.25 * math.radians(18.6), abs=0.001)
+        assert {"bend", "hole", "slot", "miter"} <= set(tube["operations"])
+
+    sb = TaskManager(service).ensure_open()
+    before = sb.history.steps()
+    with pytest.raises(ServiceError, match=r"outside size 31.75 mm and wall 3.048 mm"):
+        sb.import_step_parts(path, [specs[0], dict(specs[1], wall=2)])
+    assert not list((sb.root / "parts").glob("leg_*")) and sb.history.steps() == before
+    out = sb.import_step_parts(path, specs)
+    assert len(out["parts"]) == 2 and len(sb.history.steps()) == len(before) + 1
+    assert not list((service.root / "parts").glob("leg_*"))
+    items = {i["source"]: i for i in sb.assembly["instances"]}
+    for original, part in zip(scanned, out["parts"], strict=True):
+        name = part["part"]
+        status = {r["rule"]: r["status"] for r in sb.dfm(name)["rules"]}
+        assert status["tube.stock"] == status["tube.bend_tooling"] == "pass"
+        transformed = read_brep(sb.results[name]["brep"]).Moved(TopLoc_Location(
+            pose.from_list(items[name]["placement"])))
+        actual = metrics(transformed)
+        assert actual["volume"] == pytest.approx(original["metrics"]["volume"], rel=1e-6)
+        assert actual["faces"] == original["metrics"]["faces"]
+        for side in ("min", "max"):
+            expected = [v + d for v, d in zip(original["metrics"]["bbox"][side], out["offset"], strict=True)]
+            assert actual["bbox"][side] == pytest.approx(expected, abs=0.001)
+
+
 def test_turned_import_does_not_invent_a_bar_size(service, tmp_path):
     from build123d import Cylinder
 

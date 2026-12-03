@@ -251,8 +251,8 @@ class ImportedMixin:
 
 def _fixed(op: str):
     def blocked(self, *args, **kwargs):
-        raise BuilderError(f"{op}(): this part's geometry comes from {self.source['file']} (PART.imported); change "
-                           "the file and import it again, or build the part with PART.builder()")
+        raise BuilderError(f"{op}(): this part's geometry comes from {self.source['file']} (PART.imported). "
+                           "Change the source file and import it again. Remodel only if the user explicitly requests it")
 
     blocked.__name__ = op
     return blocked

@@ -68,8 +68,11 @@ For recognizable stock tube, consider `process="tube"`. Use its measured profile
 check stock for the material you choose. If you supply `profile`, `size` or `wall` in the import plan,
 they must match the measured section. Use the cut and bend hints to choose a maker that can cut, cope
 or bend it as needed. Keep those choices and the reason for the material in the part's review note.
-Check DFM and the assembly without changing the imported geometry or inventing joints. The task review names
-and explains every part, including the process and whether its material is confirmed or suggested.
+Check DFM and the assembly without changing the imported geometry or inventing joints. If the source cannot
+be staged, report the measured blocker and preserve the file. Never fall back to recreating the source with
+`PART.builder()` or substituting a simplified shape. Remodelling is a separate last resort and requires
+the user's explicit request. The task review names and explains every part, including the process and
+whether its material is confirmed or suggested.
 
 ## 1. Plan
 

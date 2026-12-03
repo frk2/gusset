@@ -501,7 +501,9 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   project-defined materials. The agent uses a valid material the user confirmed or suggests one for
   each part with a reason. A filename, nominal stock size or world bounding box is not a substitute
   for a feature measurement. If a required measurement or manufacturing choice cannot be established,
-  it asks in chat before staging. Bought tubes use the ordinary Bought STEP path.
+  it asks in chat before staging. An import must use the file's geometry. If that cannot be staged,
+  the agent reports why and does not substitute a rebuilt or simplified model. Remodelling is a
+  separate last resort and requires an explicit user request. Bought tubes use the ordinary Bought STEP path.
   The batch requires one manufacturing plan per solid and stages them as separate made parts in one
   transaction. It preserves relative pose, placing the group beside the existing assembly without
   guessing joints. The normal task card shows each part's why, including its process and material choice.

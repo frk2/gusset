@@ -37,7 +37,9 @@ INSTRUCTIONS = (
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
     "downloaded), component_frames, my_library; a part the user designed elsewhere becomes a made part with "
-    "inspect_step_parts and import_step_parts (or import_part_step for one solid); catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
+    "inspect_step_parts and import_step_parts (or import_part_step for one solid). Preserve the STEP geometry. "
+    "If import is blocked, explain why instead of rebuilding the part. Remodel only as a last resort and "
+    "at the user's explicit request. Catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
     "include agentic ones such as McMaster-Carr, searched by catalog_search(catalog=...) with a background browser "
     "agent; vendors (McMaster-Carr, addons): vendor_lookup and vendor_fetch_cad through a configured vendor API, "
     "vendor_browse opens a vendor's page in Gusset's browser for the user. Never fetch a vendor's site yourself "
@@ -655,7 +657,8 @@ def build_server(backend=None) -> MCPServer:
         for that process, including project materials. For tube, any supplied profile, outside size and wall
         must match the measured section in mm. All parts are built and placed together,
         keeping the STEP's relative positions and orientations with no invented joints. Returns DFM for each
-        part. In the app, propose the task with one why per part explaining the process and material choice."""
+        part. If import is blocked, report the reason without substituting new geometry. In the app, propose
+        the task with one why per part explaining the process and material choice."""
         return call("import_step_parts", path=path, parts=parts)
 
     @server.tool(structured_output=True)

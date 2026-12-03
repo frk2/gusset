@@ -1,4 +1,13 @@
-from gusset.agent.prompt import SELECTION_OPEN, SHORTCUT_OPEN, SYSTEM_PROMPT, compose_message, compose_shortcut
+from pathlib import Path
+
+from gusset.agent.prompt import (
+    SELECTION_OPEN,
+    SHORTCUT_OPEN,
+    SYSTEM_PROMPT,
+    compose_message,
+    compose_shortcut,
+    compose_step_import,
+)
 from gusset.agent.stream import parse_line, short_tool_name
 
 
@@ -49,3 +58,10 @@ def test_compose_shortcut_names_the_exact_tool_call():
                             "maker").endswith("</gusset-shortcut>")
     # the system prompt tells the agent what a shortcut is
     assert "SHORTCUTS" in SYSTEM_PROMPT and "<gusset-shortcut>" in SYSTEM_PROMPT and "no manual edits" in SYSTEM_PROMPT
+
+
+def test_step_import_prompt_forbids_remodelling_as_an_implicit_fallback():
+    msg = compose_step_import(Path("part.step"))
+    assert "never rebuild the part or substitute a simplified model" in msg
+    assert "separate last resort and requires my explicit request" in msg
+    assert "last resort and requires an explicit user request separate from importing" in SYSTEM_PROMPT

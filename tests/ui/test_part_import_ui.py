@@ -6,10 +6,11 @@ import math
 
 import pytest
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QDialogButtonBox, QFileDialog
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QFileDialog
 
 from gusset.app.capture import capture_window
 from gusset.app.components_panel import ImportDialog
+from gusset.app.import_repair import ImportRepairDialog
 from tests.conftest import read_log
 from tests.ui.helpers import approve_task, open_window, review_buttons
 
@@ -89,6 +90,71 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     approve_task(qtbot, w)
     assert (plate_project / "parts" / "cut_plate.step").is_file()
     assert (plate_project / "parts" / "pivot_pin.step").is_file()
+    w.close()
+
+
+@pytest.mark.pr_ui
+@pytest.mark.parametrize("selected", [False, True])
+def test_import_made_step_previews_and_stages_only_selected_repair(qtbot, plate_project, my_library, step_files,
+                                                                  fake_cli, evidence_dir, monkeypatch, selected):
+    w = open_window(qtbot, plate_project, count=1)
+    w.resize(1440, 950)
+    qtbot.waitUntil(lambda: w.shortcut_ready()[0] and bool(w.assembly), timeout=60000)
+    source = step_files["sharp_side_pocket"]
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(source), ""))
+
+    def choose_made():
+        w.import_dialog.kind_made.click()
+        w.import_dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+
+    timer = QTimer(w)
+    saw_preview = []
+
+    def choose_repair():
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, ImportRepairDialog):
+            timer.stop()
+            saw_preview.append(True)
+            if selected:
+                capture_window(dialog, None, evidence_dir / "ui-step-repair-choice.png")
+                dialog.stage.click()
+            else:
+                dialog.skip.click()
+
+    timer.timeout.connect(choose_repair)
+    timer.start(100)
+    QTimer.singleShot(0, choose_made)
+    w.act_import_step.trigger()
+
+    tasks = w.controller.tasks
+    qtbot.waitUntil(lambda: not tasks.turn_active and not w.session.busy, timeout=60000)
+    assert len(saw_preview) == 1, w.agent.transcript_text()
+    assert not (plate_project / "parts/machined_block.step").exists()
+    qtbot.waitUntil(lambda: tasks.open_id is not None and tasks.get(tasks.open_id)["status"] == "proposed", timeout=30000)
+    task = tasks.get(tasks.open_id)
+    staged = tasks.sandbox_root(task["id"]) / "parts"
+    assert ("round_corners" in (staged / "machined_block.py").read_text()) is selected
+    assert (staged / "machined_block.step").read_bytes() == source.read_bytes()
+    calls = [c for run in read_log(fake_cli) for c in run.get("tool_calls", [])]
+    assert [c["tool"] for c in calls] == ["inspect_step_parts", "import_step_parts", "check_assembly", "propose_task"]
+    repaired, = calls[1]["result"]["parts"]
+    assert repaired["repair"]["selected"] is selected
+    assert "+X setup" in repaired["repair"]["what"]
+    if selected:
+        assert repaired["dfm_summary"]["errors"] == 0
+        assert "round end mill" in calls[-1]["result"]["parts"][0]["changes"][0]["why"]
+    else:
+        assert repaired["dfm_summary"]["errors"] == 2
+        assert calls[-1]["is_error"]
+
+    qtbot.waitUntil(lambda: "machined_block" in w.tree.instance_rows
+                    and "reject" in review_buttons(w.agent.transcript), timeout=30000)
+    assert ("approve" in review_buttons(w.agent.transcript)) is selected
+    if selected:
+        w.viewer.fit()
+        capture_window(w, w.viewer, evidence_dir / "ui-step-repair-task.png")
+        approve_task(qtbot, w)
+        assert (plate_project / "parts/machined_block.step").read_bytes() == source.read_bytes()
     w.close()
 
 

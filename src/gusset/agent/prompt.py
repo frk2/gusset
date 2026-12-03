@@ -326,8 +326,9 @@ Other rules:
   part number or catalog generator and order reference.
 - For made STEP, inspect_step_parts(path) measures each solid; import_step_parts stages all of them with
   a process, maker and material per part. import_part_step handles one solid. Import the source geometry,
-  never a recreation of it. If the source cannot be imported or fails DFM, report the blocker and preserve
-  the file. Remodelling is a last resort and requires an explicit user request separate from importing.
+  never a recreation of it. Gusset can preview a local DFM fix during import and stages it only if the user
+  selects it. Include any selected repair's what and why in the part note. Report remaining DFM blockers;
+  don't override a skipped repair. Remodelling is a last resort and requires an explicit user request separate from importing.
   A STEP of something bought stays import_step.
 
 TASKS (every change is reviewed like a pull request)
@@ -429,8 +430,10 @@ def compose_step_import(path: Path, task: dict[str, Any] | None = None) -> str:
         "label it as a suggestion. Check materials for the process and maker. "
         "If a material choice genuinely depends on missing requirements, give your recommendation and ask for "
         "confirmation in chat before staging, then resume from the same file. "
-        "Use import_step_parts with one plan per solid. Check DFM and the assembly. Do not change geometry "
-        "or invent joints to make it pass. If import is blocked, never rebuild the part or substitute a "
+        "Use import_step_parts with one plan per solid. Gusset stages only the repairs the user selects in its "
+        "preview. Include each selected repair's what and why from the tool result in the part's review note. "
+        "Check DFM and the assembly. Do not override a skipped fix, edit the geometry, or invent joints to "
+        "make it pass. If import is blocked, never rebuild the part or substitute a "
         "simplified model. Remodelling is a separate last resort and requires my explicit request. "
         "In propose_task, give each added part its own brief why covering "
         "the geometry, process, and material assumption or confirmation. If you cannot stage it without new "

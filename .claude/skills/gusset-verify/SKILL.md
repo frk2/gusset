@@ -49,6 +49,10 @@ CLI and the real MCP tools. The probes verify the source bytes after approval an
 `ui-step-tube-bought.png`, `ui-step-made-round_tube.png`, `ui-step-made-coped_tube.png` and
 `ui-step-made-bent_tube.png`. The DFM and catalog tests cover tilted stock, inch conversion,
 material/process validation, measured axial and centreline lengths and skipped checks.
+The made STEP repair probe previews the same part twice, highlights the fillets, explains the extra side
+setup and stages the selected repair through the real import tools. It captures `ui-step-repair-choice.png`
+and `ui-step-repair-task.png`. Catalog tests also decline the repair, retain failing DFM, preserve the STEP
+bytes and verify undo/redo of the accepted repair.
 
 The agent step also checks that the composer's CLI-reported effort levels follow the selected
 model, that compatible options reach new and resumed turns, and that Default omits the overrides.

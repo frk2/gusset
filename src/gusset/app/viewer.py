@@ -488,6 +488,8 @@ class ViewerCore:
             ais.Attributes().SetFaceBoundaryDraw(True)
             ais.Attributes().SetFaceBoundaryAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, 1.5))
             ais.SetPolygonOffsets(Aspect_POM_Fill, -1.0, -2.0)  # wins over the part's coincident faces
+            if spec.get("highlight_hidden"):
+                ais.SetZLayer(Graphic3d_ZLayerId_Topmost)  # show a tiny repair even behind the part's surface
             self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
             self.diff_ais.append(ais)
 

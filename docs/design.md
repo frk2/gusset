@@ -501,18 +501,30 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   project-defined materials. The agent uses a valid material the user confirmed or suggests one for
   each part with a reason. A filename, nominal stock size or world bounding box is not a substitute
   for a feature measurement. If a required measurement or manufacturing choice cannot be established,
-  it asks in chat before staging. An import must use the file's geometry. If that cannot be staged,
+  it asks in chat before staging. An import uses the file's geometry apart from a local DFM repair the user
+  selects in a geometry preview. If the file cannot be staged,
   the agent reports why and does not substitute a rebuilt or simplified model. Remodelling is a
   separate last resort and requires an explicit user request. Bought tubes use the ordinary Bought STEP path.
   The batch requires one manufacturing plan per solid and stages them as separate made parts in one
   transaction. It preserves relative pose, placing the group beside the existing assembly without
   guessing joints. The normal task card shows each part's why, including its process and material choice.
   The project is unchanged until the task is applied.
+- **Made STEP DFM options.** For sharp machined inside corners along the tool axis, the kernel tries a fillet
+  at the current end mill's radius. It offers the fix only when it leaves one valid solid of the same size,
+  the geometry diff confirms a small addition, and the same DFM checks clear the sharp corners without adding
+  other findings. If reach also fails, Gusset can suggest a single additional tool approach with the fillets,
+  but only if that combination clears reach on the repaired shape. The app explains the extra re-fixturing.
+  It compares the imported and suggested shapes at the same angle and scale, highlights added material even
+  behind a surface, explains why, and lists unresolved errors. **Skip this fix** keeps the original shape.
+  **Stage suggested fix** records the radius and exact corner locations in the imported part script, preserving
+  the original STEP. The agent includes the repair's reason in the usual review note. Unresolved errors still
+  block approval. Standalone MCP imports preserve the source geometry without interactive suggestions.
 - **Made STEP geometry** (`import_part_step` for a single solid, `PART.imported` and
   `processes/imported.py`): Gusset writes a `parts/<name>.step` per part (byte for byte for a single-solid
   source) and `parts/<name>.py` with the provenance header and `result = PART.imported("<name>.step").part()`.
   `PART.imported` returns the process's builder with the solid as its geometry, so the provenance, maker,
-  DFM, exports, compare_makers, set_maker and quotes work as for a designed part. The geometry is fixed.
+  DFM, exports, compare_makers, set_maker and quotes work as for a designed part. Apart from an explicitly
+  selected import repair, the geometry is fixed.
   Import again to replace it. DFM runs on the geometry, since the file has no operations:
   sheet metal sorts the faces into the two skins (the ray-cast thickness is the sheet's), the cut edges
   (strips no wider than t) and the rest (`sheet.uniform_thickness`); bends are coaxial cylinder pairs

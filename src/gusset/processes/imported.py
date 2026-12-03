@@ -644,7 +644,7 @@ class ImportedMachinedBuilder(ImportedMixin, MachinedBuilder):
 
     not_checked = ("machined.depth_ratio", "machined.tap")
 
-    def __init__(self, part, shape, source: dict[str, Any], setups=("+Z", "-Z")):
+    def __init__(self, part, shape, source: dict[str, Any], setups=("+Z", "-Z"), round_corners=None):
         super().__init__(part)
         self.source = source
         from ..geometry import bbox
@@ -675,6 +675,12 @@ class ImportedMachinedBuilder(ImportedMixin, MachinedBuilder):
                 raise BuilderError(f"imported(): setup {a!r} is given twice")
             self.setups.append(s)
         self._found_holes: list[dict[str, Any]] | None = None
+        if round_corners is not None:
+            from .import_repairs import fillet_corners
+
+            radius, edges = round_corners
+            self._solid = fillet_corners(self.part(), radius, edges)
+            self._changed()
 
     def _remove(self, removal, op) -> None:
         _fixed(op.kind)(self)

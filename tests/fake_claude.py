@@ -207,16 +207,23 @@ async def made_step_import(call, prompt: str) -> str:
             name, process, maker, material = "pivot_pin", "turned", "homegrown", "6061-T6"
             what = "Turned pivot pin from the second solid"
             why = "Its stepped coaxial faces suit turning. Suggested 6061-T6 bar stock."
-        else:
-            assert body["sheet"]["uniform"] and body["sheet"]["thickness"] < min(body["sheet"]["flat_size"])
+        elif (sheet := body.get("sheet")) and sheet["uniform"] and sheet["thickness"] < 4:
             name, process, maker, material = "cut_plate", "sheet_metal", "oshcut", "5052-H32"
             what = "Laser-cut plate from the first solid"
             why = "Its thin, uniform section suits sheet cutting. Suggested 5052-H32 in the measured gauge."
+        else:
+            name, process, maker, material = "machined_block", "machined", "jlccnc", "6061-T6"
+            what = "Import the machined block"
+            why = "Its thick solid with a notch suits milling. Suggested 6061-T6 stock."
         specs.append({"solid": body["solid"], "name": name, "process": process, "maker": maker, "material": material})
         notes.append({"part": name, "what": what, "why": why})
     ok, imported = await call("import_step_parts", {**args, "parts": specs})
     if not ok:
         return f"Could not stage STEP: {imported}"
+    for note, result in zip(notes, imported["parts"], strict=True):
+        if (repair := result.get("repair")) and repair["selected"]:
+            note["what"] += f". {repair['what']}."
+            note["why"] += f" {repair['why']}"
     await call("check_assembly", {})
     ok, proposed = await call("propose_task", {"title": prompt.splitlines()[0],
                                              "summary": f"{len(specs)} solid(s), with a suggested material for each.",

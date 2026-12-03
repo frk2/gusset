@@ -37,7 +37,8 @@ INSTRUCTIONS = (
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
     "downloaded), component_frames, my_library; a part the user designed elsewhere becomes a made part with "
-    "inspect_step_parts and import_step_parts (or import_part_step for one solid). Preserve the STEP geometry. "
+    "inspect_step_parts and import_step_parts (or import_part_step for one solid). Preserve the STEP geometry "
+    "except for a local DFM repair Gusset previews and the user selects. Explain selected repairs in the review. "
     "If import is blocked, explain why instead of rebuilding the part. Remodel only as a last resort and "
     "at the user's explicit request. Catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
     "include agentic ones such as McMaster-Carr, searched by catalog_search(catalog=...) with a background browser "
@@ -657,8 +658,9 @@ def build_server(backend=None) -> MCPServer:
         for that process, including project materials. For tube, any supplied profile, outside size and wall
         must match the measured section in mm. All parts are built and placed together,
         keeping the STEP's relative positions and orientations with no invented joints. Returns DFM for each
-        part. If import is blocked, report the reason without substituting new geometry. In the app, propose
-        the task with one why per part explaining the process and material choice."""
+        part. The app may preview a verified local repair and stage it only if the user selects it. Include
+        the selected repair's what and why in the task note, along with the process and material choice.
+        Report remaining DFM blockers without replacing the geometry or overriding a skipped repair."""
         return call("import_step_parts", path=path, parts=parts)
 
     @server.tool(structured_output=True)
@@ -676,7 +678,8 @@ def build_server(backend=None) -> MCPServer:
         part's bar is the smallest stock bar that fits; machined setups default to ["+Z", "-Z"]; orient is a
         printed part's build direction. The file
         must be one solid (otherwise inspect_step_parts and import_step_parts). Builds it with DFM on the file's geometry and adds it to the assembly beside the
-        others; one history step."""
+        others; one history step. In the app, a supported local repair is staged only after the user sees
+        and selects it."""
         return call("import_part_step", path=path, process=process, maker=maker, material=material, name=name,
                     description=description, thickness=thickness, bar_diameter=bar_diameter,
                     technology=technology, setups=setups, orient=orient, profile=profile, size=size, wall=wall, place={})

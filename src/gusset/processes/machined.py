@@ -544,6 +544,23 @@ class MachinedBuilder(ProcessBuilder):
                                f"{max(int(m.get('axes', 3)) for m in fit)})", measured=p.axes, unit="axes"))
         return out
 
+    def _sharp_internal_edges(self, shape) -> list:
+        """Straight concave corners that a setup's round cutter cannot leave sharp."""
+        axes = [s.axis for s in self.setups]
+        sharp = []
+        em = geom.edge_map(shape)
+        for e in geom.edges(shape):
+            line = geom.edge_line(e)
+            if line is None:
+                continue
+            d = geom.unit(geom.sub(line[1], line[0]))
+            if not any(geom.norm(geom.cross(d, a)) < 1e-6 for a in axes):
+                continue
+            kind, angle = geom.edge_concavity(shape, e, em)
+            if kind == "concave" and angle > 5:
+                sharp.append(e)
+        return sharp
+
     def _dfm(self) -> list[Finding]:
         shape = self.part()
         out: list[Finding] = []
@@ -557,18 +574,7 @@ class MachinedBuilder(ProcessBuilder):
         holes = self._hole_ops()
 
         # internal corner radius: concave vertical corners and small concave cylinders along a setup axis
-        sharp_edges = []
-        em = geom.edge_map(shape)
-        for e in geom.edges(shape):
-            line = geom.edge_line(e)
-            if line is None:
-                continue
-            d = geom.unit(geom.sub(line[1], line[0]))
-            if not any(geom.norm(geom.cross(d, a)) < 1e-6 for a in axes):
-                continue
-            kind, angle = geom.edge_concavity(shape, e, em)
-            if kind == "concave" and angle > 5:
-                sharp_edges.append(e)
+        sharp_edges = self._sharp_internal_edges(shape)
         if sharp_edges:
             out.append(Finding("machined.internal_radius", "error",
                                f"{len(sharp_edges)} sharp internal corner(s) along a setup's tool axis; an end mill "

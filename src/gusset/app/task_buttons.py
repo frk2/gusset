@@ -19,7 +19,9 @@ class TaskReviewBrowser(QTextBrowser):
         self._spacer = QImage(1, 1, QImage.Format.Format_ARGB32)
         self._spacer.fill(Qt.GlobalColor.transparent)
 
-    def review_buttons(self, task: str, actions: list[tuple[str, str]]) -> str:
+    def review_buttons(self, task: str, actions: list[tuple[str, str]], *,
+                       states: dict[str, tuple[bool, str]] | None = None) -> str:
+        """Reserve space for each action, with optional (enabled, tooltip) state by action."""
         spaces = []
         for action, label in actions:
             name = f"task-button:{task}/{action}"
@@ -31,6 +33,10 @@ class TaskReviewBrowser(QTextBrowser):
                 button.clicked.connect(lambda checked=False, a=action, t=task: self.reviewAction.emit(a, t))
                 button.installEventFilter(self)
                 self._buttons[name] = button
+            if states and action in states:
+                enabled, tooltip = states[action]
+                button.setEnabled(enabled)
+                button.setToolTip(tooltip)
             button.ensurePolished()
             button.adjustSize()
             spaces.append(f'<img src="{name}" width="{button.width()}" height="{button.height() + 4}">')

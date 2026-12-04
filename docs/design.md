@@ -1212,8 +1212,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   and how a rigid one is held, or "not joined yet"); one line when Approve is blocked (the first error) or a
   change has no note; and the buttons **Approve**, **Change**, **Reject**, **Diff** and **Preview**. Approve,
   Change and Reject wait until the task agent's turn ends. The DFM fixes, their options and material choices are
-  not on it: they are the agent's part cards and ready card in the conversation. The Tasks tab shows the same card
-  with the request and earlier revisions.
+  not on it: they are the agent's part cards and ready card in the conversation. The Tasks tab shows the card's
+  contents with the request and earlier revisions, leaving the title and status to the task row.
 - **Preview.** While a task is open, the viewport shows the previewed task's sandbox builds. A banner says
   "Previewing T-n … not applied" (and how many more tasks are open) and has a Show project / Preview T-n toggle. The UI's direct actions (Drop in,
   bought STEP import) act on the shown project, so one made while previewing joins the task.
@@ -1236,11 +1236,11 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **Tasks tab.** It sits next to Agent and is the project's history: every task, newest first, one row each
   at the Model tree's text size. A row shows the task's number and title (wrapped to the panel), its status
   (Staging, Proposed, Blocked, Changes requested, Applied, Undone, Reverted, Rejected or Failed), when it started
-  ("Today 1:55 PM", "Nov 28, 9:14 AM") and the parts it touched, and the buttons **Diff** (the whole-task
-  diff) and **Revert to…**. Clicking a row highlights every part, component and instance the task touched in
-  the viewport and expands or collapses its record directly below the row. One record is open at a time.
-  It shows the request, revisions, pictures, user feedback and links. Double-clicking a task row opens
-  that task's conversation. The auto-apply switch is here too.
+  ("Today 1:55 PM", "Nov 28, 9:14 AM") and the parts it touched. Clicking a row highlights every part, component
+  and instance the task touched in the viewport and expands or collapses its record directly below the row.
+  One record is open at a time. It shows the request, revisions, pictures, user feedback, links and any available
+  actions, including **Diff** (the whole-task diff), **Conversation** and **Revert to…**. Double-clicking a task
+  row opens its conversation even when it is collapsed. The auto-apply switch is here too.
 - **Revert to.** On an applied (or reverted) task, when the project is not as it was right after it: it puts
   the project back to just after that task, keeping the task's own change. After a confirmation that names
   the later tasks and steps it takes back and the files it writes (and any changed outside Gusset since,

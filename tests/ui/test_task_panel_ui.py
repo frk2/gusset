@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QPushButton
 
 
 @pytest.fixture
@@ -34,6 +35,11 @@ def _click_row(qtbot, row, *, double=False):
         qtbot.mouseDClick(viewport, Qt.MouseButton.LeftButton, pos=pos)
 
 
+def _record_buttons(row):
+    return {button.property("action"): button for button in row.findChildren(QPushButton, "taskReviewButton")
+            if button.isVisibleTo(row)}
+
+
 @pytest.mark.pr_ui
 def test_records_expand_within_the_list(qtbot, panel, tmp_path: Path):
     tasks = [_task(2, "proposed", title="Widen cable hole"), _task(1, "applied", title="Add bracket")]
@@ -47,6 +53,7 @@ def test_records_expand_within_the_list(qtbot, panel, tmp_path: Path):
     qtbot.waitUntil(lambda: next_row.y() > before)
     detail = panel.detail
     assert detail is top.detail and "Give the cable gland more room." in detail.toPlainText()
+    assert "Widen cable hole" not in detail.toPlainText()
     # A long record extends the list's scrollbar, rather than adding an inner scrollbar or clipping.
     assert detail.height() >= detail.document().size().height()
     qtbot.waitUntil(lambda: detail.verticalScrollBar().maximum() == 0 and panel.list.verticalScrollBar().maximum() > 0)
@@ -67,13 +74,13 @@ def test_records_expand_within_the_list(qtbot, panel, tmp_path: Path):
     qtbot.keyClick(panel.list, Qt.Key.Key_Space)
     assert panel.detail is panel.row(0).detail and panel.detail is not None
     panel.select("T-1")
-    assert panel.row(0).detail is None and "Add bracket" in panel.detail_text()
+    assert panel.row(0).detail is None and "One undoable step" in panel.detail_text()
     panel.set_tasks(tasks, tmp_path / "other-project")
     assert panel.detail is None  # task IDs are only unique within a project
 
 
 @pytest.mark.pr_ui
-def test_rows_wrap_and_offer_diff_and_revert(panel, tmp_path: Path):
+def test_rows_wrap_and_actions_only_appear_in_expanded_record(panel, tmp_path: Path):
     long = "Fillet every outside corner of the bracket, the bracket tab and the standoff at 2 mm " * 2
     tasks = [_task(3, "applied", 3, "2026-11-30T12:00:00-08:00", long), _task(2, "applied", 2), _task(1, "rejected")]
     history = [{"id": 2, "kind": "task", "applied": True, "files": []},
@@ -82,30 +89,40 @@ def test_rows_wrap_and_offer_diff_and_revert(panel, tmp_path: Path):
     texts = [panel.row_text(i) for i in range(panel.list.count())]
     assert texts[0].startswith("T-3 · Fillet") and "Applied" in texts[0] and "bracket" in texts[0]
     top = panel.row(0)
-    assert set(top.buttons) == {"taskdiff"}  # the newest step: nothing to revert to
-    assert set(panel.row(1).buttons) == {"taskdiff", "revert"} and panel.row(1).buttons["revert"].isEnabled()
-    assert "revert" not in panel.row(2).buttons  # rejected
+    assert all(not _record_buttons(panel.row(i)) for i in range(panel.list.count()))
     # the long title wraps: its row is taller than one line and its label fits inside the row
     item = panel.list.item(0)
     assert top.title.height() >= top.title.heightForWidth(top.title.width()) - 1
     assert top.height() >= top.heightForWidth(top.width()) - 1 and top.height() > 2 * top.meta.height()
     assert panel.list.visualItemRect(item).size() == top.size()
     assert top.title.width() <= panel.list.viewport().width()
+    panel.select("T-3")
+    assert set(_record_buttons(top)) == {"taskdiff", "chat"}  # the newest step: nothing to revert to
+    assert "Fillet" not in panel.detail_text()
+    panel.select("T-1")
+    assert set(_record_buttons(panel.row(2))) == {"taskdiff", "chat"}  # rejected
+    panel.select("T-2")
+    assert not _record_buttons(top)
+    buttons = _record_buttons(panel.row(1))
+    assert set(buttons) == {"taskdiff", "chat", "revert"} and buttons["revert"].isEnabled()
     # busy or a task waiting for review disables Revert to
     panel.set_busy(True)
-    assert not panel.row(1).buttons["revert"].isEnabled()
+    assert not buttons["revert"].isEnabled() and "agent is working" in buttons["revert"].toolTip()
     panel.set_busy(False)
+    assert buttons["revert"].isEnabled()
     panel.set_tasks(tasks + [_task(4, "proposed", created="2026-11-30T14:00:00-08:00")], tmp_path)
-    assert not panel.row(2).buttons["revert"].isEnabled()
+    assert not _record_buttons(panel.row(2))["revert"].isEnabled()
     # clicks: the buttons ask for their action; the row says which parts to highlight
     got = []
     panel.actionRequested.connect(lambda a, t: got.append((a, t)))
     panel.partsClicked.connect(lambda i, names: got.append((i, names)))
     panel.set_tasks(tasks, tmp_path)
-    panel.row(1).buttons["revert"].click()
-    panel.row(1).buttons["taskdiff"].click()
+    buttons = _record_buttons(panel.row(1))
+    buttons["revert"].click()
+    buttons["taskdiff"].click()
+    buttons["chat"].click()
     panel._picked(panel.list.item(1))
-    assert got == [("revert", "T-2"), ("taskdiff", "T-2"), ("T-2", ["bracket"])]
+    assert got == [("revert", "T-2"), ("taskdiff", "T-2"), ("chat", "T-2"), ("T-2", ["bracket"])]
 
 
 @pytest.mark.pr_ui
@@ -117,13 +134,16 @@ def test_a_revert_gets_its_own_row(qtbot, panel, tmp_path: Path):
                 "info": {"revert_to": "T-1", "step": 1}, "files": [{"path": "parts/bracket.py"}]}]
     panel.set_tasks(tasks, tmp_path, history=history)
     assert panel.row_text(0).startswith("↺ · Reverted to T-1") and "Reverted" in panel.row_text(1)
-    assert not panel.row(0).buttons
-    assert "revert" in panel.row(1).buttons and "revert" not in panel.row(2).buttons  # T-2 back; T-1 is now
     _click_row(qtbot, panel.row(0))
     qtbot.waitUntil(lambda: "Files written back" in panel.detail_text())
-    assert "parts/bracket.py" in panel.detail_text()
+    assert "parts/bracket.py" in panel.detail_text() and "Reverted to T-1" not in panel.detail_text()
+    assert not _record_buttons(panel.row(0))
     with qtbot.assertNotEmitted(panel.actionRequested):
         _click_row(qtbot, panel.row(0), double=True)
+    panel.select("T-2")
+    assert "revert" in _record_buttons(panel.row(1))
+    panel.select("T-1")
+    assert "revert" not in _record_buttons(panel.row(2))  # T-1 is now the project
 
 
 @pytest.mark.gl
@@ -140,23 +160,26 @@ def test_revert_to_in_the_app(qtbot, demo_project, evidence_dir):
     tasks = w.controller.tasks
     bracket = demo_project / "parts" / "bracket.py"
 
-    def task(title: str, find: str, replace: str) -> str:
-        tasks.request = title
+    def task(title: str, request: str, find: str, replace: str) -> str:
+        tasks.request = request
         sb = tasks.ensure_open()
         sb.edit_part("bracket", find=find, replace=replace)
-        tasks.propose(title=title, changes=[{"part": "bracket", "what": title}])
+        tasks.propose(title=title, changes=[{"part": "bracket", "what": "Increased the cable hole diameter",
+                                            "why": "Gives the gland hardware clearance"}])
         tid = tasks.open_id
         tasks.apply(tid)
         return tid
 
-    t1 = task("Bigger cable hole for an M8 gland", "sm.hole(8.5, at=(0, 18)", "sm.hole(10.5, at=(0, 18)")
+    t1 = task("Bigger cable hole for an M8 gland", "Make the bracket's cable hole fit an M8 gland.",
+              "sm.hole(8.5, at=(0, 18)", "sm.hole(10.5, at=(0, 18)")
     after_t1 = bracket.read_bytes()
-    t2 = task("Even bigger cable hole for the gland's nut", "sm.hole(10.5, at=(0, 18)", "sm.hole(12.5, at=(0, 18)")
+    t2 = task("Even bigger cable hole for the gland's nut", "Widen the opening to give the nut more clearance.",
+              "sm.hole(10.5, at=(0, 18)", "sm.hole(12.5, at=(0, 18)")
     qtbot.waitUntil(lambda: w.tasks_panel.list.count() == 2 and "Applied" in w.tasks_panel.row_text(1), timeout=10000)
     w.tasks_dock.show()
     w.tasks_dock.raise_()
     panel = w.tasks_panel
-    assert "revert" in panel.row(1).buttons and "revert" not in panel.row(0).buttons
+    assert not _record_buttons(panel.row(0)) and not _record_buttons(panel.row(1))
 
     # A click expands the row in place and highlights the bracket. A second click collapses it.
     assert panel.detail is None
@@ -164,6 +187,8 @@ def test_revert_to_in_the_app(qtbot, demo_project, evidence_dir):
     assert {r for r, _ in w.viewer.core.highlights} == {"bracket/body"}
     assert "T-2: bracket highlighted" in w.statusBar().currentMessage()
     qtbot.waitUntil(lambda: panel.detail is not None and "Versions: bracket v2 → v3" in panel.detail_text())
+    assert set(_record_buttons(panel.row(0))) == {"taskdiff", "chat"}
+    assert "Even bigger cable hole" not in panel.detail_text()
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "tasks-list-expanded.png")
     _click_row(qtbot, panel.row(0))
@@ -190,7 +215,10 @@ def test_revert_to_in_the_app(qtbot, demo_project, evidence_dir):
     qtbot.waitUntil(lambda: panel.list.count() == 3 and panel.row_text(0).startswith("↺ · Reverted to T-1"),
                     timeout=10000)
     assert "Reverted" in panel.row_text(1) and "Applied" in panel.row_text(2)
-    assert "revert" in panel.row(1).buttons and "revert" not in panel.row(2).buttons  # T-1 is the project now
+    panel.select(t2)
+    assert "revert" in _record_buttons(panel.row(1))
+    panel.select(t1)
+    assert "revert" not in _record_buttons(panel.row(2))  # T-1 is the project now
     steps = w.controller.service.history.steps()
     assert steps[-1]["kind"] == "revert" and steps[-1]["title"] == f"Revert to {t1}: {tasks.get(t1)['title']}"
     QApplication.processEvents()
@@ -208,6 +236,7 @@ def test_revert_to_in_the_app(qtbot, demo_project, evidence_dir):
     w.undo()
     qtbot.waitUntil(lambda: tasks.get(t2)["status"] == "applied" and panel.list.count() == 2, timeout=60000)
     assert b"sm.hole(12.5" in bracket.read_bytes()
+    panel.select(t1)
     QTimer.singleShot(300, answer)
-    w.revert_to_task(t1)
+    _record_buttons(panel.row(1))["revert"].click()
     assert tasks.get(t2)["status"] == "applied"  # cancelled: nothing changed

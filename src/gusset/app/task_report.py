@@ -375,18 +375,20 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
                    rev_index: int = -1, history: bool = False, *,
                    buttons: Callable[[str, list[tuple[str, str]]], str]) -> str:
     """The task's card, at the top of its conversation: its latest revision (or ``rev_index``), brief, with
-    the review buttons while it waits for the user; ``history`` adds the request and the earlier revisions (the
-    Tasks tab)."""
+    the review buttons while it waits for the user. In the Tasks tab, ``history`` adds the request and earlier
+    revisions and leaves the title and status to the surrounding row."""
     status = task["status"]
     revs = task.get("revisions") or []
     rev = revs[rev_index] if revs else None
-    label = STATUS_TEXT.get(status, status)
-    if rev and status in ("proposed", "blocked", "changes"):
-        label += f" · rev {rev['rev']}"
     color = STATUS_COLOR.get(status, MUTE)
-    head = (f'<table width="100%" cellspacing="0" cellpadding="6" style="border:1px solid {color}">'
-            f'<tr><td style="background:{ACCENT_TINT}"><b>{_esc(task["id"])} · {_esc(task["title"])}</b>'
-            f' &nbsp;<span style="color:{color}; font-weight:bold">{_esc(label)}</span></td></tr><tr><td>')
+    head = f'<table width="100%" cellspacing="0" cellpadding="6" style="border:1px solid {color}">'
+    if not history:
+        label = STATUS_TEXT.get(status, status)
+        if rev and status in ("proposed", "blocked", "changes"):
+            label += f" · rev {rev['rev']}"
+        head += (f'<tr><td style="background:{ACCENT_TINT}"><b>{_esc(task["id"])} · {_esc(task["title"])}</b>'
+                 f' &nbsp;<span style="color:{color}; font-weight:bold">{_esc(label)}</span></td></tr>')
+    head += "<tr><td>"
     body = []
     if history and task.get("request"):
         body.append(f'<p style="color:{MUTE}">You asked: “{_esc(task["request"])}”</p>')
@@ -438,7 +440,8 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
     elif status == "reverted":
         footer = (f'<p style="color:{MUTE}">A later Revert to took this back; undoing that revert brings it '
                   'back.</p>')
-    footer += buttons(tid, actions)
+    controls = buttons(tid, actions)
+    footer += f'<p style="margin-top:6px;margin-bottom:0">{controls}</p>' if history and controls else controls
     foot = f'</td></tr><tr><td style="border-top:1px solid {BORDER_SOFT}">{footer}' if footer else ""
     return head + "".join(body) + foot + "</td></tr></table>"
 

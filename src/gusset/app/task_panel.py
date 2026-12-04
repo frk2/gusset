@@ -1,8 +1,8 @@
 """The Tasks tab beside Agent: every task the agent ran, newest first, with expandable records.
 
 Each row shows the task's number and title (wrapped to the panel), its status, when it started and the parts it
-touched, with Diff and Revert to buttons. A Revert to the user made (a ``revert`` history step) gets a row of its
-own. Clicking a row toggles its record and highlights its parts in the viewport (``partsClicked``).
+touched. Actions live inside the expanded record. A Revert to the user made (a ``revert`` history step) gets a
+row of its own. Clicking a row toggles its record and highlights its parts in the viewport (``partsClicked``).
 """
 
 from __future__ import annotations
@@ -22,14 +22,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QPushButton,
     QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
 
 from ..history import live_after
-from ..taskdiff import additions_only
 from ..tasks import OPEN
 from .task_buttons import TaskReviewBrowser
 from .task_report import STATUS_COLOR, STATUS_TEXT, task_card_html
@@ -83,11 +81,6 @@ def task_parts(task: dict[str, Any]) -> list[str]:
             if inst not in names:
                 names.append(inst)
     return names
-
-
-def _has_diff(task: dict[str, Any]) -> bool:
-    rev = (task.get("revisions") or [None])[-1]
-    return bool(rev and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")))
 
 
 def revert_entries(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -148,14 +141,9 @@ class InlineTaskDetail(TaskReviewBrowser):
 
 
 class TaskRow(QWidget):
-    """One task in the list: its number and title wrapped to the panel, then its status, time and parts,
-    then its buttons."""
+    """A task summary and, when expanded, its record and actions."""
 
-    actionRequested = Signal(str, str)
-
-    def __init__(self, task: dict[str, Any], now: dt.datetime | None = None, revert: str | None = None,
-                 parent: QWidget | None = None):
-        """``revert``: None for no Revert to button, else "" (enabled) or why it is disabled."""
+    def __init__(self, task: dict[str, Any], now: dt.datetime | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("taskRow")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -201,28 +189,6 @@ class TaskRow(QWidget):
         outer.addLayout(layout, 1)
         layout.addWidget(title)
         layout.addWidget(meta)
-        self.buttons: dict[str, QPushButton] = {}
-        actions = []
-        if not is_revert and _has_diff(task):
-            actions.append(("taskdiff", "View additions" if additions_only(task["revisions"][-1]) else "Diff"))
-        if revert is not None:
-            actions.append(("revert", "Revert to…"))
-        if actions:
-            bar = QHBoxLayout()
-            bar.setContentsMargins(0, 4, 0, 0)
-            bar.setSpacing(6)
-            for action, text in actions:
-                b = QPushButton(text, objectName="taskReviewButton")
-                b.setProperty("action", action)
-                b.setCursor(Qt.CursorShape.PointingHandCursor)
-                b.clicked.connect(lambda _=False, a=action: self.actionRequested.emit(a, tid))
-                if action == "revert":
-                    b.setEnabled(not revert)
-                    b.setToolTip(revert or f"Put the project back as it was right after {tid}, as one undoable step")
-                bar.addWidget(b)
-                self.buttons[action] = b
-            bar.addStretch(1)
-            layout.addLayout(bar)
         self.title, self.meta = title, meta
         self.content = layout
         state = "Revert" if is_revert else STATUS_TEXT.get(status, status)
@@ -390,8 +356,7 @@ class TasksPanel(QWidget):
                 hint += " · Double-click to open conversation"
             item.setToolTip(f'{hint}\n{e.get("request") or e["title"]}')
             item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, hint)
-            row = TaskRow(e, now, revert=self._revert_state(e))
-            row.actionRequested.connect(self.actionRequested)
+            row = TaskRow(e, now)
             item.setData(Qt.ItemDataRole.AccessibleTextRole, row.text)
             self.list.addItem(item)
             self.list.setItemWidget(item, row)
@@ -427,13 +392,6 @@ class TasksPanel(QWidget):
 
     def set_busy(self, busy: bool) -> None:
         self.busy = busy
-        for i in range(self.list.count()):
-            row = self.row(i)
-            button = row.buttons.get("revert") if row else None
-            if button is not None:
-                why = self._revert_state(self.entries[i])
-                button.setEnabled(not why)
-                button.setToolTip(why or button.toolTip())
         if self.detail is not None:
             self.detail.refresh()
 
@@ -498,8 +456,17 @@ class TasksPanel(QWidget):
             return revert_html(entry)
         if self.task_dir is None:
             return ""
+
+        def buttons(tid: str, actions: list[tuple[str, str]]) -> str:
+            reason = self._revert_state(entry)
+            if reason is None:
+                return browser.review_buttons(tid, actions)
+            tooltip = reason or f"Put the project back as it was right after {tid}, as one undoable step"
+            return browser.review_buttons(tid, [*actions, ("revert", "Revert to…")],
+                                          states={"revert": (not reason, tooltip)})
+
         return task_card_html(entry, self.task_dir / entry["id"], width, busy=self.busy, history=True,
-                              buttons=browser.review_buttons)
+                              buttons=buttons)
 
     @property
     def detail(self) -> InlineTaskDetail | None:
@@ -510,10 +477,8 @@ class TasksPanel(QWidget):
 
 
 def revert_html(entry: dict[str, Any]) -> str:
-    """The record of a Revert to: when, what it went back to and the files it wrote."""
+    """The record of a Revert to: what it went back to and the files it wrote."""
     files = "".join(f"<li>{html.escape(f)}</li>" for f in entry["files"])
-    return (f'<p><b>{html.escape(entry["title"])}</b> <span style="color:{MUTE}">· '
-            f'{html.escape(when_text(entry.get("created")))}</span></p>'
-            f'<p style="color:{MUTE}">The project went back to how it was right after {html.escape(entry["target"])}. '
+    return (f'<p style="color:{MUTE}">The project went back to how it was right after {html.escape(entry["target"])}. '
             "Edit ▸ Undo (Ctrl+Z) takes the revert back while it is the newest step.</p>"
             f"<p>Files written back:</p><ul>{files}</ul>")

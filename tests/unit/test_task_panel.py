@@ -65,6 +65,7 @@ def test_brief_card_lists_each_part_process_material_maker_and_joins(tmp_path):
            "checks": {}, "errors": []}
     task = {"id": "T-2", "title": "Motor plate", "status": "proposed", "revisions": [rev]}
     card = task_card_html(task, tmp_path, buttons=lambda _, actions: " | ".join(label for _, label in actions))
+    assert "T-2 · Motor plate" in card and "Proposed · rev 1" in card  # the conversation still has its header
     assert "Sheet metal · 5052-H32 · OSH Cut" in card and "Holds the motor" in card and "bought" in card
     assert "plate ↔ base: fastened, 4 x M5" in card and "Not joined yet</b> · screw_1" in card
     assert "Approve | Change | Reject | View additions | Preview" in card

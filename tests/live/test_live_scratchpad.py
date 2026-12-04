@@ -39,7 +39,8 @@ def shown(qtbot, w, owner: str, evidence_dir, name: str) -> dict:
     record = pads.get(owner)
     assert record is not None, w.agent.transcript_text("*")
     (evidence_dir / f"{name}-scratchpad.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
-    w.agent.show_conversation(owner)
+    conv = "" if owner == "main" else owner  # the main agent's conversation is ""
+    w.agent.show_conversation(conv)
     assert w.agent.scratch_button.isVisible()
     w.agent.scratch_button.click()
     qtbot.waitUntil(lambda: w.scratch is not None and bool(w.controller.scratch_source or w.scratch.get("diff")),
@@ -47,7 +48,7 @@ def shown(qtbot, w, owner: str, evidence_dir, name: str) -> dict:
     qtbot.wait(2000)  # the proposal's build
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / f"{name}-shown.png")
-    words = "\n".join(e["text"] for e in w.agent.conversation(owner).entries if e["role"] == "assistant")
+    words = "\n".join(e["text"] for e in w.agent.conversation(conv).entries if e["role"] == "assistant")
     links = re.findall(r"\]\((gusset:view/[^)\s]+)\)", words)
     assert links, f"no view link in the agent's reply:\n{words}"  # the agent explains its scratchpad in its reply
     eye = w.viewer.core.view.Camera().Eye()
@@ -72,26 +73,26 @@ def test_live_scratchpad_released_on_approve_and_reject(qtbot, demo_project, evi
     assert w.session.status.ok, w.session.status.message
     tasks, pads = w.controller.tasks, w.controller.scratchpads
 
-    turn(qtbot, w, STIFFEN)
-    (evidence_dir / "live-stiffen-transcript.txt").write_text(w.agent.transcript_text("*"), encoding="utf-8")
-    assert "T-1" in pads.agents(), w.agent.transcript_text("*")
-    record = shown(qtbot, w, "T-1", evidence_dir, "live-stiffen")
-    assert record["model"] and record["views"]
-    qtbot.waitUntil(lambda: tasks.get("T-1")["status"] == "proposed", timeout=60000)
-    w.task_action("approve", "T-1")
-    qtbot.waitUntil(lambda: tasks.get("T-1")["status"] == "applied", timeout=300000)
-    qtbot.waitUntil(lambda: w.scratch is None and pads.get("T-1") is None, timeout=20000)
-    QApplication.processEvents()
-    capture_window(w, w.viewer, evidence_dir / "live-stiffen-approved.png")
-
-    turn(qtbot, w, HOLE)
-    (evidence_dir / "live-hole-transcript.txt").write_text(w.agent.transcript_text("*"), encoding="utf-8")
-    tid = next(t for t in pads.agents() if t != "main")
-    shown(qtbot, w, tid, evidence_dir, "live-hole")
-    qtbot.waitUntil(lambda: not tasks.in_turn(tid), timeout=60000)
-    w.task_action("reject", tid)
-    qtbot.waitUntil(lambda: tasks.get(tid)["status"] == "rejected", timeout=120000)
-    qtbot.waitUntil(lambda: w.scratch is None and pads.get(tid) is None, timeout=20000)
-    QApplication.processEvents()
-    capture_window(w, w.viewer, evidence_dir / "live-hole-rejected.png")
+    for prompt, name, action in ((STIFFEN, "live-stiffen", "approve"), (HOLE, "live-hole", "reject")):
+        turn(qtbot, w, prompt)
+        (evidence_dir / f"{name}-transcript.txt").write_text(w.agent.transcript_text("*"), encoding="utf-8")
+        # the task agent's scratchpad, or the main agent's when it compared the options before starting the task
+        owners = [a for a in pads.agents() if a != "main"] or [a for a in pads.agents() if a == "main"]
+        assert owners, w.agent.transcript_text("*")
+        owner = owners[-1]
+        record = shown(qtbot, w, owner, evidence_dir, name)
+        assert record["model"] and record["views"]
+        tid = tasks.open_ids()[0] if owner == "main" else owner
+        qtbot.waitUntil(lambda tid=tid: tasks.get(tid)["status"] == "proposed" and not tasks.in_turn(tid),
+                        timeout=300000)
+        w.task_action(action, tid)
+        done = "applied" if action == "approve" else "rejected"
+        qtbot.waitUntil(lambda tid=tid, done=done: tasks.get(tid)["status"] == done, timeout=300000)
+        if owner == "main":  # Approve and Reject release a task's scratchpad; the main agent's goes with New chat
+            assert pads.get("main") is not None
+            w.agent.show_conversation("")
+            w.agent._on_new_chat()
+        qtbot.waitUntil(lambda owner=owner: w.scratch is None and pads.get(owner) is None, timeout=20000)
+        QApplication.processEvents()
+        capture_window(w, w.viewer, evidence_dir / f"{name}-{done}.png")
     w.close()

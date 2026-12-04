@@ -20,6 +20,7 @@ and its points of interest (views). The agent explains it in its own conversatio
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -253,8 +254,9 @@ class Scratchpads:
         self._emit(agent, record)
         out = {"scratchpad": agent, "title": record["title"], "model": shown, "views": [v["id"] for v in views],
                "proposals": [{k: p[k] for k in ("id", "label", "parts", "joins")} for p in built],
-               "note": "The user sees a Show scratchpad card in your conversation, with your views as links. Explain "
-                       "it in your reply, briefly, linking [a label](gusset:view/<id>) to move the camera there and "
+               "note": "The user sees a Show scratchpad card in your conversation, with your views as links. Your "
+                       "final reply this turn must explain it, even when you also start a task: the options, the "
+                       "numbers that decide, your pick and why, linking [a label](gusset:view/<id>) to move the camera there and "
                        "[a label](gusset:model/<id>) to show a model. It replaces your earlier scratchpad."}
         return out
 
@@ -321,7 +323,10 @@ class Scratchpads:
                 fn(**{a: v for a, v in call["args"].items() if v is not None})
             except (ServiceError, TypeError, ValueError, KeyError) as exc:
                 self._drop_proposal(agent, pid)
-                raise ScratchpadError(f"proposal {pid}, call {k} ({call['tool']}): {exc}") from exc
+                hint = ""
+                if isinstance(exc, TypeError) and fn is not None:  # wrong arguments: say which the tool takes
+                    hint = f" ({call['tool']} takes {', '.join(inspect.signature(fn).parameters)})"
+                raise ScratchpadError(f"proposal {pid}, call {k} ({call['tool']}): {exc}{hint}") from exc
         before = project_files(base.root)
         after = project_files(svc.root)
         files = [{"path": p, "status": "added" if p not in before else "modified"}

@@ -6,8 +6,9 @@ description: How a Gusset agent shows the user research, proposals, comparisons 
 # The scratchpad
 
 Every agent conversation in Gusset has at most one **scratchpad**: a 3D model in Gusset's viewport, with the points
-of interest you define. `scratchpad(title, model, views, proposals)` writes it, and a new call replaces it. You
-explain it in your own reply, with links that move the camera.
+of interest you define. `scratchpad(title, model, views, proposals)` writes it, and a new call replaces it. The
+scratchpad has no words of its own: **your reply is its explanation**, with links that move the camera (see "Your
+reply"). Your final reply of the turn explains it, even when you also start or propose a task.
 The user opens it with **Show scratchpad** in your conversation; it never opens by itself. A task's scratchpad is
 released when the user approves or rejects the task; the main agent's when it writes another or the user starts a
 new chat. The user decides from what they see, so show it in the model, don't only describe it.
@@ -30,7 +31,8 @@ Every scratchpad shows a model; pick the one it is about with `model`:
 - `{"diff": "<part>"}` or `{"diff": "T-n"}`: a part's diff, or a proposed task's whole diff.
 - A **proposal's id**. A proposal is `{id, label, calls: [{tool, args}]}`: the tool calls that would make it
   (`new_part`, `edit_part`, `set_maker`, `set_material`, `add_component`, `place`, `add_joint`, `edit_joint`,
-  `set_joint_value`, `fasten`, `remove`). Gusset runs them on a scratch copy of your model, never on the project or
+  `set_joint_value`, `fasten`, `remove`), each with that tool's own arguments (`edit_part`: `name` with `code`, or
+  `find` and `replace`). Gusset runs them on a scratch copy of your model, never on the project or
   your task, and checks it as Approve would: each part it adds or changes is a made part with a process, maker and
   material (`PART = made(by=..., process=...(material=...))`) that builds without new DFM or assembly errors, and
   each part or component it adds is in the assembly and joined (a rigid joint says how it is held). Mocks are not
@@ -43,8 +45,8 @@ brief) and propose it as usual.
 
 ## Views
 
-Define points of interest in `views`. The card in your conversation lists them, and clicking one glides the camera
-there and highlights it.
+Define points of interest in `views`: one for each place you talk about, such as where each option goes. The card
+in your conversation lists them, and clicking one glides the camera there and highlights it.
 
 - `{id, label, parts: [...]}`: parts, components or assembly instances; or `refs: [{component, topology:
   face|edge|body, index}]` (as `get_selection` gives them); or `point: [x, y, z]` with `size` (mm, world
@@ -55,7 +57,7 @@ there and highlights it.
 
 ## Your reply
 
-Explain the scratchpad in your reply, briefly, as a reviewer's note: what each option is, the numbers that decide
+In your final reply of the turn, explain it briefly, as a reviewer's note: what each option is, the numbers that decide
 it, what you recommend and why. Use Gusset's measured numbers (the proposals' results, `dfm`, `regen`,
 `maker_quote`, `bridge_context`), never "see the results", and say which are estimates. A small Markdown table is
 fine for a comparison.

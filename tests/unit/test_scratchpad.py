@@ -114,6 +114,9 @@ def test_a_proposal_follows_gussets_rules(setup):
         "name": "bracket", "find": "sm.hole(8.5, at=(0, 18)", "replace": "sm.hole(80, at=(0, 18)"}}]}
     with pytest.raises(ScratchpadError, match="proposal X does not meet Gusset's rules: bracket"):
         pads.write(MAIN, "Huge", proposals=[broken])
+    wrong = {"id": "W", "calls": [{"tool": "edit_part", "args": {"name": "bracket", "old_string": "a"}}]}
+    with pytest.raises(ScratchpadError, match=r"call 1 \(edit_part\).*edit_part takes name, .*find, replace"):
+        pads.write(MAIN, "Wrong", proposals=[wrong])  # the agent learns the tool's own arguments
     joined = {"id": "B", "label": "Clamped cap", "calls": [*floating["calls"], {"tool": "add_joint", "args": {
         "type": "rigid", "a": "knob", "b": "cap", "offset": [0, 0, 20], "join": {"kind": "clamped", "clamps": ["knob_set_screw"]}}}]}
     out = pads.write(MAIN, "Cap", model="B", proposals=[joined])
@@ -146,3 +149,4 @@ def test_every_agent_has_the_tool_and_the_skill_says_how():
     assert skill.startswith("---\nname: gusset-scratchpad\n") and "gusset:view/" in skill
     assert "gusset:gusset-scratchpad" in (cli.PLUGIN_DIR / "skills" / "gusset-task" / "SKILL.md").read_text(encoding="utf-8")
     assert "scratchpad" not in cli.SYSTEM_PROMPT  # the prompt is near Windows' command line limit: the skill says it
+    assert "gusset:gusset-scratchpad" in cli.DISPATCHER_PROMPT  # the main agent explains its scratchpad before start_task

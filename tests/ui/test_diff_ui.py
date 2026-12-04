@@ -231,6 +231,7 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     assert task(w)["versions"] == {"bracket": [1, 2]}
     timeline = service.versions.timeline("bracket")
     assert [(v["v"], v["label"], v["state"]) for v in timeline] == [(1, "as opened", "applied"), (2, "T-1", "current")]
+    w.task_action("show", "T-1")
     qtbot.waitUntil(lambda: "Versions: bracket v1 → v2" in w.tasks_panel.detail_text(), timeout=10000)
 
     # 5. ⇄ Versions on the selected part: v1 → v2 with both version pickers in the top bar

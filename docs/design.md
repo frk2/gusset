@@ -455,7 +455,7 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
   created) and rebuilds; redo replays; a new step after undo drops the redo steps; undo refuses
   when a file changed since the step (unless forced). Part edits, assembly edits and material
   definitions are steps too. The toolbar has compact Undo and Redo buttons, and Edit ▸ Undo/Redo
-  names the next step (Ctrl+Z / Ctrl+Shift+Z). The Manage tab lists agent tasks (and each Revert to, as its own
+  names the next step (Ctrl+Z / Ctrl+Shift+Z). The Tasks tab lists agent tasks (and each Revert to, as its own
   row), not direct edits or bridge steps; Revert to on a task goes back to just after it. The full step log
   remains available through the `history` tool.
 - **Not in assembly**: with a solved assembly, parts and components that are not instanced are
@@ -1212,7 +1212,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   and how a rigid one is held, or "not joined yet"); one line when Approve is blocked (the first error) or a
   change has no note; and the buttons **Approve**, **Change**, **Reject**, **Diff** and **Preview**. Approve,
   Change and Reject wait until the task agent's turn ends. The DFM fixes, their options and material choices are
-  not on it: they are the agent's part cards and ready card in the conversation. The Manage tab shows the same card
+  not on it: they are the agent's part cards and ready card in the conversation. The Tasks tab shows the same card
   with the request and earlier revisions.
 - **Preview.** While a task is open, the viewport shows the previewed task's sandbox builds. A banner says
   "Previewing T-n … not applied" (and how many more tasks are open) and has a Show project / Preview T-n toggle. The UI's direct actions (Drop in,
@@ -1221,7 +1221,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   first checks that no file the task touches changed in the project since it opened. It then writes the
   staged files as one history step (`kind="task"`, titled `T-n: <title>`), rebuilds, and rolls back if
   something that built in the sandbox fails in the project. It copies the task's exports to `exports/`
-  and removes the sandbox. A successful Approve closes the task conversation and returns to Manage. A failed
+  and removes the sandbox. A successful Approve closes the task conversation and returns to Tasks. A failed
   Approve leaves it open. Undo and redo of that step mark the task Undone and Applied again
   (`sync_history`). **Reject** removes the sandbox, and the project is unchanged.
 - **Markup** (`app/markup.py`). Change previews the task, freezes the view (an offscreen
@@ -1233,13 +1233,14 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   `view_markup` returns the picture and `get_task` returns the record. The agent revises the same task,
   and `mark` on each note links a change to the mark it answers. Mark up on the view bar works without a
   task: the marks go with a new request.
-- **Manage tab.** It sits next to Agent and is the project's history: every task, newest first, one row each
+- **Tasks tab.** It sits next to Agent and is the project's history: every task, newest first, one row each
   at the Model tree's text size. A row shows the task's number and title (wrapped to the panel), its status
   (Staging, Proposed, Blocked, Changes requested, Applied, Undone, Reverted, Rejected or Failed), when it started
   ("Today 1:55 PM", "Nov 28, 9:14 AM") and the parts it touched, and the buttons **Diff** (the whole-task
   diff) and **Revert to…**. Clicking a row highlights every part, component and instance the task touched in
-  the viewport. The selected task shows the request, every revision with its pictures and the user's
-  feedback, and its links. The auto-apply switch is here too.
+  the viewport and expands or collapses its record directly below the row. One record is open at a time.
+  It shows the request, revisions, pictures, user feedback and links. Double-clicking a task row opens
+  that task's conversation. The auto-apply switch is here too.
 - **Revert to.** On an applied (or reverted) task, when the project is not as it was right after it: it puts
   the project back to just after that task, keeping the task's own change. After a confirmation that names
   the later tasks and steps it takes back and the files it writes (and any changed outside Gusset since,
@@ -1300,7 +1301,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   it most plainly (its joint; then the screw or component it is about, or that one's source; then another instance
   it involves, so a note naming only the plate does not take the screws in it; on a tie, the note naming more of
   them), then the notes left in order, else "?" (Unexplained when the agent wrote
-  assembly notes). Components are diffed like parts. **Diff** (the card or the Manage tab) shows every
+  assembly notes). Components are diffed like parts. **Diff** (the card or the Tasks tab) shows every
   part the task touched where the assembly puts it, with its own diff colouring and a dashed outline naming it (its versions once applied), the instances added (green), removed (red) or moved (in
   place; Before shows where they were, the overlay a see-through red where a move is far), numbered callouts
   with arrows to every matching assembly change and every instance of a new part, and the rest of the assembly
@@ -1348,7 +1349,7 @@ Each is its own task and pull request.
 6. **M6** Windows packaging and installers; release CI.
 7. **M7** Manufacturers: `made(by=...)`, maker data and DFM, Homegrown, compare and set maker (PR 1);
    live checks, quotes and carts with OSH Cut and RMFG, Get quote for the others (PR 2, done).
-8. **M8** Agent tasks (see "Agent tasks"): staged tasks, the report card, markup, the Manage tab and the
+8. **M8** Agent tasks (see "Agent tasks"): staged tasks, the report card, markup, the Tasks tab and the
    gusset-task skill (PR 1, done); part versions and the annotated part diff (PR 2, done); the whole-task
    diff (PR 3).
 8. **Mock parts**: `mock()`, the agent's `new_mock` / `lock_mock`, Mock… and Lock down… in the app.

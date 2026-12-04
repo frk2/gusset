@@ -1,5 +1,5 @@
 """Agent tasks in the app: a request becomes a staged task with a report card in the chat and a row in the
-Manage tab; the user marks up the view to request changes, the agent revises the task, and Approve applies it
+Tasks tab; the user marks up the view to request changes, the agent revises the task, and Approve applies it
 as one undoable step. Runs against the mock CLI (tests/fake_claude.py)."""
 
 import pytest
@@ -53,7 +53,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     assert w.controller.previewing and w.task_banner.isVisible()
     assert "Previewing T-1" in w.task_banner_label.text()
     assert w.items["bracket"]["metrics"]["volume"] < vol
-    # the card in the chat and the row in Manage
+    # the card in the chat and the row in Tasks
     qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent.transcript), timeout=5000)
     buttons = review_buttons(w.agent.transcript)
     assert [b.text() for b in sorted(buttons.values(), key=lambda b: (b.y(), b.x()))] == [
@@ -111,12 +111,12 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     assert w.agent.current == "T-1" and not w.agent_dock.visibleRegion().isEmpty()
     capture_window(w, w.viewer, evidence_dir / "task-rev2.png")
 
-    # 3. approve: one history step, the preview and task conversation close, Manage opens on the Applied task
+    # 3. approve: one history step, the preview and task conversation close, Tasks opens on the Applied task
     qtbot.mouseClick(review_buttons(w.agent.transcript)["approve"], Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: task(w)["status"] == "applied", timeout=60000)
     qtbot.waitUntil(lambda: not w.controller.previewing and not w.task_banner.isVisible(), timeout=10000)
     qtbot.waitUntil(lambda: w.agent.current == "" and not w.tasks_dock.visibleRegion().isEmpty(), timeout=5000)
-    assert w.tasks_dock.windowTitle() == "Manage" and w.agent_dock.visibleRegion().isEmpty()
+    assert w.tasks_dock.windowTitle() == "Tasks" and w.agent_dock.visibleRegion().isEmpty()
     assert "sm.hole(12.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text()
     steps = w.controller.service.history.steps()
     assert steps[-1]["title"] == "T-1: Bigger cable hole in the bracket" and steps[-1]["kind"] == "task"
@@ -124,7 +124,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     qtbot.waitUntil(lambda: "Applied" in w.tasks_panel.row_text(0), timeout=5000)
     capture_window(w, w.viewer, evidence_dir / "task-applied.png")
 
-    # 4. undo takes the whole task back; Manage follows
+    # 4. undo takes the whole task back; Tasks follows
     w.undo()
     qtbot.waitUntil(lambda: task(w)["status"] == "undone", timeout=60000)
     assert (demo_project / "parts" / "bracket.py").read_text() == source

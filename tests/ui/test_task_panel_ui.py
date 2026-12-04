@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 
 
 @pytest.fixture
@@ -22,6 +23,51 @@ def _task(n, status, step=None, created="2026-11-30T10:00:00-08:00", title="t"):
             "revisions": [{"rev": 1, "when": created, "parts": [{"name": "bracket", "status": "modified",
                                                                   "changes": []}],
                            "assembly": {}, "checks": {}, "images": {}}]}
+
+
+def _click_row(qtbot, row, *, double=False):
+    qtbot.mouseClick(row, Qt.MouseButton.LeftButton, pos=row.title.geometry().center())
+    if double:
+        # QTest's double-click sends only the second press, not the preceding click.
+        qtbot.mouseDClick(row, Qt.MouseButton.LeftButton, pos=row.title.geometry().center())
+
+
+@pytest.mark.pr_ui
+def test_records_expand_within_the_list(qtbot, panel, tmp_path: Path):
+    tasks = [_task(2, "proposed", title="Widen cable hole"), _task(1, "applied", title="Add bracket")]
+    tasks[0]["request"] = "Give the cable gland more room. " * 150
+    panel.set_tasks(tasks, tmp_path)
+    top, next_row = panel.row(0), panel.row(1)
+    before = next_row.y()
+    assert panel.detail is None
+
+    _click_row(qtbot, top)
+    qtbot.waitUntil(lambda: next_row.y() > before)
+    detail = panel.detail
+    assert detail is top.detail and "Give the cable gland more room." in detail.toPlainText()
+    # A long record extends the list's scrollbar, rather than adding an inner scrollbar or clipping.
+    assert detail.height() >= detail.document().size().height()
+    assert detail.verticalScrollBar().maximum() == 0 and panel.list.verticalScrollBar().maximum() > 0
+    old_height = detail.height()
+    panel.resize(330, 700)
+    qtbot.waitUntil(lambda: detail.height() > old_height)
+    assert detail.horizontalScrollBar().maximum() == 0
+
+    panel.set_tasks(tasks, tmp_path)
+    assert panel.detail is panel.row(0).detail and panel.detail is not None
+    _click_row(qtbot, panel.row(0))
+    qtbot.waitUntil(lambda: panel.row(1).y() == before)
+    assert panel.detail is None
+    panel.set_tasks(tasks, tmp_path)
+    assert panel.detail is None  # data refresh does not reopen a collapsed task
+
+    panel.list.setCurrentRow(0)
+    qtbot.keyClick(panel.list, Qt.Key.Key_Space)
+    assert panel.detail is panel.row(0).detail and panel.detail is not None
+    panel.select("T-1")
+    assert panel.row(0).detail is None and "Add bracket" in panel.detail_text()
+    panel.set_tasks(tasks, tmp_path / "other-project")
+    assert panel.detail is None  # task IDs are only unique within a project
 
 
 @pytest.mark.pr_ui
@@ -61,7 +107,7 @@ def test_rows_wrap_and_offer_diff_and_revert(panel, tmp_path: Path):
 
 
 @pytest.mark.pr_ui
-def test_a_revert_gets_its_own_row(panel, tmp_path: Path):
+def test_a_revert_gets_its_own_row(qtbot, panel, tmp_path: Path):
     tasks = [_task(2, "reverted", 2, "2026-11-30T11:00:00-08:00"), _task(1, "applied", 1)]
     history = [{"id": 1, "kind": "task", "applied": True, "files": []},
                {"id": 2, "kind": "task", "applied": True, "files": []},
@@ -71,8 +117,10 @@ def test_a_revert_gets_its_own_row(panel, tmp_path: Path):
     assert panel.row_text(0).startswith("↺ · Reverted to T-1") and "Reverted" in panel.row_text(1)
     assert not panel.row(0).buttons
     assert "revert" in panel.row(1).buttons and "revert" not in panel.row(2).buttons  # T-2 back; T-1 is now
-    panel.select("step-3")
+    _click_row(qtbot, panel.row(0))
     assert "Files written back" in panel.detail_text() and "parts/bracket.py" in panel.detail_text()
+    with qtbot.assertNotEmitted(panel.actionRequested):
+        _click_row(qtbot, panel.row(0), double=True)
 
 
 @pytest.mark.gl
@@ -107,13 +155,25 @@ def test_revert_to_in_the_app(qtbot, demo_project, evidence_dir):
     panel = w.tasks_panel
     assert "revert" in panel.row(1).buttons and "revert" not in panel.row(0).buttons
 
-    # a click on T-1's row highlights the bracket
-    panel.list.setCurrentRow(1)
-    panel._picked(panel.list.item(1))
+    # A click expands the row in place and highlights the bracket. A second click collapses it.
+    assert panel.detail is None
+    _click_row(qtbot, panel.row(0))
     assert {r for r, _ in w.viewer.core.highlights} == {"bracket/body"}
-    assert "T-1: bracket highlighted" in w.statusBar().currentMessage()
+    assert "T-2: bracket highlighted" in w.statusBar().currentMessage()
+    qtbot.waitUntil(lambda: panel.detail is not None and "Versions: bracket v2 → v3" in panel.detail_text())
     QApplication.processEvents()
-    capture_window(w, w.viewer, evidence_dir / "tasks-list-highlight.png")
+    capture_window(w, w.viewer, evidence_dir / "tasks-list-expanded.png")
+    _click_row(qtbot, panel.row(0))
+    assert panel.detail is None
+    QApplication.processEvents()
+    capture_window(w, w.viewer, evidence_dir / "tasks-list-collapsed.png")
+
+    # A double-click on T-1's row opens that task, not the newest task or the main agent.
+    _click_row(qtbot, panel.row(1), double=True)
+    qtbot.waitUntil(lambda: w.agent.current == t1 and not w.agent_dock.visibleRegion().isEmpty())
+    assert "Bigger cable hole for an M8 gland" in w.agent.transcript.toPlainText()
+    capture_window(w, w.viewer, evidence_dir / "tasks-list-conversation.png")
+    w.tasks_dock.raise_()
 
     # Revert to T-1 (the dialog says what it takes back)
     plan = tasks.revert_plan(t1)

@@ -1,14 +1,16 @@
-"""The Tasks tab beside Agent: every task the agent ran, newest first, and the selected one's record.
+"""The Tasks tab beside Agent: every task the agent ran, newest first, with expandable records.
 
 Each row shows the task's number and title (wrapped to the panel), its status, when it started and the parts it
 touched, with Diff and Revert to buttons. A Revert to the user made (a ``revert`` history step) gets a row of its
-own. Clicking a row highlights its parts in the viewport (``partsClicked``).
+own. Clicking a row toggles its record and highlights its parts in the viewport (``partsClicked``).
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import html
+import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +22,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -113,6 +114,37 @@ def entry_parts(entry: dict[str, Any]) -> list[str]:
     return list(entry.get("parts") or []) if entry.get("kind") == "revert" else task_parts(entry)
 
 
+class InlineTaskDetail(TaskReviewBrowser):
+    """Fit the rich report to its row so the task list is the only scroll area."""
+
+    heightChanged = Signal()
+
+    def __init__(self, report: Callable[[TaskReviewBrowser, int], str]):
+        super().__init__(objectName="taskDetail")
+        self.report = report
+        self._report_width = 0
+        self.setOpenLinks(False)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.document().documentLayout().documentSizeChanged.connect(self._fit_document)
+
+    def refresh(self) -> None:
+        self._report_width = max(240, self.viewport().width() - 16)
+        self.set_report_html(self.report(self, self._report_width))
+        self._fit_document()
+
+    def _fit_document(self, *_: Any) -> None:
+        height = math.ceil(self.document().size().height()) + 2 * self.frameWidth()
+        if self.minimumHeight() != height:
+            self.setFixedHeight(height)
+            self.heightChanged.emit()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self._report_width != max(240, self.viewport().width() - 16):
+            self.refresh()
+
+
 class TaskRow(QWidget):
     """One task in the list: its number and title wrapped to the panel, then its status, time and parts,
     then its buttons."""
@@ -129,6 +161,8 @@ class TaskRow(QWidget):
         dim = status in ("rejected", "undone", "failed")
         self.setProperty("dim", dim)
         tid = task["id"]
+        self.entry_id = tid
+        self.detail: InlineTaskDetail | None = None
         is_revert = task.get("kind") == "revert"
         lead = "↺" if is_revert else html.escape(tid)
         title = QLabel(f'<span style="color:{MUTE}; font-weight:400">{lead}</span>&nbsp; '
@@ -162,7 +196,16 @@ class TaskRow(QWidget):
         layout.setContentsMargins(9, 8, 8, 8)
         layout.setSpacing(2)
         outer.addLayout(layout, 1)
-        layout.addWidget(title)
+        header = QHBoxLayout()
+        header.setSpacing(4)
+        self.disclosure = QLabel("▸")
+        self.disclosure.setStyleSheet(f"color:{MUTE}")
+        self.disclosure.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.disclosure.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.disclosure.setFixedWidth(12)
+        header.addWidget(self.disclosure)
+        header.addWidget(title, 1)
+        layout.addLayout(header)
         layout.addWidget(meta)
         self.buttons: dict[str, QPushButton] = {}
         actions = []
@@ -187,6 +230,7 @@ class TaskRow(QWidget):
             bar.addStretch(1)
             layout.addLayout(bar)
         self.title, self.meta = title, meta
+        self.content = layout
         state = "Revert" if is_revert else STATUS_TEXT.get(status, status)
         self.text = f"{lead if is_revert else tid} · {task['title']}\n{state} · " + " · ".join(b for b in bits if b)
         if dim:
@@ -196,6 +240,17 @@ class TaskRow(QWidget):
             fade.setOpacity(0.6)
             title.setGraphicsEffect(fade)
 
+    def set_detail(self, detail: InlineTaskDetail | None) -> None:
+        if self.detail is not None:
+            self.content.removeWidget(self.detail)
+            self.detail.hide()
+            self.detail.deleteLater()
+        self.detail = detail
+        self.disclosure.setText("▾" if detail else "▸")
+        if detail is not None:
+            self.content.addWidget(detail)
+            detail.show()
+
     def set_selected(self, selected: bool) -> None:
         self.bar.setProperty("selected", selected)
         self.bar.style().unpolish(self.bar)
@@ -204,6 +259,8 @@ class TaskRow(QWidget):
 
 class TaskList(QListWidget):
     """The task rows; each row's height follows the panel's width, so titles wrap instead of running off."""
+
+    toggleRequested = Signal(QListWidgetItem)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -225,12 +282,21 @@ class TaskList(QListWidget):
             item = self.item(i)
             row = self.itemWidget(item)
             if row is not None:
-                item.setSizeHint(QSize(width, row.heightForWidth(width) if row.hasHeightForWidth()
-                                       else row.sizeHint().height()))
+                size = QSize(width, row.heightForWidth(width) if row.hasHeightForWidth()
+                             else row.sizeHint().height())
+                if item.sizeHint() != size:
+                    item.setSizeHint(size)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self.fit_rows()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self.currentItem():
+            self.toggleRequested.emit(self.currentItem())
+            event.accept()
+        else:
+            super().keyPressEvent(event)
 
 
 class TasksPanel(QWidget):
@@ -251,18 +317,11 @@ class TasksPanel(QWidget):
         self.empty.setWordWrap(True)
         self.empty.setStyleSheet(f"color:{MUTE}; padding:8px")
         self.list = TaskList()
-        self.list.currentRowChanged.connect(self._show_current)
-        self.list.itemClicked.connect(self._picked)
+        self.list.itemClicked.connect(self._toggle)
+        self.list.itemDoubleClicked.connect(self._open_conversation)
+        self.list.toggleRequested.connect(self._toggle)
         self.list.currentItemChanged.connect(self._keyboard_pick)
-        self.detail = TaskReviewBrowser(objectName="taskDetail")
-        self.detail.setOpenLinks(False)
-        self.detail.anchorClicked.connect(lambda url: handle_link(url, self.actionRequested.emit))
-        self.detail.reviewAction.connect(self.actionRequested)
-        split = QSplitter(Qt.Orientation.Vertical)
-        split.addWidget(self.list)
-        split.addWidget(self.detail)
-        split.setStretchFactor(0, 1)
-        split.setStretchFactor(1, 1)
+        self.expanded: TaskRow | None = None
         self.auto_apply = QCheckBox("Apply agent tasks without asking", objectName="autoApply")
         self.auto_apply.setToolTip("Off: each task waits for your Approve. On: Gusset applies a task when the agent's "
                                    "turn ends; it is still recorded here and undoable.")
@@ -270,26 +329,25 @@ class TasksPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.addWidget(self.empty)
-        layout.addWidget(split, 1)
+        layout.addWidget(self.list, 1)
         layout.addWidget(self.auto_apply)
-        self.split = split
         self.set_tasks([], None)
 
     def set_tasks(self, tasks: list[dict[str, Any]], task_dir: Path | None, select: str | None = None,
                   history: list[dict[str, Any]] | None = None) -> None:
         """``history``: the project's history steps (``History.steps``), for the reverts' rows and which tasks can
         be reverted to."""
-        current = select or self.current_id()
+        same_project = task_dir == self.task_dir
+        current = select or (self.current_id() if same_project else None)
         self.tasks, self.task_dir = list(tasks), task_dir
         if history is not None:
             self.history = list(history)
         self.entries = sorted(self.tasks + revert_entries(self.history), key=_sort_key, reverse=True)
-        self._fill()
+        self._fill(keep_expanded=same_project)
         ids = [e["id"] for e in self.entries]
         self.list.blockSignals(True)
         self.list.setCurrentRow(ids.index(current) if current in ids else (0 if ids else -1))
         self.list.blockSignals(False)
-        self._show_current()
 
     def _revert_state(self, task: dict[str, Any]) -> str | None:
         """None: no Revert to on this task; "": enabled; else why it is disabled."""
@@ -306,25 +364,33 @@ class TasksPanel(QWidget):
             return "A task waits for review; approve or reject it first"
         return ""
 
-    def _fill(self) -> None:
+    def _fill(self, *, keep_expanded: bool) -> None:
         bar = self.list.verticalScrollBar().value()
+        expanded_id = self.expanded.entry_id if keep_expanded and self.expanded is not None else None
+        self.expanded = None
         self.list.blockSignals(True)
         self.list.clear()
         now = dt.datetime.now().astimezone()
         for e in self.entries:
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, e["id"])
-            item.setToolTip(e.get("request") or e["title"])
+            hint = "Click to expand or collapse"
+            if e.get("kind") != "revert":
+                hint += " · Double-click to open conversation"
+            item.setToolTip(f'{hint}\n{e.get("request") or e["title"]}')
+            item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, hint)
             row = TaskRow(e, now, revert=self._revert_state(e))
             row.actionRequested.connect(self.actionRequested)
             item.setData(Qt.ItemDataRole.AccessibleTextRole, row.text)
             self.list.addItem(item)
             self.list.setItemWidget(item, row)
+            if e["id"] == expanded_id:
+                self._expand(row)
         self.list.fit_rows()
         self.list.blockSignals(False)
         self.list.verticalScrollBar().setValue(bar)
         self.empty.setVisible(not self.entries)
-        self.split.setVisible(bool(self.entries))
+        self.list.setVisible(bool(self.entries))
 
     def row(self, index: int) -> TaskRow | None:
         item = self.list.item(index)
@@ -343,6 +409,7 @@ class TasksPanel(QWidget):
         for i in range(self.list.count()):
             if self.list.item(i).data(Qt.ItemDataRole.UserRole) == task_id:
                 self.list.setCurrentRow(i)
+                self._expand(self.row(i))
                 self.list.scrollToItem(self.list.item(i))
                 return
 
@@ -355,7 +422,8 @@ class TasksPanel(QWidget):
                 why = self._revert_state(self.entries[i])
                 button.setEnabled(not why)
                 button.setToolTip(why or button.toolTip())
-        self._show_current()
+        if self.detail is not None:
+            self.detail.refresh()
 
     def entry(self, entry_id: str | None) -> dict[str, Any] | None:
         return next((e for e in self.entries if e["id"] == entry_id), None)
@@ -365,6 +433,16 @@ class TasksPanel(QWidget):
         if e is not None:
             self.partsClicked.emit(e["id"], entry_parts(e))
 
+    def _toggle(self, item: QListWidgetItem) -> None:
+        row = self.list.itemWidget(item)
+        self._expand(None if row is self.expanded else row)
+        self._picked(item)
+
+    def _open_conversation(self, item: QListWidgetItem) -> None:
+        entry = self.entry(item.data(Qt.ItemDataRole.UserRole))
+        if entry is not None and entry.get("kind") != "revert":
+            self.actionRequested.emit("chat", entry["id"])
+
     def _keyboard_pick(self, item: QListWidgetItem | None, _previous: Any = None) -> None:
         # arrow keys move the selection: highlight like a click (a click already emits through itemClicked)
         from PySide6.QtWidgets import QApplication
@@ -372,23 +450,37 @@ class TasksPanel(QWidget):
         if item is not None and self.list.hasFocus() and not QApplication.mouseButtons():
             self._picked(item)
 
-    def _show_current(self, *_: Any) -> None:
-        tid = self.current_id()
-        task = self.entry(tid)
-        if task is not None and task.get("kind") == "revert":
-            self.detail.set_report_html(revert_html(task))
+    def _expand(self, row: TaskRow | None) -> None:
+        if row is self.expanded:
             return
-        if task is None or self.task_dir is None:
-            self.detail.set_report_html("")
-            return
-        width = max(240, self.detail.viewport().width() - 16)
-        card = task_card_html(task, self.task_dir / task["id"], width, busy=self.busy, history=True,
-                              buttons=self.detail.review_buttons)
-        chat = f'<p><a href="task:chat:{html.escape(tid)}">Show in chat</a></p>'
-        self.detail.set_report_html(card + chat)
+        if self.expanded is not None:
+            self.expanded.set_detail(None)
+        self.expanded = row
+        if row is not None:
+            entry = self.entry(row.entry_id)
+            if entry is not None:
+                detail = InlineTaskDetail(lambda browser, width: self._report(entry, browser, width))
+                detail.anchorClicked.connect(lambda url: handle_link(url, self.actionRequested.emit))
+                detail.reviewAction.connect(self.actionRequested)
+                detail.heightChanged.connect(self.list.fit_rows, Qt.ConnectionType.QueuedConnection)
+                row.set_detail(detail)
+                detail.refresh()
+        self.list.fit_rows()
+
+    def _report(self, entry: dict[str, Any], browser: TaskReviewBrowser, width: int) -> str:
+        if entry.get("kind") == "revert":
+            return revert_html(entry)
+        if self.task_dir is None:
+            return ""
+        return task_card_html(entry, self.task_dir / entry["id"], width, busy=self.busy, history=True,
+                              buttons=browser.review_buttons)
+
+    @property
+    def detail(self) -> InlineTaskDetail | None:
+        return self.expanded.detail if self.expanded is not None else None
 
     def detail_text(self) -> str:
-        return self.detail.toPlainText()
+        return self.detail.toPlainText() if self.detail is not None else ""
 
 
 def revert_html(entry: dict[str, Any]) -> str:

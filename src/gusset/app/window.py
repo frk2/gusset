@@ -297,7 +297,7 @@ class MainWindow(QMainWindow):
         self.agent = AgentPanel()
         self.agent_dock = self._dock("Agent", self.agent, Qt.DockWidgetArea.RightDockWidgetArea, 380)
         self.tasks_panel = TasksPanel()
-        self.tasks_dock = self._dock("Manage", self.tasks_panel, Qt.DockWidgetArea.RightDockWidgetArea, 380)
+        self.tasks_dock = self._dock("Tasks", self.tasks_panel, Qt.DockWidgetArea.RightDockWidgetArea, 380)
         self.components = ComponentsPanel()
         self.components.set_kernel(self.controller.kernel)  # the built-in catalog's images render there
         self.components_dock = self._dock("Components", self.components, Qt.DockWidgetArea.RightDockWidgetArea, 380)
@@ -404,7 +404,7 @@ class MainWindow(QMainWindow):
 
     # --------------------------------------------------------------- building
     def _unelide_dock_tabs(self) -> None:
-        """The tabbed docks' titles (Agent, Manage, Components) in full: the tab bar sizes its tabs with the
+        """The tabbed docks' titles (Agent, Tasks, Components) in full: the tab bar sizes its tabs with the
         style sheet's smaller font and would otherwise cut them to "Ag…"."""
         from PySide6.QtWidgets import QTabBar
 
@@ -1632,7 +1632,7 @@ class MainWindow(QMainWindow):
             label = act.iconText()
             act.setEnabled(bool(summary.get(f"can_{verb}")))
             act.setText(label + " " + step.replace("&", "&&") if step else label)
-        self._refresh_tasks()  # Manage shows the project's task and revert history
+        self._refresh_tasks()  # Tasks shows the project's task and revert history
 
     def undo(self) -> None:
         service = self.controller.service
@@ -2045,7 +2045,7 @@ class MainWindow(QMainWindow):
             self.tasks_dock.raise_()
 
     def task_action(self, action: str, task_id: str) -> None:
-        """Handle an action from the chat card or Manage (taskdiff, revert and the review actions)."""
+        """Handle an action from the chat card or Tasks (taskdiff, revert and the review actions)."""
         tasks = self.controller.tasks
         if tasks is None or not task_id:
             return
@@ -2110,7 +2110,7 @@ class MainWindow(QMainWindow):
                                "material", task_id=tid)
 
     def highlight_parts(self, label: str, names: list[str]) -> None:
-        """A row in Manage was clicked: highlight every part, component and instance it touched."""
+        """A row in Tasks was clicked: highlight every part, component and instance it touched."""
         if self.viewer.core is None or self.diff is not None:
             return
         refs = [{"component": n, "topology": "body", "id": f"{n}/body"} for n in names]
@@ -2168,7 +2168,7 @@ class MainWindow(QMainWindow):
         box.setWindowTitle("Revert to " + tid)
         box.setText(f"Revert the project to just after {tid}?")
         box.setInformativeText(text + "\n\nOne step in the history: Edit ▸ Undo (Ctrl+Z) brings them back. "
-                               "Later tasks stay in Manage, marked Reverted.")
+                               "Later tasks stay in Tasks, marked Reverted.")
         revert = box.addButton("Revert", QMessageBox.ButtonRole.AcceptRole)
         box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(revert)

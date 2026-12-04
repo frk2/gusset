@@ -23,6 +23,7 @@ VENDOR = ("test_vendor_browser.py",)
 # conservative fallback below.
 SOURCE_AREAS = (
     (VIEWPORT + DIFF, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
+    (VIEWPORT + ASSEMBLY, ("app/cosmetics.py", "data/welds.toml")),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
     (AGENT + FIRST_RUN + TASKS, ("app/agent_session.py", "agent/")),
     (AGENT + TASKS + BRIDGE, ("app/agent_panel.py",)),

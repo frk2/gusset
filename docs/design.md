@@ -293,7 +293,9 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
     halves and their screws, a set screw), joined to the assembly. A coupler or collar clamps
     itself and may be one of the two sides; any other clamp is a third component.
   - `welded(edge(inst, n, ...))`: an edge of one of the two components that lies along the other
-    one at the solved pose (sampled along its length, within `data/joins.toml` `max_gap`).
+    one at the solved pose (sampled along its length, within `data/joins.toml` `max_gap`). An optional
+    `process="mig"` or `"tig"` says how the viewer draws the bead (see "Cosmetics"); by default the two
+    parts' materials choose it.
   - `pressed()`: a press fit; one side must be a press-in part (bearing, bushing, PEM, insert).
   The categories (hardware, nuts, self-clamping, press-in) are data in `data/joins.toml`, matched
   against a library component's catalog category. A rigid joint with hardware on a side (a nut on
@@ -322,6 +324,29 @@ and **Joints** (a slider per joint value that poses the viewport at once, and an
 the joint over its limits). A slider only poses the view: a joint shown away from its value in `assembly.py`
 gets **Keep pose** (a shortcut: the agent sets the value in a task) and **Reset**. The **Joint axes**
 toggle is off when the app opens. Turn it on to draw each joint's axis or frame as a glyph.
+
+- **Cosmetics** (`assembly/welds.py` in the kernel, `app/cosmetics.py` in the viewer, `data/welds.toml`).
+  The viewer draws things that are not parts. These are only drawn. They are never part of a part's
+  B-rep, DFM, mass, interference, BOM or STEP export, and a cosmetic that cannot be built is left out
+  rather than reported as an error. The first cosmetic is the weld bead. Each rigid joint held by
+  `welded(edge(...))` that holds at the solved pose gets a fillet-weld mesh, built in the kernel after
+  the solve:
+  - The bead follows the smooth run of the weld edge's component edges along the other component (both
+    halves of a cope). When that edge is a bore's (a tube coped to the other's inside), the weld moves to
+    the outer loop of the same cut faces.
+  - It sweeps a convex section from a toe on each part, with crescent ripples and a heat-affected zone
+    (temper colours) that lies on each part and fades into the part's finish.
+  - The process and its tint come from the join or from the materials: TIG for aluminium, stainless and
+    4130, otherwise MIG. The leg comes from the thinner part's tube wall or sheet thickness.
+  - The mesh is in its component's coordinates. It is cached in the project's cache folder, keyed by the
+    two parts' geometry, their relative pose and the settings, and the assembly result lists it in
+    `cosmetics`.
+
+  The viewer draws each weld as three vertex-coloured meshes: the bead with its own roughness, and each
+  zone with its part's finish. They are not pickable, they move with their component, and they are hidden
+  in a diff, a flat pattern and while **Cosmetics** in the view bar is off (Ctrl+Shift+W). Cosmetics are
+  on by default, and the app remembers the setting. `python -m gusset.render --no-cosmetics` leaves them
+  out. `render_view` shows the viewport as it is.
 
 Agent tools: `list_assembly`, `joint_frames(component)`, `add_component`, `add_joint`,
 `edit_joint`, `set_joint_value`, `remove`, `fasten`, `check_assembly` and `export_bom`;

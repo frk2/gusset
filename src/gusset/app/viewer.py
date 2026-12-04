@@ -297,6 +297,10 @@ class ViewerCore:
         self.glyph_joints: list[dict[str, Any]] = []
         self.show_glyphs = True
         self.filters = {"body": True, "face": True, "edge": False}
+        self.cosmetic_specs: list[dict[str, Any]] = []  # the assembly's cosmetics (weld beads; app/cosmetics.py)
+        self.cosmetic_ais: list[tuple[str, Any]] = []  # (instance, presentation), never pickable
+        self._cosmetic_cache: dict[tuple, list[Any]] = {}  # (mesh file, finishes) -> presentations
+        self.show_cosmetics = True
         self.ghosts: list[AIS_Shape] = []  # a bridge variant's preview (not pickable)
         self.ghost_spec: dict[str, Any] | None = None
         self._ghost_shapes: dict[str, Any] = {}
@@ -365,6 +369,7 @@ class ViewerCore:
                 self.overlays.append(lines)
         self.apply_filters()
         self._draw_glyphs()
+        self._draw_cosmetics()
         if self.diff_spec is not None:
             self.set_diff(self.diff_spec, redraw=False)
         if fit:
@@ -393,6 +398,8 @@ class ViewerCore:
         self.diff_box = None
         was = self.diff_spec
         self.diff_spec = spec
+        if spec is not None:
+            self._draw_cosmetics()  # a diff shows the parts' own geometry only
         if spec is None:
             if was is not None:
                 for name, ais in self.ais.items():
@@ -406,6 +413,7 @@ class ViewerCore:
                         self.context.Display(ais, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
                 self.apply_filters()
                 self._draw_glyphs()
+                self._draw_cosmetics()
             if redraw:
                 self.redraw()
             return
@@ -703,6 +711,7 @@ class ViewerCore:
                 self.context.SetLocation(ais, TopLoc_Location(self.items[name].trsf()))
         if moved:
             self._place_glyphs()
+            self._place_cosmetics()
         if redraw:
             self.redraw()
 
@@ -761,6 +770,59 @@ class ViewerCore:
         self.show_glyphs = on
         self._draw_glyphs()
         self.redraw()
+
+    # -------------------------------------------------------------- cosmetics
+    def set_cosmetics(self, specs: list[dict[str, Any]] | None, redraw: bool = True) -> None:
+        """The assembly's cosmetics (its ``cosmetics``: weld beads), drawn on their components while
+        ``show_cosmetics``. Never part of a part: not pickable, hidden in a diff."""
+        from .cosmetics import welds
+
+        self.cosmetic_specs = welds(specs)
+        self._draw_cosmetics()
+        if redraw:
+            self.redraw()
+
+    def set_cosmetics_visible(self, on: bool) -> None:
+        self.show_cosmetics = on
+        self._draw_cosmetics()
+        self.redraw()
+
+    def _draw_cosmetics(self) -> None:
+        from .cosmetics import weld_presentations
+
+        for _name, ais in self.cosmetic_ais:
+            self.context.Remove(ais, False)
+        self.cosmetic_ais = []
+        if not self.show_cosmetics or self.diff_spec is not None:
+            return
+        keep: dict[tuple, list[Any]] = {}
+        for spec in self.cosmetic_specs:
+            a, b = self.items.get(spec["instance"]), self.items.get(spec.get("other", ""))
+            if a is None or b is None or a.placement is None or a.flat or b.flat:
+                continue
+            key = (spec["mesh"], spec.get("tint"), spec.get("roughness"), look.finish_name(a.provenance),
+                   look.finish_name(b.provenance))
+            shown = self._cosmetic_cache.get(key)
+            if shown is None:
+                try:
+                    shown = weld_presentations(spec, a.provenance, b.provenance)
+                except Exception:  # noqa: BLE001 - a mesh file gone or unreadable: draw the rest
+                    continue
+            keep[key] = shown
+            for ais in shown:
+                self.context.Display(ais, 0, -1, False)  # display mode 0, no selection mode: never picked
+                self.context.Deactivate(ais)
+                self.cosmetic_ais.append((spec["instance"], ais))
+        self._cosmetic_cache = keep
+        self._place_cosmetics()
+
+    def _place_cosmetics(self) -> None:
+        from OCP.TopLoc import TopLoc_Location
+
+        for name, ais in self.cosmetic_ais:
+            item = self.items.get(name)
+            if item is not None:
+                self.context.SetLocation(ais, TopLoc_Location(item.trsf()))
 
     def apply_filters(self) -> None:
         for name, ais in self.ais.items():
@@ -1147,6 +1209,9 @@ class OCCViewerWidget(QWidget):
             if getattr(self, "_pending_joints", None) is not None:
                 self.core.set_joints(self._pending_joints)
                 self._pending_joints = None
+            if getattr(self, "_pending_cosmetics", None) is not None:
+                self.core.set_cosmetics(self._pending_cosmetics)
+                self._pending_cosmetics = None
             self.ready.emit()
         return self.core
 
@@ -1247,6 +1312,12 @@ class OCCViewerWidget(QWidget):
             self.core.set_joints(joints)
         else:
             self._pending_joints = joints
+
+    def set_cosmetics(self, cosmetics: list[dict[str, Any]]) -> None:
+        if self.core is not None:
+            self.core.set_cosmetics(cosmetics)
+        else:
+            self._pending_cosmetics = cosmetics
 
     def clear_highlight(self) -> None:
         if self.core:

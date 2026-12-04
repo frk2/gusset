@@ -19,6 +19,23 @@ from tests.ui.helpers import approve_task, chat_text, open_window, review_button
 pytestmark = pytest.mark.gl
 
 
+def change_extent(png) -> float:
+    """How much of an option card's picture its change spans: the share of the picture's width or height that the
+    diff's green (added) and red (removed) pixels cover, whichever is larger."""
+    from PySide6.QtGui import QImage
+
+    img = QImage(str(png))
+    xs, ys = [], []
+    for y in range(0, img.height(), 2):
+        for x in range(0, img.width(), 2):
+            c = img.pixelColor(x, y)
+            r, g, b = c.red(), c.green(), c.blue()
+            if (g > r + 30 and g > b + 30) or (r > g + 40 and r > b + 30):
+                xs.append(x)
+                ys.append(y)
+    return max((max(xs) - min(xs)) / img.width(), (max(ys) - min(ys)) / img.height()) if xs else 0.0
+
+
 def card_button(qtbot, w, text):
     """A button on a card in the conversation the Agent panel shows (the cards get their buttons on the render
     after the turn ends)."""
@@ -31,7 +48,7 @@ def card_button(qtbot, w, text):
 
 
 @pytest.mark.pr_ui
-def test_task_agent_previews_an_unsubmitted_edit_to_an_import(qtbot, plate_project, fake_cli, tmp_path):
+def test_task_agent_previews_an_unsubmitted_edit_to_an_import(qtbot, plate_project, fake_cli, tmp_path, evidence_dir):
     from build123d import Box
 
     from tests.fixtures.step_fixtures import _write
@@ -39,6 +56,8 @@ def test_task_agent_previews_an_unsubmitted_edit_to_an_import(qtbot, plate_proje
     source = _write(Box(45, 35, 2.03), tmp_path / "cover.step")
     original = source.read_bytes()
     w = open_window(qtbot, plate_project, count=1)
+    w.resize(1600, 1030)
+    w.resizeDocks([w.agent_dock], [560], Qt.Orientation.Horizontal)
     c, tasks = w.controller, w.controller.tasks
     tid = tasks.start("Import and modify the cover", "Import the cover")["id"]
     qtbot.waitUntil(lambda: c.preview_id == tid, timeout=30000)
@@ -64,24 +83,46 @@ def test_task_agent_previews_an_unsubmitted_edit_to_an_import(qtbot, plate_proje
     assert diff["from"] == "original import"
     assert diff["added_mm3"] == pytest.approx(result["metrics"]["volume"] - old_volume)
 
+    hole = ("from build123d import Cylinder, Pos\n" + original_code).replace(
+        'PART.imported("cover.step")',
+        'PART.imported("cover.step", modify=lambda solid: solid - Pos(-8, 4, 0) * Cylinder(4, 5))')
     opts = [
         {"label": "Add boss", "what": "Add an 8 mm square boss", "why": "Locate a mating part"},
+        {"label": "Cut a hole", "what": "Cut an 8 mm hole", "why": "Clear the mating part's screw",
+         "code": hole},
         {"label": "Make with RMFG", "what": "Change the maker, keep the shape", "why": "Same sheet gauge",
          "code": original_code.replace('by="oshcut"', 'by="rmfg"')},
         {"label": "Keep as drawn", "what": "No change to the part", "why": "It is already a valid flat sheet",
          "code": original_code},
     ]
-    edit, alternate, as_drawn = call("show_part_options", part="cover", options=opts)["options"]
+    edit, cut, alternate, as_drawn = call("show_part_options", part="cover", options=opts)["options"]
     assert edit["staged"] and edit["changes"] and edit["dfm"]["errors"] > 0
+    assert cut["builds"] and not cut["staged"] and cut["changes"] == ["new hole Ø8"]
     assert all(o["builds"] and not o["staged"] and not o["changes"] and not o["dfm"]["errors"]
                for o in (alternate, as_drawn))
+    # Each option's card shows one picture: the part with its change in colour (green added, red removed), zoomed
+    # so the change spans at least half of it; an option with the same shape shows the part as it is.
+    card = tasks.get(tid)["cards"]["parts"]["cover"]
+    cards = tasks.task_dir(tid) / "cards"
+    assert [set(o["images"]) for o in card["options"]] == [{"zoom-1"}, {"zoom-1"}, {"after"}, {"after"}]
+    for o in card["options"][:2]:
+        assert change_extent(cards / o["images"]["zoom-1"]) >= 0.5, o["label"]
+    qtbot.waitUntil(lambda: "zoomed onto the change" in chat_text(w), timeout=10000)
+    for label, shot in (("A · Add boss", "ui-option-card-addition.png"), ("B · Cut a hole", "ui-option-card-removal.png")):
+        assert w.agent.transcript.find(label)
+        w.agent.transcript.ensureCursorVisible()
+        cursor = w.agent.transcript.textCursor()
+        cursor.clearSelection()
+        w.agent.transcript.setTextCursor(cursor)
+        capture_window(w, w.viewer, evidence_dir / shot)
     other = tasks.start("Other task", "Other work")["id"]
     qtbot.waitUntil(lambda: c.preview_id == other and "cover" not in w.items, timeout=30000)
     w.card_action("optdiff", f"{tid}/cover/0")
     assert w.diff["spec"]["before"] and not w.diff["spec"].get("additions_only")
     assert call("preview_staged")["task"] == tid
     assert w.diff is None and c.preview_id == tid and "cover" in w.viewer.core.items
-    qtbot.waitUntil(lambda: all(label in chat_text(w) for label in ("Add boss", "Make with RMFG", "Keep as drawn")),
+    qtbot.waitUntil(lambda: all(label in chat_text(w) for label in ("Add boss", "Cut a hole", "Make with RMFG",
+                                                                  "Keep as drawn")),
                     timeout=10000)
     assert w.items["cover"]["metrics"]["volume"] == result["metrics"]["volume"]
     assert not tasks.get(tid)["revisions"] and not (plate_project / "parts" / "cover.py").exists()
@@ -254,7 +295,11 @@ def test_a_part_that_needs_a_change_gets_a_card_with_its_options(qtbot, plate_pr
     card = task["cards"]["parts"]["machined_block"]
     repair, keep = card["options"]
     assert repair["label"] == "Round the sharp corners" and repair["staged"] and not keep["staged"]
-    assert repair["dfm"]["errors"] == 0 and keep["dfm"]["errors"] == 2 and set(repair["images"]) == {"before", "after"}
+    assert repair["dfm"]["errors"] == 0 and keep["dfm"]["errors"] == 2 and set(keep["images"]) == {"after"}
+    zoomed = [repair["images"][k] for k in sorted(repair["images"])]
+    assert zoomed and all(k.startswith("zoom-") for k in repair["images"])
+    for fname in zoomed:  # the tiny corner rounds fill their picture
+        assert change_extent(tasks.task_dir(tid) / "cards" / fname) >= 0.5
     assert {f["rule"] for f in card["findings"]} == {"machined.internal_radius", "machined.reach"}
     staged = tasks.sandbox_root(tid) / "parts"
     code = staged / "machined_block.py"

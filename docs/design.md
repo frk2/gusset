@@ -542,8 +542,13 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   change it recommends (geometry, material, maker or process) and shows one **part card**
   (`show_part_options(part, options, problem)`): the problem and every option the agent offers, each a whole part
   file that Gusset builds in an overlay of the task's sandbox, checks for DFM, diffs against the original STEP
-  solid (rebuilt from the source and STEP saved together in the sandbox's import history) and renders before
-  and after. The card marks the staged option. **View diff** opens that option's diff in the viewport like a
+  solid (rebuilt from the source and STEP saved together in the sandbox's import history) and renders as one
+  picture: the part after the change with the added material green and the removed red, drawn on top, zoomed so
+  the change spans at least half the picture (`zoom_fill` in `[diff]` of `data/appearance.toml`; the camera fits
+  the change's projected mesh, `ViewerCore.fit_change`). Changes far apart get a picture each, at most
+  `zoom_pictures`, and equal changes far apart ("in 4 places") are shown by one (`partdiff.focus`); an option
+  with the same shape shows the whole part. Decided with Faraz on 2026-12-04: side-by-side before and after
+  thumbnails were too small to see a change. The card marks the staged option. **View diff** opens that option's diff in the viewport like a
   task diff; **Use A** is a shortcut
   for `use_part_option(part, option)`. For sharp machined corners `repair_options(part)` gives Gusset's verified
   fillet (with an extra setup when one is needed) as an option's code. The agent tries code it is unsure of with

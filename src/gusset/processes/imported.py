@@ -11,8 +11,11 @@ caches it with the project's STEP cache. The file must hold one solid. The retur
 process's own builder with the file's shape as its geometry, so the provenance, maker, DFM, exports
 and quotes work as for a part designed in Gusset. Pass ``modify(shape)`` as the ``modify=`` callback
 to build from edited geometry without rewriting the STEP. The callback takes the solid in source
-coordinates and returns one solid; DFM and exports use that result. Imported builders do not have a
-native feature history. Sheet metal, tube, printed, machined, turned and cast parts can be imported.
+coordinates and returns one solid; DFM and exports use that result. Pass ``rebuild=fn`` (no arguments,
+returns the same solid made from Gusset's own geometry in the STEP's coordinates) and the part uses the
+rebuild when it matches the STEP within ``data/rebuild.toml``, else the STEP, with the comparison in
+``summary()["imported"]["geometry"]`` (``processes/rebuild.py``); ``use="step"`` keeps the STEP. Imported
+builders do not have a native feature history. Sheet metal, tube, printed, machined, turned and cast parts can be imported.
 
 DFM works from the geometry, since the file has no feature history:
 
@@ -126,15 +129,21 @@ def read_solid(path: str | Path) -> tuple[Any, dict[str, Any]]:
 
 
 def imported_builder(part: MadePart, path: str | Path, *, caller_file: str | None = None,
-                     modify: Callable[[Any], Any] | None = None, **options: Any):
-    """The builder of ``part``'s process with the original or modified STEP geometry."""
+                     modify: Callable[[Any], Any] | None = None, rebuild: Callable[[], Any] | None = None,
+                     use: str = "rebuild", **options: Any):
+    """The builder of ``part``'s process with the STEP geometry, its checked rebuild (``rebuild=``; ``use="step"``
+    keeps the STEP) and an optional edit of either (``modify=``)."""
     kind = part.process.kind
     cls = IMPORT_BUILDERS[kind]
     material, info = data.material(part.process.material)
     if material is None or kind not in info.get("processes", []):
         raise BuilderError(f"{part.process.material!r} is not a known material for {kind.replace('_', ' ')}; "
                            "choose one from materials or define it for this process in materials.toml")
-    shape, source = read_solid(resolve(path, caller_file))
+    file = resolve(path, caller_file)
+    shape, source = read_solid(file)
+    from .rebuild import choose
+
+    shape, source["geometry"] = choose(shape, rebuild, use, cache_dir=_cache_dir(file))
     if modify is not None:
         from build123d import Shape
 

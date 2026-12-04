@@ -509,7 +509,8 @@ class ImportDialog(QDialog):
     """Route a STEP to bought provenance or to the agent for manufacturing review."""
 
     def __init__(self, path: str, taken: set[str] | None = None, parent: QWidget | None = None,
-                 prefill: dict[str, Any] | None = None, agent_available: bool = False, agent_reason: str = ""):
+                 prefill: dict[str, Any] | None = None, agent_available: bool = False, agent_reason: str = "",
+                 rebuild: bool = False, on_rebuild=None):
         super().__init__(parent)
         from ..catalog.tools import _slug
 
@@ -597,6 +598,16 @@ class ImportDialog(QDialog):
         self.made_box.setWordWrap(True)
         outer.addWidget(self.made_box)
 
+        self.rebuild = QCheckBox("Rebuild from first principles", objectName="importRebuild")
+        self.rebuild.setChecked(rebuild)
+        self.rebuild_note = QLabel(objectName="importRebuildNote")
+        self.rebuild_note.setWordWrap(True)
+        self.rebuild_note.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        if on_rebuild is not None:
+            self.rebuild.toggled.connect(on_rebuild)  # the user's choice is the next import's default
+        outer.addWidget(self.rebuild)
+        outer.addWidget(self.rebuild_note)
+
         self.error = QLabel()
         self.error.setStyleSheet(f"color:{ERROR}")
         outer.addWidget(self.error)
@@ -635,6 +646,18 @@ class ImportDialog(QDialog):
         ok.setText("Send to agent" if self.made else "Import")
         ok.setEnabled(bought or (self.made and self.agent_available))
         self.error.setText(self.agent_reason if self.made and not self.agent_available else "")
+        from ..processes.rebuild import limits
+
+        tol = f"{limits()['max_deviation']:g} mm"
+        if self.made:
+            note = (f"The agent remakes each part with planes, cylinders and tori (splines only where nothing else "
+                    f"fits). Gusset uses a rebuild only where it matches the STEP within {tol}; the STEP is kept.")
+        else:
+            note = (f"After the import, a task's agent remakes this component the same way. Gusset uses the "
+                    f"rebuild only where it matches the STEP within {tol}; the STEP is kept.")
+        self.rebuild.setEnabled(self.agent_available)
+        self.rebuild.setToolTip("" if self.agent_available else self.agent_reason)
+        self.rebuild_note.setText(note)
         self.adjustSize()
 
     def _vendor(self) -> Vendor | None:
@@ -658,14 +681,15 @@ class ImportDialog(QDialog):
             self.note.setText("Stored in this project; add it to My library to use it in other projects.")
 
     def values(self) -> dict[str, Any]:
+        rebuild = self.rebuild.isChecked() and self.rebuild.isEnabled()
         if self.made:
-            return {"kind": "made", "path": self.path}
+            return {"kind": "made", "path": self.path, "rebuild": rebuild}
         key = self.vendor.currentData()
         known = {k for _, k in self.vendors} | {"own"}
         vendor = key if key in known else (self.vendor_name.text().strip().lower() or "other")
         out = {"path": self.path, "name": self.name.text().strip() or None, "vendor": vendor,
                "part_number": self.part_number.text().strip() or None,
-               "description": self.description.text().strip() or None}
+               "description": self.description.text().strip() or None, "rebuild": rebuild}
         if vendor in {k for _, k in self.vendors}:
             out["cad_origin"] = self.origin
         return out

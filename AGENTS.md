@@ -56,7 +56,8 @@ src/gusset/
   provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed/Cast, mock(), component.toml schema
   mocks.py          mock parts (source not decided): new_mock at attach points, mocks, lock_mock to a component
   processes/        builders per process (sheet, tube, machined, turned, printed, cast), DFM rules, data loader, made
-                    parts from a STEP file (imported.py: PART.imported, DFM on the file's geometry)
+                    parts from a STEP file (imported.py: PART.imported, DFM on the file's geometry), a STEP import's
+                    rebuild from first principles, checked against the STEP (rebuild.py, data/rebuild.toml)
   data/             DFM limits: materials, makers (makers.toml), JLCCNC's curated sheet limits (jlccnc.toml; no
                     maker's stock ships), Homegrown machine templates (machines.toml), factors, PEM, tools,
                     threads, bars, printers, casting; mechanics (density, E) and bridge defaults (load, processes, screws);
@@ -197,6 +198,10 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   `pressed()`; `assembly.rigid_join`): tools never write one without it, unless a side is hardware or a
   mock. A new assembly check goes in `assembly/solve.py` (`RULES`) with a passing and a firing case
   in `tests/assembly/cases.py`, and fires in `examples/assembly_problems`.
+- A STEP import (a made part or a bought component) may carry a rebuild from first principles
+  (`PART.imported(path, rebuild=fn)`, `components/<name>/rebuild.py`). The kernel uses it only when its comparison
+  with the STEP passes the limits in `data/rebuild.toml`, else the STEP, and records why; the STEP file never
+  changes. Use STEP / Use rebuild are shortcuts (`set_part_geometry`). Its tests use synthetic geometry only.
 - A cosmetic (a weld bead) is only drawn: built in the kernel (`assembly/welds.py`, its numbers in
   `data/welds.toml`), never part of a part's B-rep, DFM, mass, BOM or STEP, never an error, never pickable,
   and hidden by the view bar's Cosmetics toggle.

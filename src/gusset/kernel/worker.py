@@ -53,6 +53,10 @@ def handle(request: dict) -> dict:
 
         return inspect_parts(request["path"], request.get("split_dir"))
 
+    if op == "step_faces":
+        from ..processes.rebuild import describe_faces
+
+        return describe_faces(request["path"], solids=request.get("solids", False))
     if op == "preview_import_repair":
         from ..processes.import_repairs import preview
 

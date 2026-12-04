@@ -35,6 +35,7 @@ from ..agent.prompt import (
     compose_dispatch,
     compose_feedback,
     compose_message,
+    compose_rebuild,
     compose_shortcut,
     compose_step_import,
     compose_task_message,
@@ -346,6 +347,8 @@ class MainWindow(QMainWindow):
         self.selection_bar.mockRequested.connect(self.request_mock)
         self.process_panel.mockLockRequested.connect(self.show_lock_down)
         self.process_panel.mockReviseRequested.connect(self.revise_mock)
+        self.process_panel.geometryUseRequested.connect(self.use_geometry)
+        self.process_panel.rebuildRequested.connect(self.start_rebuild)
         self.selection_bar.mateRequested.connect(lambda: self.mate(self.mate_bar.combo.currentData()))
         self.selection_bar.askRequested.connect(lambda: self.agent.input.setFocus())
         c.bridgeProposed.connect(self._on_bridge_proposed)
@@ -379,6 +382,9 @@ class MainWindow(QMainWindow):
         auto = QSettings("Gusset", "Gusset").value("agent/auto_apply", False, type=bool)
         self.tasks_panel.auto_apply.setChecked(auto)
         c.set_auto_apply(auto)
+        # the Import STEP dialog's "Rebuild from first principles": the user's last choice
+        self.rebuild_import = QSettings("Gusset", "Gusset").value("import/rebuild", True, type=bool)
+        self._rebuild_after_import = False
         self.session.busyChanged.connect(lambda busy: self.agent.set_busy(busy, ""))
         self.session.busyChanged.connect(self._on_agent_busy)
         self.agent.sendRequested.connect(self.send_message)
@@ -1198,7 +1204,8 @@ class MainWindow(QMainWindow):
             taken = {c.name for c in service.project.components} | {p.name for p in service.project.parts}
             ready, why = self.shortcut_ready()
             dialog = ImportDialog(path, taken=taken, parent=self, prefill=prefill,
-                                  agent_available=ready, agent_reason=why)
+                                  agent_available=ready, agent_reason=why, rebuild=self.rebuild_import,
+                                  on_rebuild=self._save_import_rebuild)
             self.import_dialog = dialog
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 if staged:
@@ -1206,6 +1213,7 @@ class MainWindow(QMainWindow):
                 return
             values = dialog.values()
         values = {k: v for k, v in values.items() if k != "path"}
+        rebuild = bool(values.pop("rebuild", False))
         if values.pop("kind", None) == "made":
             if staged:  # in-app downloads never leave the bought-component path
                 Path(path).unlink(missing_ok=True)
@@ -1216,7 +1224,7 @@ class MainWindow(QMainWindow):
                 return
             source = Path(path).resolve()
             title = f"Import {source.name} as made parts"
-            if self._send_to_task(title, lambda task: compose_step_import(source, task=task)):
+            if self._send_to_task(title, lambda task: compose_step_import(source, task=task, rebuild=rebuild)):
                 self.statusBar().showMessage(f"Asked the agent to inspect {source.name}…", 8000)
             return
         ref = self.components.target_ref
@@ -1230,6 +1238,7 @@ class MainWindow(QMainWindow):
                 if staged:
                     Path(path).unlink(missing_ok=True)
 
+        self._rebuild_after_import = rebuild
         self.controller.run_async(run, busy=f"Importing {Path(path).name}…", on_done=self._on_imported)
         self.statusBar().showMessage(f"importing {Path(path).name}…", 8000)
 
@@ -1456,6 +1465,44 @@ class MainWindow(QMainWindow):
             self._on_placed(out["placed"])
         self.components.show_library_message("", error=False)
         self.statusBar().showMessage(msg, 12000)
+        rebuild, self._rebuild_after_import = self._rebuild_after_import, False
+        if rebuild and out.get("component") and not out.get("refetched"):  # the dialog's Rebuild box
+            self.start_rebuild(out["component"], background=True)
+
+    def _is_component(self, name: str) -> bool:
+        service = self.controller.service
+        return service is not None and any(c.name == name for c in service.project.components)
+
+    def start_rebuild(self, name: str, background: bool = False) -> str | None:
+        """Ask a task's agent to rebuild a STEP-imported part or component from first principles (Gusset uses the
+        rebuild only when it matches the STEP). After a bought STEP import (``background``) it is a new task and the
+        user's view stays where it is; the user's Rebuild click goes to the open task, as a shortcut does."""
+        tasks = self.controller.tasks
+        ready, why = self.shortcut_ready()
+        if tasks is None or not ready:
+            if not background:
+                self.statusBar().showMessage(why, 8000)
+            return None
+        component = self._is_component(name)
+        title = f"Rebuild {name} from first principles"
+        if not background:
+            sent = self._send_to_task(title, lambda task: compose_rebuild(name, component, task=task))
+            return self.shortcut_task() if sent else None
+        try:
+            tid = tasks.start(title, title)["id"]
+        except TaskError as exc:
+            self.statusBar().showMessage(str(exc), 8000)
+            return None
+        self.agent.add_entry("user", title, conv=tid)
+        self._send_task(tid, compose_rebuild(name, component, task=self._task(tid)), title)
+        self.statusBar().showMessage(f"{tid}: the agent is rebuilding {name} from first principles", 8000)
+        return tid
+
+    def use_geometry(self, name: str, use: str) -> bool:
+        """Use STEP / Use rebuild (a shortcut): the agent switches the part's or component's geometry."""
+        label = "the STEP" if use == "step" else "its rebuild"
+        return self.send_shortcut(f"Use {label} for {name}", "set_part_geometry", {"part": name, "use": use},
+                                  "geometry")
 
     def add_to_library(self, component: str) -> None:
         service = self.controller.service
@@ -2049,7 +2096,7 @@ class MainWindow(QMainWindow):
         tasks = self.controller.tasks
         if tasks is None or not task_id:
             return
-        if action in ("option", "material", "optdiff"):
+        if action in ("option", "material", "optdiff", "geometry"):
             self.card_action(action, task_id)
         elif action == "approve":
             self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…", on_done=self._on_task_approved)
@@ -2108,6 +2155,11 @@ class MainWindow(QMainWindow):
             material = row["materials"][k]["material"]
             self.send_shortcut(f"Make {part} from {material}", "set_material", {"part": part, "material": material},
                                "material", task_id=tid)
+        elif action == "geometry":  # the ready card's Use STEP (0) / Use rebuild (1)
+            use = "step" if k == 0 else "rebuild"
+            label = "the STEP" if use == "step" else "its rebuild"
+            self.send_shortcut(f"Use {label} for {part}", "set_part_geometry", {"part": part, "use": use},
+                               "geometry", task_id=tid)
 
     def highlight_parts(self, label: str, names: list[str]) -> None:
         """A row in Tasks was clicked: highlight every part, component and instance it touched."""
@@ -2540,6 +2592,10 @@ class MainWindow(QMainWindow):
             self.viewer.clear_highlight()
         self.statusBar().showMessage(f"Scratchpad: {view.get('label') or view['id']}", 6000)
         return True
+
+    def _save_import_rebuild(self, on: bool) -> None:
+        QSettings("Gusset", "Gusset").setValue("import/rebuild", bool(on))
+        self.rebuild_import = bool(on)
 
     def _save_auto_apply(self, on: bool) -> None:
         QSettings("Gusset", "Gusset").setValue("agent/auto_apply", bool(on))

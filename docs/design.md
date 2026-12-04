@@ -597,7 +597,34 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   `PART.imported(path, modify=fn)` passes the original solid in STEP coordinates to a build123d function
   that returns one edited solid. Gusset checks and exports that result. The agent can also replace the part
   code with a new model from its process builder. The saved STEP remains unchanged in either case.
-  The staged part diff compares the edit against the original import. DFM runs on the geometry,
+  The staged part diff compares the edit against the original import.
+- **Rebuild from first principles** (`PART.imported(path, rebuild=fn)`, `processes/rebuild.py`,
+  `data/rebuild.toml`): a STEP from another CAD program often holds spline faces where Gusset would make
+  planes, cylinders and tori, which makes measurements, DFM and Booleans less exact. So the import task's agent
+  rebuilds every made part from first principles. A rebuild does not make every Boolean reliable: a cope whose
+  bore edge lies exactly on the mating tube's OD can still defeat OCCT's Common, which is why the interference
+  check cross-checks it (`tests/geometry/test_rebuild_cope.py`). The agent works from `step_faces(part)`,
+  which lists each face's exact surface, and `rebuild()` makes the same solid in the STEP's coordinates with analytic faces, edges from their intersections and a spline only where no standard
+  surface fits (a tube cope cut square to the wall: a ruled face through exact points on both edges, extended
+  past the wall). On every build the kernel compares the rebuild with the STEP: points from a surface mesh
+  of every face of each solid (shared out by area, a minimum per face), measured exactly to the other solid's
+  faces both ways, and the two exact volumes. Within `max_deviation` (0.02 mm) and `volume_rel` (0.1 %) the part
+  uses the rebuild for the view, assembly checks, DFM, exports and quotes; otherwise, or when `rebuild()` fails,
+  it uses the STEP and records why (the farthest point and its distance). Comparisons are cached by the
+  two solids' content. `use="step"` keeps the STEP with the rebuild still in the file. The builder's
+  `summary()["imported"]["geometry"]` holds the record and the provenance says `geometry = "rebuild"` or
+  `"step"`. The process panel shows "Rebuilt · max 0.006 mm from the STEP · 1 spline face (the STEP has 2) ·
+  Use STEP", or "STEP" with the reason and Rebuild again; the tree says "· rebuilt" or "· STEP"; the ready
+  card shows the same line with a Use STEP / Use rebuild button. Use STEP and Use rebuild are shortcuts that
+  send the agent `set_part_geometry(part, "step"|"rebuild")`, one undoable step; Rebuild again asks the
+  agent to rebuild the part. A bought STEP component can carry the same rebuild:
+  `components/<name>/rebuild.py` defines `rebuild()` returning the same solids as `model.step`
+  (`component_rebuild`, one undoable step), checked the same way on every build, and component.toml's
+  `[geometry] use = "step"` keeps the STEP. The Import STEP dialog has a **Rebuild from first principles**
+  box (it remembers the user's last choice; it needs the agent). For Made it tells the import task's agent to
+  rebuild each part (unticked: keep the STEP geometry). For Bought the app starts, after the import, a task
+  whose agent rebuilds the component, without moving the user's view. A catalog component is Gusset's
+  geometry already. DFM runs on the geometry,
   since the file has no operations:
   sheet metal sorts the faces into the two skins (the ray-cast thickness is the sheet's), the cut edges
   (strips no wider than t) and the rest (`sheet.uniform_thickness`); bends are coaxial cylinder pairs

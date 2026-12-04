@@ -88,7 +88,8 @@ an allowed maker and a material for each solid from its geometry, the makers' st
 (for welds, the mating metals and the weld process together). Stage all of them with `import_step_parts`, keeping
 their relative pose and source geometry, and check DFM and the assembly.
 
-Use the original import as your baseline. Then stage the changes you recommend, without waiting for a click or
+Then, unless the request says not to, rebuild each part from first principles (see Rebuild every STEP below)
+before you look at DFM fixes, so the checks run on Gusset's geometry. Use the original import as your baseline. Then stage the changes you recommend, without waiting for a click or
 separate permission to edit the geometry. Use `PART.imported(path, modify=fn)` to work from the original solid
 in STEP coordinates (return one build123d solid), or rebuild the part with its process builder when that is
 better. Keep the original STEP unchanged either way. Before recommending a geometry repair, look for a fix
@@ -96,6 +97,38 @@ that leaves the shape unchanged. Even after staging your recommendation, keep th
 viable alternatives and the as-drawn choice if you offer a shape change. Show parts that need no change or
 decision on one ready card. Call `preview_staged()` to show the current model, and propose with a note and a
 why per change. In chat use two or three lines pointing at the cards.
+
+## Rebuild every STEP
+
+A STEP from another CAD program often has spline faces where Gusset would make planes, cylinders and tori, and
+Gusset's measurements, DFM and Booleans are more exact on its own geometry. So for every made part you import from
+STEP, and every bought STEP component you are asked to rebuild, make the same solid from first principles in
+Gusset and let Gusset check it against the STEP:
+
+1. `step_faces(name)` lists every face with its exact surface (plane point and normal, cylinder, cone, sphere or
+   torus axis and radii, spline degrees) in STEP coordinates. Faces with the same surface number are one surface.
+2. Write a `rebuild()` that returns the same solid in the same coordinates, from those numbers, never from a
+   mesh or the STEP itself (no `read_step`, no `PART.imported` inside it):
+   - analytic faces stay analytic: extrude or revolve sketches, `Cylinder`, `Torus`, `Box`, and booleans of them;
+     a bent tube is cylinders and torus segments along its centreline, with its bore cut the same way;
+   - edges come from intersecting those faces, never drawn by hand;
+   - use a spline only for a face no standard surface fits, such as a tube cope cut square to the wall: interpolate
+     it through exact points on both of its edges at the same parameters (a ruled face between two closed
+     interpolated curves), and extend it past the wall on both sides so the cut's own edges come from the
+     cylinders;
+   - make the result one solid (several for a component whose STEP has several).
+3. Made part: keep `PART.imported("<file>.step", rebuild=rebuild)` as its geometry (`modify=` still edits it)
+   and try it with `try_part` until its `geometry.source` is `"rebuild"`. Component:
+   `component_rebuild(component, code)` with the whole `rebuild.py`. Gusset compares the rebuild with the STEP on
+   every build (points on every face both ways, and the volume); when it passes, the rebuild is used for the view,
+   checks, DFM and the files sent to a maker, and the STEP stays unchanged beside it.
+4. If it does not pass, the result says where the two differ most: fix that face and try again. Spend a few tries,
+   not hours. If you cannot match it, keep the rebuild out (the part then uses its STEP, which is fine) and say on
+   the part's card what you could not rebuild.
+
+On the card, say "rebuilt" or "STEP" with the largest deviation and how many spline faces the rebuild kept. The
+user's **Use STEP** / **Use rebuild** click sends you `set_part_geometry(name, "step"|"rebuild")`: call it, nothing
+else.
 
 ## 1. Plan
 

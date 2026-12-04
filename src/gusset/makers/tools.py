@@ -320,6 +320,9 @@ class MakerToolsMixin:
         out["bbox"] = (metrics.get("bbox") or {}).get("size")
         out["volume"] = metrics.get("volume")
         out["faces"] = metrics.get("faces")
+        geometry = ((item.get("process_info") or {}).get("imported") or {}).get("geometry")
+        if geometry:
+            out["geometry"] = geometry
         return out
 
     # ------------------------------------------------------------ added makers

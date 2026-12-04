@@ -559,9 +559,21 @@ def ready_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, 
                 chips.append(f'<span style="color:{MUTE}">{_esc(m["label"])}</span>')
         if not chips and r.get("material"):
             chips.append(f'<span style="background:{ACCENT}; color:{ON_ACCENT}">&nbsp;{_esc(r["material"])}&nbsp;</span>')
+        geometry = ""
+        if r.get("geometry"):
+            from .panels import geometry_html
+
+            g = r["geometry"]
+            switch = {"rebuild": (0, "Use STEP"), "step": (1, "Use rebuild")}.get(g.get("source"))
+            if g.get("source") == "step" and g.get("rebuild") != "kept":
+                switch = None  # nothing to switch to: no rebuild, or one that does not match
+            act = ""
+            if switch and buttons and open_ and not busy:
+                act = " " + buttons(f"{task['id']}/{r['part']}/{switch[0]}", [("geometry", switch[1])])
+            geometry = f'<br><span style="font-size:11px">{geometry_html(g, links=False)}</span>{act}'
         rows.append(f'<tr><td valign="top" width="{thumb + 4}">{img}</td><td valign="top"><b>{_esc(r["part"])}</b><br>'
-                    f'<span style="color:{MUTE}; font-size:11px">{_esc(" · ".join(x for x in facts if x))}</span><br>'
-                    + " ".join(chips) + "</td></tr>")
+                    f'<span style="color:{MUTE}; font-size:11px">{_esc(" · ".join(x for x in facts if x))}</span>'
+                    f'{geometry}<br>' + " ".join(chips) + "</td></tr>")
     return (f'<table width="100%" cellspacing="0" cellpadding="6" style="margin-top:8px; border:1px solid {BORDER}; '
             f'border-left:3px solid {OK}"><tr><td><b>Ready as drawn</b> <span style="color:{MUTE}; font-size:11px">'
             f'{len(card["parts"])} part(s) · no change needed · materials their maker offers</span>'

@@ -9,6 +9,7 @@ maker comparison and quotes then work as for any other part. Mixed into ``Projec
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import tempfile
@@ -63,6 +64,61 @@ def render_part(name: str, filename: str, maker: str, cls: str, args: dict[str, 
     return "\n".join(lines)
 
 
+def _imported_call(tree: ast.AST) -> ast.Call | None:
+    """The part file's ``PART.imported(...)`` call."""
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "imported"
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "PART"):
+            return node
+    return None
+
+
+def imported_step_name(source: str) -> str | None:
+    """The STEP file a part file's ``PART.imported("<file>", ...)`` names, or None."""
+    try:
+        call = _imported_call(ast.parse(source))
+    except SyntaxError:
+        return None
+    if call is None or not call.args or not isinstance(call.args[0], ast.Constant):
+        return None
+    return str(call.args[0].value)
+
+
+def set_geometry_source(source: str, use: str) -> str:
+    """The part source with its ``PART.imported(...)`` set to use its rebuild (``use=`` removed) or the STEP
+    (``use="step"``); everything else stays as written."""
+    tree = ast.parse(source)
+    call = _imported_call(tree)
+    if call is None:
+        raise ValueError("the part is not imported from STEP (no PART.imported(...))")
+    if use == "rebuild" and not any(k.arg == "rebuild" for k in call.keywords):
+        raise ValueError("the part has no rebuild: add a rebuild() function and pass rebuild=rebuild")
+    lines = source.splitlines(keepends=True)
+    starts = [0]
+    for ln in lines:
+        starts.append(starts[-1] + len(ln))
+
+    def offset(lineno: int, col: int) -> int:
+        return starts[lineno - 1] + len(lines[lineno - 1].encode()[:col].decode(errors="ignore"))
+
+    kw = next((k for k in call.keywords if k.arg == "use"), None)
+    if use == "step":
+        if kw is not None:
+            a, b = offset(kw.value.lineno, kw.value.col_offset), offset(kw.value.end_lineno, kw.value.end_col_offset)
+            return source[:a] + '"step"' + source[b:]
+        last = [*call.args, *call.keywords][-1]  # right after the last argument, so the layout stays
+        a = offset(last.end_lineno, last.end_col_offset)
+        return source[:a] + ', use="step"' + source[a:]
+    if kw is None:
+        return source
+    args = [*call.args, *call.keywords]
+    i = args.index(kw)
+    prev = args[i - 1]
+    a = offset(prev.end_lineno, prev.end_col_offset)  # from the end of the previous argument (its comma goes too)
+    b = offset(kw.end_lineno, kw.end_col_offset)
+    return source[:a] + source[b:]
+
+
 class PartImportMixin:
     """Needs the ``ProjectService`` state (root, kernel, results, history, lock) and ``place``."""
 
@@ -83,6 +139,124 @@ class PartImportMixin:
             return self.kernel.inspect_step_parts(path, split_dir)
         except Exception as exc:
             raise self._error(f"{path.name} could not be read as made parts: {exc}") from exc
+
+    def _step_component(self, name: str):
+        """The bought component ``name`` that comes from a STEP file (not the catalog), or None."""
+        from .project import load_project
+
+        comp = next((c for c in load_project(self.root).components if c.name == name), None)
+        if comp is None:
+            return None
+        if comp.source is not None and comp.source.library is not None:
+            raise self._error(f"{name} is a catalog component: Gusset's generator already makes its geometry")
+        if not comp.model_path.is_file():
+            raise self._error(f"{name} has no model.step on this machine")
+        return comp
+
+    def step_faces(self, part: str) -> dict[str, Any]:
+        """Every face of a STEP-imported part's or component's solids with its exact surface, for rebuilding it
+        from first principles."""
+        path = self.root / "parts" / f"{Path(part).stem}.py"
+        if path.is_file():
+            name = imported_step_name(path.read_text(encoding="utf-8"))
+            if not name:
+                raise self._error(f"{part} is not imported from STEP (no PART.imported(...))")
+            step, solids, out = (path.parent / name).resolve(), False, {"part": path.stem}
+        else:
+            comp = self._step_component(part)
+            if comp is None:
+                raise self._error(f"no part or bought component named {part!r}")
+            step, solids, out = comp.model_path, True, {"component": comp.name}
+        if not step.is_file():
+            raise self._error(f"{part}'s STEP file {step.name} is missing")
+        try:
+            return {**out, **self.kernel.step_faces(step, solids)}
+        except Exception as exc:
+            raise self._error(f"{step.name} could not be read: {exc}") from exc
+
+    def _geometry_result(self, name: str) -> dict[str, Any]:
+        item = self.results.get(name) or {}
+        return (item.get("geometry") or ((item.get("process_info") or {}).get("imported") or {}).get("geometry")
+                or {})
+
+    def set_part_geometry(self, part: str, use: str) -> dict[str, Any]:
+        """Use a STEP-imported part's or component's rebuild (``use="rebuild"``) or its STEP (``"step"``): one
+        undoable step (a part's ``PART.imported(..., use=...)``, a component's ``[geometry] use``), then rebuilds.
+        The rebuild is used only when it matches the STEP."""
+        if use not in ("rebuild", "step"):
+            raise self._error('use is "rebuild" or "step"')
+        name = Path(part).stem
+        before = ((self.results.get(name) or {}).get("provenance") or {}).get("geometry")
+        path = self.root / "parts" / f"{name}.py"
+        if path.is_file():
+            old = path.read_text(encoding="utf-8")
+            try:
+                new = set_geometry_source(old, use)
+            except (ValueError, SyntaxError) as exc:
+                raise self._error(f"cannot set the geometry of {name}: {exc}") from exc
+            rel, kind = f"parts/{name}.py", "part"
+            if new != old:
+                self._check(new, name)
+        else:
+            from .catalog import component_file
+
+            comp = self._step_component(name)
+            if comp is None:
+                raise self._error(f"no part or bought component named {part!r}")
+            if use == "rebuild" and not (comp.path / "rebuild.py").is_file():
+                raise self._error(f"{name} has no rebuild: write one with component_rebuild")
+            old = (comp.path / "component.toml").read_text(encoding="utf-8")
+            doc = component_file.load(old)
+            doc.pop("geometry", None)
+            if use == "step":
+                doc["geometry"] = {"use": "step"}
+            new = component_file.render(doc) if use == "step" or "geometry" in component_file.load(old) else old
+            rel, kind = f"components/{name}/component.toml", "component"
+        out: dict[str, Any] = {"name": name, "use": use, "changed": new != old}
+        if new != old:
+            label = "its rebuild" if use == "rebuild" else "the STEP"
+            with self._lock:
+                with self.history.transaction(f"geometry of {name}: {label}", kind=kind) as tx:
+                    tx.write(rel, new)
+                if kind == "part":
+                    self.regen([name])
+                else:
+                    self.regen([], components=[name])
+        geometry = self._geometry_result(name)
+        out.update(previous=before, geometry=geometry)
+        if use == "rebuild" and geometry.get("source") != "rebuild":
+            out["note"] = f"it still uses the STEP: {geometry.get('reason') or 'the rebuild did not match'}"
+        return out
+
+    def component_rebuild(self, component: str, code: str | None = None) -> dict[str, Any]:
+        """Write a bought STEP component's ``rebuild.py`` (code defining ``rebuild()``, which returns the same solids
+        as model.step from first principles in its coordinates), or remove it (no code): one undoable step, then
+        the component is rebuilt and compared with its STEP. The STEP stays unchanged."""
+        comp = self._step_component(component)
+        if comp is None:
+            raise self._error(f"no bought component named {component!r} (a made part's rebuild goes in its file)")
+        rel = f"components/{comp.name}/rebuild.py"
+        if code is not None and code.strip():
+            import ast as _ast
+
+            try:
+                tree = _ast.parse(code, filename=rel)
+            except SyntaxError as exc:
+                raise self._error(f"{rel}: syntax error at line {exc.lineno}: {exc.msg}") from exc
+            if not any(isinstance(n, _ast.FunctionDef) and n.name == "rebuild" for n in tree.body):
+                raise self._error(f"{rel} must define rebuild() returning the rebuilt solid(s)")
+        with self._lock:
+            with self.history.transaction(f"rebuild of {comp.name}", kind="component") as tx:
+                if code is not None and code.strip():
+                    tx.write(rel, code if code.endswith("\n") else code + "\n")
+                elif (comp.path / "rebuild.py").is_file():
+                    tx.delete(rel)
+            self.regen([], components=[comp.name])
+        item = self.results.get(comp.name) or {}
+        out = {"component": comp.name, "ok": bool(item.get("ok")), "geometry": self._geometry_result(comp.name)}
+        if item.get("error"):
+            out["error"] = item["error"]
+        return out
 
     def inspect_step_parts(self, path: str) -> dict[str, Any]:
         """Identify and measure every solid of a local STEP file without staging project changes."""

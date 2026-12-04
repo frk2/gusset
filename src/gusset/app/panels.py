@@ -45,11 +45,12 @@ def provenance_detail(prov: dict[str, Any]) -> str:
             vendor = {"mcmaster": "McMaster"}.get(order.get("vendor", ""), order.get("vendor", ""))
             return f"{text} · order: {vendor} \"{hint}\"" if hint else text
         pn = prov.get("part_number")
+        rebuilt = " · rebuilt" if prov.get("geometry") == "rebuild" else ""
         if prov.get("vendor") == "mcmaster":
-            return f"McMaster {pn} · your download, this project only"
+            return f"McMaster {pn} · your download, this project only{rebuilt}"
         if prov.get("vendor") == "own":
-            return "own part · STEP"
-        return f"{prov.get('vendor')} {pn} · STEP" if pn else f"{prov.get('vendor')} · STEP"
+            return f"own part · STEP{rebuilt}"
+        return (f"{prov.get('vendor')} {pn} · STEP" if pn else f"{prov.get('vendor')} · STEP") + rebuilt
     maker = prov.get("maker_name") or prov.get("maker")
     text = _made_detail(prov)
     return f"{maker} · {text}" if maker else text
@@ -73,7 +74,52 @@ def maker_chip_html(prov: dict[str, Any], link: bool = False) -> str:
 
 def _made_detail(prov: dict[str, Any]) -> str:
     text = _made_process_detail(prov)
-    return f"{text} · from {prov['imported']}" if prov.get("imported") else text
+    if not prov.get("imported"):
+        return text
+    how = "rebuilt" if prov.get("geometry") == "rebuild" else "STEP"
+    return f"{text} · from {prov['imported']} · {how}"
+
+
+def item_geometry(item: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A STEP-imported part's or component's geometry record (``processes/rebuild.choose``), or None."""
+    if not item:
+        return None
+    imp = (item.get("process_info") or {}).get("imported")
+    if isinstance(imp, dict):
+        return imp.get("geometry") or {"source": "step", "rebuild": None}
+    if item.get("geometry"):
+        return item["geometry"]
+    prov = item.get("provenance") or {}
+    if prov.get("kind") == "bought" and not prov.get("library") and item.get("ok"):
+        return {"source": "step", "rebuild": None}
+    return None
+
+
+def geometry_html(geometry: dict[str, Any] | None, links: bool = True) -> str:
+    """One line on where an imported part's geometry comes from: its rebuild (how far from the STEP, how many
+    spline faces it kept) or the STEP (and why), with the switch back (``geometry:step`` / ``geometry:rebuild``)
+    or ``geometry:again`` to ask the agent for a rebuild."""
+    if not geometry:
+        return ""
+
+    def link(href: str, text: str) -> str:
+        return f'&nbsp;&nbsp;<a href="{href}">{html.escape(text)}</a>' if links else ""
+
+    g = geometry
+    if g.get("source") == "rebuild":
+        splines = g.get("spline_faces_rebuild", 0)
+        text = (f'<span style="color:{OK}; font-weight:700">Rebuilt</span> · max {g.get("max_deviation", 0):.3f} mm '
+                f'from the STEP · {splines} spline face{"" if splines == 1 else "s"} '
+                f'(the STEP has {g.get("spline_faces_step", 0)})')
+        return text + link("geometry:step", "Use STEP")
+    head = f'<span style="color:{MUTE}; font-weight:700">STEP</span>'
+    if g.get("rebuild") == "kept":
+        return f"{head} · chosen; the rebuild stays in the file" + link("geometry:rebuild", "Use rebuild")
+    if g.get("rebuild") in ("checked", "failed"):
+        why = html.escape(g.get("reason") or "the rebuild does not match")
+        return f'{head} · <span style="color:{AMBER}">rebuild not used: {why}</span>' + link("geometry:again",
+                                                                                              "Rebuild again")
+    return f"{head} · not rebuilt" + link("geometry:again", "Rebuild from first principles")
 
 
 def _made_process_detail(prov: dict[str, Any]) -> str:
@@ -490,6 +536,8 @@ class DfmPanel(QWidget):
     mockLockRequested = Signal(str)  # a mock part to lock down (to a bought component or a made part)
     mockReviseRequested = Signal(str)  # a mock part to ask the agent to change
     stockRefreshRequested = Signal(str)  # a maker whose stock is not downloaded: Refresh
+    geometryUseRequested = Signal(str, str)  # an imported part or component, "step" or "rebuild"
+    rebuildRequested = Signal(str)  # an imported part or component to rebuild from first principles
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -558,6 +606,9 @@ class DfmPanel(QWidget):
                      + ("" if m.get("valid") else " · <b>not a valid solid</b>"))
             info = process_info_line(prov, item.get("process_info") or {})
             lines.append(f'<span style="color:{MUTE}">{html.escape(info + " · ") if info else ""}{facts}</span>')
+            geometry = geometry_html(item_geometry(item))
+            if geometry:
+                lines.append(geometry)
             summary = item.get("dfm_summary")
             if summary is not None:
                 lines.append(self._summary_html(summary))
@@ -656,6 +707,10 @@ class DfmPanel(QWidget):
             self.mockLockRequested.emit(self.item["name"])
         elif href == "mock:revise" and self.item is not None:
             self.mockReviseRequested.emit(self.item["name"])
+        elif href in ("geometry:step", "geometry:rebuild") and self.item is not None:
+            self.geometryUseRequested.emit(self.item["name"], href.split(":", 1)[1])
+        elif href == "geometry:again" and self.item is not None:
+            self.rebuildRequested.emit(self.item["name"])
         elif href.startswith("stock:refresh:"):
             self.stockRefreshRequested.emit(href.split(":", 2)[2])
 

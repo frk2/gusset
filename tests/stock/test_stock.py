@@ -132,6 +132,76 @@ def test_fabworks_stock_is_available_to_materials_and_comparison(maker_dir, demo
     assert row["verdict"] == "check" and "straight tube only (no bending)" in row["notes"]
 
 
+def test_sendcutsend_upgrades_old_stock_even_when_upstream_is_unchanged(maker_dir, server):
+    catalog_path = "/sendcutsend-catalog.json"
+    full = server.scs[catalog_path]
+    catalog = json.loads(full)
+    catalog["materials"] = [m for m in catalog["materials"] if m["group"] == "Metals"]
+    server.scs[catalog_path] = json.dumps(catalog).encode()
+    assert stock.refresh("sendcutsend")["sheet"] == 2
+    old = stock.stock_path("sendcutsend").read_bytes()
+    meta = stock.read_meta("sendcutsend")
+    del meta["cache_version"]  # metadata written before converter versions existed
+    stock._write_meta("sendcutsend", meta)
+    server.scs[catalog_path] = full  # same Last-Modified as the old cache
+    assert "sendcutsend" in stock.due()
+    assert "sendcutsend" not in stock.due(max_age_days=0)
+    server.down.add("sendcutsend")
+    with pytest.raises(stock.StockError, match="503"):
+        stock.refresh("sendcutsend")
+    assert stock.stock_path("sendcutsend").read_bytes() == old
+    assert "sendcutsend" in stock.due()
+    server.down.remove("sendcutsend")
+    server.requests.clear()
+    out = stock.refresh("sendcutsend")
+    assert out["changed"] and out["sheet"] == 9
+    assert all("If-Modified-Since" not in req["headers"] for req in server.requests)
+    assert stock.refresh("sendcutsend")["result"] == "not modified"
+
+
+def test_sendcutsend_nonmetal_sheets_discoverable_and_buildable(maker_dir, demo_project):
+    from gusset.kernel.client import KernelClient
+    from gusset.makers.compare import compare
+    from gusset.service import ProjectService
+
+    stock.refresh("sendcutsend")
+    # Both parts are valid CAD; only the flat one is manufacturable at this gauge.
+    source = '''from build123d import Rectangle
+from gusset import SheetMetal, made
+PART = made(by="sendcutsend", process=SheetMetal(material="SendCutSend Acrylic", thickness=2.9972))
+b = PART.builder()
+base = b.base_flange(Rectangle(60, 40))
+'''
+    parts = demo_project / "parts"
+    (parts / "acrylic_flat.py").write_text(source + "result = b.part()\n", encoding="utf-8")
+    bent = source + 'b.edge_flange(base, "-x", length=30)\nresult = b.part()\n'
+    (parts / "acrylic_bent.py").write_text(bent, encoding="utf-8")
+    with KernelClient() as kernel:
+        svc = ProjectService(demo_project, kernel)
+        offered = {m["name"]: m for m in svc.materials(process="sheet_metal", maker="sendcutsend")["materials"]}
+        for name, family, method in (
+            ("SendCutSend Acrylic", "plastic", "CO2 Laser"),
+            ("SendCutSend G10", "composite", "Waterjet"),
+            ("SendCutSend MDF", "wood", "CNC Router"),
+            ("SendCutSend Nitrile", "rubber", "CO2 Laser"),
+            ("Delrin", "plastic", "CNC Router"),
+        ):
+            assert offered[name]["family"] == family
+            assert offered[name]["sheet"][0]["cutting_process"] == method and not offered[name]["sheet"][0]["bend"]
+        machined = svc.materials(process="machined", maker="sendcutsend")["materials"]
+        assert {m["name"] for m in machined} == {"6061-T6"}
+        [pc] = offered["SendCutSend Clear Polycarbonate"]["sheet"]
+        assert pc["bend"] and pc["radius"] == 1.27 and pc["k"] == 0.38
+        assert data.sheet_limits("SendCutSend Clear Polycarbonate", 3.81, "sendcutsend")["max_angle"] == 85
+        [row] = compare("sheet_metal", "SendCutSend Acrylic", allowed=["sendcutsend"], thickness=2.9972)
+        assert row["verdict"] == "check" and "flat only" in row["notes"][0]
+        svc.regen(parts=["acrylic_flat", "acrylic_bent"])
+        assert not [f for f in svc.results["acrylic_flat"]["dfm"] if f["severity"] == "error"]
+        assert "sheet.bendable" in {f["rule"] for f in svc.results["acrylic_bent"]["dfm"]}
+        out = svc.quote_files("acrylic_flat")
+        assert sorted(f["name"] for f in out["files"]) == ["acrylic_flat-flat.dxf", "acrylic_flat.step"]
+
+
 def test_fabworks_refreshes_both_feeds_if_only_one_changed(maker_dir, server):
     stock.refresh("fabworks")
     assert stock.refresh("fabworks")["result"] == "not modified"

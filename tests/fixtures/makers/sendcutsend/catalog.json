@@ -2,5 +2,12 @@
  "materials": [
   {"sku": "ALU-063", "name": "5052 H32 Aluminum", "category": "Aluminum", "group": "Metals", "form": "sheet", "grade": "5052 H32 Aluminum", "thickness": "0.063", "cutting_process": "Fiber Laser", "min_part_size": "0.4 x 0.25", "max_instant_pricing_part_size": "60 x 40", "max_custom_quote_part_size": "100 x 50", "available_services": ["bending", "tapping"]},
   {"sku": "CRS-059", "name": "A36/1008 Mild Steel", "category": "Steel", "group": "Metals", "form": "sheet", "grade": "A36/1008 Mild Steel", "thickness": "0.059", "cutting_process": "Fiber Laser", "min_part_size": "0.4 x 0.25", "max_instant_pricing_part_size": "60 x 40", "max_custom_quote_part_size": "100 x 50", "available_services": ["bending"]},
-  {"sku": "ACR-118", "name": "Acrylic", "category": "Acrylic", "group": "Plastics", "form": "sheet", "thickness": "0.118"}
+  {"sku": "ACR-118", "name": "Acrylic", "category": "Acrylic", "group": "Plastics", "form": "sheet", "thickness": "0.118", "cutting_process": "CO2 Laser"},
+  {"sku": "ACR-BK-118", "name": "Black Acrylic", "category": "Acrylic", "group": "Plastics", "form": "sheet", "thickness": "0.118", "cutting_process": "CO2 Laser"},
+  {"sku": "POM-200", "name": "Delrin", "category": "Delrin (Acetal)", "group": "Plastics", "form": "sheet", "thickness": "0.200", "cutting_process": "CNC Router", "available_services": ["tapping", "countersinking"]},
+  {"sku": "PC-150", "name": "Clear Polycarbonate", "category": "Polycarbonate", "group": "Plastics", "form": "sheet", "thickness": "0.150", "cutting_process": "CNC Router", "available_services": ["bending"]},
+  {"sku": "GLASS-140", "name": "G10", "category": "Fiberglass", "group": "Composites", "form": "sheet", "thickness": "0.140", "cutting_process": "Waterjet"},
+  {"sku": "WOOD-160", "name": "MDF", "category": "MDF", "group": "Wood and MDF", "form": "sheet", "thickness": "0.160", "cutting_process": "CNC Router"},
+  {"sku": "RUB-130", "name": "Nitrile", "category": "Nitrile", "group": "Rubber and Gasket", "form": "sheet", "thickness": "0.130", "cutting_process": "CO2 Laser"},
+  {"sku": "ALU-BLOCK", "name": "6061 T6 Aluminum", "category": "Aluminum", "group": "Metals", "form": "billet", "cutting_process": "CNC Machining"}
  ]}

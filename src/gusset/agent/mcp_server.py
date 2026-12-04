@@ -396,7 +396,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         join: {"kind": "fastened", "screws": [screw instances]} (screws placed with fasten, each into a nut
         or a tapped hole; fasten adds its screw to the joint, so start with "fastened"), {"kind":
         "clamped", "clamps": [the instance(s) that clamp; a coupler or collar may clamp itself]}, {"kind":
-        "welded", "edge": "inst/edge/<n>" (where the weld runs, along where the two meet)} or "pressed"
+        "welded", "edge": "inst/edge/<n>" (where the weld runs, along where the two meet), "process": "mig" or "tig"
+        (optional: how the viewer draws the bead; by default from the materials)} or "pressed"
         (a press-in part: bearing, bushing, PEM, insert). A nut, washer or set screw on a side, or a mock
         part, needs none. Returns the assembly with DOF and checks."""
         return call("add_joint", type=type, a=a, b=b, name=name, angle=angle, position=position, angles=angles,

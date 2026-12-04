@@ -92,6 +92,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     settings (keyring), McMaster-Carr (mcmaster.py, API client mcmaster_api.py), tools.py
   assembly/         assembly.py model (model.py), joint frames (frames.py, library.py), pose math (pose.py),
                     solver and checks (solve.py, kernel only), how a rigid joint is held (joins.py, data/joins.toml),
+                    weld beads, a cosmetic mesh per welded joint (welds.py, kernel only, data/welds.toml),
                     file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
   topology.py       selection references (component, topology, index, geometry)
@@ -104,7 +105,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes, studio lighting, quality tiers and the shadow ground in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
-                    mode for a part or a whole task (diff_view.py), markup (markup.py), in-app vendor browser
+                    mode for a part or a whole task (diff_view.py), markup (markup.py), cosmetics the viewer draws
+                    that are not parts, such as weld beads (cosmetics.py; the view bar's Cosmetics toggle), in-app vendor browser
                     (Qt WebEngine) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,
@@ -193,6 +195,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   `pressed()`; `assembly.rigid_join`): tools never write one without it, unless a side is hardware or a
   mock. A new assembly check goes in `assembly/solve.py` (`RULES`) with a passing and a firing case
   in `tests/assembly/cases.py`, and fires in `examples/assembly_problems`.
+- A cosmetic (a weld bead) is only drawn: built in the kernel (`assembly/welds.py`, its numbers in
+  `data/welds.toml`), never part of a part's B-rep, DFM, mass, BOM or STEP, never an error, never pickable,
+  and hidden by the view bar's Cosmetics toggle.
 - Every change to a project's files goes through `ProjectService.history` (a transaction is one
   undoable step); never write project files directly from a tool.
 - In the app, an agent change is a task (`tasks.py`): the agent's tools work on the open task's sandbox,

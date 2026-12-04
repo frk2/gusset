@@ -78,7 +78,7 @@ class Process:
 
 @dataclass(frozen=True)
 class SheetMetal(Process):
-    """Bent sheet metal: uniform thickness, flat blank plus bends."""
+    """Uniform-thickness stock: cut a flat blank, with optional bends where the maker offers them."""
 
     tag: ClassVar[str] = "SHEET"
     kind: ClassVar[str] = "sheet_metal"

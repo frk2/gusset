@@ -13,6 +13,7 @@ import tomllib
 from importlib import resources
 from typing import Any
 
+from ..processes import data as data_files
 from .model import JOIN_KINDS
 
 JOIN_HINT = ("fastened(screws...) (screws placed with fasten, into a nut or a tapped hole), clamped(parts...) "
@@ -127,6 +128,13 @@ def normalize(join: Any) -> dict[str, Any] | None:
         if edge is None:
             raise ValueError("a welded join needs the weld's edge: {\"kind\": \"welded\", \"edge\": \"part/edge/<n>\"}")
         out["edge"] = edge
+        process = join.get("process")
+        if process is not None:
+            known = tuple(data_files.load("welds")["process"])
+            if process not in known:
+                raise ValueError(f"a weld's process is one of {', '.join(known)} (or leave it out: the materials "
+                                 f"choose), got {process!r}")
+            out["process"] = process
     return out
 
 

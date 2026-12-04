@@ -315,7 +315,8 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
                     continue
             if process in (None, "sheet_metal") and sheet:
                 entry["sheet"] = [{k: r[k] for k in ("t", "label", "bend", "radius", "k", "flange", "min_hole",
-                                                     "hole_to_bend", "maker") if r.get(k) is not None} for r in sheet]
+                                                     "hole_to_bend", "cutting_process", "maker")
+                                   if r.get(k) is not None} for r in sheet]
             if process in (None, "tube") and tube:
                 entry["tube"] = [{k: r[k] for k in ("shape", "size", "wall", "label", "bends", "max_length", "maker")
                                   if r.get(k) is not None} for r in tube]

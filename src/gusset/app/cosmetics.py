@@ -1,0 +1,108 @@
+"""Cosmetics: what the viewer draws that is not a part (weld beads). OCP and numpy only, no kernel code.
+
+The kernel builds each weld's mesh (``assembly/welds.py``) and the assembly result lists them in
+``cosmetics``. Here each becomes three coloured triangle meshes in its component's coordinates: the bead, with
+its own roughness, and a heat-affected zone on each part, with that part's finish so its outer edge disappears
+into the part. They are never pickable, follow their component when it moves, are hidden in a diff, and the view
+bar's Cosmetics button hides them all.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ..processes import data
+from . import look
+
+
+def ramp(w: np.ndarray, stops: list, base_b, base_a) -> np.ndarray:
+    """Linear RGB at each across-coordinate ``w`` from a tint's stops; "base" is the part on that side's finish
+    colour (``base_b`` below the bead's middle, ``base_a`` above)."""
+    ws = np.array([float(s[0]) for s in stops])
+    cs = np.array([(base_b if s[0] < 0.5 else base_a) if s[1] == "base" else s[1] for s in stops], float)
+    return np.stack([np.interp(w, ws, cs[:, k]) for k in range(3)], axis=-1)
+
+
+def _packed(rgb: np.ndarray) -> np.ndarray:
+    """Colours as OCCT's signed 32-bit ABGR integers (it reads the bytes as linear RGB)."""
+    c8 = np.clip(np.round(rgb * 255), 0, 255).astype(np.int64)
+    v = (255 << 24) | (c8[..., 2] << 16) | (c8[..., 1] << 8) | c8[..., 0]
+    return (v - (1 << 32)).astype(np.int64)
+
+
+def triangulation(V: np.ndarray, N: np.ndarray, closed: bool):
+    """A Poly_Triangulation of a grid of points (sections x columns), its rows joined round when ``closed``."""
+    from OCP.gp import gp_Dir, gp_Pnt
+    from OCP.Poly import Poly_Triangle, Poly_Triangulation
+
+    n, m, _ = V.shape
+    rows = n if closed else n - 1
+    tri = Poly_Triangulation(n * m, 2 * rows * (m - 1), False, True)
+    flat_v = V.reshape(-1, 3).astype(float).tolist()
+    flat_n = N.reshape(-1, 3).astype(float)
+    flat_n /= np.maximum(np.linalg.norm(flat_n, axis=1, keepdims=True), 1e-12)
+    for k, ((x, y, z), (nx, ny, nz)) in enumerate(zip(flat_v, flat_n.tolist(), strict=True), start=1):
+        tri.SetNode(k, gp_Pnt(x, y, z))
+        tri.SetNormal(k, gp_Dir(nx, ny, nz))
+    k = 1
+    for i in range(rows):
+        i2 = (i + 1) % n
+        for j in range(m - 1):
+            a, b, c, d = i * m + j + 1, i2 * m + j + 1, i2 * m + j + 2, i * m + j + 2
+            tri.SetTriangle(k, Poly_Triangle(a, b, c))
+            tri.SetTriangle(k + 1, Poly_Triangle(a, c, d))
+            k += 2
+    return tri
+
+
+def colored(V: np.ndarray, N: np.ndarray, rgb: np.ndarray, closed: bool, finish: dict[str, Any], layer: int):
+    """An AIS_Triangulation of the grid with a colour per point and a white material of ``finish``'s
+    metallic and roughness (the colours are the vertex colours)."""
+    from OCP.AIS import AIS_Triangulation
+    from OCP.Aspect import Aspect_POM_Fill
+    from OCP.collections import HArray1_int
+
+    tri = triangulation(V, N, closed)
+    packed = _packed(rgb).reshape(-1).tolist()
+    cols = HArray1_int(1, len(packed))
+    for k, v in enumerate(packed, start=1):
+        cols.SetValue(k, int(v))
+    ais = AIS_Triangulation(tri)
+    ais.SetColors(cols)
+    ais.SetMaterial(look.material({"color": [1.0, 1.0, 1.0], "metallic": float(finish.get("metallic", 1.0)),
+                                   "roughness": float(finish.get("roughness", 0.4))}))
+    # in front of the part's faces it lies on; two welds' overlapping zones at different depths
+    ais.SetPolygonOffsets(Aspect_POM_Fill, -1.0, -2.0 - 2.0 * layer)
+    return ais
+
+
+def weld_presentations(spec: dict[str, Any], prov_a: dict[str, Any], prov_b: dict[str, Any]) -> list:
+    """The bead and both heat-affected zones of a weld (``assembly.welds.build``'s entry): AIS objects in the
+    weld edge component's coordinates. ``prov_a`` is that component's provenance, ``prov_b`` the other's."""
+    with np.load(Path(spec["mesh"])) as d:
+        V, N, w = d["V"].astype(float), d["N"].astype(float), d["w"].astype(float)
+        closed, K, ring = bool(d["closed"]), int(d["K"]), int(d["ring"])
+        toe_b, toe_a = d["toe_n_b"].astype(float), d["toe_n_a"].astype(float)
+    cfg = data.load("welds")
+    finish_a, finish_b = look.finish(prov_a), look.finish(prov_b)
+    stops = cfg["tint"].get(spec.get("tint") or "", cfg["tint"][spec.get("process", "mig")])["stops"]
+    rgb = ramp(w, stops, finish_b["color"], finish_a["color"])[None, :, :].repeat(len(V), 0)
+    layer = int(spec.get("layer", 0))
+    bead = slice(K, K + ring)
+    out = [colored(V[:, bead], N[:, bead], rgb[:, bead], closed,
+                   {"metallic": 1.0, "roughness": spec.get("roughness", 0.4)}, layer)]
+    # each zone runs from the bead's toe, where it takes the part's normal, out onto the part
+    nb = np.concatenate([N[:, :K], toe_b[:, None, :]], axis=1)
+    na = np.concatenate([toe_a[:, None, :], N[:, K + ring:]], axis=1)
+    if K:
+        out.append(colored(V[:, :K + 1], nb, rgb[:, :K + 1], closed, finish_b, layer))
+        out.append(colored(V[:, K + ring - 1:], na, rgb[:, K + ring - 1:], closed, finish_a, layer))
+    return out
+
+
+def welds(cosmetics: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """The welds an assembly result's ``cosmetics`` can draw (built, with a mesh file)."""
+    return [c for c in cosmetics or [] if c.get("kind") == "weld" and c.get("mesh") and not c.get("error")]

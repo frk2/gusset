@@ -190,6 +190,7 @@ def style_sheet(theme: Theme | None = None) -> str:
 
 
 STYLE = style_sheet()
+SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld beads)
 
 
 class MainWindow(QMainWindow):
@@ -517,6 +518,14 @@ class MainWindow(QMainWindow):
         self.glyph_button.setToolTip("Draw each joint's axis and frame")
         self.glyph_button.toggled.connect(lambda on: self.viewer.core and self.viewer.core.set_glyphs_visible(on))
         layout.addWidget(self.glyph_button)
+        self.cosmetics_button = QToolButton(text="Cosmetics", checkable=True)
+        self.cosmetics_button.setObjectName("cosmetics_toggle")
+        self.cosmetics_button.setToolTip("Draw cosmetics: weld beads on welded joints (only drawn: never part of a "
+                                         "part, its checks or its STEP) (Ctrl+Shift+W)")
+        self.cosmetics_button.setShortcut(QKeySequence("Ctrl+Shift+W"))
+        self.cosmetics_button.setChecked(QSettings("Gusset", "Gusset").value(SETTING_COSMETICS, True, type=bool))
+        self.cosmetics_button.toggled.connect(self.set_cosmetics_visible)
+        layout.addWidget(self.cosmetics_button)
         layout.addSpacing(10)
         self.markup_button = QToolButton(text="✎ Mark up")
         self.markup_button.setObjectName("markupButton")
@@ -532,6 +541,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.versions_button)
         layout.addStretch(1)
         return bar
+
+    def set_cosmetics_visible(self, on: bool) -> None:
+        """Show or hide every cosmetic (weld beads); remembered across sessions."""
+        QSettings("Gusset", "Gusset").setValue(SETTING_COSMETICS, bool(on))
+        if self.viewer.core is not None:
+            self.viewer.core.set_cosmetics_visible(on)
 
     # ---------------------------------------------------------------- project
     def open_project(self, root: str | Path) -> None:
@@ -803,6 +818,7 @@ class MainWindow(QMainWindow):
         core = self.viewer.core
         if core is not None:
             core.set_glyphs_visible(self.glyph_button.isChecked())
+            core.set_cosmetics_visible(self.cosmetics_button.isChecked())
         info = core.gl_info() if core else {}
         self.gl_label.setText(f"  {info.get('GLdevice', 'OpenGL')} · GL {info.get('GLversion', '?').split(' ')[0]}  ")
         self.gl_info = info
@@ -1604,6 +1620,7 @@ class MainWindow(QMainWindow):
                  if not (i.placement is None and i.name in hidden)]
         self.viewer.set_items(items, fit=fit)
         self.viewer.set_joints((self.assembly or {}).get("joints", []) if (self.assembly or {}).get("ok") else [])
+        self.viewer.set_cosmetics((self.assembly or {}).get("cosmetics", []) if (self.assembly or {}).get("ok") else [])
         self.last_highlight = None
 
     def set_flat_view(self, on: bool, name: str | None = None) -> None:

@@ -1,0 +1,93 @@
+# Weld beads the viewer draws on welded joints: a cosmetic, never part of a part's geometry, DFM, mass or
+# STEP export (assembly/welds.py builds the mesh in the kernel, app/cosmetics.py draws it).
+#
+# Each rigid joint held by welded(edge(...)) gets a fillet-weld bead along its edge, between its two components
+# at the solved pose, with ripples and a heat-affected zone (temper colours) on both parts. The process is the
+# join's (welded(edge(...), process="tig")), or chosen from the two parts' materials below.
+
+[choose]
+default = "mig"
+# TIG when either part is one of these material families (materials.toml) or materials (canonical names)
+tig_families = ["aluminum", "stainless"]
+tig_materials = ["4130 steel"]
+
+# One table per weld process. Sizes in mm.
+#   leg               the fillet's leg along each part when no part gives a wall or sheet thickness
+#   leg_per_thickness leg = this x the thinner part's tube wall or sheet thickness, within leg_min..leg_max
+#   pitch             ripple spacing along the weld
+#   ripple            ripple height, as a share of the leg
+#   crown             the bead's face: 0.5 is flat (a mitre), more is convex
+#   roughness         the bead's PBR roughness (its colours come from its tint below)
+#   haz               heat-affected zone width on each part, x leg
+[process.mig]
+label = "MIG"
+leg = 4.0
+leg_per_thickness = 1.2
+leg_min = 2.0
+leg_max = 8.0
+pitch = 2.4
+ripple = 0.07
+crown = 0.74
+roughness = 0.42
+haz = 1.8
+
+[process.tig]
+label = "TIG"
+leg = 3.2
+leg_per_thickness = 1.0
+leg_min = 1.5
+leg_max = 6.0
+pitch = 1.5
+ripple = 0.05
+crown = 0.66
+roughness = 0.30
+haz = 1.8
+
+# Colours across the weld, linear RGB, by w: 0 is the toe on the part the weld edge is not on, 1 the toe on the
+# part it is on; below 0 and above 1 is the heat-affected zone out to -1 and 2. "base" is that part's own
+# finish colour (appearance.toml), so the zone fades into the part. A tint is chosen as "<process>_<family>"
+# (the weld edge part's material family), else "<process>". Temper colours run hottest next to the weld (dark
+# blue-grey) to coolest (straw), then bare metal.
+[tint.mig]
+stops = [
+    [-1.0, "base"], [-0.6, "base"], [-0.35, [0.36, 0.30, 0.24]], [-0.12, [0.16, 0.17, 0.20]],
+    [0.0, [0.20, 0.20, 0.22]], [0.5, [0.34, 0.34, 0.35]], [1.0, [0.20, 0.20, 0.22]],
+    [1.12, [0.16, 0.17, 0.20]], [1.35, [0.36, 0.30, 0.24]], [1.6, "base"], [2.0, "base"],
+]
+
+[tint.tig]
+stops = [
+    [-1.0, "base"], [-0.72, "base"], [-0.55, [0.78, 0.66, 0.40]], [-0.40, [0.60, 0.38, 0.20]],
+    [-0.27, [0.38, 0.22, 0.42]], [-0.14, [0.22, 0.30, 0.58]], [-0.02, [0.34, 0.36, 0.40]],
+    [0.0, [0.62, 0.58, 0.50]], [0.25, [0.78, 0.70, 0.52]], [0.5, [0.80, 0.78, 0.74]], [0.75, [0.78, 0.70, 0.52]],
+    [1.0, [0.62, 0.58, 0.50]], [1.02, [0.34, 0.36, 0.40]], [1.14, [0.22, 0.30, 0.58]],
+    [1.27, [0.38, 0.22, 0.42]], [1.40, [0.60, 0.38, 0.20]], [1.55, [0.78, 0.66, 0.40]], [1.72, "base"],
+    [2.0, "base"],
+]
+
+# Aluminium (no temper colours): a satin bead a shade darker than the part, a frosted band (TIG's AC cleaning
+# zone) and a thin soot line at its edge
+[tint.tig_aluminum]
+stops = [
+    [-1.0, "base"], [-0.62, "base"], [-0.5, [0.50, 0.50, 0.51]], [-0.42, [0.78, 0.78, 0.78]],
+    [-0.06, [0.74, 0.74, 0.75]], [0.0, [0.56, 0.56, 0.57]], [0.5, [0.76, 0.76, 0.77]], [1.0, [0.56, 0.56, 0.57]],
+    [1.06, [0.74, 0.74, 0.75]], [1.42, [0.78, 0.78, 0.78]], [1.5, [0.50, 0.50, 0.51]], [1.62, "base"], [2.0, "base"],
+]
+
+[tint.mig_aluminum]
+stops = [
+    [-1.0, "base"], [-0.6, "base"], [-0.4, [0.30, 0.30, 0.31]], [-0.2, [0.62, 0.62, 0.62]],
+    [0.0, [0.50, 0.50, 0.51]], [0.5, [0.70, 0.70, 0.70]], [1.0, [0.50, 0.50, 0.51]],
+    [1.2, [0.62, 0.62, 0.62]], [1.4, [0.30, 0.30, 0.31]], [1.6, "base"], [2.0, "base"],
+]
+
+# How finely the bead is meshed.
+[mesh]
+step = 0.2            # mm between sections along the weld (fine enough for the ripples)
+coarse = 1.0          # mm between the geometry queries (closest point, normals); sections between interpolate
+max_sections = 3000   # a longer weld gets a coarser step
+ring = 24             # points across the bead
+haz_rings = 8         # points across each heat-affected zone
+lift = 0.03           # mm the heat-affected zone sits off the part (0 at its outer edge, so no gap shows)
+reach = 1.5           # x leg: how far from the other part an edge may stray and still carry the weld
+smooth = 35           # degrees: the weld follows edges that turn by less than this where they meet

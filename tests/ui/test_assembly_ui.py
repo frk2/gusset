@@ -340,3 +340,55 @@ def test_undo_redo_refreshes_every_panel(qtbot, demo_project, fake_cli, evidence
     assert w.process_panel.property("item") is None and "spare_knob" not in w.process_panel.toPlainText()
     assert not any(r["component"] == "spare_knob" for r in w.controller.selection)
     capture_window(w, w.viewer, evidence_dir / "ui-undo-refresh.png")
+
+
+@pytest.mark.pr_ui
+def test_cosmetics_toggle_hides_weld_beads(qtbot, tmp_path, fake_cli, evidence_dir, monkeypatch):
+    """A welded joint's bead is drawn on its component, never picked, hidden in a diff, and the view bar's
+    Cosmetics button hides every cosmetic, remembered for the next window."""
+    from OCP.collections import List_int
+    from PySide6.QtCore import QSettings
+
+    from gusset.app import window as window_mod
+
+    def settings(*_):
+        return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+
+    monkeypatch.setattr(window_mod, "QSettings", settings)
+    zoo = tmp_path / "zoo"
+    shutil.copytree(REPO / "examples" / "joints_zoo", zoo, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    w = open_window(qtbot, zoo, count=6)
+    core = w.viewer.core
+    qtbot.waitUntil(lambda: bool(core.cosmetic_ais), timeout=30000)
+    assert w.cosmetics_button.isChecked()
+    assert {name for name, _ais in core.cosmetic_ais} == {"stop_block"} and len(core.cosmetic_ais) == 3
+    for _name, ais in core.cosmetic_ais:
+        assert core.context.IsDisplayed(ais)
+        modes = List_int()
+        core.context.ActivatedModes(ais, modes)
+        assert modes.Size() == 0  # never picked
+    capture_window(w, w.viewer, evidence_dir / "ui-weld-cosmetics.png")
+    # it moves with its component (a slider preview)
+    from OCP.gp import gp_Trsf, gp_Vec
+
+    moved = gp_Trsf()
+    moved.SetTranslation(gp_Vec(0, 0, 20))
+    core.set_placements({"stop_block": moved})
+    loc = core.cosmetic_ais[0][1].LocalTransformation().TranslationPart()
+    assert round(loc.Z(), 4) == 20
+    # a diff shows only the parts' own geometry
+    core.set_diff({"part": "stop_block", "after": w.items["stop_block"]["brep"], "mode": "after"})
+    assert not core.cosmetic_ais
+    core.set_diff(None)
+    assert len(core.cosmetic_ais) == 3
+    # the toggle hides them all and is remembered
+    w.cosmetics_button.click()
+    assert not w.cosmetics_button.isChecked() and not core.cosmetic_ais and not core.show_cosmetics
+    assert settings().value("view/cosmetics", True, type=bool) is False
+    capture_window(w, w.viewer, evidence_dir / "ui-weld-cosmetics-off.png")
+    w.close()
+    w2 = open_window(qtbot, zoo, count=6)
+    assert not w2.cosmetics_button.isChecked() and not w2.viewer.core.show_cosmetics
+    w2.cosmetics_button.click()
+    qtbot.waitUntil(lambda: len(w2.viewer.core.cosmetic_ais) == 3, timeout=10000)
+    w2.close()

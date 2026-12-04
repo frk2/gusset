@@ -26,10 +26,12 @@ def _task(n, status, step=None, created="2026-11-30T10:00:00-08:00", title="t"):
 
 
 def _click_row(qtbot, row, *, double=False):
-    qtbot.mouseClick(row, Qt.MouseButton.LeftButton, pos=row.title.geometry().center())
+    viewport = row.parentWidget()
+    pos = row.title.mapTo(viewport, row.title.rect().center())
+    qtbot.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=pos)
     if double:
         # QTest's double-click sends only the second press, not the preceding click.
-        qtbot.mouseDClick(row, Qt.MouseButton.LeftButton, pos=row.title.geometry().center())
+        qtbot.mouseDClick(viewport, Qt.MouseButton.LeftButton, pos=pos)
 
 
 @pytest.mark.pr_ui
@@ -87,7 +89,7 @@ def test_rows_wrap_and_offer_diff_and_revert(panel, tmp_path: Path):
     item = panel.list.item(0)
     assert top.title.height() >= top.title.heightForWidth(top.title.width()) - 1
     assert top.height() >= top.heightForWidth(top.width()) - 1 and top.height() > 2 * top.meta.height()
-    assert panel.list.visualItemRect(item).height() == top.height()
+    assert panel.list.visualItemRect(item).size() == top.size()
     assert top.title.width() <= panel.list.viewport().width()
     # busy or a task waiting for review disables Revert to
     panel.set_busy(True)
@@ -118,7 +120,8 @@ def test_a_revert_gets_its_own_row(qtbot, panel, tmp_path: Path):
     assert not panel.row(0).buttons
     assert "revert" in panel.row(1).buttons and "revert" not in panel.row(2).buttons  # T-2 back; T-1 is now
     _click_row(qtbot, panel.row(0))
-    assert "Files written back" in panel.detail_text() and "parts/bracket.py" in panel.detail_text()
+    qtbot.waitUntil(lambda: "Files written back" in panel.detail_text())
+    assert "parts/bracket.py" in panel.detail_text()
     with qtbot.assertNotEmitted(panel.actionRequested):
         _click_row(qtbot, panel.row(0), double=True)
 
@@ -164,11 +167,14 @@ def test_revert_to_in_the_app(qtbot, demo_project, evidence_dir):
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "tasks-list-expanded.png")
     _click_row(qtbot, panel.row(0))
-    assert panel.detail is None
+    qtbot.waitUntil(lambda: panel.detail is None)
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "tasks-list-collapsed.png")
 
-    # A double-click on T-1's row opens that task, not the newest task or the main agent.
+    # A double-click on T-1 opens that task even if another row's expanded record is above it.
+    _click_row(qtbot, panel.row(0))
+    qtbot.waitUntil(lambda: panel.row(0).detail is not None)
+    QApplication.processEvents()
     _click_row(qtbot, panel.row(1), double=True)
     qtbot.waitUntil(lambda: w.agent.current == t1 and not w.agent_dock.visibleRegion().isEmpty())
     assert "Bigger cable hole for an M8 gland" in w.agent.transcript.toPlainText()

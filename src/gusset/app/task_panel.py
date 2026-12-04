@@ -14,14 +14,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
@@ -165,8 +167,9 @@ class TaskRow(QWidget):
         self.detail: InlineTaskDetail | None = None
         is_revert = task.get("kind") == "revert"
         lead = "↺" if is_revert else html.escape(tid)
-        title = QLabel(f'<span style="color:{MUTE}; font-weight:400">{lead}</span>&nbsp; '
-                       f"<b>{html.escape(task['title'])}</b>", objectName="taskRowTitle")
+        self._title_html = (f'<span style="color:{MUTE}; font-weight:400">{lead}</span>&nbsp; '
+                            f"<b>{html.escape(task['title'])}</b>")
+        title = QLabel(self._disclosure_title(False), objectName="taskRowTitle")
         title.setTextFormat(Qt.TextFormat.RichText)
         title.setWordWrap(True)
         color = STATUS_COLOR.get(status, MUTE)
@@ -196,16 +199,7 @@ class TaskRow(QWidget):
         layout.setContentsMargins(9, 8, 8, 8)
         layout.setSpacing(2)
         outer.addLayout(layout, 1)
-        header = QHBoxLayout()
-        header.setSpacing(4)
-        self.disclosure = QLabel("▸")
-        self.disclosure.setStyleSheet(f"color:{MUTE}")
-        self.disclosure.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.disclosure.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.disclosure.setFixedWidth(12)
-        header.addWidget(self.disclosure)
-        header.addWidget(title, 1)
-        layout.addLayout(header)
+        layout.addWidget(title)
         layout.addWidget(meta)
         self.buttons: dict[str, QPushButton] = {}
         actions = []
@@ -240,13 +234,17 @@ class TaskRow(QWidget):
             fade.setOpacity(0.6)
             title.setGraphicsEffect(fade)
 
+    def _disclosure_title(self, expanded: bool) -> str:
+        arrow = "▾" if expanded else "▸"
+        return f'<span style="color:{MUTE}">{arrow}</span>&nbsp; {self._title_html}'
+
     def set_detail(self, detail: InlineTaskDetail | None) -> None:
         if self.detail is not None:
             self.content.removeWidget(self.detail)
             self.detail.hide()
             self.detail.deleteLater()
         self.detail = detail
-        self.disclosure.setText("▾" if detail else "▸")
+        self.title.setText(self._disclosure_title(detail is not None))
         if detail is not None:
             self.content.addWidget(detail)
             detail.show()
@@ -257,6 +255,13 @@ class TaskRow(QWidget):
         self.bar.style().polish(self.bar)
 
 
+class TaskRowDelegate(QStyledItemDelegate):
+    def updateEditorGeometry(self, editor, option, index) -> None:  # noqa: N802
+        # Index widgets are complete rows, not in-place text editors. The Windows
+        # style insets editors, making the title narrower than the row's height was measured for.
+        editor.setGeometry(option.rect)
+
+
 class TaskList(QListWidget):
     """The task rows; each row's height follows the panel's width, so titles wrap instead of running off."""
 
@@ -265,6 +270,7 @@ class TaskList(QListWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("taskList")
+        self.setItemDelegate(TaskRowDelegate(self))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.setUniformItemSizes(False)
@@ -317,10 +323,13 @@ class TasksPanel(QWidget):
         self.empty.setWordWrap(True)
         self.empty.setStyleSheet(f"color:{MUTE}; padding:8px")
         self.list = TaskList()
-        self.list.itemClicked.connect(self._toggle)
+        self.list.itemClicked.connect(self._schedule_toggle)
         self.list.itemDoubleClicked.connect(self._open_conversation)
         self.list.toggleRequested.connect(self._toggle)
         self.list.currentItemChanged.connect(self._keyboard_pick)
+        self._click_timer = QTimer(self, singleShot=True, timerType=Qt.TimerType.PreciseTimer)
+        self._click_timer.timeout.connect(self._toggle_clicked)
+        self._clicked_id: str | None = None
         self.expanded: TaskRow | None = None
         self.auto_apply = QCheckBox("Apply agent tasks without asking", objectName="autoApply")
         self.auto_apply.setToolTip("Off: each task waits for your Approve. On: Gusset applies a task when the agent's "
@@ -338,6 +347,8 @@ class TasksPanel(QWidget):
         """``history``: the project's history steps (``History.steps``), for the reverts' rows and which tasks can
         be reverted to."""
         same_project = task_dir == self.task_dir
+        if not same_project:
+            self._click_timer.stop()
         current = select or (self.current_id() if same_project else None)
         self.tasks, self.task_dir = list(tasks), task_dir
         if history is not None:
@@ -406,6 +417,7 @@ class TasksPanel(QWidget):
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def select(self, task_id: str) -> None:
+        self._click_timer.stop()
         for i in range(self.list.count()):
             if self.list.item(i).data(Qt.ItemDataRole.UserRole) == task_id:
                 self.list.setCurrentRow(i)
@@ -434,19 +446,33 @@ class TasksPanel(QWidget):
             self.partsClicked.emit(e["id"], entry_parts(e))
 
     def _toggle(self, item: QListWidgetItem) -> None:
+        self._click_timer.stop()
         row = self.list.itemWidget(item)
         self._expand(None if row is self.expanded else row)
         self._picked(item)
 
+    def _schedule_toggle(self, item: QListWidgetItem) -> None:
+        # A single click can move the clicked row. Wait until it can't be the first
+        # half of a double-click before reflowing the list underneath the pointer.
+        self._clicked_id = item.data(Qt.ItemDataRole.UserRole)
+        self._click_timer.start(QApplication.doubleClickInterval())
+        self._picked(item)
+
+    def _toggle_clicked(self) -> None:
+        for i, entry in enumerate(self.entries):
+            if entry["id"] == self._clicked_id:
+                row = self.row(i)
+                self._expand(None if row is self.expanded else row)
+                return
+
     def _open_conversation(self, item: QListWidgetItem) -> None:
         entry = self.entry(item.data(Qt.ItemDataRole.UserRole))
         if entry is not None and entry.get("kind") != "revert":
+            self._click_timer.stop()
             self.actionRequested.emit("chat", entry["id"])
 
     def _keyboard_pick(self, item: QListWidgetItem | None, _previous: Any = None) -> None:
         # arrow keys move the selection: highlight like a click (a click already emits through itemClicked)
-        from PySide6.QtWidgets import QApplication
-
         if item is not None and self.list.hasFocus() and not QApplication.mouseButtons():
             self._picked(item)
 

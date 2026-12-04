@@ -90,7 +90,7 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     qtbot.waitUntil(lambda: "bearing" in w.tree.instance_rows, timeout=60000)
     qtbot.waitUntil(lambda: getattr(w, "last_placed", None) is not None, timeout=10000)
     assert w.last_placed["joint"]["type"] == "rigid" and w.assembly["floating"] == []
-    assert "Dropped in 6000-2RS as bearing: rigid" in w.agent.transcript_text()
+    assert "Dropped in 6000-2RS as bearing: rigid" in w.agent.transcript_text("*")
     assert "catalog · 6000-2RS" in w.tree.instance_text("bearing") and "6000-2RS bearing" in w.tree.instance_text("bearing")
     assert "RIGID" in w.tree.joint_text("bearing_in_plate")
     w.viewer.core.fit_to(["plate", "bearing"])
@@ -186,7 +186,7 @@ def test_import_dialog_my_library_and_downloads(qtbot, plate_project, my_library
     assert imp["component"] == "mcmaster_12345a678" and imp["provenance"]["part_number"] == "12345A678"
     assert {"bore", "outer"} <= set(imp["frames"]) and imp["spec"]["bore"] == pytest.approx(8)
     qtbot.waitUntil(lambda: "mcmaster_12345a678" in panel.project_rows, timeout=30000)
-    assert "Imported 12345A678_Flanged Bushing.STEP as mcmaster_12345a678" in w.agent.transcript_text()
+    assert "Imported 12345A678_Flanged Bushing.STEP as mcmaster_12345a678" in w.agent.transcript_text("*")
     assert "McMaster 12345A678 · your download, this project only" in w.tree.tag_of("mcmaster_12345a678")
     # McMaster downloads never go into My library: refused, with the reason
     add = panel.project_rows["mcmaster_12345a678"].findChild(type(panel.choose_button), "addToLibrary")

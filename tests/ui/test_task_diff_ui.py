@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QWidget
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import open_window, review_buttons
+from tests.ui.helpers import chat_text, open_window, review_buttons
 from tests.ui.test_diff_ui import run_turn, share, task
 
 pytestmark = pytest.mark.gl
@@ -33,11 +33,11 @@ def test_task_diff_combines_full_notes_with_every_hole_target(qtbot, demo_projec
         {"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"},
     ]})
     w.agent_dock.raise_()
-    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.transcript), timeout=5000)
+    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.pinned), timeout=5000)
     assert all(w.agent.transcript.viewport().rect().contains(b.geometry())
-               for b in review_buttons(w.agent.transcript).values())
+               for b in review_buttons(w.agent.pinned).values())
     capture_window(w, w.viewer, evidence_dir / "numbered-notes-card.png")
-    qtbot.mouseClick(review_buttons(w.agent.transcript)["taskdiff"], Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(review_buttons(w.agent.pinned)["taskdiff"], Qt.MouseButton.LeftButton)
     capture_window(w, w.viewer, evidence_dir / "numbered-notes-diff.png")
     body = w.viewer.core.diff_spec["bodies"][0]
     assert sorted((p["label"], p["text"]) for p in body["pins"]) == [
@@ -64,11 +64,9 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     rev = task(w)["revisions"][-1]
     assert [(c["pin"], c["text"]) for c in rev["assembly"]["changes"]] == [
         (3, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), (4, "− fastener screw_2 from bracket")]
-    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.transcript), timeout=5000)
-    chat = w.agent.transcript.toPlainText()
+    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.pinned), timeout=5000)
+    chat = chat_text(w)
     assert "Staged T-1" in chat and "3 shaft_spin: angle 0 → 90°" in chat
-    assert "found: shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)" in chat
-    assert "found: − fastener screw_2 from bracket" in chat
     capture_window(w, w.viewer, evidence_dir / "task-diff-report-card.png")
 
     # 2. the Tasks tab's Diff button: every touched part in place, the rest dimmed, the assembly's pins

@@ -75,7 +75,10 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   partdiff.py       the part diff (kernel): added and removed regions, round features, change groups, notes matched
   taskdiff.py       the whole-task diff: the assembly's changes (joints, fasteners, instances added, removed, moved),
                     their note numbers, the viewer's spec of every part a task touched
-  tasks.py          agent tasks: a change staged in a sandbox copy, proposed with notes, applied as one step
+  tasks.py          agent tasks: a change staged in a sandbox copy, proposed with notes, applied as one step; several
+                    open at once, each with its own task agent; the agent's part cards and ready card
+  import_review.py  the cards' data from Gusset's: stock rows, the materials a maker offers that fit a part, the
+                    verified corner repair of a machined STEP import (repair_options)
   bridge/           bridge context (context.py), part templates (templates.py), FE stiffness (stiffness.py,
                     kernel only, load cases from data/bridge.toml), propose/apply tools (tools.py)
   catalog/          the catalog: index (index.py, data/catalog.toml + catalog_index.json), search, Gusset's
@@ -95,14 +98,16 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   kernel/           worker process (runner.py, worker.py) and its client
   service.py        project operations shared by the app and the MCP tools
   part_import.py    made STEP inspection and atomic multi-solid import (parts/<name>.py + .step)
-  agent/            claude CLI driver, stream-json parser, prompt, MCP server, control channel; plugin/: the
+  agent/            claude CLI driver, stream-json parser, prompts (the main agent's and the task agents'), MCP server
+                    (each role's tools), control channel; plugin/: the
                     agent's built-in skills (gusset:gusset-task), loaded with --plugin-dir
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
                     mode for a part or a whole task (diff_view.py), markup (markup.py), in-app vendor browser
                     (Qt WebEngine) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
-                    (maker_dialog.py), agent panel, controller,
+                    (maker_dialog.py), agent panel (the main agent's and each task's conversation, the pinned task card),
+                    agent sessions (one per agent), controller,
                     theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere) and transitions (motion.py)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI

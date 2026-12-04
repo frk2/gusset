@@ -3,7 +3,7 @@ when it fits, a list when the panel is narrow (the M4 live run's variant table w
 per line). The prompt tells the agent the cards show the variants."""
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import QApplication
 
 from gusset.agent.prompt import SYSTEM_PROMPT
@@ -92,26 +92,30 @@ def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, ev
         assert panel.transcript.anchorAt(point).startswith("gusset-tool:")
         qtbot.mouseClick(panel.transcript.viewport(), Qt.MouseButton.LeftButton, pos=point)
 
+    task = {"id": "T-1", "title": "Check mounting clearance", "status": "proposed",
+            "revisions": [{"rev": 1, "parts": [], "files": ["assembly.py"]}]}
+    panel.show_task(task)
+    panel.show_conversation("T-1")  # a task agent's conversation: its card pinned above it
+    assert not panel.new_chat.isVisible() and panel.back.isVisible() and "T-1" in panel.crumb.text()
     panel.add_entry("user", "Check the mounting clearance.")
-    panel.set_busy(True)
-    panel.on_event(AgentEvent("tool_use", "mcp__gusset__dfm", {"id": "a", "input": {"part": "bracket"}}))
+    panel.set_busy(True, "T-1")
+    panel.on_event(AgentEvent("tool_use", "mcp__gusset__dfm", {"id": "a", "input": {"part": "bracket"}}), "T-1")
     panel.on_event(AgentEvent("tool_use", "mcp__gusset__joint_frames", {
         "id": "b", "input": {"component": "<unknown>"},
-    }))
-    panel.on_event(AgentEvent("tool_result", "No instance named <unknown>.", {"id": "b", "is_error": True}))
-    panel.show_task({"id": "T-1", "title": "Check mounting clearance", "status": "proposed",
-                     "revisions": [{"rev": 1, "parts": [], "files": ["assembly.py"]}]})
+    }), "T-1")
+    panel.on_event(AgentEvent("tool_result", "No instance named <unknown>.", {"id": "b", "is_error": True}), "T-1")
+    panel.show_task(task)
     qtbot.waitUntil(lambda: "✗ ▸ joint_frames" in transcript())
     assert "… ▸ dfm" in transcript()
     assert "bracket" not in transcript() and "<unknown>" not in transcript()
-    assert set(review_buttons(panel.transcript)) == {"preview"}
+    assert set(review_buttons(panel.pinned)) == {"preview"}
 
     toggle("dfm")
     assert "… ▾ dfm(part='bracket')" in transcript()
-    panel.on_event(AgentEvent("tool_result", "No DFM findings.", {"id": "a"}))
-    panel.on_event(AgentEvent("text_delta", "The bracket is ready."))
-    panel.set_busy(False)
-    qtbot.waitUntil(lambda: "The bracket is ready." in transcript() and "approve" in review_buttons(panel.transcript))
+    panel.on_event(AgentEvent("tool_result", "No DFM findings.", {"id": "a"}), "T-1")
+    panel.on_event(AgentEvent("text_delta", "The bracket is ready."), "T-1")
+    panel.set_busy(False, "T-1")
+    qtbot.waitUntil(lambda: "The bracket is ready." in transcript() and "approve" in review_buttons(panel.pinned))
     assert "✓ ▾ dfm(part='bracket')" in transcript()
     assert "No DFM findings." in transcript()
     assert "<unknown>" not in transcript()
@@ -126,8 +130,15 @@ def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, ev
     toggle("joint_frames")
     assert "<unknown>" not in transcript()
     capture_window(panel, None, evidence_dir / "ui-agent-tool-calls-with-review-buttons.png")
+    # ‹ Main agent: the dispatcher's conversation lists the open tasks; a click opens one
+    panel.set_open_tasks([task])
+    panel.back.click()
+    assert panel.current == "" and "T-1 Check mounting clearance" in panel.pinned.toPlainText()
+    with qtbot.waitSignal(panel.conversationChanged, check_params_cb=lambda conv: conv == "T-1"):
+        panel.taskAction.connect(lambda action, tid: panel.show_conversation(tid) if action == "chat" else None)
+        panel._on_link(QUrl("task:chat:T-1"))
     with qtbot.waitSignal(panel.taskAction, check_params_cb=lambda action, tid: (action, tid) == ("approve", "T-1")):
-        qtbot.mouseClick(review_buttons(panel.transcript)["approve"], Qt.MouseButton.LeftButton)
+        qtbot.mouseClick(review_buttons(panel.pinned)["approve"], Qt.MouseButton.LeftButton)
 
 
 @pytest.mark.pr_ui

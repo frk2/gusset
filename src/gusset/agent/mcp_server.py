@@ -25,7 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from ..runtime import child_env, module_command
 from ..taskdiff import TASK_ID, load_spec
-from .control import ENV_ADDRESS, ENV_TOKEN, ControlClient
+from .control import ENV_ADDRESS, ENV_AGENT, ENV_TOKEN, ControlClient
 
 INSTRUCTIONS = (
     "Gusset CAD project tools. Parts are build123d files with a provenance header "
@@ -39,28 +39,40 @@ INSTRUCTIONS = (
     "downloaded), component_frames, my_library; a part the user designed elsewhere becomes a made part with "
     "inspect_step_parts and import_step_parts (or import_part_step for one solid). Preserve the STEP geometry "
     "except for an explicit geometry change selected or requested by the user. Explain it on the task card. "
-    "If import is blocked, explain why instead of rebuilding the part. Remodel only as a last resort and "
-    "at the user's explicit request. Catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
+    "Show what keeps a part from being made, and the fixes, on part cards (show_part_options; "
+    "show_ready_parts for the parts that need no change). Catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
     "include agentic ones such as McMaster-Carr, searched by catalog_search(catalog=...) with a background browser "
     "agent; vendors (McMaster-Carr, addons): vendor_lookup and vendor_fetch_cad through a configured vendor API, "
     "vendor_browse opens a vendor's page in Gusset's browser for the user. Never fetch a vendor's site yourself "
     "outside catalog_search. A part whose source is not decided yet is a mock: "
     "new_mock (PART = mock(...), plain build123d, joined at its attach points), mocks, lock_mock (to a bought "
-    "component). In the Gusset app every change is staged as a task the user reviews: your first change opens it, "
-    "the tools then work on its staged copy, and propose_task(title, summary, changes) shows the user a before/after "
-    "card to approve; only the user applies it (follow the gusset:gusset-task skill). Every applied change "
+    "component). In the Gusset app the main agent is a dispatcher: it answers and hands each change to a task agent "
+    "(start_task, message_task). A task agent's tools work on its task's staged copy, and propose_task(title, summary, "
+    "changes) shows the user a brief card to approve; only the user applies it (follow the gusset:gusset-task "
+    "skill). Every applied change "
     "is one history step; undo restores the files byte-for-byte. "
     "Call list_project first for the file format and the current parts, list_assembly for the assembly."
 )
 
 ALIASES = {"history": "history_summary", "versions": "version_timeline"}
+# What the dispatcher may call: it reads the project and hands changes to task agents.
+DISPATCHER_TOOLS = frozenset({
+    "list_project", "get_selection", "read_part", "dfm", "materials", "list_assembly", "joint_frames",
+    "check_assembly", "export_bom", "history", "catalog_search", "catalogs", "my_library", "vendor_lookup", "makers",
+    "compare_makers", "maker_stock", "maker_page", "mocks", "render_view", "versions", "part_diff", "get_task",
+    "view_markup", "inspect_step_parts", "start_task", "message_task", "list_tasks",
+})
+DISPATCH_ONLY = frozenset({"start_task", "message_task", "list_tasks"})
 
 
 class AppBackend:
-    def __init__(self, address: str, token: str):
+    def __init__(self, address: str, token: str, agent: str | None = None):
         self.client = ControlClient(address, token)
+        self.agent = agent
 
     def call(self, tool: str, **args: Any) -> Any:
+        if self.agent:
+            args["_agent"] = self.agent
         return self.client.call(tool, **args)
 
 
@@ -76,7 +88,8 @@ class StandaloneBackend:
         s = self.service
         if tool == "get_selection":
             return {"selection": [], "note": "no Gusset window is attached; selection is empty"}
-        if tool in ("propose_task", "get_task", "view_markup", "task_review_choice"):
+        if tool in ("propose_task", "get_task", "view_markup", "show_part_options", "show_ready_parts",
+                    "use_part_option", "start_task", "message_task", "list_tasks"):
             raise RuntimeError("tasks need the Gusset app: without a window, each change is applied to the project "
                                "directly as one undoable history step")
         if tool == "render_view" and isinstance(args.get("diff"), str) and TASK_ID.match(args["diff"]):
@@ -138,14 +151,28 @@ def render_offscreen(root: Path, view: str, width: int, height: int,
 def make_backend():
     address = os.environ.get(ENV_ADDRESS)
     if address:
-        return AppBackend(address, os.environ.get(ENV_TOKEN, ""))
+        return AppBackend(address, os.environ.get(ENV_TOKEN, ""), os.environ.get(ENV_AGENT) or None)
     root = Path(os.environ.get("GUSSET_PROJECT") or os.getcwd())
     return StandaloneBackend(root)
 
 
-def build_server(backend=None) -> MCPServer:
+def build_server(backend=None, agent: str | None = None) -> MCPServer:
+    """Gusset's tools. ``agent`` (default: ``GUSSET_AGENT``) picks the set: the dispatcher's (reads and handing
+    changes to task agents), a task agent's (everything but the dispatcher's own), or, with neither, every tool
+    but the dispatcher's (the standalone server)."""
+    agent = agent if agent is not None else os.environ.get(ENV_AGENT) or None
     server = MCPServer("gusset", instructions=INSTRUCTIONS)
     state: dict[str, Any] = {"backend": backend}
+    register = server.tool
+
+    def tool_filter(**kw: Any):
+        def deco(fn):
+            name = fn.__name__
+            keep = name in DISPATCHER_TOOLS if agent == "dispatcher" else name not in DISPATCH_ONLY
+            return register(**kw)(fn) if keep else fn
+        return deco
+
+    server.tool = tool_filter  # type: ignore[method-assign]
 
     def call(tool: str, **args: Any) -> Any:
         try:
@@ -467,49 +494,80 @@ def build_server(backend=None) -> MCPServer:
 
     # -------------------------------------------------------------------- tasks
     @server.tool(structured_output=True)
-    def propose_task(title: str, summary: str = "", changes: list[dict[str, Any]] | None = None,
-                     fix_options: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        """Propose the open task (everything you changed since the user's request, staged in the task's copy of the
-        project) for the user's review. Gusset shows it as a card in the chat with before/after pictures of each
-        changed part, your notes and the change in mass, size, DFM and the assembly; the user approves, asks for
-        changes or rejects it. You never apply it. New build, DFM or assembly errors still produce a card, with
-        status "blocked", the notes, and no Approve button. For made STEP, always propose, even with blockers.
+    def propose_task(title: str, summary: str = "", changes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """Propose your task (everything you changed, staged in the task's copy of the project) for the user's
+        review. Gusset shows it as a brief card at the top of your conversation: a picture of each part, its
+        process, material and maker, and how it is joined, with Approve and Reject. You never apply it. New build,
+        DFM or assembly errors make it "blocked" (no Approve) until they are fixed.
         title: short and imperative. summary: one or two sentences.
         changes: one entry per change the user should see: {"part": <part or component, or "assembly" for a joint,
         fastener or component added, removed or moved: name it in "what">, "what":
         "<from -> to, with numbers>", "why": "<short reason>", "mark": "<the letter of the user's mark it answers>",
         "where": <optional: [x, y, z] in the part's own coordinates, or "face/<n>" of the staged part>}. Gusset diffs
-        each part's geometry, pins every change it finds on the report's pictures with your note's number, and lists
-        any change no note explains as Unexplained; it also finds the assembly's changes and matches them to your
-        "assembly" notes by the joint or component they name. Every part or component you add, remove or change
-        needs a note (an "assembly" note naming a new component or its instance counts), and one added or removed
-        (a part, a component, a screw put in or taken out) needs a "why": it refuses a proposal without them and
-        lists each. Returns the revision with what changed per part and in
-        the assembly ("found": the changes Gusset measured and the note number each got, "?" for none) and Gusset's
-        checks: parts you did not
-        describe, unexplained changes, notes with no change where they say, notes about parts that did not change,
-        and the user's marks no change answers.
-
-        For an imported part, put "import_review": {"reason": "<one line about the process, stock and material>",
-        "material_status": "suggested" or "confirmed", "alternatives": [{"maker": "<maker id>",
-        "material": "<valid material>", "tradeoff": "<stock or joining trade-off>"}]} on its note. Gusset adds
-        measurements, actual stock and DFM from the build. Consider how adjacent parts will be joined. For welding,
-        check the mating metals as a pair and call out what is unknown.
-
-        fix_options: [{"part": "<part or assembly>", "rule": "<finding rule id>", "blocker_message":
-        "<exact finding message if the rule fires more than once>", "label": "<short choice>", "what":
-        "<specific change or next action>", "why": "<one-line reason>", "refs": ["<finding or affected ref id>"],
-        "edits_geometry": true or false}]. Show choices on the blocked card and wait for the user to pick.
-        Do not change imported geometry without explicit user permission."""
-        return call("propose_task", title=title, summary=summary, changes=changes, fix_options=fix_options)
+        each part's geometry and pins every change on the task's diff with your note's number, and lists any change
+        no note explains as Unexplained. Every part or component you add, remove or change needs a note, and one
+        added or removed needs a "why": it refuses a proposal without them and lists each. Returns the revision with
+        what changed per part and in the assembly and Gusset's checks of your notes."""
+        return call("propose_task", title=title, summary=summary, changes=changes)
 
     @server.tool(structured_output=True)
-    def task_review_choice(task: str, rev: int, option: int) -> dict[str, Any]:
-        """Call only with the exact args from the user's task-card shortcut. Stages the selected material or
-        verified repair, or returns the scope of an agent-authored fix. In the latter case, stage only what the
-        option says. The user's selection authorizes geometry edits only if edits_geometry is true, and only
-        for that option. Recheck DFM and the assembly and propose the same task again with a note."""
-        return call("task_review_choice", task=task, rev=rev, option=option)
+    def show_part_options(part: str, options: list[dict[str, Any]], problem: str = "") -> dict[str, Any]:
+        """Show the user one card in your conversation for a part that needs a change before it can be made: what
+        keeps it from being made as drawn (problem; Gusset adds the as-drawn DFM errors) and each option that would
+        fix it. options: [{"label": "<short choice>", "what": "<the change, with numbers>", "why": "<one line>",
+        "code": "<the whole part file for this option; omit for the part as staged now>"}]. Gusset builds every
+        option in a scratch copy (nothing is staged), runs its DFM and renders it before and after against the part
+        as drawn; the user can open each option's diff in the viewport. Stage the option you recommend (edit_part)
+        before calling this, so it shows as staged. Use one card per part that needs changes, for any change: a
+        geometry edit, another material or maker, another process. Calling it again for the part replaces its
+        card. Returns each option's build, DFM and the changes Gusset measured."""
+        return call("show_part_options", part=part, options=options, problem=problem)
+
+    @server.tool(structured_output=True)
+    def show_ready_parts(parts: list[str]) -> dict[str, Any]:
+        """Show the user one card for the parts that need no change: each part's picture, its process, maker,
+        material and stock, and every material its maker offers that fits it (from Gusset's data). A click on a
+        material sends you set_material(part, material)."""
+        return call("show_ready_parts", parts=parts)
+
+    @server.tool(structured_output=True)
+    def use_part_option(part: str, option: int) -> dict[str, Any]:
+        """Stage one option of a part's card (0-based, as show_part_options listed them): its code becomes the
+        part's file in your task. The user's click on an option sends you this call; then check DFM and the assembly
+        and propose_task with a note."""
+        return call("use_part_option", part=part, option=option)
+
+    @server.tool(structured_output=True)
+    def set_material(part: str, material: str) -> dict[str, Any]:
+        """Change a part's material (its process's material=): one undoable step, rebuilt; its stock and DFM follow
+        the material at the same maker. Pick from materials(process=..., maker=...)."""
+        return call("set_material", part=part, material=material)
+
+    @server.tool(structured_output=True)
+    def repair_options(part: str) -> dict[str, Any]:
+        """Gusset's verified repair of an imported machined part's sharp internal corners (round them to the end
+        mill's radius, with an extra setup when it needs one), as the whole part file: offer it as one option of
+        show_part_options. Nothing is staged."""
+        return call("repair_options", part=part)
+
+    @server.tool(structured_output=True)
+    def start_task(title: str, brief: str = "") -> dict[str, Any]:
+        """Dispatcher only: hand the user's request to a new task agent. Gusset opens task T-n (its own staged
+        copy of the project and its own conversation) and, when your turn ends, starts its agent with the user's
+        message and your brief (what to do, what you already found). Use it for every request that would change the
+        project; never make the change yourself."""
+        return call("start_task", title=title, brief=brief)
+
+    @server.tool(structured_output=True)
+    def message_task(task: str, message: str = "") -> dict[str, Any]:
+        """Dispatcher only: send the user's message (and yours) to the open task it belongs to; its agent continues
+        that task when your turn ends."""
+        return call("message_task", task=task, message=message)
+
+    @server.tool(structured_output=True)
+    def list_tasks() -> dict[str, Any]:
+        """Dispatcher only: the open tasks (id, title, status, the parts they touch) and the recent closed ones."""
+        return call("list_tasks")
 
     @server.tool(structured_output=True)
     def get_task(task: str | None = None) -> dict[str, Any]:

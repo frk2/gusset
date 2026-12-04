@@ -9,7 +9,7 @@ import pytest
 from gusset.app.capture import capture_window
 from gusset.tasks import project_files
 from tests.conftest import read_log
-from tests.ui.helpers import approve_task, click_point, open_window
+from tests.ui.helpers import approve_task, click_point, open_window, wait_agents
 
 pytestmark = pytest.mark.gl
 
@@ -94,9 +94,8 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
 
     # Bridge sends the request with the chips; the agent proposes three variants
     w.agent.input.setPlainText(PROMPT)
-    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
-        w.selection_bar.bridge.click()
-    qtbot.waitUntil(lambda: not w.session.busy, timeout=300000)
+    w.selection_bar.bridge.click()
+    wait_agents(qtbot, w, 300000)
     qtbot.waitUntil(lambda: len(w.agent.variants.cards) == 3, timeout=30000)
     log = read_log(fake_cli)[-1]
     assert log["prompt"].startswith("Bridge: " + PROMPT) and "<gusset-selection>" in log["prompt"]
@@ -126,10 +125,9 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     # Use B (a shortcut): the agent applies it in a new task; the part, its joints, screws and the plate's
     # PEM holes are staged, and the project changes only when the task is approved
     assert cards["B"].apply.text() == "Use"
-    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
-        cards["B"].apply.click()
+    cards["B"].apply.click()
     assert not any(c.apply.isEnabled() for c in cards.values())  # the agent is working
-    qtbot.waitUntil(lambda: not w.session.busy, timeout=300000)
+    wait_agents(qtbot, w, 300000)
     log = read_log(fake_cli)[-1]
     assert log["prompt"].startswith("Use bridge variant B") and '"tool": "apply_bridge"' in log["prompt"]
     # one note on the new part is not enough: Gusset asks for the plate's holes and the screws too, and the agent
@@ -140,7 +138,7 @@ def test_bridge_cards_ghosts_apply_undo_redo(qtbot, project, fake_cli, evidence_
     assert "no note explains it" in str(calls[1]["result"])
     qtbot.waitUntil(lambda: "bearing_block" in w.items and cards["B"].apply.text() == "Applied", timeout=120000)
     assert snapshot(project) == before and w.controller.previewing  # staged in T-1, previewed
-    assert "Staged B in T-1" in w.agent.transcript_text()
+    assert "Staged B in T-1" in w.agent.transcript_text("*")
     capture_window(w, w.viewer, evidence_dir / "ui-bridge-use-task.png")
     task = approve_task(qtbot, w)
     assert task["title"].startswith("Use bridge variant B")

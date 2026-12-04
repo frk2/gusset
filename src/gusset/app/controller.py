@@ -16,7 +16,7 @@ from ..agent.control import ControlServer
 from ..kernel.client import KernelClient
 from ..service import ProjectService, ServiceError
 from ..taskdiff import TASK_ID
-from ..tasks import PROJECT_TOOLS, TaskError, TaskManager, is_mutating
+from ..tasks import DISPATCH_TOOLS, PROJECT_TOOLS, TASK_TOOLS, TaskError, TaskManager, is_mutating
 from .scene import items_from_results
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
@@ -26,7 +26,8 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "import_part_step", "inspect_step_parts", "import_step_parts",
                "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
                "set_maker", "maker_stock", "maker_quote", "add_maker", "maker_page", "new_mock", "lock_mock", "mocks",
-               "versions", "part_diff", "catalogs", "catalog_save", "catalog_remove")
+               "versions", "part_diff", "catalogs", "catalog_save", "catalog_remove", "set_material", "repair_options")
+DISPATCHER = "dispatcher"  # the main agent's id: it answers and hands changes to task agents, never changes files
 ALIASES = {"history": "history_summary", "versions": "version_timeline"}
 
 
@@ -66,15 +67,21 @@ class AppController(QObject):
     selectionChanged = Signal(list)
     toolCalled = Signal(str)
     jobDone = Signal(object, object)  # callback, result: run on the main thread
-    taskEvent = Signal(str, object)  # kind (opened, proposed, applied, rejected, changed, discarded), task
-    previewChanged = Signal(bool)  # the viewport shows the open task's staged project (True) or the project
+    taskEvent = Signal(str, object)  # kind (opened, proposed, applied, rejected, changed, discarded, card), task
+    previewChanged = Signal(bool)  # the viewport shows an open task's staged project (True) or the project
+    # the dispatcher hands a message to a task agent: task id, the message, "start" (a new task) or "message"
+    taskMessage = Signal(str, str, str)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self.kernel = KernelClient()
         self.project_service: ProjectService | None = None
         self.tasks: TaskManager | None = None
-        self.previewing = False  # the viewport and the UI's edits are on the open task's sandbox
+        self.preview_id: str | None = None  # the open task whose sandbox the viewport and the UI's edits are on
+        self.dispatch_request = ""  # the user's message of the dispatcher's turn in progress (a task it starts gets it)
+        # the selection each task agent's request came with: the viewport's selection is gone by the time a task
+        # agent starts (the preview switches to its task), so get_selection falls back to it
+        self.turn_selection: dict[str, list[dict[str, Any]]] = {}
         self.auto_apply = False
         self._last_event: dict[str, dict[str, Any]] = {}  # "project" / "task" -> the last results event
         self.report_renderer = None  # task_report.ReportRenderer, made on first use
@@ -94,10 +101,16 @@ class AppController(QObject):
 
     # --------------------------------------------------------------- project
     @property
+    def previewing(self) -> bool:
+        return self.preview_id is not None
+
+    @property
     def service(self) -> ProjectService | None:
-        """The service the UI acts on: the open task's sandbox while previewing it, else the project."""
-        if self.previewing and self.tasks is not None and self.tasks.open_id and self.tasks._sandbox is not None:
-            return self.tasks._sandbox
+        """The service the UI acts on: the previewed task's sandbox, else the project."""
+        tasks = self.tasks
+        if self.preview_id and tasks is not None and tasks.is_open(self.preview_id) \
+                and tasks.has_sandbox(self.preview_id):
+            return tasks.sandbox(self.preview_id)
         return self.project_service
 
     @service.setter
@@ -110,7 +123,7 @@ class AppController(QObject):
         service.bridge_listeners.append(self._on_bridge)
         service.selection_provider = lambda: list(self.selection)
         self.project_service = service
-        self.previewing = False
+        self.preview_id = None
         self._last_event.clear()
         tasks = TaskManager(service, auto_apply=self.auto_apply)
         tasks.listeners.append(self._on_task)
@@ -122,9 +135,12 @@ class AppController(QObject):
         self.regen_async()
 
     def _wire_sandbox(self, sandbox: ProjectService) -> None:
-        sandbox.listeners.append(lambda ev: self._on_results(ev, "task"))
+        source = f"task:{getattr(sandbox, 'task_id', '')}"
+        sandbox.listeners.append(lambda ev: self._on_results(ev, source))
         sandbox.bridge_listeners.append(self._on_bridge)
-        sandbox.selection_provider = lambda: list(self.selection)
+        # a task's tools (bridge_context, ...) see the viewport's selection, else the one its request came with
+        sandbox.selection_provider = lambda: list(self.selection) or list(
+            self.turn_selection.get(getattr(sandbox, "task_id", "") or "", []))
 
     def set_auto_apply(self, on: bool) -> None:
         self.auto_apply = bool(on)
@@ -137,47 +153,60 @@ class AppController(QObject):
             return
         try:
             if kind == "opened":
-                self.set_preview(True)
-            elif kind in ("applied", "rejected", "discarded"):
-                self.set_preview(False)
+                self.set_preview(task["id"])
+            elif kind in ("applied", "rejected", "discarded") and self.preview_id == task["id"]:
+                self.set_preview(None)
             self.taskEvent.emit(kind, task)
         except RuntimeError:  # the window closed while a task's job ran: nobody to tell
             pass
 
-    def set_preview(self, on: bool) -> None:
-        """Show the open task's staged project (and act on it from the UI) or the project. The sandbox
-        of a task left open by an earlier session is built on first preview."""
-        on = bool(on and self.tasks is not None and self.tasks.open_id)
-        if on and self.tasks._sandbox is None:
-            tasks = self.tasks
-
+    def set_preview(self, task_id: str | bool | None) -> None:
+        """Show an open task's staged project (and act on it from the UI), or the project (None). ``True`` means
+        the newest open task. The sandbox of a task left open by an earlier session is built on first preview."""
+        tasks = self.tasks
+        if task_id is True:
+            task_id = tasks.open_id if tasks is not None else None
+        task_id = task_id if (task_id and tasks is not None and tasks.is_open(task_id)) else None
+        if task_id and not tasks.has_sandbox(task_id):
             def ready(_sb) -> None:
-                self.set_preview(True)
+                self.set_preview(task_id)
 
-            self.run_async(tasks.sandbox, busy="Building the task's staged project…", on_done=ready)
+            self.run_async(tasks.sandbox, task_id, busy="Building the task's staged project…", on_done=ready)
             return
-        changed = on != self.previewing
-        self.previewing = on
+        changed = task_id != self.preview_id
+        self.preview_id = task_id
         if changed:
-            self.previewChanged.emit(on)
-            event = self._last_event.get("task" if on else "project")
+            self.previewChanged.emit(task_id is not None)
+            event = self._last_event.get(f"task:{task_id}" if task_id else "project")
             if event is not None:
                 self.resultsReady.emit(event)
 
-    def begin_turn(self, request: str) -> None:
-        if self.tasks is not None:
-            self.tasks.request = request
-            self.tasks.turn_active = True
+    def begin_turn(self, request: str, task_id: str | None = None) -> None:
+        """An agent's turn starts: the dispatcher's (``task_id`` None) or a task agent's."""
+        if task_id is None:
+            self.dispatch_request = request
+        if self.tasks is not None and task_id is not None:
+            self.tasks.begin_turn(task_id, request)
 
-    def end_turn(self) -> None:
-        """The agent's turn ended: Gusset proposes what it staged and did not propose (on the pool)."""
+    def end_turn(self, task_id: str | None = None, on_done=None) -> None:
+        """A task agent's turn ended: Gusset proposes what it staged and did not propose (on the pool), then
+        ``on_done`` runs on the main thread."""
         tasks = self.tasks
-        if tasks is None:
+        if tasks is None or task_id is None:
             return
-        if tasks.open_id is None:
-            tasks.turn_active = False
+        if not tasks.is_open(task_id):
+            tasks.active.discard(task_id)
+            if on_done is not None:
+                on_done(None)
             return
-        self.run_async(tasks.end_turn, busy="Preparing the task's report…")
+        def wrap_up() -> Any:
+            try:
+                return tasks.end_turn(task_id, keep_empty=True)
+            except Exception as exc:  # noqa: BLE001 - said in the UI; on_done still runs (the next turn waits on it)
+                self._report(self.errorRaised, str(exc) or type(exc).__name__)
+                return None
+
+        self.run_async(wrap_up, busy="Preparing the task's report…", on_done=on_done)
 
     def _render_report(self, jobs: list[dict[str, Any]]) -> dict[str, dict[str, bytes | None]]:
         if self.report_renderer is None:
@@ -186,25 +215,54 @@ class AppController(QObject):
             self.report_renderer = ReportRenderer()
         return self.report_renderer.render(jobs)
 
-    def _task_tool(self, tool: str, args: dict[str, Any]) -> Any:
+    def _task_tool(self, tool: str, args: dict[str, Any], agent: str | None) -> Any:
         tasks = self.tasks
         if tasks is None:
             raise ServiceError("no project is open in Gusset")
+        mine = agent if agent and agent != DISPATCHER else None
+        if agent == DISPATCHER and tool in ("propose_task", "show_part_options", "show_ready_parts", "use_part_option"):
+            raise ServiceError(f"{tool} is a task agent's: start_task hands the change to one")
         try:
             if tool == "propose_task":
-                return tasks.propose(args.get("title"), args.get("summary") or "", args.get("changes"),
-                                     fix_options=args.get("fix_options"))
-            if tool == "task_review_choice":
-                return tasks.take_review_option(args["task"], args["rev"], args["option"])
+                return tasks.propose(args.get("title"), args.get("summary") or "", args.get("changes"), task_id=mine)
+            if tool == "show_part_options":
+                return tasks.part_card(mine, args["part"], args.get("problem") or "", args.get("options"))
+            if tool == "show_ready_parts":
+                return tasks.ready_card(mine, args.get("parts") or [])
+            if tool == "use_part_option":
+                return tasks.use_part_option(mine, args["part"], int(args["option"]))
             if tool == "get_task":
-                return tasks.public(tasks.get(args.get("task")))
+                return tasks.public(tasks.get(args.get("task") or mine))
             if tool == "view_markup":
-                import base64
-
-                return {"png_base64": base64.b64encode(tasks.markup_image(args.get("task"))).decode()}
+                return {"png_base64": base64.b64encode(tasks.markup_image(args.get("task") or mine)).decode()}
+            if tool == "list_tasks":
+                return {"open": [self._task_line(tasks.get(t)) for t in tasks.open_ids],
+                        "recent": [self._task_line(t) for t in tasks.tasks()[:8] if not tasks.is_open(t["id"])]}
+            if tool in ("start_task", "message_task"):
+                if agent != DISPATCHER:
+                    raise ServiceError(f"{tool} is the dispatcher's: you are a task agent; make the change here")
+                if tool == "start_task":
+                    request = self.dispatch_request
+                    task = tasks.start(args.get("title") or "", request)
+                    brief = str(args.get("brief") or "").strip()
+                    self._report(self.taskMessage, task["id"], brief, "start")
+                    return {"task": task["id"], "title": task["title"],
+                            "note": "Its agent starts on it with the user's message and your brief when your turn "
+                                    "ends. Tell the user in one line; do not make the change yourself."}
+                tid = str(args.get("task") or "")
+                if not tasks.is_open(tid):
+                    raise ServiceError(f"{tid or 'that task'} is not open; start_task for a new change")
+                self._report(self.taskMessage, tid, str(args.get("message") or "").strip(), "message")
+                return {"task": tid, "note": "Its agent gets the user's message and yours when your turn ends."}
         except TaskError as exc:
             raise ServiceError(str(exc)) from exc
         raise ServiceError(f"unknown tool {tool!r}")
+
+    @staticmethod
+    def _task_line(task: dict[str, Any]) -> dict[str, Any]:
+        rev = (task.get("revisions") or [{}])[-1]
+        return {"task": task["id"], "title": task["title"], "status": task["status"],
+                "parts": [e["name"] for e in rev.get("parts") or []]}
 
     def regen_async(self, parts: list[str] | None = None) -> None:
         service = self.service
@@ -231,7 +289,7 @@ class AppController(QObject):
             self.errorRaised.emit(f"could not load shapes: {exc}")
             return
         self._last_event[source] = event
-        if (source == "task") == self.previewing:
+        if source == (f"task:{self.preview_id}" if self.preview_id else "project"):
             self.resultsReady.emit(event)
 
     def _on_bridge(self, kind: str, payload: dict[str, Any]) -> None:
@@ -283,24 +341,51 @@ class AppController(QObject):
         return future.result(timeout=timeout)
 
     def call_tool(self, tool: str, args: dict[str, Any]) -> Any:
-        """Entry point for the MCP server's calls (runs on the control server's thread)."""
+        """Entry point for the MCP server's calls (runs on the control server's thread). ``args["_agent"]`` names
+        the caller: the dispatcher, or a task agent by its task's id (none: the newest open task, as before
+        there were task agents)."""
+        args = dict(args)
+        agent = args.pop("_agent", None) or None
         self.toolCalled.emit(tool)
         service = self.project_service
         if service is None:
             raise ServiceError("no project is open in Gusset")
-        if tool in ("propose_task", "get_task", "view_markup", "task_review_choice"):
-            return self._task_tool(tool, args)
         tasks = self.tasks
-        if tool == "part_diff" and tasks is not None and tasks.open_id and args.get("from_version") is None \
-                and args.get("to_version") is None:
-            return tasks.staged_diff(args["part"])  # in a task: what it changed so far
+        if tool in TASK_TOOLS or tool in DISPATCH_TOOLS or tool == "use_part_option":
+            out = self._task_tool(tool, args, agent)
+            if tool == "use_part_option" and tasks is not None:
+                tasks.note_drawn(agent if agent != DISPATCHER else tasks.open_id)
+            return out
+        mine = agent if agent and agent != DISPATCHER else None
+        if mine and tasks is not None and not tasks.is_open(mine):
+            raise ServiceError(f"{mine} is closed ({tasks.get(mine)['status']}): it takes no more changes. Tell the "
+                               "user to ask the main agent for a new task.")
+        if agent == DISPATCHER and is_mutating(tool, args):
+            raise ServiceError(f"{tool} changes the project, and the dispatcher never does: start_task(title, brief) "
+                               "hands the request to a task agent (or message_task for an open task it belongs to)")
+        if tool == "part_diff" and tasks is not None and (mine or tasks.open_id) and agent != DISPATCHER \
+                and args.get("from_version") is None and args.get("to_version") is None:
+            return tasks.staged_diff(args["part"], mine)  # in a task: what it changed so far
         if tool == "part_diff":
             service = self.project_service  # versions are the project's
-        elif tasks is not None and tool not in PROJECT_TOOLS:
-            # a change opens a task (or continues the open one); reads see the open task's staged project
-            service = tasks.ensure_open() if is_mutating(tool, args) else tasks.current()
+        elif tasks is not None and tool not in PROJECT_TOOLS and agent != DISPATCHER:
+            # a change goes to the agent's task (or opens one); reads see the agent's staged project
+            try:
+                service = tasks.ensure_open(mine) if is_mutating(tool, args) else tasks.current(mine)
+            except TaskError as exc:
+                raise ServiceError(str(exc)) from exc
+            if is_mutating(tool, args):
+                try:
+                    return self._call_service(tool, args, service, agent=mine)
+                finally:
+                    tasks.note_drawn(mine or tasks.open_id)
+        return self._call_service(tool, args, service, agent=mine)
+
+    def _call_service(self, tool: str, args: dict[str, Any], service: ProjectService, agent: str | None = None) -> Any:
+        tasks = self.tasks
         if tool == "get_selection":
-            return {"selection": self.run_on_main(lambda: list(self.selection))}
+            live = self.run_on_main(lambda: list(self.selection))
+            return {"selection": live or list(self.turn_selection.get(agent or "", []))}
         if tool == "render_view" and isinstance(args.get("diff"), str) and TASK_ID.match(args["diff"]):
             if tasks is None:
                 raise ServiceError("render_view(diff=\"T-n\") needs a task")
@@ -311,11 +396,17 @@ class AppController(QObject):
             return self.run_on_main(lambda: self.render_task_diff(spec, args.get("view") or "iso",
                                                                   args.get("width", 800), args.get("height", 600)))
         if tool == "render_view" and args.get("diff"):
-            spec = self.diff_spec_for(args["diff"])
+            spec = self.diff_spec_for(args["diff"], agent)
             return self.run_on_main(lambda: self.render_diff(spec, args.get("view") or "iso", args.get("width", 800),
                                                              args.get("height", 600)))
         if tool == "render_view":
             args = {k: v for k, v in args.items() if k != "diff"}
+            if agent and tasks is not None and tasks.is_open(agent) and self.preview_id != agent:
+                # the viewport shows another task or the project: show this agent's task, then render it
+                self.run_on_main(lambda: self.set_preview(agent))
+                if not tasks.has_sandbox(agent):
+                    tasks.sandbox(agent)
+                    self.run_on_main(lambda: self.set_preview(agent))
             return self.run_on_main(lambda: self.render_view(**args))
         if tool == "vendor_browse":
             clean = {k: v for k, v in args.items() if v is not None}
@@ -389,7 +480,7 @@ class AppController(QObject):
             core.redraw()  # the user's view again, as it was
         return {"png_base64": base64.b64encode(data).decode(), "view": view, "joints": joints or {}}
 
-    def diff_spec_for(self, diff: Any) -> dict[str, Any]:
+    def diff_spec_for(self, diff: Any, agent: str | None = None) -> dict[str, Any]:
         """``render_view(diff=...)``: a part name (in a task: the project against the staged build; else its last
         change), or {"part", "from", "to"} for two of its versions."""
         from ..versions import version_spec
@@ -399,8 +490,9 @@ class AppController(QObject):
         if not part:
             raise ServiceError("render_view(diff=...) needs a part name, or {\"part\", \"from\", \"to\"}")
         tasks = self.tasks
-        if tasks is not None and tasks.open_id and want.get("from") is None and want.get("to") is None:
-            return tasks.staged_view(part)
+        tid = agent if agent and agent != DISPATCHER else (tasks.open_id if tasks is not None and agent is None else None)
+        if tasks is not None and tid and tasks.is_open(tid) and want.get("from") is None and want.get("to") is None:
+            return tasks.staged_view(part, tid)
         service = self.project_service
         if service is None or service.versions is None:
             raise ServiceError("no project is open")

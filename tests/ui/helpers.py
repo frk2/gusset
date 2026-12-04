@@ -77,3 +77,28 @@ def approve_if_open(qtbot, window, timeout: int = 120000) -> dict | None:
                                                        or tasks.get(tasks.open_id)["status"] == "proposed"),
                     timeout=timeout)
     return approve_task(qtbot, window, timeout) if tasks.open_id else None
+
+
+def wait_agents(qtbot, window, timeout: int = 120000) -> None:
+    """After an action that starts an agent turn (a send, a shortcut, a click): wait for it to start, then until
+    every agent it reaches is done (the main agent, the task agents it starts, Gusset's wrap-up of their turns)."""
+    qtbot.waitUntil(lambda: window.agents_busy() or bool(window._task_queue) or bool(window._wrapping),
+                    timeout=30000)
+    qtbot.waitUntil(window.agents_idle, timeout=timeout)
+    qtbot.wait(300)
+
+
+def run_agent(qtbot, window, action, timeout: int = 120000) -> None:
+    action()
+    wait_agents(qtbot, window, timeout)
+
+
+def chat_text(window) -> str:
+    """What the Agent panel shows: the pinned task card and the shown conversation."""
+    return window.agent.pinned.toPlainText() + "\n" + window.agent.transcript.toPlainText()
+
+
+def send_text(qtbot, window, text: str, timeout: int = 120000) -> None:
+    """Type ``text`` in the Agent panel and send it (to the shown conversation's agent), then wait for every agent."""
+    window.agent.input.setPlainText(text)
+    run_agent(qtbot, window, window.agent._on_send, timeout)

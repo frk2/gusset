@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QWidget
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import open_window
+from tests.ui.helpers import open_window, wait_agents
 
 pytestmark = pytest.mark.gl
 
@@ -123,9 +123,8 @@ def test_diff_balloons_render_with_leaders_and_follow_the_view(qtbot, evidence_d
 
 def run_turn(qtbot, w, text: str, timeout: int = 120000) -> None:
     w.agent.input.setPlainText(text)
-    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
-        w.agent._on_send()
-    qtbot.waitUntil(lambda: not w.session.busy, timeout=timeout)
+    w.agent._on_send()
+    qtbot.waitUntil(lambda: w.agents_idle(), timeout=timeout)
 
 
 def task(w, tid="T-1"):
@@ -174,11 +173,9 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     assert share(after_png, "removed") < red / 4 and share(after_png, "added") == 0  # not in "after"; nothing added
     for f in (before_png, after_png):
         (evidence_dir / f"diff-report-{f.name}").write_bytes(f.read_bytes())
-    qtbot.waitUntil(lambda: "View diff" in w.agent.transcript.toPlainText(), timeout=5000)
-    chat = w.agent.transcript.toPlainText()
-    assert "measured: hole Ø8.5 → Ø10.5" in chat and "removed in red" in chat
-    assert 'href="task:markup:T-1/bracket"' in w.agent.transcript.document().toHtml() or \
-        "task:markup:T-1/bracket" in w.agent.transcript.toHtml()
+    # the brief card pinned above T-1's conversation: the part's picture opens its diff
+    qtbot.waitUntil(lambda: "bracket changed" in w.agent.pinned.toPlainText(), timeout=5000)
+    assert 'href="task:diff:T-1/bracket"' in w.agent.pinned.toHtml()
     capture_window(w, w.viewer, evidence_dir / "diff-report-card.png")
 
     # 2. View diff: the part in place, the assembly see-through, the pins; the modes and Space
@@ -218,11 +215,10 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
         dlg.grab().save(str(evidence_dir / "diff-markup-dialog.png"))
         dlg.send.click()
 
-    with qtbot.waitSignal(w.session.busyChanged, timeout=30000, check_params_cb=lambda b: b):
-        QTimer.singleShot(900, draw)
-        w.task_action("markup", "T-1/bracket")
+    QTimer.singleShot(900, draw)
+    w.task_action("markup", "T-1/bracket")
     assert w.diff is not None and w.diff["task"] == "T-1"
-    qtbot.waitUntil(lambda: not w.session.busy, timeout=120000)
+    wait_agents(qtbot, w, 120000)
     qtbot.waitUntil(lambda: task(w)["status"] == "proposed" and len(task(w)["revisions"]) == 2, timeout=60000)
     (mark,) = task(w)["revisions"][0]["feedback"]["marks"]
     faces = [ref for ref in mark["refs"] if ref["component"] == "bracket" and ref["topology"] == "face"]

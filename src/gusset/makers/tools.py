@@ -56,6 +56,34 @@ def set_maker_source(source: str, maker: str) -> str:
     return source[:paren] + f'by="{maker}", ' + source[paren:]
 
 
+def set_material_source(source: str, material: str) -> str:
+    """The part source with its process's ``material=`` (in the ``PART = made(..., process=<Process>(...))`` header)
+    set to ``material``; everything else stays as written."""
+    tree = ast.parse(source)
+    call = next((node.value for node in tree.body
+                 if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                 and node.targets[0].id == "PART" and isinstance(node.value, ast.Call)), None)
+    if call is None:
+        raise MakerError("the part has no `PART = made(...)` header")
+    process = next((k.value for k in call.keywords if k.arg == "process"), None)
+    if not isinstance(process, ast.Call):
+        raise MakerError("the header has no `process=<Process>(...)`")
+    kw = next((k for k in process.keywords if k.arg == "material"), None)
+    if kw is None:
+        raise MakerError("the header's process names no material")
+    lines = source.splitlines(keepends=True)
+    starts = [0]
+    for ln in lines:
+        starts.append(starts[-1] + len(ln))
+
+    def offset(lineno: int, col: int) -> int:
+        return starts[lineno - 1] + len(lines[lineno - 1].encode()[:col].decode(errors="ignore"))
+
+    a = offset(kw.value.lineno, kw.value.col_offset)
+    b = offset(kw.value.end_lineno, kw.value.end_col_offset)
+    return source[:a] + json.dumps(material) + source[b:]
+
+
 class MakerToolsMixin:
     """Needs the ``ProjectService`` state (root, project, history, kernel, results)."""
 
@@ -219,6 +247,42 @@ class MakerToolsMixin:
                    dfm_before={k: (before.get("dfm_summary") or {}).get(k) for k in ("errors", "warnings")},
                    dfm_after={k: (after.get("dfm") or {}).get(k) for k in ("errors", "warnings")})
         return out
+
+    def set_material(self, part: str, material: str) -> dict[str, Any]:
+        """Change a part's material: rewrite its process's ``material=`` (one undoable step) and rebuild. Its stock
+        and DFM follow the new material at the same maker."""
+        from ..processes import data
+
+        path = self._part_path(part, must_exist=True)
+        old = path.read_text(encoding="utf-8")
+        before = self.results.get(part) or {}
+        prov = before.get("provenance") or {}
+        with data.material_project(self.root):
+            canonical = data.material(material)[0]
+        if not canonical:
+            raise self._error(f"{material!r} is not a known material; materials(process=...) lists them")
+        try:
+            new = set_material_source(old, canonical)
+        except (MakerError, SyntaxError) as exc:
+            raise self._error(f"cannot set the material of {part}: {exc}") from exc
+        if new == old:
+            return {"part": part, "material": canonical, "changed": False}
+        self._check(new, part)
+        with self.history.transaction(f"material of {part}: {prov.get('material', '?')} -> {canonical}",
+                                      kind="part") as tx:
+            tx.write(path, new)
+        out = self._built(part)
+        after = out.get("part") or {}
+        out.update(changed=True, material=canonical, previous=prov.get("material"),
+                   dfm_before={k: (before.get("dfm_summary") or {}).get(k) for k in ("errors", "warnings")},
+                   dfm_after={k: (after.get("dfm") or {}).get(k) for k in ("errors", "warnings")})
+        return out
+
+    def repair_options(self, part: str) -> dict[str, Any]:
+        """Gusset's verified repair of an imported machined part's sharp corners, as a part file to offer."""
+        from ..import_review import repair_options
+
+        return repair_options(self, part)
 
     # ------------------------------------------------------------ added makers
     @property

@@ -83,6 +83,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
     if "catalog_browser" in config["mcpServers"]:
         return await catalog_turn(argv, prompt, config["mcpServers"]["catalog_browser"], record)
     server = config["mcpServers"]["gusset"]
+    agent = (server.get("env") or {}).get("GUSSET_AGENT")
+    record["agent"] = agent
     params = StdioServerParameters(command=server["command"], args=server["args"], env=server.get("env"))
     calls = record.setdefault("tool_calls", [])
 
@@ -100,7 +102,10 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "is_error": bool(result.is_error), "content": [{"type": "text", "text": text[:4000]}]}]}})
             return (not result.is_error), (data if isinstance(data, dict) else text)
 
-        low = prompt.lower()
+        # the scripts match the user's words, not the task note or the main agent's brief Gusset adds
+        low = prompt.split("\n\n<gusset-task ", 1)[0].split("\n\n<gusset-brief>", 1)[0].lower()
+        if agent == "dispatcher":
+            return await dispatch(call, prompt)
         if "<gusset-shortcut>" in prompt:
             return await shortcut(call, prompt)
         if "I selected Made for this local CAD file." in prompt:
@@ -177,6 +182,31 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
         return "The project is loaded."
 
 
+async def dispatch(call, prompt: str) -> str:
+    """The main agent: answers a question or a greeting itself (read-only tools); passes a message that names an
+    open task on to it (message_task); starts a task agent for any other request (start_task)."""
+    import re
+
+    text = prompt.split("\n<gusset-open-tasks>", 1)[0].split("\n\n<gusset-selection>", 1)[0].strip()
+    low = text.lower()
+    open_ids = re.findall(r"^(T-\d+) ", prompt.split("<gusset-open-tasks>", 1)[1], re.M) \
+        if "<gusset-open-tasks>" in prompt else []
+    named = next((t for t in open_ids if re.search(rf"\b{t.lower()}\b", low)), None)
+    if named:
+        ok, out = await call("message_task", {"task": named, "message": "The user's follow-up for this task."})
+        return f"Passed it on to {named}." if ok else f"message_task failed: {out}"
+    if low.endswith("?") or low.startswith(("hello", "hi ")):
+        if "selection" in low:
+            ok, out = await call("get_selection", {})
+            sel = out.get("selection", []) if isinstance(out, dict) else []
+            return f"You selected {len(sel)} item(s): " + ", ".join(r.get("id", "?") for r in sel)
+        await call("list_project", {})
+        return "The project is loaded."
+    title = text.splitlines()[0][:60] if text else "Change"
+    ok, out = await call("start_task", {"title": title, "brief": "Do what the user asked."})
+    return f"Started {out['task']}: {out['title']}." if ok else f"start_task failed: {out}"
+
+
 # what the fake agent "finds" on a maker's page (tests serve the page on the loopback)
 ADDED_MAKER = {
     "name": "Bay Area Laser", "location": "Oakland, CA, US", "ships_to": ["US"], "processes": ["sheet_metal"],
@@ -216,23 +246,37 @@ async def made_step_import(call, prompt: str) -> str:
             what = "Import the machined block"
             why = "Its thick solid with a notch suits milling. Suggested 6061-T6 stock."
         specs.append({"solid": body["solid"], "name": name, "process": process, "maker": maker, "material": material})
-        alternatives = ([{"maker": "jlccnc", "material": "7075-T6",
-                          "tradeoff": "Higher strength for a mechanically joined part, not a weld substitute."}]
-                        if process == "machined" else [])
-        notes.append({"part": name, "what": what, "why": why,
-                      "import_review": {"material_status": "suggested", "reason": why, "alternatives": alternatives}})
+        notes.append({"part": name, "what": what, "why": why})
     ok, imported = await call("import_step_parts", {**args, "parts": specs})
     if not ok:
         return f"Could not stage STEP: {imported}"
-    fixes = [{"part": row["part"], "rule": f["rule"], "label": "Leave as is",
-              "what": "Retain the original STEP without changes", "why": "Keep the source CAD authoritative.",
-              "refs": f["refs"], "edits_geometry": False}
-             for row in imported["parts"] for f in row["dfm"] if f["rule"] == "machined.internal_radius"]
     await call("check_assembly", {})
+    ready = []
+    for row in imported["parts"]:
+        errors = [f for f in row["dfm"] if f.get("severity", "error") == "error"]
+        if not errors:
+            ready.append(row["part"])
+            continue
+        ok, drawn = await call("read_part", {"name": row["part"]})
+        options = []
+        ok, repair = await call("repair_options", {"part": row["part"]})
+        for r in (repair.get("repairs") or []) if ok else []:
+            options.append({"label": r["label"], "what": r["what"], "why": r["why"], "code": r["code"]})
+        options.append({"label": "Keep as drawn", "what": "The STEP geometry unchanged",
+                        "why": "Keeps the source CAD as it is; the DFM errors stay.", "code": drawn["source"]})
+        ok, card = await call("show_part_options", {"part": row["part"], "options": options,
+                                                    "problem": "; ".join(f["message"] for f in errors)[:300]})
+        if ok and len(options) > 1:  # stage the recommendation: the first option
+            await call("use_part_option", {"part": row["part"], "option": 0})
+            for n in notes:
+                if n["part"] == row["part"]:
+                    n["what"] += "; " + options[0]["label"].lower()
+    if ready:
+        await call("show_ready_parts", {"parts": ready})
     ok, proposed = await call("propose_task", {"title": prompt.splitlines()[0],
-                                             "summary": f"{len(specs)} solid(s), with a suggested material for each.",
-                                             "changes": notes, "fix_options": fixes})
-    return ("Review the made parts and their suggested materials in the task."
+                                             "summary": f"{len(specs)} solid(s), each with its process and material.",
+                                             "changes": notes})
+    return ("The cards show each part: pick an option or a material there."
             if ok else f"Could not propose the import: {proposed}")
 
 
@@ -255,7 +299,8 @@ async def add_maker(call, prompt: str) -> str:
 
 
 CHECK_AFTER = {"add_joint": "check_assembly", "fasten": "check_assembly", "set_joint_value": "check_assembly",
-               "lock_mock": "check_assembly", "apply_bridge": None, "set_maker": "dfm"}
+               "lock_mock": "check_assembly", "apply_bridge": None, "set_maker": "dfm", "use_part_option": "dfm",
+               "set_material": "dfm"}
 
 
 async def catalog_turn(argv: list[str], prompt: str, server: dict, record: dict) -> str:
@@ -322,11 +367,6 @@ async def shortcut(call, prompt: str) -> str:
     ok, out = await call(sc["tool"], sc["args"])
     if not ok:
         return f"{title} failed: {str(out)[:300]}"
-    if sc["tool"] == "task_review_choice":
-        await call("check_assembly", {})
-        note = out.get("change") or {"part": out["part"], "what": out["what"], "why": out["why"]}
-        ok, result = await call("propose_task", {"title": "Import machined block as made parts", "changes": [note]})
-        return "See the revised import review." if ok else f"Could not propose the revision: {result}"
     check = CHECK_AFTER.get(sc["tool"])
     if check == "dfm":
         ok, dfm = await call("dfm", {"part": sc["args"]["part"]})
@@ -336,7 +376,7 @@ async def shortcut(call, prompt: str) -> str:
                     + ". I did not propose it. Should I change the part to fix it?")
     elif check:
         await call(check, {})
-    part = sc["args"].get("part") if sc["tool"] in ("set_maker",) else "assembly"
+    part = sc["args"].get("part") if sc["tool"] in ("set_maker", "use_part_option", "set_material") else "assembly"
     if sc["tool"] == "apply_bridge":
         part = out.get("part", "assembly") if isinstance(out, dict) else "assembly"
     changes = [{"part": part, "what": title, "why": "the user's shortcut"}]

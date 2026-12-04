@@ -124,7 +124,7 @@ def test_search_in_gusset_and_an_intercepted_download(qtbot, plate_project, my_l
     assert f"/components/{comp}/model.step" in (plate_project / ".gitignore").read_text(encoding="utf-8")
     qtbot.waitUntil(lambda: comp in panel.project_rows, timeout=30000)
     assert not any((plate_project / ".gusset" / "staging" / "downloads").glob("*"))  # the staged copy is gone
-    assert "Imported bushing.STEP as" in w.agent.transcript_text()
+    assert "Imported bushing.STEP as" in w.agent.transcript_text("*")
     # anything but a STEP is refused
     browser.page.download(QUrl(vb.to_browser("https://www.mcmaster.com/cad/12345A678/drawing.pdf")))
     qtbot.waitUntil(lambda: "Gusset takes STEP files here" in browser.status.text(), timeout=20000)
@@ -146,7 +146,7 @@ def test_agent_vendor_browse_opens_it_for_the_user(qtbot, plate_project, my_libr
     assert "Do not open or fetch the page yourself" in out["note"]
     browser = w.vendor_browsers["mcmaster"]
     _wait_loaded(qtbot, browser, "12345A678")
-    assert "Opened McMaster-Carr in Gusset's browser" in w.agent.transcript_text()
+    assert "Opened McMaster-Carr in Gusset's browser" in w.agent.transcript_text("*")
 
 
 def test_reopen_offers_the_refetch_of_a_gitignored_model(qtbot, plate_project, my_library, fake_cli, step_files,
@@ -233,7 +233,7 @@ def test_a_part_that_leaves_offers_to_release_its_subscription(qtbot, plate_proj
     qtbot.waitUntil(lambda: w.last_import is not None, timeout=60000)
     comp = w.last_import["component"]
     assert w.last_import["provenance"]["cad_origin"] == "vendor_api" and mcmaster_api.count("PUT", "/v1/products") == 1
-    assert "Fetched 12345A678 through the mcmaster API" in w.agent.transcript_text()
+    assert "Fetched 12345A678 through the mcmaster API" in w.agent.transcript_text("*")
     qtbot.waitUntil(lambda: comp in panel.project_rows, timeout=30000)
     assert before_commit == [(True, False)]  # the component was visible before it was undoable
     assert w.act_undo.isEnabled()
@@ -245,4 +245,4 @@ def test_a_part_that_leaves_offers_to_release_its_subscription(qtbot, plate_proj
     capture_window(w, w.viewer, evidence_dir / "ui-vendor-unsubscribe-offer.png")
     panel.notices[key].buttons["unsubscribe_12345A678"].click()
     qtbot.waitUntil(lambda: mcmaster_api.count("DELETE", "/v1/products") == 1, timeout=30000)
-    qtbot.waitUntil(lambda: "Unsubscribed 12345A678" in w.agent.transcript_text(), timeout=10000)
+    qtbot.waitUntil(lambda: "Unsubscribed 12345A678" in w.agent.transcript_text("*"), timeout=10000)

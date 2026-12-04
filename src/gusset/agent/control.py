@@ -18,6 +18,7 @@ from typing import Any
 
 ENV_ADDRESS = "GUSSET_CONTROL"
 ENV_TOKEN = "GUSSET_CONTROL_TOKEN"
+ENV_AGENT = "GUSSET_AGENT"  # which agent the CLI runs: "dispatcher", or a task agent's task id ("T-4")
 
 Handler = Callable[[str, dict[str, Any]], Any]
 

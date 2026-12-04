@@ -18,6 +18,7 @@ from typing import Any, ClassVar
 
 __all__ = [
     "BoughtSource",
+    "Cast",
     "LibrarySpec",
     "Machined",
     "MadePart",
@@ -61,7 +62,7 @@ def _text(name: str, value: Any) -> None:
 
 @dataclass(frozen=True)
 class Process:
-    """Base class of the manufacturing processes (sheet metal, tube, machined, turned, printed).
+    """Base class of the manufacturing processes (sheet metal, tube, machined, turned, printed, cast).
     Every process names its material."""
 
     tag: ClassVar[str] = ""
@@ -254,8 +255,22 @@ class Printed(Process):
         _require(0 <= self.infill <= 1, f"Printed.infill must be in [0, 1], got {self.infill!r}")
 
 
+@dataclass(frozen=True)
+class Cast(Process):
+    """Investment cast: a free solid, drawn at its finished size, poured in a ceramic shell around a printed or
+    wax pattern. The maker scales the pattern for the alloy's shrink and removes the gates; no draft is needed."""
+
+    tag: ClassVar[str] = "CAST"
+    kind: ClassVar[str] = "cast"
+
+    material: str
+
+    def validate(self) -> None:
+        _text("Cast.material", self.material)
+
+
 PROCESSES: dict[str, type[Process]] = {
-    cls.kind: cls for cls in (SheetMetal, Tube, Machined, Turned, Printed)
+    cls.kind: cls for cls in (SheetMetal, Tube, Machined, Turned, Printed, Cast)
 }
 TAGS = {cls.kind: cls.tag for cls in PROCESSES.values()}
 
@@ -286,8 +301,8 @@ class MadePart:
 
     def builder(self):
         """The builder of this part's process (``SheetMetalBuilder``, ``TubeBuilder``,
-        ``MachinedBuilder``, ``TurnedBuilder`` or ``PrintedBuilder``). A made part's ``result``
-        must come from it."""
+        ``MachinedBuilder``, ``TurnedBuilder``, ``PrintedBuilder`` or ``CastBuilder``). A made part's
+        ``result`` must come from it."""
         from .processes import builder_for
 
         return builder_for(self)
@@ -310,12 +325,12 @@ def made(process: Process, description: str = "", *, by: str | None = None) -> M
         PART = made(by="jlccnc", process=Machined(material="6061-T6"))
 
     ``by`` is required: a maker id (``oshcut``, ``rmfg``, ``sendcutsend``, ``jlccnc``, ``jlc3dp``,
-    ``homegrown`` or an addon's) that makes this process. The maker's stock, tooling and limits
+    ``digitalmetal``, ``homegrown`` or an addon's) that makes this process. The maker's stock, tooling and limits
     define the part's DFM.
     """
     _require(
         isinstance(process, Process) and type(process) is not Process,
-        "made(process=...) needs SheetMetal(...), Tube(...), Machined(...), Turned(...) or Printed(...)",
+        "made(process=...) needs SheetMetal(...), Tube(...), Machined(...), Turned(...), Printed(...) or Cast(...)",
     )
     process.validate()
     _require(isinstance(description, str), "made(description=...) must be a string")
@@ -371,7 +386,7 @@ def mock(description: str, *, becomes: str = "either", mass: float | None = None
         FRAMES = {"mount": Location((0, 0, 0))}   # at least one attach point
 
     ``becomes`` says what it will be when it is locked down: ``"bought"``, a process
-    (``"sheet_metal"``, ``"tube"``, ``"machined"``, ``"turned"``, ``"printed"``) or ``"either"``.
+    (``"sheet_metal"``, ``"tube"``, ``"machined"``, ``"turned"``, ``"printed"``, ``"cast"``) or ``"either"``.
     ``mass`` (kg) is optional.
     """
     _require(isinstance(description, str) and description.strip() != "",

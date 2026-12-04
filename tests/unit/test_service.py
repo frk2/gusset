@@ -13,7 +13,7 @@ def service(kernel, demo_project):
 
 def test_list_project(service):
     out = service.list_project()
-    assert [p["name"] for p in out["parts"]] == ["base_plate", "bracket", "handle", "knob", "shaft"]
+    assert [p["name"] for p in out["parts"]] == ["base_plate", "bracket", "clevis", "handle", "knob", "shaft"]
     assert all(p["ok"] for p in out["parts"] + out["components"])
     assert out["parts"][0]["provenance"]["tag"] == "MACHINED"
 

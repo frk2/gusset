@@ -17,7 +17,7 @@ local only::
 
     tasks/T-<n>/task.json                the task, its revisions, the user's feedback and the agent's cards
     tasks/T-<n>/chat.json                the task agent's conversation, as the app shows it
-    tasks/T-<n>/drawn/<part>.py          a new part's source as first staged (its part card's "before")
+    tasks/T-<n>/drawn/<part>.py          the fallback "before" source for new parts without an import step
     tasks/T-<n>/*.png, *.brep            the report's pictures, the user's markup and the diff's shapes
     .gusset/staging/tasks/T-<n>/         the sandbox while the task is open
     .gusset/staging/markup-pending.png   marks drawn before any task opened
@@ -1094,14 +1094,35 @@ class TaskManager:
         task["card_seq"] = int(task.get("card_seq", 0)) + 1
         return task["card_seq"]
 
-    def _option_build(self, sb, part: str, code: str, stage: Path) -> dict[str, Any]:
+    def _import_baseline(self, tid: str, sb, part: str) -> tuple[str, bytes] | None:
+        """Recover a newly imported part's generated source and STEP from the same history step."""
+        source, model = f"parts/{part}.py", f"parts/{part}.step"
+        if source in self._load(tid).get("base", {}):
+            return None  # a part already in the project is not this task's import
+        for step in reversed(sb.history.steps()):
+            if not step["applied"]:
+                continue
+            files = {f["path"]: f for f in step["files"]}
+            created = files.get(source)
+            if created and created["before"] is None and created["after"]:
+                step_file = files.get(model, {}).get("after")
+                if step.get("kind") == "import" and step_file:
+                    return sb.history.blob(created["after"]).decode("utf-8"), sb.history.blob(step_file)
+                break
+        return None
+
+    def _option_build(self, sb, part: str, code: str, stage: Path, *, step_bytes: bytes | None = None) -> dict[str, Any]:
         """Build one version of a part in an overlay of the sandbox (nothing staged changes)."""
         shutil.rmtree(stage, ignore_errors=True)
-        (stage / "parts").mkdir(parents=True)
-        (stage / "parts" / f"{part}.py").write_text(code, encoding="utf-8")
-        for f in (sb.root / "parts").glob(f"{part}.*"):  # the STEP an imported part reads, next to its file
-            if f.suffix != ".py" and f.is_file():
-                shutil.copy2(f, stage / "parts" / f.name)
+        target = stage / "parts"
+        target.mkdir(parents=True)
+        (target / f"{part}.py").write_text(code, encoding="utf-8")
+        if step_bytes is not None:
+            (target / f"{part}.step").write_bytes(step_bytes)
+        else:
+            for f in (sb.root / "parts").glob(f"{part}.*"):  # the STEP goes next to its part file
+                if f.suffix != ".py" and f.is_file():
+                    shutil.copy2(f, target / f.name)
         try:
             built = self.service.kernel.build(sb.root, parts=[part], components=False, assembly=False,
                                               motion=False, overlay=stage)
@@ -1134,8 +1155,14 @@ class TaskManager:
         d.mkdir(parents=True, exist_ok=True)
         work = sb.root / ".gusset" / "options" / part
         drawn_file = self.task_dir(tid) / "drawn" / f"{part}.py"
+        imported = self._import_baseline(tid, sb, part)
         main_item = self.service.results.get(part)
-        if main_item and main_item.get("ok"):
+        if imported is not None:
+            code, step_bytes = imported
+            before = self._option_build(sb, part, code, work / "drawn", step_bytes=step_bytes)
+            if not before.get("brep"):
+                raise TaskError(f"cannot build the original STEP for {part!r}: {before.get('error', 'no shape')}")
+        elif main_item and main_item.get("ok"):
             before = main_item
         elif drawn_file.is_file() and drawn_file.read_text(encoding="utf-8") != staged_code:
             before = self._option_build(sb, part, drawn_file.read_text(encoding="utf-8"), work / "drawn")

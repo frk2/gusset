@@ -1,0 +1,30 @@
+# Investment casting DFM limits: Gusset's generic values for a cast part whose maker publishes none.
+# A maker's [maker.<id>.cast] table in makers.toml (or added.toml) replaces any of them. Lengths in mm.
+#
+# Investment casting pours metal into a ceramic shell built around a printed or wax pattern, so it needs
+# no draft and no parting line. The part is drawn at its finished size; the maker scales the pattern for
+# the alloy's shrink and cuts off the gates.
+#
+#   min_wall          thinnest wall the metal fills
+#   max_wall          thickest section before shrink porosity (absent: not checked)
+#   min_fillet        smallest internal corner radius (a sharp internal corner cracks or tears)
+#   min_hole          smallest through hole or slot cast reliably; smaller ones are drilled after casting
+#   min_hole_any      below this a hole cannot be cast at all
+#   blind_ratio       recommended depth / width of a blind hole or pocket (warning above it)
+#   blind_ratio_max   largest depth / width of a blind hole (error above it)
+#   max_aspect        longest / shortest side of the part's box (a long thin part warps)
+#   tolerance_per_mm  as-cast tolerance, +/- mm per mm of the dimension
+#   surface_ra        as-cast surface roughness Ra, micrometres
+#   shrink            the alloy's shrink allowance, percent (applied to the pattern by the maker)
+
+[investment]
+min_wall = 2.0
+min_fillet = 0.5
+min_hole = 3.0
+min_hole_any = 1.5
+blind_ratio = 1.5
+blind_ratio_max = 2.0
+max_aspect = 8.0
+tolerance_per_mm = 0.01
+surface_ra = 3.2
+shrink = [1.5, 2.5]

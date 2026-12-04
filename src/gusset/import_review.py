@@ -19,6 +19,7 @@ MEASUREMENTS = {
     "machined": ("stock", "setups", "holes"),
     "sheet_metal": ("measured_thickness", "flat_size", "bends"),
     "printed": (),
+    "cast": (),
 }
 
 

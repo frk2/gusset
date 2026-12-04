@@ -16,7 +16,7 @@ from .scene import TAG_COLORS, tag_group
 from .theme import ACCENT, ACCENT_TINT, BORDER, BORDER_SOFT, DISABLED, OK, ON_ACCENT, SURFACE, TEXT, WARN
 
 PROCESS_NAMES = {"sheet_metal": "Sheet metal", "machined": "Machined", "printed": "Printed", "tube": "Tube",
-                 "turned": "Turned"}
+                 "turned": "Turned", "cast": "Cast"}
 
 
 class SelectionBar(QFrame):

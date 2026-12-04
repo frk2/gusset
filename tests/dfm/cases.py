@@ -13,6 +13,7 @@ HEADERS = {
     "machined": ("Machined", "m", "jlccnc"),
     "turned": ("Turned", "t", "homegrown"),
     "printed": ("Printed", "p", "homegrown"),
+    "cast": ("Cast", "c", "digitalmetal"),
 }
 
 
@@ -32,6 +33,16 @@ S2 = 'material="5052-H32", thickness=2.0'
 M = 'material="6061-T6", stock=(60, 40, 20), min_tool_diameter=6'
 T = 'material="303 stainless", bar_diameter=12, max_length=60'
 P = 'material="PETG", technology="FDM"'
+C = 'material="A356"'
+# a 4 mm rib on a 4 mm plate, its two internal corners filleted to R{r} (Digital Metal: at least R0.8)
+CAST_RIB = """
+with BuildPart() as b:
+    Box(40, 30, 4, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    with Locations((0, 0, 4)):
+        Box(4, 30, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    fillet(b.edges().filter_by(Axis.Y).filter_by_position(Axis.Z, 4, 4), {r})
+c.solid(b.part)
+"""
 # 1" x 0.065" 4130: stock, bends at R76.2 with 57.15 mm minimum straights
 TB = 'material="4130 steel", profile="round", size=25.4, wall=1.651'
 TUBE_U = "tb.straight(60)\ntb.bend(90)\ntb.straight(100)\ntb.bend(90)\ntb.straight(60)"
@@ -158,6 +169,17 @@ CASES: dict[str, tuple[tuple, tuple]] = {
                              ("printed", P, "p.solid(Box(260, 20, 10))")),
     "printed.hole_compensation": (("printed", P, "p.solid(Box(20, 20, 5))"),
                                   ("printed", P, "p.solid(Box(20, 20, 5) - Cylinder(2, 5))")),
+    # cast (Digital Metal's limits)
+    "cast.min_wall": (("cast", C, "c.solid(Box(40, 30, 2))"), ("cast", C, "c.solid(Box(40, 30, 1.8))")),
+    "cast.max_wall": (("cast", C, "c.solid(Box(40, 30, 8))"), ("cast", C, "c.solid(Box(40, 30, 9))")),
+    "cast.fillet": (("cast", C, CAST_RIB.format(r=0.8)), ("cast", C, CAST_RIB.format(r=0.6))),
+    "cast.hole": (("cast", C, "c.solid(Box(40, 30, 4) - Cylinder(1.5, 4))"),
+                  ("cast", C, "c.solid(Box(40, 30, 4) - Cylinder(1.4, 4))")),
+    "cast.enclosed_void": (("cast", C, "c.solid(Box(40, 30, 6))"),
+                           ("cast", C, "c.solid(Box(40, 30, 6) - Box(10, 10, 2))")),
+    "cast.aspect": (("cast", C, "c.solid(Box(160, 20, 4))"), ("cast", C, "c.solid(Box(170, 20, 4))")),
+    "cast.tolerance": (("cast", C, "c.solid(Box(40, 30, 4))"),
+                       ("cast", C, "c.solid(Box(40, 30, 4) - Cylinder(3, 4))")),
 }
 
 

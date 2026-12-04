@@ -10,7 +10,7 @@ from typing import Any
 from ..processes.rules import rules_for
 
 _PROCESS_NAMES = {"sheet_metal": "Sheet metal", "tube": "Tube", "machined": "Machined", "turned": "Turned",
-                  "printed": "Printed"}
+                  "printed": "Printed", "cast": "Cast"}
 
 # One complete part file per process. The prompt shows them and tests/dfm builds each one, so
 # every example stays valid with no DFM errors or warnings (L/D <= 4 for the turned one).
@@ -79,6 +79,23 @@ p.orient("+Z")                    # the part's direction that points up on the p
 p.settings(supports=False)        # prints on the maker's printer for the technology
 result = p.part()
 """,
+    "cast": """\
+from build123d import *
+from gusset import made, Cast
+PART = made(by="digitalmetal", process=Cast(material="A356"))
+with BuildPart() as body:         # any build123d solid, at its finished size
+    Box(60, 40, 5, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    with Locations((0, 0, 5)):
+        Cylinder(9, 12, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    fillet(body.edges().filter_by(GeomType.CIRCLE).group_by(Axis.Z)[0], 2)  # internal corners R >= 0.8
+    fillet(body.edges().filter_by(Axis.Z), 4)
+    Hole(4)                       # Ø8 bore, 5 mm walls; reamed after casting for a fit
+    with Locations((-22, -12), (22, 12), (-22, 12), (22, -12)):
+        Hole(2.75)                # Ø5.5 clearance holes cast (>= 3 mm)
+c = PART.builder()
+c.solid(body.part)
+result = c.part()
+""",
 }
 
 
@@ -91,9 +108,16 @@ def _common_rules_text() -> str:
                      if r.process == "common")
 
 
+# Processes whose builder and rules live in a skill of Gusset's plugin (agent/plugin/skills), not in this prompt:
+# the prompt goes on the CLI's command line, which Windows limits to 32,767 characters.
+SKILL_PROCESSES = {"cast": "gusset-casting"}
+
+
 def _rules_text() -> str:
     lines = []
     for kind, title in _PROCESS_NAMES.items():
+        if kind in SKILL_PROCESSES:
+            continue
         lines.append(f"  {title}:")
         for rule in rules_for(kind):
             if rule.process == "common":
@@ -112,8 +136,8 @@ that process's builder, and is checked by that process's DFM rules on every buil
 Before any geometry, settle the process: use the one the user names; if they did not name one
 and the choice matters, ask in one short question, or pick the obvious one and say why
 (bent bracket or enclosure -> sheet metal, frame, handle, rail or roll bar -> tube, block with
-pockets -> machined, shaft or pin -> turned, organic or plastic housing -> printed). Then design
-within its rules from the start.
+pockets -> machined, shaft or pin -> turned, organic or plastic housing -> printed, complex 3D metal
+-> cast). Then design within its rules from the start.
 
 MANUFACTURERS: Every made part names a maker in `PART = made(by="<maker>", process=...)`.
 Pick maker and process before designing. The maker's stock, tooling and limits determine DFM.
@@ -122,14 +146,14 @@ Pick maker and process before designing. The maker's stock, tooling and limits d
 manufacturability (process, stock, DFM), shipping to the user, landed cost (including duty), lead time,
 then fewer makers per assembly. State your choice and why. Respect a maker the user requires; otherwise
 you can stage a maker change with `set_maker` and show the DFM in the review. Use stocked gauges, tubes
-and materials. Homegrown checks the user's own machines.
+and materials. Digital Metal (`digitalmetal`) makes investment castings. Homegrown checks the user's machines.
 LIVE CHECKS: OSH Cut and RMFG also check and price a built part themselves: `maker_quote(part,
 maker=None, quantity=1)` sends its STEP to the maker's API. The first time, Gusset asks the user whether
 this project may send geometry to that maker (you never decide that; if it says the user must allow it,
 tell them). Report every finding the maker returns, in its words, and the price per lead time in
 dollars (before shipping and tax); a cached result is reused until the part changes (`stale`).
 Nothing is ordered; the user checks out on the maker's site.
-SendCutSend, JLCCNC and JLC3DP quote on their own sites (the user's "Get quote").
+SendCutSend, JLCCNC, JLC3DP and Digital Metal quote on their own sites (the user's "Get quote").
 
 Every process names a material. Pick it, and the sheet thickness or tube size, from the maker's
 stock: `materials(query, process, maker=...)` lists Gusset's materials with each maker's sheet gauges
@@ -139,7 +163,7 @@ source a material, add it with `define_material` so the project knows it.
 
 Part files (`parts/<name>.py`, lowercase snake_case) start with the provenance header, before
 any geometry, build with `PART.builder()`, and assign `result = <builder>.part()`. Plain
-build123d is only for inputs (sketches, profiles, a printed part's solid). Units are mm.
+build123d is only for inputs (sketches, profiles, a printed or cast part's solid). Units are mm.
 
 SHEET METAL  SheetMetal(material, thickness, bend_radius=None, k_factor=None)
 {ex_sheet_metal}
@@ -184,6 +208,8 @@ PRINTED  Printed(material, technology="FDM"|"SLA"|"SLS"|"MJF", layer_height=0.2,
 {ex_printed}
   - The maker's printer for the technology is used (JLC3DP's, or a printer in the user's shop).
   - Exports: 3mf and stl in print orientation, step.
+
+CAST  {cast_header}: investment cast. Load the gusset:gusset-casting skill first.
 
 DFM rules (limits come from the part's maker and Gusset's data files: each maker's sheet and tube
 stock with its tooling, its machines and materials, the project's materials.toml, tool sets, threads,
@@ -390,6 +416,7 @@ SYSTEM_PROMPT = (SYSTEM_PROMPT_TEMPLATE.replace("{rules}", _rules_text())
                  .replace("{common_rules}", _common_rules_text()))
 for _kind in EXAMPLES:
     SYSTEM_PROMPT = SYSTEM_PROMPT.replace("{ex_" + _kind + "}", _example(_kind))
+SYSTEM_PROMPT = SYSTEM_PROMPT.replace("{cast_header}", EXAMPLES["cast"].splitlines()[2].strip())
 
 SELECTION_OPEN = "<gusset-selection>"
 SELECTION_CLOSE = "</gusset-selection>"

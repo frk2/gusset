@@ -16,6 +16,9 @@ from gusset.processes import data
     ({"kind": "made", "material": "PETG"}, "plastic"),
     ({"kind": "made", "material": "Delrin"}, "delrin"),  # a material over its family
     ({"kind": "made", "material": "unobtainium"}, "steel"),  # the default
+    ({"kind": "made", "process": "cast", "material": "A356"}, "cast_aluminum"),  # a casting is matte
+    ({"kind": "made", "process": "cast", "material": "17-4"}, "cast_steel"),
+    ({"kind": "made", "process": "machined", "material": "316 stainless"}, "stainless"),
     ({"kind": "bought", "library": {"family": "shcs"}}, "black_oxide"),  # by category (screw)
     ({"kind": "bought", "library": {"family": "heat_set"}}, "brass"),  # a family over its category
     ({"kind": "bought", "library": {"family": "t_slot"}}, "anodized"),
@@ -39,7 +42,8 @@ def test_appearance_data_is_consistent():
         assert len(spec["color"]) == 3 and all(0 <= c <= 1 for c in spec["color"]), name
         assert 0 <= spec["metallic"] <= 1 and 0 <= spec["roughness"] <= 1, name
     assert 0 < fins[doc["mock"]]["transparency"] < 1
-    named = [doc["default"], doc["mock"], *doc["family"].values(), *doc["material"].values(), *doc["catalog"].values()]
+    named = [doc["default"], doc["mock"], *doc["family"].values(), *doc["material"].values(), *doc["catalog"].values(),
+             *(f for by_family in doc["process"].values() for f in by_family.values())]
     assert set(named) <= set(fins), set(named) - set(fins)
     # every material family has a finish, and the material overrides name real materials
     assert {m["family"] for m in data.load("materials")["material"].values()} <= set(doc["family"])

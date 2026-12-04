@@ -268,7 +268,15 @@ def test_a_part_that_needs_a_change_gets_a_card_with_its_options(qtbot, plate_pr
     w.task_action("optdiff", f"{tid}/machined_block/0")
     assert w.diff["part"] == "machined_block" and w.diff["option"] == 0 and w.diff["spec"]["after"]
     assert w.diff["spec"]["before"] and "Option A" in w.diff_bar.title.text()
+    original = w.diff["spec"]["before"]
+    assert w.diff["spec"]["added"]
     capture_window(w, w.viewer, evidence_dir / "ui-step-option-diff.png")
+    # Keep as drawn compares the source with itself, not with the repair that is currently staged.
+    w.task_action("optdiff", f"{tid}/machined_block/1")
+    assert w.diff["option"] == 1 and "Option B" in w.diff_bar.title.text()
+    spec = w.diff["spec"]
+    assert spec["before"] == original and spec["after"] != original
+    assert not spec["added"] and not spec["removed"] and not spec["groups"]
     w.diff_bar.exit.click()
 
     if pick == "as drawn":  # Use B is a shortcut: the task agent stages it; its errors block Approve

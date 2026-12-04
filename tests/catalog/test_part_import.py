@@ -50,6 +50,21 @@ def test_sheet_part_from_step(service, step_files):
     assert "sheet_bracket" not in (root / "assembly.py").read_text(encoding="utf-8")
 
 
+def test_cast_part_from_step(service, tmp_path):
+    from build123d import Box, Pos, export_step
+
+    path = tmp_path / "cast_foot.step"
+    export_step(Box(50, 30, 6) + Pos(0, 0, 8) * Box(50, 4, 10), str(path))  # a rib on a foot: sharp corners
+    out = service.import_part_step(str(path), "investment casting", maker="digitalmetal")
+    assert out["process"] == "cast" and out["part"] == "cast_foot"
+    code = (service.root / "parts" / "cast_foot.py").read_text(encoding="utf-8")
+    assert 'PART = made(by="digitalmetal", process=Cast(material="A356"),' in code
+    assert 'PART.imported("cast_foot.step")' in code
+    assert {f["rule"] for f in out["dfm"]} >= {"cast.fillet"}
+    service.undo()
+    assert not (service.root / "parts" / "cast_foot.py").exists()
+
+
 def test_turned_and_machined_defaults(service, step_files):
     pin = service.import_part_step(str(step_files["turned_pin"]), "turning", maker="homegrown", material="6061-T6",
                                    name="pin")
@@ -89,6 +104,40 @@ def offer_repair(tasks, sb, name="notch"):
         {"label": "Keep as drawn", "why": "the STEP as it is"}])
     tasks.use_part_option("T-1", name, 0)
     return r, card
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_option_diff_uses_the_import_even_after_the_recommendation_is_staged(service, step_files, batch):
+    from gusset.geometry import metrics, read_brep
+
+    tasks = TaskManager(service)
+    sb = tasks.ensure_open()
+    source = str(step_files["sharp_notch"])
+    plan = {"name": "notch", "process": "machined", "maker": "jlccnc", "material": "6061-T6"}
+    if batch:
+        sb.import_step_parts(source, [dict(plan, solid=1)])
+        # Another task can add the same name to the live project while this task remains open.
+        service.new_part("notch", (service.root / "parts/plate.py").read_text())
+    else:
+        sb.import_part_step(source, **plan)
+    original = sb.results["notch"]["metrics"]["volume"]
+    as_drawn = sb.read_part("notch")["source"]
+    repair = repairs(sb)[0]
+    sb.edit_part("notch", code=repair["code"])
+    # A restored task may have no drawn snapshot. Opening the card for the first time must not record
+    # the already-staged recommendation as the original.
+    card = tasks.part_card("T-1", "notch", options=[
+        {"label": "Round the corners", "why": "Use an end mill"},
+        {"label": "Keep as drawn", "why": "Preserve the CAD", "code": as_drawn},
+    ])
+    assert [o["staged"] for o in card["options"]] == [True, False]
+    recommended = tasks.option_spec("T-1", "notch", 0)
+    alternative = tasks.option_spec("T-1", "notch", 1)
+    assert alternative["before"] == recommended["before"]
+    assert metrics(read_brep(alternative["before"]))["volume"] == pytest.approx(original)
+    assert recommended["added"] and not recommended["removed"]
+    assert not alternative["added"] and not alternative["removed"] and not alternative["groups"]
+    assert metrics(read_brep(alternative["after"]))["volume"] == pytest.approx(original)
 
 
 def test_import_sharp_corner_repair_is_an_option_and_reproducible(service, step_files):

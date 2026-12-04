@@ -10,7 +10,7 @@ builder::
     result = m.part()
 
 The builder classes (``SheetMetalBuilder``, ``TubeBuilder``, ``MachinedBuilder``,
-``TurnedBuilder``, ``PrintedBuilder``) load on first use, since they need build123d.
+``TurnedBuilder``, ``PrintedBuilder``, ``CastBuilder``) load on first use, since they need build123d.
 
 A part whose source is not decided yet is a mock: ``PART = mock("what it is", becomes="bought")``,
 modelled in plain build123d with at least one attach point in ``FRAMES``.
@@ -18,6 +18,7 @@ modelled in plain build123d with at least one attach point in ``FRAMES``.
 
 from .provenance import (
     BoughtSource,
+    Cast,
     Machined,
     MadePart,
     MockPart,
@@ -38,6 +39,7 @@ _LAZY = {
     "MachinedBuilder": "gusset.processes.machined",
     "TurnedBuilder": "gusset.processes.turned",
     "PrintedBuilder": "gusset.processes.printed",
+    "CastBuilder": "gusset.processes.cast",
     "BuilderError": "gusset.processes.base",
 }
 
@@ -53,6 +55,8 @@ def __getattr__(name: str):
 __all__ = [
     "BoughtSource",
     "BuilderError",
+    "Cast",
+    "CastBuilder",
     "Machined",
     "MachinedBuilder",
     "MadePart",

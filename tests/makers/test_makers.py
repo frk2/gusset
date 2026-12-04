@@ -19,10 +19,14 @@ FIX = Path(__file__).resolve().parents[1] / "fixtures" / "makers"
 
 def test_builtin_makers():
     ms = registry.makers()
-    assert list(ms) == ["oshcut", "rmfg", "sendcutsend", "jlccnc", "jlc3dp", "fabworks", "traceframe", "homegrown"]
+    assert list(ms) == ["oshcut", "rmfg", "sendcutsend", "jlccnc", "jlc3dp", "fabworks", "traceframe", "digitalmetal",
+                        "homegrown"]
     assert ms["rmfg"].processes == ["sheet_metal", "tube"] and ms["rmfg"].limits("tube")["bending"] is False
     assert ms["jlc3dp"].processes == ["printed"] and set(ms["jlc3dp"].technologies()) == {"SLA", "MJF", "SLS", "FDM"}
     assert ms["homegrown"].kind == "homegrown" and not ms["homegrown"].strict and ms["oshcut"].strict
+    dm = ms["digitalmetal"]
+    assert dm.processes == ["cast"] and dm.quote == "upload" and dm.table["upload_files"] == {"cast": ["step"]}
+    assert dm.limits("cast")["envelope"] == [300.0, 195.0, 290.0] and "A356" in dm.materials("cast")
     assert ms["jlccnc"].duty("machined", "aluminum") == 0.9 and ms["oshcut"].duty("sheet_metal", "aluminum") is None
     assert ms["sendcutsend"].ships("CA") and not ms["rmfg"].ships("CA")
     assert {m.id for m in registry.for_process("tube")} == {"oshcut", "rmfg", "fabworks", "homegrown"}

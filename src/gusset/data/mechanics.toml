@@ -62,6 +62,16 @@ E = 71.7
 density = 2.69
 E = 68.9
 
+[material."A356"]  # A356-T6 casting alloy
+density = 2.68
+E = 72.4
+nu = 0.33
+
+[material."17-4 PH stainless"]
+density = 7.80
+E = 196.0
+nu = 0.27
+
 [material."Delrin"]
 density = 1.41
 E = 2.9

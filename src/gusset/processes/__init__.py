@@ -26,6 +26,7 @@ BUILDERS = {
     "machined": ("gusset.processes.machined", "MachinedBuilder"),
     "turned": ("gusset.processes.turned", "TurnedBuilder"),
     "printed": ("gusset.processes.printed", "PrintedBuilder"),
+    "cast": ("gusset.processes.cast", "CastBuilder"),
 }
 
 

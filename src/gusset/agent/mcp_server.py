@@ -320,11 +320,12 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         once they approve the task (in the app it is staged in the task; propose_task shows it). Work out what it
         makes yourself from its public pages (maker_page); never ask the user what it makes. id: a-z, 0-9, _
         (not a built-in maker's). maker: name, homepage, location, ships_to (ISO codes), processes (sheet_metal,
-        tube, machined, turned, printed), quote ("upload" with upload_url, or "none"), upload_files (process ->
+        tube, machined, turned, printed, cast), quote ("upload" with upload_url, or "none"), upload_files (process ->
         ["step", "dxf", ...]), lead_time, services, minimum_order, sources (every page a number came from,
         required) and per process its limits (machined: envelope [x, y, z], axes, materials, min_wall; turned:
         max_diameter, max_length, materials; printed: {"<technology>": {volume, min_wall, min_hole, materials}},
-        min_size). Sheet metal and tube need its stock as material = {"<Gusset material>": {"sheet": [{t, radius,
+        min_size; cast (investment): envelope, min_length, materials, min_wall, max_wall, min_fillet, min_hole,
+        blind_ratio_max, max_aspect, tolerance_per_mm). Sheet metal and tube need its stock as material = {"<Gusset material>": {"sheet": [{t, radius,
         k, flange, flange_obtuse, hole_to_bend, hole_to_edge, min_hole, max_angle, max_bend_length, bend, max: [l, w],
         tol: [+, -]}], "tube": [{shape, size, wall, max_length}]}} (every field per row is kept and checked; the
         result's row_fields lists them; materials() for the names; an added maker is strict: what it does not list it
@@ -705,7 +706,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         """Add a mock part: a stand-in for a part whose vendor or maker is not decided yet (the user asked for a
         mock, or no catalog or vendor part is chosen), modelled from scratch around its attach points, as one
         undoable step. code: parts/<name>.py with `PART = mock("what it is, its rough size and interfaces",
-        becomes="bought"|"sheet_metal"|"tube"|"machined"|"turned"|"printed"|"either", mass=<kg or None>)`, plain
+        becomes="bought"|"sheet_metal"|"tube"|"machined"|"turned"|"printed"|"cast"|"either", mass=<kg or None>)`, plain
         build123d (no builder) assigned to `result`, and `FRAMES = {...}` naming at least one attach point in its
         own coordinates. Keep the interfaces real (mounting face and holes, shaft, ports) and the rest a simple
         envelope. attach: at least one {"frame": <a FRAMES name>, "to": <a face, edge or frame of another

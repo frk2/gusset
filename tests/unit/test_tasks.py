@@ -294,11 +294,13 @@ def test_whole_task_diff_numbers_the_assembly_changes(setup):
     # a note on it without a why: not proposed either
     with pytest.raises(TaskError, match=r"− fastener screw_2 from bracket: note 4 does not say why"):
         tasks.propose(title="Gland, grip and knob", changes=notes + [{"part": "assembly", "what": "Dropped screw_2"}])
-    # Gusset proposes what the agent left unproposed at the end of its turn: the card flags it
+    # An end-of-turn proposal reuses the last refused attempt, including its title and partial notes.
     tasks.end_turn()
     rev = tasks.get("T-1")["revisions"][-1]
-    assert rev["auto"] and [(c["pin"], c["text"]) for c in rev["assembly"]["changes"]] == [
-        ("?", "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), ("?", "− fastener screw_2 from bracket")]
+    assert rev["title"] == "Gland, grip and knob"
+    assert [note["what"] for note in rev["assembly"]["notes"]] == ["Knob turned to 90°", "Dropped screw_2"]
+    assert [(c["pin"], c["text"]) for c in rev["assembly"]["changes"]] == [
+        (3, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), (4, "− fastener screw_2 from bracket")]
     tasks.request_changes("T-1", "say why", [])
     tasks.turn_active = True
     tasks.ensure_open()
@@ -377,16 +379,27 @@ def thicker_stock(sb) -> None:
     sb.edit_part("base_plate", find="top.face(depth=10 - T)", replace="top.face(depth=13 - T)")
 
 
-def test_a_change_that_adds_errors_cannot_be_proposed_until_fixed(setup, demo_project):
+def test_a_change_that_adds_errors_keeps_blocked_card_and_notes(setup, demo_project):
     service, tasks = setup
     tasks.request = "Make base_plate with SendCutSend"
     tasks.turn_active = True
     sb = tasks.ensure_open()
     to_sendcutsend(sb)
-    with pytest.raises(TaskError, match=r"not proposed: it adds errors.*base_plate: .*SendCutSend's smallest part"):
-        tasks.propose(title="Make base_plate with SendCutSend",
-                      changes=[{"part": "base_plate", "what": "Maker JLCCNC -> SendCutSend"}])
-    assert tasks.get("T-1")["revisions"] == [] and tasks.get("T-1")["status"] == "open"
+    out = tasks.propose(title="Use SendCutSend", summary="Keep the original geometry.",
+                        changes=[{"part": "base_plate", "what": "Maker JLCCNC -> SendCutSend"}])
+    assert out["status"] == "blocked"
+    rev, = tasks.get("T-1")["revisions"]
+    assert rev["title"] == "Use SendCutSend" and rev["summary"] == "Keep the original geometry."
+    assert rev["parts"][0]["changes"][0]["what"] == "Maker JLCCNC -> SendCutSend"
+    assert "SendCutSend's smallest part" in out["errors"][0]["message"]
+
+    # A later edit with no explicit proposal still reuses the blocked revision's notes.
+    sb.edit_part("base_plate", find="corner_radius=4", replace="corner_radius=5")
+    task = tasks.end_turn()
+    assert task["status"] == "blocked" and len(task["revisions"]) == 2
+    assert task["revisions"][-1]["parts"][0]["changes"][0]["what"] == rev["parts"][0]["changes"][0]["what"]
+    assert task["revisions"][-1]["summary"] == rev["summary"]
+    tasks.turn_active = True
 
     # the agent fixes the error it caused in the same task, checks and proposes: the user can approve it
     thicker_stock(sb)
@@ -406,7 +419,7 @@ def test_an_errored_change_gusset_proposes_at_turn_end_cannot_be_approved(setup,
     tasks.turn_active = True
     to_sendcutsend(tasks.ensure_open())
     task = tasks.end_turn()  # the agent stopped (to ask the user, say) without proposing
-    assert task["status"] == "proposed" and tasks.open_id == "T-1"
+    assert task["status"] == "blocked" and tasks.open_id == "T-1"
     (err,) = task["revisions"][-1]["errors"]
     assert err["part"] == "base_plate" and err["rule"] == "maker.size"
     with pytest.raises(TaskError, match="cannot be applied: it adds errors"):
@@ -433,7 +446,7 @@ def test_errors_the_project_already_had_do_not_block(setup, demo_project):
     assert out["status"] == "proposed" and out["errors"] == []
 
 
-def test_a_change_that_breaks_the_build_cannot_be_proposed(setup):
+def test_a_change_that_breaks_the_build_is_blocked(setup):
     service, tasks = setup
     tasks.turn_active = True
     sb = tasks.ensure_open()
@@ -443,5 +456,6 @@ def test_a_change_that_breaks_the_build_cannot_be_proposed(setup):
         pass
     if (sb.results.get("bracket") or {}).get("ok"):
         pytest.skip("edit_part rolled the broken edit back")
-    with pytest.raises(TaskError, match="bracket: does not build"):
-        tasks.propose(title="Break it")
+    report = tasks.propose(title="Break it")
+    assert report["status"] == "blocked"
+    assert any(e["part"] == "bracket" and e["rule"] == "build" for e in report["errors"])

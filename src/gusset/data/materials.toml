@@ -87,9 +87,9 @@ aliases = ["a513", "erw steel tube", "mild steel tube"]
 processes = ["tube"]
 stock = ["Steel, A513"]
 
-[material."DOM steel"]
+[material."1020 steel"]
 family = "steel"
-aliases = ["dom", "1020 dom", "dom tube", "1020 dom steel"]
+aliases = ["1020"]
 processes = ["tube"]
 stock = ["Steel, 1020 DOM tube"]
 

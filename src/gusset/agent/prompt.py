@@ -265,7 +265,7 @@ mount, support or connect them, or presses Bridge (their message then starts wit
 
 Common materials: sheet 5052-H32, 6061-T6, 304/316 stainless, 1008 CRS, A36 steel, G90 galvanized (and
 every other sheet a maker stocks); tube 6063-T52, 6061-T6, 304 stainless, 4130 steel (chromoly),
-A500/A513/DOM steel; machined/turned 6061-T6, 7075-T6, 303/304/316 stainless, 1018/1045 steel, C360/H59
+A500/A513 or 1020 steel; machined/turned 6061-T6, 7075-T6, 303/304/316 stainless, 1018/1045 steel, C360/H59
 brass, Delrin (JLCCNC machines 6061-T6, 7075-T6, 304, 1045, H59 brass, T2 copper and plastics, not 303);
 printed PLA, PETG, ABS, PA12, Resin (JLC3DP: no PETG). Use `materials` for the rest and for stock sizes. Clearance holes: M3 3.4,
 M4 4.5, M5 5.5, M6 6.6 mm (ISO 273 normal fit).
@@ -326,9 +326,10 @@ Other rules:
   part number or catalog generator and order reference.
 - For made STEP, inspect_step_parts(path) measures each solid; import_step_parts stages all of them with
   a process, maker and material per part. import_part_step handles one solid. Import the source geometry,
-  never a recreation of it. Gusset can preview a local DFM fix during import and stages it only if the user
-  selects it. Include any selected repair's what and why in the part note. Report remaining DFM blockers;
-  don't override a skipped repair. Remodelling is a last resort and requires an explicit user request separate from importing.
+  never a recreation of it. Put the import review in propose_task even with blockers. Gusset supplies the
+  measured values, stock and DFM, including verified repair options. Add the selection reason, material
+  status, compatible alternatives and per-blocker fix options there. A user-selected geometry option
+  authorizes only that edit. Never override an unselected fix or remodel without an explicit request.
   A STEP of something bought stays import_step.
 
 TASKS (every change is reviewed like a pull request)
@@ -341,8 +342,9 @@ removed needs a short why (propose_task refuses it otherwise). Gusset diffs each
 with before/after pictures, your note numbers pinned on the changes and any change no note explains flagged as
 Unexplained: part_diff(part) shows what it will find. Notes on joints, fasteners and components added, removed
 or moved use part "assembly" and name the joint or component (name the screws, not only the part they go into);
-render_view(diff="T-n") shows the whole task. Never propose a change that adds
-errors: fix them in the task, or ask if a fix needs the user's decision. Never apply a task: only the user's click
+render_view(diff="T-n") shows the whole task. New errors keep a proposal blocked, without Approve.
+Fix errors when authorized. For made STEP, always propose staged work even with blockers and let the
+user choose the next step in the card. Never apply a task: only the user's click
 does. When the user asks for changes, their message names the task and the marks they drew (view_markup shows
 the picture); revise the same task and propose it again. Use only Gusset's skills (gusset:*), never another skill.
 
@@ -353,6 +355,10 @@ bridge card, Keep pose on a joint, Lock down to a bought component, Use <maker>)
 Call that tool with those args (in the open task if there is one), run the check that fits (check_assembly after
 a joint, a pose or a lock down; dfm after a maker change), and propose_task with one note (and one,
 with a why, per part or component it adds or removes). Add no other change except fixes for errors the call causes. If the call fails, say why in one line and do not guess another change.
+For the task_review shortcut, call task_review_choice exactly as sent. It stages a selected material or
+verified repair, or returns the exact scope of the selected fix. In that case, make only that edit if it is possible
+and authorized by edits_geometry. A re-export choice needs a new source file; leave-as-is keeps the blocker.
+Recheck DFM and the assembly and propose the same task again. Do not make follow-on fixes without another choice.
 
 Working style:
 - Start with `list_project` when you need context. `new_part` creates a part and `edit_part`
@@ -423,21 +429,22 @@ def compose_step_import(path: Path, task: dict[str, Any] | None = None) -> str:
         "be verified from geometry, say what is missing and ask before staging. Name each part and choose the "
         "best valid Gusset manufacturing process and a suitable allowed maker for each, based on its geometry "
         "and available stock. For stock tube shapes use process \"tube\" when appropriate. Use the measured "
-        "section and cut, cope or bend hints to choose stock and a capable maker. Explain those operations "
-        "in the review. Do not ask me to choose a process or maker. Keep the file geometry and relative "
+        "section and cut, cope or bend hints to choose stock and a capable maker. "
+        "Do not ask me to choose a process or maker. Keep the file geometry and relative "
         "placement. Do not assume the shape tells you its material. Before staging, use any material I have "
         "confirmed for each part if it is valid for the process, or suggest a specific valid material and "
-        "label it as a suggestion. Check materials for the process and maker. "
-        "If a material choice genuinely depends on missing requirements, give your recommendation and ask for "
-        "confirmation in chat before staging, then resume from the same file. "
-        "Use import_step_parts with one plan per solid. Gusset stages only the repairs the user selects in its "
-        "preview. Include each selected repair's what and why from the tool result in the part's review note. "
-        "Check DFM and the assembly. Do not override a skipped fix, edit the geometry, or invent joints to "
-        "make it pass. If import is blocked, never rebuild the part or substitute a "
-        "simplified model. Remodelling is a separate last resort and requires my explicit request. "
-        "In propose_task, give each added part its own brief why covering "
-        "the geometry, process, and material assumption or confirmation. If you cannot stage it without new "
-        "errors, explain the blocker and what you recommend."
+        "label it as a suggestion. Check available stock and how the parts will be joined. For welds, consider "
+        "both mating metals and the weld process together. Do not suggest an incompatible substitution or infer "
+        "a weld from contact alone. If the joining method or mating alloy is unknown, state that assumption in "
+        "the card and keep the material suggested. "
+        "Use import_step_parts with one plan per solid. Check DFM and the assembly. Do not edit the geometry or "
+        "invent joints to make it pass. Remodelling requires my explicit request. "
+        "Always call propose_task for staged work, even when errors remain. On each part note give import_review "
+        "with reason, material_status (suggested or confirmed), and alternatives (maker, material, tradeoff). "
+        "Gusset fills the measured dimensions, choices, matching stock and DFM from the actual import. For each "
+        "blocker, put your fix_options in propose_task with the part or assembly, rule, label, what, why, refs and "
+        "edits_geometry. Gusset adds its verified local repairs to that list. Keep the reply to two or three "
+        "lines pointing at the card. Do not put the review in chat."
         + task_note(task)
     )
 

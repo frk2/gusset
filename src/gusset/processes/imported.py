@@ -853,6 +853,11 @@ class ImportedTurnedBuilder(ImportedMixin, TurnedBuilder):
 
     def summary(self) -> dict[str, Any]:
         out = super().summary()
+        shape = self.part()
+        cyls = [(f, c) for f in geom.faces(shape) if (c := geom.cylinder(f))
+                and abs(c[2][2]) > 1 - 1e-6 and math.hypot(*c[1][:2]) < 1e-5
+                and _concave_cylinder(f, c)]
+        out["bores"] = sorted({round(h["diameter"], 4) for h in _holes(cyls)})
         out["imported"] = {**self._imported_info(), "axis_in_file": self.axis_in_file}
         try:
             from build123d import Axis, Location, Plane, revolve

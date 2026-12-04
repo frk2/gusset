@@ -86,7 +86,6 @@ class AppController(QObject):
         # consent_prompt(maker_name, part) -> bool. The agent's maker_quote waits for the answer.
         self.consent_prompt: Callable[[str, str | None], bool] | None = None
         # Only the app can collect a repair choice. This callback is never an MCP argument.
-        self.import_repair_prompt: Callable[[dict[str, Any], dict[str, bytes | None]], bool] | None = None
         self.closed = False  # shut down: late background jobs stop reporting (the window may be gone)
         self._invoker = _MainThreadInvoker()
         self._main_thread = threading.current_thread()
@@ -193,7 +192,10 @@ class AppController(QObject):
             raise ServiceError("no project is open in Gusset")
         try:
             if tool == "propose_task":
-                return tasks.propose(args.get("title"), args.get("summary") or "", args.get("changes"))
+                return tasks.propose(args.get("title"), args.get("summary") or "", args.get("changes"),
+                                     fix_options=args.get("fix_options"))
+            if tool == "task_review_choice":
+                return tasks.take_review_option(args["task"], args["rev"], args["option"])
             if tool == "get_task":
                 return tasks.public(tasks.get(args.get("task")))
             if tool == "view_markup":
@@ -286,7 +288,7 @@ class AppController(QObject):
         service = self.project_service
         if service is None:
             raise ServiceError("no project is open in Gusset")
-        if tool in ("propose_task", "get_task", "view_markup"):
+        if tool in ("propose_task", "get_task", "view_markup", "task_review_choice"):
             return self._task_tool(tool, args)
         tasks = self.tasks
         if tool == "part_diff" and tasks is not None and tasks.open_id and args.get("from_version") is None \
@@ -325,27 +327,8 @@ class AppController(QObject):
             fn = getattr(service, ALIASES.get(tool, tool))
             if tool == "maker_quote":
                 return self._with_consent(service, lambda: fn(**clean))
-            if tool in ("import_step_parts", "import_part_step") and self.import_repair_prompt is not None:
-                return fn(**clean, _repair_prompt=self._choose_import_repair)
             return fn(**clean)
         raise ServiceError(f"unknown tool {tool!r}")
-
-    def _choose_import_repair(self, candidate: dict[str, Any]) -> bool:
-        def choose() -> bool:
-            if self.closed or self.import_repair_prompt is None:
-                return False
-            name = candidate["name"]
-            try:
-                images = self._render_report([candidate["render"]]).get(name, {})
-            except Exception as exc:  # do not offer a geometry change the user cannot see
-                self.errorRaised.emit(f"Could not show the repair preview for {name}: {exc}")
-                return False
-            if not images.get("before") or not images.get("after"):
-                self.errorRaised.emit(f"Could not show the repair preview for {name}.")
-                return False
-            return self.import_repair_prompt(candidate, images)
-
-        return self.run_on_main(choose, timeout=3600.0)
 
     def _with_consent(self, service: ProjectService, fn: Callable[[], Any]) -> Any:
         """Run a live maker call; the first time a project would send geometry to a maker, ask the user (on the

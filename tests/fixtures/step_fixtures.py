@@ -153,7 +153,7 @@ def swingarm_legs():
     from gusset import Tube
     from gusset.processes import builder_for
 
-    tube = builder_for(Tube(material="DOM steel", size=31.75, wall=3.048))
+    tube = builder_for(Tube(material="1020 steel", size=31.75, wall=3.048))
     tube.straight(256).bend(18.6, radius=95.25).straight(201)
     tube.hole(12.1, at=[55, 95]).miter("start", 45)
     # The centreline starts along Z and bends in XZ. Cut a slot open at the far end.

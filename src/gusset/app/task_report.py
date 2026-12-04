@@ -19,9 +19,9 @@ from PySide6.QtCore import QUrl
 from ..taskdiff import additions_only
 from .theme import ACCENT, ACCENT_TINT, BORDER_SOFT, ERROR, MUTE, OK, ON_ACCENT, WARN
 
-STATUS_TEXT = {"open": "Staging…", "proposed": "Proposed", "changes": "Changes requested", "applied": "Applied",
+STATUS_TEXT = {"open": "Staging…", "proposed": "Proposed", "blocked": "Blocked", "changes": "Changes requested", "applied": "Applied",
                "undone": "Undone", "reverted": "Reverted", "rejected": "Rejected", "failed": "Failed"}
-STATUS_COLOR = {"open": MUTE, "proposed": ACCENT, "changes": WARN, "applied": OK, "undone": MUTE, "reverted": MUTE,
+STATUS_COLOR = {"open": MUTE, "proposed": ACCENT, "blocked": ERROR, "changes": WARN, "applied": OK, "undone": MUTE, "reverted": MUTE,
                 "rejected": MUTE, "failed": ERROR}
 PICTURE = (480, 320)  # rendered size; shown at about half that in the chat
 
@@ -154,21 +154,111 @@ def link(action: str, task_id: str, text: str) -> str:
     return f'<a href="task:{action}:{_esc(task_id)}" style="color:{ACCENT}; text-decoration:none">{_esc(text)}</a>'
 
 
-def errors_html(errors: list[dict[str, Any]]) -> str:
-    """What keeps a revision from being approved: the errors it adds, and what the user can do."""
-    rows = "".join(f'<li>{_esc(e["part"])}: {_esc(e["message"])}</li>' for e in errors)
-    return (f'<p style="color:{ERROR}"><b>Cannot be approved: this change adds {len(errors)} error(s).</b></p>'
-            f'<ul style="color:{ERROR}; margin-top:0">{rows}</ul>'
-            f'<p style="color:{MUTE}">Ask the agent to fix them (Change), or Reject.</p>')
+def _dimensions(m: dict[str, Any], kind: str) -> list[str]:
+    def measured(v):
+        return f"{v:,.4f}".rstrip("0").rstrip(".")
+
+    def mm(v):
+        values = v if isinstance(v, (list, tuple)) else [v]
+        return " × ".join(measured(x) for x in values) + " mm"
+
+    rows = []
+    if kind == "tube":
+        if "size" in m:
+            rows.append(f"{m['profile'].title()} · outside {mm(m['size'])} · wall {mm(m['wall'])}")
+        for key, label in (("inside_diameter", "Inside Ø"), ("centerline_length", "Centreline length"),
+                           ("cut_length", "Cut length")):
+            if key in m:
+                rows.append(f"{label} {mm(m[key])}")
+        if m.get("operations"):
+            rows.append("Operations · " + ", ".join(m["operations"]))
+    elif kind == "turned":
+        rows.extend(f"{label} {mm(m[key])}" for key, label in
+                    (("max_diameter", "OD Ø"), ("length", "Length"), ("bar_diameter", "Bar Ø")) if key in m)
+        if m.get("bores"):
+            rows.append("Bores · " + ", ".join("Ø" + mm(d) for d in m["bores"]))
+    elif kind == "machined":
+        if m.get("stock"):
+            rows.append("Stock envelope · " + mm(m["stock"]))
+        if m.get("setups"):
+            rows.append("Setups · " + ", ".join(s["approach"] for s in m["setups"]))
+        rows.append("Measured holes · " + (", ".join("Ø" + mm(d) for d in m.get("holes", [])) or "none found"))
+    elif kind == "sheet_metal":
+        if m.get("measured_thickness"):
+            rows.append("Thickness · " + mm(m["measured_thickness"]))
+        rows.append("Flat size · " + (mm(m["flat_size"]) if m.get("flat_size") else "not measured on this STEP"))
+    for i, b in enumerate(m.get("bends") or [], 1):
+        rows.append(f"Bend {i} · R{mm(b['radius'] if 'radius' in b else b['inside_radius'])} · {measured(b['angle'])}°")
+    return rows
 
 
-def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width: int) -> str:
+def _stock_text(stock: dict[str, Any] | None, *, show_code: bool = True) -> str:
+    if not stock:
+        return "No matched stock row"
+    text = stock["label"]
+    if stock.get("source") and stock["source"] != text:
+        text += f" · {stock['source']}"
+    if show_code and stock.get("code"):
+        text += f" · {stock['code']}"
+    if stock.get("bend_radii"):
+        text += " · tooling " + ", ".join(f"R{r:g} mm" for r in stock["bend_radii"])
+    return text
+
+
+def _import_html(review: dict[str, Any]) -> str:
+    kind = review["process"]
+    details = _dimensions(review["measurements"], kind)
+    reason = f"<br>{_esc(review['reason'])}" if review.get("reason") else ""
+    unchecked = ", ".join(review["not_checked"])
+    material = review.get("material_label") or review["material"]
+    if review.get("material_code"):
+        material += f" · {review['material_code']}"
+    return (f'<p><b>{_esc(kind.replace("_", " ").title())} · {_esc(review["maker_name"])}</b><br>'
+            f'Material · <b>{_esc(material)}</b> ({_esc(review["material_status"])})<br>'
+            f'Stock · {_esc(_stock_text(review["stock"], show_code=False))}{reason}</p>'
+            + (f'<p>{"<br>".join(_esc(r) for r in details)}</p>' if details else "")
+            + (f'<p style="color:{MUTE}">DFM not checked on STEP · {_esc(unchecked)}</p>' if unchecked else ""))
+
+
+def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width: int,
+                  buttons: Callable[[str, list[tuple[str, str]]], str] | None = None) -> str:
     """One revision: per part its pictures, the agent's numbered notes, mass, size and DFM; the
     assembly; the checks Gusset made on the agent's notes; the user's feedback on it."""
     img_w = max(110, min(200, (width - 40) // 2))
     out = []
-    if rev.get("errors"):
-        out.append(errors_html(rev["errors"]))
+    errors = rev.get("errors") or []
+    options = rev.get("review_options") or []
+    if errors:
+        out.append(f'<p style="color:{ERROR}"><b>Cannot be approved: this change adds {len(errors)} error(s).</b></p>'
+                   f'<p style="color:{MUTE}">Choose a fix below, ask for a Change, or Reject.</p>')
+
+    def option_html(i: int, option: dict) -> str:
+        label = option["label"]
+        if option.get("maker_name"):
+            label += f" · {option['maker_name']}"
+        action = buttons(f"{task['id']}/{rev['rev']}/{i}", [("choice", label)]) if buttons else f"<b>{_esc(label)}</b>"
+        detail = [option.get("what"), option["why"]]
+        if "edits_geometry" in option:
+            detail.append("Edits imported geometry" if option["edits_geometry"] else "Does not edit imported geometry")
+        if option.get("refs"):
+            detail.append("Refs · " + ", ".join(option["refs"]))
+        if option.get("stock") and option["kind"] != "confirm":
+            detail.append(_stock_text(option["stock"]))
+        preview = option.get("preview") or {}
+        images = " ".join(_img(task_dir, preview[side], img_w) for side in ("before", "after") if side in preview)
+        if option["kind"] == "repair":
+            detail.append(f"Verified local preview · +{_num(option['added_volume'])} mm³")
+        return f'<p>{action}<br><span style="color:{MUTE}">' + "<br>".join(_esc(s) for s in detail if s) + (
+            f"</span><br>{images}</p>" if images else "</span></p>")
+
+    def blockers(part: str) -> None:
+        for i, error in enumerate(errors):
+            if error["part"] != part:
+                continue
+            out.append(f'<p style="color:{ERROR}"><b>{_esc(error["rule"])}</b> · {_esc(error["message"])}</p>')
+            if error.get("refs"):
+                out.append(f'<p style="color:{MUTE}">Refs · {_esc(", ".join(error["refs"]))}</p>')
+            out.extend(option_html(j, c) for j, c in enumerate(options) if c.get("blocker") == i)
     if rev.get("summary"):
         out.append(f"<p>{_esc(rev['summary'])}</p>")
     n = 0
@@ -178,10 +268,13 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
         a, b = e.get("before"), e.get("after")
         new = e["status"] == "added"
         info = b or a or {}
-        what = " · ".join(_esc(x) for x in (info.get("tag"), info.get("maker"), info.get("material")) if x)
+        review = e.get("import_review")
+        what = "" if review else " · ".join(_esc(x) for x in (info.get("tag"), info.get("maker"), info.get("material")) if x)
         status = {"added": "new", "deleted": "removed", "modified": "changed"}[e["status"]]
         out.append(f'<p style="margin-top:8px"><b>{_esc(e["name"])}</b> <span style="color:{MUTE}">{status}'
                    f'{" · " + what if what else ""}</span></p>')
+        if review:
+            out.append(_import_html(review))
         pics = (rev.get("images") or {}).get(e["name"], {})
         ref = f"{task['id']}/{e['name']}"
         if new:
@@ -232,6 +325,11 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
         if diff.get("before") or diff.get("after"):
             facts.append(link("diff", ref, "View part" if new else "View diff"))
         out.append(f'<p style="color:{MUTE}; font-size:11px">' + " · ".join(facts) + "</p>")
+        blockers(e["name"])
+        material = [option_html(i, c) for i, c in enumerate(options)
+                    if c["part"] == e["name"] and c["kind"] in ("material", "confirm")]
+        if material:
+            out.extend(['<p><b>Material choices</b></p>', *material])
     asm = rev.get("assembly") or {}
     ab, aa = asm.get("before"), asm.get("after")
     if aa:
@@ -263,6 +361,7 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
                         f'{_esc(c["text"])}</td></tr>')
     if rows:
         out.append('<table cellspacing="0" cellpadding="2">' + "".join(rows) + "</table>")
+    blockers("assembly")
     for m in rev.get("makers") or []:
         out.append(maker_html(m))
     if rev.get("other"):
@@ -344,13 +443,14 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
     revs = task.get("revisions") or []
     rev = revs[rev_index] if revs else None
     label = STATUS_TEXT.get(status, status)
-    if rev and status in ("proposed", "changes"):
+    if rev and status in ("proposed", "blocked", "changes"):
         label += f" · rev {rev['rev']}"
     color = STATUS_COLOR.get(status, MUTE)
     head = (f'<table width="100%" cellspacing="0" cellpadding="6" style="margin-top:8px; border:1px solid {color}">'
             f'<tr><td style="background:{ACCENT_TINT}"><b>{_esc(task["id"])} · {_esc(task["title"])}</b>'
             f' &nbsp;<span style="color:{color}; font-weight:bold">{_esc(label)}</span></td></tr><tr><td>')
     body = []
+    choice_buttons = buttons if not busy and status in ("proposed", "blocked") and rev is revs[-1] else None
     if history and task.get("request"):
         body.append(f'<p style="color:{MUTE}">You asked: “{_esc(task["request"])}”</p>')
     if history and task.get("request_markup"):
@@ -365,23 +465,23 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
     elif history and len(revs) > 1:
         for r in reversed(revs):
             body.append(f'<p style="margin-top:8px; color:{MUTE}"><b>Revision {r["rev"]}</b> · {_esc(r["when"][11:16])}</p>')
-            body.append(revision_html(task, r, task_dir, width))
+            body.append(revision_html(task, r, task_dir, width, choice_buttons if r is revs[-1] else None))
     else:
         files = rev.get("files") or []
         parts = rev.get("parts") or []
         scope = f"{len(parts)} part(s) · {len(files)} file(s)"
         if rev.get("makers"):
             scope += f" · {len(rev['makers'])} manufacturer(s)"
-        if status in ("open", "proposed", "changes"):
+        if status in ("open", "proposed", "blocked", "changes"):
             scope += " · nothing in the project has changed yet"
         body.append(f'<p style="color:{MUTE}; font-size:11px">{scope}</p>')
-        body.append(revision_html(task, rev, task_dir, width))
+        body.append(revision_html(task, rev, task_dir, width, choice_buttons))
     if task.get("error"):
         body.append(f'<p style="color:{ERROR}">{_esc(task["error"])}</p>')
     actions = []
     footer = ""
     tid = task["id"]
-    if status == "proposed":
+    if status in ("proposed", "blocked"):
         if busy:
             footer = f'<p style="color:{MUTE}">The agent is working; review when it is done.</p>'
         else:
@@ -390,7 +490,7 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
             actions += [("changes", "Change"), ("reject", "Reject")]
     if rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
         actions.append(("taskdiff", "View additions" if additions_only(rev) else "Diff"))
-    if status in ("open", "proposed", "changes"):
+    if status in ("open", "proposed", "blocked", "changes"):
         actions.append(("preview", "Preview"))
     elif status == "applied":
         makers = (rev or {}).get("makers") or []

@@ -147,17 +147,17 @@ def test_lock_down_to_a_bought_component(qtbot, project, fake_cli, evidence_dir,
     # a shortcut: the agent calls lock_mock with the dialog's choices in a task; approving it applies it
     # a shortcut: the agent calls lock_mock with the dialog's choices in a task. A real pump's rigid joint on the
     # rail must say how it is held (the mock's did not have to); that is the user's decision, so the agent asks
-    # instead of proposing, and the change cannot be approved until it is fixed
+    # with a blocked card, and the change cannot be approved until it is fixed
     tasks = w.controller.tasks
     qtbot.waitUntil(lambda: not tasks.turn_active and tasks.open_id is not None
-                    and tasks.get(tasks.open_id)["status"] == "proposed", timeout=120000)
+                    and tasks.get(tasks.open_id)["status"] == "blocked", timeout=120000)
     log = read_log(fake_cli)[-1]
     assert log["prompt"].startswith("Lock down the mock pump to gear_pump")
     call = log["tool_calls"][0]
     assert call["tool"] == "lock_mock" and not call["is_error"], call
     assert call["result"]["component"] == "gear_pump" and call["result"]["size"]["pump"]["difference"] == [0, 0, 0]
-    assert log["tool_calls"][-1]["tool"] == "propose_task" and log["tool_calls"][-1]["is_error"]
-    assert "I did not propose it. How should I fix it?" in w.agent.transcript_text()
+    assert log["tool_calls"][-1]["tool"] == "propose_task" and not log["tool_calls"][-1]["is_error"]
+    assert "See the blocked card." in w.agent.transcript_text()
     task = tasks.get(tasks.open_id)
     assert [(e["part"], e["rule"]) for e in task["revisions"][-1]["errors"]] == [("assembly", "assembly.rigid_join")]
     qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.transcript), timeout=10000)

@@ -1079,8 +1079,9 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, its card's
   Preview, the banner's Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back.
 
-Tool calls in the Agent chat start collapsed to their name and status. Click a call to see its
-arguments and a result preview, or click again to collapse it.
+The Agent chat groups all tool calls in a turn under one collapsed row at the first call.
+The row counts the calls and flags any failures. Click it to see each call's status, arguments
+and result preview, or click again to collapse it. Messages and review cards stay visible.
 
 ### UI shortcuts (no manual edits)
 

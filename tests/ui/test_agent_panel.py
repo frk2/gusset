@@ -68,7 +68,7 @@ def test_narrow_panel_shows_a_list_wide_panel_a_table(qtbot, evidence_dir):
 
 
 @pytest.mark.pr_ui
-def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, evidence_dir):
+def test_tool_calls_share_a_live_count_and_one_disclosure(qtbot, tmp_path, evidence_dir):
     from gusset.app.capture import capture_window
     from gusset.app.window import STYLE
 
@@ -100,36 +100,36 @@ def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, ev
     panel.add_entry("user", "Check the mounting clearance.")
     panel.set_busy(True, "T-1")
     panel.on_event(AgentEvent("tool_use", "mcp__gusset__dfm", {"id": "a", "input": {"part": "bracket"}}), "T-1")
+    qtbot.waitUntil(lambda: "▸ 1 tool call" in transcript())
+    assert "dfm" not in transcript()
+    toggle("1 tool call")
+    assert "… dfm(part='bracket')" in transcript()
+
+    panel.on_event(AgentEvent("text_delta", "I’ll check the mounting frames next."), "T-1")
     panel.on_event(AgentEvent("tool_use", "mcp__gusset__joint_frames", {
         "id": "b", "input": {"component": "<unknown>"},
     }), "T-1")
     panel.on_event(AgentEvent("tool_result", "No instance named <unknown>.", {"id": "b", "is_error": True}), "T-1")
-    panel.show_task(task)
-    qtbot.waitUntil(lambda: "✗ ▸ joint_frames" in transcript())
-    assert "… ▸ dfm" in transcript()
-    assert "bracket" not in transcript() and "<unknown>" not in transcript()
+    qtbot.waitUntil(lambda: "▾ 2 tool calls · 1 failed" in transcript())
+    assert "… dfm(part='bracket')" in transcript()
+    assert "✗ joint_frames(component='<unknown>')" in transcript()
+    assert "No instance named <unknown>." in transcript()
+    assert "I’ll check the mounting frames next." in transcript()
     assert set(review_buttons(panel.transcript)) == {"preview"}
     assert transcript().lstrip().startswith("T-1 · Check mounting clearance")  # the card opens the conversation
 
-    toggle("dfm")
-    assert "… ▾ dfm(part='bracket')" in transcript()
     panel.on_event(AgentEvent("tool_result", "No DFM findings.", {"id": "a"}), "T-1")
     panel.on_event(AgentEvent("text_delta", "The bracket is ready."), "T-1")
     panel.set_busy(False, "T-1")
     qtbot.waitUntil(lambda: "The bracket is ready." in transcript() and "approve" in review_buttons(panel.transcript))
-    assert "✓ ▾ dfm(part='bracket')" in transcript()
+    assert "✓ dfm(part='bracket')" in transcript()
     assert "No DFM findings." in transcript()
-    assert "<unknown>" not in transcript()
 
-    toggle("joint_frames")
-    assert "✗ ▾ joint_frames(component='<unknown>')" in transcript()
-    assert "No instance named <unknown>." in transcript()
-    toggle("dfm")
-    assert "✓ ▸ dfm" in transcript()
-    assert "part='bracket'" not in transcript() and "No DFM findings." not in transcript()
-    assert "No instance named <unknown>." in transcript()
-    toggle("joint_frames")
-    assert "<unknown>" not in transcript()
+    toggle("2 tool calls")
+    assert "▸ 2 tool calls · 1 failed" in transcript()
+    assert "dfm" not in transcript() and "joint_frames" not in transcript()
+    assert "No DFM findings." not in transcript() and "<unknown>" not in transcript()
+    assert transcript().count("tool calls") == 1
     capture_window(panel, None, evidence_dir / "ui-agent-tool-calls-with-review-buttons.png")
     # ‹ Main agent: the dispatcher's conversation lists the open tasks; a click opens one
     panel.set_open_tasks([task])
@@ -140,6 +140,54 @@ def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, ev
         panel._on_link(QUrl("task:chat:T-1"))
     with qtbot.waitSignal(panel.taskAction, check_params_cb=lambda action, tid: (action, tid) == ("approve", "T-1")):
         qtbot.mouseClick(review_buttons(panel.transcript)["approve"], Qt.MouseButton.LeftButton)
+
+
+@pytest.mark.pr_ui
+@pytest.mark.parametrize("legacy", [False, True])
+def test_tool_groups_are_independent_across_turns_and_survive_reopening(qtbot, legacy):
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    tid = "T-1"
+    panel.show_conversation(tid)
+
+    def call(name):
+        panel.on_event(AgentEvent("tool_use", name, {"id": name}), tid)
+
+    panel.add_entry("user", "Check this assembly.")
+    panel.set_busy(True, tid)
+    call("bom")
+    panel.add_entry("assistant", "Here is the parts list.")
+    if not legacy:
+        # A message queued by the dispatcher while this agent is busy does not end the active turn.
+        panel.add_entry("user", "What about the joints?")
+    call("check_assembly")
+    panel.set_busy(False, tid)
+    if legacy:
+        panel.add_entry("user", "What about the joints?")
+    panel.set_busy(True, tid)
+    call("list_joints")
+    panel.set_busy(False, tid)
+    entries = panel.saved_entries(tid)
+    if legacy:
+        for entry in entries:
+            entry.pop("group_start", None)
+
+    restored = AgentPanel()
+    qtbot.addWidget(restored)
+    restored.load_entries(tid, entries)
+    restored.show_conversation(tid)
+    visible = restored.transcript.toPlainText
+    assert "▸ 2 tool calls" in visible() and "▸ 1 tool call" in visible()
+    assert "bom()" not in visible() and "list_joints()" not in visible()
+
+    tools = [e for e in restored.entries if e["role"] == "tool"]
+    restored._on_link(QUrl(tools[0]["tool_link"]))
+    assert "bom()" in visible() and "check_assembly()" in visible() and "list_joints()" not in visible()
+    restored._on_link(QUrl(tools[-1]["tool_link"]))
+    assert "bom()" in visible() and "list_joints()" in visible()
+    assert [line for line in restored.transcript_text().splitlines() if line.startswith("tool: ")] == [
+        "tool: bom()", "tool: check_assembly()", "tool: list_joints()",
+    ]
 
 
 @pytest.mark.pr_ui
@@ -183,7 +231,7 @@ def test_expanding_an_earlier_tool_call_keeps_the_reading_position(qtbot):
     panel.add_entry("assistant", "Later reply\n\n" * 20)
     qtbot.waitUntil(lambda: "Later reply" in panel.transcript.toPlainText())
 
-    cursor = panel.transcript.document().find("dfm")
+    cursor = panel.transcript.document().find("1 tool call")
     cursor.setPosition(cursor.selectionStart() + 1)
     panel.transcript.setTextCursor(cursor)
     bar = panel.transcript.verticalScrollBar()

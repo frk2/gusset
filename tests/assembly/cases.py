@@ -106,7 +106,7 @@ def flush_contact_pair():
             BRepPrimAPI_MakeBox(gp_Pnt(3, 0, 0), 3, 4, 5).Shape())
 
 
-def rotated_exact_fit_pair():
+def rotated_exact_fit_pair(bore_radius=5.0):
     from math import radians
 
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
@@ -114,12 +114,12 @@ def rotated_exact_fit_pair():
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
     from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
 
-    def cylinder(z, length):
-        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1)), 5, length).Shape()
+    def cylinder(z, length, radius=5.0):
+        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1)), radius, length).Shape()
 
     rotate = gp_Trsf()
     rotate.SetRotation(gp_Ax1(gp_Pnt(), gp_Dir(0, 0, 1)), radians(1.234))
     pin = BRepBuilderAPI_Transform(cylinder(-5, 30), rotate, True).Shape()
     block = BRepPrimAPI_MakeBox(gp_Pnt(-15, -15, 0), 30, 30, 20).Shape()
-    bore = BRepAlgoAPI_Cut(block, cylinder(-1, 22)).Shape()
+    bore = BRepAlgoAPI_Cut(block, cylinder(-1, 22, bore_radius)).Shape()
     return pin, bore

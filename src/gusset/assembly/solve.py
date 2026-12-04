@@ -183,8 +183,7 @@ def _volume(shape, *, precision: float | None = None) -> float:
 
 def overlap(a, b, mesh_check: MeshCrossCheck | None = None) -> dict[str, Any] | None:
     """Interference of two located shapes, with exact face history when Common finds it."""
-    op = BRepAlgoAPI_Common(a, b)
-    op.Build()
+    op = BRepAlgoAPI_Common(a, b)  # the two-shape constructor already builds Common
     common = op.Shape() if op.IsDone() else None
     vol = _volume(common, precision=VOLUME_PRECISION) if common is not None and not common.IsNull() else 0.0
     if vol <= INTERFERENCE_MIN:

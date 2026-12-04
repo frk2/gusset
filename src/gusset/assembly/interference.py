@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import time
 import tomllib
+from collections import OrderedDict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from importlib.resources import files
 from weakref import WeakKeyDictionary
@@ -14,12 +15,15 @@ import numpy as np
 from manifold3d import Error, Manifold, Mesh64, OpType
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeVertex
 from OCP.BRepClass3d import BRepClass3d, BRepClass3d_SolidClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus
 from OCP.gp import gp_Pnt, gp_Trsf
+from OCP.IMeshTools import IMeshTools_Parameters
 from OCP.Standard import Standard_Failure
 from OCP.TopAbs import TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopLoc import TopLoc_Location
@@ -30,12 +34,26 @@ from ..geometry import indexed_map
 _DATA = tomllib.loads(files("gusset.data").joinpath("interference.toml").read_text(encoding="utf-8"))
 INTERFERENCE_MIN = _DATA["min_volume"]
 VOLUME_PRECISION = _DATA["volume_precision"]
+_ELEMENTARY = {GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus}
+_POSE_CACHE_SIZE = 64  # one cylindrical joint's sweep plus other recent poses
+_PoseKey = tuple[tuple[float, ...], ...]
+_MeshHit = tuple[float, float] | None
 
 
-def _triangulate(solid: TopoDS_Solid) -> Manifold | None:
+def _triangulate(solid: TopoDS_Solid, *, elementary: bool = False) -> Manifold | None:
     # Meshing changes the shape's face triangulations. Leave the part and viewer meshes alone.
     copy = BRepBuilderAPI_Copy(solid, False, False).Shape()
-    mesher = BRepMesh_IncrementalMesh(copy, _DATA["mesh_deflection"], False, _DATA["mesh_angle"], True)
+    if elementary:
+        # A tight normal-angle budget over-refines small analytic fillets. Retain the
+        # linear budget and have OCCT check surface deflection on every analytic face.
+        params = IMeshTools_Parameters()
+        params.Deflection = _DATA["mesh_deflection"]
+        params.Angle = _DATA["elementary_mesh_angle"]
+        params.InParallel = True
+        params.EnableControlSurfaceDeflectionAllSurfaces = True
+        mesher = BRepMesh_IncrementalMesh(copy, params)
+    else:
+        mesher = BRepMesh_IncrementalMesh(copy, _DATA["mesh_deflection"], False, _DATA["mesh_angle"], True)
     if not mesher.IsDone():
         return None
     vertices, triangles = [], []
@@ -65,6 +83,7 @@ def _triangulate(solid: TopoDS_Solid) -> Manifold | None:
 @dataclass
 class _Solid:
     shape: TopoDS_Solid
+    _meshes: dict[bool, Manifold | None] = field(default_factory=dict, init=False, repr=False)
 
     @cached_property
     def bounds(self) -> Bnd_Box:
@@ -73,11 +92,18 @@ class _Solid:
         return box
 
     @cached_property
-    def mesh(self) -> Manifold | None:
-        try:
-            return _triangulate(self.shape)
-        except Standard_Failure:
-            return None  # a solid that cannot be meshed is not evidence either way
+    def elementary(self) -> bool:
+        faces = indexed_map(self.shape, TopAbs_FACE)
+        return all(BRepAdaptor_Surface(TopoDS.Face(faces.FindKey(i))).GetType() in _ELEMENTARY
+                   for i in range(1, faces.Extent() + 1))
+
+    def mesh(self, elementary: bool) -> Manifold | None:
+        if elementary not in self._meshes:
+            try:
+                self._meshes[elementary] = _triangulate(self.shape, elementary=elementary)
+            except Standard_Failure:
+                self._meshes[elementary] = None  # no usable mesh is not evidence either way
+        return self._meshes[elementary]
 
     @cached_property
     def classifier(self) -> BRepClass3d_SolidClassifier:
@@ -107,7 +133,7 @@ class _Solid:
         return depth if self.shells else 0.0
 
 
-@dataclass
+@dataclass(eq=False)
 class _Source:
     shape: TopoDS_Shape
 
@@ -115,6 +141,10 @@ class _Source:
     def solids(self) -> list[_Solid]:
         indexed = indexed_map(self.shape, TopAbs_SOLID)
         return [_Solid(TopoDS.Solid(indexed.FindKey(i))) for i in range(1, indexed.Extent() + 1)]
+
+    @cached_property
+    def poses(self) -> WeakKeyDictionary[_Source, OrderedDict[_PoseKey, _MeshHit]]:
+        return WeakKeyDictionary()
 
 
 # The kernel keeps the original source wrappers for unchanged builds. Meshes leave this cache
@@ -154,8 +184,8 @@ def _candidates(a: _Source, b: _Source, b_to_a: gp_Trsf, a_to_b: gp_Trsf) -> tup
     return ([a.solids[i] for i in sorted(candidates_a)], [b.solids[j] for j in sorted(candidates_b)])
 
 
-def _mesh(solids: list[_Solid]) -> tuple[list[_Solid], Manifold]:
-    usable = [(s, m) for s in solids if (m := s.mesh) is not None]
+def _mesh(solids: list[_Solid], elementary: bool) -> tuple[list[_Solid], Manifold]:
+    usable = [(s, m) for s in solids if (m := s.mesh(elementary)) is not None]
     return [s for s, _ in usable], Manifold.batch_boolean([m for _, m in usable], OpType.Add)
 
 
@@ -194,8 +224,32 @@ def _witness_depth(common: Manifold, a: list[_Solid], b: list[_Solid], a_to_b: g
     return None
 
 
+def _check_pose(sa: _Source, sb: _Source, b_to_a: gp_Trsf, transform: _PoseKey) -> _MeshHit:
+    a_to_b = b_to_a.Inverted()
+    candidates_a, candidates_b = _candidates(sa, sb, b_to_a, a_to_b)
+    if not candidates_a:
+        return None
+    # Keep the tighter angular budget on both operands if either has non-elementary
+    # surfaces, including the spline/cylinder cases that motivated this cross-check.
+    elementary = all(solid.elementary for solid in candidates_a + candidates_b)
+    solids_a, mesh_a = _mesh(candidates_a, elementary)
+    solids_b, mesh_b = _mesh(candidates_b, elementary)
+    if elementary and (len(solids_a) != len(candidates_a) or len(solids_b) != len(candidates_b)):
+        # An open or rejected elementary mesh is not evidence of separation.
+        solids_a, mesh_a = _mesh(candidates_a, False)
+        solids_b, mesh_b = _mesh(candidates_b, False)
+    if not solids_a or not solids_b:
+        return None
+    common = mesh_a ^ mesh_b.transform(transform)
+    volume = common.volume()
+    if volume <= INTERFERENCE_MIN:
+        return None
+    depth = _witness_depth(common, solids_a, solids_b, a_to_b)
+    return (volume, depth) if depth is not None else None
+
+
 class MeshCrossCheck:
-    """Cache source meshes and exact classifiers for a solve, including its motion poses."""
+    """Reuse meshes, exact classifiers and checked relative poses for unchanged builds."""
 
     def __init__(self, shapes: Iterable[TopoDS_Shape] = ()):
         self._sources: dict[int, list[_Source]] = {}
@@ -216,28 +270,26 @@ class MeshCrossCheck:
         entries.append(source)
         return source
 
-    def overlap(self, a: TopoDS_Shape, b: TopoDS_Shape) -> tuple[float, float] | None:
+    def overlap(self, a: TopoDS_Shape, b: TopoDS_Shape) -> _MeshHit:
         started = time.perf_counter()
         try:
             sa, sb = self._source(a), self._source(b)
             # Intersect in A's source coordinates, so assemblies far from the origin
             # do not lose precision and neither source needs re-meshing at a new pose.
             b_to_a = a.Location().Transformation().Inverted().Multiplied(b.Location().Transformation())
-            a_to_b = b_to_a.Inverted()
-            candidates_a, candidates_b = _candidates(sa, sb, b_to_a, a_to_b)
-            if not candidates_a:
-                return None
-            solids_a, mesh_a = _mesh(candidates_a)
-            solids_b, mesh_b = _mesh(candidates_b)
-            if not solids_a or not solids_b:
-                return None
-            transform = [[b_to_a.Value(row, col) for col in range(1, 5)] for row in range(1, 4)]
-            common = mesh_a ^ mesh_b.transform(transform)
-            volume = common.volume()
-            if volume <= INTERFERENCE_MIN:
-                return None
-            depth = _witness_depth(common, solids_a, solids_b, a_to_b)
-            return (volume, depth) if depth is not None else None
+            transform = tuple(tuple(b_to_a.Value(row, col) for col in range(1, 5)) for row in range(1, 4))
+            if (poses := sa.poses.get(sb)) is None:
+                poses = sa.poses[sb] = OrderedDict()
+            if transform in poses:
+                poses.move_to_end(transform)
+                return poses[transform]
+            hit = _check_pose(sa, sb, b_to_a, transform)
+            # No rounding: even a tiny shift is a different pose. Rebuilding either
+            # source also invalidates the results by discarding its _Source.
+            poses[transform] = hit
+            if len(poses) > _POSE_CACHE_SIZE:
+                poses.popitem(last=False)
+            return hit
         except Standard_Failure:
             return None  # a mesh hit that OCCT cannot confirm is not an interference finding
         finally:

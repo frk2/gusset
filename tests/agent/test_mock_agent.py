@@ -11,16 +11,14 @@ from PySide6.QtCore import QSettings, Qt
 from gusset.app import window
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import approve_task, click_point, open_window
+from tests.ui.helpers import approve_task, click_point, open_window, run_agent
 
 pytestmark = pytest.mark.gl
 
 
 def run_turn(qtbot, w, text: str, timeout: int = 120000) -> None:
     w.agent.input.setPlainText(text)
-    w.agent._on_send()
-    qtbot.waitUntil(lambda: w.agents_idle(), timeout=timeout)
-    qtbot.wait(300)
+    run_agent(qtbot, w, w.agent._on_send, timeout)  # the turn starts, then every agent it reaches ends
 
 
 def test_make_plate_appears_with_machined_tag(qtbot, demo_project, fake_cli, evidence_dir):

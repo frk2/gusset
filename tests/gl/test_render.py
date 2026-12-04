@@ -151,3 +151,41 @@ def test_metal_finish(hidden_viewer, evidence_dir):
         else:
             orange = tones[len(tones) // 2]
             assert orange.red() > orange.blue() + 60, orange.name()
+
+
+def test_high_quality_ground_and_shadow(monkeypatch, qtbot, scene, evidence_dir):
+    """The "high" tier (forced here, so software GL runs it too) draws a ground under the scene with the parts'
+    shadow on it, keeps the ground out of the fit, and hides it when the camera looks from below."""
+    from PySide6.QtCore import Qt
+
+    monkeypatch.setenv("GUSSET_VIEW_QUALITY", "high")
+    w = OCCViewerWidget()
+    w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    w.resize(640, 480)
+    qtbot.addWidget(w)
+    w.show()
+    core = w.ensure_core()
+    assert core.quality == "high" and core.ground is not None
+    core.set_items(items_from_results(scene))
+    core.set_view("iso")
+    with_ground = QImage(str(core.render_png(evidence_dir / "render-high-iso.png", 800, 600)))
+    assert core.ground.shown
+    scale = core.view.Camera().Scale()
+
+    ground, core.ground = core.ground, None  # the same view without the ground
+    ground._show(False)
+    core.set_view("iso")
+    assert core.view.Camera().Scale() == pytest.approx(scale, rel=1e-3)  # the ground never widens the fit
+    bare = QImage(str(core.render_png(evidence_dir / "render-high-iso-bare.png", 800, 600)))
+    darker = sum(
+        1
+        for y in range(0, 600, 4)
+        for x in range(0, 800, 4)
+        if sum(bare.pixelColor(x, y).getRgb()[:3]) - sum(with_ground.pixelColor(x, y).getRgb()[:3]) > 24
+    )
+    assert darker / (200 * 150) > 0.01, "no shadow on the ground"
+
+    core.ground = ground
+    core.set_view("bottom")
+    core.render_png(evidence_dir / "render-high-bottom.png", 800, 600)
+    assert not ground.shown

@@ -61,14 +61,41 @@ def test_material_carries_pbr_and_phong():
 
 
 def test_studio_environment():
-    """The packed cubemap is 6 faces in a row; overhead is brighter than the floor (Z up)."""
-    import numpy as np
+    """The packed cubemap is 6 square faces in a row; overhead is the bright scrim, not the studio's black ceiling."""
+    from PySide6.QtGui import QImage
 
-    img = look.studio_image(32)
-    assert (img.width(), img.height()) == (6 * 32, 32)
-    up = look._studio(np.array([[0.0, 0.0, 1.0]]))[0]
-    down = look._studio(np.array([[0.0, 0.0, -1.0]]))[0]
-    side = look._studio(np.array([[0.0, -1.0, 0.0]]))[0]
-    assert up.mean() > side.mean() > down.mean()
-    # the +Z world direction lands on GL's +Y face (index 2), the floor on -Y (index 3)
-    assert img.pixelColor(2 * 32 + 16, 16).value() > img.pixelColor(3 * 32 + 16, 16).value()
+    img = QImage(str(look.studio_path()))
+    assert not img.isNull()
+    n = img.height()
+    assert img.width() == 6 * n
+    # +Z world lands on GL's +Y face (index 2): an upward metal face reflects a light panel there
+    assert img.pixelColor(2 * n + n // 2, n // 2).value() > 150
+
+
+def test_quality_tier(monkeypatch):
+    """A hardware GPU gets "high", software OpenGL or an unknown device "low"; the environment overrides both."""
+    monkeypatch.delenv("GUSSET_VIEW_QUALITY", raising=False)
+    monkeypatch.setattr(look, "gl_device", lambda view: "nvidia rtx 2000 ada generation/pcie/sse2 nvidia corporation")
+    assert look.quality(None) == "high"
+    monkeypatch.setattr(look, "gl_device", lambda view: "llvmpipe (llvm 21.1.8, 256 bits) mesa")
+    assert look.quality(None) == "low"
+    monkeypatch.setattr(look, "gl_device", lambda view: " ")
+    assert look.quality(None) == "low"
+    monkeypatch.setenv("GUSSET_VIEW_QUALITY", "high")
+    assert look.quality(None) == "high"
+
+
+def test_ground_texture_fades_out():
+    """The ground disc is opaque in the middle and fully transparent at its rim and corners."""
+    from PySide6.QtGui import QImage
+
+    img = QImage(str(look.ground_texture()))
+    n = img.width()
+    assert img.pixelColor(n // 2, n // 2).alpha() == 255
+    assert img.pixelColor(n - 1, n // 2).alpha() == 0
+    assert img.pixelColor(0, 0).alpha() == 0
+
+
+def test_material_emission():
+    m = look.material({"color": [0.5, 0.5, 0.5], "metallic": 0.0, "roughness": 0.9, "emission": 0.4})
+    assert m.PBRMaterial().Emission().x() == pytest.approx(0.4)

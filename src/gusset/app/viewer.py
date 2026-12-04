@@ -11,7 +11,7 @@ from __future__ import annotations
 import ctypes
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -75,7 +75,7 @@ MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
 CLICK_SLOP = 4
 HIGHLIGHT = CURRENT.highlight
 BEND_LINE = (0.80, 0.20, 0.15)
-EDGE_LINE = (0.22, 0.22, 0.25)
+EDGE_LINE = (0.40, 0.40, 0.42)  # thin and soft: the shading carries the form, edges only trace it
 BACKGROUND = (CURRENT.view_top, CURRENT.view_bottom)  # gradient, top to bottom (the theme's)
 GHOST_FASTENER = (0.42, 0.41, 0.38)
 GHOST_CHANGED = (0.95, 0.50, 0.08)  # new holes in a bridged part
@@ -240,7 +240,6 @@ class ViewerCore:
             ViewerCore._display = Aspect_DisplayConnection()
             ViewerCore._driver = OpenGl_GraphicDriver(ViewerCore._display, True)
         self._viewer = V3d_Viewer(ViewerCore._driver)
-        look.setup_lights(self.viewer)
         self._view: V3d_View = self.viewer.CreateView()
         if sys.platform == "win32":
             from OCP.WNT import WNT_Window
@@ -261,9 +260,13 @@ class ViewerCore:
         # flash that end view before it starts from the old one (a click on a view cube face).
         self.view.SetImmediateUpdate(False)
         self.view.SetProj(VIEWS["iso"])
-        self.pbr = look.setup_view(self.view, ViewerCore._driver, self._set_background)
+        self.quality = look.quality(self.view)  # "high" on a hardware GPU: the ground and its shadow
+        look.setup_lights(self.viewer, self.quality)
+        self.pbr = look.setup_view(self.view, ViewerCore._driver, self._set_background, self.quality)
         self._set_background()
         self._context = AIS_InteractiveContext(self.viewer)
+        look.setup_meshing(self.context.DefaultDrawer(), self.quality)
+        self.ground = look.Ground(self.context) if self.quality == "high" else None
         self.context.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value, False)
         self.context.SetAutoActivateSelection(False)
         dyn = self.context.HighlightStyle(Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_LocalDynamic)
@@ -312,6 +315,10 @@ class ViewerCore:
         if name not in self._materials:
             self._materials[name] = look.material(look.finishes()[name])
         return self._materials[name]
+
+    def _ground_aside(self):
+        """Fit to the scene without the ground (``look.Ground.aside``)."""
+        return self.ground.aside(self.view) if self.ground is not None else nullcontext()
 
     def _set_background(self) -> None:
         self.view.SetBgGradientColors(_color(BACKGROUND[0]), _color(BACKGROUND[1]), Aspect_GFM_VER, False)
@@ -617,7 +624,8 @@ class ViewerCore:
     def fit_diff(self, redraw: bool = True, margin: float = 0.25) -> None:
         """Fit the view around the diffed part (and, side by side, its before copy)."""
         if self.diff_box is None:
-            self.view.FitAll(0.08, False)
+            with self._ground_aside():
+                self.view.FitAll(0.08, False)
         else:
             self.view.FitAll(self.diff_box, margin, False)
         self.view.ZFitAll()
@@ -780,7 +788,8 @@ class ViewerCore:
         if self.diff_box is not None:
             self.fit_diff(redraw)
             return
-        self.view.FitAll(0.08, False)
+        with self._ground_aside():
+            self.view.FitAll(0.08, False)
         self.view.ZFitAll()
         if redraw:
             self.redraw()
@@ -1033,6 +1042,8 @@ class ViewerCore:
     def redraw(self) -> None:
         if self.diff_callouts.pins:
             self._project_callouts(*self.window.Size(), self.scale)
+        if self.ground is not None:
+            self.ground.update(self.view)
         self.view.Redraw()
 
     def move_camera(self, change, *args) -> None:
@@ -1068,6 +1079,8 @@ class ViewerCore:
             self.context.Redisplay(self.cube, False)
         try:
             self._project_callouts(width, height, self.scale * (factor if rescale else 1.0))
+            if self.ground is not None:
+                self.ground.update(self.view)
             ok = self.view.ToPixMap(image, width, height, Graphic3d_BufferType.Graphic3d_BT_RGB)
         finally:
             if rescale:

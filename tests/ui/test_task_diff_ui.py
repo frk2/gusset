@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QWidget
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import open_window, review_buttons
+from tests.ui.helpers import chat_text, open_window, review_buttons
 from tests.ui.test_diff_ui import run_turn, share, task
 
 pytestmark = pytest.mark.gl
@@ -65,10 +65,8 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     assert [(c["pin"], c["text"]) for c in rev["assembly"]["changes"]] == [
         (3, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), (4, "− fastener screw_2 from bracket")]
     qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.transcript), timeout=5000)
-    chat = w.agent.transcript.toPlainText()
+    chat = chat_text(w)
     assert "Staged T-1" in chat and "3 shaft_spin: angle 0 → 90°" in chat
-    assert "found: shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)" in chat
-    assert "found: − fastener screw_2 from bracket" in chat
     capture_window(w, w.viewer, evidence_dir / "task-diff-report-card.png")
 
     # 2. the Tasks tab's Diff button: every touched part in place, the rest dimmed, the assembly's pins

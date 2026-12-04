@@ -11,17 +11,14 @@ from PySide6.QtCore import QSettings, Qt
 from gusset.app import window
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import approve_task, click_point, open_window
+from tests.ui.helpers import approve_task, click_point, open_window, run_agent
 
 pytestmark = pytest.mark.gl
 
 
 def run_turn(qtbot, w, text: str, timeout: int = 120000) -> None:
     w.agent.input.setPlainText(text)
-    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
-        w.agent._on_send()
-    qtbot.waitUntil(lambda: not w.session.busy, timeout=timeout)
-    qtbot.wait(300)
+    run_agent(qtbot, w, w.agent._on_send, timeout)  # the turn starts, then every agent it reaches ends
 
 
 def test_make_plate_appears_with_machined_tag(qtbot, demo_project, fake_cli, evidence_dir):
@@ -34,7 +31,7 @@ def test_make_plate_appears_with_machined_tag(qtbot, demo_project, fake_cli, evi
     assert plate["metrics"]["bbox"]["size"] == [60.0, 40.0, 5.0]
     assert "MACHINED" in w.tree.tag_of("plate")
     assert "plate" in w.viewer.core.ais
-    text = w.agent.transcript_text()
+    text = w.agent.transcript_text("*")
     assert "new_part" in text and "Made `plate`" in text and "done in" in text
     log = read_log(fake_cli)[-1]
     assert log["anthropic_api_key_in_env"] is False
@@ -56,7 +53,7 @@ def test_selection_is_sent_with_message_and_via_tool(qtbot, demo_project, fake_c
     assert "<gusset-selection>" in log["prompt"] and all(i in log["prompt"] for i in ids)
     got = log["tool_calls"][0]["result"]["selection"]
     assert [r["id"] for r in got] == ids
-    assert "You selected 2 item(s)" in w.agent.transcript_text()
+    assert "You selected 2 item(s)" in w.agent.transcript_text("*")
 
 
 def test_second_turn_resumes_session(qtbot, demo_project, fake_cli):
@@ -102,20 +99,20 @@ def test_model_and_effort_apply_to_resumed_turns(qtbot, demo_project, fake_cli, 
     record = read_log(fake_cli)[-1]
     assert record["argv"][-6:] == ["--model", "opus", "--effort", "max", "--resume", first]
     assert record["anthropic_api_key_in_env"] is False
-    assert "hello again" in w.agent.transcript_text()
+    assert "hello again" in w.agent.transcript_text("*")
     capture_window(w, w.viewer, evidence_dir / "agent-model-effort.png")
 
     model.setCurrentIndex(model.findData("haiku"))
     assert w.agent.turn_options() == ("haiku", "") and not effort.isEnabled()
     model.setCurrentIndex(0)
-    run_turn(qtbot, w, "use defaults")
+    run_turn(qtbot, w, "hello with the defaults")
     record = read_log(fake_cli)[-1]
     assert record["resumed"] and record["session_id"] == first
     assert not {"--model", "--effort"} & set(record["argv"])
 
     model.setCurrentIndex(model.findData("opus"))
     qtbot.mouseClick(w.agent.new_chat, Qt.MouseButton.LeftButton)
-    run_turn(qtbot, w, "new chat")
+    run_turn(qtbot, w, "hello in a new chat")
     record = read_log(fake_cli)[-1]
     assert record["argv"][-2:] == ["--model", "opus"]
     assert not {"--effort", "--resume"} & set(record["argv"])
@@ -129,7 +126,7 @@ def test_part_without_provenance_is_rejected(qtbot, demo_project, fake_cli):
     assert log["tool_calls"][0]["is_error"]
     assert "missing provenance header" in log["tool_calls"][0]["result"]
     assert "bad" not in w.items
-    assert "rejected" in w.agent.transcript_text()
+    assert "rejected" in w.agent.transcript_text("*")
 
 
 def test_sheet_bracket_fixes_dfm_and_exports_dxf(qtbot, demo_project, fake_cli, evidence_dir):
@@ -158,7 +155,7 @@ def test_sheet_bracket_fixes_dfm_and_exports_dxf(qtbot, demo_project, fake_cli, 
     assert (demo_project / "exports" / "l_bracket-flat.dxf").is_file()
     item = w.items["l_bracket"]
     assert item["dfm_summary"]["errors"] == 0 and "✓ DFM" in w.tree.tag_of("l_bracket")
-    assert "DFM clean" in w.agent.transcript_text()
+    assert "DFM clean" in w.agent.transcript_text("*")
     w.tree.setCurrentItem(w.tree.rows["l_bracket"])
     capture_window(w, w.viewer, evidence_dir / "agent-mock-bracket.png")
 
@@ -185,7 +182,7 @@ def test_mount_bearing_and_shaft(qtbot, demo_project, fake_cli, evidence_dir):
     approve_task(qtbot, w)
     text = (demo_project / "assembly.py").read_text(encoding="utf-8")
     assert 'ASSEMBLY.revolute("shaft_spin", frame("bearing", "bore"), face("shaft", 11' in text
-    assert "1 DOF; 0 interference" in w.agent.transcript_text()
+    assert "1 DOF; 0 interference" in w.agent.transcript_text("*")
     w.viewer.core.fit_to(["base_plate", "bearing", "shaft"])
     capture_window(w, w.viewer, evidence_dir / "agent-mock-assembly.png")
 
@@ -206,7 +203,7 @@ def test_bearing_into_selected_bore_from_the_catalog(qtbot, plate_project, my_li
     assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
     place = log["tool_calls"][2]["result"]
     assert place["joint"]["type"] == "rigid" and 'frame("bearing", "outer")' in place["joint"]["b"]
-    assert w.assembly["floating"] == [] and "6000-2RS" in w.agent.transcript_text()
+    assert w.assembly["floating"] == [] and "6000-2RS" in w.agent.transcript_text("*")
     w.viewer.core.fit_to(["plate", "bearing"])
     capture_window(w, w.viewer, evidence_dir / "agent-mock-catalog-bearing.png")
 
@@ -236,7 +233,7 @@ def test_part_not_in_the_catalog_goes_to_the_user(qtbot, plate_project, my_libra
     assert [c["tool"] for c in log["tool_calls"]] == ["catalog_search"]
     result = log["tool_calls"][0]["result"]
     assert result["exact"] is False and "Never browse or fetch a vendor's website yourself" in result["note"]
-    assert "open McMaster in Gusset's browser" in w.agent.transcript_text()
+    assert "open McMaster in Gusset's browser" in w.agent.transcript_text("*")
     assert "mcmaster" not in w.vendor_browsers  # offered, not opened
     run_turn(qtbot, w, "yes, open McMaster")
     log = read_log(fake_cli)[-1]

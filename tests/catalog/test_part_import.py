@@ -9,7 +9,7 @@ import pytest
 
 from gusset.kernel.client import KernelClient
 from gusset.service import ProjectService, ServiceError
-from gusset.tasks import TaskError, TaskManager
+from gusset.tasks import TaskManager
 
 
 @pytest.fixture
@@ -66,41 +66,51 @@ def test_turned_and_machined_defaults(service, step_files):
 
 def propose_import(service, source, name="notch"):
     tasks = TaskManager(service)
-    tasks.turn_active = True
     sb = tasks.ensure_open()
+    tasks.begin_turn("T-1", "import")
     sb.import_part_step(str(source), "machined", maker="jlccnc", material="6061-T6", name=name)
     tasks.propose(title="Import as machined", changes=[{"part": name, "what": "Import the source", "why": "Mill it"}])
-    return tasks, sb, tasks.end_turn()["revisions"][-1]
+    return tasks, sb, tasks.end_turn("T-1")["revisions"][-1]
 
 
-def choose_repair(tasks, rev):
-    i, option = next((i, o) for i, o in enumerate(rev["review_options"]) if o["kind"] == "repair")
-    tasks.select_review_option("T-1", rev["rev"], i)
-    tasks.turn_active = True
-    out = tasks.take_review_option("T-1", rev["rev"], i)
-    return option, out
+def repairs(sb, name="notch"):
+    from gusset import import_review
+
+    return import_review.repair_options(sb, name)["repairs"]
 
 
-def test_import_sharp_corner_repair_is_opt_in_and_reproducible(service, step_files):
+def offer_repair(tasks, sb, name="notch"):
+    """The task agent's part card: Gusset's verified repair (built, previewed) and the part as drawn; the user's
+    pick of the repair stages it."""
+    r = repairs(sb, name)[0]
+    tasks.begin_turn("T-1", "repair")
+    card = tasks.part_card("T-1", name, "sharp internal corners", [
+        {"label": r["label"], "what": r["what"], "why": r["why"], "code": r["code"]},
+        {"label": "Keep as drawn", "why": "the STEP as it is"}])
+    tasks.use_part_option("T-1", name, 0)
+    return r, card
+
+
+def test_import_sharp_corner_repair_is_an_option_and_reproducible(service, step_files):
     source = step_files["sharp_notch"]
     tasks, sb, rev = propose_import(service, source)
     original = sb.results["notch"]["metrics"]
     assert rev["errors"][0]["rule"] == "machined.internal_radius"
     assert "round_corners" not in (sb.root / "parts/notch.py").read_text()
     assert (sb.root / "parts/notch.step").read_bytes() == source.read_bytes()
-    index = next(i for i, opt in enumerate(rev["review_options"]) if opt["kind"] == "repair")
-    with pytest.raises(TaskError, match="No matching task card option"):
-        tasks.take_review_option("T-1", rev["rev"], index)
-    option, result = choose_repair(tasks, rev)
-    assert len(option["refs"]) == 2
-    assert option["added_volume"] == pytest.approx(2 * 12 * 1.5**2 * (1 - math.pi / 4), abs=1e-5)
-    assert not option["remaining"] and option["why"]
-    assert not any(f["severity"] == "error" for f in result["dfm"])
-    task = tasks.end_turn()
+    r, card = offer_repair(tasks, sb)
+    assert r["added_volume"] == pytest.approx(2 * 12 * 1.5**2 * (1 - math.pi / 4), abs=1e-5)
+    assert not r["remaining_errors"] and r["why"] and "round_corners" in r["code"]
+    repair, keep = card["options"]
+    assert repair["builds"] and repair["dfm"]["errors"] == 0 and keep["dfm"]["errors"] > 0 and keep["staged"]
+    staged = [o["staged"] for o in tasks.get("T-1")["cards"]["parts"]["notch"]["options"]]
+    assert staged == [True, False]
+    assert not any(f["severity"] == "error" for f in sb.results["notch"]["dfm"])
+    task = tasks.end_turn("T-1")
     assert task["status"] == "proposed" and len(task["revisions"]) == 2
     updated = sb.results["notch"]["metrics"]
     assert updated["bbox"]["size"] == original["bbox"]["size"] == [60, 40, 12]
-    assert updated["volume"] == pytest.approx(original["volume"] + option["added_volume"])
+    assert updated["volume"] == pytest.approx(original["volume"] + r["added_volume"])
     assert (sb.root / "parts/notch.step").read_bytes() == source.read_bytes()
     tasks.apply("T-1")
     assert (service.root / "parts/notch.step").read_bytes() == source.read_bytes()
@@ -113,18 +123,17 @@ def test_import_sharp_corner_repair_is_opt_in_and_reproducible(service, step_fil
 def test_import_does_not_offer_repair_for_small_bore_or_existing_radius(service, step_files):
     _, sb, rev = propose_import(service, step_files["pocket_block"])
     assert any(f["rule"] == "machined.internal_radius" and f["measured"] > 0 for f in sb.results["notch"]["dfm"])
-    assert not any(o["kind"] == "repair" for o in rev["review_options"])
+    assert not repairs(sb)
 
 
 def test_import_repairs_reach_with_one_verified_side_setup(service, step_files):
     tasks, sb, rev = propose_import(service, step_files["sharp_side_pocket"])
     assert {e["rule"] for e in rev["errors"]} == {"machined.internal_radius", "machined.reach"}
-    option, result = choose_repair(tasks, rev)
-    assert option["plan"]["setups"] == ["+Z", "-Z", "+X"]
-    assert len(option["plan"]["round_corners"][1]) == 8
-    assert "re-fixturing" in option["why"] and not option["remaining"]
-    assert len(option["refs"]) == 8 and all(ref.startswith("notch/edge/") for ref in option["refs"])
-    assert not any(f["severity"] == "error" for f in result["dfm"])
+    r, card = offer_repair(tasks, sb)
+    assert "setups=['+Z', '-Z', '+X']" in r["code"].replace('"', "'")
+    assert "re-fixturing" in r["why"] and not r["remaining_errors"]
+    assert card["options"][0]["dfm"]["errors"] == 0
+    assert not any(f["severity"] == "error" for f in sb.results["notch"]["dfm"])
     assert (sb.root / "parts/notch.step").read_bytes() == step_files["sharp_side_pocket"].read_bytes()
 
 
@@ -137,7 +146,7 @@ def test_import_does_not_offer_a_large_local_repair(service, tmp_path):
     source = _write(Box(6, 6, 12) - Pos(2, 0, 0) * Box(4, 3.2, 12), tmp_path / "small_notch.step")
     _, sb, rev = propose_import(service, source)
     assert any(f["rule"] == "machined.internal_radius" and f["measured"] == 0 for f in sb.results["notch"]["dfm"])
-    assert not any(o["kind"] == "repair" for o in rev["review_options"])
+    assert not repairs(sb)
 
 
 def test_refusals_leave_the_project_unchanged(service, step_files):
@@ -328,3 +337,19 @@ def test_step_parts_import_is_all_or_nothing(service, step_files):
     assert not (service.root / "parts" / "cut_plate.py").exists()
     assert (service.root / "assembly.py").read_bytes() == assembly
     assert service.history.steps() == before
+
+
+def test_try_part_builds_code_without_staging_it(service, step_files):
+    """try_part: the agent tries code in a scratch copy (the build error, DFM and size), never through the task."""
+    service.import_part_step(str(step_files["pocket_block"]), "machining", maker="jlccnc", material="6061-T6",
+                             place={})
+    path = service.root / "parts" / "pocket_block.py"
+    code = path.read_text(encoding="utf-8")
+    steps = service.history_summary()["count"]
+    probe = service.try_part("pocket_block", code.replace("result =", 'raise RuntimeError("probe")\nresult ='))
+    assert probe["ok"] is False and "probe" in probe["error"] and probe["staged"] is False
+    same = service.try_part("pocket_block", code)
+    assert same["ok"] and set(same["dfm"]) == {"errors", "warnings"} and len(same["bbox"]) == 3
+    assert path.read_text(encoding="utf-8") == code and service.history_summary()["count"] == steps
+    assert service.results["pocket_block"]["ok"]  # the part as staged still builds from its own file
+    assert not (service.root / ".gusset" / "try" / "pocket_block").exists()

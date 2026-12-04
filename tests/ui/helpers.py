@@ -65,8 +65,17 @@ def approve_task(qtbot, window, timeout: int = 60000) -> dict:
 
     errors = blocking(tasks.get(tid))  # a change with errors has no Approve: say why instead of timing out
     assert not errors, f"{tid} adds errors, so it cannot be approved: {errors}"
+    raised: list[str] = []
+    window.controller.errorRaised.connect(raised.append)
     window.task_action("approve", tid)
-    qtbot.waitUntil(lambda: tasks.get(tid)["status"] == "applied" and not window.controller.previewing, timeout=timeout)
+    try:
+        qtbot.waitUntil(lambda: tasks.get(tid)["status"] == "applied" and not window.controller.previewing,
+                        timeout=timeout)
+    except qtbot.TimeoutError:  # say what stopped it, not only that it timed out
+        raise AssertionError(f"{tid} not applied: status {tasks.get(tid)['status']!r}, previewing "
+                             f"{window.controller.previewing!r}, errors {raised}") from None
+    finally:
+        window.controller.errorRaised.disconnect(raised.append)
     return tasks.get(tid)
 
 
@@ -77,3 +86,28 @@ def approve_if_open(qtbot, window, timeout: int = 120000) -> dict | None:
                                                        or tasks.get(tasks.open_id)["status"] == "proposed"),
                     timeout=timeout)
     return approve_task(qtbot, window, timeout) if tasks.open_id else None
+
+
+def wait_agents(qtbot, window, timeout: int = 120000) -> None:
+    """After an action that starts an agent turn (a send, a shortcut, a click): wait for it to start, then until
+    every agent it reaches is done (the main agent, the task agents it starts, Gusset's wrap-up of their turns)."""
+    qtbot.waitUntil(lambda: window.agents_busy() or bool(window._task_queue) or bool(window._wrapping),
+                    timeout=30000)
+    qtbot.waitUntil(window.agents_idle, timeout=timeout)
+    qtbot.wait(300)
+
+
+def run_agent(qtbot, window, action, timeout: int = 120000) -> None:
+    action()
+    wait_agents(qtbot, window, timeout)
+
+
+def chat_text(window) -> str:
+    """What the Agent panel shows: the shown conversation, its task card at the top."""
+    return window.agent.transcript.toPlainText()
+
+
+def send_text(qtbot, window, text: str, timeout: int = 120000) -> None:
+    """Type ``text`` in the Agent panel and send it (to the shown conversation's agent), then wait for every agent."""
+    window.agent.input.setPlainText(text)
+    run_agent(qtbot, window, window.agent._on_send, timeout)

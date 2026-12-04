@@ -1,4 +1,5 @@
-"""The one STEP import action asks Bought/Made, then sends Made to task review."""
+"""The one STEP import action asks Bought/Made, then sends Made to a task agent, whose part cards and ready card
+show what each part needs."""
 
 from __future__ import annotations
 
@@ -12,9 +13,20 @@ from PySide6.QtWidgets import QDialogButtonBox, QFileDialog, QPushButton
 from gusset.app.capture import capture_window
 from gusset.app.components_panel import ImportDialog
 from tests.conftest import read_log
-from tests.ui.helpers import approve_task, open_window, review_buttons
+from tests.ui.helpers import approve_task, chat_text, open_window, review_buttons, run_agent
 
 pytestmark = pytest.mark.gl
+
+
+def card_button(qtbot, w, text):
+    """A button on a card in the conversation the Agent panel shows (the cards get their buttons on the render
+    after the turn ends)."""
+    def find():
+        return next((b for b in w.agent.transcript.findChildren(QPushButton, "taskReviewButton")
+                     if not b.isHidden() and b.text() == text), None)
+
+    qtbot.waitUntil(lambda: find() is not None, timeout=5000)
+    return find()
 
 
 @pytest.mark.pr_ui
@@ -68,8 +80,8 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     w.act_import_step.trigger()
 
     tasks = w.controller.tasks
-    qtbot.waitUntil(lambda: not tasks.turn_active and not w.session.busy, timeout=60000)
-    assert tasks.open_id is not None, w.agent.transcript_text()
+    qtbot.waitUntil(lambda: not tasks.turn_active and w.agents_idle(), timeout=60000)
+    assert tasks.open_id is not None, w.agent.transcript_text("*")
     task = tasks.get(tasks.open_id)
     assert task["status"] == "proposed"
     assert task["title"] == "Import plate_and_pin.step as made parts"
@@ -78,19 +90,30 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     assert (tasks.sandbox_root(task["id"]) / "parts" / "cut_plate.step").is_file()
     assert (tasks.sandbox_root(task["id"]) / "parts" / "pivot_pin.step").is_file()
     names = {"cut_plate", "pivot_pin"}
-    qtbot.waitUntil(lambda: names <= w.tree.instance_rows.keys() and "Suggested 6061-T6" in w.agent.transcript_text()
+    # the import went straight to a task agent (no main agent turn), whose conversation shows
+    assert w.agent.current == task["id"] and read_log(fake_cli)[-1]["agent"] == task["id"]
+    qtbot.waitUntil(lambda: names <= w.tree.instance_rows.keys() and "Suggested 6061-T6" in chat_text(w)
                     and "approve" in review_buttons(w.agent.transcript), timeout=30000)
     rev = task["revisions"][-1]
     assert rev["images"].keys() == names
     assert all(set(images) == {"after"} for images in rev["images"].values())
     text = w.agent.transcript.toPlainText()
-    assert "View part" in text
     assert "before" not in text.lower() and "?" not in text and "Unexplained" not in text
+    assert "Sheet metal · 5052-H32 · OSH Cut" in text and "Turned · 6061-T6 · Homegrown" in text
     assert {p["after"]["dfm"]["errors"] for p in rev["parts"]} == {0}
+    # both parts need no change: one ready card with each part's render and its maker's materials
+    ready = tasks.get(task["id"])["cards"]["ready"]
+    assert [r["part"] for r in ready["parts"]] == ["cut_plate", "pivot_pin"] and all(r["image"] for r in ready["parts"])
+    assert all(r["materials"][0]["current"] for r in ready["parts"])
+    convo = w.agent.transcript.toPlainText()
+    assert "Ready as drawn" in convo and "2 part(s) · no change needed" in convo
+    assert all(r["image"] in w.agent.transcript.document().toHtml() for r in ready["parts"])
     w.viewer.fit()
     capture_window(w, w.viewer, evidence_dir / "ui-step-import-task.png")
+    capture_window(w, w.viewer, evidence_dir / "ui-step-ready-card.png")
     calls = [c for run in read_log(fake_cli) for c in run.get("tool_calls", [])]
-    assert [c["tool"] for c in calls] == ["inspect_step_parts", "import_step_parts", "check_assembly", "propose_task"]
+    assert [c["tool"] for c in calls] == ["inspect_step_parts", "import_step_parts", "check_assembly",
+                                          "show_ready_parts", "propose_task"]
     assert not any(c["is_error"] for c in calls)
     assert all(p["changes"][0]["why"] for p in calls[-1]["result"]["parts"])
 
@@ -119,18 +142,31 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     w.diff_bar.exit.click()
     assert w.diff is None
 
+    # a material chip on the ready card is a shortcut: the task agent rewrites only the material
+    plate = next(r for r in ready["parts"] if r["part"] == "cut_plate")
+    other = next((j, m) for j, m in enumerate(plate["materials"]) if not m["current"])
+    chip = card_button(qtbot, w, other[1]["label"])
+    run_agent(qtbot, w, chip.click, 60000)
+    log = read_log(fake_cli)[-1]
+    sc = json.loads(log["prompt"].split("<gusset-shortcut>")[1].split("</gusset-shortcut>")[0])
+    assert sc == {"shortcut": "material", "tool": "set_material",
+                  "args": {"part": "cut_plate", "material": other[1]["material"]}}
+    code = (tasks.sandbox_root(task["id"]) / "parts" / "cut_plate.py").read_text()
+    assert f'material="{other[1]["material"]}"' in code
+    assert (tasks.sandbox_root(task["id"]) / "parts" / "cut_plate.step").read_bytes() != b""
+
     approve_task(qtbot, w)
     assert (plate_project / "parts" / "cut_plate.step").is_file()
     assert (plate_project / "parts" / "pivot_pin.step").is_file()
-    qtbot.waitUntil(lambda: "cut_plate v1" in w.agent.transcript.toPlainText(), timeout=10000)
-    assert "v– →" not in w.agent.transcript.toPlainText()
+    qtbot.waitUntil(lambda: "cut_plate v1" in chat_text(w), timeout=10000)
+    assert "v– →" not in chat_text(w)
     w.close()
 
 
 @pytest.mark.pr_ui
-@pytest.mark.parametrize("selection", ["Use verified corner repair", "Confirm 6061-T6", "Use 7075-T6 · JLCCNC", "Leave as is"])
-def test_import_made_step_choices_revise_the_same_task(qtbot, plate_project, my_library, step_files,
-                                                       fake_cli, evidence_dir, monkeypatch, selection):
+@pytest.mark.parametrize("pick", ["repair", "as drawn"])
+def test_a_part_that_needs_a_change_gets_a_card_with_its_options(qtbot, plate_project, my_library, step_files,
+                                                                 fake_cli, evidence_dir, monkeypatch, pick):
     w = open_window(qtbot, plate_project, count=1)
     w.resize(1600, 1030)
     w.resizeDocks([w.agent_dock], [560], Qt.Orientation.Horizontal)
@@ -145,58 +181,48 @@ def test_import_made_step_choices_revise_the_same_task(qtbot, plate_project, my_
     QTimer.singleShot(0, choose_made)
     w.act_import_step.trigger()
     tasks = w.controller.tasks
-    qtbot.waitUntil(lambda: tasks.open_id is not None and not tasks.turn_active and not w.session.busy, timeout=60000)
+    qtbot.waitUntil(lambda: tasks.open_id is not None and w.agents_idle(), timeout=60000)
     tid = tasks.open_id
     task = tasks.get(tid)
-    assert task["status"] == "blocked"
-    (rev,) = task["revisions"]
-    (part,) = rev["parts"]
-    assert part["changes"][0]["what"] == "Import the machined block"
-    assert part["import_review"]["material_status"] == "suggested"
-    assert part["import_review"]["measurements"]["stock"]
-    assert part["import_review"]["not_checked"] == ["machined.depth_ratio", "machined.tap"]
-    assert len(rev["errors"]) == 2
-    repair = next(o for o in rev["review_options"] if o["kind"] == "repair")
-    assert "+X setup" in repair["what"] and set(repair["preview"]) == {"before", "after"}
+    # the agent staged Gusset's verified repair (its recommendation) and showed the part's card
+    assert task["status"] == "proposed", w.agent.transcript_text("*")
+    card = task["cards"]["parts"]["machined_block"]
+    repair, keep = card["options"]
+    assert repair["label"] == "Round the sharp corners" and repair["staged"] and not keep["staged"]
+    assert repair["dfm"]["errors"] == 0 and keep["dfm"]["errors"] == 2 and set(repair["images"]) == {"before", "after"}
+    assert {f["rule"] for f in card["findings"]} == {"machined.internal_radius", "machined.reach"}
     staged = tasks.sandbox_root(tid) / "parts"
     code = staged / "machined_block.py"
-    assert "round_corners" not in code.read_text()
-    assert not (plate_project / "parts/machined_block.step").exists()
-    qtbot.waitUntil(lambda: "reject" in review_buttons(w.agent.transcript), timeout=10000)
-    assert "approve" not in review_buttons(w.agent.transcript)
+    assert "round_corners" in code.read_text() and not (plate_project / "parts/machined_block.step").exists()
+    qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent.transcript), timeout=10000)
+    convo = w.agent.transcript.toPlainText()
+    assert "machined_block" in convo and "A · Round the sharp corners" in convo and "· staged" in convo
+    assert "B · Keep as drawn" in convo and "DFM 2 error(s)" in convo
+    capture_window(w, w.viewer, evidence_dir / "ui-step-part-card.png")
+    # View diff: the repair against the part as drawn, in the big viewport
+    w.task_action("optdiff", f"{tid}/machined_block/0")
+    assert w.diff["part"] == "machined_block" and w.diff["option"] == 0 and w.diff["spec"]["after"]
+    assert w.diff["spec"]["before"] and "Option A" in w.diff_bar.title.text()
+    capture_window(w, w.viewer, evidence_dir / "ui-step-option-diff.png")
+    w.diff_bar.exit.click()
 
-    button = next(b for b in w.agent.transcript.findChildren(QPushButton, "taskReviewButton")
-                  if b.text() == selection and not b.isHidden())
-    index = next(i for i, o in enumerate(rev["review_options"]) if selection.startswith(o["label"]))
-    if selection == "Use verified corner repair":
-        browser = w.agent.transcript
-        browser.verticalScrollBar().setValue(browser.verticalScrollBar().value() + button.y() - 320)
-        capture_window(w, w.viewer, evidence_dir / "ui-step-repair-choice.png")
-    button.click()
-    qtbot.waitUntil(lambda: not tasks.turn_active and not w.session.busy
-                    and len(tasks.get(tid)["revisions"]) == 2, timeout=60000)
-    assert tasks.open_id == tid
-    log = read_log(fake_cli)[-1]
-    sc = json.loads(log["prompt"].split("<gusset-shortcut>")[1].split("</gusset-shortcut>")[0])
-    assert sc == {"shortcut": "task_review", "tool": "task_review_choice",
-                  "args": {"task": tid, "rev": 1, "option": index}}
-    assert [c["tool"] for c in log["tool_calls"]] == ["task_review_choice", "check_assembly", "propose_task"]
-    assert not any(c["is_error"] for c in log["tool_calls"])
-    assert (staged / "machined_block.step").read_bytes() == source.read_bytes()
-    task = tasks.get(tid)
-    updated, = task["revisions"][-1]["parts"]
-    assert len(updated["changes"]) == 2
-    confirmed = selection.startswith(("Confirm", "Use 7075"))
-    assert updated["import_review"]["material_status"] == ("confirmed" if confirmed else "suggested")
-    if selection.startswith("Use 7075"):
-        assert updated["after"]["material"] == "7075-T6"
-        assert 'material="7075-T6"' in code.read_text()
-    repaired = selection == "Use verified corner repair"
-    assert ("round_corners" in code.read_text()) is repaired
-    assert task["status"] == ("proposed" if repaired else "blocked")
-    if repaired:
-        capture_window(w, w.viewer, evidence_dir / "ui-step-repair-task.png")
+    if pick == "as drawn":  # Use B is a shortcut: the task agent stages it; its errors block Approve
+        use = card_button(qtbot, w, "Use B")
+        run_agent(qtbot, w, use.click, 60000)
+        log = read_log(fake_cli)[-1]
+        sc = json.loads(log["prompt"].split("<gusset-shortcut>")[1].split("</gusset-shortcut>")[0])
+        assert sc == {"shortcut": "part_option", "tool": "use_part_option",
+                      "args": {"part": "machined_block", "option": 1}}
+        assert [c["tool"] for c in log["tool_calls"]] == ["use_part_option", "dfm"]
+        assert "round_corners" not in code.read_text()
+        qtbot.waitUntil(lambda: tasks.get(tid)["status"] == "blocked", timeout=30000)
+        assert [o["staged"] for o in tasks.get(tid)["cards"]["parts"]["machined_block"]["options"]] == [False, True]
+        assert "approve" not in review_buttons(w.agent.transcript)
+        assert "Cannot be approved yet" in w.agent.transcript.toPlainText()
+        assert (staged / "machined_block.step").read_bytes() == source.read_bytes()  # the STEP is kept as is
+    else:
         approve_task(qtbot, w)
+        assert (plate_project / "parts/machined_block.step").read_bytes() == source.read_bytes()
     w.close()
 
 
@@ -259,14 +285,15 @@ def test_import_made_tube_measures_then_stages(qtbot, plate_project, my_library,
     QTimer.singleShot(0, choose_made)
     w.act_import_step.trigger()
     tasks = w.controller.tasks
-    qtbot.waitUntil(lambda: not tasks.turn_active and not w.session.busy, timeout=60000)
-    assert tasks.open_id is not None, w.agent.transcript_text()
-    assert tasks.get(tasks.open_id)["status"] == "proposed", w.agent.transcript_text()
+    qtbot.waitUntil(lambda: not tasks.turn_active and w.agents_idle(), timeout=60000)
+    assert tasks.open_id is not None, w.agent.transcript_text("*")
+    assert tasks.get(tasks.open_id)["status"] == "proposed", w.agent.transcript_text("*")
     assert not (plate_project / "parts" / "imported_tube.step").exists()
     qtbot.waitUntil(lambda: "imported_tube" in w.tree.instance_rows
                     and "approve" in review_buttons(w.agent.transcript), timeout=30000)
     calls = [c for run in read_log(fake_cli) for c in run.get("tool_calls", [])]
-    assert [c["tool"] for c in calls] == ["inspect_step_parts", "import_step_parts", "check_assembly", "propose_task"]
+    assert [c["tool"] for c in calls] == ["inspect_step_parts", "import_step_parts", "check_assembly",
+                                          "show_ready_parts", "propose_task"]
     assert not any(c["is_error"] for c in calls)
     measured = calls[0]["result"]["parts"][0]["tube"]
     assert (measured["size"], measured["inside_diameter"], measured["wall"]) == (25.4, 22.098, 1.651)

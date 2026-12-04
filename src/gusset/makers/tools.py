@@ -56,6 +56,34 @@ def set_maker_source(source: str, maker: str) -> str:
     return source[:paren] + f'by="{maker}", ' + source[paren:]
 
 
+def set_material_source(source: str, material: str) -> str:
+    """The part source with its process's ``material=`` (in the ``PART = made(..., process=<Process>(...))`` header)
+    set to ``material``; everything else stays as written."""
+    tree = ast.parse(source)
+    call = next((node.value for node in tree.body
+                 if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                 and node.targets[0].id == "PART" and isinstance(node.value, ast.Call)), None)
+    if call is None:
+        raise MakerError("the part has no `PART = made(...)` header")
+    process = next((k.value for k in call.keywords if k.arg == "process"), None)
+    if not isinstance(process, ast.Call):
+        raise MakerError("the header has no `process=<Process>(...)`")
+    kw = next((k for k in process.keywords if k.arg == "material"), None)
+    if kw is None:
+        raise MakerError("the header's process names no material")
+    lines = source.splitlines(keepends=True)
+    starts = [0]
+    for ln in lines:
+        starts.append(starts[-1] + len(ln))
+
+    def offset(lineno: int, col: int) -> int:
+        return starts[lineno - 1] + len(lines[lineno - 1].encode()[:col].decode(errors="ignore"))
+
+    a = offset(kw.value.lineno, kw.value.col_offset)
+    b = offset(kw.value.end_lineno, kw.value.end_col_offset)
+    return source[:a] + json.dumps(material) + source[b:]
+
+
 class MakerToolsMixin:
     """Needs the ``ProjectService`` state (root, project, history, kernel, results)."""
 
@@ -218,6 +246,80 @@ class MakerToolsMixin:
         out.update(changed=True, maker=m.id, previous=prov.get("maker"),
                    dfm_before={k: (before.get("dfm_summary") or {}).get(k) for k in ("errors", "warnings")},
                    dfm_after={k: (after.get("dfm") or {}).get(k) for k in ("errors", "warnings")})
+        return out
+
+    def set_material(self, part: str, material: str) -> dict[str, Any]:
+        """Change a part's material: rewrite its process's ``material=`` (one undoable step) and rebuild. Its stock
+        and DFM follow the new material at the same maker."""
+        from ..processes import data
+
+        path = self._part_path(part, must_exist=True)
+        old = path.read_text(encoding="utf-8")
+        before = self.results.get(part) or {}
+        prov = before.get("provenance") or {}
+        with data.material_project(self.root):
+            canonical = data.material(material)[0]
+        if not canonical:
+            raise self._error(f"{material!r} is not a known material; materials(process=...) lists them")
+        try:
+            new = set_material_source(old, canonical)
+        except (MakerError, SyntaxError) as exc:
+            raise self._error(f"cannot set the material of {part}: {exc}") from exc
+        if new == old:
+            return {"part": part, "material": canonical, "changed": False}
+        self._check(new, part)
+        with self.history.transaction(f"material of {part}: {prov.get('material', '?')} -> {canonical}",
+                                      kind="part") as tx:
+            tx.write(path, new)
+        out = self._built(part)
+        after = out.get("part") or {}
+        out.update(changed=True, material=canonical, previous=prov.get("material"),
+                   dfm_before={k: (before.get("dfm_summary") or {}).get(k) for k in ("errors", "warnings")},
+                   dfm_after={k: (after.get("dfm") or {}).get(k) for k in ("errors", "warnings")})
+        return out
+
+    def repair_options(self, part: str) -> dict[str, Any]:
+        """Gusset's verified repair of an imported machined part's sharp corners, as a part file to offer."""
+        from ..import_review import repair_options
+
+        return repair_options(self, part)
+
+    def try_part(self, part: str, code: str) -> dict[str, Any]:
+        """Build ``code`` as ``part``'s file in a scratch overlay and report the build, its DFM and size: nothing is
+        staged and no history step is written (the place to try code before staging it)."""
+        if not isinstance(code, str) or not code.strip():
+            raise self._error("give the whole part file as code")
+        name = Path(part).stem
+        stage = self.root / ".gusset" / "try" / name
+        shutil.rmtree(stage, ignore_errors=True)
+        (stage / "parts").mkdir(parents=True)
+        (stage / "parts" / f"{name}.py").write_text(code, encoding="utf-8")
+        for f in (self.root / "parts").glob(f"{name}.*"):  # the STEP an imported part reads, next to its file
+            if f.suffix != ".py" and f.is_file():
+                shutil.copy2(f, stage / "parts" / f.name)
+        try:
+            built = self.kernel.build(self.root, parts=[name], components=False, assembly=False, motion=False,
+                                      overlay=stage)
+            item = next((i for i in built["items"] if i["name"] == name), None) or {"ok": False, "error": "no result"}
+        except Exception as exc:  # noqa: BLE001 - a try that does not build reports why
+            item = {"ok": False, "error": str(exc)}
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+            try:
+                self.kernel.drop_overlay(stage)
+            except Exception:  # noqa: BLE001
+                pass
+        out: dict[str, Any] = {"part": name, "ok": bool(item.get("ok")), "staged": False}
+        if not item.get("ok"):
+            out["error"] = str(item.get("error") or "does not build")[:2000]
+            return out
+        out["dfm"] = {k: (item.get("dfm_summary") or {}).get(k, 0) for k in ("errors", "warnings")}
+        out["findings"] = [{"severity": f.get("severity"), "rule": f.get("rule"), "message": f.get("message", "")}
+                           for f in item.get("dfm") or [] if f.get("severity") in ("error", "warning")][:20]
+        metrics = item.get("metrics") or {}
+        out["bbox"] = (metrics.get("bbox") or {}).get("size")
+        out["volume"] = metrics.get("volume")
+        out["faces"] = metrics.get("faces")
         return out
 
     # ------------------------------------------------------------ added makers

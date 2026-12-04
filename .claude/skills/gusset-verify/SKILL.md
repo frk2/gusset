@@ -49,11 +49,16 @@ CLI and the real MCP tools. The probes verify the source bytes after approval an
 `ui-step-tube-bought.png`, `ui-step-made-round_tube.png`, `ui-step-made-coped_tube.png` and
 `ui-step-made-bent_tube.png`. The DFM and catalog tests cover tilted stock, inch conversion,
 material/process validation, measured axial and centreline lengths and skipped checks.
-The made STEP repair probe captures the blocked card with its DFM and verified repair preview, then the
-same task after selection (`ui-step-repair-choice.png` and `ui-step-repair-task.png`). The mock CLI runs the
-exact task-card shortcut through MCP. The probes also confirm the suggested material, select an alternative,
-and choose to leave the source as-is. Catalog tests verify the repair, staging and undo without changing
-the imported STEP bytes.
+The made STEP card probe sends the import to a task agent, which shows a part card for the machined block
+(Gusset's verified corner repair, staged, beside the part as drawn, each with its DFM and before/after picture)
+and one ready card for the other parts (each part's render and the materials its maker offers). It opens the
+repair's View diff in the viewport, clicks Use on the other option and a material chip (shortcuts the mock CLI
+runs through MCP: `use_part_option`, `set_material`) and captures `ui-step-part-card.png`,
+`ui-step-ready-card.png` and `ui-step-option-diff.png`. The brief task card opens the conversation and scrolls with it.
+Catalog tests verify the repair as a card option, staging and undo without changing the imported STEP bytes.
+Task agents (`tests/unit/test_task_agents.py`, `tests/ui/test_tasks_ui.py`): the main agent starts T-1 with
+`start_task` and never changes files; T-1's agent gets the user's message and the brief; two tasks stay open at
+once, each in its own sandbox, and Apply refuses the second when the first changed its file.
 
 The agent step also checks that the composer's CLI-reported effort levels follow the selected
 model, that compatible options reach new and resumed turns, and that Default omits the overrides.

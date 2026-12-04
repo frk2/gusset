@@ -1,4 +1,6 @@
-"""Made-STEP review data from the staged build, and exact edits for user-selected card options."""
+"""Gusset's own data for the task agent's cards: the stock a part is cut from, the materials its maker offers that
+fit it (the ready card's material choices) and, for a made STEP import, the measured values and Gusset's verified
+corner repair as a part file the agent can offer as an option (``repair_options``)."""
 
 from __future__ import annotations
 
@@ -106,64 +108,89 @@ def _material_option(service, item: dict, maker: str, material: str) -> dict | N
     return {"maker": mk.id, "maker_name": mk.name, "material": canonical, "stock": stock}
 
 
-def review(service, item: dict, meta: dict, confirmed: dict | None) -> dict | None:
+def stock_label(service, item: dict) -> str | None:
+    """The stock row a part is cut from, in words ("1.25\" OD x 0.12\" wall · ST-1020"), when Gusset knows it."""
+    prov, info = item.get("provenance") or {}, item.get("process_info") or {}
+    if not prov.get("process") or not prov.get("maker"):
+        return None
+    with data.material_project(service.root):
+        try:
+            stock = _stock(service, prov, info)
+        except Exception:  # noqa: BLE001 - no stock data: the card leaves it out
+            return None
+    if not stock:
+        return None
+    text = stock["label"]
+    if stock.get("code"):
+        text += f" · {stock['code']}"
+    return text
+
+
+def material_choices(service, item: dict) -> list[dict]:
+    """Every material the part's maker offers for its process that fits the part (its stock: the same gauge or tube
+    section, a bar big enough), the current one first; from Gusset's data, never the agent's prose."""
+    prov = item.get("provenance") or {}
+    kind, maker, current = prov.get("process"), prov.get("maker"), prov.get("material")
+    if not kind or not maker:
+        return []
+    try:
+        rows = service.materials(process=kind, maker=maker)["materials"]
+    except Exception:  # noqa: BLE001 - a maker without data: no choices
+        return []
+    out = []
+    with data.material_project(service.root):
+        canonical = data.material(current)[0] or current
+        for row in rows:
+            try:
+                chosen = _material_option(service, {"provenance": prov, "process_info": item.get("process_info") or {}},
+                                          maker, row["name"])
+            except Exception:  # noqa: BLE001 - a material whose stock cannot be read is not offered
+                chosen = None
+            if chosen is None and row["name"] != canonical:
+                continue
+            label = data.material(row["name"])[0] or row["name"]
+            out.append({"material": row["name"], "label": label, "current": row["name"] == canonical,
+                        **({"stock": chosen["stock"]["label"]} if chosen and chosen.get("stock") else {})})
+    out.sort(key=lambda m: (not m["current"], m["material"].lower()))
+    return out
+
+
+def measurements(item: dict) -> dict:
+    """The measured values of a made STEP import for its process (the part card shows them)."""
     info = item.get("process_info") or {}
     if not info.get("imported"):
-        return None
-    prov = item["provenance"]
-    kind, maker, material = (prov[k] for k in ("process", "maker", "material"))
-    mk = registry.get(maker)
-    with data.material_project(service.root):
-        stock = _stock(service, prov, info)
-        label, details = data.material(material)
-    return {"process": kind, "maker": maker, "maker_name": mk.name if mk else maker, "material": material,
-            "material_label": label or material, "material_code": (stock or {}).get("code") or details.get("code"),
-            "material_status": ("confirmed" if confirmed == {"maker": maker, "material": material}
-                                or meta.get("material_status") == "confirmed" else "suggested"),
-            "reason": meta.get("reason", ""),
-            "measurements": {k: info[k] for k in MEASUREMENTS.get(kind, ()) if k in info},
-            "stock": stock, "not_checked": info["imported"].get("not_checked", [])}
+        return {}
+    kind = (item.get("provenance") or {}).get("process")
+    return {k: info[k] for k in MEASUREMENTS.get(kind, ()) if k in info} | {
+        "not_checked": info["imported"].get("not_checked", [])}
 
 
-def revise(service, name: str, option: dict) -> dict:
-    """Stage the exact selected material or verified repair, leaving the STEP bytes untouched."""
-    from .service import compact_finding
+def repair_options(service, name: str) -> dict:
+    """Gusset's verified local repair of an imported machined part's sharp internal corners: the whole part file
+    with the repair (``round_corners``, and the extra setup it needs), what it changes and the DFM it leaves. The
+    agent offers it as an option on the part's card; nothing is staged."""
+    from .kernel.client import KernelError
 
-    with service._lock:
-        plan = recipe(service, name)
-        if plan is None:
-            raise service._error(f"{name} is no longer an unmodified Gusset import recipe")
-        if option["kind"] == "repair":
-            plan.options = option["plan"]
-        elif option["kind"] == "material":
-            chosen = material_option(service, service.results[name], option["maker"], option["material"])
-            if chosen is None or chosen["stock"] != option["stock"]:
-                raise service._error(f"{name}: the selected material or stock is no longer available")
-            plan.maker = chosen["maker"]
-            plan.args["material"] = chosen["material"]
-            if chosen["stock"] and "bar_diameter" in chosen["stock"]:
-                plan.args["bar_diameter"] = chosen["stock"]["bar_diameter"]
-        if option["kind"] == "confirm":
-            # Keep the exact current declaration, including a manually chosen bar.
-            service.regen([name])
-        else:
-            path = service.root / "parts" / f"{name}.py"
-            with service.history.transaction(f"{name}: {option['label']}", kind="part") as tx:
-                try:
-                    tx.write(path, plan.source())
-                    service.regen([name])
-                    built = service.results.get(name) or {}
-                    if not built.get("ok"):
-                        raise service._error(f"{name} did not build: {built.get('error')}")
-                    if option["kind"] == "repair" and (
-                        built["metrics"] != option["metrics"]
-                        or [f["message"] for f in built.get("dfm", []) if f["severity"] == "error"] != option["remaining"]
-                    ):
-                        raise service._error(f"{name}: the selected repair did not reproduce its preview")
-                except Exception:
-                    tx.rollback()
-                    service.regen([name])
-                    raise
-        item = service.results[name]
-        return {"part": name, "provenance": item["provenance"],
-                "dfm": [compact_finding(f) for f in item.get("dfm", [])]}
+    item = service.results.get(name) or {}
+    plan = recipe(service, name)
+    if plan is None or plan.cls != "Machined":
+        return {"part": name, "repairs": [], "note": "only an unmodified machined STEP import has a verified repair"}
+    if plan.options.get("round_corners"):
+        return {"part": name, "repairs": [], "note": "its corners are already repaired"}
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="gusset-repair-") as folder:
+        try:
+            candidate = service.kernel.request("preview_import_repair", project=str(service.root), name=name,
+                                               path=str(service.root / "parts" / plan.file), maker=plan.maker,
+                                               args=plan.args, options=plan.options, baseline=item.get("dfm") or [],
+                                               out=folder)
+        except KernelError as exc:
+            return {"part": name, "repairs": [], "note": f"no verified repair: {exc}"}
+    if not candidate:
+        return {"part": name, "repairs": [], "note": "no verified repair fits this part"}
+    plan.options = candidate["options"]
+    return {"part": name, "repairs": [{"label": "Round the sharp corners", "what": candidate["what"],
+                                       "why": candidate["why"], "added_volume": candidate["added_volume"],
+                                       "remaining_errors": candidate["remaining"], "code": plan.source()}],
+            "note": "Offer it with show_part_options as one option (its code); Gusset builds and previews it."}

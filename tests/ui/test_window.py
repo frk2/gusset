@@ -217,7 +217,7 @@ def test_agent_panel_reports_missing_cli(qtbot, demo_project, monkeypatch):
     assert "not found" in w.agent.status.text()
     w.agent.input.setPlainText("hello")
     w.agent._on_send()
-    qtbot.waitUntil(lambda: "not found" in w.agent.transcript_text(), timeout=5000)
+    qtbot.waitUntil(lambda: "not found" in w.agent.transcript_text("*"), timeout=5000)
 
 
 def test_agent_panel_reports_signed_out(qtbot, demo_project, fake_cli, monkeypatch):

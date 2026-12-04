@@ -103,13 +103,12 @@ def test_what_propose_task_refuses_as_unexplained():
 
 
 def test_the_card_shows_the_note_that_explains_a_component_under_it(tmp_path):
-    from gusset.app.task_report import revision_html
+    from gusset.app.task_report import brief_html
 
     rev = {"parts": [dict(entry("shcs_m3x5", "added", groups=[{"id": "G1", "pin": 2, "text": "new part"}]),
                           explained_by=[2])],
            "assembly": {"notes": [{"n": 2, "what": "Added 4 x shcs_m3x5", "why": "M3 holes in the motor"}],
                         "changes": []}, "checks": {}}
-    html = revision_html({"id": "T-1"}, rev, tmp_path, 340)
-    part = html[html.index("shcs_m3x5"):html.index("Added 4 x shcs_m3x5")]
-    assert "Unexplained" not in html and "Found" not in html and "&nbsp;2&nbsp;" in part
-    assert html.count("M3 holes in the motor") == 2  # under the component and in the assembly's notes
+    html = brief_html({"id": "T-1"}, rev, tmp_path, 340)
+    row = html[html.index("shcs_m3x5"):]
+    assert "M3 holes in the motor" in row and "no note" not in html  # the brief why, from the note that names it

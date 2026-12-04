@@ -499,24 +499,26 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   and stages all parts in one transaction. It preserves source geometry and relative pose, placing the group
   beside the existing assembly without guessing joints. If a required dimension cannot be established or the
   STEP cannot be staged, the agent says why and does not substitute a simplified model.
-- **Made STEP review.** The agent calls `propose_task` even with blockers, and points to the card in a short
-  reply. The build supplies the measured section, lengths, bends, turning dimensions, stock envelope, setups,
-  holes or sheet dimensions, and the actual process, maker, stock row and its catalog code, DFM result and
-  unchecked rules. Each part's `import_review` supplies a short reason, `material_status` (suggested or confirmed)
-  and alternatives by maker and material, with a trade-off. Material choices consider the intended joints and,
-  for a weld, the mating metals and weld procedure. Unknowns keep a material suggested. DOM describes the
-  tubing process, not the grade. For example, OSH Cut's 1020 material is shown with its 1020 DOM stock and
-  supplier code, not as a generic DOM alloy.
-- **Made STEP options.** Agent-authored `fix_options` attach to a specific part or assembly blocker, name
-  the affected refs and say whether the option edits geometry. For sharp machined corners the kernel can also
-  suggest a verified fillet with an optional extra setup. The card compares the two shapes at the same angle
-  and scale, highlights the added material and explains the repair, alongside the other choices. Clicking
-  an option sends `task_review_choice(task, rev, option)` as a shortcut. It applies only to the option on the
-  latest revision that the user actually selected. The tool stages a verified repair or materials choice, or
-  gives the agent the scope of the chosen fix. A geometry-editing choice authorizes only that edit. Choosing
-  the suggested material confirms it without rewriting the part. The agent rechecks and proposes a new
-  revision of the same task with a note. The source stays untouched until a choice, and local fillets and
-  material changes preserve the STEP bytes. Standalone MCP imports do not offer interactive choices.
+- **Made STEP cards.** The import is a task with its own task agent. The agent stages every solid with
+  `import_step_parts`, checks DFM and the assembly and calls `propose_task` even with blockers, with a note and a
+  why per part, and points to its cards in a short reply. For each part that cannot be made as drawn it stages the
+  change it recommends (geometry, material, maker or process) and shows one **part card**
+  (`show_part_options(part, options, problem)`): the problem and every option the agent offers, each a whole part
+  file that Gusset builds in an overlay of the task's sandbox, checks for DFM, diffs against the part as drawn
+  (`tasks/T-n/drawn/`, kept when the part was first staged) and renders before and after. The card marks the
+  staged option. **View diff** opens that option's diff in the viewport like a task diff; **Use A** is a shortcut
+  for `use_part_option(part, option)`. For sharp machined corners `repair_options(part)` gives Gusset's verified
+  fillet (with an extra setup when one is needed) as an option's code. The agent tries code it is unsure of with
+  the read-only `try_part(part, code)` (built in a scratch overlay: the build error, DFM and size; nothing staged)
+  and never stages an edit only to test an idea or explore an API: every `edit_part` is a step the user reviews.
+  Decided with Faraz on 2026-12-03, after a live swingarm import showed three probing edits and an undo. The parts that need no change share one
+  **ready card** (`show_ready_parts(parts)`): each part's render, process, maker, stock row and the materials its
+  maker offers for that process that fit it (the same gauge or tube section, a bar big enough;
+  `import_review.material_choices`), from Gusset's data. A material chip is a shortcut for
+  `set_material(part, material)`, which rewrites only the process's `material=` in the part file. Material
+  choices consider the intended joints and, for a weld, the mating metals and weld procedure. DOM describes the
+  tubing process, not the grade. Standalone MCP imports have no cards. Decided with Faraz on 2026-12-03 (this
+  replaced the task card's review options and material choices).
 - **Made STEP geometry** (`import_part_step` for a single solid, `PART.imported` and
   `processes/imported.py`): Gusset writes a `parts/<name>.step` per part (byte for byte for a single-solid
   source) and `parts/<name>.py` with the provenance header and `result = PART.imported("<name>.step").part()`.
@@ -987,6 +989,36 @@ Every agent request that changes the project is a **task**, reviewed like a pull
 stages its changes and Gusset reports them graphically in the chat. Nothing reaches the project's files
 until the user approves.
 
+### Task agents and the main agent
+
+Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
+
+- **The main agent** (the dispatcher) is the Agent panel's first conversation. It is a Claude session with the
+  read-only tools and `start_task(title, brief)`, `message_task(task, message)` and `list_tasks`
+  (`DISPATCHER_TOOLS` in `agent/mcp_server.py`, its own system prompt `DISPATCHER_PROMPT`, no WebSearch). It
+  answers questions itself and never changes files: the app refuses its mutating calls. A request that would
+  change the project starts a task; a message that belongs to an open task (each message lists them in
+  `<gusset-open-tasks>`) goes to that task's agent. Above its conversation the panel lists the open tasks and
+  what each agent is doing; a click opens one.
+- **A task agent** is a Claude session of its own (`AgentSession(agent="T-n")`, its MCP config passes
+  `GUSSET_AGENT=T-n`, and the app routes each of its calls to its task's sandbox). Its first message is the
+  user's message with their selection and the main agent's brief (`<gusset-brief>`); it starts when the main
+  agent's turn ends. It can stage anything at any time, also while its task is in review: geometry, material,
+  maker, process, the changes that pass DFM. Its conversation (`tasks/T-n/chat.json`) and Claude session
+  (`session_id` in the task's record) survive a restart; a closed (applied or rejected) task takes no more
+  changes.
+- **Several tasks at once.** Each open task has its own sandbox and agent, and their turns may run together.
+  The viewport previews one of them. Apply refuses a task when a file it touches changed in the project since it
+  opened (another task applied first): the user rejects it and asks again.
+- **Shortcuts go straight to a task agent**: the shown conversation's open task, else the previewed one, else a
+  new task titled after the shortcut. So do Send to agent for a made STEP import, Bridge, Mock…, Lock down… and
+  + Add manufacturer…; Change (markup) goes to the task's agent.
+- **The conversation.** A task's conversation opens with its brief task card, which scrolls with it (not pinned,
+  so the conversation keeps the panel's height), then the agent's messages, part cards and ready card. The main
+  agent's conversation opens with the list of open tasks. The message box is one line (it grows as you type, up
+  to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, its card's
+  Preview, the banner's Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back.
+
 Tool calls in the Agent chat start collapsed to their name and status. Click a call to see its
 arguments and a result preview, or click again to collapse it.
 
@@ -1003,7 +1035,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 | Keep pose (Joints tab) | "Keep pose: shaft_spin at angle 90°" | `set_joint_value(name, …)` |
 | Lock down… → bought component | "Lock down the mock pump to gear_pump" | `lock_mock(part, component, frame_map)` |
 | Use <maker> (Manufacturers tab) | "Make bracket with RMFG" | `set_maker(part, maker)` |
-| Fix or material choice on a task card | The selected option’s label | `task_review_choice(task, rev, option)` |
+| Use on a part card's option | "Use option A for frame: Round the sharp corners" | `use_part_option(part, option)` |
+| A material chip on the ready card | "Make cut_plate from 6061-T6" | `set_material(part, material)` |
 
 - **The message** (`compose_shortcut` in `agent/prompt.py`): the first line says what the user chose and
   titles the task; a `<gusset-shortcut>` block gives the exact call, `{"shortcut", "tool", "args"}`; then the
@@ -1015,8 +1048,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   and proposes once it is gone. When a fix needs the user's decision, the agent proposes a blocked card with
   the options. A made import's shortcut does not authorize additional fixes beyond the chosen option.
 - **Review.** A shortcut task is reviewed like any task: Approve, Change or Reject, or the auto-apply switch.
-  With a task already open, the shortcut joins it and the agent proposes it again.
-- **No agent.** Without a signed-in `claude` CLI, or while the agent's turn runs, the shortcut buttons (and
+  With the shown or previewed task open, the shortcut joins it and its agent proposes it again.
+- **No agent.** Without a signed-in `claude` CLI, or while the target task's agent is in a turn, the shortcut buttons (and
   Bridge, Mock… and Send to agent for Made STEP imports) are off, with the reason shown. Nothing falls back
   to writing files directly.
 - **Stays direct.** Drop in (catalog, this project, My library), bought STEP import (a file, a vendor download,
@@ -1026,8 +1059,9 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - Without the app (the standalone MCP server) there is no UI and no tasks: an external agent's tools apply
   directly, as before.
 
-- **Opening** (`src/gusset/tasks.py`). The first tool call of a turn that would change the project
-  opens task `T-<n>`, titled after the user's request. Every agent tool except the read-only ones,
+- **Opening** (`src/gusset/tasks.py`). The main agent's `start_task` (or a shortcut) opens task `T-<n>`; without
+  task agents (a call with no agent named) the first tool call of a turn that would change the project opens it,
+  titled after the user's request. Every agent tool except the read-only ones,
   exports and `maker_stock` counts as such a change (`is_mutating`). Opening writes the task's record in
   `tasks/T-<n>/` and copies the project's files, not `.gusset/`, `exports/` or `tasks/`, into its *sandbox* `.gusset/staging/tasks/T-<n>/` and records each file's
   sha256 as the task's base. The sandbox is an ordinary project with its own `ProjectService`. Its kernel
@@ -1051,7 +1085,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   part, so its existing holes and other features don't get unexplained-change markers.
   A turn that ends with unproposed or changed staging is proposed by Gusset, keeping the latest attempted
   proposal's title, summary and notes if available. The card says "the agent did not describe these changes"
-  when there are no notes. A task with nothing staged is forgotten.
+  when there are no notes. A task agent's task with nothing staged stays open (its conversation goes on); without
+  task agents a task with nothing staged is forgotten.
 - **No change with errors** (`added_errors` in `tasks.py`). Neither the agent nor the user can push a change that
   adds errors to the project: a changed or added part or component that does not build, a DFM error its project
   build did not have (counted per rule), an assembly that stops building, or an assembly check error it did not
@@ -1068,13 +1103,15 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   revision Gusset proposes at the end of a turn is exempt and its card warns instead. The card shows the note that
   explains a component under it too. Decided with Faraz on 2026-12-02, after a NEMA 17 mount's screws were noted
   on the assembly but its card said the new screw component was "not described".
-- **The report** is a card in the chat. Each revision gets its own card, and earlier revisions
-  collapse to one line. A card shows each part's pictures (one for a new part), the agent's numbered notes,
-  the mass, size and DFM change, the assembly line, Gusset's warnings, and the buttons **Approve**,
-  **Change**, **Reject**, **Diff** and **Preview**. Approve, Change and Reject wait until
-  the agent's turn ends. A card shown during a turn moves below the agent's reply.
-- **Preview.** While a task is open, the viewport shows the sandbox's builds. A banner says "Previewing
-  T-n … not applied" and has a Show project / Preview T-n toggle. The UI's direct actions (Drop in,
+- **The task card** is brief and at the top of the task's conversation: per part a picture, its process,
+  material and maker and the one-line why from its note; how the task's parts are joined (`joins_of`: each joint
+  and how a rigid one is held, or "not joined yet"); one line when Approve is blocked (the first error) or a
+  change has no note; and the buttons **Approve**, **Change**, **Reject**, **Diff** and **Preview**. Approve,
+  Change and Reject wait until the task agent's turn ends. The DFM fixes, their options and material choices are
+  not on it: they are the agent's part cards and ready card in the conversation. The Tasks tab shows the same card
+  with the request and earlier revisions.
+- **Preview.** While a task is open, the viewport shows the previewed task's sandbox builds. A banner says
+  "Previewing T-n … not applied" (and how many more tasks are open) and has a Show project / Preview T-n toggle. The UI's direct actions (Drop in,
   bought STEP import) act on the shown project, so one made while previewing joins the task.
 - **Apply.** Only the user's click applies a task, or the auto-apply switch (off by default). Apply
   first checks that no file the task touches changed in the project since it opened. It then writes the

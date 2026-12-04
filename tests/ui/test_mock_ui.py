@@ -8,10 +8,11 @@ import shutil
 import pytest
 from PySide6.QtWidgets import QDialog
 
+from gusset.app.agent_session import AgentSession
 from gusset.app.capture import capture_window
 from gusset.app.mock_dialog import LockDownDialog, MockDialog
 from tests.conftest import REPO, read_log
-from tests.ui.helpers import open_window, review_buttons
+from tests.ui.helpers import open_window, review_buttons, wait_agents
 from tests.ui.test_catalog_ui import face_ref
 
 pytestmark = pytest.mark.gl
@@ -91,9 +92,8 @@ def test_mock_button_asks_the_agent(qtbot, project, fake_cli, evidence_dir, monk
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(MockDialog, "exec", fill)
-    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
-        bar.mock.click()
-    qtbot.waitUntil(lambda: not w.session.busy, timeout=300000)
+    bar.mock.click()
+    wait_agents(qtbot, w, 300000)
     qtbot.waitUntil(lambda: "sensor" in w.items and any(i["name"] == "sensor" for i in w.assembly["instances"]),
                     timeout=60000)
     log = read_log(fake_cli)[-1]
@@ -157,7 +157,7 @@ def test_lock_down_to_a_bought_component(qtbot, project, fake_cli, evidence_dir,
     assert call["tool"] == "lock_mock" and not call["is_error"], call
     assert call["result"]["component"] == "gear_pump" and call["result"]["size"]["pump"]["difference"] == [0, 0, 0]
     assert log["tool_calls"][-1]["tool"] == "propose_task" and not log["tool_calls"][-1]["is_error"]
-    assert "See the blocked card." in w.agent.transcript_text()
+    assert "See the blocked card." in w.agent.transcript_text("*")
     task = tasks.get(tasks.open_id)
     assert [(e["part"], e["rule"]) for e in task["revisions"][-1]["errors"]] == [("assembly", "assembly.rigid_join")]
     qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.transcript), timeout=10000)
@@ -182,7 +182,8 @@ def test_lock_down_to_a_made_part_asks_the_agent(qtbot, project, fake_cli, monke
     w = open_window(qtbot, project, count=5)
     qtbot.waitUntil(lambda: _ready(w), timeout=60000)
     sent = []
-    monkeypatch.setattr(w.session, "send", lambda text: sent.append(text))
+    # the shortcut goes straight to a task agent (its own session), not the main agent
+    monkeypatch.setattr(AgentSession, "send", lambda self, text: sent.append(text) or True)
 
     def made(dialog):
         dialog.to_made.setChecked(True)

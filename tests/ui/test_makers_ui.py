@@ -10,7 +10,7 @@ import pytest
 
 from gusset.app.capture import capture_window
 from tests.conftest import MAKER_FIXTURES, native_on_screen, read_log
-from tests.ui.helpers import approve_task, open_window
+from tests.ui.helpers import approve_task, chat_text, open_window
 
 pytestmark = pytest.mark.gl
 
@@ -255,8 +255,8 @@ def test_add_manufacturer_is_a_task_saved_for_the_user(qtbot, demo_project, fake
     assert rev["files"] == [] and rev["makers"][0]["name"] == "Bay Area Laser"
     assert registry.get("bayarealaser") is None and not data.added_path().exists()  # nothing saved before Approve
     qtbot.waitUntil(lambda: "new manufacturer" in w.agent.transcript.toHtml(), timeout=10000)
-    card = w.agent.transcript.toHtml()
-    assert "Bay Area Laser" in card and "every project can use it" in card and "1 manufacturer(s)" in card
+    card = w.agent.transcript.toPlainText()  # the brief card, at the top of the task's conversation
+    assert "Bay Area Laser" in card and "bayarealaser" in card
     capture_window(w, w.viewer, evidence_dir / "ui-add-maker-task.png")
     applied = approve_task(qtbot, w, timeout=120000)
     assert registry.get("bayarealaser").origin == "added" and data.added_path().is_file()
@@ -367,8 +367,8 @@ def test_a_maker_switch_with_dfm_errors_cannot_be_approved(qtbot, demo_project, 
     assert err["part"] == "base_plate" and err["rule"] == "maker.size"
     qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.transcript), timeout=10000)
     assert "approve" not in review_buttons(w.agent.transcript)
-    chat = w.agent.transcript.toPlainText()
-    assert "Cannot be approved: this change adds 1 error(s)." in chat and "SendCutSend's smallest part" in chat
+    chat = chat_text(w)
+    assert "Cannot be approved yet: base_plate:" in chat and "SendCutSend's smallest part" in chat
     assert "I did not propose it" in chat
     w.agent_dock.show()
     w.agent.scroll_to_task(task["id"])

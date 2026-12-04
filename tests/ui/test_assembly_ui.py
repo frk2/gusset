@@ -10,7 +10,7 @@ from gusset import topology
 from gusset.app.capture import capture_window
 from gusset.geometry import indexed_map
 from tests.conftest import REPO, read_log
-from tests.ui.helpers import approve_task, click_point, open_window
+from tests.ui.helpers import approve_task, click_point, open_window, wait_agents
 
 pytestmark = pytest.mark.gl
 
@@ -136,10 +136,9 @@ def test_joint_slider_poses_and_keep_pose_asks_the_agent(qtbot, demo_project, fa
     assert _point(w, "knob", (12.99, 7.5, 6)) == pytest.approx(knob_pin, abs=1e-3)
     # Keep pose: a shortcut; the agent sets the value in a task, and approving it writes assembly.py
     w.joints_panel.drag("shaft_spin", "angle", 90, release=True)
-    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
-        keep.click()
+    keep.click()
     assert not keep.isEnabled()  # the agent is working
-    qtbot.waitUntil(lambda: not w.session.busy, timeout=120000)
+    wait_agents(qtbot, w, 120000)
     sc = shortcut_of(fake_cli)
     assert sc == {"shortcut": "pose", "tool": "set_joint_value", "args": {"name": "shaft_spin", "angle": 90}}
     assert [c["tool"] for c in read_log(fake_cli)[-1]["tool_calls"]] == ["set_joint_value", "check_assembly",
@@ -211,14 +210,14 @@ def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     capture_window(w, w.viewer, evidence_dir / "ui-mate-held-by.png")
     # Mate is a shortcut: the agent adds the joint in a task; the project changes when it is approved
     w.mate_bar.button.click()
-    qtbot.waitUntil(lambda: not w.session.busy and w.controller.tasks.open_id is not None, timeout=120000)
+    qtbot.waitUntil(lambda: w.agents_idle() and w.controller.tasks.open_id is not None, timeout=120000)
     sc = shortcut_of(fake_cli)
     assert sc["shortcut"] == "mate" and sc["tool"] == "add_joint" and sc["args"]["type"] == "rigid"
     assert {sc["args"]["a"]["component"], sc["args"]["b"]["component"]} == {"shaft", "knob"}
     assert sc["args"]["join"] == {"kind": "clamped", "clamps": []}  # the Mate bar's "Held by" goes with it
     assert "<gusset-selection>" in read_log(fake_cli)[-1]["prompt"]
     assert "knob_rigid" not in (demo_project / "assembly.py").read_text(encoding="utf-8")
-    assert "Mate: rigid joint" in w.agent.transcript_text()
+    assert "Mate: rigid joint" in w.agent.transcript_text("*")
     capture_window(w, w.viewer, evidence_dir / "ui-mate-task.png")
     # the Mate as picked puts both frames at the faces' starts: the shaft's last 2 mm run into the knob and nothing
     # clamps it. Gusset shows a blocked card, so the agent fixes the errors in the task, then proposes

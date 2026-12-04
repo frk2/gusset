@@ -1,4 +1,5 @@
-"""Agent panel: streamed conversation, selection chips and the message box."""
+"""Agent panel: the main agent's (dispatcher's) and each task agent's streamed conversation (a task's brief card
+opens it), selection chips and the one-line message box."""
 
 from __future__ import annotations
 
@@ -101,7 +102,28 @@ class ChipArea(QWidget):
 
 
 class MessageBox(QPlainTextEdit):
+    """One line high; it grows with what is typed, up to ``MAX_LINES``, then scrolls."""
+
     submitted = Signal()
+    MAX_LINES = 6
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.document().setDocumentMargin(2)
+        self.textChanged.connect(self._fit)
+        self._fit()
+
+    def _fit(self) -> None:
+        lines = max(1, min(self.MAX_LINES, int(self.document().size().height())))  # wrapped lines (plain text)
+        frame = 2 * (self.frameWidth() + int(self.document().documentMargin())) + 4
+        self.setFixedHeight(lines * self.fontMetrics().lineSpacing() + frame)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit()  # wrapping changes with the width
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (
@@ -275,24 +297,43 @@ class SetupCard(QFrame):
         self.recheckRequested.emit()
 
 
+DISPATCHER = ""  # the dispatcher's conversation id; a task's conversation is its task id
+
+
+class Conversation:
+    """One agent's conversation: the dispatcher's, or a task agent's (``id`` is the task's)."""
+
+    def __init__(self, conv_id: str):
+        self.id = conv_id
+        self.entries: list[dict[str, Any]] = []
+        self.streaming_index: int | None = None
+        self.streamed = False
+        self.busy = False
+        self.turn_start = 0
+
+
 class AgentPanel(QWidget):
+    """The Agent dock: the dispatcher's conversation (the main agent, with the open tasks listed above it) or a task
+    agent's (its brief task card at the top, its part cards in it). ``current`` is the one shown."""
+
     sendRequested = Signal(str)
     stopRequested = Signal()
     newChatRequested = Signal()
     chipRemoved = Signal(str)  # reference id
     turnOptionsChanged = Signal(str, str)  # model, effort (empty means Claude's default)
     taskAction = Signal(str, str)  # a task card's action and task id
+    conversationChanged = Signal(str)  # the conversation shown: "" (the dispatcher) or a task id
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("agentPanel")
-        self.entries: list[dict[str, Any]] = []
+        self.convs: dict[str, Conversation] = {DISPATCHER: Conversation(DISPATCHER)}
+        self.current = DISPATCHER
+        self.tasks: dict[str, dict[str, Any]] = {}  # the task records the cards show, by id
+        self.open_tasks: list[dict[str, Any]] = []  # the dispatcher's list
         self._tool_links = count()
-        self._streaming_index: int | None = None
-        self._streamed = False
         self.chip_refs: list[dict[str, Any]] = []
         self._models: dict[str, ModelOption] = {}
-        self._busy = False
 
         self.status = QLabel("Checking Claude Code…")
         self.status.setObjectName("agentStatus")
@@ -302,6 +343,15 @@ class AgentPanel(QWidget):
         header = QHBoxLayout()
         header.addWidget(self.status, 1)
         header.addWidget(self.new_chat)
+
+        self.back = QToolButton(text="‹ Main agent", objectName="agentBack")
+        self.back.setToolTip("The main agent: it answers and starts a task agent for each change")
+        self.back.clicked.connect(lambda: self.show_conversation(DISPATCHER))
+        self.crumb = QLabel("", objectName="agentCrumb")
+        self.crumb.setTextFormat(Qt.TextFormat.RichText)
+        crumb = QHBoxLayout()
+        crumb.addWidget(self.back)
+        crumb.addWidget(self.crumb, 1)
 
         self.transcript = TaskReviewBrowser(objectName="transcript")
         self.transcript.setOpenLinks(False)  # tool and task links are handled here; others open outside
@@ -314,7 +364,9 @@ class AgentPanel(QWidget):
         self.chip_layout = self.chips.flow
         self.chips.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
-        options = QHBoxLayout()
+        self.options = QWidget(objectName="agentOptions")  # shown by the model button
+        options = QHBoxLayout(self.options)
+        options.setContentsMargins(0, 0, 0, 0)
         self.model_choice = QComboBox(objectName="agentModel", accessibleName="Claude model")
         self.effort_choice = QComboBox(objectName="agentEffort", accessibleName="Claude effort")
         for name, combo, width in (("Model", self.model_choice, 11), ("Effort", self.effort_choice, 7)):
@@ -329,11 +381,16 @@ class AgentPanel(QWidget):
         self.model_choice.currentIndexChanged.connect(self._on_model_choice)
         self.effort_choice.currentIndexChanged.connect(self._emit_turn_options)
 
+        self.options.hide()
+
         self.input = MessageBox()
         self.input.setObjectName("agentInput")
-        self.input.setPlaceholderText("Ask Gusset…  (Enter sends, Shift+Enter for a new line)")
-        self.input.setFixedHeight(76)
         self.input.submitted.connect(self._on_send)
+        self.input.setToolTip("Enter sends, Shift+Enter starts a new line. Select bodies, faces or edges in the "
+                              "view to point at them: they are sent with your message.")
+        self.model_button = QToolButton(objectName="agentModelButton", checkable=True)
+        self.model_button.setToolTip("Model and effort for the next turn")
+        self.model_button.toggled.connect(self.options.setVisible)
         self.send_button = QPushButton("Send")
         self.send_button.setObjectName("sendButton")
         self.send_button.clicked.connect(self._on_send)
@@ -341,16 +398,15 @@ class AgentPanel(QWidget):
         box = QFrame()
         box.setObjectName("inputBox")
         box_layout = QVBoxLayout(box)
-        box_layout.setContentsMargins(8, 6, 8, 6)
+        box_layout.setContentsMargins(8, 4, 6, 4)
         box_layout.setSpacing(4)
         box_layout.addWidget(self.chips)
-        box_layout.addLayout(options)
-        box_layout.addWidget(self.input)
+        box_layout.addWidget(self.options)
         row = QHBoxLayout()
-        self.hint = QLabel("Selections are sent with your message.")
-        self.hint.setStyleSheet(f"color:{MUTE}; font-size:11px")
-        row.addWidget(self.hint, 1)
-        row.addWidget(self.send_button)
+        row.setSpacing(6)
+        row.addWidget(self.input, 1)
+        row.addWidget(self.model_button, 0, Qt.AlignmentFlag.AlignBottom)
+        row.addWidget(self.send_button, 0, Qt.AlignmentFlag.AlignBottom)
         box_layout.addLayout(row)
 
         from .bridge_panels import VariantCards
@@ -362,6 +418,7 @@ class AgentPanel(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.addLayout(header)
         layout.addWidget(self.setup)
+        layout.addLayout(crumb)
         layout.addWidget(self.transcript, 1)
         layout.addWidget(self.variants)
         layout.addWidget(box)
@@ -369,32 +426,118 @@ class AgentPanel(QWidget):
         self._render_timer = QTimer(self, singleShot=True, interval=40)
         self._render_timer.timeout.connect(self._render)
         self.set_chips([])
+        self._update_header()
+        self._update_turn_options()
+
+    # -------------------------------------------------------- conversations
+    @property
+    def conv(self) -> Conversation:
+        return self.convs[self.current]
+
+    @property
+    def entries(self) -> list[dict[str, Any]]:
+        """The shown conversation's entries."""
+        return self.conv.entries
+
+    @entries.setter
+    def entries(self, value: list[dict[str, Any]]) -> None:
+        self.conv.entries = value
+
+    def conversation(self, conv_id: str) -> Conversation:
+        if conv_id not in self.convs:
+            self.convs[conv_id] = Conversation(conv_id)
+        return self.convs[conv_id]
+
+    def show_conversation(self, conv_id: str) -> None:
+        """Show the dispatcher's conversation ("") or a task's."""
+        self.conversation(conv_id)
+        changed = conv_id != self.current
+        self.current = conv_id
+        self._update_header()
+        self._update_turn_options()
+        self._render(follow_tail=True, force_tail=changed)
+        if changed:
+            self.conversationChanged.emit(conv_id)
+
+    def drop_conversation(self, conv_id: str) -> None:
+        if conv_id and conv_id in self.convs:
+            del self.convs[conv_id]
+            if self.current == conv_id:
+                self.show_conversation(DISPATCHER)
+
+    def _update_header(self) -> None:
+        task = self.tasks.get(self.current) if self.current else None
+        self.back.setVisible(bool(self.current))
+        self.new_chat.setVisible(not self.current)
+        if self.current:
+            title = html.escape(task["title"]) if task else ""
+            self.crumb.setText(f"<b>{html.escape(self.current)}</b> · {title} "
+                               f'<span style="color:{MUTE}">· its agent\'s conversation</span>')
+            self.input.setPlaceholderText(f"Reply to {self.current}'s agent…")
+        else:
+            n = len(self.open_tasks)
+            self.crumb.setText(f"<b>Main agent</b> <span style=\"color:{MUTE}\">· answers and starts a task for each "
+                               f"change{f' · {n} open' if n else ''}</span>")
+            self.input.setPlaceholderText("Ask Gusset…")
+        if hasattr(self, "_render_timer"):
+            self._render_timer.start()
+
+    def set_open_tasks(self, tasks: list[dict[str, Any]]) -> None:
+        """The open tasks the dispatcher's conversation lists above it (newest first)."""
+        self.open_tasks = list(tasks)
+        for t in tasks:
+            self.tasks[t["id"]] = t
+        self._update_header()
+
+    def _top_html(self, width: int) -> str:
+        """What opens the shown conversation: a task's brief card, or the dispatcher's list of open tasks. It
+        scrolls with the conversation, so the conversation keeps the panel's height."""
+        from .task_report import STATUS_COLOR, STATUS_TEXT, task_card_html
+
+        if self.current:
+            task = self.tasks.get(self.current)
+            if task is None or self.task_root is None:
+                return ""
+            return task_card_html(task, self.task_root / task["id"], width, busy=self.convs[self.current].busy,
+                                  buttons=self.transcript.review_buttons)
+        rows = []
+        for t in self.open_tasks:
+            conv = self.convs.get(t["id"])
+            state = "agent working" if conv and conv.busy else STATUS_TEXT.get(t["status"], t["status"])
+            color = OK if conv and conv.busy else STATUS_COLOR.get(t["status"], MUTE)
+            parts = ", ".join(e["name"] for e in ((t.get("revisions") or [{}])[-1].get("parts") or []))
+            rows.append(f'<tr><td><a href="task:chat:{html.escape(t["id"])}" style="color:{ACCENT}; '
+                        f'text-decoration:none"><b>{html.escape(t["id"])}</b> {html.escape(t["title"])}</a><br>'
+                        f'<span style="color:{color}; font-size:11px">{html.escape(state)}</span>'
+                        f'<span style="color:{MUTE}; font-size:11px">{" · " + html.escape(parts) if parts else ""}'
+                        "</span></td></tr>")
+        if not rows:
+            return ""
+        return (f'<table width="100%" cellspacing="0" cellpadding="4" style="border:1px solid {BORDER}; '
+                f'margin-bottom:6px">' + "".join(rows) + "</table>")
 
     # --------------------------------------------------------------- status
     def set_status(self, ok: bool, message: str, help_: dict[str, Any] | None = None) -> None:
         color = OK if ok else ERROR
         self.status.setText(f'<span style="color:{color}">●</span> {html.escape(message)}')
         self.setup.show_help(help_)
-        if not ok and help_ is None and not (self.entries and self.entries[-1].get("text") == message):
-            self.add_entry("error", message)
+        conv = self.convs[DISPATCHER]
+        if not ok and help_ is None and not (conv.entries and conv.entries[-1].get("text") == message):
+            self.add_entry("error", message, conv=DISPATCHER)
 
-    def set_busy(self, busy: bool) -> None:
-        if busy and not self._busy:
-            self._turn_start = len(self.entries)
-        elif not busy and self._busy:
-            # a task card shown during the turn moves below the agent's reply, where the user reads on
-            start = getattr(self, "_turn_start", len(self.entries))
-            cards = [e for e in self.entries[start:] if e["role"] == "task"]
-            if cards:
-                rest = [e for e in self.entries[start:] if e["role"] != "task"]
-                self.entries[start:] = rest + cards
-                self._streaming_index = None
-        self._busy = busy
-        if any(e["role"] == "task" for e in self.entries):
-            self._render_timer.start()  # review buttons wait for the turn to end
-        self._update_turn_options()
-        self.send_button.setText("Stop" if busy else "Send")
-        self.send_button.setProperty("busy", busy)
+    def set_busy(self, busy: bool, conv_id: str = DISPATCHER) -> None:
+        conv = self.conversation(conv_id)
+        if busy and not conv.busy:
+            conv.turn_start = len(conv.entries)
+        conv.busy = busy
+        if conv_id == self.current:
+            self._update_turn_options()
+            self._render_timer.start()  # cards' buttons wait for the turn to end
+        if conv_id != self.current and not self.current:
+            self._render_timer.start()  # the dispatcher's list shows which task agents are working
+
+    def is_busy(self, conv_id: str | None = None) -> bool:
+        return self.conversation(self.current if conv_id is None else conv_id).busy
 
     # ------------------------------------------------------------ turn options
     def set_turn_options(self, models: tuple[ModelOption, ...], model: str = "", effort: str = "") -> None:
@@ -422,22 +565,33 @@ class AgentPanel(QWidget):
         self._update_turn_options()
 
     def _update_turn_options(self) -> None:
+        busy = self.conv.busy if hasattr(self, "convs") else False
+        if hasattr(self, "model_button"):
+            model, effort = self.model_choice.currentText(), self.effort_choice.currentText()
+            text = "Default model" if not self.model_choice.currentData() else model
+            if self.effort_choice.currentData():
+                text += f" · {effort}"
+            self.model_button.setText(text + " ▾")
         has_models = self.model_choice.count() > 1
         has_effort = self.effort_choice.count() > 1
-        self.model_choice.setEnabled(has_models and not self._busy)
-        self.effort_choice.setEnabled(has_effort and not self._busy)
+        self.model_choice.setEnabled(has_models and not busy)
+        self.effort_choice.setEnabled(has_effort and not busy)
         unavailable = "Model and effort choices are not available from Claude Code."
         self.model_choice.setToolTip("Claude model for the next turn. Default uses Claude Code's settings."
                                      if has_models else unavailable)
         self.effort_choice.setToolTip("Reasoning effort for the next turn. Default uses Claude Code's settings."
                                       if has_effort else "No effort overrides reported for this model."
                                       if self._models else unavailable)
+        if hasattr(self, "send_button"):
+            self.send_button.setText("Stop" if busy else "Send")
+            self.send_button.setProperty("busy", busy)
 
     def _on_model_choice(self) -> None:
         self._set_effort_choices(self.effort_choice.currentData())
         self._emit_turn_options()
 
     def _emit_turn_options(self) -> None:
+        self._update_turn_options()
         self.turnOptionsChanged.emit(*self.turn_options())
 
     # ---------------------------------------------------------------- chips
@@ -457,34 +611,39 @@ class AgentPanel(QWidget):
             chip.show()  # a hidden widget has no size hint, and refit() below needs it
         self.chips.setVisible(bool(refs))
         self.chips.refit()
-        self.hint.setText(f"{len(refs)} selected · sent with your message" if refs else "Select bodies, faces or edges to point at them.")
 
     # ----------------------------------------------------------- transcript
-    def add_entry(self, role: str, text: str, **extra: Any) -> None:
-        self.entries.append({"role": role, "text": text, **extra})
-        self._render_timer.start()
+    def add_entry(self, role: str, text: str, conv: str | None = None, **extra: Any) -> None:
+        """Add an entry to a conversation (the shown one by default)."""
+        c = self.conversation(self.current if conv is None else conv)
+        c.entries.append({"role": role, "text": text, **extra})
+        if c.id == self.current:
+            self._render_timer.start()
 
     def show_task(self, task: dict[str, Any]) -> None:
-        """Add a task's card for its latest revision, or update the card already there. A new revision gets
-        its own card; the earlier ones say they were revised."""
-        revs = task.get("revisions") or []
-        rev = revs[-1]["rev"] if revs else 0
-        mine = [e for e in self.entries if e["role"] == "task" and e["task"]["id"] == task["id"]]
-        for e in mine:
-            if e["rev"] == 0:
-                e["rev"] = rev  # the card shown while the agent staged becomes the first revision's
-        for e in mine:
-            e["superseded"] = e["rev"] != rev
-        current = next((e for e in mine if e["rev"] == rev), None)
-        if current is None:
-            self.entries.append({"role": "task", "text": f"{task['id']}: {task['title']}", "task": task, "rev": rev})
-        else:
-            current.update(task=task, text=f"{task['id']}: {task['title']}")
-        for e in mine:
-            if e["rev"] != rev:
-                e["task"] = task
-        self._streaming_index = None
-        self._render_timer.start()
+        """A task changed: its card at the top of its conversation shows it, and its agent's part cards in
+        the conversation show their latest state (a card the agent showed again moves to the end)."""
+        self.tasks[task["id"]] = task
+        conv = self.conversation(task["id"])
+        cards = task.get("cards") or {}
+        wanted = [("part", name, c.get("seq", 0)) for name, c in (cards.get("parts") or {}).items()]
+        if cards.get("ready"):
+            wanted.append(("ready", "", cards["ready"].get("seq", 0)))
+        for kind, name, seq in sorted(wanted, key=lambda w: w[2]):
+            have = next((e for e in conv.entries if e["role"] == "card" and e["card"] == kind and e["part"] == name),
+                        None)
+            if have is not None and have.get("seq") == seq:
+                continue
+            if have is not None:
+                conv.entries.remove(have)
+            conv.entries.append({"role": "card", "card": kind, "part": name, "seq": seq,
+                                 "text": f"{'Part card' if kind == 'part' else 'Ready parts'}: {name}".rstrip(": ")})
+            conv.streaming_index = None
+        if task["id"] == self.current:
+            self._update_header()
+            self._render_timer.start()
+        elif not self.current:
+            self._render_timer.start()
 
     def _on_link(self, url) -> None:
         link = url.toString()
@@ -500,8 +659,8 @@ class AgentPanel(QWidget):
         handle_link(url, self.taskAction.emit)
 
     def scroll_to_task(self, task_id: str) -> None:
-        self._render()
-        self.transcript.scrollToAnchor(f"task-{task_id}")
+        """Show a task's conversation, its card at the top."""
+        self.show_conversation(task_id)
 
     def _on_send(self) -> None:
         if self.send_button.property("busy"):
@@ -514,92 +673,102 @@ class AgentPanel(QWidget):
         self.sendRequested.emit(text)
 
     def _on_new_chat(self) -> None:
-        self.entries.clear()
-        self._render()
+        self.convs[DISPATCHER] = Conversation(DISPATCHER)
+        if self.current == DISPATCHER:
+            self._render()
         self.newChatRequested.emit()
 
-    def on_event(self, ev: AgentEvent) -> None:
+    def on_event(self, ev: AgentEvent, conv_id: str = DISPATCHER) -> None:
+        c = self.conversation(conv_id)
+        shown = conv_id == self.current
         if ev.kind == "message_start":
-            self._streamed = False
-            self._streaming_index = None
+            c.streamed = False
+            c.streaming_index = None
         elif ev.kind == "text_delta":
-            if self._streaming_index is None:
-                self.entries.append({"role": "assistant", "text": ""})
-                self._streaming_index = len(self.entries) - 1
-            self.entries[self._streaming_index]["text"] += ev.text
-            self._streamed = True
-            self._render_timer.start()
+            if c.streaming_index is None:
+                c.entries.append({"role": "assistant", "text": ""})
+                c.streaming_index = len(c.entries) - 1
+            c.entries[c.streaming_index]["text"] += ev.text
+            c.streamed = True
+            if shown:
+                self._render_timer.start()
         elif ev.kind == "text":
-            if not self._streamed:
-                self.add_entry("assistant", ev.text)
-            self._streaming_index = None
+            if not c.streamed:
+                self.add_entry("assistant", ev.text, conv=conv_id)
+            c.streaming_index = None
         elif ev.kind == "tool_use":
             args = ev.data.get("input") or {}
             brief = ", ".join(f"{k}={v!r}" for k, v in args.items() if k != "code" and v is not None)
             if "code" in args:
                 brief = (brief + ", " if brief else "") + f"code=<{len(str(args['code']).splitlines())} lines>"
             name = short_tool_name(ev.text)
-            self.add_entry("tool", f"{name}({brief})", tool_id=ev.data.get("id"), tool_name=name,
+            self.add_entry("tool", f"{name}({brief})", conv=conv_id, tool_id=ev.data.get("id"), tool_name=name,
                            tool_link=f"gusset-tool:{next(self._tool_links)}")
-            self._streaming_index = None
+            c.streaming_index = None
         elif ev.kind == "tool_result":
-            for entry in reversed(self.entries):
+            for entry in reversed(c.entries):
                 if entry["role"] == "tool" and entry.get("tool_id") == ev.data.get("id"):
                     entry["result"] = "error" if ev.data.get("is_error") else "ok"
                     entry["detail"] = ev.text[:300]
                     break
-            self._render_timer.start()
+            if shown:
+                self._render_timer.start()
         elif ev.kind == "result":
-            self._streaming_index = None
+            c.streaming_index = None
             if ev.data.get("is_error"):
-                self.add_entry("error", ev.text or f"The turn ended with an error ({ev.data.get('subtype')}).")
+                self.add_entry("error", ev.text or f"The turn ended with an error ({ev.data.get('subtype')}).",
+                               conv=conv_id)
             else:
                 secs = (ev.data.get("duration_ms") or 0) / 1000
-                self.add_entry("info", f"done in {secs:.1f} s")
+                self.add_entry("info", f"done in {secs:.1f} s", conv=conv_id)
         elif ev.kind == "error":
-            self.add_entry("error", ev.text)
+            self.add_entry("error", ev.text, conv=conv_id)
         elif ev.kind == "init":
             tools = ev.data.get("tools") or []
             servers = {s.get("name"): s.get("status") for s in ev.data.get("mcp_servers") or []}
             if servers.get("gusset") not in (None, "connected"):
-                self.add_entry("error", f"Gusset tools failed to load in Claude Code ({servers.get('gusset')}).")
+                self.add_entry("error", f"Gusset tools failed to load in Claude Code ({servers.get('gusset')}).",
+                               conv=conv_id)
             elif tools:
-                self.add_entry("info", f"{ev.data.get('model')} · {len(tools)} Gusset tools")
+                self.add_entry("info", f"{ev.data.get('model')} · {len(tools)} Gusset tools", conv=conv_id)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        if any("|" in e["text"] for e in self.entries if e["role"] == "assistant") or any(
-                e["role"] == "task" for e in self.entries):
-            self._render_timer.start()  # tables become lists (or tables again) at the new width
+        self._render_timer.start()  # cards and tables reflow to the new width
 
-    def _render(self, *, follow_tail: bool = True) -> None:
+    def _render(self, *, follow_tail: bool = True, force_tail: bool = False) -> None:
         from PySide6.QtGui import QFontMetrics
 
         fm = QFontMetrics(self.transcript.font())
         width = self.transcript.viewport().width() - 24
-        parts = []
+        top = self._top_html(width)
+        parts = [top] if top else []
         for e in self.entries:
             role, text = e["role"], e["text"]
             if role == "user":
                 chips = "".join(
                     f'<span style="color:{ACCENT}">[{html.escape(topology.label(r))}]</span> ' for r in e.get("refs", [])
                 )
+                who = (f'<span style="color:{MUTE}; font-size:11px">{html.escape(e["from"])}</span><br>'
+                       if e.get("from") else "")
                 parts.append(
                     f'<table width="100%" cellpadding="7" style="background:{CHROME}; margin-top:8px"><tr><td>'
-                    f"{chips}{html.escape(text).replace(chr(10), '<br>')}</td></tr></table>"
+                    f"{who}{chips}{html.escape(text).replace(chr(10), '<br>')}</td></tr></table>"
                 )
             elif role == "assistant":
                 parts.append(f'<div style="margin-top:6px">{markdown_html(text, width, fm.horizontalAdvance)}</div>')
             elif role == "tool":
                 parts.append(self._tool_html(e))
+            elif role == "card":
+                parts.append(self._card_html(e, width))
             elif role == "task":
-                parts.append(self._task_html(e, width))
+                continue  # the task's card opens its conversation
             elif role == "error":
                 parts.append(f'<div style="color:{ERROR}; margin-top:6px">{html.escape(text).replace(chr(10), "<br>")}</div>')
             else:
                 parts.append(f'<div style="color:{MUTE}; font-size:11px; margin-top:4px">{html.escape(text)}</div>')
         bar = self.transcript.verticalScrollBar()
-        at_tail = follow_tail and bar.value() == bar.maximum()
+        at_tail = force_tail or (follow_tail and bar.value() == bar.maximum())
         scroll = bar.value()
         updates_enabled = self.transcript.updatesEnabled()
         if updates_enabled:
@@ -634,21 +803,46 @@ class AgentPanel(QWidget):
             f'{args}{detail}</div>'
         )
 
-    def _task_html(self, e: dict[str, Any], width: int) -> str:
-        from .task_report import task_card_html
+    def _card_html(self, e: dict[str, Any], width: int) -> str:
+        from .task_report import part_card_html, ready_card_html
 
-        task = e["task"]
-        anchor = f'<a name="task-{html.escape(task["id"])}"></a>'
-        if self.task_root is None:
-            return anchor
-        revs = task.get("revisions") or []
-        if e.get("superseded"):
-            later = revs[-1]["rev"] if revs else "?"
-            return (f'{anchor}<div style="color:{MUTE}; margin-top:6px">▸ {html.escape(task["id"])} rev {e["rev"]}: '
-                    f'{html.escape(task["title"])} · revised as rev {later} below</div>')
-        idx = next((i for i, r in enumerate(revs) if r["rev"] == e["rev"]), -1)
-        return anchor + task_card_html(task, self.task_root / task["id"], width, busy=self._busy, rev_index=idx,
-                                       buttons=self.transcript.review_buttons)
+        task = self.tasks.get(self.current)
+        if task is None or self.task_root is None:
+            return ""
+        cards = task.get("cards") or {}
+        busy = self.conv.busy
+        if e["card"] == "ready":
+            card = cards.get("ready")
+            return ready_card_html(task, card, self.task_root / task["id"], width,
+                                   buttons=self.transcript.review_buttons, busy=busy) if card else ""
+        card = (cards.get("parts") or {}).get(e["part"])
+        return part_card_html(task, card, self.task_root / task["id"], width,
+                              buttons=self.transcript.review_buttons, busy=busy) if card else ""
 
-    def transcript_text(self) -> str:
-        return "\n".join(f"{e['role']}: {e['text']}" for e in self.entries)
+    def transcript_text(self, conv_id: str | None = None) -> str:
+        """A conversation's entries as text (every conversation's, the dispatcher's first, with ``"*"``)."""
+        if conv_id == "*":
+            return "\n".join(f"{e['role']}: {e['text']}" for c in self.convs.values() for e in c.entries)
+        entries = self.conversation(self.current if conv_id is None else conv_id).entries
+        return "\n".join(f"{e['role']}: {e['text']}" for e in entries)
+
+    def saved_entries(self, conv_id: str) -> list[dict[str, Any]]:
+        """A task conversation's entries as they are saved with the task (no live tool links)."""
+        out = []
+        for e in self.conversation(conv_id).entries:
+            if e["role"] in ("user", "assistant", "tool", "error", "info", "card"):
+                out.append({k: v for k, v in e.items() if k not in ("expanded",)})
+        return out
+
+    def load_entries(self, conv_id: str, entries: list[dict[str, Any]]) -> None:
+        """A task's saved conversation, when it is first shown in this session."""
+        c = self.conversation(conv_id)
+        if c.entries:
+            return
+        for e in entries:
+            e = dict(e)
+            if e.get("role") == "tool":
+                e["tool_link"] = f"gusset-tool:{next(self._tool_links)}"
+            c.entries.append(e)
+        if conv_id == self.current:
+            self._render_timer.start()

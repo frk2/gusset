@@ -8,16 +8,15 @@ from PySide6.QtWidgets import QApplication
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import open_window, review_buttons
+from tests.ui.helpers import chat_text, open_window, review_buttons, wait_agents
 
 pytestmark = pytest.mark.gl
 
 
 def run_turn(qtbot, w, text: str, timeout: int = 120000) -> None:
     w.agent.input.setPlainText(text)
-    with qtbot.waitSignal(w.session.busyChanged, timeout=5000, check_params_cb=lambda b: b):
-        w.agent._on_send()
-    qtbot.waitUntil(lambda: not w.session.busy, timeout=timeout)
+    w.agent._on_send()
+    qtbot.waitUntil(lambda: w.agents_idle(), timeout=timeout)
 
 
 def task(w, tid="T-1"):
@@ -34,7 +33,12 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     # 1. the request: the edit is staged in T-1, proposed with a note, and nothing in the project changes
     run_turn(qtbot, w, "make the bracket's cable hole bigger for an M8 gland")
     qtbot.waitUntil(lambda: task(w)["status"] == "proposed" and bool(task(w)["revisions"][-1].get("images")), timeout=60000)
-    log = read_log(fake_cli)[-1]
+    dispatcher, log = read_log(fake_cli)[-2:]
+    # the main agent handed the request to T-1's agent, which got the user's message and the brief
+    assert dispatcher["agent"] == "dispatcher" and [c["tool"] for c in dispatcher["tool_calls"]] == ["start_task"]
+    assert "edit_part" not in dispatcher["tools"] and "start_task" in dispatcher["tools"]
+    assert log["agent"] == "T-1" and log["prompt"].startswith("make the bracket's cable hole bigger")
+    assert "<gusset-brief>" in log["prompt"] and "start_task" not in log["tools"]
     assert [c["tool"] for c in log["tool_calls"]] == ["read_part", "edit_part", "dfm", "part_diff", "propose_task"]
     assert not any(c["is_error"] for c in log["tool_calls"])
     assert {"propose_task", "get_task", "view_markup", "part_diff", "versions"} <= set(log["tools"])
@@ -54,10 +58,12 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     buttons = review_buttons(w.agent.transcript)
     assert [b.text() for b in sorted(buttons.values(), key=lambda b: (b.y(), b.x()))] == [
         "Approve", "Change", "Reject", "Diff", "Preview"]
-    chat = w.agent.transcript.toPlainText()
-    assert "T-1 · Bigger cable hole in the bracket" in chat and "Cable hole Ø8.5 → Ø10.5" in chat
-    assert "before" in chat and "after" in chat and "nothing in the project has changed yet" in chat
-    assert w.agent.transcript.document().toHtml().count("<img") >= 2
+    # previewing T-1 shows its conversation, the brief task card at the top
+    assert w.agent.current == "T-1" and "Started T-1" in w.agent.transcript_text("")
+    chat = chat_text(w)
+    assert "T-1 · Bigger cable hole in the bracket" in chat and "Sheet metal · 5052-H32 · OSH Cut" in chat
+    assert "Nothing in the project has changed yet" in chat and "before" not in w.agent.transcript.toPlainText()
+    assert rev["images"]["bracket"]["after"] in w.agent.transcript.document().toHtml()
     assert w.tasks_panel.list.count() == 1 and "Proposed" in w.tasks_panel.row_text(0)
     capture_window(w, w.viewer, evidence_dir / "task-proposed.png")
     w.controller.set_preview(False)
@@ -85,9 +91,8 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
         qtbot.mouseClick(review_buttons(w.agent.transcript)["changes"], Qt.MouseButton.LeftButton)
 
     w.agent.input.clear()
-    with qtbot.waitSignal(w.session.busyChanged, timeout=30000, check_params_cb=lambda b: b):
-        open_markup()
-    qtbot.waitUntil(lambda: not w.session.busy, timeout=120000)
+    open_markup()
+    wait_agents(qtbot, w, 120000)
     qtbot.waitUntil(lambda: task(w)["status"] == "proposed" and len(task(w)["revisions"]) == 2, timeout=60000)
     t = task(w)
     fb = t["revisions"][0]["feedback"]
@@ -100,11 +105,9 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     assert [c["tool"] for c in log["tool_calls"]] == ["get_task", "view_markup", "edit_part", "propose_task"]
     rev2 = t["revisions"][1]
     assert rev2["parts"][0]["changes"][0]["mark"] == "A" and rev2["checks"]["marks_open"] == []
-    qtbot.waitUntil(lambda: "revised as rev 2 below" in w.agent.transcript.toPlainText(), timeout=5000)
-    text = lambda: w.agent.transcript.toPlainText()  # noqa: E731
-    # after the turn the card sits below the agent's reply, with its review buttons
+    # after the turn the task card shows rev 2, with its review buttons
     qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent.transcript)
-                    and text().index("Revised T-1 as rev 2") < text().rindex("T-1 · Bigger cable hole"), timeout=10000)
+                    and "Proposed · rev 2" in w.agent.transcript.toPlainText(), timeout=10000)
     capture_window(w, w.viewer, evidence_dir / "task-rev2.png")
 
     # 3. approve: one history step in the project, the preview ends, the Tasks tab says Applied
@@ -138,4 +141,24 @@ def test_reject_leaves_the_project_alone(qtbot, demo_project, fake_cli):
     assert (demo_project / "parts" / "bracket.py").read_text() == source
     assert not (demo_project / ".gusset" / "staging" / "tasks" / "T-1").exists()
     assert w.controller.service is w.controller.project_service
-    qtbot.waitUntil(lambda: "Rejected" in w.agent.transcript.toPlainText(), timeout=5000)
+    qtbot.waitUntil(lambda: "Rejected" in chat_text(w), timeout=5000)
+
+
+@pytest.mark.pr_ui
+def test_the_app_refuses_the_dispatchers_changes(qtbot, kernel, demo_project):
+    from gusset.app.controller import DISPATCHER, AppController
+    from gusset.service import ProjectService, ServiceError
+    from gusset.tasks import TaskManager
+
+    service = ProjectService(demo_project, kernel)
+    service.regen()
+    tasks = TaskManager(service)
+    controller = AppController()
+    controller.project_service, controller.tasks = service, tasks
+    for tool, args in [("edit_part", {"name": "bracket", "find": "a", "replace": "b"}),
+                       ("propose_task", {"summary": "x"}), ("use_part_option", {"part": "bracket", "option": 1})]:
+        with pytest.raises(ServiceError, match="dispatcher never does|task agent's"):
+            controller.call_tool(tool, {**args, "_agent": DISPATCHER})
+    assert tasks.open_ids == []  # nothing opened a task
+    assert "PART = made(" in controller.call_tool("read_part", {"name": "bracket", "_agent": DISPATCHER})["source"]
+    controller.kernel.close()

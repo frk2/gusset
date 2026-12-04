@@ -1,4 +1,5 @@
-"""Runs agent turns through the user's ``claude`` CLI with QProcess, streaming events."""
+"""Runs agent turns through the user's ``claude`` CLI with QProcess, streaming events: one session per agent (the
+dispatcher, and each task's agent by its task id), each with its own Claude session and MCP config."""
 
 from __future__ import annotations
 
@@ -31,8 +32,9 @@ class AgentSession(QObject):
 
     _status_ready = Signal(object)
 
-    def __init__(self, parent: QObject | None = None):
+    def __init__(self, parent: QObject | None = None, agent: str = "dispatcher"):
         super().__init__(parent)
+        self.agent = agent  # "dispatcher" or a task's id
         self.session_id: str | None = None
         self.status: CliStatus | None = None
         self.project_root: Path | None = None
@@ -77,8 +79,9 @@ class AgentSession(QObject):
             return False
         cache = self.project_root / ".gusset"
         cache.mkdir(parents=True, exist_ok=True)
-        config_path = cache / "mcp.json"
-        config_path.write_text(json.dumps(mcp_config(self.project_root, self.control_env), indent=1), encoding="utf-8")
+        config_path = cache / ("mcp.json" if self.agent == "dispatcher" else f"mcp-{self.agent}.json")
+        config_path.write_text(json.dumps(mcp_config(self.project_root, self.control_env, self.agent), indent=1),
+                               encoding="utf-8")
 
         proc = QProcess(self)
         env = QProcessEnvironment()
@@ -91,7 +94,8 @@ class AgentSession(QObject):
         proc.finished.connect(self._on_finished)
         proc.errorOccurred.connect(self._on_error)
         self._proc, self._buffer, self._stderr, self._got_result = proc, b"", b"", False
-        proc.start(cmd[0], [*cmd[1:], *turn_args(config_path, self.session_id, self.model, self.effort)])
+        proc.start(cmd[0], [*cmd[1:], *turn_args(config_path, self.session_id, self.model, self.effort,
+                                                         dispatcher=self.agent == "dispatcher")])
         proc.write(message.encode("utf-8"))
         proc.closeWriteChannel()
         self.busyChanged.emit(True)

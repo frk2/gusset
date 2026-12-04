@@ -32,10 +32,14 @@ from ..agent.cli import setup_help
 from ..agent.prompt import (
     ADD_MAKER_PREFIX,
     compose_add_maker,
+    compose_dispatch,
     compose_feedback,
     compose_message,
     compose_shortcut,
     compose_step_import,
+    compose_task_message,
+    compose_task_start,
+    task_note,
 )
 from ..assembly import joins, pose
 from ..assembly.suggest import suggest
@@ -85,6 +89,8 @@ QTextBrowser#transcript { background: $agent_bg; border: 0; }
 QFrame#inputBox { background: $surface; border: 1px solid $accent; border-radius: 8px; }
 QPlainTextEdit#agentInput { background: $surface; border: 0; }
 QLabel#agentOptionLabel { background: transparent; color: $mute; font-size: 11px; }
+QToolButton#agentModelButton { background: transparent; border: 0; color: $mute; font-size: 11px; padding: 3px 4px; }
+QToolButton#agentModelButton:hover, QToolButton#agentModelButton:checked { color: $accent; }
 QFrame#inputBox QComboBox:disabled { color: $disabled; }
 QToolButton#chip { border: 1px solid $accent; color: $accent; background: $accent_tint; border-radius: 9px;
                    padding: 1px 8px; font-size: 11px; }
@@ -193,7 +199,12 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(STYLE)
         self.resize(1480, 900)
         self.controller = controller or AppController(self)
-        self.session = AgentSession(self)
+        self.session = AgentSession(self)  # the main agent: the dispatcher
+        self.task_sessions: dict[str, AgentSession] = {}  # each task's agent, by task id
+        self._task_queue: dict[str, list[tuple[str, str]]] = {}  # turns waiting for a task's agent: message, request
+        self._wrapping: set[str] = set()  # task agents whose ended turn Gusset is still proposing
+        self._dispatch_message = ""  # the user's message of the dispatcher's turn (a task it starts gets it)
+        self._dispatch_shown: tuple[str, list[dict[str, Any]]] = ("", [])
         self.items: dict[str, dict[str, Any]] = {}
         self.scene_items: list = []
         self.flat_view: set[str] = set()
@@ -347,14 +358,16 @@ class MainWindow(QMainWindow):
         auto = QSettings("Gusset", "Gusset").value("agent/auto_apply", False, type=bool)
         self.tasks_panel.auto_apply.setChecked(auto)
         c.set_auto_apply(auto)
+        self.session.busyChanged.connect(lambda busy: self.agent.set_busy(busy, ""))
         self.session.busyChanged.connect(self._on_agent_busy)
         self.agent.sendRequested.connect(self.send_message)
-        self.agent.stopRequested.connect(self.session.stop)
+        self.agent.stopRequested.connect(self.stop_agent)
         self.agent.newChatRequested.connect(self.session.reset)
         self.agent.turnOptionsChanged.connect(self._save_agent_options)
         self.agent.chipRemoved.connect(c.remove_from_selection)
-        self.session.event.connect(self.agent.on_event)
-        self.session.busyChanged.connect(self.agent.set_busy)
+        self.agent.conversationChanged.connect(self._on_conversation)
+        c.taskMessage.connect(self._on_task_message)
+        self.session.event.connect(lambda ev: self.agent.on_event(ev, ""))
         self.session.statusChanged.connect(self._on_cli_status)
         self.agent.setup.recheckRequested.connect(self.session.refresh_status)
         self.session.control_env = c.control.env()
@@ -562,10 +575,13 @@ class MainWindow(QMainWindow):
         self.agent.set_turn_options(status.models, settings.value("agent/model", "", type=str),
                                     settings.value("agent/effort", "", type=str))
         self.session.model, self.session.effort = self.agent.turn_options()
+        for sess in self.task_sessions.values():
+            sess.status, sess.model, sess.effort = status, self.session.model, self.session.effort
         self._update_shortcuts()
 
     def _save_agent_options(self, model: str, effort: str) -> None:
-        self.session.model, self.session.effort = model, effort
+        for sess in (self.session, *self.task_sessions.values()):
+            sess.model, sess.effort = model, effort
         settings = QSettings("Gusset", "Gusset")
         settings.setValue("agent/model", model)
         settings.setValue("agent/effort", effort)
@@ -659,6 +675,15 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name} · {service.root}")
         self.session.project_root = service.root
         self.session.reset()
+        for sess in self.task_sessions.values():
+            sess.stop()
+            sess.deleteLater()
+        self.task_sessions.clear()
+        self._task_queue.clear()
+        self._wrapping.clear()
+        self.agent.convs = {"": self.agent.convs[""]}
+        self.agent.tasks.clear()
+        self.agent.current = ""
         self.tree.set_model([], None)
         self.flat_view.clear()
         self.process_panel.show_item(None)
@@ -676,9 +701,14 @@ class MainWindow(QMainWindow):
         self._refresh_history()
         self.agent.task_root = self._task_root()
         self._refresh_tasks()
-        task = self._open_task()  # a task left open by an earlier session: its card, ready for review
-        if task is not None:
-            self.agent.show_task(task)
+        tasks = self.controller.tasks
+        for tid in reversed(tasks.open_ids if tasks else []):  # tasks left open by an earlier session
+            task = self._task(tid)
+            if task is not None:
+                self._ensure_chat(tid)
+                self.agent.show_task(task)
+        self._sync_open_tasks()
+        self.agent.show_conversation("")
         self._update_task_banner()
         self._update_shortcuts()
 
@@ -910,21 +940,25 @@ class MainWindow(QMainWindow):
             return False, "the agent does this: checking for Claude Code…"
         if not status.ok:
             return False, f"the agent does this: {status.message}"
-        if self.session.busy:
-            return False, "the agent is working: wait for its turn to end"
+        tid = self.shortcut_task()
+        if tid and self.task_session(tid).busy:
+            return False, f"{tid}'s agent is working: wait for its turn to end"
         return True, ""
 
     def send_shortcut(self, title: str, tool: str, args: dict[str, Any], kind: str,
-                      refs: list[dict[str, Any]] | None = None) -> bool:
-        """Send a UI shortcut to the agent: the change the user chose as one exact tool call, staged in a
-        task (the open one, or a new one titled ``title``) that the user reviews like any other."""
+                      refs: list[dict[str, Any]] | None = None, task_id: str | None = None) -> bool:
+        """Send a UI shortcut straight to a task's agent: the change the user chose as one exact tool call,
+        staged in a task (``task_id``, the shown or previewed open task, or a new one titled ``title``) that the
+        user reviews like any other."""
         ok, why = self.shortcut_ready()
+        if ok and task_id and self.task_session(task_id).busy:
+            ok, why = False, f"{task_id}'s agent is working: wait for its turn to end"
         if not ok:
             self.statusBar().showMessage(why, 8000)
             return False
         refs = list(refs or [])
-        self.agent.add_entry("user", title, refs=refs)
-        sent = self._send(compose_shortcut(title, tool, args, kind, refs, task=self._open_task()), title)
+        sent = self._send_to_task(title, lambda task: compose_shortcut(title, tool, args, kind, refs, task=task), refs,
+                                  task_id=task_id)
         if sent:
             self.statusBar().showMessage(f"asked the agent: {title}", 6000)
         return sent
@@ -1135,8 +1169,7 @@ class MainWindow(QMainWindow):
                 return
             source = Path(path).resolve()
             title = f"Import {source.name} as made parts"
-            self.agent.add_entry("user", title)
-            if self._send(compose_step_import(source, task=self._open_task()), title):
+            if self._send_to_task(title, lambda task: compose_step_import(source, task=task)):
                 self.statusBar().showMessage(f"Asked the agent to inspect {source.name}…", 8000)
             return
         ref = self.components.target_ref
@@ -1278,8 +1311,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(why, 8000)
             return False
         title = f"{ADD_MAKER_PREFIX}{query}"
-        self.agent.add_entry("user", title)
-        sent = self._send(compose_add_maker(query, task=self._open_task()), title)
+        sent = self._send_to_task(title, lambda task: compose_add_maker(query, task=task))
         if sent:
             self.statusBar().showMessage(f"asked the agent: {title}", 6000)
         return sent
@@ -1410,8 +1442,8 @@ class MainWindow(QMainWindow):
         text = self.agent.input.toPlainText().strip()
         self.agent.input.clear()
         shown = "Bridge: " + (text or "bridge the selected components with a new part")
-        self.agent.add_entry("user", shown, refs=refs)
-        self._send(compose_message(text, refs, bridge=True, task=self._open_task()), shown)
+        self._send_to_task("Bridge the selection", lambda task: compose_message(text, refs, bridge=True, task=task),
+                           refs, shown)
         self.statusBar().showMessage("asked the agent to bridge the selection", 6000)
 
     # ------------------------------------------------------------------- mock
@@ -1431,8 +1463,8 @@ class MainWindow(QMainWindow):
             return
         self.agent.input.clear()
         message = dialog.message()
-        self.agent.add_entry("user", "Mock: " + message, refs=refs)
-        self._send(compose_message(message, refs, mock=True, task=self._open_task()), "Mock: " + message)
+        self._send_to_task("Mock: " + message[:60], lambda task: compose_message(message, refs, mock=True, task=task),
+                           refs, "Mock: " + message)
         self.statusBar().showMessage("asked the agent for a mock part at the selection", 6000)
 
     def show_lock_down(self, part: str) -> None:
@@ -1454,8 +1486,7 @@ class MainWindow(QMainWindow):
             return
         if dialog.choice == "made":
             message = dialog.made_message()
-            self.agent.add_entry("user", message)
-            self._send(message, message)
+            self._send_to_task(f"Lock down the mock {part}", lambda task: message + task_note(task), shown=message)
             return
 
         args = dict(dialog.lock_args)
@@ -1617,35 +1648,236 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ agent
     def send_message(self, text: str) -> None:
+        """The message box: to the shown task's agent, or to the main agent (the dispatcher), which answers or
+        hands the request to a task agent."""
         refs = list(self.controller.selection)
-        self.agent.add_entry("user", text, refs=refs)
-        self._send(compose_message(text, refs, task=self._open_task()), text)
+        tasks = self.controller.tasks
+        tid = self.agent.current
+        if tid and tasks is not None and tasks.is_open(tid):
+            self.agent.add_entry("user", text, refs=refs, conv=tid)
+            self.controller.turn_selection[tid] = refs
+            self._send_task(tid, compose_message(text, refs, task=self._task(tid)), text)
+            return
+        if tid:
+            self.statusBar().showMessage(f"{tid} is closed: the main agent starts a new task for this", 8000)
+            self.agent.show_conversation("")
+        self.agent.add_entry("user", text, refs=refs, conv="")
+        self._dispatch_message = compose_message(text, refs)
+        self._dispatch_shown = (text, refs)
+        self._send(compose_dispatch(text, refs, self._open_lines()), text)
+
+    def _open_lines(self) -> list[dict[str, Any]]:
+        tasks = self.controller.tasks
+        if tasks is None:
+            return []
+        out = []
+        for tid in tasks.open_ids:
+            try:
+                out.append(self.controller._task_line(tasks.get(tid)) | {"id": tid})
+            except Exception:  # noqa: BLE001 - a task file being rewritten: left out this time
+                continue
+        return out
 
     def _send(self, message: str, request: str) -> bool:
-        """Start an agent turn; ``request`` is what the user asked (a task opened in this turn is titled after it)."""
+        """Start a turn of the main agent (the dispatcher); ``request`` is what the user asked (a task it starts is
+        titled after it)."""
         self.controller.begin_turn(request)
-        ok = self.session.send(message)
+        return self.session.send(message)
+
+    def _task(self, tid: str | None) -> dict[str, Any] | None:
+        tasks = self.controller.tasks
+        if tasks is None or not tid:
+            return None
+        try:
+            return tasks.public(tasks.get(tid))
+        except Exception:  # noqa: BLE001 - a task file being rewritten: no note this time
+            return None
+
+    def task_session(self, tid: str) -> AgentSession:
+        """A task agent's session (made on first use, resuming the task's Claude session)."""
+        sess = self.task_sessions.get(tid)
+        if sess is not None:
+            return sess
+        sess = AgentSession(self, agent=tid)
+        sess.status = self.session.status
+        sess.project_root = self.session.project_root
+        sess.control_env = self.session.control_env
+        sess.model, sess.effort = self.session.model, self.session.effort
+        task = self._task(tid)
+        sess.session_id = (task or {}).get("session_id")
+        sess.event.connect(lambda ev, t=tid: self.agent.on_event(ev, t))
+        sess.busyChanged.connect(lambda busy, t=tid: self._on_task_busy(t, busy))
+        self.task_sessions[tid] = sess
+        return sess
+
+    def _send_task(self, tid: str, message: str, request: str) -> bool:
+        """Start a turn of a task's agent, or queue it behind the turn it is in (or the dispatcher's)."""
+        sess = self.task_session(tid)
+        if sess.busy or tid in self._task_queue or tid in self._wrapping:
+            self._task_queue.setdefault(tid, []).append((message, request))
+            return True
+        self.controller.begin_turn(request, tid)
+        ok = sess.send(message)
         if not ok and self.controller.tasks is not None:
-            self.controller.tasks.turn_active = False
+            self.controller.tasks.active.discard(tid)
         return ok
 
+    def _on_task_message(self, tid: str, text: str, kind: str) -> None:
+        """The dispatcher started a task (``kind`` "start") or passed the user's message on to an open one: the
+        task's agent gets it when the dispatcher's turn ends."""
+        task = self._task(tid)
+        if task is None:
+            return
+        shown, refs = self._dispatch_shown
+        message = (compose_task_start if kind == "start" else compose_task_message)(self._dispatch_message, text, task)
+        self.agent.show_task(task)
+        self.controller.turn_selection[tid] = list(refs)
+        self.agent.add_entry("user", shown, conv=tid, refs=refs, **{"from": "You, via the main agent"})
+        if text:
+            self.agent.add_entry("info", f"Main agent: {text}", conv=tid)
+        self._task_queue.setdefault(tid, []).append((message, shown or task["title"]))
+        self._sync_open_tasks()
+        if not self.session.busy:
+            self._flush_task_queue()
+
+    def _flush_task_queue(self, only: str | None = None) -> None:
+        for tid in list(self._task_queue if only is None else [only]):
+            queue = self._task_queue.get(tid)
+            if not queue or self.task_session(tid).busy or tid in self._wrapping:
+                continue
+            message, request = queue.pop(0)
+            if not queue:
+                del self._task_queue[tid]
+            tasks = self.controller.tasks
+            if tasks is None or not tasks.is_open(tid):
+                self._task_queue.pop(tid, None)
+                continue
+            self.controller.begin_turn(request, tid)
+            if not self.task_session(tid).send(message):
+                tasks.active.discard(tid)
+
+    def agents_busy(self) -> bool:
+        return self.session.busy or any(s.busy for s in self.task_sessions.values())
+
+    def agents_idle(self) -> bool:
+        """No agent is working or waiting to start, and every task agent's turn has been wrapped up."""
+        tasks = self.controller.tasks
+        return not self.agents_busy() and not self._task_queue and not self._wrapping \
+            and not (tasks is not None and tasks.turn_active)
+
     def _on_agent_busy(self, busy: bool) -> None:
-        self.tasks_panel.set_busy(busy)
-        self.markup_button.setEnabled(not busy)
+        """The dispatcher's turn started or ended: the tasks it started (or messaged) begin when it ends."""
         if not busy:
-            self.controller.end_turn()
+            self._flush_task_queue()
+        self._on_any_busy()
+
+    def _on_task_busy(self, tid: str, busy: bool) -> None:
+        self.agent.set_busy(busy, tid)
+        if not busy:
+            tasks = self.controller.tasks
+            sess = self.task_sessions.get(tid)
+            if tasks is not None and tasks.task_dir(tid).is_dir():
+                if sess is not None and sess.session_id:
+                    tasks.set_session(tid, sess.session_id)
+                tasks.save_chat(tid, self.agent.saved_entries(tid))
+            self._wrapping.add(tid)
+            self.controller.end_turn(tid, on_done=lambda _r, t=tid: self._wrapped(t))
+        self._on_any_busy()
+
+    def _wrapped(self, tid: str) -> None:
+        self._wrapping.discard(tid)
+        self._flush_task_queue(tid)
+
+    def _on_any_busy(self) -> None:
+        busy = self.agents_busy()
+        self.tasks_panel.set_busy(busy)
+        self.markup_button.setEnabled(not self.session_for_current().busy)
+        self._sync_open_tasks()
         self._update_task_banner()
         self._update_shortcuts()
 
+    def session_for_current(self) -> AgentSession:
+        tid = self.agent.current
+        return self.task_session(tid) if tid else self.session
+
+    def stop_agent(self) -> None:
+        """Stop: the shown conversation's agent (and the turns queued for it)."""
+        tid = self.agent.current
+        if tid:
+            self._task_queue.pop(tid, None)
+        self.session_for_current().stop()
+
+    def _sync_open_tasks(self) -> None:
+        tasks = self.controller.tasks
+        self.agent.set_open_tasks([t for t in (self._task(tid) for tid in (tasks.open_ids if tasks else [])) if t])
+
+    def _on_conversation(self, conv_id: str) -> None:
+        """The user opened a task's conversation: the viewport previews that task (while it is open)."""
+        tasks = self.controller.tasks
+        if conv_id and tasks is not None:
+            self._ensure_chat(conv_id)
+            if tasks.is_open(conv_id) and self.controller.preview_id != conv_id:
+                self.controller.set_preview(conv_id)
+        self.markup_button.setEnabled(not self.session_for_current().busy)
+        self._update_task_banner()
+        self._update_shortcuts()
+
+    def _ensure_chat(self, tid: str) -> None:
+        """A task's saved conversation, loaded the first time it is shown in this session."""
+        tasks = self.controller.tasks
+        if tasks is not None and not self.agent.conversation(tid).entries:
+            self.agent.load_entries(tid, tasks.load_chat(tid))
+
+    def open_conversation(self, tid: str) -> None:
+        """Show a task's conversation (its card at the top) in the Agent dock."""
+        self._ensure_chat(tid)
+        task = self._task(tid)
+        if task is not None:
+            self.agent.show_task(task)
+        self.agent_dock.show()
+        self.agent_dock.raise_()
+        self.agent.show_conversation(tid)
+
+    def _send_to_task(self, title: str, compose, refs: list[dict[str, Any]] | None = None, shown: str | None = None,
+                      task_id: str | None = None) -> bool:
+        """A UI shortcut or a request made from the UI goes straight to a task's agent: ``task_id``, else the
+        shown conversation's open task, else the previewed one, else a new task titled ``title``. ``compose`` makes
+        the message from the task's record."""
+        tasks = self.controller.tasks
+        if tasks is None:
+            return False
+        tid = task_id or self.shortcut_task()
+        if tid is None:
+            try:
+                tid = tasks.start(title, shown or title)["id"]
+            except TaskError as exc:
+                self.statusBar().showMessage(str(exc), 8000)
+                return False
+        self.open_conversation(tid)
+        self.controller.turn_selection[tid] = list(refs or [])
+        self.agent.add_entry("user", shown or title, conv=tid, refs=list(refs or []))
+        return self._send_task(tid, compose(self._task(tid)), shown or title)
+
+    def shortcut_task(self) -> str | None:
+        """The open task a shortcut goes to: the shown conversation's, else the previewed one (None: a new task)."""
+        tasks = self.controller.tasks
+        if tasks is None:
+            return None
+        for tid in (self.agent.current, self.controller.preview_id):
+            if tid and tasks.is_open(tid):
+                return tid
+        return None
+
     # ------------------------------------------------------------------ tasks
     def _open_task(self) -> dict[str, Any] | None:
+        """The open task the banner is about: the previewed one, else the shown conversation's, else the newest."""
         tasks = self.controller.tasks
-        if tasks is None or tasks.open_id is None:
+        if tasks is None:
             return None
-        try:
-            return tasks.public(tasks.get(tasks.open_id))
-        except Exception:  # noqa: BLE001 - a task file being rewritten: no note this time
-            return None
+        for tid in (self.controller.preview_id, self.agent.current, tasks.open_id):
+            if tid and tasks.is_open(tid):
+                return self._task(tid)
+        return None
 
     def _task_root(self) -> Path | None:
         service = self.controller.project_service
@@ -1670,14 +1902,20 @@ class MainWindow(QMainWindow):
         self.task_banner_label = QLabel("")
         self.task_banner_label.setObjectName("taskBannerLabel")
         self.task_preview_button = QToolButton(objectName="taskPreviewToggle")
-        self.task_preview_button.clicked.connect(lambda: self.controller.set_preview(not self.controller.previewing))
+        self.task_preview_button.clicked.connect(self._toggle_preview)
         self.task_review_button = QToolButton(text="Review", objectName="taskReview")
-        self.task_review_button.clicked.connect(lambda: self.task_action("chat", self.controller.tasks.open_id or ""))
+        self.task_review_button.clicked.connect(lambda: self.task_action("chat", (self._open_task() or {}).get("id", "")))
         layout.addWidget(self.task_banner_label, 1)
         layout.addWidget(self.task_preview_button)
         layout.addWidget(self.task_review_button)
         bar.hide()
         return bar
+
+    def _toggle_preview(self) -> None:
+        if self.controller.previewing:
+            self.controller.set_preview(None)
+        elif (task := self._open_task()) is not None:
+            self.task_action("preview", task["id"])
 
     def _update_task_banner(self) -> None:
         task = self._open_task()
@@ -1685,12 +1923,16 @@ class MainWindow(QMainWindow):
             self.task_banner.hide()
             return
         previewing = self.controller.previewing
-        what = {"open": "the agent is staging it", "proposed": "waiting for your review", "blocked": "waiting for a fix",
+        tasks = self.controller.tasks
+        others = len(tasks.open_ids) - 1 if tasks else 0
+        what = {"open": "its agent is staging it", "proposed": "waiting for your review", "blocked": "waiting for a fix",
                 "changes": "you asked for changes"}.get(task["status"], task["status"])
         if previewing:
             text = f"<b>Previewing {task['id']}</b> · {html_escape(task['title'])} · not applied ({what})"
         else:
             text = f"<b>{task['id']}</b> is open · {html_escape(task['title'])} · {what}"
+        if others > 0:
+            text += f" · {others} more open"
         self.task_banner_label.setText(text)
         self.task_preview_button.setText("Show project" if previewing else f"Preview {task['id']}")
         self.task_banner.setProperty("previewing", previewing)
@@ -1699,6 +1941,13 @@ class MainWindow(QMainWindow):
         self.task_banner.show()
 
     def _on_preview_changed(self, on: bool) -> None:
+        tid = self.controller.preview_id
+        if on and tid and self.agent.current != tid:  # previewing a task shows its agent's conversation
+            self._ensure_chat(tid)
+            task = self._task(tid)
+            if task is not None:
+                self.agent.show_task(task)
+            self.agent.show_conversation(tid)
         self._update_task_banner()
         self._refresh_history()
         self.statusBar().showMessage("Showing the task's staged project: edits here join the task" if on else
@@ -1711,11 +1960,16 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Reverted to {task['id']} as one step (Ctrl+Z undoes it)", 8000)
             return
         if kind == "discarded":
-            self.agent.entries = [e for e in self.agent.entries
-                                  if not (e["role"] == "task" and e["task"]["id"] == task["id"])]
-            self.agent._render_timer.start()
+            self.agent.drop_conversation(task["id"])
+            sess = self.task_sessions.pop(task["id"], None)
+            if sess is not None:
+                sess.stop()
+                sess.deleteLater()
         else:
             self.agent.show_task(task)
+            if kind == "card" and self.controller.tasks is not None:
+                self.controller.tasks.save_chat(task["id"], self.agent.saved_entries(task["id"]))
+        self._sync_open_tasks()
         if kind in ("rejected", "discarded"):
             self._sync_variant_cards()
         if kind == "applied" and task.get("revisions") and task["revisions"][-1].get("makers"):
@@ -1739,20 +1993,8 @@ class MainWindow(QMainWindow):
         tasks = self.controller.tasks
         if tasks is None or not task_id:
             return
-        if action == "choice":
-            ready, why = self.shortcut_ready()
-            if not ready:
-                self.statusBar().showMessage(why, 8000)
-                return
-            try:
-                tid, rev, index = task_id.split("/")
-                args = {"task": tid, "rev": int(rev), "option": int(index)}
-                choice = tasks.select_review_option(tid, args["rev"], args["option"])
-            except (ValueError, TaskError) as exc:
-                self.statusBar().showMessage(str(exc), 8000)
-                return
-            if not self.send_shortcut(choice["label"], "task_review_choice", args, "task_review"):
-                tasks.review_choice = None
+        if action in ("option", "material", "optdiff"):
+            self.card_action(action, task_id)
         elif action == "approve":
             self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…")
         elif action == "reject":
@@ -1760,23 +2002,56 @@ class MainWindow(QMainWindow):
         elif action == "changes":
             self.request_changes(task_id)
         elif action == "preview":
-            self.controller.set_preview(True)
+            self.controller.set_preview(task_id)
+            self.open_conversation(task_id)
         elif action == "show":
             self.tasks_dock.show()
             self.tasks_dock.raise_()
             self.tasks_panel.select(task_id)
         elif action == "chat":
-            self.agent_dock.show()
-            self.agent_dock.raise_()
-            self.agent.scroll_to_task(task_id)
+            self.open_conversation(task_id)
         elif action == "taskdiff":
             self.show_task_diff(task_id)
         elif action == "revert":
             self.revert_to_task(task_id)
         elif action in ("diff", "markup") and "/" in task_id:
             tid, part = task_id.split("/", 1)
-            then = (lambda: self.mark_up(tid if tasks.open_id == tid else None)) if action == "markup" else None
+            then = (lambda: self.mark_up(tid if tasks.is_open(tid) else None)) if action == "markup" else None
             self.show_part_diff(part, task=tid, then=then)
+
+    def card_action(self, action: str, ref: str) -> None:
+        """A click on a task agent's card (``ref`` is ``T-n/part/k``): View diff opens that option's diff in the
+        viewport; Use (an option) and a material are shortcuts to the task's agent (Gusset has no manual edits)."""
+        tasks = self.controller.tasks
+        try:
+            tid, part, index = ref.rsplit("/", 2)
+            k = int(index)
+            task = tasks.get(tid)
+        except (ValueError, TaskError, AttributeError) as exc:
+            self.statusBar().showMessage(str(exc), 8000)
+            return
+        cards = task.get("cards") or {}
+        if action == "optdiff":
+            try:
+                spec = tasks.option_spec(tid, part, k)
+            except TaskError as exc:
+                self.statusBar().showMessage(str(exc), 8000)
+                return
+            label = cards["parts"][part]["options"][k]["label"]
+            title = (f"<b>Option {chr(65 + k)} · {html_escape(part)}</b> · {html_escape(label)} · {tid}: "
+                     + ("new part" if spec.get("additions_only") else "as drawn → this option"))
+            self._enter_diff({"part": part, "task": tid, "rev": None, "a": None, "b": None, "scope": "part",
+                              "option": k}, spec, title, [])
+            return
+        if action == "option":
+            opt = ((cards.get("parts") or {}).get(part) or {}).get("options", [])[k]
+            self.send_shortcut(f"Use option {chr(65 + k)} for {part}: {opt['label']}", "use_part_option",
+                               {"part": part, "option": k}, "part_option", task_id=tid)
+        elif action == "material":
+            row = next(r for r in (cards.get("ready") or {}).get("parts", []) if r["part"] == part)
+            material = row["materials"][k]["material"]
+            self.send_shortcut(f"Make {part} from {material}", "set_material", {"part": part, "material": material},
+                               "material", task_id=tid)
 
     def highlight_parts(self, label: str, names: list[str]) -> None:
         """A row of the Tasks tab was clicked: highlight every part, component and instance it touched."""
@@ -1805,8 +2080,8 @@ class MainWindow(QMainWindow):
         tasks = self.controller.tasks
         if tasks is None:
             return
-        if self.session.busy:
-            self.statusBar().showMessage("The agent is working; revert when it is done", 6000)
+        if self.agents_busy():
+            self.statusBar().showMessage("An agent is working; revert when it is done", 6000)
             return
         try:
             if tasks.open_id is not None:
@@ -1848,11 +2123,11 @@ class MainWindow(QMainWindow):
     def request_changes(self, task_id: str) -> None:
         """Request changes on a proposed task: preview it, then mark up the view and send the marks and
         the note to the agent, which revises the task."""
-        if self.session.busy:
-            self.statusBar().showMessage("The agent is working; request changes when its turn ends", 6000)
+        if self.task_session(task_id).busy:
+            self.statusBar().showMessage(f"{task_id}'s agent is working; request changes when its turn ends", 6000)
             return
-        if not self.controller.previewing:
-            self.controller.set_preview(True)
+        if self.controller.preview_id != task_id:
+            self.controller.set_preview(task_id)
             QTimer.singleShot(250, lambda: self.mark_up(task_id))
             return
         self.mark_up(task_id)
@@ -1865,10 +2140,10 @@ class MainWindow(QMainWindow):
 
         from .markup import MarkupDialog, sample_points
 
-        if self.viewer.core is None or self.session.busy:
-            return None
         tasks = self.controller.tasks
-        task_id = task_id or (tasks.open_id if tasks else None)
+        task_id = task_id or self.shortcut_task()
+        if self.viewer.core is None or (self.task_session(task_id) if task_id else self.session).busy:
+            return None
         png, _ratio = self.viewer.frame_png()
         if task_id:
             title, intro, send = (f"Request changes on {task_id}", "Circle, point or draw on the staged part; give each "
@@ -1887,16 +2162,22 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001 - the task closed meanwhile
             self.statusBar().showMessage(str(exc), 8000)
             return None
-        task = self._open_task() if task_id else None
+        task = self._task(task_id) if task_id else None
         message = compose_feedback(feedback or data, task)
         shown = (f"Changes requested on {task_id}" if task_id else "Marked up the view") + (
             f": {data['note']}" if data["note"] else "")
         marks = ", ".join(f"{m['label']} {m.get('note') or m['kind']}" for m in data["marks"])
-        self.agent.add_entry("user", shown + (f"\n[marks] {marks}" if marks else ""))
+        entry = shown + (f"\n[marks] {marks}" if marks else "")
         if task is not None:
-            self.agent.show_task(task)
+            self.open_conversation(task["id"])
+            self.agent.add_entry("user", entry, conv=task["id"])
             self._refresh_tasks(select=task["id"])
-        self._send(message, data["note"] or shown)
+            self._send_task(task["id"], message, data["note"] or shown)
+        else:
+            self.agent.show_conversation("")
+            self.agent.add_entry("user", entry, conv="")
+            self._dispatch_message, self._dispatch_shown = message, (entry, [])
+            self._send(message, data["note"] or shown)
         return feedback
 
     # ------------------------------------------------------------------ diff
@@ -1939,9 +2220,9 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001 - an old task without a diff
                 self.statusBar().showMessage(str(exc), 8000)
                 return
-            open_task = status in OPEN and tasks.open_id == task
-            if open_task and not self.controller.previewing:
-                self.controller.set_preview(True)
+            open_task = status in OPEN and tasks.is_open(task)
+            if open_task and self.controller.preview_id != task:
+                self.controller.set_preview(task)
             what = "the project → staged" if open_task else "before → after"
             title = (f"<b>New part · {html_escape(part)}</b> · {task} rev {spec.get('rev')}"
                      if spec.get("additions_only") else
@@ -1981,9 +2262,9 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001 - a task with nothing proposed
             self.statusBar().showMessage(str(exc), 8000)
             return
-        open_task = status in OPEN and tasks.open_id == task
-        if open_task and not self.controller.previewing:
-            self.controller.set_preview(True)
+        open_task = status in OPEN and tasks.is_open(task)
+        if open_task and self.controller.preview_id != task:
+            self.controller.set_preview(task)
         n = len(spec["parts"])
         extra = sum(1 for g in spec["groups"] if g.get("part") == "assembly")
         label = "Additions · " if spec["additions_only"] else "Diff "
@@ -2075,6 +2356,11 @@ class MainWindow(QMainWindow):
             browser.shutdown()
         self.animator.stop()
         self.session.stop()
+        tasks = self.controller.tasks
+        for tid, sess in self.task_sessions.items():
+            sess.stop()
+            if tasks is not None and tasks.task_dir(tid).is_dir():
+                tasks.save_chat(tid, self.agent.saved_entries(tid))
         self.viewer.release()
         self.controller.shutdown()
         super().closeEvent(event)

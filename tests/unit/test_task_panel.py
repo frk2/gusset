@@ -33,7 +33,7 @@ def test_task_parts_and_revert_rows():
     assert row["id"] == "step-4" and row["title"] == "Reverted to T-1" and row["parts"] == ["bracket"]
 
 
-def test_new_part_report_keeps_errors_not_comparison_chrome(tmp_path):
+def test_brief_card_keeps_errors_not_comparison_chrome(tmp_path):
     part = {
         "name": "imported", "status": "added",
         "after": {"ok": True, "tag": "TUBE", "dfm": {"errors": 1, "warnings": 0}},
@@ -48,6 +48,23 @@ def test_new_part_report_keeps_errors_not_comparison_chrome(tmp_path):
     task = {"id": "T-1", "title": "Import STEP", "status": "blocked", "revisions": [rev]}
     card = task_card_html(task, tmp_path, buttons=lambda _, actions: " | ".join(label for _, label in actions))
     assert "No tooling for this bend" in card and "Cannot be approved" in card
-    assert "Approve" not in card and "Change | Reject | View additions" in card
-    assert card.count("<img ") == 1 and "View part" in card
+    assert "Approve" not in card and "Change | Reject | View additions | Preview" in card
+    assert card.count("<img ") == 1 and "DFM 1 error(s)" in card
     assert "before" not in card and "?" not in card and "Unexplained" not in card
+
+
+def test_brief_card_lists_each_part_process_material_maker_and_joins(tmp_path):
+    rev = {"rev": 1, "images": {"plate": {"after": "plate.png"}},
+           "parts": [{"name": "plate", "status": "added", "kind": "part",
+                      "after": {"ok": True, "process": "sheet_metal", "material": "5052-H32", "maker": "oshcut",
+                                "dfm": {"errors": 0}},
+                      "changes": [{"n": 1, "what": "New plate", "why": "Holds the motor"}]},
+                     {"name": "screw_1", "status": "added", "kind": "component", "after": {"ok": True}}],
+           "joins": [{"a": "plate", "b": "base", "how": "fastened, 4 x M5"}, {"a": "screw_1", "b": None,
+                                                                             "how": "not joined yet"}],
+           "checks": {}, "errors": []}
+    task = {"id": "T-2", "title": "Motor plate", "status": "proposed", "revisions": [rev]}
+    card = task_card_html(task, tmp_path, buttons=lambda _, actions: " | ".join(label for _, label in actions))
+    assert "Sheet metal · 5052-H32 · OSH Cut" in card and "Holds the motor" in card and "bought" in card
+    assert "plate ↔ base: fastened, 4 x M5" in card and "Not joined yet</b> · screw_1" in card
+    assert "Approve | Change | Reject | View additions | Preview" in card

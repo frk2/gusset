@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .prompt import SYSTEM_PROMPT
+from .prompt import DISPATCHER_PROMPT, SYSTEM_PROMPT
 
 # Gusset's built-in skills (gusset:gusset-task), a Claude Code plugin loaded with --plugin-dir for each turn
 PLUGIN_DIR = Path(__file__).resolve().parent / "plugin"
@@ -196,13 +196,15 @@ def setup_help(status: CliStatus) -> dict[str, Any]:
     return {"state": "ok", "title": status.message, "steps": [], "links": [], "note": ""}
 
 
-def mcp_config(project_root: Path, control_env: dict[str, str]) -> dict[str, Any]:
+def mcp_config(project_root: Path, control_env: dict[str, str], agent: str | None = None) -> dict[str, Any]:
     """The ``--mcp-config`` the CLI loads: Gusset's MCP server, started by this Python or, in an
     installed build, by the build's own console executable (``runtime.module_command``). Its environment
     is a Gusset child's (``runtime.child_env``): from a checkout ``src`` is on ``PYTHONPATH``, so the server
     imports this Gusset even where Gusset is not installed in the environment (the CLI passes only this
-    ``env`` and a few basics such as ``PATH`` to the server)."""
+    ``env`` and a few basics such as ``PATH`` to the server). ``agent`` ("dispatcher" or a task's id) tells the
+    server which tools to offer and the app whose task each call is for."""
     from ..runtime import child_env, module_command
+    from .control import ENV_AGENT
 
     command, *args = module_command("gusset.agent.mcp_server")
     return {
@@ -211,16 +213,19 @@ def mcp_config(project_root: Path, control_env: dict[str, str]) -> dict[str, Any
                 "type": "stdio",
                 "command": command,
                 "args": args,
-                "env": {**child_env({}), "GUSSET_PROJECT": str(project_root), **control_env},
+                "env": {**child_env({}), "GUSSET_PROJECT": str(project_root), **control_env,
+                        **({ENV_AGENT: agent} if agent else {})},
             }
         }
     }
 
 
 def turn_args(
-    mcp_config_path: Path, session_id: str | None, model: str | None = None, effort: str | None = None
+    mcp_config_path: Path, session_id: str | None, model: str | None = None, effort: str | None = None,
+    dispatcher: bool = False,
 ) -> list[str]:
-    """Arguments for one headless turn; the prompt goes to stdin."""
+    """Arguments for one headless turn; the prompt goes to stdin. The dispatcher gets its own system prompt and no
+    WebSearch (a task agent researches)."""
     args = [
         "-p",
         "--output-format",
@@ -234,15 +239,15 @@ def turn_args(
         str(PLUGIN_DIR),
         "--tools",  # no built-in tool but Skill (Gusset's own skills) and WebSearch (finding a maker's site)
         "Skill",
-        "WebSearch",
+        *([] if dispatcher else ["WebSearch"]),
         "--allowedTools",
         "mcp__gusset",
         "Skill",
-        "WebSearch",
+        *([] if dispatcher else ["WebSearch"]),
         "--permission-mode",
         "dontAsk",
         "--append-system-prompt",
-        SYSTEM_PROMPT,
+        DISPATCHER_PROMPT if dispatcher else SYSTEM_PROMPT,
     ]
     if model:
         args += ["--model", model]

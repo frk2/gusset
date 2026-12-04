@@ -22,6 +22,8 @@ class StockSource:
     maker: ClassVar[str] = ""
     # conditional requests (ETag / Last-Modified) are sent where the source supports them
     conditional: ClassVar[bool] = False
+    # Bump when the same upstream bytes must be re-converted into a different local stock file.
+    cache_version: ClassVar[int] = 1
 
     @property
     def name(self) -> str:

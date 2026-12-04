@@ -5,5 +5,9 @@
    "bending_specs": {"max_bend_length": "40", "min_flange_length_after_bend": "0.3", "die_width": "0.5", "effective_bend_radius": "0.04", "max_bend_angle": "130", "k_factor": "0.42"}},
   {"sku": "CRS-059", "name": "A36/1008 Mild Steel", "general_specs": {"thickness": "0.059"},
    "cutting_specs": {"min_hole_size": "0.02", "min_hole_to_edge": "0.025"},
-   "bending_specs": {"max_bend_length": "40", "min_flange_length_after_bend": "0.3", "die_width": "0.5", "effective_bend_radius": "0.06", "max_bend_angle": "130", "k_factor": "0.40"}}
+   "bending_specs": {"max_bend_length": "40", "min_flange_length_after_bend": "0.3", "die_width": "0.5", "effective_bend_radius": "0.06", "max_bend_angle": "130", "k_factor": "0.40"}},
+  {"sku": "ACR-118", "name": "Acrylic", "general_specs": {"thickness": "0.118", "thickness_tolerance_positive": "0.006", "thickness_tolerance_negative": "0.003"},
+   "cutting_specs": {"min_hole_size": "0.06", "min_hole_to_edge": "0.08", "max_custom_quote_part_size": "25 x 30"}},
+  {"sku": "PC-150", "name": "Clear Polycarbonate",
+   "bending_specs": {"effective_bend_radius": "0.05", "min_flange_length_after_bend": "0.5", "max_bend_angle": "85", "k_factor": "0.38"}}
  ]}

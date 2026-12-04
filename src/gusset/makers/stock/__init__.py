@@ -199,6 +199,8 @@ def status(maker: str, max_age_days: int | None = None) -> dict[str, Any]:
     out.update(url=src.url, urls=src.urls(), path=str(path), downloadable=True, error=None, updated=None,
                age_days=None, age=None, conditional=src.conditional)
     have = path.is_file()
+    if have and meta.get("cache_version", 1) != src.cache_version:
+        out["cache_outdated"] = True
     if have:
         checked = _parse(meta.get("checked"))
         if checked is None:  # a copy from before the metadata (or written by hand): its file time
@@ -221,7 +223,7 @@ def status(maker: str, max_age_days: int | None = None) -> dict[str, Any]:
         out["state"] = "not downloaded"
     elif out["error"]:
         out["state"] = "failed"
-    elif max_age and out["age_days"] is not None and out["age_days"] > max_age:
+    elif max_age and (out.get("cache_outdated") or out["age_days"] > max_age):
         out["state"] = "stale"
     else:
         out["state"] = "up to date"
@@ -239,8 +241,8 @@ def statuses(max_age_days: int | None = None) -> list[dict[str, Any]]:
 
 
 def due(max_age_days: int | None = None) -> list[str]:
-    """Makers whose stock should be fetched on start: not downloaded, or older than the setting. A failed
-    refresh is tried again at the next start, not before."""
+    """Makers whose stock should be fetched on start: not downloaded, or stale by age or converter version.
+    A failed refresh is tried again at the next start if it is still due."""
     out = []
     for st in statuses(max_age_days):
         if not st.get("downloadable"):
@@ -249,7 +251,7 @@ def due(max_age_days: int | None = None) -> list[str]:
             out.append(st["maker"])
         elif st["state"] == "failed":
             max_age = settings()["max_age_days"] if max_age_days is None else max_age_days
-            if max_age and st.get("age_days") is not None and st["age_days"] > max_age:
+            if max_age and (st.get("cache_outdated") or st["age_days"] > max_age):
                 out.append(st["maker"])
     return out
 
@@ -293,12 +295,13 @@ def refresh(maker: str) -> dict[str, Any]:
         meta = read_meta(maker)
         had = path.is_file()
         old = path.read_text(encoding="utf-8") if had else None
-        http = Http(validators=dict(meta.get("validators", {})) if had and src.conditional else {})
+        use_validators = had and src.conditional and meta.get("cache_version", 1) == src.cache_version
+        http = Http(validators=dict(meta.get("validators", {})) if use_validators else {})
         now = _now().isoformat()
         try:
             text = src.fetch(http)
-            if text is None and not had:
-                raise StockError(f"{src.title} answered 304 Not Modified, but there is no copy here")
+            if text is None and not use_validators:
+                raise StockError(f"{src.title} answered 304 Not Modified, but there is no current copy here")
             if text is not None:
                 try:
                     doc = tomllib.loads(text)
@@ -323,11 +326,11 @@ def refresh(maker: str) -> dict[str, Any]:
             _write_atomic(path, text)
             result, changed = "downloaded", True
         meta.update(checked=now, attempted=now, error=None, error_at=None, url=src.url, requests=http.requests,
-                    result=result)
+                    result=result, cache_version=src.cache_version)
         if changed:
             meta["downloaded"] = now
         if src.conditional:
-            meta["validators"] = {**meta.get("validators", {}), **http.seen}
+            meta["validators"] = {**http.validators, **http.seen}
         _write_meta(maker, meta)
         data.clear_caches()
         return {**_safe_status(maker), "result": result, "first": not had, "changed": changed,

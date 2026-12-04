@@ -37,7 +37,9 @@ Steps (each one a pytest group or a direct check):
               checkout); Get quote exports; no code but the stock client and live.request() reaches a maker,
               and that one refuses every host but the loopback offline
   stock       every maker's stock downloaded from a local stand-in of its public source (never the maker):
-              Fabworks sheet and tube plus SendCutSend from synthetic feeds; first download, 304 Not Modified,
+              Fabworks sheet and tube plus SendCutSend metal and non-metal sheet from synthetic feeds;
+              flat-sheet build and quote-file export, bendability, and migration from the old metals-only
+              cache even when the feeds are unchanged; first download, 304 Not Modified,
               an unchanged source, the stale refresh on start (the age is a
               setting), offline and broken sources keeping the last good copy, the parsers failing loudly, the
               agent's refresh policy, the CLI, Settings ▸ Manufacturers ▸ Stock states, the Process / DFM

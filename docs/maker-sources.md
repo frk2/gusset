@@ -1,6 +1,38 @@
-# Fabworks and TraceFrame sources
+# Maker sources
 
 Public sources checked on **2026-12-03**. No account, upload, or order was used.
+
+## SendCutSend
+
+- The [materials catalog](https://sendcutsend.com/materials/), [sheet cutting services](https://sendcutsend.com/services/sheet-cutting/)
+  and [sizing chart](https://sendcutsend.com/materials/min-max/) confirm flat sheet and plate cutting by
+  laser, waterjet and CNC router. Gusset uses `SheetMetal` for these uniform-thickness parts. The
+  [cutting-method FAQ](https://sendcutsend.com/faq/can-you-use-a-different-cutting-method-for-my-parts/)
+  explains that SendCutSend chooses the method by stock, so Gusset reports it per SKU rather than making it a choice.
+- The [agent index](https://sendcutsend.com/llms.txt) links the [ordering catalog](https://app.sendcutsend.com/sendcutsend-catalog.json)
+  and [engineering specs](https://app.sendcutsend.com/sendcutsend-specs.json). Both feeds were generated
+  on **2026-12-01** and agreed on 181 sheet/plate SKUs and one 6061 billet. The converter previously loaded
+  the 92 metal sheets. It now also loads 46 plastic, 21 composite, 12 rubber/gasket and 10 wood/board SKUs.
+  Those counts describe the checked feeds, not fixed lists. Colors/finishes with distinct names stay distinct.
+- New **flat-sheet** materials in those feeds are ABS, acrylic, Delrin, HDPE, Mylar, polycarbonate,
+  polyethylene foam, polypropylene and UHMW (plastics), ACM, carbon fiber, G10/FR4 and linen phenolic
+  (composites), Baltic birch plywood, chipboard, hardboard and MDF (wood/board), and rubberized cork,
+  Garlock BLUE-GARD, neoprene, fabric-reinforced neoprene, nitrile/Buna-N, VHB tape and Viton/FKM
+  (rubber/gasket/adhesive). The specs supply thickness tolerances, minimum hole and edge distances,
+  and maximum custom-quote sizes. The ordering feed says which gauges can be bent, tapped or
+  countersunk. Six black and clear polycarbonate SKUs also support [bending](https://sendcutsend.com/faq/what-to-know-about-bending-polycarbonate/).
+  Gusset reads their bend tooling and maximum angle, but does not check the vendor's minimum bend angle,
+  CNC router inside corners, or minimum part size. It does not import the feed's mechanical properties for simulation.
+- **Machined:** [CNC guidelines](https://sendcutsend.com/guidelines/cnc-machining/) and the
+  [6061 billet page](https://sendcutsend.com/materials/cnc/6061-aluminum/) confirm 6061-T6 is still
+  the only billet offered, with the already-modeled 0.5 × 0.5 × 0.5 to 7 × 7 × 12 inch envelope.
+  **Tube / turning:** neither is listed as orderable in the public stock feed. A cached pricing page
+  pictured Docol steel tube, but the [tube FAQ](https://sendcutsend.com/faq/do-you-cut-tubing-or-piping/)
+  lists laser tube cutting as a waitlist and publishes no stock data for it. The
+  [CNC service page](https://sendcutsend.com/services/cnc-machining/) lists turning as coming soon.
+- The feed host's [robots file](https://app.sendcutsend.com/robots.txt) allows both JSON endpoints.
+  The catalog and specs are downloaded at runtime only. In line with the
+  [terms](https://sendcutsend.com/terms-of-service/), Gusset does not ship a copy or automate orders.
 
 ## Fabworks
 

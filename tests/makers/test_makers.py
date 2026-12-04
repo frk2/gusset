@@ -110,7 +110,16 @@ def test_sendcutsend_catalog_converts(tmp_path, monkeypatch):
         assert lim["max_bend_length"] == pytest.approx(1016.0) and lim["hole_to_edge"] == pytest.approx(0.635)
         assert data.sheet_limits("1008 CRS", 1.5, "sendcutsend")["gauge"]["id"] == "CRS-059"
         assert data.maker_stock_source("sendcutsend")["fetched"] == "2026-01-02"
-        assert "Acrylic" not in text  # metals only
+        lim = data.sheet_limits("SendCutSend Acrylic", 3.1, "sendcutsend")
+        assert lim["gauge"]["id"] == "ACR-118" and not lim["bendable"]
+        assert lim["gauge"]["tol"] == [0.1524, 0.0762]
+        assert lim["min_hole"] == 1.524 and lim["hole_to_edge"] == 2.032
+        assert lim["max_blank"] == (762.0, 635.0)
+        assert not data.sheet_limits("SendCutSend Acrylic", 2.9, "sendcutsend")["gauge"]
+        assert data.sheet_limits("SendCutSend Black Acrylic", 2.9972, "sendcutsend")["gauge"]["id"] == "ACR-BK-118"
+        pom = data.sheet_limits("Delrin", 5.08, "sendcutsend")["gauge"]
+        assert pom["id"] == "POM-200" and pom["tap"] and pom["countersink"] and not pom["bend"]
+        assert "ALU-BLOCK" not in text  # billet must not become a sheet row
     finally:
         monkeypatch.undo()
         data.clear_caches()

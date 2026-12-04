@@ -479,7 +479,7 @@ class ViewerCore:
                             captions=captions)
         if task:
             self._diff_weld_placements(spec, mode)
-        self._draw_diff_welds()
+        self._draw_diff_welds(box)
         for pin in spec.get("pins") or [] if task else []:
             self._pin(pin, gp_Trsf(), captions)
         self.diff_box = None if box.IsVoid() else box
@@ -896,7 +896,7 @@ class ViewerCore:
                     where = mul(body, from_list(w["anchor"]).Inverted(), where)
                 self.diff_welds.append((w, where, ghost))
 
-    def _draw_diff_welds(self) -> None:
+    def _draw_diff_welds(self, box=None) -> None:
         from .cosmetics import weld_presentations
 
         for ais in self.diff_weld_ais:
@@ -912,6 +912,8 @@ class ViewerCore:
                 continue
             for ais in shown:
                 ais.SetLocalTransformation(where)
+                if box is not None:
+                    ais.GetTriangulation().MinMax(box, where)
                 self.context.Display(ais, 0, -1, False)
                 if ghost:
                     self.context.SetTransparency(ais, 0.45, False)

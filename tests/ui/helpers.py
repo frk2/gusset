@@ -94,8 +94,8 @@ def run_agent(qtbot, window, action, timeout: int = 120000) -> None:
 
 
 def chat_text(window) -> str:
-    """What the Agent panel shows: the pinned task card and the shown conversation."""
-    return window.agent.pinned.toPlainText() + "\n" + window.agent.transcript.toPlainText()
+    """What the Agent panel shows: the shown conversation, its task card at the top."""
+    return window.agent.transcript.toPlainText()
 
 
 def send_text(qtbot, window, text: str, timeout: int = 120000) -> None:

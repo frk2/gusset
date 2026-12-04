@@ -89,6 +89,8 @@ QTextBrowser#transcript { background: $agent_bg; border: 0; }
 QFrame#inputBox { background: $surface; border: 1px solid $accent; border-radius: 8px; }
 QPlainTextEdit#agentInput { background: $surface; border: 0; }
 QLabel#agentOptionLabel { background: transparent; color: $mute; font-size: 11px; }
+QToolButton#agentModelButton { background: transparent; border: 0; color: $mute; font-size: 11px; padding: 3px 4px; }
+QToolButton#agentModelButton:hover, QToolButton#agentModelButton:checked { color: $accent; }
 QFrame#inputBox QComboBox:disabled { color: $disabled; }
 QToolButton#chip { border: 1px solid $accent; color: $accent; background: $accent_tint; border-radius: 9px;
                    padding: 1px 8px; font-size: 11px; }
@@ -1827,7 +1829,7 @@ class MainWindow(QMainWindow):
             self.agent.load_entries(tid, tasks.load_chat(tid))
 
     def open_conversation(self, tid: str) -> None:
-        """Show a task's conversation (its card pinned at the top) in the Agent dock."""
+        """Show a task's conversation (its card at the top) in the Agent dock."""
         self._ensure_chat(tid)
         task = self._task(tid)
         if task is not None:

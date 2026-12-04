@@ -1,7 +1,7 @@
 """A task's report: before/after pictures of each changed part and the card in the chat.
 
 ``ReportRenderer`` draws each part alone, before and after, with one camera for both, in a hidden
-OCCT view. ``task_card_html`` is the brief task card pinned at the top of the task's conversation (and in the Tasks
+OCCT view. ``task_card_html`` is the brief task card at the top of the task's conversation (and in the Tasks
 tab): each part's picture, process, material and maker, how the parts are joined, and the review buttons.
 ``part_card_html`` and ``ready_card_html`` are the task agent's cards in its conversation: one per part that needs
 a change, with each option's preview, and one for the parts that need none, with their material choices.
@@ -333,7 +333,7 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
 def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy: bool = False,
                    rev_index: int = -1, history: bool = False, *,
                    buttons: Callable[[str, list[tuple[str, str]]], str]) -> str:
-    """The task's card, pinned at the top of its conversation: its latest revision (or ``rev_index``), brief, with
+    """The task's card, at the top of its conversation: its latest revision (or ``rev_index``), brief, with
     the review buttons while it waits for the user; ``history`` adds the request and the earlier revisions (the
     Tasks tab)."""
     status = task["status"]

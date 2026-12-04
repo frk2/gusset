@@ -93,11 +93,11 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     # the import went straight to a task agent (no main agent turn), whose conversation shows
     assert w.agent.current == task["id"] and read_log(fake_cli)[-1]["agent"] == task["id"]
     qtbot.waitUntil(lambda: names <= w.tree.instance_rows.keys() and "Suggested 6061-T6" in chat_text(w)
-                    and "approve" in review_buttons(w.agent.pinned), timeout=30000)
+                    and "approve" in review_buttons(w.agent.transcript), timeout=30000)
     rev = task["revisions"][-1]
     assert rev["images"].keys() == names
     assert all(set(images) == {"after"} for images in rev["images"].values())
-    text = w.agent.pinned.toPlainText()
+    text = w.agent.transcript.toPlainText()
     assert "before" not in text.lower() and "?" not in text and "Unexplained" not in text
     assert "Sheet metal · 5052-H32 · OSH Cut" in text and "Turned · 6061-T6 · Homegrown" in text
     assert {p["after"]["dfm"]["errors"] for p in rev["parts"]} == {0}
@@ -117,7 +117,7 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     assert not any(c["is_error"] for c in calls)
     assert all(p["changes"][0]["why"] for p in calls[-1]["result"]["parts"])
 
-    additions = review_buttons(w.agent.pinned)["taskdiff"]
+    additions = review_buttons(w.agent.transcript)["taskdiff"]
     assert additions.text() == "View additions"
     additions.click()
     assert w.diff["scope"] == "task" and w.diff["mode"] == "after"
@@ -194,7 +194,7 @@ def test_a_part_that_needs_a_change_gets_a_card_with_its_options(qtbot, plate_pr
     staged = tasks.sandbox_root(tid) / "parts"
     code = staged / "machined_block.py"
     assert "round_corners" in code.read_text() and not (plate_project / "parts/machined_block.step").exists()
-    qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent.pinned), timeout=10000)
+    qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent.transcript), timeout=10000)
     convo = w.agent.transcript.toPlainText()
     assert "machined_block" in convo and "A · Round the sharp corners" in convo and "· staged" in convo
     assert "B · Keep as drawn" in convo and "DFM 2 error(s)" in convo
@@ -217,8 +217,8 @@ def test_a_part_that_needs_a_change_gets_a_card_with_its_options(qtbot, plate_pr
         assert "round_corners" not in code.read_text()
         qtbot.waitUntil(lambda: tasks.get(tid)["status"] == "blocked", timeout=30000)
         assert [o["staged"] for o in tasks.get(tid)["cards"]["parts"]["machined_block"]["options"]] == [False, True]
-        assert "approve" not in review_buttons(w.agent.pinned)
-        assert "Cannot be approved yet" in w.agent.pinned.toPlainText()
+        assert "approve" not in review_buttons(w.agent.transcript)
+        assert "Cannot be approved yet" in w.agent.transcript.toPlainText()
         assert (staged / "machined_block.step").read_bytes() == source.read_bytes()  # the STEP is kept as is
     else:
         approve_task(qtbot, w)
@@ -290,7 +290,7 @@ def test_import_made_tube_measures_then_stages(qtbot, plate_project, my_library,
     assert tasks.get(tasks.open_id)["status"] == "proposed", w.agent.transcript_text("*")
     assert not (plate_project / "parts" / "imported_tube.step").exists()
     qtbot.waitUntil(lambda: "imported_tube" in w.tree.instance_rows
-                    and "approve" in review_buttons(w.agent.pinned), timeout=30000)
+                    and "approve" in review_buttons(w.agent.transcript), timeout=30000)
     calls = [c for run in read_log(fake_cli) for c in run.get("tool_calls", [])]
     assert [c["tool"] for c in calls] == ["inspect_step_parts", "import_step_parts", "check_assembly",
                                           "show_ready_parts", "propose_task"]

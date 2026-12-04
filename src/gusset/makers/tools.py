@@ -284,6 +284,44 @@ class MakerToolsMixin:
 
         return repair_options(self, part)
 
+    def try_part(self, part: str, code: str) -> dict[str, Any]:
+        """Build ``code`` as ``part``'s file in a scratch overlay and report the build, its DFM and size: nothing is
+        staged and no history step is written (the place to try code before staging it)."""
+        if not isinstance(code, str) or not code.strip():
+            raise self._error("give the whole part file as code")
+        name = Path(part).stem
+        stage = self.root / ".gusset" / "try" / name
+        shutil.rmtree(stage, ignore_errors=True)
+        (stage / "parts").mkdir(parents=True)
+        (stage / "parts" / f"{name}.py").write_text(code, encoding="utf-8")
+        for f in (self.root / "parts").glob(f"{name}.*"):  # the STEP an imported part reads, next to its file
+            if f.suffix != ".py" and f.is_file():
+                shutil.copy2(f, stage / "parts" / f.name)
+        try:
+            built = self.kernel.build(self.root, parts=[name], components=False, assembly=False, motion=False,
+                                      overlay=stage)
+            item = next((i for i in built["items"] if i["name"] == name), None) or {"ok": False, "error": "no result"}
+        except Exception as exc:  # noqa: BLE001 - a try that does not build reports why
+            item = {"ok": False, "error": str(exc)}
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+            try:
+                self.kernel.drop_overlay(stage)
+            except Exception:  # noqa: BLE001
+                pass
+        out: dict[str, Any] = {"part": name, "ok": bool(item.get("ok")), "staged": False}
+        if not item.get("ok"):
+            out["error"] = str(item.get("error") or "does not build")[:2000]
+            return out
+        out["dfm"] = {k: (item.get("dfm_summary") or {}).get(k, 0) for k in ("errors", "warnings")}
+        out["findings"] = [{"severity": f.get("severity"), "rule": f.get("rule"), "message": f.get("message", "")}
+                           for f in item.get("dfm") or [] if f.get("severity") in ("error", "warning")][:20]
+        metrics = item.get("metrics") or {}
+        out["bbox"] = (metrics.get("bbox") or {}).get("size")
+        out["volume"] = metrics.get("volume")
+        out["faces"] = metrics.get("faces")
+        return out
+
     # ------------------------------------------------------------ added makers
     @property
     def in_task(self) -> bool:

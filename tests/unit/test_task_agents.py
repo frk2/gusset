@@ -63,7 +63,7 @@ def test_set_material_rewrites_only_the_process_material():
     assert 'SheetMetal(material="6061-T6", thickness=2.0)' in out and 'description="plate, 5052-H32"' in out
     with pytest.raises(MakerError, match="no `PART = made"):
         set_material_source("result = None\n", "6061-T6")
-    assert is_mutating("set_material") and not is_mutating("repair_options")
+    assert is_mutating("set_material") and not is_mutating("repair_options") and not is_mutating("try_part")
 
 
 def test_the_dispatcher_reads_and_hands_off_and_task_agents_do_the_rest():

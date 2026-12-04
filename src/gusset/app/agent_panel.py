@@ -1,5 +1,5 @@
-"""Agent panel: the main agent's (dispatcher's) and each task agent's streamed conversation, the task card pinned
-above a task's conversation, selection chips and the message box."""
+"""Agent panel: the main agent's (dispatcher's) and each task agent's streamed conversation (a task's brief card
+opens it), selection chips and the one-line message box."""
 
 from __future__ import annotations
 
@@ -102,7 +102,28 @@ class ChipArea(QWidget):
 
 
 class MessageBox(QPlainTextEdit):
+    """One line high; it grows with what is typed, up to ``MAX_LINES``, then scrolls."""
+
     submitted = Signal()
+    MAX_LINES = 6
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.document().setDocumentMargin(2)
+        self.textChanged.connect(self._fit)
+        self._fit()
+
+    def _fit(self) -> None:
+        lines = max(1, min(self.MAX_LINES, int(self.document().size().height())))  # wrapped lines (plain text)
+        frame = 2 * (self.frameWidth() + int(self.document().documentMargin())) + 4
+        self.setFixedHeight(lines * self.fontMetrics().lineSpacing() + frame)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit()  # wrapping changes with the width
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (
@@ -293,7 +314,7 @@ class Conversation:
 
 class AgentPanel(QWidget):
     """The Agent dock: the dispatcher's conversation (the main agent, with the open tasks listed above it) or a task
-    agent's (its brief task card pinned above it, its part cards in it). ``current`` is the one shown."""
+    agent's (its brief task card at the top, its part cards in it). ``current`` is the one shown."""
 
     sendRequested = Signal(str)
     stopRequested = Signal()
@@ -332,13 +353,6 @@ class AgentPanel(QWidget):
         crumb.addWidget(self.back)
         crumb.addWidget(self.crumb, 1)
 
-        self.pinned = TaskReviewBrowser(objectName="taskPinned")
-        self.pinned.setOpenLinks(False)
-        self.pinned.anchorClicked.connect(self._on_link)
-        self.pinned.reviewAction.connect(self.taskAction)
-        self.pinned.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.pinned.hide()
-
         self.transcript = TaskReviewBrowser(objectName="transcript")
         self.transcript.setOpenLinks(False)  # tool and task links are handled here; others open outside
         self.transcript.anchorClicked.connect(self._on_link)
@@ -350,7 +364,9 @@ class AgentPanel(QWidget):
         self.chip_layout = self.chips.flow
         self.chips.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
-        options = QHBoxLayout()
+        self.options = QWidget(objectName="agentOptions")  # shown by the model button
+        options = QHBoxLayout(self.options)
+        options.setContentsMargins(0, 0, 0, 0)
         self.model_choice = QComboBox(objectName="agentModel", accessibleName="Claude model")
         self.effort_choice = QComboBox(objectName="agentEffort", accessibleName="Claude effort")
         for name, combo, width in (("Model", self.model_choice, 11), ("Effort", self.effort_choice, 7)):
@@ -365,10 +381,16 @@ class AgentPanel(QWidget):
         self.model_choice.currentIndexChanged.connect(self._on_model_choice)
         self.effort_choice.currentIndexChanged.connect(self._emit_turn_options)
 
+        self.options.hide()
+
         self.input = MessageBox()
         self.input.setObjectName("agentInput")
-        self.input.setFixedHeight(76)
         self.input.submitted.connect(self._on_send)
+        self.input.setToolTip("Enter sends, Shift+Enter starts a new line. Select bodies, faces or edges in the "
+                              "view to point at them: they are sent with your message.")
+        self.model_button = QToolButton(objectName="agentModelButton", checkable=True)
+        self.model_button.setToolTip("Model and effort for the next turn")
+        self.model_button.toggled.connect(self.options.setVisible)
         self.send_button = QPushButton("Send")
         self.send_button.setObjectName("sendButton")
         self.send_button.clicked.connect(self._on_send)
@@ -376,16 +398,15 @@ class AgentPanel(QWidget):
         box = QFrame()
         box.setObjectName("inputBox")
         box_layout = QVBoxLayout(box)
-        box_layout.setContentsMargins(8, 6, 8, 6)
+        box_layout.setContentsMargins(8, 4, 6, 4)
         box_layout.setSpacing(4)
         box_layout.addWidget(self.chips)
-        box_layout.addLayout(options)
-        box_layout.addWidget(self.input)
+        box_layout.addWidget(self.options)
         row = QHBoxLayout()
-        self.hint = QLabel("Selections are sent with your message.")
-        self.hint.setStyleSheet(f"color:{MUTE}; font-size:11px")
-        row.addWidget(self.hint, 1)
-        row.addWidget(self.send_button)
+        row.setSpacing(6)
+        row.addWidget(self.input, 1)
+        row.addWidget(self.model_button, 0, Qt.AlignmentFlag.AlignBottom)
+        row.addWidget(self.send_button, 0, Qt.AlignmentFlag.AlignBottom)
         box_layout.addLayout(row)
 
         from .bridge_panels import VariantCards
@@ -398,7 +419,6 @@ class AgentPanel(QWidget):
         layout.addLayout(header)
         layout.addWidget(self.setup)
         layout.addLayout(crumb)
-        layout.addWidget(self.pinned)
         layout.addWidget(self.transcript, 1)
         layout.addWidget(self.variants)
         layout.addWidget(box)
@@ -407,6 +427,7 @@ class AgentPanel(QWidget):
         self._render_timer.timeout.connect(self._render)
         self.set_chips([])
         self._update_header()
+        self._update_turn_options()
 
     # -------------------------------------------------------- conversations
     @property
@@ -452,13 +473,14 @@ class AgentPanel(QWidget):
             title = html.escape(task["title"]) if task else ""
             self.crumb.setText(f"<b>{html.escape(self.current)}</b> · {title} "
                                f'<span style="color:{MUTE}">· its agent\'s conversation</span>')
-            self.input.setPlaceholderText(f"Reply to {self.current}'s agent…  (Enter sends, Shift+Enter for a new line)")
+            self.input.setPlaceholderText(f"Reply to {self.current}'s agent…")
         else:
             n = len(self.open_tasks)
             self.crumb.setText(f"<b>Main agent</b> <span style=\"color:{MUTE}\">· answers and starts a task for each "
                                f"change{f' · {n} open' if n else ''}</span>")
-            self.input.setPlaceholderText("Ask Gusset…  (Enter sends, Shift+Enter for a new line)")
-        self._render_pinned()
+            self.input.setPlaceholderText("Ask Gusset…")
+        if hasattr(self, "_render_timer"):
+            self._render_timer.start()
 
     def set_open_tasks(self, tasks: list[dict[str, Any]]) -> None:
         """The open tasks the dispatcher's conversation lists above it (newest first)."""
@@ -467,7 +489,9 @@ class AgentPanel(QWidget):
             self.tasks[t["id"]] = t
         self._update_header()
 
-    def _pinned_html(self, width: int) -> str:
+    def _top_html(self, width: int) -> str:
+        """What opens the shown conversation: a task's brief card, or the dispatcher's list of open tasks. It
+        scrolls with the conversation, so the conversation keeps the panel's height."""
         from .task_report import STATUS_COLOR, STATUS_TEXT, task_card_html
 
         if self.current:
@@ -475,7 +499,7 @@ class AgentPanel(QWidget):
             if task is None or self.task_root is None:
                 return ""
             return task_card_html(task, self.task_root / task["id"], width, busy=self.convs[self.current].busy,
-                                  buttons=self.pinned.review_buttons)
+                                  buttons=self.transcript.review_buttons)
         rows = []
         for t in self.open_tasks:
             conv = self.convs.get(t["id"])
@@ -489,21 +513,8 @@ class AgentPanel(QWidget):
                         "</span></td></tr>")
         if not rows:
             return ""
-        return (f'<table width="100%" cellspacing="0" cellpadding="4" style="border:1px solid {BORDER}">'
-                + "".join(rows) + "</table>")
-
-    def _render_pinned(self) -> None:
-        width = max(160, self.transcript.viewport().width() - 24)
-        body = self._pinned_html(width)
-        if not body:
-            self.pinned.set_report_html("")
-            self.pinned.hide()
-            return
-        self.pinned.show()
-        self.pinned.set_report_html(body)
-        self.pinned.document().setTextWidth(self.pinned.viewport().width())
-        need = int(self.pinned.document().size().height()) + 6
-        self.pinned.setFixedHeight(max(40, min(need, int(self.height() * 0.45) or need)))
+        return (f'<table width="100%" cellspacing="0" cellpadding="4" style="border:1px solid {BORDER}; '
+                f'margin-bottom:6px">' + "".join(rows) + "</table>")
 
     # --------------------------------------------------------------- status
     def set_status(self, ok: bool, message: str, help_: dict[str, Any] | None = None) -> None:
@@ -522,8 +533,8 @@ class AgentPanel(QWidget):
         if conv_id == self.current:
             self._update_turn_options()
             self._render_timer.start()  # cards' buttons wait for the turn to end
-        if conv_id == self.current or not self.current:
-            self._render_pinned()
+        if conv_id != self.current and not self.current:
+            self._render_timer.start()  # the dispatcher's list shows which task agents are working
 
     def is_busy(self, conv_id: str | None = None) -> bool:
         return self.conversation(self.current if conv_id is None else conv_id).busy
@@ -555,6 +566,12 @@ class AgentPanel(QWidget):
 
     def _update_turn_options(self) -> None:
         busy = self.conv.busy if hasattr(self, "convs") else False
+        if hasattr(self, "model_button"):
+            model, effort = self.model_choice.currentText(), self.effort_choice.currentText()
+            text = "Default model" if not self.model_choice.currentData() else model
+            if self.effort_choice.currentData():
+                text += f" · {effort}"
+            self.model_button.setText(text + " ▾")
         has_models = self.model_choice.count() > 1
         has_effort = self.effort_choice.count() > 1
         self.model_choice.setEnabled(has_models and not busy)
@@ -574,6 +591,7 @@ class AgentPanel(QWidget):
         self._emit_turn_options()
 
     def _emit_turn_options(self) -> None:
+        self._update_turn_options()
         self.turnOptionsChanged.emit(*self.turn_options())
 
     # ---------------------------------------------------------------- chips
@@ -593,7 +611,6 @@ class AgentPanel(QWidget):
             chip.show()  # a hidden widget has no size hint, and refit() below needs it
         self.chips.setVisible(bool(refs))
         self.chips.refit()
-        self.hint.setText(f"{len(refs)} selected · sent with your message" if refs else "Select bodies, faces or edges to point at them.")
 
     # ----------------------------------------------------------- transcript
     def add_entry(self, role: str, text: str, conv: str | None = None, **extra: Any) -> None:
@@ -604,7 +621,7 @@ class AgentPanel(QWidget):
             self._render_timer.start()
 
     def show_task(self, task: dict[str, Any]) -> None:
-        """A task changed: its card pinned at the top of its conversation shows it, and its agent's part cards in
+        """A task changed: its card at the top of its conversation shows it, and its agent's part cards in
         the conversation show their latest state (a card the agent showed again moves to the end)."""
         self.tasks[task["id"]] = task
         conv = self.conversation(task["id"])
@@ -626,7 +643,7 @@ class AgentPanel(QWidget):
             self._update_header()
             self._render_timer.start()
         elif not self.current:
-            self._render_pinned()
+            self._render_timer.start()
 
     def _on_link(self, url) -> None:
         link = url.toString()
@@ -717,17 +734,15 @@ class AgentPanel(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        if any("|" in e["text"] for e in self.entries if e["role"] == "assistant") or any(
-                e["role"] == "card" for e in self.entries):
-            self._render_timer.start()  # tables become lists (or tables again) at the new width
-        self._render_pinned()
+        self._render_timer.start()  # cards and tables reflow to the new width
 
     def _render(self, *, follow_tail: bool = True, force_tail: bool = False) -> None:
         from PySide6.QtGui import QFontMetrics
 
         fm = QFontMetrics(self.transcript.font())
         width = self.transcript.viewport().width() - 24
-        parts = []
+        top = self._top_html(width)
+        parts = [top] if top else []
         for e in self.entries:
             role, text = e["role"], e["text"]
             if role == "user":
@@ -747,7 +762,7 @@ class AgentPanel(QWidget):
             elif role == "card":
                 parts.append(self._card_html(e, width))
             elif role == "task":
-                continue  # the task's card is pinned above its conversation
+                continue  # the task's card opens its conversation
             elif role == "error":
                 parts.append(f'<div style="color:{ERROR}; margin-top:6px">{html.escape(text).replace(chr(10), "<br>")}</div>')
             else:
@@ -769,8 +784,6 @@ class AgentPanel(QWidget):
         finally:
             if updates_enabled:
                 self.transcript.setUpdatesEnabled(True)
-        if self.current:
-            self._render_pinned()
 
     def _tool_html(self, e: dict[str, Any]) -> str:
         result = e.get("result")

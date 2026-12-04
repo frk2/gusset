@@ -160,8 +160,8 @@ def test_lock_down_to_a_bought_component(qtbot, project, fake_cli, evidence_dir,
     assert "See the blocked card." in w.agent.transcript_text("*")
     task = tasks.get(tasks.open_id)
     assert [(e["part"], e["rule"]) for e in task["revisions"][-1]["errors"]] == [("assembly", "assembly.rigid_join")]
-    qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.pinned), timeout=10000)
-    assert "approve" not in review_buttons(w.agent.pinned)
+    qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.transcript), timeout=10000)
+    assert "approve" not in review_buttons(w.agent.transcript)
     # the preview shows the staged project: a real pump, its joint not held
     qtbot.waitUntil(lambda: "pump" not in w.items, timeout=60000)
     inst = next(i for i in w.assembly["instances"] if i["name"] == "pump")

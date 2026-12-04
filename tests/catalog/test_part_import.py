@@ -337,3 +337,19 @@ def test_step_parts_import_is_all_or_nothing(service, step_files):
     assert not (service.root / "parts" / "cut_plate.py").exists()
     assert (service.root / "assembly.py").read_bytes() == assembly
     assert service.history.steps() == before
+
+
+def test_try_part_builds_code_without_staging_it(service, step_files):
+    """try_part: the agent tries code in a scratch copy (the build error, DFM and size), never through the task."""
+    service.import_part_step(str(step_files["pocket_block"]), "machining", maker="jlccnc", material="6061-T6",
+                             place={})
+    path = service.root / "parts" / "pocket_block.py"
+    code = path.read_text(encoding="utf-8")
+    steps = service.history_summary()["count"]
+    probe = service.try_part("pocket_block", code.replace("result =", 'raise RuntimeError("probe")\nresult ='))
+    assert probe["ok"] is False and "probe" in probe["error"] and probe["staged"] is False
+    same = service.try_part("pocket_block", code)
+    assert same["ok"] and set(same["dfm"]) == {"errors", "warnings"} and len(same["bbox"]) == 3
+    assert path.read_text(encoding="utf-8") == code and service.history_summary()["count"] == steps
+    assert service.results["pocket_block"]["ok"]  # the part as staged still builds from its own file
+    assert not (service.root / ".gusset" / "try" / "pocket_block").exists()

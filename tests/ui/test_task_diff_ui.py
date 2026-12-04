@@ -33,11 +33,11 @@ def test_task_diff_combines_full_notes_with_every_hole_target(qtbot, demo_projec
         {"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5"},
     ]})
     w.agent_dock.raise_()
-    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.pinned), timeout=5000)
+    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.transcript), timeout=5000)
     assert all(w.agent.transcript.viewport().rect().contains(b.geometry())
-               for b in review_buttons(w.agent.pinned).values())
+               for b in review_buttons(w.agent.transcript).values())
     capture_window(w, w.viewer, evidence_dir / "numbered-notes-card.png")
-    qtbot.mouseClick(review_buttons(w.agent.pinned)["taskdiff"], Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(review_buttons(w.agent.transcript)["taskdiff"], Qt.MouseButton.LeftButton)
     capture_window(w, w.viewer, evidence_dir / "numbered-notes-diff.png")
     body = w.viewer.core.diff_spec["bodies"][0]
     assert sorted((p["label"], p["text"]) for p in body["pins"]) == [
@@ -64,7 +64,7 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     rev = task(w)["revisions"][-1]
     assert [(c["pin"], c["text"]) for c in rev["assembly"]["changes"]] == [
         (3, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), (4, "− fastener screw_2 from bracket")]
-    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.pinned), timeout=5000)
+    qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent.transcript), timeout=5000)
     chat = chat_text(w)
     assert "Staged T-1" in chat and "3 shaft_spin: angle 0 → 90°" in chat
     capture_window(w, w.viewer, evidence_dir / "task-diff-report-card.png")

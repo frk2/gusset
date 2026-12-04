@@ -95,7 +95,7 @@ def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, ev
     task = {"id": "T-1", "title": "Check mounting clearance", "status": "proposed",
             "revisions": [{"rev": 1, "parts": [], "files": ["assembly.py"]}]}
     panel.show_task(task)
-    panel.show_conversation("T-1")  # a task agent's conversation: its card pinned above it
+    panel.show_conversation("T-1")  # a task agent's conversation: its card at the top
     assert not panel.new_chat.isVisible() and panel.back.isVisible() and "T-1" in panel.crumb.text()
     panel.add_entry("user", "Check the mounting clearance.")
     panel.set_busy(True, "T-1")
@@ -108,14 +108,15 @@ def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, ev
     qtbot.waitUntil(lambda: "✗ ▸ joint_frames" in transcript())
     assert "… ▸ dfm" in transcript()
     assert "bracket" not in transcript() and "<unknown>" not in transcript()
-    assert set(review_buttons(panel.pinned)) == {"preview"}
+    assert set(review_buttons(panel.transcript)) == {"preview"}
+    assert transcript().lstrip().startswith("T-1 · Check mounting clearance")  # the card opens the conversation
 
     toggle("dfm")
     assert "… ▾ dfm(part='bracket')" in transcript()
     panel.on_event(AgentEvent("tool_result", "No DFM findings.", {"id": "a"}), "T-1")
     panel.on_event(AgentEvent("text_delta", "The bracket is ready."), "T-1")
     panel.set_busy(False, "T-1")
-    qtbot.waitUntil(lambda: "The bracket is ready." in transcript() and "approve" in review_buttons(panel.pinned))
+    qtbot.waitUntil(lambda: "The bracket is ready." in transcript() and "approve" in review_buttons(panel.transcript))
     assert "✓ ▾ dfm(part='bracket')" in transcript()
     assert "No DFM findings." in transcript()
     assert "<unknown>" not in transcript()
@@ -133,15 +134,43 @@ def test_tool_calls_start_collapsed_and_expand_independently(qtbot, tmp_path, ev
     # ‹ Main agent: the dispatcher's conversation lists the open tasks; a click opens one
     panel.set_open_tasks([task])
     panel.back.click()
-    assert panel.current == "" and "T-1 Check mounting clearance" in panel.pinned.toPlainText()
+    assert panel.current == "" and "T-1 Check mounting clearance" in panel.transcript.toPlainText()
     with qtbot.waitSignal(panel.conversationChanged, check_params_cb=lambda conv: conv == "T-1"):
         panel.taskAction.connect(lambda action, tid: panel.show_conversation(tid) if action == "chat" else None)
         panel._on_link(QUrl("task:chat:T-1"))
     with qtbot.waitSignal(panel.taskAction, check_params_cb=lambda action, tid: (action, tid) == ("approve", "T-1")):
-        qtbot.mouseClick(review_buttons(panel.pinned)["approve"], Qt.MouseButton.LeftButton)
+        qtbot.mouseClick(review_buttons(panel.transcript)["approve"], Qt.MouseButton.LeftButton)
 
 
 @pytest.mark.pr_ui
+def test_the_message_box_is_one_line_and_the_model_button_shows_the_choices(qtbot):
+    from gusset.agent.cli import ModelOption
+    from gusset.app.window import STYLE
+
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    panel.setStyleSheet(STYLE)
+    panel.resize(430, 550)
+    panel.show()
+    qtbot.waitExposed(panel)
+    one = panel.input.height()
+    assert one < 2.2 * panel.input.fontMetrics().lineSpacing() and not panel.options.isVisible()
+    assert panel.model_button.text() == "Default model ▾" and panel.send_button.isVisible()
+    assert panel.input.geometry().center().y() == pytest.approx(panel.send_button.geometry().center().y(), abs=6)
+    panel.input.setPlainText("first line\nsecond line\nthird line")
+    assert panel.input.height() > one
+    panel.input.setPlainText("\n".join(map(str, range(20))))
+    assert panel.input.height() < panel.input.fontMetrics().lineSpacing() * (panel.input.MAX_LINES + 1) + 20
+    panel.set_turn_options((ModelOption("claude-fable-5-2", "Fable 5.2", ("low", "medium", "high")),))
+    panel.model_button.click()
+    assert panel.options.isVisible()
+    panel.model_choice.setCurrentIndex(panel.model_choice.findData("claude-fable-5-2"))
+    panel.effort_choice.setCurrentIndex(panel.effort_choice.findData("high"))
+    assert panel.model_button.text() == "Fable 5.2 · High ▾" and panel.turn_options() == ("claude-fable-5-2", "high")
+    panel.model_button.click()
+    assert not panel.options.isVisible()
+
+
 def test_expanding_an_earlier_tool_call_keeps_the_reading_position(qtbot):
     panel = AgentPanel()
     qtbot.addWidget(panel)

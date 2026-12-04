@@ -508,7 +508,10 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   (`tasks/T-n/drawn/`, kept when the part was first staged) and renders before and after. The card marks the
   staged option. **View diff** opens that option's diff in the viewport like a task diff; **Use A** is a shortcut
   for `use_part_option(part, option)`. For sharp machined corners `repair_options(part)` gives Gusset's verified
-  fillet (with an extra setup when one is needed) as an option's code. The parts that need no change share one
+  fillet (with an extra setup when one is needed) as an option's code. The agent tries code it is unsure of with
+  the read-only `try_part(part, code)` (built in a scratch overlay: the build error, DFM and size; nothing staged)
+  and never stages an edit only to test an idea or explore an API: every `edit_part` is a step the user reviews.
+  Decided with Faraz on 2026-12-03, after a live swingarm import showed three probing edits and an undo. The parts that need no change share one
   **ready card** (`show_ready_parts(parts)`): each part's render, process, maker, stock row and the materials its
   maker offers for that process that fit it (the same gauge or tube section, a bar big enough;
   `import_review.material_choices`), from Gusset's data. A material chip is a shortcut for
@@ -1010,8 +1013,10 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
 - **Shortcuts go straight to a task agent**: the shown conversation's open task, else the previewed one, else a
   new task titled after the shortcut. So do Send to agent for a made STEP import, Bridge, Mock…, Lock down… and
   + Add manufacturer…; Change (markup) goes to the task's agent.
-- **The conversation.** A task's conversation shows its brief task card pinned at the top and, in the
-  conversation, the agent's part cards and ready card. Opening a task's conversation (its row, its card's
+- **The conversation.** A task's conversation opens with its brief task card, which scrolls with it (not pinned,
+  so the conversation keeps the panel's height), then the agent's messages, part cards and ready card. The main
+  agent's conversation opens with the list of open tasks. The message box is one line (it grows as you type, up
+  to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, its card's
   Preview, the banner's Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back.
 
 Tool calls in the Agent chat start collapsed to their name and status. Click a call to see its
@@ -1098,7 +1103,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   revision Gusset proposes at the end of a turn is exempt and its card warns instead. The card shows the note that
   explains a component under it too. Decided with Faraz on 2026-12-02, after a NEMA 17 mount's screws were noted
   on the assembly but its card said the new screw component was "not described".
-- **The task card** is brief and pinned at the top of the task's conversation: per part a picture, its process,
+- **The task card** is brief and at the top of the task's conversation: per part a picture, its process,
   material and maker and the one-line why from its note; how the task's parts are joined (`joins_of`: each joint
   and how a rigid one is held, or "not joined yet"); one line when Approve is blocked (the first error) or a
   change has no note; and the buttons **Approve**, **Change**, **Reject**, **Diff** and **Preview**. Approve,

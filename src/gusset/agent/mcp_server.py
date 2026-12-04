@@ -551,6 +551,13 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("repair_options", part=part)
 
     @server.tool(structured_output=True)
+    def try_part(part: str, code: str) -> dict[str, Any]:
+        """Try code before you stage it: Gusset builds code as part's whole file in a scratch copy and returns
+        whether it builds (with the error), its DFM findings and its size. Nothing is staged and no step is added to
+        the task. Use it to test an idea or an API you are unsure of; never edit_part to find out."""
+        return call("try_part", part=part, code=code)
+
+    @server.tool(structured_output=True)
     def start_task(title: str, brief: str = "") -> dict[str, Any]:
         """Dispatcher only: hand the user's request to a new task agent. Gusset opens task T-n (its own staged
         copy of the project and its own conversation) and, when your turn ends, starts its agent with the user's

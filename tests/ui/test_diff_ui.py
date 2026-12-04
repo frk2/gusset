@@ -173,9 +173,9 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     assert share(after_png, "removed") < red / 4 and share(after_png, "added") == 0  # not in "after"; nothing added
     for f in (before_png, after_png):
         (evidence_dir / f"diff-report-{f.name}").write_bytes(f.read_bytes())
-    # the brief card pinned above T-1's conversation: the part's picture opens its diff
-    qtbot.waitUntil(lambda: "bracket changed" in w.agent.pinned.toPlainText(), timeout=5000)
-    assert 'href="task:diff:T-1/bracket"' in w.agent.pinned.toHtml()
+    # the brief card at the top of T-1's conversation: the part's picture opens its diff
+    qtbot.waitUntil(lambda: "bracket changed" in w.agent.transcript.toPlainText(), timeout=5000)
+    assert 'href="task:diff:T-1/bracket"' in w.agent.transcript.toHtml()
     capture_window(w, w.viewer, evidence_dir / "diff-report-card.png")
 
     # 2. View diff: the part in place, the assembly see-through, the pins; the modes and Space

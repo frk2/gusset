@@ -254,16 +254,16 @@ def test_add_manufacturer_is_a_task_saved_for_the_user(qtbot, demo_project, fake
     rev = task["revisions"][-1]
     assert rev["files"] == [] and rev["makers"][0]["name"] == "Bay Area Laser"
     assert registry.get("bayarealaser") is None and not data.added_path().exists()  # nothing saved before Approve
-    qtbot.waitUntil(lambda: "new manufacturer" in w.agent.pinned.toHtml(), timeout=10000)
-    card = w.agent.pinned.toPlainText()  # the brief card, pinned above the task's conversation
+    qtbot.waitUntil(lambda: "new manufacturer" in w.agent.transcript.toHtml(), timeout=10000)
+    card = w.agent.transcript.toPlainText()  # the brief card, at the top of the task's conversation
     assert "Bay Area Laser" in card and "bayarealaser" in card
     capture_window(w, w.viewer, evidence_dir / "ui-add-maker-task.png")
     applied = approve_task(qtbot, w, timeout=120000)
     assert registry.get("bayarealaser").origin == "added" and data.added_path().is_file()
     assert applied["step"] is None  # not a project change: no history step to undo
     assert "saved for you" in w.statusBar().currentMessage() and "Ctrl+Z" not in w.statusBar().currentMessage()
-    qtbot.waitUntil(lambda: "is saved for you" in w.agent.pinned.toHtml(), timeout=10000)
-    assert "One undoable step" not in w.agent.pinned.toHtml()
+    qtbot.waitUntil(lambda: "is saved for you" in w.agent.transcript.toHtml(), timeout=10000)
+    assert "One undoable step" not in w.agent.transcript.toHtml()
     qtbot.waitUntil(lambda: panel.table.rowCount() == 7, timeout=120000)  # compared again, with the new maker
     names = [panel.table.item(i, 0).text() for i in range(7)]
     row = names.index("Bay Area Laser  (added)")
@@ -365,8 +365,8 @@ def test_a_maker_switch_with_dfm_errors_cannot_be_approved(qtbot, demo_project, 
     task = tasks.get(tasks.open_id)
     (err,) = task["revisions"][-1]["errors"]
     assert err["part"] == "base_plate" and err["rule"] == "maker.size"
-    qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.pinned), timeout=10000)
-    assert "approve" not in review_buttons(w.agent.pinned)
+    qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.transcript), timeout=10000)
+    assert "approve" not in review_buttons(w.agent.transcript)
     chat = chat_text(w)
     assert "Cannot be approved yet: base_plate:" in chat and "SendCutSend's smallest part" in chat
     assert "I did not propose it" in chat

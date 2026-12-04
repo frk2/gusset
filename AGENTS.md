@@ -106,8 +106,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
                     mode for a part or a whole task (diff_view.py), markup (markup.py), in-app vendor browser
                     (Qt WebEngine) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
-                    (maker_dialog.py), agent panel (the main agent's and each task's conversation, the pinned task card),
-                    agent sessions (one per agent), controller,
+                    (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
+                    task card; the one-line message box), agent sessions (one per agent), controller,
                     theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere) and transitions (motion.py)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI

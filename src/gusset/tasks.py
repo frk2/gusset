@@ -39,6 +39,7 @@ import shutil
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from time import sleep
 from typing import Any
 
 from .taskdiff import assembly_changes, names_in, number_changes, scene_of, task_spec
@@ -53,6 +54,7 @@ TASKS_DIR = Path("tasks")
 LEGACY_TASKS_DIR = Path(".gusset") / "tasks"  # where records were kept before they moved into the project
 STAGING_DIR = Path(".gusset") / "staging" / "tasks"
 PENDING_MARKUP = Path(".gusset") / "staging" / "markup-pending.png"
+_TASK_RECORD_RETRY_DELAYS = (0.01, 0.02, 0.04, 0.08) if os.name == "nt" else ()
 SKIP_TOP = {".gusset", ".git", "exports", ".gusset-verify", ".venv", TASKS_DIR.name}
 SKIP_ANY = {"__pycache__"}
 OPEN = ("open", "proposed", "blocked", "changes")  # a task whose sandbox is live
@@ -84,6 +86,16 @@ class TaskError(RuntimeError):
 
 def _now() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _task_record_io[T](op: Callable[[], T]) -> T:
+    """On Windows an open reader can block replace, and a replace can briefly block open."""
+    for delay in _TASK_RECORD_RETRY_DELAYS:
+        try:
+            return op()
+        except PermissionError:
+            sleep(delay)
+    return op()  # after at most 150 ms of backoff, let the original caller handle any error
 
 
 def _sha(data: bytes) -> str:
@@ -455,7 +467,7 @@ class TaskManager:
     def _load(self, task_id: str) -> dict[str, Any]:
         path = self.task_dir(task_id) / "task.json"
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            return json.loads(_task_record_io(lambda: path.read_text(encoding="utf-8")))
         except (OSError, json.JSONDecodeError) as exc:
             raise TaskError(f"no task {task_id!r}") from exc
 
@@ -465,19 +477,17 @@ class TaskManager:
         task["updated"] = _now()
         tmp = d / "task.json.tmp"
         tmp.write_text(json.dumps(task, indent=1), encoding="utf-8")
-        os.replace(tmp, d / "task.json")
+        _task_record_io(lambda: os.replace(tmp, d / "task.json"))
 
     def tasks(self) -> list[dict[str, Any]]:
         """Every task, newest first."""
         out = []
         if self.dir.is_dir():
             for d in self.dir.iterdir():
-                f = d / "task.json"
-                if f.is_file():
-                    try:
-                        out.append(json.loads(f.read_text(encoding="utf-8")))
-                    except (OSError, json.JSONDecodeError):
-                        continue
+                try:
+                    out.append(self._load(d.name))
+                except TaskError:
+                    continue
         return sorted(out, key=lambda t: -int(t.get("n", 0)))
 
     def get(self, task_id: str | None = None) -> dict[str, Any]:

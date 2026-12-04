@@ -1134,7 +1134,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   history starts from the project's log and shares its content-addressed blobs, so the agent's `undo`
   inside a task also reaches applied steps. It gets the user's maker consent. While a task is open,
   every agent tool works on the sandbox (`AppController.call_tool`). A task stays open across turns
-  and restarts until it is applied or rejected.
+  and restarts until it is applied or rejected. Gusset replaces `task.json` atomically. On Windows it briefly
+  retries a denied read or replace in case another handle is still open.
 - **Proposing** (`propose_task(title, summary, changes)`). This makes what is staged the task's next
   revision. The revision records:
   - the changed files (added, modified, deleted) and the parts, components and assembly they touch;

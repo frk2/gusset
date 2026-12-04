@@ -1,7 +1,12 @@
 """Agent tasks (gusset.tasks): staged in a sandbox, proposed, applied as one step, rejected, undone."""
 
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
+from gusset import tasks as task_module
 from gusset.service import ProjectService
 from gusset.tasks import TaskError, TaskManager, diff_view, is_mutating, project_files, tasks_dir, what_changed
 from tests.fake_claude import PLATE_CODE
@@ -13,6 +18,92 @@ def setup(kernel, demo_project):
     service.regen()
     tasks = TaskManager(service)
     return service, tasks
+
+
+@pytest.fixture
+def task_record(tmp_path):
+    tasks = TaskManager(SimpleNamespace(root=tmp_path, history_listeners=[]))
+    tasks._save({"id": "T-1", "n": 1, "status": "proposed"})
+    return tasks, tasks.task_dir("T-1") / "task.json"
+
+
+@pytest.mark.parametrize("read", [lambda tasks: tasks.get("T-1"), lambda tasks: tasks.tasks()[0]],
+                         ids=["lookup", "list"])
+def test_task_record_read_retries(task_record, monkeypatch, read):
+    tasks, path = task_record
+    read_text = Path.read_text
+    delays = []
+
+    def busy_once(file, **kwargs):
+        if file == path and not delays:
+            raise PermissionError("task record is being replaced")
+        return read_text(file, **kwargs)
+
+    monkeypatch.setattr(task_module, "_TASK_RECORD_RETRY_DELAYS", (0.01, 0.02))
+    monkeypatch.setattr(task_module, "sleep", delays.append)
+    monkeypatch.setattr(Path, "read_text", busy_once)
+    assert read(tasks)["status"] == "proposed"
+    assert delays == [0.01]
+
+
+def test_task_record_read_still_reports_persistent_permission_error(task_record, monkeypatch):
+    tasks, path = task_record
+    read_text = Path.read_text
+    delays = []
+
+    def deny_read(file, **kwargs):
+        if file == path:
+            raise PermissionError("task record is still busy")
+        return read_text(file, **kwargs)
+
+    monkeypatch.setattr(task_module, "_TASK_RECORD_RETRY_DELAYS", (0.01,))
+    monkeypatch.setattr(task_module, "sleep", delays.append)
+    monkeypatch.setattr(Path, "read_text", deny_read)
+    with pytest.raises(TaskError, match="no task 'T-1'") as err:
+        tasks.get("T-1")
+    assert isinstance(err.value.__cause__, PermissionError)
+    assert tasks.tasks() == []
+    assert delays == [0.01, 0.01]
+
+
+@pytest.mark.parametrize("retry_delays", [(0.01, 0.02), ()], ids=["bounded", "no-retries"])
+def test_task_record_replace_preserves_existing_record_when_denied(task_record, monkeypatch, retry_delays):
+    tasks, path = task_record
+    original = path.read_bytes()
+    replace = os.replace
+    calls, delays = [], []
+
+    def deny_replace(src, dst):
+        if dst == path:
+            calls.append(src.read_bytes())
+            raise PermissionError("task record is still open")
+        return replace(src, dst)
+
+    monkeypatch.setattr(task_module, "_TASK_RECORD_RETRY_DELAYS", retry_delays)
+    monkeypatch.setattr(task_module, "sleep", delays.append)
+    monkeypatch.setattr(os, "replace", deny_replace)
+    with pytest.raises(PermissionError, match="still open"):
+        tasks._save({"id": "T-1", "n": 1, "status": "applied"})
+    assert delays == list(retry_delays)
+    assert len(calls) == len(retry_delays) + 1 and all(data == calls[0] for data in calls)
+    assert path.read_bytes() == original
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows readers can block atomic replacement")
+def test_task_record_replace_retries_after_windows_reader_closes(task_record, monkeypatch):
+    tasks, path = task_record
+    delays = []
+    with path.open("rb") as reader:
+        def release_reader(delay):
+            delays.append(delay)
+            assert b"proposed" in reader.read()
+            reader.close()
+
+        monkeypatch.setattr(task_module, "sleep", release_reader)
+        tasks._save({"id": "T-1", "n": 1, "status": "applied"})
+    assert len(delays) == 1  # the OS rejected the first replace while the file was open
+    assert tasks.get("T-1")["status"] == "applied"
+    assert not path.with_suffix(".json.tmp").exists()
 
 
 def bigger_hole(sb) -> None:

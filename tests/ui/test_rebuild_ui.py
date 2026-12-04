@@ -94,3 +94,27 @@ def test_the_switch_is_a_shortcut_to_the_agent(qtbot, demo_project, fake_cli, mo
     assert sent[-1][0][1:3] == ("set_part_geometry", {"part": "stay", "use": "rebuild"})
     assert sent[-1][1] == {"task_id": "T-1"}
     w.close()
+
+
+def test_a_bought_import_starts_a_rebuild_task_when_it_is_on(qtbot, demo_project, fake_cli, monkeypatch):
+    from tests.ui.helpers import open_window
+
+    w = open_window(qtbot, demo_project)
+    sent = []
+    monkeypatch.setattr(w, "_send_task", lambda tid, message, request: sent.append((tid, message, request)) or True)
+    monkeypatch.setattr(w, "shortcut_ready", lambda: (True, ""))
+    comp = w.controller.service.project.components[0].name
+    out = {"component": comp, "file": {"file": f"{comp}.step"}}
+    w._on_imported(out)
+    assert sent == [] and w.controller.tasks.open_id is None  # off (as open_window sets it): the import acts alone
+    w.rebuild_bought = True
+    shown = w.agent.current
+    w._on_imported(out)
+    (tid, message, request), = sent
+    assert request == f"Rebuild {comp} from first principles" and f'"component": "{comp}"' in message
+    assert "component_rebuild" in message and w.controller.tasks.get(tid)["title"] == request
+    assert w.agent.current == shown  # the user's view stays where it was
+    w._on_imported({**out, "refetched": True})  # a model fetched again is not a new import
+    assert len(sent) == 1
+    assert w.tasks_panel.rebuild_bought.text() == "Rebuild bought STEP imports from first principles"
+    w.close()

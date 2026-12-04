@@ -382,6 +382,9 @@ class MainWindow(QMainWindow):
         auto = QSettings("Gusset", "Gusset").value("agent/auto_apply", False, type=bool)
         self.tasks_panel.auto_apply.setChecked(auto)
         c.set_auto_apply(auto)
+        self.rebuild_bought = QSettings("Gusset", "Gusset").value("agent/rebuild_bought", True, type=bool)
+        self.tasks_panel.rebuild_bought.setChecked(self.rebuild_bought)
+        self.tasks_panel.rebuildBoughtChanged.connect(self._save_rebuild_bought)
         self.session.busyChanged.connect(lambda busy: self.agent.set_busy(busy, ""))
         self.session.busyChanged.connect(self._on_agent_busy)
         self.agent.sendRequested.connect(self.send_message)
@@ -1459,7 +1462,7 @@ class MainWindow(QMainWindow):
             self._on_placed(out["placed"])
         self.components.show_library_message("", error=False)
         self.statusBar().showMessage(msg, 12000)
-        if out.get("component") and not out.get("refetched"):
+        if out.get("component") and not out.get("refetched") and self.rebuild_bought:
             self.start_rebuild(out["component"], background=True)
 
     def _is_component(self, name: str) -> bool:
@@ -2585,6 +2588,10 @@ class MainWindow(QMainWindow):
             self.viewer.clear_highlight()
         self.statusBar().showMessage(f"Scratchpad: {view.get('label') or view['id']}", 6000)
         return True
+
+    def _save_rebuild_bought(self, on: bool) -> None:
+        QSettings("Gusset", "Gusset").setValue("agent/rebuild_bought", bool(on))
+        self.rebuild_bought = bool(on)
 
     def _save_auto_apply(self, on: bool) -> None:
         QSettings("Gusset", "Gusset").setValue("agent/auto_apply", bool(on))

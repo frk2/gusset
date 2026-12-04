@@ -494,37 +494,35 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   they match), stored as `[frames]` and `[spec]`; `component_frames` refines them (a frame from a face,
   a frame by numbers, spec keys) and they survive rebuilds. The file stays in the project.
 - **Made STEP** (`inspect_step_parts`, `import_step_parts` in `part_import.py`): Send to agent hands the
-  whole selected local file to the agent. The dialog does not ask for manufacturing details. The agent
-  verifies each solid's relevant dimensions in mm, then chooses a process, material and maker.
-  All Gusset made-part kinds are eligible (sheet metal, tube, machining, turning and printing).
-  The geometry has to fit the process and the material has to be known for that process, including
-  project-defined materials. The agent uses a valid material the user confirmed or suggests one for
-  each part with a reason. A filename, nominal stock size or world bounding box is not a substitute
-  for a feature measurement. If a required measurement or manufacturing choice cannot be established,
-  it asks in chat before staging. An import uses the file's geometry apart from a local DFM repair the user
-  selects in a geometry preview. If the file cannot be staged,
-  the agent reports why and does not substitute a rebuilt or simplified model. Remodelling is a
-  separate last resort and requires an explicit user request. Bought tubes use the ordinary Bought STEP path.
-  The batch requires one manufacturing plan per solid and stages them as separate made parts in one
-  transaction. It preserves relative pose, placing the group beside the existing assembly without
-  guessing joints. The normal task card shows each part's why, including its process and material choice.
-  The project is unchanged until the task is applied.
-- **Made STEP DFM options.** For sharp machined inside corners along the tool axis, the kernel tries a fillet
-  at the current end mill's radius. It offers the fix only when it leaves one valid solid of the same size,
-  the geometry diff confirms a small addition, and the same DFM checks clear the sharp corners without adding
-  other findings. If reach also fails, Gusset can suggest a single additional tool approach with the fillets,
-  but only if that combination clears reach on the repaired shape. The app explains the extra re-fixturing.
-  It compares the imported and suggested shapes at the same angle and scale, highlights added material even
-  behind a surface, explains why, and lists unresolved errors. **Skip this fix** keeps the original shape.
-  **Stage suggested fix** records the radius and exact corner locations in the imported part script, preserving
-  the original STEP. The agent includes the repair's reason in the usual review note. Unresolved errors still
-  block approval. Standalone MCP imports preserve the source geometry without interactive suggestions.
+  selected local file to the agent. The dialog does not ask for manufacturing details. The agent verifies the
+  relevant dimensions in mm, then chooses a process, material and maker. The batch requires one plan per solid
+  and stages all parts in one transaction. It preserves source geometry and relative pose, placing the group
+  beside the existing assembly without guessing joints. If a required dimension cannot be established or the
+  STEP cannot be staged, the agent says why and does not substitute a simplified model.
+- **Made STEP review.** The agent calls `propose_task` even with blockers, and points to the card in a short
+  reply. The build supplies the measured section, lengths, bends, turning dimensions, stock envelope, setups,
+  holes or sheet dimensions, and the actual process, maker, stock row and its catalog code, DFM result and
+  unchecked rules. Each part's `import_review` supplies a short reason, `material_status` (suggested or confirmed)
+  and alternatives by maker and material, with a trade-off. Material choices consider the intended joints and,
+  for a weld, the mating metals and weld procedure. Unknowns keep a material suggested. DOM describes the
+  tubing process, not the grade. For example, OSH Cut's 1020 material is shown with its 1020 DOM stock and
+  supplier code, not as a generic DOM alloy.
+- **Made STEP options.** Agent-authored `fix_options` attach to a specific part or assembly blocker, name
+  the affected refs and say whether the option edits geometry. For sharp machined corners the kernel can also
+  suggest a verified fillet with an optional extra setup. The card compares the two shapes at the same angle
+  and scale, highlights the added material and explains the repair, alongside the other choices. Clicking
+  an option sends `task_review_choice(task, rev, option)` as a shortcut. It applies only to the option on the
+  latest revision that the user actually selected. The tool stages a verified repair or materials choice, or
+  gives the agent the scope of the chosen fix. A geometry-editing choice authorizes only that edit. Choosing
+  the suggested material confirms it without rewriting the part. The agent rechecks and proposes a new
+  revision of the same task with a note. The source stays untouched until a choice, and local fillets and
+  material changes preserve the STEP bytes. Standalone MCP imports do not offer interactive choices.
 - **Made STEP geometry** (`import_part_step` for a single solid, `PART.imported` and
   `processes/imported.py`): Gusset writes a `parts/<name>.step` per part (byte for byte for a single-solid
   source) and `parts/<name>.py` with the provenance header and `result = PART.imported("<name>.step").part()`.
   `PART.imported` returns the process's builder with the solid as its geometry, so the provenance, maker,
   DFM, exports, compare_makers, set_maker and quotes work as for a designed part. Apart from an explicitly
-  selected import repair, the geometry is fixed.
+  authorized geometry change, the geometry is fixed.
   Import again to replace it. DFM runs on the geometry, since the file has no operations:
   sheet metal sorts the faces into the two skins (the ray-cast thickness is the sheet's), the cut edges
   (strips no wider than t) and the rest (`sheet.uniform_thickness`); bends are coaxial cylinder pairs
@@ -1005,6 +1003,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 | Keep pose (Joints tab) | "Keep pose: shaft_spin at angle 90°" | `set_joint_value(name, …)` |
 | Lock down… → bought component | "Lock down the mock pump to gear_pump" | `lock_mock(part, component, frame_map)` |
 | Use <maker> (Manufacturers tab) | "Make bracket with RMFG" | `set_maker(part, maker)` |
+| Fix or material choice on a task card | The selected option’s label | `task_review_choice(task, rev, option)` |
 
 - **The message** (`compose_shortcut` in `agent/prompt.py`): the first line says what the user chose and
   titles the task; a `<gusset-shortcut>` block gives the exact call, `{"shortcut", "tool", "args"}`; then the
@@ -1013,8 +1012,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   change), propose the task with one note and reply in one line, without exploring or adding changes beyond what
   the call needs. When the check shows an error the call caused (a DFM error under the new maker's limits, an
   interference), the agent fixes it in the same task with the smallest change and a note of its own, checks again
-  and proposes once it is gone; when a fix needs the user's decision, it names the error and the fix it suggests
-  and asks instead of proposing (see "No change with errors" below).
+  and proposes once it is gone. When a fix needs the user's decision, the agent proposes a blocked card with
+  the options. A made import's shortcut does not authorize additional fixes beyond the chosen option.
 - **Review.** A shortcut task is reviewed like any task: Approve, Change or Reject, or the auto-apply switch.
   With a task already open, the shortcut joins it and the agent proposes it again.
 - **No agent.** Without a signed-in `claude` CLI, or while the agent's turn runs, the shortcut buttons (and
@@ -1050,18 +1049,17 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   The app renders each changed part alone, before and after, from one camera in a hidden OCCT view
   (`app/task_report.py`). A new part has just one picture in its normal finish. Its note describes the whole
   part, so its existing holes and other features don't get unexplained-change markers.
-  A turn that ends with unproposed or changed staging is proposed by Gusset
-  (marked "the agent did not describe these changes"). A task with nothing staged is forgotten.
+  A turn that ends with unproposed or changed staging is proposed by Gusset, keeping the latest attempted
+  proposal's title, summary and notes if available. The card says "the agent did not describe these changes"
+  when there are no notes. A task with nothing staged is forgotten.
 - **No change with errors** (`added_errors` in `tasks.py`). Neither the agent nor the user can push a change that
   adds errors to the project: a changed or added part or component that does not build, a DFM error its project
   build did not have (counted per rule), an assembly that stops building, or an assembly check error it did not
-  have. Errors the project already had before the task do not count. `propose_task` refuses such a revision and
-  lists the errors, telling the agent to fix each in the task (the smallest change, noted) and check again, or,
-  when a fix needs the user's decision (another maker or material, a design change they did not ask for), to ask
-  instead of proposing. A revision Gusset proposes at the end of a turn keeps its errors (`errors`): its card
-  lists them in red, has no Approve (only Change and Reject), auto-apply skips it and `apply` refuses it. Decided
-  with Faraz on 2026-11-30, after "Use SendCutSend" on the demo's base plate was proposed with a DFM error (its
-  10 mm stock is under SendCutSend's 12.7 mm smallest part).
+  have. Errors the project already had before the task do not count. A proposal with new errors produces a
+  **Blocked** revision with the agent's title, summary and notes, and lists each new error on the affected
+  part or the assembly. It has Change and Reject but no Approve, auto-apply skips it, and `apply` refuses it.
+  The agent may fix authorized changes or offer options and wait for the user's choice. A blocked card does
+  not require a second, empty proposal at the end of the turn.
 - **No part without an explanation** (`unexplained_parts` in `tasks.py`). Every part and component a task adds,
   removes or changes needs a note: its own, or another note that names it (an assembly note "Added 4 × shcs_m3x5
   (motor_screw_1, …)" explains the component shcs_m3x5; a note naming the component wins over one that only uses
@@ -1095,7 +1093,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   task: the marks go with a new request.
 - **Tasks tab.** It sits next to Agent and is the project's history: every task, newest first, one row each
   at the Model tree's text size. A row shows the task's number and title (wrapped to the panel), its status
-  (Staging, Proposed, Changes requested, Applied, Undone, Reverted, Rejected or Failed), when it started
+  (Staging, Proposed, Blocked, Changes requested, Applied, Undone, Reverted, Rejected or Failed), when it started
   ("Today 1:55 PM", "Nov 28, 9:14 AM") and the parts it touched, and the buttons **Diff** (the whole-task
   diff) and **Revert to…**. Clicking a row highlights every part, component and instance the task touched in
   the viewport. The selected task shows the request, every revision with its pictures and the user's

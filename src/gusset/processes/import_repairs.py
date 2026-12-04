@@ -60,6 +60,7 @@ def preview(project, path, name, maker, args, options, baseline, out):
     from ..geometry import metrics, write_brep
     from ..partdiff import diff_breps
     from ..provenance import Machined, made
+    from ..topology import reference
     from .base import sort_findings
     from .imported import SETUP_NAMES, imported_builder
 
@@ -117,6 +118,7 @@ def preview(project, path, name, maker, args, options, baseline, out):
             why += f" The {extra} setup reaches the faces missed by the original setups and requires re-fixturing."
         return {"name": name, "what": what, "why": why, "added_volume": added_volume,
                 "added_percent": 100 * added_volume / before["volume"], "options": plan, "metrics": after,
+                "refs": [reference(name, "part", "edge", shape.wrapped, e)["id"] for e in edges],
                 "remaining": [f["message"] for f in findings if f["severity"] == "error"],
                 "render": {"name": name, "before": source_brep, "after": candidate_brep, "added": delta["added"],
                            "provenance": part.to_dict(), "view": SETUP_NAMES[extra] if extra else "iso",

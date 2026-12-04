@@ -40,7 +40,7 @@ from ..agent.prompt import (
 from ..assembly import joins, pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
-from ..tasks import TASKS_DIR
+from ..tasks import OPEN, TASKS_DIR, TaskError
 from ..vendors.base import ORIGIN_IN_APP, VendorError
 from ..versions import version_spec
 from . import motion
@@ -336,7 +336,6 @@ class MainWindow(QMainWindow):
         self._vendor_parts: set[tuple[str, str, str]] | None = None
         c.vendor_browser = self.open_vendor_browser
         c.consent_prompt = self.ask_live_consent
-        c.import_repair_prompt = self.ask_import_repair
         self.agent.variants.previewChanged.connect(self.preview_variant)
         self.agent.variants.applyRequested.connect(self.apply_variant)
         c.taskEvent.connect(self._on_task_event)
@@ -1239,15 +1238,6 @@ class MainWindow(QMainWindow):
 
         self.controller.run_async(run, busy=f"Searching {vendor}…", on_done=sec.set_results)
 
-    def ask_import_repair(self, candidate: dict, images: dict) -> bool:
-        from .import_repair import ImportRepairDialog
-
-        dialog = ImportRepairDialog(candidate, images, self)
-        try:
-            return dialog.exec() == QDialog.DialogCode.Accepted
-        finally:
-            dialog.deleteLater()
-
     def ask_live_consent(self, maker_name: str, part: str | None) -> bool:
         from .maker_dialog import ask_live_consent
 
@@ -1695,7 +1685,7 @@ class MainWindow(QMainWindow):
             self.task_banner.hide()
             return
         previewing = self.controller.previewing
-        what = {"open": "the agent is staging it", "proposed": "waiting for your review",
+        what = {"open": "the agent is staging it", "proposed": "waiting for your review", "blocked": "waiting for a fix",
                 "changes": "you asked for changes"}.get(task["status"], task["status"])
         if previewing:
             text = f"<b>Previewing {task['id']}</b> · {html_escape(task['title'])} · not applied ({what})"
@@ -1749,7 +1739,21 @@ class MainWindow(QMainWindow):
         tasks = self.controller.tasks
         if tasks is None or not task_id:
             return
-        if action == "approve":
+        if action == "choice":
+            ready, why = self.shortcut_ready()
+            if not ready:
+                self.statusBar().showMessage(why, 8000)
+                return
+            try:
+                tid, rev, index = task_id.split("/")
+                args = {"task": tid, "rev": int(rev), "option": int(index)}
+                choice = tasks.select_review_option(tid, args["rev"], args["option"])
+            except (ValueError, TaskError) as exc:
+                self.statusBar().showMessage(str(exc), 8000)
+                return
+            if not self.send_shortcut(choice["label"], "task_review_choice", args, "task_review"):
+                tasks.review_choice = None
+        elif action == "approve":
             self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…")
         elif action == "reject":
             self.controller.run_async(tasks.reject, task_id, busy=f"Rejecting {task_id}…")
@@ -1935,7 +1939,7 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001 - an old task without a diff
                 self.statusBar().showMessage(str(exc), 8000)
                 return
-            open_task = status in ("open", "proposed", "changes") and tasks.open_id == task
+            open_task = status in OPEN and tasks.open_id == task
             if open_task and not self.controller.previewing:
                 self.controller.set_preview(True)
             what = "the project → staged" if open_task else "before → after"
@@ -1977,7 +1981,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001 - a task with nothing proposed
             self.statusBar().showMessage(str(exc), 8000)
             return
-        open_task = status in ("open", "proposed", "changes") and tasks.open_id == task
+        open_task = status in OPEN and tasks.open_id == task
         if open_task and not self.controller.previewing:
             self.controller.set_preview(True)
         n = len(spec["parts"])

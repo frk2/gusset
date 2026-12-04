@@ -83,17 +83,9 @@ class ControlClient:
 
     def call(self, tool: str, **args: Any) -> Any:
         with self._lock:
-            wait = self._sock.gettimeout()
-            interactive_import = tool in {"import_step_parts", "import_part_step"}
-            if interactive_import and wait is not None:
-                self._sock.settimeout(max(wait, 3660.0))  # the app can wait for the user's repair choice
-            try:
-                self._file.write((json.dumps({"token": self.token, "tool": tool, "args": args}) + "\n").encode())
-                self._file.flush()
-                line = self._file.readline()
-            finally:
-                if interactive_import:
-                    self._sock.settimeout(wait)
+            self._file.write((json.dumps({"token": self.token, "tool": tool, "args": args}) + "\n").encode())
+            self._file.flush()
+            line = self._file.readline()
         if not line:
             raise ControlError("the Gusset app closed the control connection")
         resp = json.loads(line)

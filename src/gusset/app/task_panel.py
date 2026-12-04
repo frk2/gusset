@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from ..history import live_after
 from ..taskdiff import additions_only
+from ..tasks import OPEN
 from .task_buttons import TaskReviewBrowser
 from .task_report import STATUS_COLOR, STATUS_TEXT, task_card_html
 from .theme import MUTE
@@ -301,7 +302,7 @@ class TasksPanel(QWidget):
             return None  # undone in the history, or the project is as it was right after it
         if self.busy:
             return "The agent is working; revert when it is done"
-        if any(t["status"] in ("open", "proposed", "changes") for t in self.tasks):
+        if any(t["status"] in OPEN for t in self.tasks):
             return "A task waits for review; approve or reject it first"
         return ""
 

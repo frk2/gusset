@@ -359,7 +359,7 @@ def test_a_maker_switch_with_dfm_errors_cannot_be_approved(qtbot, demo_project, 
                            {"part": "base_plate", "maker": "sendcutsend"}, "maker")
     tasks = w.controller.tasks
     qtbot.waitUntil(lambda: not tasks.turn_active and tasks.open_id is not None
-                    and tasks.get(tasks.open_id)["status"] == "proposed", timeout=120000)
+                    and tasks.get(tasks.open_id)["status"] == "blocked", timeout=120000)
     log = read_log(fake_cli)[-1]
     assert [c["tool"] for c in log["tool_calls"]] == ["set_maker", "dfm"]  # it asked instead of proposing
     task = tasks.get(tasks.open_id)
@@ -377,5 +377,5 @@ def test_a_maker_switch_with_dfm_errors_cannot_be_approved(qtbot, demo_project, 
     with qtbot.waitSignal(w.controller.errorRaised, timeout=20000) as refused:
         w.task_action("approve", task["id"])  # even a stray Approve (an old card, a script) is refused
     assert "cannot be applied: it adds errors" in refused.args[0]
-    assert tasks.get(task["id"])["status"] == "proposed"
+    assert tasks.get(task["id"])["status"] == "blocked"
     assert 'by="jlccnc"' in (demo_project / "parts" / "base_plate.py").read_text(encoding="utf-8")

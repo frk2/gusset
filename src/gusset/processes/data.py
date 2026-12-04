@@ -13,6 +13,8 @@ import functools
 import math
 import re
 import tomllib
+from contextlib import contextmanager
+from contextvars import ContextVar
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -187,6 +189,7 @@ def _norm(name: str) -> str:
 # ------------------------------------------------------------- project materials
 
 _project_root: Path | None = None
+_lookup_root: ContextVar[Path | None] = ContextVar("material_lookup_root", default=None)
 
 
 def set_project(root: str | Path | None) -> None:
@@ -197,13 +200,24 @@ def set_project(root: str | Path | None) -> None:
 
 
 def project_root() -> Path | None:
-    return _project_root
+    return _lookup_root.get() or _project_root
+
+
+@contextmanager
+def material_project(root: Path):
+    """Read a staged project's material data without changing the UI's active project."""
+    token = _lookup_root.set(root)
+    try:
+        yield
+    finally:
+        _lookup_root.reset(token)
 
 
 def _project_key() -> tuple[str, int] | None:
-    if _project_root is None:
+    root = project_root()
+    if root is None:
         return None
-    path = _project_root / PROJECT_FILE
+    path = root / PROJECT_FILE
     try:
         return (str(path), path.stat().st_mtime_ns)
     except OSError:
@@ -402,7 +416,7 @@ def _materials(key: tuple[str, int] | None,
         for name, info in doc["material"].items():
             procs = [p for p, k in (("sheet_metal", "sheet"), ("tube", "tube")) if info.get(k)]
             m = mats.get(name) or new(name, {**info, "processes": procs}, vendor)
-            if info.get("link"):
+            if info.get("link") in mats:
                 m["linked"] = info["link"]  # its rows belong to a Gusset material; listed under that one
             m.setdefault("makers", [])
             if maker and maker not in m["makers"]:

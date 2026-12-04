@@ -239,7 +239,6 @@ tube = [
 alloy = "A513 DOM"
 type = "Steel"
 family = "steel"
-link = "DOM steel"
 tube = [
   { shape = "round", size = [31.75], wall = 1.651, label = "1.25 in OD × .065 in wall", max_length = 6096.0, id = "round_0.125x0.065" },
 ]
@@ -248,7 +247,6 @@ tube = [
 alloy = "A513-T5 DOM"
 type = "Steel"
 family = "steel"
-link = "DOM steel"
 tube = [
   { shape = "round", size = [44.45], wall = 1.651, label = "1.75 in OD × .065 in wall", max_length = 6096.0, id = "round_dom_1.75x0.065" },
   { shape = "round", size = [44.45], wall = 2.1082, label = "1.75 in OD × .083 in wall", max_length = 6096.0, id = "round_dom_1.75x0.083" },

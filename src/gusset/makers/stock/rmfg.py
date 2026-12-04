@@ -31,8 +31,7 @@ SHEET_LINKS = {
 }
 TUBE_LINKS = {
     ("Steel", "A500"): "A500 steel",
-    ("Steel", "A513-T5 DOM"): "DOM steel",
-    ("Steel", "A513 DOM"): "DOM steel",
+    # A513 DOM and A513-T5 DOM name the tube standard and method, not a specific alloy.
     ("Steel", "ERW"): "A513 steel",
     ("Steel", "4130 Chromoly"): "4130 steel",
     ("Aluminum", "6061 T6"): "6061-T6",

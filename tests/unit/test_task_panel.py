@@ -43,9 +43,9 @@ def test_new_part_report_keeps_errors_not_comparison_chrome(tmp_path):
     rev = {
         "rev": 1, "parts": [part], "images": {"imported": {"after": "imported.png"}},
         "checks": {"unexplained": [{"part": "imported", "text": "new part"}]},
-        "errors": [{"part": "imported", "message": "No tooling for this bend"}],
+        "errors": [{"part": "imported", "rule": "tube.bend_tooling", "message": "No tooling for this bend"}],
     }
-    task = {"id": "T-1", "title": "Import STEP", "status": "proposed", "revisions": [rev]}
+    task = {"id": "T-1", "title": "Import STEP", "status": "blocked", "revisions": [rev]}
     card = task_card_html(task, tmp_path, buttons=lambda _, actions: " | ".join(label for _, label in actions))
     assert "No tooling for this bend" in card and "Cannot be approved" in card
     assert "Approve" not in card and "Change | Reject | View additions" in card

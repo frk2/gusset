@@ -4,12 +4,12 @@ built with DFM, dropped into the assembly, one undoable history step."""
 from __future__ import annotations
 
 import math
-from pathlib import Path
 
 import pytest
 
 from gusset.kernel.client import KernelClient
 from gusset.service import ProjectService, ServiceError
+from gusset.tasks import TaskError, TaskManager
 
 
 @pytest.fixture
@@ -64,68 +64,68 @@ def test_turned_and_machined_defaults(service, step_files):
     assert service.list_project()["parts"][-1]["name"] in ("pin", "pocket_block")
 
 
-@pytest.mark.parametrize("selected", [False, True])
-def test_import_sharp_corner_repair_is_opt_in_and_reproducible(service, step_files, selected):
+def propose_import(service, source, name="notch"):
+    tasks = TaskManager(service)
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    sb.import_part_step(str(source), "machined", maker="jlccnc", material="6061-T6", name=name)
+    tasks.propose(title="Import as machined", changes=[{"part": name, "what": "Import the source", "why": "Mill it"}])
+    return tasks, sb, tasks.end_turn()["revisions"][-1]
+
+
+def choose_repair(tasks, rev):
+    i, option = next((i, o) for i, o in enumerate(rev["review_options"]) if o["kind"] == "repair")
+    tasks.select_review_option("T-1", rev["rev"], i)
+    tasks.turn_active = True
+    out = tasks.take_review_option("T-1", rev["rev"], i)
+    return option, out
+
+
+def test_import_sharp_corner_repair_is_opt_in_and_reproducible(service, step_files):
     source = step_files["sharp_notch"]
-    assembly = (service.root / "assembly.py").read_bytes()
-    before = service.history.steps()
-    previews = []
-
-    def choose(candidate):
-        previews.append(candidate)
-        assert all(Path(candidate["render"][k]).is_file() for k in ("before", "after", "added"))
-        return selected
-
-    params = {"solid": 1, "name": "notch", "process": "machined", "maker": "jlccnc", "material": "6061-T6"}
-    imported, = service.import_step_parts(str(source), [params], _repair_prompt=choose)["parts"]
-    preview, = previews
-    assert preview["added_volume"] == pytest.approx(2 * 12 * 1.5**2 * (1 - math.pi / 4), abs=1e-5)
-    assert not preview["remaining"]
-    assert imported["repair"]["selected"] is selected
-    assert imported["repair"]["why"]
-    assert not Path(preview["render"]["before"]).exists()
+    tasks, sb, rev = propose_import(service, source)
+    original = sb.results["notch"]["metrics"]
+    assert rev["errors"][0]["rule"] == "machined.internal_radius"
+    assert "round_corners" not in (sb.root / "parts/notch.py").read_text()
+    assert (sb.root / "parts/notch.step").read_bytes() == source.read_bytes()
+    index = next(i for i, opt in enumerate(rev["review_options"]) if opt["kind"] == "repair")
+    with pytest.raises(TaskError, match="No matching task card option"):
+        tasks.take_review_option("T-1", rev["rev"], index)
+    option, result = choose_repair(tasks, rev)
+    assert len(option["refs"]) == 2
+    assert option["added_volume"] == pytest.approx(2 * 12 * 1.5**2 * (1 - math.pi / 4), abs=1e-5)
+    assert not option["remaining"] and option["why"]
+    assert not any(f["severity"] == "error" for f in result["dfm"])
+    task = tasks.end_turn()
+    assert task["status"] == "proposed" and len(task["revisions"]) == 2
+    updated = sb.results["notch"]["metrics"]
+    assert updated["bbox"]["size"] == original["bbox"]["size"] == [60, 40, 12]
+    assert updated["volume"] == pytest.approx(original["volume"] + option["added_volume"])
+    assert (sb.root / "parts/notch.step").read_bytes() == source.read_bytes()
+    tasks.apply("T-1")
     assert (service.root / "parts/notch.step").read_bytes() == source.read_bytes()
-    assert ("round_corners" in imported["code"]) is selected
-    assert imported["dfm_summary"]["errors"] == (0 if selected else 1)
-    metrics = service.results["notch"]["metrics"]
-    assert metrics["bbox"]["size"] == [60, 40, 12]
-    assert metrics["volume"] == pytest.approx((60 * 40 - 15 * 16) * 12 + (preview["added_volume"] if selected else 0))
-    assert len(service.history.steps()) == len(before) + 1
     service.undo()
     assert not (service.root / "parts/notch.step").exists()
-    assert (service.root / "assembly.py").read_bytes() == assembly
     service.redo()
-    assert service.results["notch"]["metrics"] == metrics
+    assert service.results["notch"]["metrics"] == updated
 
 
 def test_import_does_not_offer_repair_for_small_bore_or_existing_radius(service, step_files):
-    def unexpected(candidate):
-        pytest.fail(f"a non-sharp corner repair was offered: {candidate}")
-
-    out = service.import_part_step(str(step_files["pocket_block"]), "machining", maker="jlccnc",
-                                   _repair_prompt=unexpected)
-    assert any(f["rule"] == "machined.internal_radius" and f["measured"] > 0 for f in out["dfm"])
-    assert "repair" not in out
+    _, sb, rev = propose_import(service, step_files["pocket_block"])
+    assert any(f["rule"] == "machined.internal_radius" and f["measured"] > 0 for f in sb.results["notch"]["dfm"])
+    assert not any(o["kind"] == "repair" for o in rev["review_options"])
 
 
-@pytest.mark.parametrize("selected", [False, True])
-def test_import_repairs_reach_with_one_verified_side_setup(service, step_files, selected):
-    previews = []
-
-    def choose(candidate):
-        previews.append(candidate)
-        return selected
-
-    source = step_files["sharp_side_pocket"]
-    imported = service.import_part_step(str(source), "machined", maker="jlccnc", _repair_prompt=choose)
-    preview, = previews
-    assert preview["options"]["setups"] == ["+Z", "-Z", "+X"]
-    assert len(preview["options"]["round_corners"][1]) == 8
-    assert "re-fixturing" in preview["why"] and not preview["remaining"]
-    assert imported["repair"]["selected"] is selected
-    errors = {f["rule"] for f in imported["dfm"] if f["severity"] == "error"}
-    assert errors == (set() if selected else {"machined.internal_radius", "machined.reach"})
-    assert (service.root / "parts/sharp_side_pocket.step").read_bytes() == source.read_bytes()
+def test_import_repairs_reach_with_one_verified_side_setup(service, step_files):
+    tasks, sb, rev = propose_import(service, step_files["sharp_side_pocket"])
+    assert {e["rule"] for e in rev["errors"]} == {"machined.internal_radius", "machined.reach"}
+    option, result = choose_repair(tasks, rev)
+    assert option["plan"]["setups"] == ["+Z", "-Z", "+X"]
+    assert len(option["plan"]["round_corners"][1]) == 8
+    assert "re-fixturing" in option["why"] and not option["remaining"]
+    assert len(option["refs"]) == 8 and all(ref.startswith("notch/edge/") for ref in option["refs"])
+    assert not any(f["severity"] == "error" for f in result["dfm"])
+    assert (sb.root / "parts/notch.step").read_bytes() == step_files["sharp_side_pocket"].read_bytes()
 
 
 def test_import_does_not_offer_a_large_local_repair(service, tmp_path):
@@ -135,13 +135,9 @@ def test_import_does_not_offer_a_large_local_repair(service, tmp_path):
 
     # The fillet can fit, but the same R1.5 adds a much larger fraction to this small part.
     source = _write(Box(6, 6, 12) - Pos(2, 0, 0) * Box(4, 3.2, 12), tmp_path / "small_notch.step")
-
-    def unexpected(candidate):
-        pytest.fail(f"offered a repair above the local volume budget: {candidate}")
-
-    result = service.import_part_step(str(source), "machined", maker="jlccnc", _repair_prompt=unexpected)
-    assert any(f["rule"] == "machined.internal_radius" and f["measured"] == 0 for f in result["dfm"])
-    assert "repair" not in result
+    _, sb, rev = propose_import(service, source)
+    assert any(f["rule"] == "machined.internal_radius" and f["measured"] == 0 for f in sb.results["notch"]["dfm"])
+    assert not any(o["kind"] == "repair" for o in rev["review_options"])
 
 
 def test_refusals_leave_the_project_unchanged(service, step_files):
@@ -221,11 +217,10 @@ def test_cut_bent_tubes_stage_as_one_import(service, step_files):
 
     from gusset.assembly import pose
     from gusset.geometry import metrics, read_brep
-    from gusset.tasks import TaskManager
 
     path = str(step_files["swingarm_legs"])
     scanned = service.inspect_step_parts(path)["parts"]
-    specs = [dict(solid=i, name=f"leg_{i}", process="tube", maker="oshcut", material="DOM steel",
+    specs = [dict(solid=i, name=f"leg_{i}", process="tube", maker="oshcut", material="1020 steel",
                   profile="round", size=31.75, wall=3.048) for i in (1, 2)]
     for solid in scanned:
         assert solid["surfaces"]["Torus"] >= 4  # reproduce the original split-face failure

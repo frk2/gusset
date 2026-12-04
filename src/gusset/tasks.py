@@ -31,11 +31,14 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from . import import_review
+from .kernel.client import KernelError
 from .taskdiff import assembly_changes, names_in, number_changes, scene_of, task_spec
 
 
@@ -50,8 +53,8 @@ STAGING_DIR = Path(".gusset") / "staging" / "tasks"
 PENDING_MARKUP = Path(".gusset") / "staging" / "markup-pending.png"
 SKIP_TOP = {".gusset", ".git", "exports", ".gusset-verify", ".venv", TASKS_DIR.name}
 SKIP_ANY = {"__pycache__"}
-OPEN = ("open", "proposed", "changes")  # a task whose sandbox is live
-STATUSES = ("open", "proposed", "changes", "applied", "undone", "reverted", "rejected", "failed")
+OPEN = ("open", "proposed", "blocked", "changes")  # a task whose sandbox is live
+STATUSES = (*OPEN, "applied", "undone", "reverted", "rejected", "failed")
 
 # Agent tools that only read the project (or act outside its files). Every other tool changes the
 # project, so its first call in a turn opens a task.
@@ -66,7 +69,7 @@ READ_TOOLS = frozenset({
 EXPORT_TOOLS = frozenset({"export", "export_bom"})
 # Tools that act on the user's setup rather than the project: always the project's service.
 PROJECT_TOOLS = frozenset({"maker_stock", "versions", "catalog_save", "catalog_remove"})
-TASK_TOOLS = frozenset({"propose_task", "get_task", "view_markup"})
+TASK_TOOLS = frozenset({"propose_task", "get_task", "view_markup", "task_review_choice"})
 
 
 class TaskError(RuntimeError):
@@ -335,8 +338,7 @@ def added_errors(touched: dict[str, Any], before: dict[str, dict[str, Any]], aft
                  asm_before: dict[str, Any] | None, asm_after: dict[str, Any] | None) -> list[dict[str, Any]]:
     """The errors a staged change adds to the project: a changed part or component that does not build, a DFM error
     its project build did not have, an assembly that stops building or an assembly check error it did not have.
-    Errors the project already had do not count. Each is ``{"part", "rule", "message"}``; a revision with any of
-    them cannot be proposed by the agent or approved by the user."""
+    Errors the project already had do not count. A revision with any of them cannot be approved."""
     out: list[dict[str, Any]] = []
     for name, status in sorted({**touched["parts"], **touched["components"]}.items()):
         if status == "deleted":
@@ -349,7 +351,7 @@ def added_errors(touched: dict[str, Any], before: dict[str, dict[str, Any]], aft
                             "message": f"does not build: {str(new.get('error') or 'no result')[:300]}"})
             continue
         for f in _new_by_rule(_error_findings(old.get("dfm")) if old.get("ok") else [], _error_findings(new.get("dfm"))):
-            out.append({"part": name, "rule": f.get("rule", "dfm"), "message": f.get("message", "")})
+            out.append(_blocker(name, f, "dfm"))
     if asm_after is not None:
         if not asm_after.get("ok"):
             if asm_before is None or asm_before.get("ok"):
@@ -358,8 +360,14 @@ def added_errors(touched: dict[str, Any], before: dict[str, dict[str, Any]], aft
         else:
             old = _error_findings((asm_before or {}).get("findings")) if (asm_before or {}).get("ok") else []
             for f in _new_by_rule(old, _error_findings(asm_after.get("findings"))):
-                out.append({"part": "assembly", "rule": f.get("rule", "assembly"), "message": f.get("message", "")})
+                out.append(_blocker("assembly", f, "assembly"))
     return out
+
+
+def _blocker(part: str, finding: dict[str, Any], default_rule: str) -> dict[str, Any]:
+    return {"part": part, "rule": finding.get("rule", default_rule), "message": finding.get("message", ""),
+            "refs": [r["id"] for r in finding.get("refs") or [] if r.get("id")],
+            **({"components": finding["components"]} if finding.get("components") else {})}
 
 
 def blocking(task: dict[str, Any]) -> list[dict[str, Any]]:
@@ -396,6 +404,7 @@ class TaskManager:
         self.pending_markup: dict[str, Any] | None = None  # marks sent before any task opened
         self._lock = threading.RLock()
         self._sandbox = None
+        self.review_choice: tuple[str, int, int] | None = None
         self._open: str | None = next((t["id"] for t in self.tasks() if t["status"] in OPEN), None)
         if self._open and not self.sandbox_root(self._open).is_dir():
             self._set_status(self.get(self._open), "failed", error="its staged files are gone")
@@ -445,7 +454,9 @@ class TaskManager:
 
     def public(self, task: dict[str, Any]) -> dict[str, Any]:
         """A task as the agent and the UI read it (without the base manifest)."""
-        return {k: v for k, v in task.items() if k != "base"}
+        return {k: v for k, v in task.items()
+                if k not in ("base", "proposal_draft", "draft_pending", "choice_notes", "review_followup",
+                             "confirmed_materials")}
 
     @property
     def open_id(self) -> str | None:
@@ -596,7 +607,7 @@ class TaskManager:
 
     # ---------------------------------------------------------------- propose
     def propose(self, title: str | None = None, summary: str = "", changes: list[dict[str, Any]] | None = None,
-                auto: bool = False) -> dict[str, Any]:
+                auto: bool = False, fix_options: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Make what is staged the task's next revision: the changed files and parts, before and after,
         the agent's notes per change and the report's pictures. Then it waits for the user."""
         with self._lock:
@@ -608,6 +619,21 @@ class TaskManager:
             makers = self.staged_makers()
             if not files and not makers:
                 raise TaskError(f"{task['id']} has no changes to propose")
+            last = (task.get("revisions") or [None])[-1]
+            draft = task.get("proposal_draft") or {}
+            remembered = draft.get("changes") or []
+            choice_notes = task.get("choice_notes") or []
+            notes = [dict(c) for c in (changes or []) if isinstance(c, dict)]
+            if auto or task.get("review_followup"):
+                # An automatic revision or an exact card choice must not erase the review the user was reading.
+                notes = [c for c in remembered if c not in notes] + notes
+                title = title or draft.get("title")
+                summary = summary or draft.get("summary") or ""
+            notes += [c for c in choice_notes if c not in notes]
+            fixes = fix_options if fix_options is not None else draft.get("fix_options") or []
+            task["proposal_draft"] = {"title": title, "summary": summary, "changes": notes, "fix_options": fixes}
+            task["draft_pending"] = True
+            self._save(task)  # also retain a refused attempt's notes for the end-of-turn fallback
             touched = what_changed(files)
             names = sorted(n for n, s in {**touched["parts"], **touched["components"]}.items() if s != "deleted")
             built = {}
@@ -617,17 +643,7 @@ class TaskManager:
                 built = dict(sb.results)
             main = self.service
             errors = added_errors(touched, main.results, built, main.assembly, sb.assembly)
-            if errors and not auto:
-                raise TaskError(
-                    f"{task['id']} was not proposed: it adds errors, and the user cannot approve a change with errors. "
-                    f"{errors_text(errors)}. Fix each one in this task with the smallest change that does it (for a "
-                    "DFM error after a maker or material change: the feature the new maker cannot make), note each fix "
-                    "in changes, check again (regen, dfm, check_assembly) and call propose_task once they are gone. If "
-                    "no fix keeps what the user asked for, or it needs their decision (another maker, material or "
-                    "a design change they did not ask for), do not propose: tell the user each error and the change "
-                    "you suggest, and ask.")
             entries = []
-            notes = [dict(c) for c in (changes or []) if isinstance(c, dict)]
             rev = len(task["revisions"]) + 1
             for kind, group in (("part", touched["parts"]), ("component", touched["components"])):
                 for name, status in sorted(group.items()):
@@ -637,6 +653,14 @@ class TaskManager:
                              "after": snapshot(built.get(name)) if status != "deleted" else None,
                              "changes": [{k: c[k] for k in ("what", "why", "mark", "where") if c.get(k)}
                                          for c in mine]}
+                    if kind == "part" and status != "deleted":
+                        meta = {k: v for c in mine if isinstance(c.get("import_review"), dict)
+                                for k, v in c["import_review"].items()}
+                        imported = import_review.review(sb, built.get(name) or {}, meta,
+                                                        task.get("confirmed_materials", {}).get(name))
+                        if imported:
+                            entry["import_review"] = imported
+                            entry["material_alternatives"] = meta.get("alternatives") or []
                     # Keep a new part's build too, even though there is no prior geometry to compare.
                     entry["diff"] = self._diff_part(task["id"], rev, name,
                                                     main.results.get(name) if status != "added" else None,
@@ -664,7 +688,7 @@ class TaskManager:
                            if notes or not auto else [])
             if asm_changes and not asm_notes and (notes or not auto):
                 undescribed.append("assembly")
-            if not auto:
+            if not auto and not errors:
                 missing = unexplained_parts(entries, asm_changes, numbered)
                 if missing:
                     raise TaskError(
@@ -673,14 +697,14 @@ class TaskManager:
                         + "; ".join(missing) + ". Add the notes to changes ({\"part\": <its name, or \"assembly\" "
                         "naming the instance or joint>, \"what\": ..., \"why\": ...}) and call propose_task again.")
             marks_open = []
-            prev = task["revisions"][-1] if task["revisions"] else None
-            feedback = (prev or {}).get("feedback") or task.get("request_markup")
+            feedback = (last or {}).get("feedback") or task.get("request_markup")
             if feedback:
                 used = {str(c.get("mark", "")).upper() for c in notes if c.get("mark")}
                 marks_open = [m["label"] for m in feedback.get("marks", []) if m["label"].upper() not in used]
             revision = {
                 "rev": rev, "when": _now(), "title": (title or task["title"]).strip()[:120],
-                "summary": summary.strip(), "files": files, "parts": entries,
+                "summary": summary.strip() or ("The agent staged these changes but did not describe them."
+                                                if auto and not notes else ""), "files": files, "parts": entries,
                 "assembly": {"changed": touched["assembly"],
                              "before": assembly_snapshot(main.assembly),
                              "after": assembly_snapshot(after_asm),
@@ -693,21 +717,143 @@ class TaskManager:
                 "assembly_notes": [c["what"] for c in asm_notes],
                 "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open,
                            "unexplained": unexplained, "no_change": no_change},
-                "errors": errors, "auto": auto, "images": {}, "feedback": None,
+                "errors": errors, "auto": auto and not notes, "images": {}, "feedback": None,
                 "fingerprint": self._fingerprint(files),
             }
+            revision["review_options"] = self._review_options(task, revision, fixes, built, sb)
             task["title"] = revision["title"]
             task["revisions"].append(revision)
+            for key in ("choice_notes", "review_followup", "draft_pending"):
+                task.pop(key, None)
             self._save(task)
         self._render(task, revision, built)
         with self._lock:
             task = self._load(task["id"])
-            task["status"] = "proposed"
+            task["status"] = "blocked" if errors else "proposed"
             self._save(task)
         self._emit("proposed", task)
         if self.auto_apply and not self.turn_active and not errors:
             return self.apply(task["id"])
         return self.report(task)
+
+    def _review_options(self, task, rev, fixes, built, sb) -> list[dict[str, Any]]:
+        options = []
+        for entry in rev["parts"]:
+            alternate = entry.pop("material_alternatives", [])
+            if not (review := entry.get("import_review")):
+                continue
+            name = entry["name"]
+            plan = import_review.recipe(sb, name)
+            if plan and review["material_status"] == "suggested":
+                options.append({"kind": "confirm", "part": name, "maker": review["maker"], "material": review["material"],
+                                "label": f"Confirm {review['material_label']}", "why": "Keep the current material and maker.",
+                                "stock": review["stock"]})
+            seen = {(review["maker"], review["material"])}
+            for alt in alternate if plan and isinstance(alternate, list) else []:
+                if not isinstance(alt, dict) or not all(isinstance(alt.get(k), str) and alt[k].strip()
+                                                        for k in ("maker", "material", "tradeoff")):
+                    continue
+                chosen = import_review.material_option(sb, built[name], alt["maker"], alt["material"])
+                if chosen is None or (key := (chosen["maker"], chosen["material"])) in seen:
+                    continue
+                seen.add(key)
+                options.append({**chosen, "kind": "material", "part": name, "label": f"Use {chosen['material']}",
+                                "why": alt["tradeoff"]})
+            corners = next((i for i, e in enumerate(rev["errors"])
+                            if e["part"] == name and e["rule"] == "machined.internal_radius"), None)
+            if plan and corners is not None and not plan.options.get("round_corners"):
+                candidate = self._repair_option(task["id"], rev["rev"], sb, built[name], plan)
+                if candidate:
+                    options.append({**candidate, "kind": "repair", "part": name, "blocker": corners,
+                                    "edits_geometry": True})
+        for fix in fixes:
+            if not isinstance(fix, dict) or not all(isinstance(fix.get(k), str) and fix[k].strip()
+                                                    for k in ("part", "rule", "label", "what", "why")):
+                continue
+            refs = fix.get("refs", [])
+            if (not isinstance(refs, list) or not all(isinstance(r, str) for r in refs)
+                    or not isinstance(fix.get("edits_geometry"), bool)):
+                continue
+            # Never attach a suggestion meant for another finding of the same rule.
+            matches = [i for i, err in enumerate(rev["errors"])
+                       if (err["part"], err["rule"]) == (fix["part"], fix["rule"])
+                       and ("blocker_message" not in fix or err["message"] == fix["blocker_message"])]
+            if len(matches) > 1 and refs:
+                matches = [i for i in matches if set(refs).intersection(rev["errors"][i].get("refs", []))]
+            if len(matches) == 1:
+                options.append({**{k: fix[k] for k in ("part", "label", "what", "why", "edits_geometry")},
+                                "kind": "fix", "blocker": matches[0],
+                                "refs": refs or rev["errors"][matches[0]].get("refs", [])})
+        return options
+
+    def _repair_option(self, tid, rev, sb, item, plan) -> dict[str, Any] | None:
+        with tempfile.TemporaryDirectory(prefix="gusset-review-repair-") as folder:
+            try:
+                candidate = sb.kernel.request("preview_import_repair", project=str(sb.root), name=plan.name,
+                                              path=str(sb.root / "parts" / plan.file), maker=plan.maker,
+                                              args=plan.args, options=plan.options, baseline=item["dfm"], out=folder)
+            except KernelError:
+                return None  # an unverified repair isn't actionable
+            if not candidate:
+                return None
+            out = {k: candidate[k] for k in ("what", "why", "refs", "metrics", "remaining", "added_volume")}
+            out.update(label="Use verified corner repair", plan=candidate["options"])
+            if self.renderer:
+                try:
+                    pictures = self.renderer([candidate["render"]]).get(plan.name, {})
+                    for side in ("before", "after"):
+                        if pictures.get(side):
+                            name = f"r{rev}-{plan.name}-repair-{side}.png"
+                            (self.task_dir(tid) / name).write_bytes(pictures[side])
+                            out.setdefault("preview", {})[side] = name
+                except Exception:  # noqa: BLE001 - the kernel verification still holds without a picture
+                    pass
+            return out
+
+    def _review_option(self, task_id: str, rev: int, option: int) -> dict[str, Any]:
+        if self._open != task_id:
+            raise TaskError("This task is no longer open for review.")
+        task = self._load(task_id)
+        last = (task["revisions"] or [{}])[-1]
+        options = last.get("review_options") or []
+        if (task["status"] not in ("proposed", "blocked") or last.get("rev") != rev
+                or not 0 <= option < len(options) or last.get("fingerprint") != self._fingerprint(self.changed_files())):
+            raise TaskError("This option is no longer current. Use the latest task card.")
+        return options[option]
+
+    def select_review_option(self, task_id: str, rev: int, option: int) -> dict[str, Any]:
+        """Only the app can grant one choice, for the exact card the user clicked."""
+        with self._lock:
+            self._require_open(task_id)
+            chosen = self._review_option(task_id, rev, option)
+            self.review_choice = (task_id, rev, option)
+            return chosen
+
+    def take_review_option(self, task: str, rev: int, option: int) -> dict[str, Any]:
+        with self._lock:
+            if not self.turn_active or self.review_choice != (task, rev, option):
+                raise TaskError("No matching task card option was selected by the user.")
+            chosen = self._review_option(task, rev, option)
+            self.review_choice = None
+            record = self._load(task)
+            record["review_followup"] = True
+            if chosen["kind"] == "fix":
+                self._save(record)
+                return {"task": task, **chosen, "note": "Stage only this chosen option and propose this task again."}
+            sb = self.sandbox()
+            if chosen["part"] not in sb.results:
+                sb.regen([chosen["part"]])
+            result = import_review.revise(sb, chosen["part"], chosen)
+            prov = result["provenance"]
+            note = {"part": chosen["part"], "what": chosen.get("what", chosen["label"]), "why": chosen["why"]}
+            if chosen["kind"] in ("confirm", "material"):
+                record.setdefault("confirmed_materials", {})[chosen["part"]] = {
+                    "maker": prov["maker"], "material": prov["material"]}
+                if chosen["kind"] == "material":
+                    note["import_review"] = {"reason": chosen["why"], "material_status": "confirmed"}
+            record.setdefault("choice_notes", []).append(note)
+            self._save(record)
+            return {"task": task, **result, "change": note, "note": "Recheck the assembly and propose this task again."}
 
     def _diff_part(self, task_id: str, rev: int, name: str, before: dict[str, Any] | None,
                    after: dict[str, Any] | None, notes: list[dict[str, Any]], *,
@@ -891,6 +1037,8 @@ class TaskManager:
                 "checks": r["checks"], "errors": r.get("errors") or [],
                 "note": ("Shown to the user as a card with part pictures. Wait for them to approve, ask "
                          "for changes or reject it; never apply it yourself.") if task["status"] == "proposed" else
+                        "Shown as a blocked card with your notes and options. No approval is possible until "
+                        "the new errors are resolved." if task["status"] == "blocked" else
                         f"{task['id']} is {task['status']}"}
 
     def end_turn(self) -> dict[str, Any] | None:
@@ -898,23 +1046,27 @@ class TaskManager:
         proposing); forget a task that staged nothing."""
         with self._lock:
             self.turn_active = False
+            self.review_choice = None
             if self._open is None:
                 return None
             task = self._load(self._open)
             files = self.changed_files()
             makers = self.staged_makers()
             last = task["revisions"][-1] if task["revisions"] else None
-            stale = bool(files or makers) and not (last and last.get("fingerprint") == self._fingerprint(files))
+            stale = bool(files or makers) and (
+                task.get("choice_notes") or task.get("draft_pending")
+                or not (last and last.get("fingerprint") == self._fingerprint(files)))
             if not files and not makers and not task["revisions"]:
                 tid = task["id"]
                 self._drop_sandbox(tid)
                 shutil.rmtree(self.task_dir(tid), ignore_errors=True)
                 self._emit("discarded", task)
                 return None
-            if not stale and task["status"] != "proposed":
-                self._set_status(task, "proposed")
+            status = "blocked" if blocking(task) else "proposed"
+            if not stale and task["status"] != status:
+                self._set_status(task, status)
         if stale:
-            self.propose(summary="The agent staged these changes but did not describe them.", auto=True)
+            self.propose(auto=True)
         task = self._load(task["id"])
         if (self.auto_apply and task["status"] == "proposed" and self._open == task["id"]
                 and not blocking(task)):

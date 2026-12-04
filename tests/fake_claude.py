@@ -216,18 +216,22 @@ async def made_step_import(call, prompt: str) -> str:
             what = "Import the machined block"
             why = "Its thick solid with a notch suits milling. Suggested 6061-T6 stock."
         specs.append({"solid": body["solid"], "name": name, "process": process, "maker": maker, "material": material})
-        notes.append({"part": name, "what": what, "why": why})
+        alternatives = ([{"maker": "jlccnc", "material": "7075-T6",
+                          "tradeoff": "Higher strength for a mechanically joined part, not a weld substitute."}]
+                        if process == "machined" else [])
+        notes.append({"part": name, "what": what, "why": why,
+                      "import_review": {"material_status": "suggested", "reason": why, "alternatives": alternatives}})
     ok, imported = await call("import_step_parts", {**args, "parts": specs})
     if not ok:
         return f"Could not stage STEP: {imported}"
-    for note, result in zip(notes, imported["parts"], strict=True):
-        if (repair := result.get("repair")) and repair["selected"]:
-            note["what"] += f". {repair['what']}."
-            note["why"] += f" {repair['why']}"
+    fixes = [{"part": row["part"], "rule": f["rule"], "label": "Leave as is",
+              "what": "Retain the original STEP without changes", "why": "Keep the source CAD authoritative.",
+              "refs": f["refs"], "edits_geometry": False}
+             for row in imported["parts"] for f in row["dfm"] if f["rule"] == "machined.internal_radius"]
     await call("check_assembly", {})
     ok, proposed = await call("propose_task", {"title": prompt.splitlines()[0],
                                              "summary": f"{len(specs)} solid(s), with a suggested material for each.",
-                                             "changes": notes})
+                                             "changes": notes, "fix_options": fixes})
     return ("Review the made parts and their suggested materials in the task."
             if ok else f"Could not propose the import: {proposed}")
 
@@ -318,6 +322,11 @@ async def shortcut(call, prompt: str) -> str:
     ok, out = await call(sc["tool"], sc["args"])
     if not ok:
         return f"{title} failed: {str(out)[:300]}"
+    if sc["tool"] == "task_review_choice":
+        await call("check_assembly", {})
+        note = out.get("change") or {"part": out["part"], "what": out["what"], "why": out["why"]}
+        ok, result = await call("propose_task", {"title": "Import machined block as made parts", "changes": [note]})
+        return "See the revised import review." if ok else f"Could not propose the revision: {result}"
     check = CHECK_AFTER.get(sc["tool"])
     if check == "dfm":
         ok, dfm = await call("dfm", {"part": sc["args"]["part"]})
@@ -335,11 +344,11 @@ async def shortcut(call, prompt: str) -> str:
     if not ok and "needs a note" in str(prop):  # Gusset refused: explain each part it lists, propose again
         changes += explain_refused(str(prop), title)
         ok, prop = await call("propose_task", {"title": title[:60], "summary": title + ".", "changes": changes})
-    if not ok and "adds errors" in str(prop):  # Gusset refused: fix the errors the call caused, or ask
+    if ok and prop["status"] == "blocked":  # fix the errors the call caused, or ask
         fix = scripted_fix(sc, out)
         if fix is None:
-            return (f"{title} adds errors I cannot fix without your decision: {str(prop)[:400]}. I did not propose "
-                    "it. How should I fix it?")
+            return (f"{title} adds errors I cannot fix without your decision: {str(prop)[:400]}. See the blocked card. "
+                    "How should I fix it?")
         tool, args, note = fix
         await call(tool, args)
         await call("check_assembly", {})

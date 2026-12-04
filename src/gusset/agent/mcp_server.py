@@ -38,7 +38,7 @@ INSTRUCTIONS = (
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
     "downloaded), component_frames, my_library; a part the user designed elsewhere becomes a made part with "
     "inspect_step_parts and import_step_parts (or import_part_step for one solid). Preserve the STEP geometry "
-    "except for a local DFM repair Gusset previews and the user selects. Explain selected repairs in the review. "
+    "except for an explicit geometry change selected or requested by the user. Explain it on the task card. "
     "If import is blocked, explain why instead of rebuilding the part. Remodel only as a last resort and "
     "at the user's explicit request. Catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
     "include agentic ones such as McMaster-Carr, searched by catalog_search(catalog=...) with a background browser "
@@ -76,7 +76,7 @@ class StandaloneBackend:
         s = self.service
         if tool == "get_selection":
             return {"selection": [], "note": "no Gusset window is attached; selection is empty"}
-        if tool in ("propose_task", "get_task", "view_markup"):
+        if tool in ("propose_task", "get_task", "view_markup", "task_review_choice"):
             raise RuntimeError("tasks need the Gusset app: without a window, each change is applied to the project "
                                "directly as one undoable history step")
         if tool == "render_view" and isinstance(args.get("diff"), str) and TASK_ID.match(args["diff"]):
@@ -467,13 +467,14 @@ def build_server(backend=None) -> MCPServer:
 
     # -------------------------------------------------------------------- tasks
     @server.tool(structured_output=True)
-    def propose_task(title: str, summary: str = "", changes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    def propose_task(title: str, summary: str = "", changes: list[dict[str, Any]] | None = None,
+                     fix_options: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Propose the open task (everything you changed since the user's request, staged in the task's copy of the
         project) for the user's review. Gusset shows it as a card in the chat with before/after pictures of each
         changed part, your notes and the change in mass, size, DFM and the assembly; the user approves, asks for
-        changes or rejects it. You never apply it. It refuses a change that adds errors (a changed part that does
-        not build, a new DFM error, an assembly that fails or a new assembly error) and lists them: fix each in the
-        task and propose again, or ask the user when a fix needs their decision. title: short and imperative. summary: one or two sentences.
+        changes or rejects it. You never apply it. New build, DFM or assembly errors still produce a card, with
+        status "blocked", the notes, and no Approve button. For made STEP, always propose, even with blockers.
+        title: short and imperative. summary: one or two sentences.
         changes: one entry per change the user should see: {"part": <part or component, or "assembly" for a joint,
         fastener or component added, removed or moved: name it in "what">, "what":
         "<from -> to, with numbers>", "why": "<short reason>", "mark": "<the letter of the user's mark it answers>",
@@ -487,8 +488,28 @@ def build_server(backend=None) -> MCPServer:
         the assembly ("found": the changes Gusset measured and the note number each got, "?" for none) and Gusset's
         checks: parts you did not
         describe, unexplained changes, notes with no change where they say, notes about parts that did not change,
-        and the user's marks no change answers."""
-        return call("propose_task", title=title, summary=summary, changes=changes)
+        and the user's marks no change answers.
+
+        For an imported part, put "import_review": {"reason": "<one line about the process, stock and material>",
+        "material_status": "suggested" or "confirmed", "alternatives": [{"maker": "<maker id>",
+        "material": "<valid material>", "tradeoff": "<stock or joining trade-off>"}]} on its note. Gusset adds
+        measurements, actual stock and DFM from the build. Consider how adjacent parts will be joined. For welding,
+        check the mating metals as a pair and call out what is unknown.
+
+        fix_options: [{"part": "<part or assembly>", "rule": "<finding rule id>", "blocker_message":
+        "<exact finding message if the rule fires more than once>", "label": "<short choice>", "what":
+        "<specific change or next action>", "why": "<one-line reason>", "refs": ["<finding or affected ref id>"],
+        "edits_geometry": true or false}]. Show choices on the blocked card and wait for the user to pick.
+        Do not change imported geometry without explicit user permission."""
+        return call("propose_task", title=title, summary=summary, changes=changes, fix_options=fix_options)
+
+    @server.tool(structured_output=True)
+    def task_review_choice(task: str, rev: int, option: int) -> dict[str, Any]:
+        """Call only with the exact args from the user's task-card shortcut. Stages the selected material or
+        verified repair, or returns the scope of an agent-authored fix. In the latter case, stage only what the
+        option says. The user's selection authorizes geometry edits only if edits_geometry is true, and only
+        for that option. Recheck DFM and the assembly and propose the same task again with a note."""
+        return call("task_review_choice", task=task, rev=rev, option=option)
 
     @server.tool(structured_output=True)
     def get_task(task: str | None = None) -> dict[str, Any]:
@@ -658,9 +679,8 @@ def build_server(backend=None) -> MCPServer:
         for that process, including project materials. For tube, any supplied profile, outside size and wall
         must match the measured section in mm. All parts are built and placed together,
         keeping the STEP's relative positions and orientations with no invented joints. Returns DFM for each
-        part. The app may preview a verified local repair and stage it only if the user selects it. Include
-        the selected repair's what and why in the task note, along with the process and material choice.
-        Report remaining DFM blockers without replacing the geometry or overriding a skipped repair."""
+        part. Call propose_task even with errors. The card shows measured facts and may offer a verified local
+        repair. Keep the source unchanged unless the user selects or explicitly requests a geometry edit."""
         return call("import_step_parts", path=path, parts=parts)
 
     @server.tool(structured_output=True)

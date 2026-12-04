@@ -30,7 +30,19 @@ from .. import topology
 from ..agent.cli import ModelOption
 from ..agent.stream import AgentEvent, short_tool_name
 from .task_buttons import TaskReviewBrowser
-from .theme import ACCENT, BORDER, CHROME, ERROR, MUTE, NOTICE_BG, NOTICE_BORDER, OK, SURFACE_ALT
+from .theme import (
+    ACCENT,
+    ACCENT_SOFT,
+    ACCENT_TINT,
+    BORDER,
+    CHROME,
+    ERROR,
+    MUTE,
+    NOTICE_BG,
+    NOTICE_BORDER,
+    OK,
+    SURFACE_ALT,
+)
 
 
 class FlowLayout(QLayout):
@@ -323,6 +335,8 @@ class AgentPanel(QWidget):
     turnOptionsChanged = Signal(str, str)  # model, effort (empty means Claude's default)
     taskAction = Signal(str, str)  # a task card's action and task id
     conversationChanged = Signal(str)  # the conversation shown: "" (the dispatcher) or a task id
+    scratchpadRequested = Signal(str)  # Show scratchpad: "" (the main agent's) or a task id
+    scratchpadHideRequested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -349,9 +363,19 @@ class AgentPanel(QWidget):
         self.back.clicked.connect(lambda: self.show_conversation(DISPATCHER))
         self.crumb = QLabel("", objectName="agentCrumb")
         self.crumb.setTextFormat(Qt.TextFormat.RichText)
+        self.scratchpads: set[str] = set()  # the conversations that have a scratchpad ("" the main agent's)
+        self.scratch_shown: str | None = None  # the conversation whose scratchpad is showing
+        self.scratch_button = QToolButton(text="▣ Show scratchpad", objectName="scratchpadButton")
+        self.scratch_button.setToolTip("This conversation's scratchpad: the agent's page beside the 3D model it is "
+                                       "about")
+        self.scratch_button.clicked.connect(lambda: self.scratchpadHideRequested.emit()
+                                            if self.scratch_shown == self.current
+                                            else self.scratchpadRequested.emit(self.current))
+        self.scratch_button.hide()
         crumb = QHBoxLayout()
         crumb.addWidget(self.back)
         crumb.addWidget(self.crumb, 1)
+        crumb.addWidget(self.scratch_button)
 
         self.transcript = TaskReviewBrowser(objectName="transcript")
         self.transcript.setOpenLinks(False)  # tool and task links are handled here; others open outside
@@ -465,8 +489,31 @@ class AgentPanel(QWidget):
             if self.current == conv_id:
                 self.show_conversation(DISPATCHER)
 
+    def set_scratchpad(self, conv_id: str, title: str | None, *, shown: str | None = None) -> None:
+        """A conversation's scratchpad was written (its title: a card in the conversation) or released (None)."""
+        if title is None:
+            self.scratchpads.discard(conv_id)
+        else:
+            self.scratchpads.add(conv_id)
+            c = self.conversation(conv_id)
+            c.entries = [e for e in c.entries if e["role"] != "scratchpad"]  # one card: the latest page
+            c.entries.append({"role": "scratchpad", "text": f"Scratchpad: {title}", "title": title})
+            c.streaming_index = None
+            if conv_id == self.current:
+                self._render_timer.start()
+        self.set_scratchpad_shown(self.scratch_shown if shown is None else shown)
+
+    def set_scratchpad_shown(self, conv_id: str | None) -> None:
+        """Whose scratchpad the centre shows (None: none): the button toggles it."""
+        self.scratch_shown = conv_id
+        here = self.current in self.scratchpads
+        self.scratch_button.setVisible(here)
+        self.scratch_button.setText("▣ Hide scratchpad" if here and conv_id == self.current else "▣ Show scratchpad")
+
     def _update_header(self) -> None:
         task = self.tasks.get(self.current) if self.current else None
+        if hasattr(self, "scratch_button"):
+            self.set_scratchpad_shown(self.scratch_shown)
         self.back.setVisible(bool(self.current))
         self.new_chat.setVisible(not self.current)
         if self.current:
@@ -647,6 +694,9 @@ class AgentPanel(QWidget):
 
     def _on_link(self, url) -> None:
         link = url.toString()
+        if link.startswith("gusset-scratchpad:"):
+            self.scratchpadRequested.emit(link.partition(":")[2])
+            return
         if link.startswith("gusset-tool:"):
             entry = next((e for e in self.entries if e.get("tool_link") == link), None)
             if entry is not None:
@@ -761,6 +811,8 @@ class AgentPanel(QWidget):
                 parts.append(self._tool_html(e))
             elif role == "card":
                 parts.append(self._card_html(e, width))
+            elif role == "scratchpad":
+                parts.append(self._scratchpad_html(e))
             elif role == "task":
                 continue  # the task's card opens its conversation
             elif role == "error":
@@ -803,6 +855,17 @@ class AgentPanel(QWidget):
             f'{args}{detail}</div>'
         )
 
+    def _scratchpad_html(self, e: dict[str, Any]) -> str:
+        """The card the agent's latest scratchpad leaves in its conversation, with Show scratchpad."""
+        if self.current not in self.scratchpads:
+            return (f'<div style="color:{MUTE}; font-size:11px; margin-top:6px">▣ Scratchpad: '
+                    f'{html.escape(e.get("title") or "")} (released)</div>')
+        return (f'<table width="100%" cellpadding="7" style="background:{ACCENT_TINT}; border:1px solid {ACCENT_SOFT};'
+                f' margin-top:8px"><tr><td><b>▣ Scratchpad updated</b><br>'
+                f'<span style="color:{MUTE}">{html.escape(e.get("title") or "")}</span><br>'
+                f'<a href="gusset-scratchpad:{html.escape(self.current)}" style="color:{ACCENT}; font-weight:600; '
+                f'text-decoration:none">Show scratchpad ›</a></td></tr></table>')
+
     def _card_html(self, e: dict[str, Any], width: int) -> str:
         from .task_report import part_card_html, ready_card_html
 
@@ -830,7 +893,7 @@ class AgentPanel(QWidget):
         """A task conversation's entries as they are saved with the task (no live tool links)."""
         out = []
         for e in self.conversation(conv_id).entries:
-            if e["role"] in ("user", "assistant", "tool", "error", "info", "card"):
+            if e["role"] in ("user", "assistant", "tool", "error", "info", "card", "scratchpad"):
                 out.append({k: v for k, v in e.items() if k not in ("expanded",)})
         return out
 

@@ -142,3 +142,24 @@ def test_a_proposal_follows_gussets_rules(setup):
                                                                           if k in cap["parts"][0]}}]
     assert any(j["how"] and j["b"] for j in cap["joins"])
     assert not (pads.root / "parts" / "cap.py").exists()
+
+
+def test_every_agent_has_the_tool_and_the_skill_says_how():
+    import asyncio
+
+    from gusset.agent import cli
+    from gusset.agent.mcp_server import build_server
+    from gusset.tasks import is_mutating
+
+    class Backend:
+        def call(self, tool, **args):
+            return {}
+
+    for agent in ("dispatcher", "T-1"):
+        tools = {t.name: t for t in asyncio.run(build_server(Backend(), agent=agent).list_tools())}
+        assert "gusset:gusset-scratchpad" in tools["scratchpad"].description
+    assert not is_mutating("scratchpad")  # it never changes the project: no task opens for it
+    skill = (cli.PLUGIN_DIR / "skills" / "gusset-scratchpad" / "SKILL.md").read_text(encoding="utf-8")
+    assert skill.startswith("---\nname: gusset-scratchpad\n") and "gusset:view/" in skill
+    assert "gusset:gusset-scratchpad" in (cli.PLUGIN_DIR / "skills" / "gusset-task" / "SKILL.md").read_text()
+    assert "scratchpad" not in cli.SYSTEM_PROMPT  # the prompt is near Windows' command line limit: the skill says it

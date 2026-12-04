@@ -44,6 +44,8 @@ from ..agent.prompt import (
 from ..assembly import joins, pose
 from ..assembly.suggest import suggest
 from ..project import PROJECT_FILE
+from ..scratchpad import MAIN as SCRATCH_MAIN
+from ..taskdiff import TASK_ID
 from ..tasks import OPEN, TASKS_DIR, TaskError
 from ..vendors.base import ORIGIN_IN_APP, VendorError
 from ..versions import version_spec
@@ -112,6 +114,16 @@ QWidget#taskBanner[previewing="true"] { background: $notice_bg; border-bottom: 1
 QWidget#taskBanner QLabel { background: transparent; font-size: 12px; }
 QWidget#taskBanner QToolButton { font-size: 11px; padding: 1px 8px; border: 1px solid $accent; color: $accent;
                                  background: $surface; border-radius: ${radius_sm}px; }
+QWidget#scratchpadBar { background: $accent_tint; border-bottom: 1px solid $accent_soft; }
+QWidget#scratchpadBar QLabel { background: transparent; font-size: 12px; }
+QWidget#scratchpadBar QLabel#scratchpadTag { background: $accent; color: $on_accent; border-radius: ${radius_sm}px; padding: 1px 7px;
+                       font-weight: 600; }
+QWidget#scratchpadBar QToolButton { font-size: 11px; padding: 1px 8px; border: 1px solid $accent; color: $accent;
+                                    background: $surface; border-radius: ${radius_sm}px; }
+QWidget#scratchpadBar QToolButton:checked { background: $accent; color: $on_accent; }
+QToolButton#scratchpadButton { font-size: 11px; padding: 2px 8px; border: 1px solid $accent; color: $accent;
+                               background: $surface; border-radius: ${radius_sm}px; }
+QToolButton#scratchpadButton:hover { background: $accent_tint; }
 QWidget#tasksPanel { background: $agent_bg; }
 QTextBrowser#taskDetail { background: $agent_bg; border: 0; }
 QListWidget#taskList { background: $surface; border: 1px solid $border_soft; font-size: 13px; outline: 0; }
@@ -265,8 +277,29 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.addTab(self.assembly_panel, "Assembly checks")
         self.bottom_tabs.addTab(self.joints_panel, "Joints")
         motion.fade_tabs(self.bottom_tabs)
+        # the scratchpad: the agent's page beside the viewport, its bar above both (gusset.scratchpad)
+        from .scratchpad_view import ScratchpadBar, ScratchpadPage
+
+        self.scratch: dict[str, Any] | None = None  # the shown scratchpad: owner, model, whether it opened a diff
+        self.scratch_bar = ScratchpadBar()
+        self.scratch_bar.hide()
+        self.scratch_page = ScratchpadPage()
+        self.scratch_page.hide()
+        self.view_split = QSplitter(Qt.Orientation.Horizontal)
+        self.view_split.setObjectName("scratchpadSplit")
+        self.view_split.setChildrenCollapsible(False)
+        self.view_split.addWidget(viewport)
+        self.view_split.addWidget(self.scratch_page)
+        self.view_split.setStretchFactor(0, 1)
+        self.view_split.setStretchFactor(1, 1)
+        view_area = QWidget()
+        area = QVBoxLayout(view_area)
+        area.setContentsMargins(0, 0, 0, 0)
+        area.setSpacing(0)
+        area.addWidget(self.scratch_bar)
+        area.addWidget(self.view_split, 1)
         self.center = QSplitter(Qt.Orientation.Vertical)
-        self.center.addWidget(viewport)
+        self.center.addWidget(view_area)
         self.center.addWidget(self.bottom_tabs)
         self.center.setStretchFactor(0, 5)
         self.center.setStretchFactor(1, 2)
@@ -365,10 +398,17 @@ class MainWindow(QMainWindow):
         self.agent.sendRequested.connect(self.send_message)
         self.agent.stopRequested.connect(self.stop_agent)
         self.agent.newChatRequested.connect(self.session.reset)
+        self.agent.newChatRequested.connect(lambda: c.scratchpads is not None and c.scratchpads.release(SCRATCH_MAIN))
         self.agent.turnOptionsChanged.connect(self._save_agent_options)
         self.agent.chipRemoved.connect(c.remove_from_selection)
         self.agent.conversationChanged.connect(self._on_conversation)
         c.taskMessage.connect(self._on_task_message)
+        c.scratchpadChanged.connect(self._on_scratchpad_changed)
+        self.agent.scratchpadRequested.connect(lambda conv: self.show_scratchpad(conv or SCRATCH_MAIN))
+        self.agent.scratchpadHideRequested.connect(self.hide_scratchpad)
+        self.scratch_bar.hideRequested.connect(self.hide_scratchpad)
+        self.scratch_bar.modelRequested.connect(self.show_scratchpad_model)
+        self.scratch_page.linkClicked.connect(self.scratchpad_link)
         self.session.event.connect(lambda ev: self.agent.on_event(ev, ""))
         self.session.statusChanged.connect(self._on_cli_status)
         self.agent.setup.recheckRequested.connect(self.session.refresh_status)
@@ -686,6 +726,7 @@ class MainWindow(QMainWindow):
         self.open_project(root)
 
     def _on_project_opened(self, service) -> None:
+        self.hide_scratchpad()
         if self.diff is not None:
             self.exit_diff()
         self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name} · {service.root}")
@@ -699,6 +740,8 @@ class MainWindow(QMainWindow):
         self._wrapping.clear()
         self.agent.convs = {"": self.agent.convs[""]}
         self.agent.tasks.clear()
+        pads = self.controller.scratchpads
+        self.agent.scratchpads = {"" if a == SCRATCH_MAIN else a for a in (pads.agents() if pads else [])}
         self.agent.current = ""
         self.tree.set_model([], None)
         self.flat_view.clear()
@@ -1960,6 +2003,8 @@ class MainWindow(QMainWindow):
 
     def _on_preview_changed(self, on: bool) -> None:
         tid = self.controller.preview_id
+        if self.scratch is not None and not self.scratch.get("diff"):
+            self.hide_scratchpad()  # the user previews another model: the scratchpad's makes way
         if on and tid and self.agent.current != tid:  # previewing a task shows its agent's conversation
             self._ensure_chat(tid)
             task = self._task(tid)
@@ -2211,7 +2256,8 @@ class MainWindow(QMainWindow):
         flip = QShortcut(QKeySequence(Qt.Key.Key_Space), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         flip.activated.connect(self.flip_diff)
         leave = QShortcut(QKeySequence(Qt.Key.Key_Escape), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        leave.activated.connect(lambda: self.diff and self.exit_diff())
+        leave.activated.connect(lambda: self.hide_scratchpad() if self.scratch is not None
+                                else self.diff and self.exit_diff())
 
     def show_versions(self, name: str | None = None) -> None:
         """⇄ Versions: the shown part's last change, with the version pickers in the diff bar."""
@@ -2368,6 +2414,135 @@ class MainWindow(QMainWindow):
                 core.view.Camera().Copy(cam)
             core.redraw()
 
+    # ------------------------------------------------------------ scratchpad
+    def _on_scratchpad_changed(self, owner: str, record: dict[str, Any] | None) -> None:
+        """An agent wrote its scratchpad (a card in its conversation; a shown one refreshes) or it was released
+        (its task was applied or rejected, or New chat)."""
+        conv = "" if owner == SCRATCH_MAIN else owner
+        self.agent.set_scratchpad(conv, record["title"] if record else None)
+        if self.scratch is None or self.scratch["owner"] != owner:
+            return
+        if record is None:
+            self.hide_scratchpad()
+            self.statusBar().showMessage(f"{owner}'s scratchpad was released with its task" if owner != SCRATCH_MAIN
+                                         else "The main agent's scratchpad was released", 8000)
+        else:
+            self.show_scratchpad(owner)
+
+    def show_scratchpad(self, owner: str, model: str | None = None) -> None:
+        """Show an agent's scratchpad: its model in the viewport (left), its page (right), its bar above."""
+        pads = self.controller.scratchpads
+        record = pads.get(owner) if pads is not None else None
+        if record is None:
+            self.statusBar().showMessage("That conversation has no scratchpad", 6000)
+            return
+        shown = record.get("model") or {}
+        model = model or (f"diff:{shown['diff']}" if shown.get("diff") else shown.get("show") or "project")
+        first = self.scratch is None
+        page_changed = first or self.scratch["owner"] != owner or self.scratch.get("seq") != record.get("seq")
+        if first and self.diff is not None:
+            self.exit_diff()
+        self.scratch = {"owner": owner, "model": None, "seq": record.get("seq"),
+                        "diff": bool(self.scratch and self.scratch.get("diff"))}
+        if page_changed:
+            self.scratch_page.set_page(record["html"])
+        self.scratch_page.show()
+        self.scratch_bar.show()
+        if first:  # the page takes 45 % once the splitter has laid it out
+            QTimer.singleShot(0, lambda: self.view_split.setSizes(
+                [self.view_split.width() * 11 // 20, self.view_split.width() - self.view_split.width() * 11 // 20]))
+        self.agent.set_scratchpad_shown("" if owner == SCRATCH_MAIN else owner)
+        self.show_scratchpad_model(model)
+
+    def show_scratchpad_model(self, model: str, then=None) -> None:
+        """Put one of the shown scratchpad's models in the viewport: staged, project, a proposal or diff:<target>."""
+        scratch = self.scratch
+        pads = self.controller.scratchpads
+        if scratch is None or pads is None:
+            return
+        owner = scratch["owner"]
+        record = pads.get(owner) or {}
+        scratch["model"] = model
+        self.scratch_bar.set_record(owner, record, model)
+        self.viewer.clear_highlight()
+        if model.startswith("diff:"):
+            target = model[5:]
+            scratch["diff"] = True
+            self.controller.show_source(None)
+            if TASK_ID.match(target):
+                self.show_task_diff(target, then=then)
+            else:
+                tasks = self.controller.tasks
+                task = owner if owner != SCRATCH_MAIN and tasks is not None and tasks.is_open(owner) else None
+                self.show_part_diff(target, task=task, then=then)
+            return
+        if scratch.get("diff"):
+            scratch["diff"] = False
+            self.exit_diff()
+
+        def shown(source: str) -> None:
+            if self.scratch is not scratch or scratch["model"] != model:
+                return  # the user moved on while it built
+            self.controller.show_source(source)
+            if then is not None:
+                QTimer.singleShot(0, then)
+
+        busy = "Building the proposal…" if model not in ("staged", "project") else "Loading the scratchpad's model…"
+        self.controller.run_async(self.controller.scratchpad_source, owner, model, busy=busy, on_done=shown)
+
+    def hide_scratchpad(self) -> None:
+        """Back to what the viewport showed before (the previewed task or the project)."""
+        scratch = self.scratch
+        if scratch is None:
+            return
+        self.scratch = None
+        self.scratch_bar.hide()
+        self.scratch_page.hide()
+        self.agent.set_scratchpad_shown(None)
+        self.viewer.clear_highlight()
+        if scratch.get("diff") and self.diff is not None:
+            self.exit_diff()
+        self.controller.show_source(None)
+
+    def scratchpad_link(self, kind: str, target: str) -> None:
+        """A link in the page: gusset:model/<id> shows that model, gusset:view/<id> glides to that point of
+        interest (in its model) and highlights it."""
+        scratch = self.scratch
+        pads = self.controller.scratchpads
+        if scratch is None or pads is None:
+            return
+        record = pads.get(scratch["owner"]) or {}
+        if kind == "model":
+            self.show_scratchpad_model(target)
+            return
+        view = next((v for v in record.get("views") or [] if v["id"] == target), None)
+        if kind != "view" or view is None:
+            self.statusBar().showMessage(f"The scratchpad has no {kind} {target!r}", 6000)
+            return
+        if view.get("model") and view["model"] != scratch["model"]:
+            self.show_scratchpad_model(view["model"], then=lambda: self.focus_view(view))
+        else:
+            self.focus_view(view)
+
+    def focus_view(self, view: dict[str, Any]) -> bool:
+        """Glide the camera to a scratchpad view's point of interest and highlight its parts, faces and edges."""
+        core = self.viewer.ensure_core()
+        box = core.focus_box(view.get("parts") or [], view.get("refs") or [], view.get("point"), view.get("size"))
+        if box is None:
+            self.statusBar().showMessage(f"{view.get('label') or view['id']}: not in the model shown", 6000)
+            return False
+        direction = view.get("direction")
+        self.viewer.glide(lambda c: c.focus(box, direction, redraw=False))
+        if view.get("highlight", True):
+            refs = list(view.get("refs") or [])
+            refs += [{"component": n, "topology": "body", "id": f"{n}/body"} for n in view.get("parts") or []]
+            if refs:
+                self.viewer.highlight(refs, "info")
+        else:
+            self.viewer.clear_highlight()
+        self.statusBar().showMessage(f"Scratchpad: {view.get('label') or view['id']}", 6000)
+        return True
+
     def _save_auto_apply(self, on: bool) -> None:
         QSettings("Gusset", "Gusset").setValue("agent/auto_apply", bool(on))
         self.controller.set_auto_apply(on)
@@ -2376,6 +2551,7 @@ class MainWindow(QMainWindow):
         self.components.shutdown()
         for browser in self.vendor_browsers.values():
             browser.shutdown()
+        self.scratch_page.shutdown()
         self.animator.stop()
         self.session.stop()
         tasks = self.controller.tasks

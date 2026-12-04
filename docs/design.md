@@ -24,6 +24,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
 | Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP, Fabworks, Digital Metal or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
 | No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". |
+| Scratchpads | Every agent conversation has at most one **scratchpad**: the 3D model on the left of the centre and the agent's brief HTML page on the right, whose links glide the camera to a point of interest. For research, proposals and comparisons that fit nowhere else. A proposal is the agent's own tool calls run on a scratch copy, held to Gusset's rules (process, maker, material, joined). Decided with Faraz on 2026-12-04; see "Scratchpads". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
@@ -1081,6 +1082,43 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
 
 Tool calls in the Agent chat start collapsed to their name and status. Click a call to see its
 arguments and a result preview, or click again to collapse it.
+
+### Scratchpads
+
+Everything an agent shows the user is shown in a viewport, so the user decides from the model. What fits nowhere
+else (research, proposals, a comparison of options) goes in the agent's **scratchpad**. Decided with Faraz on
+2026-12-04 (the mockup is the Toastty Scratchpad "Gusset scratchpad: proposed design").
+
+- **One per conversation** (`src/gusset/scratchpad.py`). The main agent's and each task agent's.
+  `scratchpad(title, html, model, views, proposals)` is a read-only tool (it never opens a task) that writes the
+  conversation's scratchpad or replaces it. The `gusset:gusset-scratchpad` skill says when and how to use it.
+- **Always a model.** `model` is what the viewport shows: `staged` (the task's staged model, a task agent's
+  default), `project` (the main agent's default), a proposal's id, or `{"diff": part or "T-n"}` (diff mode).
+- **Proposals follow Gusset's rules.** A proposal is `{id, label, calls}`: the agent's own tool calls (`new_part`,
+  `edit_part`, `set_maker`, `set_material`, `add_component`, `place`, `add_joint`, `edit_joint`,
+  `set_joint_value`, `fasten`, `remove`). Gusset runs them on a scratch copy of the agent's model in
+  `.gusset/staging/scratchpad/<agent>/<id>/` (seeded from its builds), never on the project or the task. Each part
+  it adds or changes must be a made part with a process, maker and material, it may add no errors (`added_errors`,
+  as Approve checks), and each part or component it adds must be in the assembly and joined (`joins_of`; a rigid
+  joint says how it is held, as always). Mocks are not proposals. Otherwise the call fails with the reasons. Up to
+  four proposals. Picking one is a message to the agent, which stages the same calls in its task.
+- **The page** is the agent's HTML in an off-the-record Qt WebEngine view (`app/scratchpad_view.py`): inline CSS,
+  SVG and JavaScript, no network (every request but the page's own `data:` and `blob:` is blocked), links open
+  nothing, under 1 MB. `gusset:view/<id>` links glide the camera to a view (parts, faces, edges or bodies, or a
+  point and size; a direction; a model) and highlight it; `gusset:model/<id>` switches the model. Gusset checks
+  that every `gusset:` link names a view or model the call defines. Chromium drops clicks on an unknown scheme,
+  so the page's links point at the reserved host `link.gusset.invalid`, which the page catches.
+- **Show scratchpad.** It never opens by itself: each update leaves a "Scratchpad updated · Show scratchpad" card in
+  the agent's conversation, and the conversation's header has ▣ Show scratchpad (Hide when it is showing). Shown, it
+  splits the centre: the viewport (left) shows the scratchpad's model (the tree and panels follow it, as in a
+  preview), the page is on the right, and a bar above both names it, switches between its models (Staged, Project,
+  the proposals, its diff) and has Hide (Esc). Hide, or previewing another task, puts back what the viewport showed.
+  A shown scratchpad that its agent rewrites refreshes in place.
+- **Lifetime.** A task's scratchpad is saved in `tasks/T-n/scratchpad.json` and survives a restart; Approve, Reject
+  (or a discarded task) releases it: the record and its proposals' copies are deleted and a shown one closes. The
+  main agent's is in `.gusset/scratchpad/main.json` until it writes another or the user presses New chat. Proposal
+  copies are rebuilt from their calls when shown after a restart.
+- Without the app (the standalone MCP server) there are no scratchpads.
 
 ### UI shortcuts (no manual edits)
 

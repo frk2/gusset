@@ -9,8 +9,10 @@ A part file declares its maker and process as usual and takes its geometry from 
 taken from the part file's folder, then from the project's ``parts/``), converts it to mm, heals it and
 caches it with the project's STEP cache. The file must hold one solid. The returned builder is the
 process's own builder with the file's shape as its geometry, so the provenance, maker, DFM, exports
-and quotes work as for a part designed in Gusset; the geometry is fixed (the builder's operations
-raise). Sheet metal, tube, printed, machined and turned parts can be imported.
+and quotes work as for a part designed in Gusset. Pass ``modify(shape)`` as the ``modify=`` callback
+to build from edited geometry without rewriting the STEP. The callback takes the solid in source
+coordinates and returns one solid; DFM and exports use that result. Imported builders do not have a
+native feature history. Sheet metal, tube, printed, machined and turned parts can be imported.
 
 DFM works from the geometry, since the file has no feature history:
 
@@ -37,6 +39,7 @@ from __future__ import annotations
 
 import math
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -121,8 +124,9 @@ def read_solid(path: str | Path) -> tuple[Any, dict[str, Any]]:
     return _solid_at(solids, 1), source
 
 
-def imported_builder(part: MadePart, path: str | Path, *, caller_file: str | None = None, **options: Any):
-    """The builder of ``part``'s process with the STEP file's solid as its geometry."""
+def imported_builder(part: MadePart, path: str | Path, *, caller_file: str | None = None,
+                     modify: Callable[[Any], Any] | None = None, **options: Any):
+    """The builder of ``part``'s process with the original or modified STEP geometry."""
     kind = part.process.kind
     cls = IMPORT_BUILDERS[kind]
     material, info = data.material(part.process.material)
@@ -130,6 +134,13 @@ def imported_builder(part: MadePart, path: str | Path, *, caller_file: str | Non
         raise BuilderError(f"{part.process.material!r} is not a known material for {kind.replace('_', ' ')}; "
                            "choose one from materials or define it for this process in materials.toml")
     shape, source = read_solid(resolve(path, caller_file))
+    if modify is not None:
+        from build123d import Shape
+
+        edited = modify(shape)
+        if not isinstance(edited, Shape) or edited.wrapped is None or len(edited.solids()) != 1 or not edited.is_valid:
+            raise BuilderError("PART.imported(modify=...) must return one valid build123d solid")
+        shape = as_part(edited.solids()[0])
     return cls(part, shape, source, **options)
 
 
@@ -252,7 +263,8 @@ class ImportedMixin:
 def _fixed(op: str):
     def blocked(self, *args, **kwargs):
         raise BuilderError(f"{op}(): this part's geometry comes from {self.source['file']} (PART.imported). "
-                           "Change the source file and import it again. Remodel only if the user explicitly requests it")
+                           "Edit the solid with PART.imported(path, modify=...) or rebuild it with PART.builder(); "
+                           "keep the original STEP unchanged")
 
     blocked.__name__ = op
     return blocked

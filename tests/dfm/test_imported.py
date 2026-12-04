@@ -129,12 +129,36 @@ def test_printed_part_takes_the_file_and_its_orientation(step_files):
     assert b.summary()["imported"]["file"] == "rail_end_cap.step"
 
 
-def test_imported_geometry_is_fixed(step_files):
+def test_imported_builder_explains_how_to_edit_geometry(step_files):
     with pytest.raises(BuilderError, match="geometry comes from sheet_bracket.step"):
         SHEET.imported(str(step_files["sheet_bracket"])).hole(5, at=(0, 0))
     part = made(by="homegrown", process=Printed(material="PETG"))
     with pytest.raises(BuilderError, match="PART.imported"):
         part.imported(str(step_files["end_cap"])).solid(None)
+
+
+def test_imported_geometry_can_be_edited_and_checks_use_the_edit(step_files):
+    from build123d import Box, Pos
+
+    path = step_files["sheet_bracket"]
+    source = path.read_bytes()
+    original = SHEET.imported(str(path))
+    # Replace the geometry outright, still using the imported process builder.
+    builder = SHEET.imported(str(path), modify=lambda shape: Pos(100, 0, 0) * Box(50, 40, 2.03))
+    assert builder.flat and builder.flat_size() == pytest.approx((50, 40))
+    assert "sheet.hole_to_bend" not in rules(builder)
+    assert builder.part().bounding_box().center().X == pytest.approx(100)
+    assert not original.flat and "sheet.hole_to_bend" in rules(original)
+    assert path.read_bytes() == source
+
+
+def test_imported_edit_must_return_a_valid_single_solid(step_files):
+    from build123d import Box, Compound, Pos
+
+    path = str(step_files["sheet_bracket"])
+    for modify in (lambda shape: None, lambda shape: Compound([Box(1, 1, 1), Pos(20, 0, 0) * Box(1, 1, 1)])):
+        with pytest.raises(BuilderError, match="one valid build123d solid"):
+            SHEET.imported(path, modify=modify)
 
 
 def test_one_solid_only_and_not_every_solid_is_tube_stock(step_files):

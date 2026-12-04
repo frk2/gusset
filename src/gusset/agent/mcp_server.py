@@ -37,9 +37,10 @@ INSTRUCTIONS = (
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
     "downloaded), component_frames, my_library; a part the user designed elsewhere becomes a made part with "
-    "inspect_step_parts and import_step_parts (or import_part_step for one solid). Preserve the STEP geometry "
-    "except for an explicit geometry change selected or requested by the user. Explain it on the task card. "
-    "Show what keeps a part from being made, and the fixes, on part cards (show_part_options; "
+    "inspect_step_parts and import_step_parts (or import_part_step for one solid). Keep the saved STEP unchanged "
+    "as the baseline. In your task you can stage any changes you recommend, including geometry edits, without "
+    "a user option click. Use preview_staged to show the current staged model before submitting it for review. "
+    "Show what changed and why on part cards (show_part_options; "
     "show_ready_parts for the parts that need no change). Catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
     "include agentic ones such as McMaster-Carr, searched by catalog_search(catalog=...) with a background browser "
     "agent; vendors (McMaster-Carr, addons): vendor_lookup and vendor_fetch_cad through a configured vendor API, "
@@ -63,6 +64,7 @@ DISPATCHER_TOOLS = frozenset({
     "view_markup", "inspect_step_parts", "start_task", "message_task", "list_tasks",
 })
 DISPATCH_ONLY = frozenset({"start_task", "message_task", "list_tasks"})
+TASK_AGENT_ONLY = frozenset({"preview_staged"})
 
 
 class AppBackend:
@@ -168,7 +170,10 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def tool_filter(**kw: Any):
         def deco(fn):
             name = fn.__name__
-            keep = name in DISPATCHER_TOOLS if agent == "dispatcher" else name not in DISPATCH_ONLY
+            if agent == "dispatcher":
+                keep = name in DISPATCHER_TOOLS
+            else:
+                keep = name not in DISPATCH_ONLY and (agent is not None or name not in TASK_AGENT_ONLY)
             return register(**kw)(fn) if keep else fn
         return deco
 
@@ -213,7 +218,9 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def edit_part(name: str, code: str | None = None, find: str | None = None, replace: str | None = None) -> dict[str, Any]:
         """Change parts/<name>.py and rebuild it. Pass the whole new `code`, or `find` (an exact,
         unique snippet) and `replace`. The previous version is kept in .gusset/history. Returns
-        the build result with its DFM summary."""
+        the build result with its DFM summary. For a made STEP import, you can use
+        `PART.imported(path, modify=fn)` (fn takes the original shape in STEP coordinates and returns one
+        solid), or rebuild the part with its process builder. Keep the original STEP file unchanged."""
         return call("edit_part", name=name, code=code, find=find, replace=replace)
 
     @server.tool(structured_output=True)
@@ -273,7 +280,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def set_maker(part: str, maker: str) -> dict[str, Any]:
         """Change who makes a part (its header's made(by=...)) as one undoable step and rebuild it. The
         new maker's stock and tooling define the part, so DFM (and a sheet part's flat pattern) can change:
-        report the DFM before and after. Only when the user agreed to the change."""
+        report the DFM before and after. In the app, you can stage a maker change in your task for review;
+        outside the app, where it changes the project directly, wait for the user to agree."""
         return call("set_maker", part=part, maker=maker)
 
     @server.tool(structured_output=True)
@@ -345,8 +353,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         [angle, position] for cylindrical, [rx, ry, rz] for ball). ghost: a bridge variant's letter ("A")
         draws that proposed part, its screws and the changed features as a translucent ghost.
         diff: a part name renders that part's diff alone, material added in green and removed in red, with a
-        numbered pin on each change: in a task, the project's build against your staged one (what the user's
-        report will show); otherwise its last change. {"part", "from", "to"} compares two of its versions.
+        numbered pin on each change: in a task, the original import or the project's build against your staged
+        one; otherwise its last change. {"part", "from", "to"} compares two of its versions.
         A task id ("T-3") renders that task's last revision whole: every part it changed where the assembly puts it,
         the instances it added, removed or moved, a pin on each change numbered as in the report (the assembly's
         too), the rest of the assembly dimmed (in the Gusset app only)."""
@@ -490,10 +498,18 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         """Apply a proposed variant (its letter) as one undoable history step: the new part, its rigid joints,
         the screws, the bridged parts' new features. Rebuilds, then reports DFM of the new and changed parts and
         the assembly checks (interference now and over motion, DOF, floating) and the BOM. Rolls everything
-        back if any file fails to run."""
+        back if any file fails to run. In the app, this stages the variant in your task for review and
+        does not apply the task to the project."""
         return call("apply_bridge", variant=variant, bridge=bridge)
 
     # -------------------------------------------------------------------- tasks
+    @server.tool(structured_output=True)
+    def preview_staged() -> dict[str, Any]:
+        """Show your task's current staged model in the app viewport, including part and assembly changes.
+        Leaves any diff view and works before proposing, even with new DFM errors. Does not change project files,
+        submit the task, or approve it. Use render_view separately if you need an image."""
+        return call("preview_staged")
+
     @server.tool(structured_output=True)
     def propose_task(title: str, summary: str = "", changes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Propose your task (everything you changed, staged in the task's copy of the project) for the user's
@@ -513,9 +529,9 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def show_part_options(part: str, options: list[dict[str, Any]], problem: str = "") -> dict[str, Any]:
-        """Show the user one card in your conversation for a part that needs a change before it can be made: what
-        keeps it from being made as drawn (problem; Gusset adds the as-drawn DFM errors) and each option that would
-        fix it. options: [{"label": "<short choice>", "what": "<the change, with numbers>", "why": "<one line>",
+        """Show the user one card in your conversation for a changed part: the reason to change it (problem;
+        Gusset adds any as-drawn DFM errors) and the recommended edit and alternatives.
+        options: [{"label": "<short choice>", "what": "<the change, with numbers>", "why": "<one line>",
         "code": "<the whole part file for this option; omit for the part as staged now>"}]. Gusset builds every
         option in a scratch copy (nothing is staged), runs its DFM and renders it before and after against the part
         as drawn; the user can open each option's diff in the viewport. Stage the option you recommend (edit_part)
@@ -600,8 +616,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def part_diff(part: str, from_version: int | None = None, to_version: int | None = None) -> dict[str, Any]:
         """What changed in a part's shape, measured by Gusset: material added and removed (mm³, where) and changed
         holes and bosses ("hole Ø8.5 → Ø10.5", "hole Ø5.5 moved 2 mm ×2"), as numbered changes. In a task without
-        versions: the project's build against your staged one, which is what propose_task compares your notes
-        with. Otherwise between two versions (default: the current one and the one before)."""
+        versions: the original import (if added in this task) or the project's build against your staged one.
+        Otherwise between two versions (default: the current one and the one before)."""
         return call("part_diff", part=part, from_version=from_version, to_version=to_version)
 
     @server.tool(structured_output=True)
@@ -745,8 +761,9 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         for that process, including project materials. For tube, any supplied profile, outside size and wall
         must match the measured section in mm. All parts are built and placed together,
         keeping the STEP's relative positions and orientations with no invented joints. Returns DFM for each
-        part. Call propose_task even with errors. The card shows measured facts and may offer a verified local
-        repair. Keep the source unchanged unless the user selects or explicitly requests a geometry edit."""
+        part. In a task, you can then stage any geometry or other changes you recommend without a separate
+        user selection. Keep the saved STEP files as the original geometry and explain each change. Call
+        propose_task even with errors."""
         return call("import_step_parts", path=path, parts=parts)
 
     @server.tool(structured_output=True)
@@ -764,8 +781,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         part's bar is the smallest stock bar that fits; machined setups default to ["+Z", "-Z"]; orient is a
         printed part's build direction. The file
         must be one solid (otherwise inspect_step_parts and import_step_parts). Builds it with DFM on the file's geometry and adds it to the assembly beside the
-        others; one history step. In the app, a supported local repair is staged only after the user sees
-        and selects it."""
+        others; one history step. In a task, you can then stage geometry changes in the part code. Do not
+        overwrite the saved STEP."""
         return call("import_part_step", path=path, process=process, maker=maker, material=material, name=name,
                     description=description, thickness=thickness, bar_diameter=bar_diameter,
                     technology=technology, setups=setups, orient=orient, profile=profile, size=size, wall=wall, place={})

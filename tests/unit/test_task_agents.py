@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from gusset.agent.mcp_server import DISPATCH_ONLY, DISPATCHER_TOOLS, build_server
+from gusset.agent.mcp_server import DISPATCH_ONLY, DISPATCHER_TOOLS, INSTRUCTIONS, build_server
 from gusset.agent.prompt import BRIEF_OPEN, compose_dispatch, compose_task_start
 from gusset.makers.base import MakerError
 from gusset.makers.tools import set_material_source
@@ -78,8 +78,10 @@ def test_the_dispatcher_reads_and_hands_off_and_task_agents_do_the_rest():
     assert dispatcher == set(DISPATCHER_TOOLS) & standalone | DISPATCH_ONLY
     assert not any(is_mutating(t) for t in dispatcher)
     assert {"show_part_options", "show_ready_parts", "use_part_option", "set_material", "propose_task",
-            "edit_part"} <= task
+            "edit_part", "preview_staged"} <= task
+    assert "preview_staged" not in dispatcher | standalone and not is_mutating("preview_staged")
     assert not task & DISPATCH_ONLY and not standalone & DISPATCH_ONLY
+    assert "without a user option click" in INSTRUCTIONS and "Keep the saved STEP unchanged" in INSTRUCTIONS
 
 
 def test_the_dispatcher_sees_the_open_tasks_and_a_task_agent_gets_the_users_message():

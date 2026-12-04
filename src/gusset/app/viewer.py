@@ -302,6 +302,8 @@ class ViewerCore:
         self.filters = {"body": True, "face": True, "edge": False}
         self.cosmetic_specs: list[dict[str, Any]] = []  # the assembly's cosmetics (weld beads; app/cosmetics.py)
         self.cosmetic_ais: list[tuple[str, Any]] = []  # (instance, presentation), never pickable
+        self.diff_welds: list[tuple[dict, Any, bool]] = []  # (weld, placement, removed ghost)
+        self.diff_weld_ais: list[Any] = []
         self._cosmetic_cache: dict[tuple, list[Any]] = {}  # (mesh file, finishes) -> presentations
         self.show_cosmetics = True
         self.ghosts: list[AIS_Shape] = []  # a bridge variant's preview (not pickable)
@@ -404,11 +406,12 @@ class ViewerCore:
         self.diff_ais = []
         self.diff_bodies = []
         self.diff_changes = []
+        self.diff_welds = []
         self.diff_box = None
         was = self.diff_spec
         self.diff_spec = spec
         if spec is not None:
-            self._draw_cosmetics()  # a diff shows the parts' own geometry only
+            self._draw_cosmetics()  # replace live cosmetics with the comparison's own
         if spec is None:
             if was is not None:
                 for name, ais in self.ais.items():
@@ -423,6 +426,7 @@ class ViewerCore:
                 self.apply_filters()
                 self._draw_glyphs()
                 self._draw_cosmetics()
+                self._draw_diff_welds()
             if redraw:
                 self.redraw()
             return
@@ -473,6 +477,9 @@ class ViewerCore:
         for b, trsf in placed:
             self._diff_body(b, trsf, mode, box, outline=task and not additions, identify=task and additions,
                             captions=captions)
+        if task:
+            self._diff_weld_placements(spec, mode)
+        self._draw_diff_welds()
         for pin in spec.get("pins") or [] if task else []:
             self._pin(pin, gp_Trsf(), captions)
         self.diff_box = None if box.IsVoid() else box
@@ -501,6 +508,8 @@ class ViewerCore:
             from ..assembly.pose import from_list
 
             trsf = before_trsf = from_list(spec["before_placement"])
+        if "welds" in spec:
+            self._diff_weld_placements(spec, mode, before_trsf, trsf)
         provenance = spec.get("provenance") or {}
         part = spec.get("part") or ""
         kind = spec.get("kind") or "part"
@@ -852,7 +861,7 @@ class ViewerCore:
     # -------------------------------------------------------------- cosmetics
     def set_cosmetics(self, specs: list[dict[str, Any]] | None, redraw: bool = True) -> None:
         """The assembly's cosmetics (its ``cosmetics``: weld beads), drawn on their components while
-        ``show_cosmetics``. Never part of a part: not pickable, hidden in a diff."""
+        ``show_cosmetics``. A diff draws its own saved cosmetics instead."""
         from .cosmetics import welds
 
         self.cosmetic_specs = welds(specs)
@@ -863,7 +872,51 @@ class ViewerCore:
     def set_cosmetics_visible(self, on: bool) -> None:
         self.show_cosmetics = on
         self._draw_cosmetics()
+        self._draw_diff_welds()
         self.redraw()
+
+    def _diff_weld_placements(self, spec: dict, mode: str, before_trsf=None, after_trsf=None) -> None:
+        """Use assembly placements for a task, or re-anchor to the drawn copy of one part."""
+        from ..assembly.pose import from_list, mul
+
+        sides = spec.get("welds") or {}
+        after = sides.get("after", [])
+        present = {(w["joint"], w["instance"], w["other"]) for w in after}
+        for side, body in (("after", after_trsf), ("before", before_trsf)):
+            if mode not in (side, "side", "overlay"):
+                continue
+            if body is not None and not spec.get(side):  # no part body on this side
+                continue
+            ghost = mode == "overlay" and side == "before"
+            for w in sides.get(side, []):
+                if ghost and (w["joint"], w["instance"], w["other"]) in present:
+                    continue  # show a surviving weld once in overlay, with the after build
+                where = from_list(w["placement"])
+                if body is not None:
+                    where = mul(body, from_list(w["anchor"]).Inverted(), where)
+                self.diff_welds.append((w, where, ghost))
+
+    def _draw_diff_welds(self) -> None:
+        from .cosmetics import weld_presentations
+
+        for ais in self.diff_weld_ais:
+            self.context.Remove(ais, False)
+        self.diff_weld_ais = []
+        if not self.show_cosmetics:
+            return
+        for spec, where, ghost in self.diff_welds:
+            try:
+                shown = weld_presentations(spec, spec["provenance"], spec["other_provenance"], zones=False,
+                                           ghost_color=DIFF["removed"] if ghost else None)
+            except Exception:  # noqa: BLE001 - an unavailable cosmetic must not prevent the comparison
+                continue
+            for ais in shown:
+                ais.SetLocalTransformation(where)
+                self.context.Display(ais, 0, -1, False)
+                if ghost:
+                    self.context.SetTransparency(ais, 0.45, False)
+                self.context.Deactivate(ais)
+                self.diff_weld_ais.append(ais)
 
     def _draw_cosmetics(self) -> None:
         from .cosmetics import weld_presentations

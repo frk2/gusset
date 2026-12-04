@@ -42,6 +42,7 @@ from pathlib import Path
 from time import sleep
 from typing import Any
 
+from .cosmeticdiff import capture_welds, weld_paths
 from .taskdiff import assembly_changes, names_in, number_changes, scene_of, task_spec
 
 
@@ -808,6 +809,11 @@ class TaskManager:
             if feedback:
                 used = {str(c.get("mark", "")).upper() for c in notes if c.get("mark")}
                 marks_open = [m["label"] for m in feedback.get("marks", []) if m["label"].upper() not in used]
+            assemblies = {"before": main.assembly, "after": after_asm}
+            scene = {side: scene_of(asm) for side, asm in assemblies.items()}
+            weld_instances = {n for c in asm_changes for n in c["instances"]}
+            weld_instances.update(n for instances in scene.values() for n, i in instances.items()
+                                  if i["source"] in touched_all)
             revision = {
                 "rev": rev, "when": _now(), "title": (title or task["title"]).strip()[:120],
                 "summary": summary.strip() or ("The agent staged these changes but did not describe them."
@@ -818,7 +824,9 @@ class TaskManager:
                              "changes": asm_changes,
                              "notes": [{k: c[k] for k in ("n", "what", "why", "mark", "changes") if c.get(k)}
                                        for c in numbered]},
-                "scene": {"before": scene_of(main.assembly), "after": scene_of(after_asm)},
+                "scene": scene,
+                "welds": {side: capture_welds(asm, self.task_dir(tid), affected=weld_instances)
+                          for side, asm in assemblies.items()},
                 "other": touched["other"],
                 "makers": [maker_summary(mid, t) for mid, t in makers.items()],
                 "assembly_notes": [c["what"] for c in asm_notes],
@@ -971,7 +979,11 @@ class TaskManager:
         """An open task's diff of one part so far, as the viewer shows it (``render_view(diff=part)``)."""
         tid = self._id(task_id)
         entry = {"name": part, **self._staged(part, tid)}
-        return diff_view(self.task_dir(tid), entry)
+        d = self.task_dir(tid)
+        sb = self.sandbox(tid)
+        welds = {"before": capture_welds(self.service.assembly, d, part),
+                 "after": capture_welds(sb.assembly, d, part)}
+        return diff_view(d, entry, welds=weld_paths(d, welds, part=part))
 
     def diff_spec(self, task_id: str, part: str, rev: int | None = None) -> dict[str, Any]:
         """What the viewer needs to show a task's diff of one part: the revision's two builds, the added and
@@ -984,8 +996,9 @@ class TaskManager:
         e = next((x for x in r["parts"] if x["name"] == part), None)
         if e is None or not e.get("diff"):
             raise TaskError(f"{task_id} rev {r['rev']} has no diff of {part!r}")
-        return diff_view(self.task_dir(task_id), e, title=f"{part} · {task_id} rev {r['rev']}", task=task_id,
-                         rev=r["rev"])
+        d = self.task_dir(task_id)
+        return diff_view(d, e, title=f"{part} · {task_id} rev {r['rev']}", task=task_id, rev=r["rev"],
+                         welds=weld_paths(d, r.get("welds"), part=part, instances=r.get("scene")))
 
     def _render(self, task: dict[str, Any], revision: dict[str, Any], built: dict[str, dict[str, Any]]) -> None:
         if self.renderer is None:
@@ -994,7 +1007,8 @@ class TaskManager:
         jobs = []
         for e in revision["parts"]:
             if e.get("diff") and (e["diff"].get("before") or e["diff"].get("after")):
-                job = diff_view(d, e)
+                job = diff_view(d, e, welds=weld_paths(d, revision.get("welds"), part=e["name"],
+                                                     instances=revision.get("scene")))
                 job["name"] = e["name"]
                 jobs.append(job)
         if not jobs:
@@ -1122,7 +1136,8 @@ class TaskManager:
                 break
         return None
 
-    def _option_build(self, sb, part: str, code: str, stage: Path, *, step_bytes: bytes | None = None) -> dict[str, Any]:
+    def _option_build(self, sb, part: str, code: str, stage: Path, *, step_bytes: bytes | None = None,
+                      assembly: bool = False) -> dict[str, Any]:
         """Build one version of a part in an overlay of the sandbox (nothing staged changes)."""
         shutil.rmtree(stage, ignore_errors=True)
         target = stage / "parts"
@@ -1135,9 +1150,11 @@ class TaskManager:
                 if f.suffix != ".py" and f.is_file():
                     shutil.copy2(f, target / f.name)
         try:
-            built = self.service.kernel.build(sb.root, parts=[part], components=False, assembly=False,
+            built = self.service.kernel.build(sb.root, parts=[part], components=False, assembly=assembly,
                                               motion=False, overlay=stage)
             item = next((i for i in built["items"] if i["name"] == part), None)
+            if item is not None and assembly:
+                item["assembly"] = built.get("assembly")
         except Exception as exc:  # noqa: BLE001 - an option that does not build is shown as such
             item = {"name": part, "ok": False, "error": str(exc)[:300]}
         return item or {"name": part, "ok": False, "error": "no result"}
@@ -1171,17 +1188,27 @@ class TaskManager:
         drawn_file = self.task_dir(tid) / "drawn" / f"{part}.py"
         imported = self._import_baseline(tid, sb, part)
         main_item = self.service.results.get(part)
+        staged_asm = sb.assembly or {}
+        instances = {n for n, inst in scene_of(staged_asm).items() if inst["source"] == part}
+        welded = any((j.get("join") or {}).get("kind") == "welded"
+                     and any((j.get(s) or {}).get("instance") in instances for s in ("a", "b"))
+                     for j in staged_asm.get("joints", []))
         if imported is not None:
             code, step_bytes = imported
-            before = self._option_build(sb, part, code, work / "drawn", step_bytes=step_bytes)
+            before = self._option_build(sb, part, code, work / "drawn", step_bytes=step_bytes, assembly=welded)
+            before_asm = before.get("assembly")
             if not before.get("brep"):
                 raise TaskError(f"cannot build the original STEP for {part!r}: {before.get('error', 'no shape')}")
         elif main_item and main_item.get("ok"):
             before = main_item
+            before_asm = self.service.assembly
         elif drawn_file.is_file() and drawn_file.read_text(encoding="utf-8") != staged_code:
-            before = self._option_build(sb, part, drawn_file.read_text(encoding="utf-8"), work / "drawn")
+            before = self._option_build(sb, part, drawn_file.read_text(encoding="utf-8"), work / "drawn",
+                                        assembly=welded)
+            before_asm = before.get("assembly")
         else:
             before = sb.results.get(part) or {}
+            before_asm = sb.assembly
         stamp = _now().replace(":", "").replace("-", "")[:15]
         if before.get("ok") and before.get("brep"):
             shutil.copy2(before["brep"], d / f"{part}-{stamp}-before.brep")
@@ -1189,10 +1216,15 @@ class TaskManager:
         findings = [{"rule": f.get("rule"), "message": f.get("message", "")} for f in before.get("dfm") or []
                     if f.get("severity") == "error"]
         out_opts, jobs = [], []
+        before_welds = capture_welds(before_asm, d, part) if before_file else []
         for k, o in enumerate(opts):
             code = o.get("code") if isinstance(o.get("code"), str) and o["code"].strip() else staged_code
-            item = (sb.results.get(part) or {}) if code == staged_code else self._option_build(sb, part, code,
-                                                                                              work / str(k))
+            if code == staged_code:
+                item = sb.results.get(part) or {}
+                after_asm = sb.assembly
+            else:
+                item = self._option_build(sb, part, code, work / str(k), assembly=welded)
+                after_asm = item.get("assembly")
             prov = item.get("provenance") or {}
             opt = {"label": o["label"].strip()[:80], "what": str(o.get("what") or "").strip()[:300],
                    "why": o["why"].strip()[:300], "code": code, "ok": bool(item.get("ok")),
@@ -1206,6 +1238,7 @@ class TaskManager:
                 name = f"{part}-{stamp}-o{k}"
                 shutil.copy2(item["brep"], d / f"{name}.brep")
                 opt["diff"] = {"before": before_file, "after": f"{name}.brep"}
+                opt["welds"] = {"before": before_welds, "after": capture_welds(after_asm, d, part)}
                 if before_file:
                     try:
                         raw = self.service.kernel.diff(d / before_file, d / f"{name}.brep", d, f"{name}-")
@@ -1263,6 +1296,7 @@ class TaskManager:
                         "removed" if g.get("kind") == "removed" else "added", "text": g.get("text", "")}
                        for g in diff.get("groups") or [] if (g.get("points") or [None])[0] is not None]
         job["zoom"] = diff.get("focus") or {}  # one red/green picture zoomed onto each change (or the part)
+        job["welds"] = weld_paths(d, opt.get("welds"), part=part)
         return job
 
     def _mark_staged(self, task: dict[str, Any]) -> None:
@@ -1286,8 +1320,9 @@ class TaskManager:
             raise TaskError(f"option {opt['label']!r} for {part} does not build")
         entry = {"name": part, "status": "modified" if diff.get("before") else "added", "diff": diff, "changes": [],
                  "after": {k: opt.get(k) for k in ("maker", "material", "process")}}
-        return diff_view(self.task_dir(task_id) / "cards", entry, title=f"{part} · {opt['label']} · {task_id}",
-                         task=task_id, option=option)
+        d = self.task_dir(task_id) / "cards"
+        return diff_view(d, entry, title=f"{part} · {opt['label']} · {task_id}", task=task_id, option=option,
+                         welds=weld_paths(d, opt.get("welds"), part=part))
 
     def use_part_option(self, task_id: str | None, part: str, option: int) -> dict[str, Any]:
         """Stage one option of a part card (the user's pick): its code becomes the part's file in the sandbox."""

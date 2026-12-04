@@ -77,7 +77,8 @@ def render_project(root: str | Path, out: str | Path, view: str = "iso", width: 
     return info
 
 
-def render_diff(spec: dict, out: str | Path, view: str = "iso", width: int = 800, height: int = 600) -> dict:
+def render_diff(spec: dict, out: str | Path, view: str = "iso", width: int = 800, height: int = 600, *,
+                cosmetics: bool = True) -> dict:
     """Render one part's diff (``ViewerCore.set_diff``: the part alone, added material green, removed red,
     numbered pins) to ``out``."""
     from PySide6.QtWidgets import QApplication
@@ -87,7 +88,7 @@ def render_diff(spec: dict, out: str | Path, view: str = "iso", width: int = 800
     app = QApplication.instance() or QApplication(sys.argv[:1])
     renderer = ReportRenderer()
     try:
-        Path(out).write_bytes(renderer.render_diff(spec, (width, height), view))
+        Path(out).write_bytes(renderer.render_diff(spec, (width, height), view, cosmetics=cosmetics))
     finally:
         renderer.close()
         app.processEvents()
@@ -116,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.diff:
         prepare_qt_platform()
         spec = json.loads(Path(args.diff).read_text(encoding="utf-8"))
-        print(json.dumps(render_diff(spec, args.out, args.view, args.width, args.height)))
+        print(json.dumps(render_diff(spec, args.out, args.view, args.width, args.height, cosmetics=not args.no_cosmetics)))
         return 0
     joints = json.loads(args.joints) if args.joints else {}
     for spec in args.joint:

@@ -28,6 +28,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from .cosmeticdiff import capture_welds, weld_paths
+
 VERSIONS_DIR = Path(".gusset") / "versions"
 INDEX_VERSION = 1
 
@@ -106,7 +108,7 @@ class VersionStore:
             return []
 
     # ---------------------------------------------------------------- record
-    def record(self, item: dict[str, Any]) -> dict[str, Any] | None:
+    def record(self, item: dict[str, Any], assembly: dict | None = None) -> dict[str, Any] | None:
         """After a part built: its new version, or None when the build is one it already had (that version is
         current again)."""
         if item.get("kind") != "part" or not item.get("ok") or not item.get("brep"):
@@ -142,7 +144,7 @@ class VersionStore:
                                                           "Rebuilt (its source did not change)"),
                      "label": step_label(step) if step or not versions else "rebuild",
                      "task": (step.get("info") or {}).get("task") if step else None,
-                     "snapshot": snapshot(item)}
+                     "snapshot": snapshot(item), "welds": capture_welds(assembly, self.dir, name)}
             versions.append(entry)
             doc.setdefault("current", {})[name] = n
             self._save(doc)
@@ -263,11 +265,12 @@ class VersionStore:
                 raise VersionError(f"{name} v{vb['v']} is its first version: nothing to compare it with")
             a = prev
         va = self.get(name, a)
+        welds = weld_paths(self.dir, {"before": va.get("welds", []), "after": vb.get("welds", [])}, part=name)
         d = self.dir / "diffs" / name / f"v{va['v']}-v{vb['v']}"
         cached = d / "diff.json"
         if cached.is_file():
             try:
-                return json.loads(cached.read_text(encoding="utf-8"))
+                return dict(json.loads(cached.read_text(encoding="utf-8")), welds=welds)
             except (OSError, json.JSONDecodeError):
                 pass
         d.mkdir(parents=True, exist_ok=True)
@@ -275,7 +278,7 @@ class VersionStore:
         out.update(part=name, before={"v": va["v"], "path": va["path"], "label": va.get("label"), "title": va.get("title")},
                    after={"v": vb["v"], "path": vb["path"], "label": vb.get("label"), "title": vb.get("title")})
         cached.write_text(json.dumps(out, indent=1), encoding="utf-8")
-        return out
+        return dict(out, welds=welds)
 
 
 def version_spec(raw: dict[str, Any], provenance: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -292,4 +295,5 @@ def version_spec(raw: dict[str, Any], provenance: dict[str, Any] | None = None) 
                          "text": g.get("text", "")})
     return {"part": raw.get("part"), "before": (raw.get("before") or {}).get("path"),
             "after": (raw.get("after") or {}).get("path"), "added": raw.get("added"), "removed": raw.get("removed"),
-            "pins": pins, "groups": groups, "provenance": provenance or {}, "captions": True}
+            "pins": pins, "groups": groups, "provenance": provenance or {}, "captions": True,
+            "welds": raw.get("welds") or {}}

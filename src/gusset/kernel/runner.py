@@ -379,6 +379,7 @@ def build_assembly(project: Project, *, motion: bool = True,
         sources = sources_from({k: v for k, v in cache.items() if k in known})
         out = solve(asm, sources, motion=motion, overrides=overrides)
         out["path"] = str(path)
+        out["cosmetics"] = _cosmetics(out, asm, sources, project) if out.get("ok") else []
     except Exception as exc:  # the file can raise anything; report it like a part error
         out["error"] = f"{ASSEMBLY_FILE}: {type(exc).__name__}: {exc}"
         out["error_kind"] = "assembly"
@@ -386,6 +387,16 @@ def build_assembly(project: Project, *, motion: bool = True,
     out["log"] = log.getvalue()[-LOG_LIMIT:]
     out["build_seconds"] = round(time.perf_counter() - t0, 3)
     return out
+
+
+def _cosmetics(solved: dict[str, Any], asm, sources, project: Project) -> list[dict[str, Any]]:
+    """What the viewer draws besides the parts (weld beads); never part of a part, and never fails the build."""
+    try:
+        from ..assembly.welds import build as build_welds
+
+        return build_welds(solved, asm, sources, project.cache_dir)
+    except Exception as exc:  # noqa: BLE001 - a cosmetic is only drawn
+        return [{"kind": "error", "error": f"{type(exc).__name__}: {exc}"}]
 
 
 def _seed_overlay(project: Project) -> None:

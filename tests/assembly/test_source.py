@@ -100,3 +100,23 @@ def test_mate_suggests_fasten_for_a_screw():
     screw = {"library": {"generator": "bd_warehouse.fastener.SocketHeadCapScrew"}}
     a = {"topology": "face", "geometry": {"type": "cylinder"}}
     assert suggest(a, a, screw, {"kind": "made"})[0] == "fasten"
+
+
+def test_weld_process_round_trips():
+    from gusset.assembly import joins
+    from gusset.assembly.model import edge, welded
+
+    ref = {"instance": "arm", "kind": "edge", "index": 4}
+    code = src.join_code({"kind": "welded", "edge": ref, "process": "tig"})
+    assert code == 'welded(edge("arm", 4), process="tig")'
+    stmt_text = TEXT + f'ASSEMBLY.rigid("w", origin("base"), origin("arm"), join={code})\n'
+    stmt = next(s for s in src.statements(stmt_text) if s.name == "w")
+    assert src.join_of(stmt) == {"kind": "welded", "edge_code": "edge('arm', 4)", "process": "tig"}
+    assert src.join_code(src.join_of(stmt)) == "welded(edge('arm', 4), process=\"tig\")"
+    assert welded(edge("arm", 4), process="tig").to_dict()["process"] == "tig"
+    assert "TIG" in welded(edge("arm", 4), process="tig").label()
+    with pytest.raises(AssemblyError, match="process must be one of"):
+        welded(edge("arm", 4), process="laser")
+    assert joins.normalize({"kind": "welded", "edge": "arm/edge/4", "process": "mig"})["process"] == "mig"
+    with pytest.raises(ValueError, match="process"):
+        joins.normalize({"kind": "welded", "edge": "arm/edge/4", "process": "stick"})

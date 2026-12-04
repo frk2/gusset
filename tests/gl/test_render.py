@@ -153,6 +153,25 @@ def test_metal_finish(hidden_viewer, evidence_dir):
             assert orange.red() > orange.blue() + 60, orange.name()
 
 
+def test_weld_bead_renders(evidence_dir, tmp_path):
+    """A welded joint draws its bead (a cosmetic) around the joint; without cosmetics the parts are as before."""
+    import shutil
+
+    from gusset.render import render_project
+    from tests.conftest import REPO
+
+    zoo = tmp_path / "zoo"
+    shutil.copytree(REPO / "examples" / "joints_zoo", zoo, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    on = render_project(zoo, evidence_dir / "render-weld-on.png", "iso", 800, 600, glyphs=False)["out"]
+    off = render_project(zoo, evidence_dir / "render-weld-off.png", "iso", 800, 600, glyphs=False,
+                         cosmetics=False)["out"]
+    ia, ib = QImage(on), QImage(off)
+    changed = [(x, y) for y in range(0, 600, 2) for x in range(0, 800, 2) if ia.pixelColor(x, y) != ib.pixelColor(x, y)]
+    assert len(changed) > 300, len(changed)  # the bead and its zone
+    xs, ys = [p[0] for p in changed], [p[1] for p in changed]
+    assert max(xs) - min(xs) < 300 and max(ys) - min(ys) < 200  # only round the stop block
+
+
 def test_high_quality_ground_and_shadow(monkeypatch, qtbot, scene, evidence_dir):
     """The "high" tier (forced here, so software GL runs it too) draws a ground under the scene with the parts'
     shadow on it, keeps the ground out of the fit, and hides it when the camera looks from below."""

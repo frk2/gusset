@@ -221,12 +221,14 @@ def origin(component: Any) -> Ref:
 class Join:
     """How a rigid joint is held: ``kind`` is fastened (``screws``: screw instances), clamped
     (``clamps``: the instances that clamp), welded (``edge``: the weld's edge on one of the two
-    components) or pressed."""
+    components; ``process``: the weld process the viewer draws, or None to choose it from the materials) or
+    pressed."""
 
     kind: str
     screws: tuple[str, ...] = ()
     clamps: tuple[str, ...] = ()
     edge: Ref | None = None
+    process: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"kind": self.kind}
@@ -236,6 +238,8 @@ class Join:
             out["clamps"] = list(self.clamps)
         elif self.kind == "welded" and self.edge is not None:
             out["edge"] = self.edge.to_dict()
+            if self.process:
+                out["process"] = self.process
         return out
 
     def label(self) -> str:
@@ -244,7 +248,8 @@ class Join:
         if self.kind == "clamped":
             return "clamped" + (f" by {', '.join(self.clamps)}" if self.clamps else "")
         if self.kind == "welded" and self.edge is not None:
-            return f"welded along {self.edge.instance} edge {self.edge.index}"
+            how = f" ({self.process.upper()})" if self.process else ""
+            return f"welded{how} along {self.edge.instance} edge {self.edge.index}"
         return self.kind
 
 
@@ -274,11 +279,18 @@ def clamped(*by: Any) -> Join:
     return Join("clamped", clamps=_names("clamped", by))
 
 
-def welded(along: Any) -> Join:
-    """Welded along an edge of one of the two components (where the weld bead sits)."""
+def welded(along: Any, process: str | None = None) -> Join:
+    """Welded along an edge of one of the two components (where the weld bead sits). ``process`` ("mig",
+    "tig": data/welds.toml) is how the viewer draws the bead; by default it follows the two parts' materials."""
     if not (isinstance(along, Ref) and along.kind == "edge"):
         raise AssemblyError(f"welded(): give the weld's edge, edge(component, index, ...), got {_describe(along)}")
-    return Join("welded", edge=along)
+    if process is not None:
+        from ..processes import data
+
+        known = tuple(data.load("welds")["process"])
+        if process not in known:
+            raise AssemblyError(f"welded(): process must be one of {', '.join(map(repr, known))}, got {process!r}")
+    return Join("welded", edge=along, process=process)
 
 
 def pressed() -> Join:

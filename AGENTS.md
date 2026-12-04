@@ -75,7 +75,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   partdiff.py       the part diff (kernel): added and removed regions, round features, change groups, notes matched
   taskdiff.py       the whole-task diff: the assembly's changes (joints, fasteners, instances added, removed, moved),
                     their note numbers, the viewer's spec of every part a task touched
-  scratchpad.py     agent scratchpads: one page and model per conversation, views its links glide to, proposals
+  scratchpad.py     agent scratchpads: one model per conversation, views its agent's links glide to, proposals
                     built on a scratch copy and held to Gusset's rules, released with the task
   tasks.py          agent tasks: a change staged in a sandbox copy, proposed with notes, applied as one step; several
                     open at once, each with its own task agent; the agent's part cards and ready card
@@ -109,7 +109,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
                     mode for a part or a whole task (diff_view.py), markup (markup.py), cosmetics the viewer draws
                     that are not parts, such as weld beads (cosmetics.py; the view bar's Cosmetics toggle), in-app vendor browser
-                    (Qt WebEngine), the scratchpad's page and bar (scratchpad_view.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
+                    (Qt WebEngine), the scratchpad's bar (scratchpad_view.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,
                     theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere) and transitions (motion.py)

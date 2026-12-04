@@ -1,14 +1,14 @@
-"""Scratchpads in the app: an agent's turn fills its conversation's scratchpad (a card in the chat and the header's
-Show scratchpad), which splits the centre into the model and the agent's page; the page's links glide the camera to a
-point of interest or switch the model (a proposal built on a scratch copy); the task's Approve or Reject releases it.
-Runs against the mock CLI (tests/fake_claude.py)."""
+"""Scratchpads in the app: an agent's turn fills its conversation's scratchpad (a card in the chat with its views,
+and the header's Show scratchpad), which puts its model in the viewport under the scratchpad's bar; links in the
+agent's reply glide the camera to a point of interest or switch the model (a proposal built on a scratch copy), and
+open the scratchpad when it is hidden; the task's Approve or Reject releases it. Runs against the mock CLI
+(tests/fake_claude.py)."""
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import QApplication
 
 from gusset.app.capture import capture_window
-from gusset.app.scratchpad_view import BLOCKED
 from tests.ui.helpers import open_window
 
 pytestmark = pytest.mark.gl
@@ -20,15 +20,10 @@ def run_turn(qtbot, w, text: str, timeout: int = 120000) -> None:
     qtbot.waitUntil(lambda: w.agents_idle(), timeout=timeout)
 
 
-def page_loaded(qtbot, w, needle: str) -> None:
-    got: dict = {}
-    qtbot.waitUntil(lambda: w.scratch_page.view is not None, timeout=10000)
-
-    def ask() -> bool:
-        w.scratch_page.view.page().toPlainText(lambda t: got.update(text=t))
-        return needle in got.get("text", "")
-
-    qtbot.waitUntil(ask, timeout=20000)
+def click(w, href: str) -> None:
+    """Click a link in the shown conversation: it must be in the transcript (the agent's reply or the card)."""
+    assert f'href="{href}"' in w.agent.transcript.toHtml(), href
+    w.agent.transcript.anchorClicked.emit(QUrl(href))
 
 
 def camera_eye(w):
@@ -62,47 +57,51 @@ def test_a_task_agents_scratchpad_shows_links_and_is_released_on_approve(qtbot, 
     assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")  # nothing applied
     # the card in T-1's conversation and the header's button; nothing opens by itself
     w.agent.show_conversation("T-1")
-    assert w.scratch is None and not w.scratch_page.isVisible()
+    assert w.scratch is None and not w.scratch_bar.isVisible()
     assert w.agent.scratch_button.isVisible() and w.agent.scratch_button.text() == "▣ Show scratchpad"
     assert "Scratchpad: Two cable hole sizes" in w.agent.transcript_text("T-1")
     assert "Show scratchpad" in w.agent.transcript.toPlainText()
+    assert "Views: Cable hole · M5 screws" in w.agent.transcript.toPlainText()  # the card lists the views
 
-    # Show scratchpad: the model left, the page right, proposal A in the viewport
+    # Show scratchpad: proposal A in the viewport, the scratchpad's bar above it
     qtbot.mouseClick(w.agent.scratch_button, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(shown_ready(w, "A"), timeout=60000)
-    assert w.scratch_bar.isVisible() and w.scratch_page.isVisible() and w.agent.scratch_button.text().startswith(
+    assert w.scratch_bar.isVisible() and w.agent.scratch_button.text().startswith(
         "▣ Hide")
-    assert w.scratch_page.x() > w.viewer.mapTo(w, w.viewer.rect().topLeft()).x()  # the page is right of the model
-    qtbot.waitUntil(lambda: w.scratch_page.width() >= 0.4 * w.view_split.width(),  # about 45 % of the centre
-                    timeout=5000)
-    page_loaded(qtbot, w, "Two cable hole sizes")
+    assert w.viewer.width() >= 0.9 * w.center.width()  # the model has the whole centre: the words are in the chat
     qtbot.waitUntil(lambda: "sm.hole(10.5" in pads.proposal_service("T-1", "A").read_part("bracket")["source"])
     bar = [b.text() for b in w.scratch_bar.models.findChildren(type(w.scratch_bar.hide_button))]
     assert bar == ["Staged", "Project", "A · Ø10.5 for M8", "B · Ø12.5 for M10"]
-    qtbot.wait(1000)  # WebEngine paints the page at its new width
+    QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "scratchpad-shown.png")
 
-    # a link in the page glides to the cable hole and highlights the bracket
+    # a link in the agent's reply glides to the cable hole and highlights the bracket
     before = camera_eye(w)
-    w.scratch_page.view.page().runJavaScript("document.querySelector('a[href*=\"view/hole\"]').click()")
+    click(w, "gusset:view/hole")
     qtbot.waitUntil(lambda: bool(w.viewer.core.highlights) and not w.viewer.gliding, timeout=10000)
     assert camera_eye(w) != before and {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"bracket"}
-    qtbot.wait(1000)
+    QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "scratchpad-link.png")
     # a link to proposal B switches the model; a view in the project model switches back to it first
-    w.scratch_page.view.page().runJavaScript("document.querySelector('a[href*=\"model/B\"]').click()")
+    click(w, "gusset:model/B")
     qtbot.waitUntil(shown_ready(w, "B"), timeout=60000)
-    w.scratch_page.click_link("view", "screws")
+    click(w, "gusset:view/screws")
     qtbot.waitUntil(lambda: shown_ready(w, "project")() and bool(w.viewer.core.highlights), timeout=60000)
     assert {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"screw_1", "screw_2"}
-    assert not BLOCKED  # the page asked for nothing outside itself
+    # a link opens a hidden scratchpad first
+    qtbot.mouseClick(w.agent.scratch_button, Qt.MouseButton.LeftButton)
+    assert w.scratch is None and not w.scratch_bar.isVisible()
+    click(w, "gusset:view/hole")
+    qtbot.waitUntil(lambda: shown_ready(w, "A")() and bool(w.viewer.core.highlights) and not w.viewer.gliding,
+                    timeout=60000)
+    assert w.scratch_bar.isVisible() and {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"bracket"}
 
-    # Approve releases it: the page closes, the button goes, the file and the proposals' copies are gone
+    # Approve releases it: the bar closes, the button goes, the file and the proposals' copies are gone
     qtbot.waitUntil(lambda: not tasks.in_turn("T-1"), timeout=10000)
     w.task_action("approve", "T-1")
     qtbot.waitUntil(lambda: tasks.get("T-1")["status"] == "applied", timeout=60000)
     qtbot.waitUntil(lambda: w.scratch is None and "T-1" not in w.agent.scratchpads, timeout=10000)
-    assert not w.scratch_page.isVisible() and not w.scratch_bar.isVisible()
+    assert not w.scratch_bar.isVisible()
     assert pads.get("T-1") is None and not pads.staging("T-1").exists()
     assert "T-1" not in w.agent.scratchpads and w.controller.shown_source == "project"
     assert "sm.hole(10.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")  # what was staged
@@ -131,8 +130,9 @@ def test_reject_releases_the_scratchpad_and_the_main_agent_has_its_own(qtbot, sc
     run_turn(qtbot, w, "can you show how the bracket is held in the scratchpad?")
     qtbot.waitUntil(lambda: pads.get("main") is not None, timeout=10000)
     assert w.agent.scratch_button.isVisible()
-    w.show_scratchpad("main")
-    qtbot.waitUntil(shown_ready(w, "project"), timeout=30000)
+    click(w, "gusset:view/screws")  # the link in the main agent's reply opens its scratchpad there
+    qtbot.waitUntil(lambda: shown_ready(w, "project")() and bool(w.viewer.core.highlights), timeout=30000)
+    assert {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"screw_1", "screw_2"}
     assert w.scratch_bar.label.text().count("the main agent") == 1
     w.agent._on_new_chat()
     qtbot.waitUntil(lambda: w.scratch is None and pads.get("main") is None, timeout=10000)

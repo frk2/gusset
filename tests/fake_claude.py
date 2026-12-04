@@ -201,9 +201,9 @@ async def dispatch(call, prompt: str) -> str:
         if "scratchpad" in low:
             ok, out = await call("scratchpad", {
                 "title": "Where the bracket is held", "model": "project",
-                "html": '<h3>Bracket mounting</h3><p>Two <a href="gusset:view/screws">M5 screws</a> hold it.</p>',
                 "views": [{"id": "screws", "label": "M5 screws", "parts": ["screw_1", "screw_2"], "direction": "top"}]})
-            return "I put it in the scratchpad." if ok else f"scratchpad failed: {out}"
+            return ("Two [M5 screws](gusset:view/screws) hold the bracket; it is in the scratchpad." if ok
+                    else f"scratchpad failed: {out}")
         if "selection" in low:
             ok, out = await call("get_selection", {})
             sel = out.get("selection", []) if isinstance(out, dict) else []
@@ -461,10 +461,10 @@ async def cable_hole_task(call) -> str:
             "what to change.")
 
 
-SCRATCH_PAGE = """<h3>Two cable hole sizes</h3>
-<p>The bracket's <a href="gusset:view/hole">cable hole</a> is Ø8.5 now. An M8 gland needs Ø10.5
-(<a href="gusset:model/A">proposal A</a>); an M10 gland needs Ø12.5 (<a href="gusset:model/B">proposal B</a>).
-Both keep the <a href="gusset:view/screws">two M5 screws</a> as they are.</p>"""
+SCRATCH_REPLY = ("I compared two cable hole sizes in the scratchpad ({sizes}) and staged A. The bracket's "
+                 "[cable hole](gusset:view/hole) is Ø8.5 now. An M8 gland needs Ø10.5 ([proposal A](gusset:model/A)); "
+                 "an M10 gland needs Ø12.5 ([proposal B](gusset:model/B)). Both keep the "
+                 "[two M5 screws](gusset:view/screws) as they are.")
 
 
 def _hole(size: float) -> dict:
@@ -476,7 +476,7 @@ async def scratchpad_task(call) -> str:
     """Scratchpads: a task agent compares two proposals in its scratchpad, stages the one it recommends and
     proposes the task."""
     ok, pad = await call("scratchpad", {
-        "title": "Two cable hole sizes", "html": SCRATCH_PAGE, "model": "A",
+        "title": "Two cable hole sizes", "model": "A",
         "views": [{"id": "hole", "label": "Cable hole", "parts": ["bracket"], "direction": "left"},
                   {"id": "screws", "label": "M5 screws", "parts": ["screw_1", "screw_2"], "direction": "top",
                    "model": "project"}],
@@ -493,7 +493,7 @@ async def scratchpad_task(call) -> str:
     if not ok:
         return f"propose_task failed: {rep}"
     sizes = ", ".join(f"{p['id']}: {p['parts'][0]['maker']} {p['parts'][0]['material']}" for p in pad["proposals"])
-    return f"I compared two cable hole sizes in the scratchpad ({sizes}) and staged A."
+    return SCRATCH_REPLY.format(sizes=sizes)
 
 
 async def whole_task(call) -> str:

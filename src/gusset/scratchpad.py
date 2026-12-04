@@ -1,8 +1,8 @@
-"""Agent scratchpads: one page per agent conversation, shown beside the viewport.
+"""Agent scratchpads: one 3D model per agent conversation, shown in the viewport.
 
-A scratchpad is where an agent shows what fits nowhere else (research, proposals, a comparison): a short HTML page
-and the 3D model it is about. The app shows the model on the left of the centre area and the page on the right;
-links in the page (``gusset:view/<id>``) glide the camera to a point of interest and highlight it.
+A scratchpad is where an agent shows a model that fits nowhere else (research, proposals, a comparison): the model
+and its points of interest (views). The agent explains it in its own conversation, where links
+(``gusset:view/<id>``, ``gusset:model/<id>``) glide the camera to a view and highlight it, or switch the model.
 
 * **One per conversation.** The main agent's (``main``) and each task agent's (``T-n``). ``scratchpad(...)`` writes
   it or replaces it.
@@ -43,7 +43,6 @@ from .tasks import (
 
 SCRATCH_DIR = Path(".gusset") / "staging" / "scratchpad"  # the proposals' scratch copies, per agent
 MAIN = "main"  # the main agent's (the dispatcher's) scratchpad
-MAX_HTML = 1_000_000  # bytes: Qt WebEngine's setHtml takes up to 2 MB
 MAX_PROPOSALS = 4
 MAX_VIEWS = 24
 VIEWS = ("iso", "front", "back", "top", "bottom", "left", "right")
@@ -53,10 +52,6 @@ PROPOSAL_TOOLS = frozenset({
     "set_joint_value", "fasten", "remove",
 })
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
-# links in the page: gusset:view/<id> (a point of interest) and gusset:model/<staged|project|proposal id>
-_LINK = re.compile(r"""href\s*=\s*(["'])gusset:([a-z]+)/([^"']*)\1""", re.IGNORECASE)
-# where the page's links go in the browser: a reserved name (RFC 6761) that never resolves; the page catches them
-LINK_HOST = "link.gusset.invalid"
 
 
 class ScratchpadError(RuntimeError):
@@ -72,25 +67,13 @@ def agent_key(agent: str | None) -> str:
     return agent if agent and TASK_ID.match(agent) else MAIN
 
 
-def links_in(html: str) -> list[tuple[str, str]]:
-    """The ``gusset:`` links of a page: (kind, target), such as ("view", "bend")."""
-    return [(m.group(2).lower(), m.group(3)) for m in _LINK.finditer(html)]
-
-
-def browser_html(html: str) -> str:
-    """The page as the browser loads it: its ``gusset:`` links point at ``LINK_HOST``, where the page's navigation
-    handler catches them (Chromium drops a click on a scheme it does not know)."""
-    return _LINK.sub(lambda m: f'href={m.group(1)}https://{LINK_HOST}/{m.group(2).lower()}/{m.group(3)}{m.group(1)}',
-                     html)
-
-
 def link_target(url: str) -> tuple[str, str] | None:
-    """A clicked link's (kind, target) when it is one of the page's ``gusset:`` links, else None."""
-    for prefix in (f"https://{LINK_HOST}/", f"http://{LINK_HOST}/", "gusset:"):
-        if url.startswith(prefix):
-            kind, _, target = url[len(prefix):].partition("/")
-            return kind.lower(), target.split("?")[0].split("#")[0]
-    return None
+    """A clicked link's (kind, target) when it is a scratchpad link (``gusset:view/<id>``, ``gusset:model/<id>``)."""
+    if not url.startswith("gusset:"):
+        return None
+    kind, _, target = url[len("gusset:"):].partition("/")
+    kind, target = kind.lower(), target.split("?")[0].split("#")[0]
+    return (kind, target) if kind in ("view", "model") and target else None
 
 
 def _xyz(value: Any, what: str) -> list[float]:
@@ -230,16 +213,12 @@ class Scratchpads:
             fn(agent, record)
 
     # ------------------------------------------------------------------ write
-    def write(self, agent: str, title: str, html: str, model: Any = None, views: list[Any] | None = None,
+    def write(self, agent: str, title: str, model: Any = None, views: list[Any] | None = None,
               proposals: list[Any] | None = None) -> dict[str, Any]:
-        """Write (or replace) ``agent``'s scratchpad: build its proposals, check its views and links, save it."""
+        """Write (or replace) ``agent``'s scratchpad: build its proposals, check its views, save it."""
         title = str(title or "").strip()
         if not title:
             raise ScratchpadError("give the scratchpad a short title")
-        if not isinstance(html, str) or not html.strip():
-            raise ScratchpadError("html is the page: a brief visual description of what the model shows")
-        if len(html.encode("utf-8")) > MAX_HTML:
-            raise ScratchpadError(f"the page is over {MAX_HTML // 1000} kB: keep it brief, and inline small images")
         shown = check_model(model, agent)
         views = [check_view(v) for v in views or []]
         if len(views) > MAX_VIEWS:
@@ -256,11 +235,6 @@ class Scratchpads:
         for v in views:
             if v.get("model") and v["model"] not in models:
                 raise ScratchpadError(f"view {v['id']}: model {v['model']!r} is not one of {', '.join(sorted(models))}")
-        bad = [f"gusset:{k}/{t}" for k, t in links_in(html)
-               if not ((k == "view" and t in {v["id"] for v in views}) or (k == "model" and t in models))]
-        if bad:
-            raise ScratchpadError(f"the page links to {', '.join(sorted(set(bad)))}, which it does not define: link "
-                                  "gusset:view/<a view's id> or gusset:model/<staged, project or a proposal's id>")
         with self._lock:
             self._drop_proposals(agent)
             built = [self._build_proposal(agent, p) for p in specs]
@@ -273,14 +247,15 @@ class Scratchpads:
                     raise ScratchpadError(f"view {v['id']}: {', '.join(missing)} not in the {where} model "
                                           "(name parts, components or assembly instances)")
             old = self.get(agent)
-            record = {"agent": agent, "title": title[:120], "html": html, "model": shown, "views": views,
+            record = {"agent": agent, "title": title[:120], "model": shown, "views": views,
                       "proposals": built, "updated": _now(), "seq": int((old or {}).get("seq", 0)) + 1}
             self._save(agent, record)
         self._emit(agent, record)
         out = {"scratchpad": agent, "title": record["title"], "model": shown, "views": [v["id"] for v in views],
                "proposals": [{k: p[k] for k in ("id", "label", "parts", "joins")} for p in built],
-               "note": "The user sees a Show scratchpad card in your conversation. Tell them in one line what it "
-                       "shows; it replaces your earlier scratchpad."}
+               "note": "The user sees a Show scratchpad card in your conversation, with your views as links. Explain "
+                       "it in your reply, briefly, linking [a label](gusset:view/<id>) to move the camera there and "
+                       "[a label](gusset:model/<id>) to show a model. It replaces your earlier scratchpad."}
         return out
 
     def _check_diff(self, target: str) -> None:

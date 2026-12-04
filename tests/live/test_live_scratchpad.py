@@ -1,12 +1,15 @@
 """Opt-in (``--live``): the real agent fills its scratchpad over the user's Claude Code subscription.
 
-A task agent compares options in its scratchpad (proposals built on a scratch copy, a page whose links move the
-camera), the user shows it, follows a link, and Approve releases it; a second task's scratchpad goes with Reject.
+A task agent compares options in its scratchpad (proposals built on a scratch copy) and explains them in its reply with
+links that move the camera; the user shows it, follows a link from the reply, and Approve releases it; a second
+task's scratchpad goes with Reject.
 """
 
 import json
+import re
 
 import pytest
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QApplication
 
 from gusset.app.capture import capture_window
@@ -30,7 +33,8 @@ def turn(qtbot, w, text: str) -> None:
 
 
 def shown(qtbot, w, owner: str, evidence_dir, name: str) -> dict:
-    """Show ``owner``'s scratchpad with its button, wait for its model and page, click its first view link."""
+    """Show ``owner``'s scratchpad with its button, wait for its model, click the first view link in the agent's
+    reply."""
     pads = w.controller.scratchpads
     record = pads.get(owner)
     assert record is not None, w.agent.transcript_text("*")
@@ -38,24 +42,25 @@ def shown(qtbot, w, owner: str, evidence_dir, name: str) -> dict:
     w.agent.show_conversation(owner)
     assert w.agent.scratch_button.isVisible()
     w.agent.scratch_button.click()
-    qtbot.waitUntil(lambda: w.scratch is not None and bool(w.controller.scratch_source or w.scratch.get("diff"))
-                    and w.scratch_page.view is not None, timeout=600000)
-    qtbot.wait(4000)  # the proposal's build and the page's load
+    qtbot.waitUntil(lambda: w.scratch is not None and bool(w.controller.scratch_source or w.scratch.get("diff")),
+                    timeout=600000)
+    qtbot.wait(2000)  # the proposal's build
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / f"{name}-shown.png")
-    views = record.get("views") or []
-    if views:
-        eye = w.viewer.core.view.Camera().Eye()
-        before = (eye.X(), eye.Y(), eye.Z())
-        w.scratch_page.view.page().runJavaScript(
-            "(document.querySelector('a[href*=\"/view/\"]') || {click() {}}).click()")
-        qtbot.waitUntil(lambda: not w.viewer.gliding and w.statusBar().currentMessage().startswith("Scratchpad"),
-                        timeout=120000)
-        qtbot.wait(1500)
-        eye = w.viewer.core.view.Camera().Eye()
-        assert (eye.X(), eye.Y(), eye.Z()) != before
-        QApplication.processEvents()
-        capture_window(w, w.viewer, evidence_dir / f"{name}-link.png")
+    words = "\n".join(e["text"] for e in w.agent.conversation(owner).entries if e["role"] == "assistant")
+    links = re.findall(r"\]\((gusset:view/[^)\s]+)\)", words)
+    assert links, f"no view link in the agent's reply:\n{words}"  # the agent explains its scratchpad in its reply
+    eye = w.viewer.core.view.Camera().Eye()
+    before = (eye.X(), eye.Y(), eye.Z())
+    assert f'href="{links[0]}"' in w.agent.transcript.toHtml()
+    w.agent.transcript.anchorClicked.emit(QUrl(links[0]))
+    qtbot.waitUntil(lambda: not w.viewer.gliding and w.statusBar().currentMessage().startswith("Scratchpad"),
+                    timeout=120000)
+    qtbot.wait(1500)
+    eye = w.viewer.core.view.Camera().Eye()
+    assert (eye.X(), eye.Y(), eye.Z()) != before
+    QApplication.processEvents()
+    capture_window(w, w.viewer, evidence_dir / f"{name}-link.png")
     return record
 
 
@@ -71,7 +76,7 @@ def test_live_scratchpad_released_on_approve_and_reject(qtbot, demo_project, evi
     (evidence_dir / "live-stiffen-transcript.txt").write_text(w.agent.transcript_text("*"), encoding="utf-8")
     assert "T-1" in pads.agents(), w.agent.transcript_text("*")
     record = shown(qtbot, w, "T-1", evidence_dir, "live-stiffen")
-    assert record["html"].strip() and record["model"]
+    assert record["model"] and record["views"]
     qtbot.waitUntil(lambda: tasks.get("T-1")["status"] == "proposed", timeout=60000)
     w.task_action("approve", "T-1")
     qtbot.waitUntil(lambda: tasks.get("T-1")["status"] == "applied", timeout=300000)

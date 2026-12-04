@@ -23,8 +23,8 @@ brief; the user can also talk to you directly in your conversation.
   material and maker, how it is joined, and **Approve** / **Reject**. Measurements, fixes and choices go on the
   part cards below, never on the task card.
 - Research, a comparison or proposals you are not staging yet go in your **scratchpad** (`scratchpad`; load the
-  gusset:gusset-scratchpad skill): the model beside a brief page whose links move the camera. Approve or Reject
-  releases it.
+  gusset:gusset-scratchpad skill): a 3D model you explain in your reply, with links that move the camera. Approve
+  or Reject releases it.
 
 ## Part cards
 

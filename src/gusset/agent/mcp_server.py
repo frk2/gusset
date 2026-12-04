@@ -580,24 +580,24 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("try_part", part=part, code=code)
 
     @server.tool(structured_output=True)
-    def scratchpad(title: str, html: str, model: str | dict[str, Any] | None = None,
+    def scratchpad(title: str, model: str | dict[str, Any] | None = None,
                    views: list[dict[str, Any]] | None = None,
                    proposals: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        """Show the user research, proposals or a comparison that fits nowhere else: your conversation's one
-        scratchpad (this replaces it), a 3D model on the left of Gusset's centre and your page on the right. Follow
-        the gusset:gusset-scratchpad skill. html: a brief visual page (inline CSS, SVG and JS; no network). model:
-        what the viewport shows: "staged" (your task's model, the default for a task agent), "project", a proposal's
-        id, or {"diff": part or "T-n"}. views: points of interest, {id, label, parts: [part, component or
-        instance] | refs: [{component, topology: face|edge|body, index}] | point: [x, y, z] with size (mm),
-        direction: iso|front|back|top|bottom|left|right or [dx, dy, dz], highlight (default true), model};
-        the page links to one with <a href="gusset:view/<id>">, and to a model with gusset:model/<id>. proposals:
-        up to 4 {id, label, calls: [{tool, args}]}: Gusset runs those calls (new_part, edit_part, set_maker,
-        set_material, add_component, place, add_joint, edit_joint, set_joint_value, fasten, remove) on a scratch
-        copy of your model, never the project or your task. Each part a proposal adds or changes must be a made
-        part with a process, maker and material, without new errors, and each part or component it adds must be
-        joined (a rigid joint says how it is held); otherwise the call fails and says why. Returns each
-        proposal's parts (process, maker, material, mass, DFM) and joins."""
-        return call("scratchpad", title=title, html=html, model=model, views=views, proposals=proposals)
+        """Show the user a 3D model for research, proposals or a comparison that fits nowhere else: your
+        conversation's one scratchpad (this replaces it), shown in Gusset's viewport. Follow the
+        gusset:gusset-scratchpad skill. model: what the viewport shows: "staged" (your task's model, the default for
+        a task agent), "project", a proposal's id, or {"diff": part or "T-n"}. views: points of interest, {id,
+        label, parts: [part, component or instance] | refs: [{component, topology: face|edge|body, index}] |
+        point: [x, y, z] with size (mm), direction: iso|front|back|top|bottom|left|right or [dx, dy, dz],
+        highlight (default true), model}. Explain it in your reply, linking [a label](gusset:view/<id>) to move the
+        camera to a view and [a label](gusset:model/<id>) to show a model. proposals: up to 4 {id, label, calls:
+        [{tool, args}]}: Gusset runs those calls (new_part, edit_part, set_maker, set_material, add_component,
+        place, add_joint, edit_joint, set_joint_value, fasten, remove) on a scratch copy of your model, never the
+        project or your task. Each part a proposal adds or changes must be a made part with a process, maker and
+        material, without new errors, and each part or component it adds must be joined (a rigid joint says how it
+        is held); otherwise the call fails and says why. Returns each proposal's parts (process, maker, material,
+        mass, DFM) and joins."""
+        return call("scratchpad", title=title, model=model, views=views, proposals=proposals)
 
     @server.tool(structured_output=True)
     def start_task(title: str, brief: str = "") -> dict[str, Any]:

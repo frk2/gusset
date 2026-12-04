@@ -332,7 +332,7 @@ class AppController(QObject):
                                    "agent for a new task.")
             tasks.sandbox(owner)  # built once here if the task was restored from a previous session
         try:
-            return pads.write(owner, args.get("title") or "", args.get("html") or "", args.get("model"),
+            return pads.write(owner, args.get("title") or "", args.get("model"),
                               args.get("views"), args.get("proposals"))
         except ScratchpadError as exc:
             raise ServiceError(str(exc)) from exc

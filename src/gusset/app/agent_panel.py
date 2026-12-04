@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from .. import topology
 from ..agent.cli import ModelOption
 from ..agent.stream import AgentEvent, short_tool_name
+from ..scratchpad import link_target
 from .task_buttons import TaskReviewBrowser
 from .theme import (
     ACCENT,
@@ -198,8 +199,9 @@ def split_tables(text: str) -> list[tuple[str, Any]]:
 
 
 def _inline(text: str) -> str:
-    """Escaped cell text with **bold**, *italic* and `code`."""
+    """Escaped cell text with **bold**, *italic*, `code` and [links](url)."""
     t = html.escape(text)
+    t = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", r'<a href="\2">\1</a>', t)
     t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
     t = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"<i>\1</i>", t)
     return re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
@@ -337,6 +339,7 @@ class AgentPanel(QWidget):
     conversationChanged = Signal(str)  # the conversation shown: "" (the dispatcher) or a task id
     scratchpadRequested = Signal(str)  # Show scratchpad: "" (the main agent's) or a task id
     scratchpadHideRequested = Signal()
+    scratchpadLinkClicked = Signal(str, str, str)  # conversation, kind (view or model), target: gusset:<kind>/<target>
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -489,15 +492,18 @@ class AgentPanel(QWidget):
             if self.current == conv_id:
                 self.show_conversation(DISPATCHER)
 
-    def set_scratchpad(self, conv_id: str, title: str | None, *, shown: str | None = None) -> None:
-        """A conversation's scratchpad was written (its title: a card in the conversation) or released (None)."""
+    def set_scratchpad(self, conv_id: str, title: str | None, *, views: list[dict[str, Any]] | None = None,
+                       shown: str | None = None) -> None:
+        """A conversation's scratchpad was written (its title and views: a card in the conversation) or released
+        (None)."""
         if title is None:
             self.scratchpads.discard(conv_id)
         else:
             self.scratchpads.add(conv_id)
             c = self.conversation(conv_id)
             c.entries = [e for e in c.entries if e["role"] != "scratchpad"]  # one card: the latest page
-            c.entries.append({"role": "scratchpad", "text": f"Scratchpad: {title}", "title": title})
+            c.entries.append({"role": "scratchpad", "text": f"Scratchpad: {title}", "title": title,
+                              "views": [{"id": v["id"], "label": v.get("label") or v["id"]} for v in views or []]})
             c.streaming_index = None
             if conv_id == self.current:
                 self._render_timer.start()
@@ -699,6 +705,9 @@ class AgentPanel(QWidget):
         if link.startswith("gusset-scratchpad:"):
             self.scratchpadRequested.emit(link.partition(":")[2])
             return
+        if (target := link_target(link)) is not None:  # gusset:view/<id> or gusset:model/<id> in the agent's words
+            self.scratchpadLinkClicked.emit(self.current, *target)
+            return
         if link.startswith("gusset-tool:"):
             # The group's link and expansion state belong to its first call.
             entry = next((e for e in self.entries if e.get("tool_link") == link), None)
@@ -886,15 +895,18 @@ class AgentPanel(QWidget):
         )
 
     def _scratchpad_html(self, e: dict[str, Any]) -> str:
-        """The card the agent's latest scratchpad leaves in its conversation, with Show scratchpad."""
+        """The card the agent's latest scratchpad leaves in its conversation: Show scratchpad and its views."""
         if self.current not in self.scratchpads:
             return (f'<div style="color:{MUTE}; font-size:11px; margin-top:6px">▣ Scratchpad: '
                     f'{html.escape(e.get("title") or "")} (released)</div>')
+        views = " · ".join(f'<a href="gusset:view/{html.escape(v["id"])}" style="color:{ACCENT}; '
+                           f'text-decoration:none">{html.escape(v["label"])}</a>' for v in e.get("views") or [])
+        views = f'<br><span style="color:{MUTE}">Views:</span> {views}' if views else ""
         return (f'<table width="100%" cellpadding="7" style="background:{ACCENT_TINT}; border:1px solid {ACCENT_SOFT};'
                 f' margin-top:8px"><tr><td><b>▣ Scratchpad updated</b><br>'
                 f'<span style="color:{MUTE}">{html.escape(e.get("title") or "")}</span><br>'
                 f'<a href="gusset-scratchpad:{html.escape(self.current)}" style="color:{ACCENT}; font-weight:600; '
-                f'text-decoration:none">Show scratchpad ›</a></td></tr></table>')
+                f'text-decoration:none">Show scratchpad ›</a>{views}</td></tr></table>')
 
     def _card_html(self, e: dict[str, Any], width: int) -> str:
         from .task_report import part_card_html, ready_card_html

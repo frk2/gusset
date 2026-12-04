@@ -309,7 +309,7 @@ class Conversation:
         self.streaming_index: int | None = None
         self.streamed = False
         self.busy = False
-        self.turn_start = 0
+        self.first_tool = True
 
 
 class AgentPanel(QWidget):
@@ -528,7 +528,7 @@ class AgentPanel(QWidget):
     def set_busy(self, busy: bool, conv_id: str = DISPATCHER) -> None:
         conv = self.conversation(conv_id)
         if busy and not conv.busy:
-            conv.turn_start = len(conv.entries)
+            conv.first_tool = True
         conv.busy = busy
         if conv_id == self.current:
             self._update_turn_options()
@@ -616,6 +616,8 @@ class AgentPanel(QWidget):
     def add_entry(self, role: str, text: str, conv: str | None = None, **extra: Any) -> None:
         """Add an entry to a conversation (the shown one by default)."""
         c = self.conversation(self.current if conv is None else conv)
+        if role == "user" and not c.busy:
+            c.first_tool = True
         c.entries.append({"role": role, "text": text, **extra})
         if c.id == self.current:
             self._render_timer.start()
@@ -648,6 +650,7 @@ class AgentPanel(QWidget):
     def _on_link(self, url) -> None:
         link = url.toString()
         if link.startswith("gusset-tool:"):
+            # The group's link and expansion state belong to its first call.
             entry = next((e for e in self.entries if e.get("tool_link") == link), None)
             if entry is not None:
                 entry["expanded"] = not entry.get("expanded", False)
@@ -703,7 +706,8 @@ class AgentPanel(QWidget):
                 brief = (brief + ", " if brief else "") + f"code=<{len(str(args['code']).splitlines())} lines>"
             name = short_tool_name(ev.text)
             self.add_entry("tool", f"{name}({brief})", conv=conv_id, tool_id=ev.data.get("id"), tool_name=name,
-                           tool_link=f"gusset-tool:{next(self._tool_links)}")
+                           tool_link=f"gusset-tool:{next(self._tool_links)}", group_start=c.first_tool)
+            c.first_tool = False
             c.streaming_index = None
         elif ev.kind == "tool_result":
             for entry in reversed(c.entries):
@@ -743,6 +747,7 @@ class AgentPanel(QWidget):
         width = self.transcript.viewport().width() - 24
         top = self._top_html(width)
         parts = [top] if top else []
+        groups = self._tool_groups()
         for e in self.entries:
             role, text = e["role"], e["text"]
             if role == "user":
@@ -758,7 +763,8 @@ class AgentPanel(QWidget):
             elif role == "assistant":
                 parts.append(f'<div style="margin-top:6px">{markdown_html(text, width, fm.horizontalAdvance)}</div>')
             elif role == "tool":
-                parts.append(self._tool_html(e))
+                if tools := groups.get(e["tool_link"]):
+                    parts.append(self._tool_group_html(tools))
             elif role == "card":
                 parts.append(self._card_html(e, width))
             elif role == "task":
@@ -785,22 +791,46 @@ class AgentPanel(QWidget):
             if updates_enabled:
                 self.transcript.setUpdatesEnabled(True)
 
+    def _tool_groups(self) -> dict[str, list[dict[str, Any]]]:
+        """Index each turn's calls by its first call, even with text or cards in between."""
+        groups: dict[str, list[dict[str, Any]]] = {}
+        tools: list[dict[str, Any]] = []
+        after_user = True
+        for e in self.entries:
+            if e["role"] == "user":
+                after_user = True  # older saved chats have only user messages to mark turn boundaries
+            elif e["role"] == "tool":
+                if not tools or e.get("group_start", after_user):
+                    tools = groups[e["tool_link"]] = []
+                tools.append(e)
+                after_user = False
+        return groups
+
+    def _tool_group_html(self, tools: list[dict[str, Any]]) -> str:
+        first = tools[0]
+        expanded = first.get("expanded", False)
+        arrow = "▾" if expanded else "▸"
+        label = f"{len(tools)} tool call{'s' if len(tools) != 1 else ''}"
+        failed = sum(e.get("result") == "error" for e in tools)
+        errors = f' <span style="color:{ERROR}">· {failed} failed</span>' if failed else ""
+        return (
+            f'<p style="font-size:11px; margin-top:4px; margin-bottom:4px">'
+            f'<a href="{first["tool_link"]}" style="color:{ACCENT}; text-decoration:none">{arrow} {label}</a>'
+            f'{errors}</p>'
+            + ("".join(self._tool_html(e) for e in tools) if expanded else "")
+        )
+
     def _tool_html(self, e: dict[str, Any]) -> str:
         result = e.get("result")
         mark, color = {"ok": ("✓", OK), "error": ("✗", ERROR)}.get(result, ("…", MUTE))
-        name, link = e["tool_name"], e["tool_link"]
-        expanded = e.get("expanded", False)
-        arrow = "▾" if expanded else "▸"
-        args = html.escape(e["text"][len(name):]) if expanded else ""
         detail = ""
-        if expanded and e.get("detail"):
+        if e.get("detail"):
             preview = html.escape(e["detail"]).replace("\n", "<br>")
             detail = f'<br><span style="color:{ERROR if result == "error" else MUTE}">{preview}</span>'
         return (
-            f'<div style="color:{MUTE}; font-family:monospace; font-size:11px; margin-top:4px">'
-            f'<span style="color:{color}">{mark}</span> '
-            f'<a href="{link}" style="color:{ACCENT}; text-decoration:none">{arrow} {html.escape(name)}</a>'
-            f'{args}{detail}</div>'
+            f'<p style="color:{MUTE}; font-family:monospace; font-size:11px; '
+            f'margin-top:4px; margin-bottom:4px; margin-left:12px">'
+            f'<span style="color:{color}">{mark}</span> {html.escape(e["text"])}{detail}</p>'
         )
 
     def _card_html(self, e: dict[str, Any], width: int) -> str:
@@ -831,7 +861,7 @@ class AgentPanel(QWidget):
         out = []
         for e in self.conversation(conv_id).entries:
             if e["role"] in ("user", "assistant", "tool", "error", "info", "card"):
-                out.append({k: v for k, v in e.items() if k not in ("expanded",)})
+                out.append({k: v for k, v in e.items() if k not in ("expanded", "tool_link")})
         return out
 
     def load_entries(self, conv_id: str, entries: list[dict[str, Any]]) -> None:

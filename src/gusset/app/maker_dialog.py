@@ -48,12 +48,22 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..makers.base import Maker
 from . import theme
 from .panels import AMBER, ERROR_COLOR, MUTE
 
 OK_COLOR = theme.OK
 VERDICT = {"ok": ("makes it", OK_COLOR), "check": ("check notes", AMBER), "no": ("cannot", ERROR_COLOR)}
 QUOTE = {"live": "live quote (API)", "upload": "quote on its site", "none": "—"}
+
+
+def _maker_processes(maker: Maker) -> tuple[str, str]:
+    if maker.reference:
+        label = f"{maker.reference['process']} (reference only)"
+        return label, "\n".join((label, *maker.reference["materials"],
+                                 f"{maker.reference['source']} · checked {maker.reference['checked']}"))
+    label = ", ".join(p.replace("_", " ") for p in maker.processes)
+    return label, label
 
 
 def _n(v: Any) -> str:
@@ -342,7 +352,7 @@ class MakersPanel(QWidget):
         if service is not None:
             allowed = service.maker_settings().get("allowed")
         makers = [m for m in registry.makers().values() if allowed is None or m.id in allowed]
-        self.head.setText(f"{why}<br><span style='color:{MUTE}'>The makers this project can use"
+        self.head.setText(f"{why}<br><span style='color:{MUTE}'>Manufacturers"
                           + (" (gusset.toml [makers] allowed)" if allowed is not None else "") + ".</span>")
         uses: dict[str, list[str]] = {}
         for name, it in sorted(self.items.items()):
@@ -363,11 +373,12 @@ class MakersPanel(QWidget):
             else:
                 data = f"stock {st.get('state')}"
             name = m.name + ("  (added)" if m.origin == "added" else "")
-            cells = (name, ", ".join(p.replace("_", " ") for p in m.processes), m.location or "—", data,
+            processes, process_tip = _maker_processes(m)
+            cells = (name, processes, m.location or "—", data,
                      ", ".join(uses.get(m.id, [])) or "—")
             for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
-                it.setToolTip(text if c else (m.homepage or text))
+                it.setToolTip(process_tip if c == 1 else text if c else (m.homepage or text))
                 if c == 3 and m.origin == "added":
                     it.setForeground(QBrush(QColor(theme.ACCENT)))
                 self.overview.setItem(i, c, it)
@@ -1095,11 +1106,12 @@ class ManufacturerSettingsDialog(QDialog):
                 data = "not downloaded: Stock ▸ Refresh"
             else:
                 data = f"{st.get('state')} · {_local_date(st['updated']) if st.get('updated') else '?'}"
-            cells = (m.name, ", ".join(p.replace("_", " ") for p in m.processes), ", ".join(m.ships_to) or "—",
+            processes, process_tip = _maker_processes(m)
+            cells = (m.name, processes, ", ".join(m.ships_to) or "—",
                      QUOTE.get(m.quote, m.quote), data, m.account or ("none needed to quote" if m.quote == "live" else ""))
             for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
-                it.setToolTip(m.terms if c == 0 else text)
+                it.setToolTip((m.terms or m.homepage) if c == 0 else process_tip if c == 1 else text)
                 self.overview.setItem(i, c, it)
         self.stock.refresh()
 

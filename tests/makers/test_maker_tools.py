@@ -23,7 +23,9 @@ def service(kernel, demo_project):
 
 def test_makers_lists_makers_and_project_settings(service):
     out = service.makers()
-    assert [m["id"] for m in out["makers"]] == ["oshcut", "rmfg", "sendcutsend", "jlccnc", "jlc3dp", "homegrown"]
+    assert [m["id"] for m in out["makers"]] == [
+        "oshcut", "rmfg", "sendcutsend", "jlccnc", "jlc3dp", "fabworks", "traceframe", "homegrown",
+    ]
     hg = next(m for m in out["makers"] if m["id"] == "homegrown")
     assert hg["shop"] == "project" and {m["id"] for m in hg["machines"]} == {"bridgeport", "tormach", "lathe", "voron"}
     assert out["project"]["default"]["machined"] == "jlccnc" and out["project"]["ship_to"] == "US"
@@ -114,7 +116,8 @@ def test_only_the_stock_client_and_the_live_request_reach_a_maker():
     plain User-Agent, conditional requests, GUSSET_NO_NETWORK, the tests' origin), and makers/live.py's
     request() (OSH Cut's and RMFG's APIs, after the user allowed it for the project; refused but for the
     loopback under GUSSET_NO_NETWORK)."""
-    hosts = re.compile(r"oshcut\.com|rmfg\.com|sendcutsend\.com|jlccnc\.com|jlc3dp\.com|jlcpcb\.com")
+    hosts = re.compile(r"oshcut\.com|rmfg\.com|sendcutsend\.com|jlccnc\.com|jlc3dp\.com|jlcpcb\.com|"
+                       r"fabworks\.com|traceframe\.ai")
     fetch = re.compile(r"urlopen|requests\.|httpx|QNetworkAccessManager|urllib\.request")
     offenders = []
     for path in (REPO / "src" / "gusset").rglob("*.py"):

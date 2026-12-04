@@ -793,7 +793,13 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   | `sendcutsend` SendCutSend (US, ships US/CA) | sheet, 6061 billet machining (7 x 7 x 12 in, curated) | downloaded: its agent JSON (`makers/stock/sendcutsend.py`) | upload on its site |
   | `jlccnc` JLCCNC (China) | machined, turned, sheet | curated by Gusset, no download: `data/jlccnc.toml`, numeric limits restated from its public guidelines (11 thicknesses, flange and hole-to-bend per thickness, 800 mm parts); machining envelope 1100 x 600 x 500, 5 axes, walls 0.8 metal / 1.5 plastic, its material list (makers.toml) | upload on its site; account needed |
   | `jlc3dp` JLC3DP (China) | printed: SLA, MJF, SLS, FDM | curated: build volume, wall and hole minimums and materials per technology (makers.toml) | upload on its site; account needed |
+  | `fabworks` Fabworks (Ventura, US, ships US/CA) | sheet and straight tube | downloaded: public catalog and specs JSON (`makers/stock/fabworks.py`) | upload on its site |
+  | `traceframe` TraceFrame | composite wet layup (reference only, no Gusset builder) | curated cloth and resin list in `makers.toml`; no stock download | quote on its site |
   | `homegrown` Homegrown | every process, by machine | the user's shop | none |
+
+  See [maker sources](maker-sources.md) for the Fabworks and TraceFrame source dates and coverage.
+  A reference-only entry appears in the Manufacturers overview, Settings and `makers()`, but cannot
+  be assigned to a part or provide DFM limits for another process.
 
   Each has its location, ships-to countries, lead time, services, terms and, for JLC, the published
   US import duty per process and material family (35-90 %), shown as a note on landed cost.
@@ -824,10 +830,11 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   build the same everywhere). No price or lead time.
 - **Maker stock (D6, runtime stock, 2026-11-29).** No maker's stock ships with Gusset, in a checkout or an
   installed build: Faraz asked that it always be recent. `gusset.makers.stock` has one downloader per maker
-  (`StockSource`: `fetch(http) -> TOML text | None`; `oshcut.py`, `rmfg.py`, `sendcutsend.py`), each reading
+  (`StockSource`: `fetch(http) -> TOML text | None`), each reading
   only the public, documented source its maker publishes for tools and agents (makers.toml's `stock_url`):
   OSH Cut's public MCP `list_materials`, RMFG's `manufacturing-rules.txt`, SendCutSend's
-  `sendcutsend-catalog.json` and `-specs.json` (a second apart, as its llms.txt asks). One HTTP client
+  `sendcutsend-catalog.json` and `-specs.json` (a second apart, as its llms.txt asks), and Fabworks'
+  `llms/catalog.json` and `llms/specs.json`. One HTTP client
   (`stock/http.py`): `User-Agent: Gusset/<version>`, no account, cookies or user data, conditional requests
   where the source supports them (SendCutSend's Last-Modified; RMFG sends no validators and OSH Cut's endpoint
   is a POST, so an unchanged source is recognised by its content), `GUSSET_NO_NETWORK` and the tests' origin
@@ -853,8 +860,8 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
     Settings shows them as "curated by Gusset, <date>, no download" with the source link.
   - Tests read the snapshots in `tests/fixtures/stock/` (a scratch copy as the maker data folder) and the
     downloader tests serve saved copies of each source from `tests/fixtures/stock_server.py` on 127.0.0.1;
-    SendCutSend's catalog is never committed (a synthetic fixture). `scripts/stock_snapshot.py` refreshes the
-    test snapshots by hand.
+    SendCutSend and Fabworks tests use synthetic fixtures, not the real catalogs.
+    `scripts/stock_snapshot.py` refreshes the test snapshots by hand.
 - **Project settings.** `gusset.toml [makers]`: `allowed` (the makers the project may use), `default`
   (a maker, or a table process -> maker, which tools use when none is named) and `ship_to` (an ISO
   country; shipping and duty notes). Validated on load.

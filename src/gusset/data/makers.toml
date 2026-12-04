@@ -172,6 +172,45 @@ min_size = [5.0, 5.0, 5.0]
 [maker.jlc3dp.duty]
 printed = { plastic = 0.4, stainless = 0.7, titanium = 0.35 }
 
+# Fabworks homepage, FAQ and agent feeds, read 2026-12-03. See docs/maker-sources.md.
+[maker.fabworks]
+name = "Fabworks"
+kind = "vendor"
+homepage = "https://www.fabworks.com/"
+location = "Ventura, California, US"
+ships_to = ["US", "CA"]
+processes = ["sheet_metal", "tube"]
+stock = "stock_fabworks"
+stock_url = "https://www.fabworks.com/llms/catalog.json"
+specs_url = "https://www.fabworks.com/llms/specs.json"
+quote = "upload"
+upload_url = "https://www.fabworks.com/quotes/new"
+upload_files = { sheet_metal = ["step", "dxf"], tube = ["step"] }
+lead_time = "standard laser cutting: 1–3 business days to ship"
+services = ["sheet and tube laser cutting", "sheet bending", "welding", "tapping", "countersinking",
+            "PEM hardware", "deburring", "powder coating"]
+terms = "Fabworks publishes public catalog and specs JSON for tools and agents. Quotes are on its site."
+
+[maker.fabworks.tube]
+bending = false
+
+# TraceFrame's Capabilities, Materials and Getting Started, read 2026-12-03. See docs/maker-sources.md.
+[maker.traceframe]
+name = "TraceFrame"
+kind = "vendor"
+homepage = "https://traceframe.ai/"
+processes = []
+quote = "upload"
+upload_url = "https://traceframe.ai/flagship/#new"
+services = ["wet layup", "vacuum bagging", "trimming", "drilling", "sanding", "polishing"]
+
+[maker.traceframe.reference]
+process = "Composite wet layup"
+materials = ["3K carbon fiber cloth (200 g/m², 2×2 twill)", "E-glass cloth (100 g/m², 2×2 twill)",
+             "Gurit Ampreg 30 epoxy with Ampreg 3X Standard Hardener"]
+source = "https://traceframe.ai/#resources/materials"
+checked = "2026-12-03"
+
 [maker.homegrown]
 name = "Homegrown"
 kind = "homegrown"

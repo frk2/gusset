@@ -1,0 +1,13 @@
+{
+  "generatedAt": "2026-01-01",
+  "bends": [
+    {"material": "Aluminum", "grade": "5052-H32", "thicknessIn": 0.1, "insideBendRadiusIn": 0.15,
+     "minFlangeIn": 0.3, "maxBendLengthIn": 9, "maxBendAngleDeg": 120, "kFactor": 0.4}
+  ],
+  "holesAndFeatures": {"perSheetMaterial": [
+    {"material": "Aluminum", "grade": "5052-H32", "thicknessIn": 0.1,
+     "thicknessToleranceIn": 0.004, "minHoleOrFeatureSizeIn": 0.05},
+    {"material": "Aluminum", "grade": "6061-T6", "thicknessIn": 0.2,
+     "thicknessToleranceIn": 0.006, "minHoleOrFeatureSizeIn": 0.1}
+  ]}
+}

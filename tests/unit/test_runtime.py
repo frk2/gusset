@@ -111,7 +111,7 @@ def test_stock_is_downloaded_in_checkout_and_installed_build_alike(monkeypatch, 
 
     packaged = [p.name for p in resources.files("gusset.data").iterdir()]
     assert not [n for n in packaged if n.startswith("stock_")] and "jlccnc.toml" in packaged
-    assert set(data.runtime_stock()) == {"stock_oshcut", "stock_rmfg", "stock_sendcutsend"}
+    assert set(data.runtime_stock()) == {"stock_oshcut", "stock_rmfg", "stock_sendcutsend", "stock_fabworks"}
     monkeypatch.setenv(data.MAKER_DATA_ENV, str(tmp_path / "makers"))
     for frozen in (False, True):
         monkeypatch.setattr(sys, "frozen", frozen, raising=False)

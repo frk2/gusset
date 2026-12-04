@@ -1,15 +1,17 @@
 """A local stand-in for the makers' public stock sources, so no test reaches a maker.
 
 It answers on 127.0.0.1 at the same paths as the real sources (``GUSSET_STOCK_ORIGIN`` points Gusset at it),
-from saved copies in ``tests/fixtures/stock/sources`` and the synthetic SendCutSend catalog:
+from saved copies in ``tests/fixtures/stock/sources`` and the synthetic SendCutSend and Fabworks catalogs:
 
   POST /api/mcp                         OSH Cut's MCP ``list_materials`` (the JMESPath forms Gusset sends)
   GET  /docs/manufacturing-rules.txt    RMFG's rules (an ETag only when ``rmfg_etag`` is set: RMFG sends none)
   GET  /sendcutsend-catalog.json        SendCutSend's two JSON files, with Last-Modified (304 when unchanged)
   GET  /sendcutsend-specs.json
+  GET  /llms/catalog.json               Fabworks' two JSON feeds, with independently versioned ETags
+  GET  /llms/specs.json
   GET  /fixture/<stock>.toml            a whole stock file (tests/fixtures/stock), for a test's own downloader
 
-``broken`` (a set of "oshcut", "rmfg", "sendcutsend") serves a page whose layout changed; ``down`` answers 503;
+``broken`` serves a page whose layout changed; ``down`` answers 503;
 ``files`` overrides a fixture stock file's text. Every request is recorded in ``requests``.
 """
 
@@ -25,6 +27,7 @@ from typing import Any
 FIX = Path(__file__).resolve().parent
 SOURCES = FIX / "stock" / "sources"
 SCS = FIX / "makers" / "sendcutsend"
+FABWORKS = FIX / "makers" / "fabworks"
 LAST_MODIFIED = "Tue, 24 Nov 2026 18:22:03 GMT"
 
 
@@ -34,6 +37,9 @@ class StockServer:
         self.rules = (SOURCES / "rmfg_manufacturing-rules.txt").read_text(encoding="utf-8")
         self.scs = {"/sendcutsend-catalog.json": (SCS / "catalog.json").read_bytes(),
                     "/sendcutsend-specs.json": (SCS / "specs.json").read_bytes()}
+        self.fabworks = {f"/llms/{name}.json": (FABWORKS / f"{name}.json").read_bytes()
+                         for name in ("catalog", "specs")}
+        self.fabworks_etags = {path: '"rev-1"' for path in self.fabworks}
         self.last_modified = LAST_MODIFIED
         self.rmfg_etag: str | None = None
         self.broken: set[str] = set()
@@ -109,6 +115,14 @@ class StockServer:
                         return self._send(304, headers={"Last-Modified": owner.last_modified})
                     body = b'{"materials": [' if "sendcutsend" in owner.broken else owner.scs[self.path]
                     return self._send(200, body, "application/json", {"Last-Modified": owner.last_modified})
+                if self.path in owner.fabworks:
+                    if "fabworks" in owner.down:
+                        return self._send(503, b"unavailable")
+                    etag = owner.fabworks_etags[self.path]
+                    if "fabworks" not in owner.broken and self.headers.get("If-None-Match") == etag:
+                        return self._send(304, headers={"ETag": etag})
+                    body = b'{"materials": []}' if "fabworks" in owner.broken else owner.fabworks[self.path]
+                    return self._send(200, body, "application/json", {"ETag": etag})
                 if m := re.fullmatch(r"/fixture/(stock_\w+)\.toml", self.path):
                     text = owner.files.get(m.group(1))
                     if text is None:

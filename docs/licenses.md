@@ -77,7 +77,11 @@ the release workflow's installed-app smoke test downloads every maker's stock fr
 | OSH Cut | `app.oshcut.com/api/mcp`, tool `list_materials` (public, unauthenticated MCP for agents) | Terms of service govern buying parts; no clause on site content or data reuse (the "Website Terms of Use" it refers to is not published). API docs: "provided as is". robots.txt (app): Cloudflare content signals `search=yes, ai-train=no, use=reference`, `Allow: /`. Redistributing the list is not clearly allowed, so it never ships; fetching it for the user's own DFM is what the endpoint is for. |
 | RMFG | `www.rmfg.com/docs/manufacturing-rules.txt` ("can be read before designing ... without an account"; generated for agents and tools) | robots.txt disallows only `/api/`, `/ingest/`, `/auth/`. The file sends no ETag or Last-Modified. Shipped as a snapshot until this change; now downloaded. |
 | SendCutSend | `app.sendcutsend.com/sendcutsend-catalog.json` and `-specs.json` (linked from its llms.txt for agents) | robots.txt on app.sendcutsend.com allows exactly these files and llms.txt. Its terms bar reproducing the service without written permission: never committed or shipped (tests use a synthetic fixture). |
+| Fabworks | `www.fabworks.com/llms/catalog.json` and `llms/specs.json`, explicitly published for agents in `llms.txt` | Checked 2026-12-03. robots.txt allows both feeds. The terms permit authorized interfaces for the user's own internal use and prohibit scraping or harvesting quote data. Gusset downloads only the two public stock feeds to the user's machine, does not query Fabworks' quote API, and ships no feed contents. Tests use synthetic data. |
 | JLCCNC | none: curated by Gusset (`gusset/data/jlccnc.toml`) | See below. |
+
+TraceFrame is a reference-only listing based on its public manufacturer guides (see [maker sources](maker-sources.md)).
+Gusset does not fetch TraceFrame content or bundle its documentation.
 
 ### JLCCNC and JLC3DP: curated, not downloaded
 

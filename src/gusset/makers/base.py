@@ -62,6 +62,8 @@ class Maker:
         self.origin: str = t.get("origin", "builtin")  # builtin, addon (the registry sets it) or added (by the user)
         self.sources: list[str] = list(t.get("sources", []))
         self.added: str = str(t.get("added", ""))
+        # Directory facts for a process Gusset cannot build or check. They never qualify a part.
+        self.reference: dict[str, Any] = dict(t.get("reference", {}))
         self.runtime: bool = bool(self.stock) and self.id not in _curated() and self.origin != "added"
         self.minimum_order: float | None = t.get("minimum_order")
 
@@ -136,6 +138,8 @@ class Maker:
                "terms": self.terms}
         if self.origin == "added":
             out.update(origin="added", sources=self.sources, added=self.added)
+        if self.reference:
+            out["reference"] = self.reference
         for key in ("account", "upload_url", "minimum_order"):
             if getattr(self, key):
                 out[key] = getattr(self, key)

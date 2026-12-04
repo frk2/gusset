@@ -284,12 +284,21 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   tree's sum minus `6 - f` per consistent loop. A component not connected to the grounded
   one is `assembly.floating` (6 free DOF, reported apart).
 - **Interference** at the current pose: every pair of placed components whose boxes
-  overlap is intersected (`BRepAlgoAPI_Common`); more than 0.01 mm³ is an error with the
-  faces of both (exact fits such as a shaft in a bearing bore give zero). **Over motion**:
+  overlap is intersected with `BRepAlgoAPI_Common` and adaptive volume integration.
+  More than 0.01 mm³ is an error with the faces of both. If the Boolean finds no
+  meaningful volume, Manifold cross-checks the overlapping solids' cached meshes.
+  A mesh volume above 0.01 mm³ counts only if a sampled point is more than 0.01 mm
+  inside both exact B-reps, measured to their boundary shells. This rejects mesh
+  slivers from flush faces or exact fits such as a shaft in a bore. A confirmed
+  cross-check reports the estimated volume and the witness depth, without Boolean
+  face references. The limits and mesh deflections live in `data/interference.toml`.
+  **Over motion**:
   for each moving joint, its subtree is posed at samples over its limits (revolute 12 per
   full turn or 13 over a partial range, linear 9, cylindrical 5 × 8, ball 5 per axis) and
-  checked against the rest; each colliding pair is one `assembly.motion_interference`
-  finding with the joint values where it hits and the worst pose.
+  checked the same way against the rest. Each colliding pair is one
+  `assembly.motion_interference` finding with the joint values where it hits and the
+  worst pose. The solve's timing includes the mesh cross-check and breaks it out
+  separately as `mesh_cross_check`.
 - **fasten(screw, hole, seat=None, depth=0)**: a rigid joint from the hole's axis where it
   pierces the seat face (default: the planar face around the hole at its +z end) to the
   screw's `head` frame (underside of the head), so the screw's axis lies on the hole's and

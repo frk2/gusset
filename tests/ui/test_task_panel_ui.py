@@ -49,7 +49,7 @@ def test_records_expand_within_the_list(qtbot, panel, tmp_path: Path):
     assert detail is top.detail and "Give the cable gland more room." in detail.toPlainText()
     # A long record extends the list's scrollbar, rather than adding an inner scrollbar or clipping.
     assert detail.height() >= detail.document().size().height()
-    assert detail.verticalScrollBar().maximum() == 0 and panel.list.verticalScrollBar().maximum() > 0
+    qtbot.waitUntil(lambda: detail.verticalScrollBar().maximum() == 0 and panel.list.verticalScrollBar().maximum() > 0)
     old_height = detail.height()
     panel.resize(330, 700)
     qtbot.waitUntil(lambda: detail.height() > old_height)

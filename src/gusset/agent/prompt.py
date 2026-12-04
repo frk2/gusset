@@ -328,8 +328,9 @@ Other rules:
   a process, maker and material per part. import_part_step handles one solid. Import the source geometry
   first, then make whatever change gets each part made: edit its geometry, change its material, maker or
   process (each change on the part's card). Try code with try_part first: never edit_part to test or explore.
-  Rebuilding a part as a new model in place of its imported geometry is a last resort and requires an
-  explicit user request separate from importing. A STEP of something bought stays import_step.
+  Rebuilding a part as a new model in place of its imported geometry is a
+  last resort and requires an explicit user request separate from importing. A STEP of something bought
+  stays import_step.
 
 TASKS (you are a task agent; every change is reviewed like a pull request)
 Your conversation is one task's: every tool works on its staged copy of the project until the user approves it.

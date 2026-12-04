@@ -1,5 +1,5 @@
 """Agent tasks in the app: a request becomes a staged task with a report card in the chat and a row in the
-Tasks tab; the user marks up the view to request changes, the agent revises the task, and Approve applies it
+Manage tab; the user marks up the view to request changes, the agent revises the task, and Approve applies it
 as one undoable step. Runs against the mock CLI (tests/fake_claude.py)."""
 
 import pytest
@@ -53,7 +53,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     assert w.controller.previewing and w.task_banner.isVisible()
     assert "Previewing T-1" in w.task_banner_label.text()
     assert w.items["bracket"]["metrics"]["volume"] < vol
-    # the card in the chat and the row in the Tasks tab
+    # the card in the chat and the row in Manage
     qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent.transcript), timeout=5000)
     buttons = review_buttons(w.agent.transcript)
     assert [b.text() for b in sorted(buttons.values(), key=lambda b: (b.y(), b.x()))] == [
@@ -108,12 +108,15 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     # after the turn the task card shows rev 2, with its review buttons
     qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent.transcript)
                     and "Proposed · rev 2" in w.agent.transcript.toPlainText(), timeout=10000)
+    assert w.agent.current == "T-1" and not w.agent_dock.visibleRegion().isEmpty()
     capture_window(w, w.viewer, evidence_dir / "task-rev2.png")
 
-    # 3. approve: one history step in the project, the preview ends, the Tasks tab says Applied
+    # 3. approve: one history step, the preview and task conversation close, Manage opens on the Applied task
     qtbot.mouseClick(review_buttons(w.agent.transcript)["approve"], Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: task(w)["status"] == "applied", timeout=60000)
     qtbot.waitUntil(lambda: not w.controller.previewing and not w.task_banner.isVisible(), timeout=10000)
+    qtbot.waitUntil(lambda: w.agent.current == "" and not w.tasks_dock.visibleRegion().isEmpty(), timeout=5000)
+    assert w.tasks_dock.windowTitle() == "Manage" and w.agent_dock.visibleRegion().isEmpty()
     assert "sm.hole(12.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text()
     steps = w.controller.service.history.steps()
     assert steps[-1]["title"] == "T-1: Bigger cable hole in the bracket" and steps[-1]["kind"] == "task"
@@ -121,7 +124,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     qtbot.waitUntil(lambda: "Applied" in w.tasks_panel.row_text(0), timeout=5000)
     capture_window(w, w.viewer, evidence_dir / "task-applied.png")
 
-    # 4. undo takes the whole task back; the Tasks tab follows
+    # 4. undo takes the whole task back; Manage follows
     w.undo()
     qtbot.waitUntil(lambda: task(w)["status"] == "undone", timeout=60000)
     assert (demo_project / "parts" / "bracket.py").read_text() == source
@@ -131,14 +134,24 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
 def test_reject_leaves_the_project_alone(qtbot, demo_project, fake_cli):
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
-    source = (demo_project / "parts" / "bracket.py").read_text()
+    bracket = demo_project / "parts" / "bracket.py"
+    source = bracket.read_text()
     run_turn(qtbot, w, "make the bracket's cable hole bigger")
     qtbot.waitUntil(lambda: task(w)["status"] == "proposed", timeout=60000)
+    qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent.transcript), timeout=5000)
+    # A conflicting project edit refuses approval and leaves the task open for review.
+    changed_source = source + "\n# Edit in the project after staging\n"
+    bracket.write_text(changed_source)
+    with qtbot.waitSignal(w.controller.errorRaised, timeout=10000) as error:
+        qtbot.mouseClick(review_buttons(w.agent.transcript)["approve"], Qt.MouseButton.LeftButton)
+    assert "changed in the project" in error.args[0]
+    assert task(w)["status"] == "proposed" and w.controller.previewing
+    assert w.agent.current == "T-1" and not w.agent_dock.visibleRegion().isEmpty()
     qtbot.waitUntil(lambda: "reject" in review_buttons(w.agent.transcript), timeout=5000)
     qtbot.mouseClick(review_buttons(w.agent.transcript)["reject"], Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: task(w)["status"] == "rejected", timeout=30000)
     qtbot.waitUntil(lambda: not w.controller.previewing, timeout=10000)
-    assert (demo_project / "parts" / "bracket.py").read_text() == source
+    assert bracket.read_text() == changed_source
     assert not (demo_project / ".gusset" / "staging" / "tasks" / "T-1").exists()
     assert w.controller.service is w.controller.project_service
     qtbot.waitUntil(lambda: "Rejected" in chat_text(w), timeout=5000)

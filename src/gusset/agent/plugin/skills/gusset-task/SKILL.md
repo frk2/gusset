@@ -33,8 +33,8 @@ Show the user what you recommend for each part:
 - **One card per part that needs a decision** (`show_part_options(part, options, problem)`): `problem` says in one
   line why you recommend a change (Gusset adds any as-drawn DFM errors). Each option is
   `{label, what, why, code}`, where `code` is the whole part file for that option (omit it for the part as staged
-  now). Gusset builds every option in a scratch copy, runs DFM and shows a before/after picture against the part
-  as drawn; the user can open each option's diff in the viewport. Stage the option you recommend first
+  now). Gusset builds every option in a scratch copy, runs DFM and shows a picture of its change against the part
+  as drawn (added material green, removed red, zoomed onto the change); the user can open each option's diff in the viewport. Stage the option you recommend first
   (`edit_part`, `set_material`, `set_maker`), so the card shows it as staged, and show the other viable
   options. Look for choices that preserve the geometry, such as a different maker, material, process or setup.
   If any option edits an imported shape, also show **Keep as drawn** with its original code and name any errors

@@ -313,6 +313,7 @@ class ViewerCore:
         # kind): marks pick these
         self.diff_spec: dict[str, Any] | None = None
         self.diff_box = None  # the shown part's world bounding box in diff mode (fit_diff)
+        self.diff_changes: list = []  # (shape, placement) of the added and removed material drawn (fit_change)
 
     def _material(self, provenance: dict[str, Any]) -> Graphic3d_MaterialAspect:
         name = look.finish_name(provenance)
@@ -402,6 +403,7 @@ class ViewerCore:
             self.context.Remove(ais, False)
         self.diff_ais = []
         self.diff_bodies = []
+        self.diff_changes = []
         self.diff_box = None
         was = self.diff_spec
         self.diff_spec = spec
@@ -531,6 +533,7 @@ class ViewerCore:
                 ais.SetZLayer(Graphic3d_ZLayerId_Topmost)  # show a tiny repair even behind the part's surface
             self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
             self.diff_ais.append(ais)
+            self.diff_changes.append((shapes[key], where))
 
         ghost = bool(spec.get("ghost"))  # a moved instance's old place: in the overlay only see-through red
         if mode in ("overlay", "after", "side") and "after" in shapes:
@@ -639,6 +642,73 @@ class ViewerCore:
         self.view.ZFitAll()
         if redraw:
             self.redraw()
+
+    def fit_change(self, lo: list[float], hi: list[float], fill: float = 0.8, redraw: bool = True) -> None:
+        """Zoom onto one change of a part diff: the added and removed material drawn inside the box ``lo``–``hi``
+        (the part's own coordinates) spans ``fill`` of the view's width or height, centred. Fits the projected
+        mesh, not the box, so a thin change seen at an angle still fills the view."""
+        from OCP.Bnd import Bnd_Box
+        from OCP.gp import gp_Pnt, gp_Vec
+
+        points = self._change_points(lo, hi)
+        box = Bnd_Box()
+        for p in points:
+            box.Add(p)
+        if box.IsVoid():
+            box.Update(*lo, *hi)
+        self.view.FitAll(box, 0.01, False)
+        cam = self.view.Camera()
+        if len(points) > 1:
+            ndc = [cam.Project(p) for p in points]
+            x0, x1 = min(p.X() for p in ndc), max(p.X() for p in ndc)
+            y0, y1 = min(p.Y() for p in ndc), max(p.Y() for p in ndc)
+            z = cam.Project(cam.Center()).Z()
+            shift = gp_Vec(cam.UnProject(gp_Pnt(0.0, 0.0, z)), cam.UnProject(gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, z)))
+            cam.SetEyeAndCenter(cam.Eye().Translated(shift), cam.Center().Translated(shift))
+            span = max(x1 - x0, y1 - y0) / 2  # the change's share of the view (NDC runs -1..1 on both axes)
+            if span > 1e-9:
+                cam.SetScale(cam.Scale() * span / fill)
+        self.view.ZFitAll()
+        if redraw:
+            self.redraw()
+
+    def _change_points(self, lo: list[float], hi: list[float]) -> list:
+        """The mesh nodes and vertices of the drawn change material inside ``lo``–``hi`` (part coordinates), placed
+        where the diff draws them."""
+        from OCP.BRep import BRep_Tool
+        from OCP.BRepMesh import BRepMesh_IncrementalMesh
+        from OCP.TopAbs import TopAbs_FACE, TopAbs_VERTEX
+        from OCP.TopExp import TopExp_Explorer
+        from OCP.TopLoc import TopLoc_Location
+        from OCP.TopoDS import TopoDS
+
+        pad = 1e-3 * max(1.0, *(b - a for a, b in zip(lo, hi, strict=True)))
+
+        def inside(p) -> bool:
+            return all(a - pad <= v <= b + pad for v, a, b in zip((p.X(), p.Y(), p.Z()), lo, hi, strict=True))
+
+        out = []
+        for shape, where in self.diff_changes:
+            found = []
+            exp = TopExp_Explorer(shape, TopAbs_FACE)
+            while exp.More():
+                face = TopoDS.Face(exp.Current())
+                loc = TopLoc_Location()
+                tri = BRep_Tool.Triangulation_s(face, loc)
+                if tri is None:
+                    BRepMesh_IncrementalMesh(shape, 0.1, False, 0.5, False)
+                    tri = BRep_Tool.Triangulation_s(face, loc)
+                if tri is not None:
+                    t = loc.Transformation()
+                    for i in range(1, tri.NbNodes() + 1):
+                        found.append(tri.Node(i).Transformed(t))
+                exp.Next()
+            exp = TopExp_Explorer(shape, TopAbs_VERTEX)
+            while exp.More():
+                found.append(BRep_Tool.Pnt_s(TopoDS.Vertex(exp.Current())))
+                exp.Next()
+            out += [p.Transformed(where) for p in found if inside(p)]
+        return out
 
     # ---------------------------------------------------------------- ghosts
     def _ghost_shape(self, path: str):

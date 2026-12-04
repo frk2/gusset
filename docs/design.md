@@ -455,7 +455,7 @@ floating 58 mm above it and a printed lever that swings ±40° beside it.
   created) and rebuilds; redo replays; a new step after undo drops the redo steps; undo refuses
   when a file changed since the step (unless forced). Part edits, assembly edits and material
   definitions are steps too. The toolbar has compact Undo and Redo buttons, and Edit ▸ Undo/Redo
-  names the next step (Ctrl+Z / Ctrl+Shift+Z). The Tasks tab lists agent tasks (and each Revert to, as its own
+  names the next step (Ctrl+Z / Ctrl+Shift+Z). The Manage tab lists agent tasks (and each Revert to, as its own
   row), not direct edits or bridge steps; Revert to on a task goes back to just after it. The full step log
   remains available through the `history` tool.
 - **Not in assembly**: with a solved assembly, parts and components that are not instanced are
@@ -543,8 +543,13 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   change it recommends (geometry, material, maker or process) and shows one **part card**
   (`show_part_options(part, options, problem)`): the problem and every option the agent offers, each a whole part
   file that Gusset builds in an overlay of the task's sandbox, checks for DFM, diffs against the original STEP
-  solid (rebuilt from the source and STEP saved together in the sandbox's import history) and renders before
-  and after. The card marks the staged option. **View diff** opens that option's diff in the viewport like a
+  solid (rebuilt from the source and STEP saved together in the sandbox's import history) and renders as one
+  picture: the part after the change with the added material green and the removed red, drawn on top, zoomed so
+  the change spans at least half the picture (`zoom_fill` in `[diff]` of `data/appearance.toml`; the camera fits
+  the change's projected mesh, `ViewerCore.fit_change`). Changes far apart get a picture each, at most
+  `zoom_pictures`, and equal changes far apart ("in 4 places") are shown by one (`partdiff.focus`); an option
+  with the same shape shows the whole part. Decided with Faraz on 2026-12-04: side-by-side before and after
+  thumbnails were too small to see a change. The card marks the staged option. **View diff** opens that option's diff in the viewport like a
   task diff; **Use A** is a shortcut
   for `use_part_option(part, option)`. For sharp machined corners `repair_options(part)` gives Gusset's verified
   fillet (with an extra setup when one is needed) as an option's code. The agent tries code it is unsure of with
@@ -1080,8 +1085,9 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, its card's
   Preview, the banner's Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back.
 
-Tool calls in the Agent chat start collapsed to their name and status. Click a call to see its
-arguments and a result preview, or click again to collapse it.
+The Agent chat groups all tool calls in a turn under one collapsed row at the first call.
+The row counts the calls and flags any failures. Click it to see each call's status, arguments
+and result preview, or click again to collapse it. Messages and review cards stay visible.
 
 ### Scratchpads
 
@@ -1205,7 +1211,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   and how a rigid one is held, or "not joined yet"); one line when Approve is blocked (the first error) or a
   change has no note; and the buttons **Approve**, **Change**, **Reject**, **Diff** and **Preview**. Approve,
   Change and Reject wait until the task agent's turn ends. The DFM fixes, their options and material choices are
-  not on it: they are the agent's part cards and ready card in the conversation. The Tasks tab shows the same card
+  not on it: they are the agent's part cards and ready card in the conversation. The Manage tab shows the same card
   with the request and earlier revisions.
 - **Preview.** While a task is open, the viewport shows the previewed task's sandbox builds. A banner says
   "Previewing T-n … not applied" (and how many more tasks are open) and has a Show project / Preview T-n toggle. The UI's direct actions (Drop in,
@@ -1214,7 +1220,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   first checks that no file the task touches changed in the project since it opened. It then writes the
   staged files as one history step (`kind="task"`, titled `T-n: <title>`), rebuilds, and rolls back if
   something that built in the sandbox fails in the project. It copies the task's exports to `exports/`
-  and removes the sandbox. Undo and redo of that step mark the task Undone and Applied again
+  and removes the sandbox. A successful Approve closes the task conversation and returns to Manage. A failed
+  Approve leaves it open. Undo and redo of that step mark the task Undone and Applied again
   (`sync_history`). **Reject** removes the sandbox, and the project is unchanged.
 - **Markup** (`app/markup.py`). Change previews the task, freezes the view (an offscreen
   render at the window's pixels, since Qt cannot paint over the OCCT window) and opens the markup
@@ -1225,7 +1232,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   `view_markup` returns the picture and `get_task` returns the record. The agent revises the same task,
   and `mark` on each note links a change to the mark it answers. Mark up on the view bar works without a
   task: the marks go with a new request.
-- **Tasks tab.** It sits next to Agent and is the project's history: every task, newest first, one row each
+- **Manage tab.** It sits next to Agent and is the project's history: every task, newest first, one row each
   at the Model tree's text size. A row shows the task's number and title (wrapped to the panel), its status
   (Staging, Proposed, Blocked, Changes requested, Applied, Undone, Reverted, Rejected or Failed), when it started
   ("Today 1:55 PM", "Nov 28, 9:14 AM") and the parts it touched, and the buttons **Diff** (the whole-task
@@ -1292,7 +1299,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   it most plainly (its joint; then the screw or component it is about, or that one's source; then another instance
   it involves, so a note naming only the plate does not take the screws in it; on a tie, the note naming more of
   them), then the notes left in order, else "?" (Unexplained when the agent wrote
-  assembly notes). Components are diffed like parts. **Diff** (the card or the Tasks tab) shows every
+  assembly notes). Components are diffed like parts. **Diff** (the card or the Manage tab) shows every
   part the task touched where the assembly puts it, with its own diff colouring and a dashed outline naming it (its versions once applied), the instances added (green), removed (red) or moved (in
   place; Before shows where they were, the overlay a see-through red where a move is far), numbered callouts
   with arrows to every matching assembly change and every instance of a new part, and the rest of the assembly
@@ -1340,7 +1347,7 @@ Each is its own task and pull request.
 6. **M6** Windows packaging and installers; release CI.
 7. **M7** Manufacturers: `made(by=...)`, maker data and DFM, Homegrown, compare and set maker (PR 1);
    live checks, quotes and carts with OSH Cut and RMFG, Get quote for the others (PR 2, done).
-8. **M8** Agent tasks (see "Agent tasks"): staged tasks, the report card, markup, the Tasks tab and the
+8. **M8** Agent tasks (see "Agent tasks"): staged tasks, the report card, markup, the Manage tab and the
    gusset-task skill (PR 1, done); part versions and the annotated part diff (PR 2, done); the whole-task
    diff (PR 3).
 8. **Mock parts**: `mock()`, the agent's `new_mock` / `lock_mock`, Mock… and Lock down… in the app.

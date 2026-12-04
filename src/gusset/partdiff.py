@@ -22,7 +22,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-DEFAULTS = {"match_distance": 4.0, "same_size": 0.03, "fuzzy": 1e-5}
+DEFAULTS = {"match_distance": 4.0, "same_size": 0.03, "fuzzy": 1e-5, "zoom_spread": 3.0, "zoom_pictures": 3,
+            "zoom_fill": 0.65}
 
 
 def settings() -> dict[str, float]:
@@ -327,6 +328,54 @@ def _vol(v: float) -> str:
     if 0 < v < 0.1:
         return f"{v:.2g} mm³"
     return f"{v:.1f}".rstrip("0").rstrip(".") + " mm³"
+
+
+def _bounds(regs: list[dict[str, Any]]) -> tuple[list[float], list[float]]:
+    return ([min(r["min"][i] for r in regs) for i in range(3)], [max(r["max"][i] for r in regs) for i in range(3)])
+
+
+def _spread(regs: list[dict[str, Any]], tol: float) -> bool:
+    """True when the regions are too far apart to show together: their joint box is more than ``tol`` times
+    the largest region's diagonal."""
+    lo, hi = _bounds(regs)
+    biggest = max(math.dist(r["min"], r["max"]) for r in regs)
+    return math.dist(lo, hi) > tol * max(biggest, 1e-6)
+
+
+def focus(diff: dict[str, Any], groups: list[dict[str, Any]] | None = None, opts: dict[str, float] | None = None
+          ) -> dict[str, Any]:
+    """Where an option card's zoomed pictures look, so each change fills the picture: ``{"views": [{min, max,
+    pins, places}], "more": n}``. Changes close together share a view; a group whose equal regions are far apart
+    ("in 4 places") is shown by its largest one (``places``: how many it stands for). At most ``zoom_pictures``
+    views, largest change first; ``more`` counts the changes left out. ``pins``: the groups each view shows (their
+    ``pin``, or their 1-based number)."""
+    opts = {**DEFAULTS, **(opts or {})}
+    tol = float(opts["zoom_spread"])
+    by_id = {r["id"]: r for r in diff.get("regions", [])}
+    items = []
+    for i, g in enumerate(diff.get("groups", []) if groups is None else groups, 1):
+        mine = [by_id[r] for r in g.get("regions", []) if r in by_id]
+        if not mine:
+            continue
+        shown = [max(mine, key=lambda r: r["volume"])] if _spread(mine, tol) else mine
+        items.append({"regions": shown, "pins": [g.get("pin", i)], "places": len(mine) if len(shown) < len(mine)
+                      else None, "volume": sum(r["volume"] for r in mine)})
+    views: list[dict[str, Any]] = []
+    for it in sorted(items, key=lambda it: -it["volume"]):
+        for v in views:
+            if not _spread(v["regions"] + it["regions"], tol):
+                v["regions"] += it["regions"]
+                v["pins"] += it["pins"]
+                v["places"] = v["places"] or it["places"]
+                break
+        else:
+            views.append(it)
+    keep = views[:max(1, int(opts["zoom_pictures"]))]
+    out = []
+    for v in keep:
+        lo, hi = _bounds(v["regions"])
+        out.append({"min": lo, "max": hi, "pins": sorted(v["pins"]), "places": v["places"]})
+    return {"views": out, "more": sum(len(v["pins"]) for v in views[len(keep):])}
 
 
 # ------------------------------------------------------------------ the kernel op

@@ -15,6 +15,7 @@ from ..project import ComponentDir, PartFile, Project, check_part_source, load_p
 from ..provenance import MadePart, MockPart, ProvenanceError
 
 LOG_LIMIT = 8000
+REBUILD_FILE = "rebuild.py"  # a STEP component's rebuild, next to its model.step
 
 # The last successful build of each source, per project: (item, TopoDS shape, named frames).
 # The assembly solves against these, so rebuilding one part does not rebuild the others.
@@ -168,6 +169,10 @@ def build_part(project: Project, part: PartFile) -> dict[str, Any]:
         imported = getattr(builder, "source", None)  # PART.imported: the STEP file the geometry comes from
         if isinstance(imported, dict) and imported.get("file"):
             out["provenance"]["imported"] = imported["file"]
+            geometry = imported.get("geometry") or {}
+            out["provenance"]["geometry"] = geometry.get("source", "step")
+            if geometry.get("rebuild"):
+                out["provenance"]["rebuild"] = geometry["rebuild"]
         shape_obj = builder.part()
         shape = _to_topods(shape_obj, where)
         from ..assembly.library import part_frames
@@ -305,6 +310,10 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
             frames = {k: {**v, "source": v.get("source") or "component.toml [frames]"}
                       for k, v in comp.source.frames.items()}
             out["step"] = info
+            shape, geometry = _component_rebuild(project, comp, shape)
+            if geometry is not None:
+                out["geometry"] = geometry
+                out["provenance"]["geometry"] = geometry["source"]
         m = metrics(shape)
         brep = write_brep(shape, project.cache_dir / f"component-{comp.name}.brep")
         out.update(ok=True, brep=str(brep), metrics=m, frames=frames)
@@ -319,6 +328,36 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
     out["seconds"] = round(time.perf_counter() - t0, 3)
     _remember(project, out, shape if out.get("ok") else None, frames)
     return out
+
+
+def _component_rebuild(project: Project, comp: ComponentDir, shape):
+    """A STEP component's ``rebuild.py`` (its ``rebuild()`` makes the same solid from first principles in the
+    STEP's coordinates): the rebuilt shape when it matches ``model.step`` (``processes/rebuild.py``), else the
+    STEP; and the comparison, or None when there is no rebuild."""
+    path = comp.path / REBUILD_FILE
+    if not path.is_file():
+        return shape, None
+    from build123d import Shape
+
+    from ..processes.rebuild import choose
+
+    step = Shape.cast(shape)
+    if comp.source.geometry_use == "step":
+        return shape, {"source": "step", "rebuild": "kept", "chosen": True,
+                       "reason": "switched back to the STEP ([geometry] use = \"step\")"}
+
+    def rebuild():
+        namespace = {"__name__": f"gusset_rebuild_{comp.name}", "__file__": str(path)}
+        exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), namespace)  # noqa: S102 - the kernel
+        fn = namespace.get("rebuild")
+        if not callable(fn):
+            raise ValueError(f"{REBUILD_FILE} defines no rebuild() function")
+        return fn()
+
+    if len(step.solids()) == 1:
+        step = step.solids()[0]
+    chosen, record = choose(step, rebuild, "rebuild", cache_dir=project.cache_dir)
+    return (chosen.wrapped if record["source"] == "rebuild" else shape), record
 
 
 _ROOTS: set[Path] = set()  # every project root this worker has built (a project and its task sandboxes)

@@ -1,0 +1,11 @@
+# A made part imported from STEP can be rebuilt from first principles (PART.imported(path, rebuild=fn)).
+# The kernel compares the rebuild with the STEP solid on every build and uses it only when it passes;
+# otherwise the part keeps the STEP's geometry and says why (processes/rebuild.py).
+
+[compare]
+max_deviation = 0.02       # mm: the largest distance, either way, between a point on one solid's faces and the other
+volume_rel = 0.001         # the two volumes may differ by at most this fraction
+samples = 1500             # points sampled on each solid's faces, shared out by face area
+min_per_face = 6           # and at least this many on every face
+mesh_deflection = 0.05     # mm: the surface mesh the points are taken from (its nodes lie on the faces)
+volume_precision = 1.0e-6  # relative precision of the exact volumes (the default is coarse on spline faces)

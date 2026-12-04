@@ -312,7 +312,9 @@ class MadePart:
         in another CAD program): ``result = PART.imported("bracket.step").part()``. A relative path is
         taken from the part file's folder (``parts/``). For any process, ``modify=fn`` passes the
         STEP solid in source coordinates to ``fn``, which returns the edited build123d solid. The
-        STEP stays unchanged and DFM runs on the returned geometry. Machined imports also accept
+        STEP stays unchanged and DFM runs on the returned geometry. ``rebuild=fn`` makes the same solid from
+        first principles (no arguments, STEP coordinates); Gusset compares it with the STEP on every build and
+        uses it only when it matches (``use="step"`` keeps the STEP). Machined imports also accept
         ``setups=["+Z", "-Z"]`` (the default) and ``round_corners`` for the verified corner repair."""
         from .processes.imported import caller_file, imported_builder
 
@@ -432,6 +434,7 @@ class BoughtSource:
     library: LibrarySpec | None = None
     frames: dict[str, dict[str, Any]] = field(default_factory=dict)  # [frames]: joint frames (STEP imports)
     spec: dict[str, Any] = field(default_factory=dict)  # [spec]: bore, OD, width, thread, ...
+    geometry_use: str = "rebuild"  # [geometry] use: "step" keeps model.step even when rebuild.py matches it
 
     @property
     def tag(self) -> str:
@@ -464,6 +467,8 @@ class BoughtSource:
             data["spec"] = dict(self.spec)
         if self.frames:
             data["frame_names"] = sorted(self.frames)
+        if self.geometry_use != "rebuild":
+            data["geometry_use"] = self.geometry_use
         return data
 
 
@@ -546,7 +551,21 @@ def parse_bought(data: dict[str, Any], *, where: str = "component.toml") -> Boug
         library=library,
         frames=parse_frames(data.get("frames"), where),
         spec=parse_spec(data.get("spec"), where),
+        geometry_use=_geometry_use(data.get("geometry"), where, library is not None),
     )
+
+
+def _geometry_use(table: Any, where: str, library: bool) -> str:
+    """``[geometry] use``: a STEP component's ``rebuild.py`` is used when it matches ``model.step`` ("rebuild", the
+    default) or never ("step")."""
+    if table is None:
+        return "rebuild"
+    _require(isinstance(table, dict), f"{where}: [geometry] must be a table")
+    _require(not library, f"{where}: [geometry] is only for a component from a STEP file")
+    _require(set(table) <= {"use"}, f"{where}: [geometry] has only use")
+    use = table.get("use", "rebuild")
+    _require(use in ("rebuild", "step"), f'{where}: [geometry] use is "rebuild" or "step", not {use!r}')
+    return use
 
 
 def _vec3(value: Any) -> bool:

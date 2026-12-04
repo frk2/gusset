@@ -67,7 +67,7 @@ READ_TOOLS = frozenset({
     "joint_frames", "check_assembly", "bridge_context", "propose_bridge", "history", "catalog_search",
     "my_library", "vendor_lookup", "vendor_browse", "makers", "compare_makers", "maker_quote", "maker_page", "mocks",
     "render_view", "part_diff", "catalogs", "inspect_step_parts", "repair_options",
-    "try_part", "scratchpad",
+    "try_part", "scratchpad", "step_faces",
 })
 # Exports write manufacturing files for the user (exports/, not a project file): in a task they are written from
 # its staged parts and copied to the project's exports/ when it is applied.
@@ -1331,6 +1331,11 @@ class TaskManager:
             stock = import_review.stock_label(sb, item)
             if stock:
                 row["stock"] = stock
+            geometry = ((item.get("process_info") or {}).get("imported") or {}).get("geometry")
+            if geometry:
+                row["geometry"] = {k: geometry[k] for k in ("source", "rebuild", "reason", "max_deviation",
+                                                            "spline_faces_rebuild", "spline_faces_step")
+                                   if k in geometry}
             if item.get("brep"):
                 stamp = _now().replace(":", "").replace("-", "")[:15]
                 fname = f"ready-{name}-{stamp}"

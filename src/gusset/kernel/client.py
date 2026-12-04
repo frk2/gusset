@@ -157,6 +157,11 @@ class KernelClient:
         return self.request("inspect_step_parts", timeout=max(self.timeout, 600.0), path=str(path),
                             split_dir=str(split_dir) if split_dir is not None else None)
 
+    def step_faces(self, path: str | Path, solids: bool = False) -> dict:
+        """Every face of a STEP with its exact surface (``processes/rebuild.describe_faces``); ``solids`` for a
+        component's model.step with any number of solids."""
+        return self.request("step_faces", timeout=max(self.timeout, 300.0), path=str(path), solids=solids)
+
     def catalog_thumbnail(self, entry: str, choices: dict | None, out: str | Path) -> dict:
         """Render a built-in catalog entry's image for the Components panel (``catalog/thumbnail.py``)."""
         return self.request("catalog_thumbnail", entry=entry, choices=choices or {}, out=str(out), timeout=120)

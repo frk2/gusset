@@ -63,7 +63,7 @@ DISPATCHER_TOOLS = frozenset({
     "list_project", "get_selection", "read_part", "dfm", "materials", "list_assembly", "joint_frames",
     "check_assembly", "export_bom", "history", "catalog_search", "catalogs", "my_library", "vendor_lookup", "makers",
     "compare_makers", "maker_stock", "maker_page", "mocks", "render_view", "versions", "part_diff", "get_task",
-    "view_markup", "inspect_step_parts", "scratchpad", "start_task", "message_task", "list_tasks",
+    "view_markup", "inspect_step_parts", "step_faces", "scratchpad", "start_task", "message_task", "list_tasks",
 })
 DISPATCH_ONLY = frozenset({"start_task", "message_task", "list_tasks"})
 TASK_AGENT_ONLY = frozenset({"preview_staged"})
@@ -566,6 +566,31 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("set_material", part=part, material=material)
 
     @server.tool(structured_output=True)
+    def step_faces(part: str) -> dict[str, Any]:
+        """Every face of a STEP-imported part's or bought STEP component's solids with its exact surface, in STEP coordinates (mm): kind, area,
+        centroid, a plane's point and normal, a cylinder's/cone's/sphere's/torus's axis and radii, a spline's
+        degrees and control points, and its edges' kinds. Faces with the same surface number lie on one surface.
+        Read it before you write the part's rebuild() (gusset:gusset-task, "Rebuild every STEP")."""
+        return call("step_faces", part=part)
+
+    @server.tool(structured_output=True)
+    def set_part_geometry(part: str, use: str) -> dict[str, Any]:
+        """Use a STEP-imported part's or bought component's rebuild (use="rebuild") or its STEP (use="step"): one
+        undoable step (a part's PART.imported(..., use=...), a component's [geometry] use) and a rebuild. The rebuild
+        is used only when it matches the STEP within Gusset's limits; the result's geometry says which is used, how
+        far apart they are, or why the STEP is kept. The user's Use STEP / Use rebuild click sends you this call."""
+        return call("set_part_geometry", part=part, use=use)
+
+    @server.tool(structured_output=True)
+    def component_rebuild(component: str, code: str | None = None) -> dict[str, Any]:
+        """Write a bought STEP component's rebuild: code is the whole components/<name>/rebuild.py, defining
+        rebuild() that returns the same solid(s) as its model.step, made from first principles in the STEP's
+        coordinates (gusset:gusset-task, "Rebuild every STEP"). No code removes it. One undoable step; Gusset builds
+        it, compares it with the STEP and returns geometry (used or not, the distance, or why the STEP is kept).
+        The STEP stays unchanged. A made part's rebuild goes in its own file (PART.imported(path, rebuild=...))."""
+        return call("component_rebuild", component=component, code=code)
+
+    @server.tool(structured_output=True)
     def repair_options(part: str) -> dict[str, Any]:
         """Gusset's verified repair of an imported machined part's sharp internal corners (round them to the end
         mill's radius, with an extra setup when it needs one), as the whole part file: offer it as one option of
@@ -576,7 +601,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def try_part(part: str, code: str) -> dict[str, Any]:
         """Try code before you stage it: Gusset builds code as part's whole file in a scratch copy and returns
         whether it builds (with the error), its DFM findings and its size. Nothing is staged and no step is added to
-        the task. Use it to test an idea or an API you are unsure of; never edit_part to find out."""
+        the task. Use it to test an idea or an API you are unsure of; never edit_part to find out. For a STEP-imported
+        part it also returns geometry: whether the rebuild was used and how far it is from the STEP."""
         return call("try_part", part=part, code=code)
 
     @server.tool(structured_output=True)

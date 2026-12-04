@@ -172,7 +172,7 @@ def test_get_quote_exports_the_files_an_upload_maker_takes(service, demo_project
     assert sorted(f["name"].rsplit(".", 1)[-1] for f in out["files"]) == ["dxf", "step"]
     out = service.quote_files("bracket", maker="fabworks")
     assert out["url"] == "https://www.fabworks.com/quotes/new"
-    assert sorted(f["name"] for f in out["files"]) == ["bracket.dxf", "bracket.step"]
+    assert sorted(f["name"] for f in out["files"]) == ["bracket-flat.dxf", "bracket.step"]
     with pytest.raises(ServiceError, match="does not make"):
         service.quote_files("bracket", maker="traceframe")
     out = service.quote_files("knob", maker="jlc3dp")

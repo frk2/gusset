@@ -160,6 +160,52 @@ def test_expanding_an_earlier_tool_call_keeps_the_reading_position(qtbot):
 
 
 @pytest.mark.pr_ui
+def test_stream_follows_the_laid_out_tail_until_the_reader_scrolls_up(qtbot):
+    from random import Random
+
+    from gusset.app.window import STYLE
+
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    panel.setStyleSheet(STYLE)
+    panel.resize(450, 410)
+    panel.show()
+    qtbot.waitExposed(panel)
+
+    sentence = "The bracket is clear and there is room for the screw head. "
+    sizes = Random(23)
+    for n in range(20):
+        panel.add_entry("assistant", f"Earlier check {n + 1}. " + sentence * sizes.randint(1, 20))
+    bar = panel.transcript.verticalScrollBar()
+    qtbot.waitUntil(lambda: "Earlier check 20" in panel.transcript.toPlainText())
+    assert bar.value() == bar.maximum() > 0
+
+    def stream(n, size):
+        panel.on_event(AgentEvent("text_delta", f"\n\n**Live check {n}.** " + sentence * size))
+        qtbot.waitUntil(lambda: f"Live check {n}." in panel.transcript.toPlainText())
+        # Painting or processing pending layout must not invalidate the just-restored position.
+        scroll, maximum = bar.value(), bar.maximum()
+        panel.transcript.viewport().repaint()
+        QApplication.processEvents()
+        assert (bar.value(), bar.maximum()) == (scroll, maximum)
+
+    panel.on_event(AgentEvent("message_start"))
+    for n in range(1, 9):
+        previous = bar.maximum()
+        stream(n, 12 if n % 4 == 1 else 1)
+        assert bar.value() == bar.maximum() > previous
+
+    bar.setValue(bar.maximum() // 2)
+    reading = bar.value()
+    stream(9, 12)
+    assert bar.value() == reading < bar.maximum()
+
+    bar.setValue(bar.maximum())
+    stream(10, 1)
+    assert bar.value() == bar.maximum()
+
+
+@pytest.mark.pr_ui
 def test_prompt_says_the_cards_show_the_variants():
     assert "The cards ARE the comparison: do not repeat the variants as a table" in SYSTEM_PROMPT
     assert "no Markdown tables" in SYSTEM_PROMPT

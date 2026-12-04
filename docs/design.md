@@ -790,14 +790,14 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   |---|---|---|---|
   | `oshcut` OSH Cut (US) | sheet, tube (round tube bending) | downloaded: its public MCP's `list_materials` (`makers/stock/oshcut.py`); each row's `id` is OSH Cut's material_sheet_id / material_tube_id | live API |
   | `rmfg` RMFG (Fort Worth, US) | sheet, straight tube | downloaded: its public manufacturing rules (`makers/stock/rmfg.py`): per gauge radius, K, flange, hole-to-bend (2 t + r from the tangent), max angle (120 deg, 95 deg from 2.54 mm), max bend length (tonnage); blank 1524 x 1206.5; each row's `id` is RMFG's catalog id | live API |
-  | `sendcutsend` SendCutSend (US, ships US/CA) | sheet, 6061 billet machining (7 x 7 x 12 in, curated) | downloaded: its agent JSON (`makers/stock/sendcutsend.py`) | upload on its site |
+  | `sendcutsend` SendCutSend (US, ships US/CA) | sheet and plate (metals and non-metals), 6061 billet machining (7 x 7 x 12 in, curated) | downloaded sheet stock: its agent JSON (`makers/stock/sendcutsend.py`) | upload on its site |
   | `jlccnc` JLCCNC (China) | machined, turned, sheet | curated by Gusset, no download: `data/jlccnc.toml`, numeric limits restated from its public guidelines (11 thicknesses, flange and hole-to-bend per thickness, 800 mm parts); machining envelope 1100 x 600 x 500, 5 axes, walls 0.8 metal / 1.5 plastic, its material list (makers.toml) | upload on its site; account needed |
   | `jlc3dp` JLC3DP (China) | printed: SLA, MJF, SLS, FDM | curated: build volume, wall and hole minimums and materials per technology (makers.toml) | upload on its site; account needed |
   | `fabworks` Fabworks (Ventura, US, ships US/CA) | sheet and straight tube | downloaded: public catalog and specs JSON (`makers/stock/fabworks.py`) | upload on its site |
   | `traceframe` TraceFrame | composite wet layup (reference only, no Gusset builder) | curated cloth and resin list in `makers.toml`; no stock download | quote on its site |
   | `homegrown` Homegrown | every process, by machine | the user's shop | none |
 
-  See [maker sources](maker-sources.md) for the Fabworks and TraceFrame source dates and coverage.
+  See [maker sources](maker-sources.md) for source dates and coverage.
   A reference-only entry appears in the Manufacturers overview, Settings and `makers()`, but cannot
   be assigned to a part or provide DFM limits for another process.
 
@@ -809,6 +809,9 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   their own. `sheet_limits(material, t, maker)` and `tube_stock(..., maker)` use only that maker's rows
   (and the project's rows that name no maker, or it). The project's `materials.toml` rows may name a
   `maker`.
+  SendCutSend uses `SheetMetal` for uniform-thickness stock even when it is not metal. Its laser, waterjet,
+  and CNC router cut flat profiles through the stock. Each SKU keeps its cutting method and bend availability,
+  so a flat-only material can be cut and exported but a flange fails the bendability check.
 - **Strict stock (D2).** At a vendor a gauge, tube or material it does not stock is an error
   (`sheet.gauge`, `tube.stock`, `maker.capability`), with the makers that do stock it; Homegrown and
   parts without a maker warn. A maker whose stock is not downloaded yet: a finding that says "catalog not
@@ -840,7 +843,9 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   is a POST, so an unchanged source is recognised by its content), `GUSSET_NO_NETWORK` and the tests' origin
   (`GUSSET_STOCK_ORIGIN`). The converted file goes to `<config>/makers/stock_<maker>.toml` (`GUSSET_MAKER_DATA`
   overrides), written atomically after it parses and has stock; `stock_<maker>.meta.json` beside it keeps when it
-  was last checked, the validators and the last failure. A parser fails loudly on a changed layout and a failed
+  was last checked, the validators, the converter version and the last failure. An older converter version
+  makes the copy due when age-based refresh is enabled and bypasses validators on the next refresh.
+  A parser fails loudly on a changed layout and a failed
   or offline refresh keeps the last good copy; nothing retries in a loop.
   - **When:** on start, in the background, every maker not downloaded or older than the setting (7 days;
     Settings ▸ Manufacturers ▸ Stock, `python -m gusset.makers stock --max-age N`, 0 = only missing; a failed

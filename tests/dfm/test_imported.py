@@ -13,7 +13,7 @@ import re
 import pytest
 
 from gusset.processes.base import BuilderError
-from gusset.provenance import Machined, Printed, SheetMetal, Tube, Turned, made
+from gusset.provenance import Cast, Machined, Printed, SheetMetal, Tube, Turned, made
 
 SHEET = made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.03))
 
@@ -127,6 +127,18 @@ def test_printed_part_takes_the_file_and_its_orientation(step_files):
     b = part.imported(str(step_files["end_cap"])).orient("-Z")
     assert b.summary()["build_direction"] == [0, 0, -1]
     assert b.summary()["imported"]["file"] == "rail_end_cap.step"
+
+
+def test_cast_part_takes_the_file_and_every_casting_rule_runs(tmp_path):
+    from build123d import Box, Cylinder, export_step
+
+    path = tmp_path / "cast_plate.step"
+    export_step(Box(60, 30, 1.8) - Cylinder(1, 2), str(path))  # a 1.8 mm wall and a Ø2 hole
+    b = made(by="digitalmetal", process=Cast(material="A356")).imported(str(path))
+    assert rules(b) == {"cast.min_wall": ["error"], "cast.hole": ["warning"], "cast.tolerance": ["info"]}
+    assert b.summary()["imported"]["file"] == "cast_plate.step" and b.summary()["method"] == "investment"
+    with pytest.raises(BuilderError, match="PART.imported"):
+        b.solid(None)
 
 
 def test_imported_geometry_is_fixed(step_files):

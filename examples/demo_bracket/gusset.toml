@@ -8,12 +8,13 @@ sheet_metal = "5052-H32"
 tube = "6063-T52"
 turned = "303 stainless"
 printed = "PETG"
+cast = "A356"
 
 # Who makes each process unless a part says otherwise (made(by=...) is required in every part);
 # compare_makers ranks the others.
 [makers]
 ship_to = "US"
-default = { sheet_metal = "oshcut", tube = "oshcut", machined = "jlccnc", turned = "homegrown", printed = "homegrown" }
+default = { sheet_metal = "oshcut", tube = "oshcut", machined = "jlccnc", turned = "homegrown", printed = "homegrown", cast = "digitalmetal" }
 
 # Homegrown: this project's own shop (it replaces the user's shop from Settings, so the example
 # builds the same everywhere). Templates: gusset/data/machines.toml.

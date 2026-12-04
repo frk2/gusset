@@ -21,15 +21,15 @@ from typing import Any
 
 from ..provenance import ProvenanceError
 
-FILES = ("materials", "sheet_metal", "tube", "pem", "machining", "threads", "turning", "printing", "mechanics",
-         "bridge", "appearance", "makers", "machines", "welds")
+FILES = ("materials", "sheet_metal", "tube", "pem", "machining", "threads", "turning", "printing", "casting",
+         "mechanics", "bridge", "appearance", "makers", "machines", "welds")
 # No maker's stock ships with Gusset: every stock file (makers.toml's ``stock``) is downloaded on the user's
 # machine into ``maker_data_dir()`` by its maker's downloader (gusset.makers.stock), except a maker Gusset
 # curates (its numeric limits are Gusset's own facts, packaged under another name: docs/licenses.md).
 CURATED_STOCK = {"stock_jlccnc": "jlccnc"}
 MAKER_DATA_ENV = "GUSSET_MAKER_DATA"
 PROJECT_FILE = "materials.toml"
-PROCESS_KINDS = ("sheet_metal", "tube", "machined", "turned", "printed")
+PROCESS_KINDS = ("sheet_metal", "tube", "machined", "turned", "printed", "cast")
 TUBE_SHAPES = ("round", "square", "rectangular", "custom")
 
 
@@ -824,3 +824,11 @@ def printer(name: str) -> dict[str, Any] | None:
 
 def printers() -> list[str]:
     return list(load("printing")["printer"])
+
+
+# --------------------------------------------------------------------- casting
+
+
+def casting() -> dict[str, Any]:
+    """Gusset's generic investment casting limits (casting.toml); a maker's ``[maker.<id>.cast]`` overrides them."""
+    return dict(load("casting")["investment"])

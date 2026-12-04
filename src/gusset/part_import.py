@@ -23,6 +23,7 @@ PROCESS_ALIASES = {
     "3dp": "printed", "3d_printed": "printed", "3d printed": "printed", "print": "printed",
     "machining": "machined", "cnc": "machined",
     "turning": "turned", "lathe": "turned",
+    "casting": "cast", "investment": "cast", "investment cast": "cast", "investment casting": "cast",
 }
 APPROACH_RE = re.compile(r"^[+-][XYZ]$")
 
@@ -154,7 +155,7 @@ class PartImportMixin:
                          size: float | list[float] | tuple[float, float] | None = None,
                          wall: float | None = None, _tx=None) -> dict[str, Any]:
         """Import a STEP file (a local path) as a made part: the user's own design, made by a maker.
-        ``process``: sheet_metal, tube, printed, machined or turned (the user's choice); ``maker`` defaults to the
+        ``process``: sheet_metal, tube, printed, machined, turned or cast (the user's choice); ``maker`` defaults to the
         project's maker for it, ``material`` to the project's default; a sheet's thickness is measured from
         the file, as are the tube's profile, size and wall. Any supplied tube dimensions must match the
         measurement. A turned part's bar is the smallest stock bar

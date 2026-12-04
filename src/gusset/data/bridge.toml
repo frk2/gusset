@@ -93,6 +93,7 @@ machined = "6061-T6"
 printed = "PETG"
 tube = "6061-T6"
 turned = "6061-T6"
+cast = "A356"
 
 # Screws from the built-in library (bd_warehouse). A bridge that needs one adds
 # components/<name>/ with this generator if the project does not have it yet.

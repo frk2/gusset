@@ -304,7 +304,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
             sheet = [r for r in m["sheet"] if mk is None or r.get("maker") in (mk.id, None)]
             tube = [r for r in m["tube"] if mk is None or r.get("maker") in (mk.id, None)]
             if mk is not None:
-                offered = mk.materials(process) if process in ("machined", "turned") else None
+                offered = mk.materials(process) if process in ("machined", "turned", "cast") else None
                 if process == "printed" and mk.kind != "homegrown":
                     offered = sorted({a for t in mk.technologies().values() for a in t.get("materials", [])})
                 if offered is not None and m["name"] not in {data.material(a)[0] or a for a in offered}:

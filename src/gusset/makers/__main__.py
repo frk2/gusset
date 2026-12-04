@@ -15,6 +15,7 @@ import argparse
 import json
 import sys
 
+from ..processes.data import PROCESS_KINDS
 from . import compare, registry
 
 
@@ -24,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list", help="every maker: what it makes, where it ships, its data")
     sub.add_parser("shop", help="your Homegrown shop (machines)")
     c = sub.add_parser("compare", help="rank the makers for a process and material")
-    c.add_argument("process", choices=["sheet_metal", "tube", "machined", "turned", "printed"])
+    c.add_argument("process", choices=list(PROCESS_KINDS))
     c.add_argument("material")
     c.add_argument("--thickness", type=float)
     c.add_argument("--profile")

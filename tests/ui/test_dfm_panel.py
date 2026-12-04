@@ -89,6 +89,16 @@ def test_clicking_a_result_highlights_its_faces(qtbot, violations_project, fake_
     assert [ref for ref, _ in core.highlights] == [r["id"] for r in refs] and len(refs) >= 2
     core.fit_to(["tube_rail"])
     capture_window(w, w.viewer, evidence_dir / "ui-dfm-highlight-tube.png")
+    # a cast finding: the lever's sharp internal corners are edges
+    w.tree.setCurrentItem(w.tree.rows["cast_lever"])
+    text = w.process_panel.toPlainText()
+    assert "A356 · investment cast" in text and "cast.fillet" in text and "cast.enclosed_void" in text
+    i = next(k for k, f in enumerate(w.process_panel.rows)
+             if f["rule"] == "cast.fillet" and f["refs"] and f["refs"][0]["topology"] == "edge")
+    w.process_panel.activate(i)
+    assert core.highlights and all("/edge/" in ref for ref, _ in core.highlights)
+    core.fit_to(["cast_lever"])
+    capture_window(w, w.viewer, evidence_dir / "ui-dfm-highlight-cast.png")
     # a regeneration clears stale highlights
     w.viewer.set_items(w.scene_items)
     assert core.highlights == []

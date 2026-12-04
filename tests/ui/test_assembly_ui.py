@@ -63,7 +63,7 @@ def test_tree_lists_parts_and_joints_without_axes_by_default(qtbot, demo_project
     assert [w.tree.topLevelItem(i).text(0).split()[0] for i in range(2)] == ["PARTS", "JOINTS"]
     assert set(w.tree.instance_rows) == {"base_plate", "bearing", "shaft", "knob", "bracket", "screw_1", "screw_2",
                                         "knob_set_screw"}
-    assert set(w.tree.rows) == {"handle"} and w.tree.parts_root.childCount() == 9
+    assert set(w.tree.rows) == {"clevis", "handle"} and w.tree.parts_root.childCount() == 10
     assert "grounded" in w.tree.instance_text("base_plate") and "MACHINED" in w.tree.instance_text("base_plate")
     assert "✓ DFM" in w.tree.instance_text("bracket") and "OSH Cut" in w.tree.instance_text("bracket")
     assert "BOUGHT" in w.tree.instance_text("screw_2") and "screw_m5x12" in w.tree.instance_text("screw_2")

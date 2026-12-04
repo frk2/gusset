@@ -96,7 +96,7 @@ def test_invalid_operation_is_a_builder_error(kernel, project):
 def test_demo_project_is_dfm_clean(kernel, demo_project):
     items = kernel.build(demo_project)["items"]
     parts = [i for i in items if i["kind"] == "part"]
-    assert len(parts) == 5
+    assert len(parts) == 6
     for item in parts:
         assert item["ok"], item.get("error")
         assert item["dfm_summary"]["errors"] == 0, (item["name"], item["dfm"])

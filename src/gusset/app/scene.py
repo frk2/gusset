@@ -18,6 +18,7 @@ TAG_COLORS = {
     "MACHINED": "#6c5a8a",
     "TURNED": "#3d7a6a",
     "PRINTED": "#8a6a2e",
+    "CAST": "#7a5a4a",
     "BOUGHT": "#6b6860",
     "MOCK": "#5c5f9e",  # a mock part: its source is not decided yet
 }
@@ -28,6 +29,7 @@ BODY_COLORS = {
     "MACHINED": (0.70, 0.64, 0.84),
     "TURNED": (0.50, 0.76, 0.66),
     "PRINTED": (0.93, 0.68, 0.35),
+    "CAST": (0.80, 0.64, 0.56),
     "BOUGHT": (0.62, 0.61, 0.58),
     "MOCK": (0.62, 0.64, 0.82),
 }
@@ -37,7 +39,7 @@ LAYOUT_GAP = 15.0
 
 
 def tag_group(tag: str) -> str:
-    return tag if tag in ("SHEET", "TUBE", "MACHINED", "TURNED", "PRINTED", "MOCK") else "BOUGHT"
+    return tag if tag in ("SHEET", "TUBE", "MACHINED", "TURNED", "PRINTED", "CAST", "MOCK") else "BOUGHT"
 
 
 @dataclass

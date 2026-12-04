@@ -82,6 +82,9 @@ the release workflow's installed-app smoke test downloads every maker's stock fr
 
 TraceFrame is a reference-only listing based on its public manufacturer guides (see [maker sources](maker-sources.md)).
 Gusset does not fetch TraceFrame content or bundle its documentation.
+Digital Metal's casting limits and alloy list in `makers.toml` are Gusset's own numeric facts restated from its
+public pages (read 2026-12-03, see [maker sources](maker-sources.md)). Gusset fetches nothing from digitalmetal.io,
+does not call its key-protected API and bundles none of its text.
 
 ### JLCCNC and JLC3DP: curated, not downloaded
 

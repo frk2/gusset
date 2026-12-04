@@ -22,7 +22,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | UI look | On Linux the Ubuntu theme (Yaru-like: orange `#E95420` accent, neutral greys, Ubuntu Sans), elsewhere the classic blue on warm grey; `GUSSET_THEME=ubuntu\|classic` overrides. All colours come from `app/theme.py`. View changes glide (eased camera), bars and tabs fade in; `GUSSET_REDUCED_MOTION=1` makes them instant. |
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
-| Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
+| Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP, Fabworks, Digital Metal or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
 | No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
@@ -92,12 +92,12 @@ bought parts, MOCK and "undecided" for mock parts.
 
 ## Processes
 
-| | Sheet metal | Tube | Machined | Turned | 3D printed |
-|---|---|---|---|---|---|
-| Builder | Flat blank + bends, flanges, tabs, PEM hardware | Round/square/rectangular/custom section along straights and bends (LRA) + laser cuts | Stock block minus operations from named setups | Revolved profile on one axis + cross holes, flats, threads | Free solid + print orientation + settings |
-| Hard rules | Uniform thickness, gauge's bend radius, bend relief, hole-to-bend ≥ 2.5t | Bend tooling radius, straight between bends, stick length, cuts ≥ 1 D from bends | Tool reach per setup, internal radius ≥ tool radius, min wall, tap depth | Max diameter ≤ bar stock, min groove width, undercut access | Overhang ≤ 45° or support, min wall, bridging span, hole compensation |
-| Outputs | STEP, flat-pattern DXF, bend table | STEP, LRA bend table + cut length | STEP, setup sheet | STEP, turned-profile drawing | 3MF/STL in orientation |
-| Outside checks | OSH Cut / RMFG DFM and quote | OSH Cut tube laser + bender | later | later | slicer preview |
+| | Sheet metal | Tube | Machined | Turned | 3D printed | Cast (investment) |
+|---|---|---|---|---|---|---|
+| Builder | Flat blank + bends, flanges, tabs, PEM hardware | Round/square/rectangular/custom section along straights and bends (LRA) + laser cuts | Stock block minus operations from named setups | Revolved profile on one axis + cross holes, flats, threads | Free solid + print orientation + settings | Free solid at its finished size (no draft; the maker adds shrink) |
+| Hard rules | Uniform thickness, gauge's bend radius, bend relief, hole-to-bend ≥ 2.5t | Bend tooling radius, straight between bends, stick length, cuts ≥ 1 D from bends | Tool reach per setup, internal radius ≥ tool radius, min wall, tap depth | Max diameter ≤ bar stock, min groove width, undercut access | Overhang ≤ 45° or support, min wall, bridging span, hole compensation | Walls 2–8 mm, internal fillets, cast holes ≥ 3 mm and blind ≤ 2 × width, no sealed void, L/W ≤ 8 |
+| Outputs | STEP, flat-pattern DXF, bend table | STEP, LRA bend table + cut length | STEP, setup sheet | STEP, turned-profile drawing | 3MF/STL in orientation | STEP |
+| Outside checks | OSH Cut / RMFG DFM and quote | OSH Cut tube laser + bender | later | later | slicer preview | Digital Metal quote on its site |
 
 ## Process builders and DFM (M2)
 
@@ -115,6 +115,7 @@ from a builder, or from a builder of another process or other parameters, with
 | Machined | `stock()`, `setup(name, approach)` with a work plane on the stock face the tool sees, then `face`, `pocket`, `profile`, `bore`, `drill`, `tap`, `chamfer`, `fillet`, `cut(solid)`. The part is the stock minus the operations; each operation keeps its setup. | `step`, `setup_sheet` (Markdown + JSON) |
 | Turned | Half-section in (r, z) about Z: `profile`/`steps`, `groove`, `bore`, `internal_groove`, `chamfer_end`, `thread` (metadata); then `cross_hole` and `flat` cut from the revolution. | `step`, `drawing` (SVG), `dxf` |
 | Printed | `solid(shape)`, `orient(build_direction)`, `settings(supports=, printer=, nozzle=)`. | `3mf`, `stl` (both in print orientation, on the bed), `step` |
+| Cast | `solid(shape)`: any solid at its finished size. Investment casting needs no draft; the maker scales the pattern for shrink and cuts off the gates. Bores, fits and threads are machined after casting. | `step` |
 
 DFM runs on every regeneration. A finding has a rule id, severity
 (error/warning/info), message, measured value, limit and the faces/edges involved
@@ -145,6 +146,15 @@ The rules (`processes/rules.py`):
 - **Printed**: overhang beyond the technology limit from the build direction
   without supports, minimum wall, bridging span, build volume, hole compensation
   note.
+- **Cast** (investment): wall at least the minimum (ray through the material), thick section over the
+  maximum wall (the ray's midpoint's distance to the surface, so a plate's edge does not count as a thick
+  wall; warning), sharp internal corners and internal fillets below the minimum radius (concave edges and
+  concave cylinders sweeping less than 175°), holes (concave cylinders sweeping round, grouped by axis):
+  narrower than cast reliably (warning: drilled after casting) and blind deeper than the ratio (error above
+  2 x, warning above 1.5 x), a void sealed inside (a second shell), length / width of the part's box, and a
+  note on how the holes come out as cast (tolerance per 10 mm, Ra, shrink). The agent's builder notes and
+  these rules are in the gusset:gusset-casting skill rather than the system prompt (Windows' command line
+  limit).
 - **All**: the material is in the data (else generic limits, warning).
 
 Limits come from data files in `src/gusset/data/`: `materials.toml` (families,
@@ -154,7 +164,8 @@ machine, never shipped), `sheet_metal.toml`
 for tubes without stock data), `pem.toml`, `machining.toml`
 (walls, floors, depth ratios, end mills, drill series, tapping), `threads.toml`,
 `turning.toml` (bar sizes, slenderness, groove insert), `printing.toml`
-(per-technology limits, printers' build volumes).
+(per-technology limits, printers' build volumes), `casting.toml` (generic investment casting limits,
+replaced by a maker's `[maker.<id>.cast]`).
 
 ### Materials and stock
 
@@ -821,6 +832,7 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   | `jlc3dp` JLC3DP (China) | printed: SLA, MJF, SLS, FDM | curated: build volume, wall and hole minimums and materials per technology (makers.toml) | upload on its site; account needed |
   | `fabworks` Fabworks (Ventura, US, ships US/CA) | sheet and straight tube | downloaded: public catalog and specs JSON (`makers/stock/fabworks.py`) | upload on its site |
   | `traceframe` TraceFrame | composite wet layup (reference only, no Gusset builder) | curated cloth and resin list in `makers.toml`; no stock download | quote on its site |
+  | `digitalmetal` Digital Metal (San Francisco and Austin, US) | cast (investment) | curated: alloys, envelope, walls, fillets, holes, tolerance (makers.toml `[maker.digitalmetal.cast]`) | upload on its site (its API needs an account's key) |
   | `homegrown` Homegrown | every process, by machine | the user's shop | none |
 
   See [maker sources](maker-sources.md) for source dates and coverage.
@@ -963,9 +975,9 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
     put there and keeps what the user added on the site. RMFG: `POST /v1/carts`, with its $32 minimum
     shown. Gusset never checks out, pays (RMFG's `/pay`), places an order, connects an account or
     accepts terms.
-  - **Get quote ↗ (D5)** for SendCutSend, JLCCNC and JLC3DP: `quote_files` exports the files the maker
-    takes (`upload_files` per process in makers.toml: SendCutSend STEP and flat DXF, JLCCNC STEP, JLC3DP
-    STL and STEP) into `exports/<maker>/` and the app opens that folder and the maker's upload page.
+  - **Get quote ↗ (D5)** for SendCutSend, JLCCNC, JLC3DP, Fabworks and Digital Metal: `quote_files` exports
+    the files the maker takes (`upload_files` per process in makers.toml: SendCutSend STEP and flat DXF, JLCCNC
+    STEP, JLC3DP STL and STEP, Digital Metal STEP) into `exports/<maker>/` and the app opens that folder and the maker's upload page.
     Gusset sends nothing to them.
   - `live.request()` is the only code that reaches a live maker; with `GUSSET_NO_NETWORK` (tests, CI) it
     refuses every host but the loopback. Tests run against `tests/fixtures/mock_makers.py` (shapes from

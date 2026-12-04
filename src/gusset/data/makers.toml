@@ -211,6 +211,40 @@ materials = ["3K carbon fiber cloth (200 g/m², 2×2 twill)", "E-glass cloth (10
 source = "https://traceframe.ai/#resources/materials"
 checked = "2026-12-03"
 
+# Digital Metal's homepage, FAQ, DFM guide, API docs and terms, read 2026-12-03. See docs/maker-sources.md.
+[maker.digitalmetal]
+name = "Digital Metal"
+kind = "vendor"
+homepage = "https://www.digitalmetal.io/"
+location = "San Francisco and Austin, US"
+ships_to = ["US"]
+processes = ["cast"]
+quote = "upload"
+upload_url = "https://www.digitalmetal.io/quote"
+upload_files = { cast = ["step"] }
+lead_time = "5–7 business days (each quote gives its date)"
+services = ["investment casting (3D-printed patterns)", "gate removal", "heat treatment", "CNC post-machining",
+            "bead blast", "polishing", "tumbling", "powder coat", "plating", "passivation", "CMM inspection"]
+terms = "Instant quotes on its site, no account needed. Its quoting and DFM API and MCP server need an API key from an account."
+
+# Investment casting limits (Gusset's names: data/casting.toml). The homepage lists 17-4 PH, 304, 4140 and A356;
+# the FAQ and terms list A356 and 316L: both lists are here, and the quote page has the final say.
+[maker.digitalmetal.cast]
+materials = ["A356", "316 stainless", "304 stainless", "17-4 PH stainless", "4140 steel"]
+envelope = [300.0, 195.0, 290.0]
+min_length = 30.0        # the part's longest side
+min_wall = 2.0
+max_wall = 8.0
+min_fillet = 0.8
+min_hole = 3.0           # through holes and slots cast reliably from 3 mm; below 1.5 mm they are machined
+min_hole_any = 1.5
+blind_ratio = 1.5        # blind depth / width: 1.5 recommended, 2.0 at most
+blind_ratio_max = 2.0
+max_aspect = 8.0         # L / W
+tolerance_per_mm = 0.01  # ±0.1 mm per cm as cast
+surface_ra = 3.2         # µm as cast
+shrink = [1.5, 2.5]      # % on the pattern, by alloy
+
 [maker.homegrown]
 name = "Homegrown"
 kind = "homegrown"

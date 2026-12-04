@@ -102,7 +102,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   agent/            claude CLI driver, stream-json parser, prompts (the main agent's and the task agents'), MCP server
                     (each role's tools), control channel; plugin/: the
                     agent's built-in skills (gusset:gusset-task), loaded with --plugin-dir
-  app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes and studio lighting in look.py), panels,
+  app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes, studio lighting, quality tiers and the shadow ground in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
                     mode for a part or a whole task (diff_view.py), markup (markup.py), cosmetics the viewer draws

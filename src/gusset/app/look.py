@@ -1,11 +1,17 @@
-"""How bodies look in the viewer: physically based finishes and the studio lighting.
+"""How bodies look in the viewer: physically based finishes, the studio lighting, and the ground.
 
 Each body gets a finish from ``data/appearance.toml`` (metal by its material, a bought part by
 its catalog family). The view shades with OCCT's PBR model and image-based lighting from a
-generated studio environment (soft overhead light, two strip lights, a darker floor), so metals
-reflect something and read as metal. The environment only lights the scene: the background
-stays the plain gradient. Where the driver has no PBR (very old GL), the same finishes map to
-Phong materials.
+studio environment made from a CC0 studio HDRI (``data/studio.png``, ``scripts/studio_env.py``),
+so metals reflect softboxes and dark walls and read as metal. The environment only lights the
+scene: the background stays the plain gradient. Where the driver has no PBR (very old GL), the
+same finishes map to Phong materials.
+
+The view has two quality tiers (``quality``). On a hardware GPU ("high") an overhead light casts
+a shadow map onto a ground under the scene: a disc that fades into the background, so the
+parts sit on something. Software OpenGL (Mesa llvmpipe: CI, virtual displays, a Windows VM)
+gets "low": the same lighting without the ground and shadow, which would nearly halve its frame
+rate. ``GUSSET_VIEW_QUALITY=high|low`` overrides the choice.
 """
 
 from __future__ import annotations
@@ -13,12 +19,16 @@ from __future__ import annotations
 import atexit
 import functools
 import math
+import os
 import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from OCP.Graphic3d import (
+    Graphic3d_AlphaMode,
     Graphic3d_CubeMapPacked,
     Graphic3d_MaterialAspect,
     Graphic3d_NameOfMaterial,
@@ -32,12 +42,18 @@ from OCP.TCollection import TCollection_AsciiString
 
 from ..processes import data
 
+STUDIO = Path(__file__).resolve().parents[1] / "data" / "studio.png"
 MSAA_SAMPLES = 8
-ENV_FACE = 128  # cubemap face size in pixels; the lighting is soft, so it needs little detail
-ENV_POW2 = 7  # baked IBL map size (2^7): small, so software GL (CI) bakes it fast
-KEY_LIGHT = 1.0  # camera-relative key light, on top of the environment
+ENV_POW2 = {"high": 9, "low": 7}  # baked IBL map size (2^n): sharper reflections on a GPU; small for software GL
+KEY_LIGHT = {"high": 0.55, "low": 1.0}  # camera-relative key light, on top of the environment
+SUN = 1.3  # the overhead light that casts the ground shadow ("high" only)
+SUN_DIR = (0.06, 0.1, -1.0)  # nearly straight down: shadows fall under the parts, as under a softbox
+SHADOW_MAP = 4096
 IBL = 1.0  # under PBR the ambient light scales the image-based lighting
-STUDIO_VERSION = 1
+# Tessellation of curved faces (angle, chordal deviation relative to the body's size). A GPU draws the finer mesh
+# at full rate (tubes and bores read round); software GL keeps OCCT's defaults, as the triangles cost it frames.
+DEVIATION = {"high": (math.radians(12), 0.001), "low": (math.radians(20), 0.001)}
+SOFTWARE_GL = ("llvmpipe", "softpipe", "swrast", "gdi generic", "microsoft basic", "lavapipe")
 
 
 def _rgb(c) -> Quantity_Color:
@@ -97,86 +113,26 @@ def material(spec: dict[str, Any]) -> Graphic3d_MaterialAspect:
     pbr.SetColor(Quantity_ColorRGBA(base[0], base[1], base[2], 1.0))
     pbr.SetMetallic(metallic)
     pbr.SetRoughness(rough)
+    if spec.get("emission"):  # light of its own (linear), on top of what the scene's light gives
+        from OCP.collections import Vec3_float
+
+        e = float(spec["emission"])
+        pbr.SetEmission(Vec3_float(e, e, e))
     m.SetPBRMaterial(pbr)
     return m
 
 
 # --------------------------------------------------------------- environment
-def _studio(d):
-    """Linear radiance (0..1) of the studio environment in world direction(s) ``d`` (Z up)."""
-    import numpy as np
-
-    x, y, z = d[..., 0], d[..., 1], d[..., 2]
-    up = np.clip(z, 0.0, 1.0)
-    down = np.clip(-z, 0.0, 1.0)
-    az = np.arctan2(y, x)
-    # A light studio: bright sky, a light floor that is brighter towards the front-left
-    # (azimuth -135 deg, where the default iso camera stands) than the back-right, so faces
-    # turned different ways read as different tones.
-    toward_front_left = 0.5 + 0.5 * np.cos(az + math.radians(135))
-    floor = 0.40 + 0.30 * toward_front_left - 0.15 * down
-    sky = 0.64 + 0.18 * up
-    v = np.where(z >= 0, sky, floor)
-
-    def soft(axis, inner_deg, outer_deg):
-        a = np.asarray(axis, dtype=float)
-        a /= np.linalg.norm(a)
-        c = x * a[0] + y * a[1] + z * a[2]
-        ci, co = math.cos(math.radians(inner_deg)), math.cos(math.radians(outer_deg))
-        return np.clip((c - co) / (ci - co), 0.0, 1.0)
-
-    # an overhead softbox and two dark flags beside it: highlights and contrast on curved faces
-    v = v + 0.45 * soft((-0.35, 0.45, 1.0), 22, 36)
-    v = v - 0.45 * soft((0.9, 0.2, 0.35), 10, 22) - 0.35 * soft((-0.2, -0.95, 0.3), 8, 18)
-    # two vertical strip lights near the horizon (rim highlights on cylinders and edges)
-    for centre, width in ((math.radians(-20), math.radians(6)), (math.radians(150), math.radians(8))):
-        da = np.abs((az - centre + math.pi) % (2 * math.pi) - math.pi)
-        strip = np.clip((width - da) / (0.4 * width), 0.0, 1.0) * np.clip((0.75 - np.abs(z - 0.25)) / 0.2, 0.0, 1.0)
-        v = v + 0.4 * strip
-    v = np.clip(v, 0.0, 1.0)
-    warm = np.stack([v * 1.0, v * 0.99, v * 0.97], axis=-1)  # a touch warm, like studio lamps
-    return np.clip(warm, 0.0, 1.0)
-
-
-def studio_image(face: int = ENV_FACE):
-    """The studio environment as a packed cubemap strip (6 faces in a row) in OCCT's order.
-
-    OCCT samples a cubemap in GL convention, which is world (x, y, z) = GL (z, x, y) for Gusset's
-    Z-up views (checked with a direction-coded map)."""
-    import numpy as np
-    from PySide6.QtGui import QImage
-
-    s = (np.arange(face) + 0.5) / face * 2 - 1
-    sc, tc = np.meshgrid(s, s)  # sc across, tc down
-    one = np.ones_like(sc)
-    gl_faces = [  # +X -X +Y -Y +Z -Z, standard GL face directions
-        (one, -tc, -sc), (-one, -tc, sc), (sc, one, tc), (sc, -one, -tc), (sc, -tc, one), (-sc, -tc, -one),
-    ]
-    tiles = []
-    for gx, gy, gz in gl_faces:
-        d = np.stack([gz, gx, gy], axis=-1)
-        d /= np.linalg.norm(d, axis=-1, keepdims=True)
-        lin = _studio(d)
-        srgb = np.where(lin <= 0.0031308, 12.92 * lin, 1.055 * np.power(lin, 1 / 2.4) - 0.055)
-        tiles.append((np.clip(srgb, 0, 1) * 255 + 0.5).astype(np.uint8))
-    strip = np.ascontiguousarray(np.concatenate(tiles, axis=1))
-    h, w = strip.shape[:2]
-    return QImage(strip.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
+def studio_path() -> Path:
+    """The studio environment: a packed cubemap (six faces in a row, in OCCT's order) made from a CC0 studio HDRI
+    by ``scripts/studio_env.py``: softboxes overhead and to the sides, darker walls, a light floor."""
+    return STUDIO
 
 
 @functools.cache
 def _workdir() -> Path:
     path = Path(tempfile.mkdtemp(prefix="gusset-look-"))
     atexit.register(shutil.rmtree, path, True)
-    return path
-
-
-@functools.cache
-def studio_path() -> Path:
-    """The studio cubemap as a PNG in a private temporary folder (OCCT loads textures from files)."""
-    path = _workdir() / f"studio-v{STUDIO_VERSION}.png"
-    if not studio_image().save(str(path)):
-        raise OSError(f"cannot write {path}")
     return path
 
 
@@ -188,16 +144,54 @@ def has_pbr(driver) -> bool:
         return False
 
 
-def setup_lights(viewer) -> None:
-    """A camera-relative key light over the viewer's shoulder and a soft ambient fill (the
-    environment does most of the lighting under PBR)."""
+def gl_device(view) -> str:
+    """The OpenGL renderer and vendor strings of ``view``'s context, lower case."""
+    from OCP.collections import IndexedDataMap_TCollection_AsciiString_TCollection_AsciiString as Info
+    from OCP.Graphic3d import Graphic3d_DiagnosticInfo
+
+    info = Info()
+    view.DiagnosticInformation(info, Graphic3d_DiagnosticInfo.Graphic3d_DiagnosticInfo_Basic)
+    out = {info.FindKey(i).ToCString(): info.FindFromIndex(i).ToCString() for i in range(1, info.Extent() + 1)}
+    return f"{out.get('GLdevice', '')} {out.get('GLvendor', '')}".lower()
+
+
+def quality(view) -> str:
+    """"high" on a hardware GPU (ground and shadow), "low" on software OpenGL; ``GUSSET_VIEW_QUALITY`` overrides."""
+    forced = os.environ.get("GUSSET_VIEW_QUALITY", "").strip().lower()
+    if forced in ("high", "low"):
+        return forced
+    device = gl_device(view)
+    return "low" if not device.strip() or any(s in device for s in SOFTWARE_GL) else "high"
+
+
+def setup_meshing(drawer, tier: str = "low") -> None:
+    """The tier's tessellation of curved faces (``DEVIATION``), meshed on all cores."""
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+
+    BRepMesh_IncrementalMesh.SetParallelDefault_s(True)
+    angle, coefficient = DEVIATION[tier]
+    drawer.SetDeviationAngle(angle)
+    drawer.SetDeviationCoefficient(coefficient)
+
+
+def setup_lights(viewer, tier: str = "low") -> None:
+    """A camera-relative key light over the viewer's shoulder and a soft ambient fill (the environment does most
+    of the lighting under PBR). On "high", also a world-fixed overhead light that casts the ground shadow."""
     from OCP.gp import gp_Dir
     from OCP.V3d import V3d_AmbientLight, V3d_DirectionalLight
 
     for light in list(_lights(viewer)):
         viewer.DelLight(light)
+    # The shadow-casting light goes first: OCCT's shader reads the shadow map at the light's index, so one
+    # behind another light reads past its one shadow map and the shader fails to compile.
+    if tier == "high":
+        sun = V3d_DirectionalLight(gp_Dir(*SUN_DIR), Quantity_Color(1.0, 0.99, 0.97, Quantity_TOC_RGB), False)
+        sun.SetIntensity(SUN)
+        sun.SetCastShadows(True)
+        viewer.AddLight(sun)
+        viewer.SetLightOn(sun)
     key = V3d_DirectionalLight(gp_Dir(-0.35, 0.55, -1.0), Quantity_Color(1.0, 0.98, 0.95, Quantity_TOC_RGB), True)
-    key.SetIntensity(KEY_LIGHT)
+    key.SetIntensity(KEY_LIGHT[tier])
     viewer.AddLight(key)
     viewer.SetLightOn(key)
     fill = V3d_AmbientLight(Quantity_Color(1.0, 1.0, 1.0, Quantity_TOC_RGB))
@@ -213,15 +207,18 @@ def _lights(viewer):
         viewer.NextDefinedLights()
 
 
-def setup_view(view, driver, restore_background) -> bool:
-    """PBR shading, anti-aliasing and the studio environment for ``view``. ``restore_background``
-    puts the plain background back once the environment is baked. True when PBR is on."""
+def setup_view(view, driver, restore_background, tier: str = "low") -> bool:
+    """PBR shading, anti-aliasing, the studio environment and (on "high") shadow maps for ``view``.
+    ``restore_background`` puts the plain background back once the environment is baked. True when PBR is on."""
     params = view.ChangeRenderingParams()
     params.NbMsaaSamples = MSAA_SAMPLES
+    if tier == "high":
+        params.ShadowMapResolution = SHADOW_MAP
+        params.ShadowMapBias = 0.004
     if not has_pbr(driver):
         view.SetShadingModel(Graphic3d_TypeOfShadingModel.Graphic3d_TypeOfShadingModel_Phong)
         return False
-    params.PbrEnvPow2Size = ENV_POW2
+    params.PbrEnvPow2Size = ENV_POW2[tier]
     params.PbrEnvSpecMapNbLevels = 6
     params.PbrEnvBakingDiffNbSamples = 512
     params.PbrEnvBakingSpecNbSamples = 1024
@@ -233,3 +230,115 @@ def setup_view(view, driver, restore_background) -> bool:
     view.Redraw()
     restore_background()
     return True
+
+
+# -------------------------------------------------------------------- ground
+GROUND_TEXTURE = 256
+# The ground's brightness is mostly emission, with less of it lit: OCCT multiplies the lit part of a blended
+# surface by its alpha twice (the emission once), so a lit-only floor darkens into a grey ring where it fades out.
+# The lit part is what the shadow takes away. Tuned so the open floor meets the theme's background.
+GROUND_COLOR = (0.55, 0.55, 0.55)
+GROUND_EMISSION = 0.37
+GROUND_RAMP = 0.7  # the outer share of the disc's radius over which it fades out
+GROUND_REACH = 1.6  # the disc's radius, in multiples of the scene's horizontal half-diagonal
+GROUND_GAP = 0.002  # below the lowest point, in multiples of the scene's diagonal (no z-fighting with a base face)
+
+
+@functools.cache
+def ground_texture() -> Path:
+    """A radial alpha ramp (opaque centre, transparent rim) for the ground disc, as a PNG in the work folder."""
+    import numpy as np
+    from PySide6.QtGui import QImage
+
+    n = GROUND_TEXTURE
+    s = (np.arange(n) + 0.5) / n * 2 - 1
+    x, y = np.meshgrid(s, s)
+    r = np.sqrt(x * x + y * y)
+    t = np.clip((1.0 - r) / GROUND_RAMP, 0.0, 1.0)
+    alpha = t * t * (3 - 2 * t)  # smoothstep: no visible rim
+    rgba = np.empty((n, n, 4), dtype=np.uint8)
+    rgba[..., :3] = 255
+    rgba[..., 3] = (alpha * 255 + 0.5).astype(np.uint8)
+    path = _workdir() / "ground.png"
+    if not QImage(np.ascontiguousarray(rgba).data, n, n, 4 * n, QImage.Format.Format_RGBA8888).copy().save(str(path)):
+        raise OSError(f"cannot write {path}")
+    return path
+
+
+class Ground:
+    """A ground under the scene that catches the overhead light's shadow and fades into the background.
+
+    A textured square face with a radial alpha ramp, under the scene's bounding box, placed on each ``update``
+    (the view's redraw). When the scene's bounds change it is made again in place (two triangles): OCCT draws no
+    shaded faces of a textured shape that has a location or a replaced shape. It is not selectable, is hidden when
+    the camera looks from the horizon or below, and stays out of the scene's bounds: ``aside`` marks it infinite
+    while a fit or ``update`` measures them (OCCT never draws an infinite structure, so only meanwhile)."""
+
+    def __init__(self, context):
+        self.context = context
+        self.ais = None
+        self.placed: tuple[float, float, float, float] | None = None
+        self.shown = False
+
+    @staticmethod
+    def _make(x: float, y: float, z: float, half: float):
+        from OCP.AIS import AIS_TexturedShape
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+        from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+
+        face = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(x, y, z), gp_Dir(0, 0, 1)), -half, half, -half, half).Face()
+        ais = AIS_TexturedShape(face)
+        ais.SetTextureFileName(TCollection_AsciiString(str(ground_texture())))
+        ais.SetTextureRepeat(False, 1.0, 1.0)
+        ais.SetTextureMapOn()
+        ais.EnableTextureModulate()
+        ais.SetMaterial(material({"color": GROUND_COLOR, "metallic": 0.0, "roughness": 0.95, "emission": GROUND_EMISSION}))
+        drawer = ais.Attributes()
+        drawer.SetFaceBoundaryDraw(False)
+        drawer.SetFreeBoundaryDraw(False)
+        drawer.ShadingAspect().Aspect().SetAlphaMode(Graphic3d_AlphaMode.Graphic3d_AlphaMode_Blend, 0.5)
+        return ais
+
+    @contextmanager
+    def aside(self, view) -> Iterator[None]:
+        """Leave the ground out of ``view``'s bounds (``FitAll``, ``MinMaxValues``) inside: infinite meanwhile, with
+        OCCT's cached bounds dropped before and after."""
+        ais = self.ais if self.shown else None
+        if ais is None:
+            yield
+            return
+        from OCP.Graphic3d import Graphic3d_ZLayerId_Default
+
+        ais.SetInfiniteState(True)
+        view.View().InvalidateZLayerBoundingBox(Graphic3d_ZLayerId_Default)
+        try:
+            yield
+        finally:
+            ais.SetInfiniteState(False)
+            view.View().InvalidateZLayerBoundingBox(Graphic3d_ZLayerId_Default)
+
+    def update(self, view) -> None:
+        """Put the ground under what ``view`` shows (cheap when nothing moved)."""
+        with self.aside(view):
+            box = view.View().MinMaxValues(False)
+        if box.IsVoid() or -view.Camera().Direction().Z() < 0.08:  # from the horizon or below
+            self._show(False)
+            return
+        lo, hi = box.CornerMin(), box.CornerMax()
+        diag = math.dist((lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())) or 1.0
+        reach = GROUND_REACH * max(math.hypot(hi.X() - lo.X(), hi.Y() - lo.Y()) / 2, 0.25 * diag)
+        placed = ((lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, lo.Z() - GROUND_GAP * diag, reach)
+        if self.placed is None or any(abs(a - b) > 1e-6 * diag for a, b in zip(placed, self.placed, strict=True)):
+            self._show(False)
+            self.placed = placed
+            self.ais = self._make(*placed)
+        self._show(True)
+
+    def _show(self, on: bool) -> None:
+        if on == self.shown or self.ais is None:
+            return
+        if on:
+            self.context.Display(self.ais, 3, -1, False)  # 3: AIS_TexturedShape's textured shading
+        else:
+            self.context.Remove(self.ais, False)
+        self.shown = on

@@ -90,3 +90,20 @@ def test_the_rebuilt_cope_is_a_sound_boolean_operand():
 
     for n in (90, 180):
         assert overlap(n, -0.05) > overlap(n, -0.2) > 1.0  # mm³, and less as the cross tube moves away
+
+
+def test_the_interference_check_catches_the_exact_contact_overlap():
+    """At exact contact OCCT's Common misses the cope's overlap; Gusset's interference check (assembly.solve.overlap,
+    with its mesh cross-check and exact confirmation) still reports it."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+
+    from gusset.assembly.solve import overlap
+
+    plane = Plane(origin=(-100, 0, 0), z_dir=(1, 0, 0))
+    cross = Solid.make_cylinder(RP, 200, plane) - Solid.make_cylinder(RI, 200, plane)
+    tube = coped_tube()
+    op = BRepAlgoAPI_Common(tube.wrapped, cross.wrapped)
+    op.Build()
+    assert rebuild._volume(op.Shape(), 1e-6) < 0.01  # what OCCT's Boolean says on its own
+    found = overlap(tube.wrapped, cross.wrapped)
+    assert found is not None and found["volume"] > 1.0

@@ -35,7 +35,8 @@ Every scratchpad shows a model; pick the one the page is about with `model`:
   each part or component it adds is in the assembly and joined (a rigid joint says how it is held). Mocks are not
   proposals. A call that fails or a broken rule fails the whole `scratchpad` call with the reason: fix it and call
   again. Up to 4 proposals; the result gives each one's parts (process, maker, material, mass, DFM) and joins.
-  Try uncertain code with `try_part` first.
+  Try uncertain code with `try_part` first. Put Gusset's measured numbers on the page, never "see the results":
+  measure first (`try_part`, `dfm`), or call `scratchpad` again with the numbers its first result gave.
 
 When the user picks a proposal, stage the same calls in your task (the main agent: `start_task` with them in the
 brief) and propose it as usual.

@@ -73,11 +73,13 @@ def test_a_task_agents_scratchpad_shows_links_and_is_released_on_approve(qtbot, 
     assert w.scratch_bar.isVisible() and w.scratch_page.isVisible() and w.agent.scratch_button.text().startswith(
         "▣ Hide")
     assert w.scratch_page.x() > w.viewer.mapTo(w, w.viewer.rect().topLeft()).x()  # the page is right of the model
+    qtbot.waitUntil(lambda: w.scratch_page.width() >= 0.4 * w.view_split.width(),  # about 45 % of the centre
+                    timeout=5000)
     page_loaded(qtbot, w, "Two cable hole sizes")
     qtbot.waitUntil(lambda: "sm.hole(10.5" in pads.proposal_service("T-1", "A").read_part("bracket")["source"])
     bar = [b.text() for b in w.scratch_bar.models.findChildren(type(w.scratch_bar.hide_button))]
     assert bar == ["Staged", "Project", "A · Ø10.5 for M8", "B · Ø12.5 for M10"]
-    QApplication.processEvents()
+    qtbot.wait(1000)  # WebEngine paints the page at its new width
     capture_window(w, w.viewer, evidence_dir / "scratchpad-shown.png")
 
     # a link in the page glides to the cable hole and highlights the bracket
@@ -85,7 +87,7 @@ def test_a_task_agents_scratchpad_shows_links_and_is_released_on_approve(qtbot, 
     w.scratch_page.view.page().runJavaScript("document.querySelector('a[href*=\"view/hole\"]').click()")
     qtbot.waitUntil(lambda: bool(w.viewer.core.highlights) and not w.viewer.gliding, timeout=10000)
     assert camera_eye(w) != before and {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"bracket"}
-    QApplication.processEvents()
+    qtbot.wait(1000)
     capture_window(w, w.viewer, evidence_dir / "scratchpad-link.png")
     # a link to proposal B switches the model; a view in the project model switches back to it first
     w.scratch_page.view.page().runJavaScript("document.querySelector('a[href*=\"model/B\"]').click()")

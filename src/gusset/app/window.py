@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
+    QSizePolicy,
     QSplitter,
     QTabWidget,
     QToolBar,
@@ -252,7 +253,11 @@ class MainWindow(QMainWindow):
         vlayout = QVBoxLayout(viewport)
         vlayout.setContentsMargins(0, 0, 0, 0)
         vlayout.setSpacing(0)
-        vlayout.addWidget(self.view_bar)
+        from .scratchpad_view import ScrollRow
+
+        self.view_bar_row = ScrollRow(self.view_bar)  # scrolls rather than widen the viewport beside a scratchpad
+        self.view_bar_row.setFixedHeight(self.view_bar_row.sizeHint().height())
+        vlayout.addWidget(self.view_bar_row)
         self.task_banner = self._build_task_banner()
         vlayout.addWidget(self.task_banner)
         self.diff_bar = DiffBar()
@@ -1962,6 +1967,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(10, 3, 10, 3)
         self.task_banner_label = QLabel("")
         self.task_banner_label.setObjectName("taskBannerLabel")
+        self.task_banner_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.task_preview_button = QToolButton(objectName="taskPreviewToggle")
         self.task_preview_button.clicked.connect(self._toggle_preview)
         self.task_review_button = QToolButton(text="Review", objectName="taskReview")

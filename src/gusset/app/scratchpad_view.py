@@ -11,8 +11,17 @@ from __future__ import annotations
 import html as html_lib
 from typing import Any
 
-from PySide6.QtCore import QUrl, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QScrollArea,
+    QSizePolicy,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ..scratchpad import browser_html, link_target
 from .theme import ACCENT, BORDER, CURRENT, MUTE, SURFACE, TEXT
@@ -60,6 +69,39 @@ def base_style() -> str:
             f"a:hover{{text-decoration: underline}} table{{border-collapse: collapse}}"
             f"th,td{{border-bottom: 1px solid {BORDER}; padding: 3px 8px 3px 0; text-align: left}}"
             f"small,.mute{{color: {MUTE}}}</style>")
+
+
+class ScrollRow(QScrollArea):
+    """A row of buttons that scrolls sideways when its pane is narrower than the row (the viewport beside the
+    scratchpad's page), instead of holding the pane at the row's width."""
+
+    def __init__(self, row: QWidget, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWidget(row)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._overflow = False
+
+    def _overflows(self) -> bool:
+        return self.widget().minimumSizeHint().width() > self.width()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        row = self.widget()
+        extra = self.horizontalScrollBar().sizeHint().height() if self._overflows() else 0
+        return QSize(row.sizeHint().width(), max(row.sizeHint().height(), row.minimumSizeHint().height()) + extra)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return QSize(0, self.sizeHint().height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        if self._overflows() != self._overflow:
+            self._overflow = not self._overflow
+            self.setFixedHeight(self.sizeHint().height())
+            self.updateGeometry()
 
 
 class ScratchpadPage(QWidget):

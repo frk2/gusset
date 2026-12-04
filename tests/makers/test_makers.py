@@ -39,6 +39,7 @@ def test_traceframe_reference_does_not_supply_a_gusset_process():
         "Gurit Ampreg 30 epoxy with Ampreg 3X Standard Hardener",
     ]
     assert evaluate(maker, "sheet_metal", "5052-H32")["verdict"] == "no"
+    assert compare.compare("sheet_metal", "5052-H32", allowed=[maker.id]) == []
     with pytest.raises(ProvenanceError, match="does not make"):
         made(by=maker.id, process=SheetMetal(material="5052-H32", thickness=1.6))
 

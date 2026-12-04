@@ -119,11 +119,11 @@ def evaluate(maker: Maker, process: str, material: str, *, thickness: float | No
 
 
 def compare(process: str, material: str, *, allowed: list[str] | None = None, **kw: Any) -> list[dict[str, Any]]:
-    """Every maker's row (or the ``allowed`` ones'), best first: those that make it, then those with
-    something to check, then those that cannot; ties keep the registry's order."""
+    """Every non-reference maker's row (or the ``allowed`` ones'), best first: those that make it,
+    then those with something to check, then those that cannot; ties keep the registry's order."""
     rows = []
     for i, m in enumerate(registry.makers().values()):
-        if allowed is not None and m.id not in allowed:
+        if not m.processes or (allowed is not None and m.id not in allowed):
             continue
         r = evaluate(m, process, material, **kw)
         r["_order"] = i

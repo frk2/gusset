@@ -13,6 +13,8 @@ from tests.conftest import MAKER_FIXTURES, native_on_screen, read_log
 from tests.ui.helpers import approve_task, chat_text, open_window
 
 pytestmark = pytest.mark.gl
+BUILTIN_MAKERS = 8
+COMPARABLE_MAKERS = BUILTIN_MAKERS - 1  # TraceFrame is reference only
 
 
 @pytest.mark.pr_ui
@@ -42,9 +44,10 @@ def test_tree_and_panel_show_the_maker(qtbot, demo_project, fake_cli):
     panel = w.makers_panel
     assert panel.overview.rowCount() == 0  # a hidden tab builds its list only when it is shown
     w.show_makers()
-    assert panel.table.isHidden() and panel.overview.rowCount() == 6
-    uses = {panel.overview.item(i, 0).text(): panel.overview.item(i, 4).text() for i in range(6)}
+    assert panel.table.isHidden() and panel.overview.rowCount() == BUILTIN_MAKERS
+    uses = {panel.overview.item(i, 0).text(): panel.overview.item(i, 4).text() for i in range(BUILTIN_MAKERS)}
     assert uses["OSH Cut"] == "bracket, handle" and uses["JLC3DP"] == "—"
+    assert uses["TraceFrame"] == uses["Fabworks"] == "—"
 
 
 def test_manufacturers_tab_ranks_and_switches(qtbot, demo_project, fake_cli, evidence_dir):
@@ -58,13 +61,15 @@ def test_manufacturers_tab_ranks_and_switches(qtbot, demo_project, fake_cli, evi
     dlg = w.makers_panel
     assert w.bottom_tabs.currentWidget() is dlg  # a tab beside Process / DFM, not a dialog
     assert w.bottom_tabs.tabText(w.bottom_tabs.indexOf(dlg)) == "Manufacturers"
-    qtbot.waitUntil(lambda: dlg.table.rowCount() == 6, timeout=120000)
-    names = [dlg.table.item(i, 0).text() for i in range(6)]
+    qtbot.waitUntil(lambda: dlg.table.rowCount() == COMPARABLE_MAKERS, timeout=120000)
+    names = [dlg.table.item(i, 0).text() for i in range(COMPARABLE_MAKERS)]
     assert names[0] == "OSH Cut  (current)"
-    verdicts = {dlg.table.item(i, 0).text().split("  ")[0]: dlg.table.item(i, 1).text() for i in range(6)}
+    verdicts = {name.split("  ")[0]: dlg.table.item(i, 1).text() for i, name in enumerate(names)}
     assert verdicts["OSH Cut"] == "makes it" and verdicts["JLCCNC"] == "cannot" and verdicts["JLC3DP"] == "cannot"
-    dfm = {dlg.table.item(i, 0).text().split("  ")[0]: dlg.table.item(i, 2).text() for i in range(6)}
+    dfm = {name.split("  ")[0]: dlg.table.item(i, 2).text() for i, name in enumerate(names)}
     assert names[-1] == "JLC3DP"  # cannot make sheet metal at all: last
+    assert verdicts["Fabworks"] == "cannot" and "catalog not downloaded" in dlg.rows[names.index("Fabworks")]["notes"][0]
+    assert "TraceFrame" not in verdicts
     assert dfm["OSH Cut"] == "clean" and "error" in dfm["JLCCNC"]
     assert not dlg.use.isEnabled()  # the current maker is selected
     dlg.table.selectRow(names.index("JLCCNC"))  # DFM errors there: Use is off and says why
@@ -75,10 +80,10 @@ def test_manufacturers_tab_ranks_and_switches(qtbot, demo_project, fake_cli, evi
     # another part and back: the comparison is kept until the part changes
     w.tree.setCurrentItem(w.tree.instance_rows["knob"])
     assert w.bottom_tabs.currentWidget() is dlg  # selecting a part keeps the tab
-    qtbot.waitUntil(lambda: dlg.part == "knob" and dlg.table.rowCount() == 6 and dlg.running is None,
+    qtbot.waitUntil(lambda: dlg.part == "knob" and dlg.table.rowCount() == COMPARABLE_MAKERS and dlg.running is None,
                     timeout=120000)
     w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
-    assert dlg.part == "bracket" and dlg.table.rowCount() == 6 and dlg.running is None
+    assert dlg.part == "bracket" and dlg.table.rowCount() == COMPARABLE_MAKERS and dlg.running is None
     # RMFG cannot make this bracket as drawn (its stock and tooling give DFM errors): Use is off and says why, so a
     # maker change never brings errors (the Use shortcut itself: test_add_manufacturer_is_a_task_saved_for_the_user)
     dlg.table.selectRow(names.index("RMFG"))
@@ -95,8 +100,8 @@ def test_manufacturer_settings(qtbot, demo_project, fake_cli, evidence_dir, tmp_
     dlg = ManufacturerSettingsDialog(None, controller=None, select="homegrown")
     qtbot.addWidget(dlg)
     dlg.show()
-    assert dlg.overview.rowCount() == 6
-    rows = {dlg.overview.item(i, 0).text(): dlg.overview.item(i, 4).text() for i in range(6)}
+    assert dlg.overview.rowCount() == BUILTIN_MAKERS
+    rows = {dlg.overview.item(i, 0).text(): dlg.overview.item(i, 4).text() for i in range(BUILTIN_MAKERS)}
     assert rows["SendCutSend"] == "not downloaded: Stock ▸ Refresh" and rows["RMFG"].startswith("up to date · 20")
     assert rows["JLCCNC"] == "curated · 2026-11-29"
     assert dlg.tabs.currentWidget() is dlg.shop and dlg.shop.table.rowCount() == 6
@@ -131,8 +136,8 @@ def test_maker_dialog_live_check_cart_and_get_quote(qtbot, demo_project, fake_cl
     dlg = w.makers_panel
     opened = []
     dlg.open_url = opened.append
-    qtbot.waitUntil(lambda: dlg.table.rowCount() == 6, timeout=120000)
-    names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(6)]
+    qtbot.waitUntil(lambda: dlg.table.rowCount() == COMPARABLE_MAKERS, timeout=120000)
+    names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(COMPARABLE_MAKERS)]
     assert dlg.table.item(names.index("OSH Cut"), dlg.PRICE).text() == "live · Check live"
     assert dlg.check.isVisible() and dlg.cart.isVisible() and not dlg.getquote.isVisible()
     assert "it asks first" in dlg.detail.text()
@@ -234,7 +239,7 @@ def test_add_manufacturer_is_a_task_saved_for_the_user(qtbot, demo_project, fake
     w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
     w.show_makers("bracket")
     panel = w.makers_panel
-    qtbot.waitUntil(lambda: panel.table.rowCount() == 6, timeout=120000)
+    qtbot.waitUntil(lambda: panel.table.rowCount() == COMPARABLE_MAKERS, timeout=120000)
     panel.add.click()
     dlg = w.add_maker_dialog
     assert dlg.isVisible() and not dlg.ok.isEnabled()
@@ -264,8 +269,9 @@ def test_add_manufacturer_is_a_task_saved_for_the_user(qtbot, demo_project, fake
     assert "saved for you" in w.statusBar().currentMessage() and "Ctrl+Z" not in w.statusBar().currentMessage()
     qtbot.waitUntil(lambda: "is saved for you" in w.agent.transcript.toHtml(), timeout=10000)
     assert "One undoable step" not in w.agent.transcript.toHtml()
-    qtbot.waitUntil(lambda: panel.table.rowCount() == 7, timeout=120000)  # compared again, with the new maker
-    names = [panel.table.item(i, 0).text() for i in range(7)]
+    with_added = COMPARABLE_MAKERS + 1
+    qtbot.waitUntil(lambda: panel.table.rowCount() == with_added, timeout=120000)  # compared again, with the new maker
+    names = [panel.table.item(i, 0).text() for i in range(with_added)]
     row = names.index("Bay Area Laser  (added)")
     assert panel.table.item(row, 1).text() == "makes it" and panel.table.item(row, 2).text() == "clean"
     panel.table.selectRow(row)
@@ -285,8 +291,8 @@ def test_add_manufacturer_is_a_task_saved_for_the_user(qtbot, demo_project, fake
                     timeout=60000)
     assert w.items["bracket"]["ok"] and w.items["bracket"]["dfm_summary"]["errors"] == 0
     assert ">Bay Area Laser</span>" in w.process_panel.header.text()
-    qtbot.waitUntil(lambda: panel.table.rowCount() == 7 and "Bay Area Laser  (current)  (added)" in [
-        panel.table.item(i, 0).text() for i in range(7)], timeout=120000)  # the part changed: compared again
+    qtbot.waitUntil(lambda: panel.table.rowCount() == with_added and "Bay Area Laser  (current)  (added)" in [
+        panel.table.item(i, 0).text() for i in range(with_added)], timeout=120000)  # the part changed: compared again
     capture_window(w, w.viewer, evidence_dir / "ui-manufacturers-used-added.png")
     w.controller.run_async(w.controller.service.undo)
     qtbot.waitUntil(lambda: (w.items["bracket"].get("provenance") or {}).get("maker") == "oshcut", timeout=60000)
@@ -305,7 +311,7 @@ def test_add_manufacturer_is_a_task_saved_for_the_user(qtbot, demo_project, fake
     qtbot.wait(50)
     settings.grab().save(str(evidence_dir / "ui-manufacturers-settings-added.png"))
     settings.remove_selected(confirm=False)
-    assert registry.get("bayarealaser") is None and len(settings.makers) == 6
+    assert registry.get("bayarealaser") is None and len(settings.makers) == BUILTIN_MAKERS
     settings.close()
 
 
@@ -350,9 +356,9 @@ def test_a_maker_switch_with_dfm_errors_cannot_be_approved(qtbot, demo_project, 
     with qtbot.waitSignal(w.process_panel.makerChangeRequested, timeout=2000):
         w.process_panel._on_link("maker:change")
     dlg = w.makers_panel
-    qtbot.waitUntil(lambda: dlg.part == "base_plate" and dlg.table.rowCount() == 6 and dlg.running is None,
+    qtbot.waitUntil(lambda: dlg.part == "base_plate" and dlg.table.rowCount() == COMPARABLE_MAKERS and dlg.running is None,
                     timeout=120000)
-    names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(6)]
+    names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(COMPARABLE_MAKERS)]
     dlg.table.selectRow(names.index("SendCutSend"))
     assert dlg.use.text() == "Use SendCutSend" and not dlg.use.isEnabled()
     assert w.send_shortcut("Make base_plate with SendCutSend", "set_maker",

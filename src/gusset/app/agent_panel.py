@@ -601,8 +601,20 @@ class AgentPanel(QWidget):
         bar = self.transcript.verticalScrollBar()
         at_tail = follow_tail and bar.value() == bar.maximum()
         scroll = bar.value()
-        self.transcript.set_report_html("".join(parts))
-        bar.setValue(bar.maximum() if at_tail else scroll)
+        updates_enabled = self.transcript.updatesEnabled()
+        if updates_enabled:
+            self.transcript.setUpdatesEnabled(False)
+        try:
+            # Replacing the HTML resets the scroll position. Qt also lays out long documents
+            # lazily and posts the final scrollbar range on a timer. Use the finished height
+            # now so the browser and its review buttons only paint at the restored position.
+            self.transcript.set_report_html("".join(parts))
+            height = self.transcript.document().size().toSize().height()
+            bar.setMaximum(max(0, height - self.transcript.viewport().height()))
+            bar.setValue(bar.maximum() if at_tail else scroll)
+        finally:
+            if updates_enabled:
+                self.transcript.setUpdatesEnabled(True)
 
     def _tool_html(self, e: dict[str, Any]) -> str:
         result = e.get("result")

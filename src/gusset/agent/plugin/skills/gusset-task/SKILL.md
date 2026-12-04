@@ -88,8 +88,8 @@ an allowed maker and a material for each solid from its geometry, the makers' st
 (for welds, the mating metals and the weld process together). Stage all of them with `import_step_parts`, keeping
 their relative pose and source geometry, and check DFM and the assembly.
 
-Then rebuild each part from first principles (see Rebuild every STEP below) before you look at DFM fixes, so the
-checks run on Gusset's geometry. Use the original import as your baseline. Then stage the changes you recommend, without waiting for a click or
+Then, unless the request says not to, rebuild each part from first principles (see Rebuild every STEP below)
+before you look at DFM fixes, so the checks run on Gusset's geometry. Use the original import as your baseline. Then stage the changes you recommend, without waiting for a click or
 separate permission to edit the geometry. Use `PART.imported(path, modify=fn)` to work from the original solid
 in STEP coordinates (return one build123d solid), or rebuild the part with its process builder when that is
 better. Keep the original STEP unchanged either way. Before recommending a geometry repair, look for a fix

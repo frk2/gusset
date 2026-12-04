@@ -7,7 +7,7 @@ from gusset.app.window import MainWindow
 
 def open_window(qtbot, project, wait_ms: int = 60000, count: int = 7) -> MainWindow:
     window = MainWindow()
-    window.rebuild_bought = False  # a bought import acts directly; test_rebuild_ui turns the rebuild task on
+    window.rebuild_import = False  # the import dialog's Rebuild box starts off; test_rebuild_ui turns it on
     qtbot.addWidget(window)
     window.show()
     qtbot.waitExposed(window)

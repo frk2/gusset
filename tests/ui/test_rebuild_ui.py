@@ -96,7 +96,39 @@ def test_the_switch_is_a_shortcut_to_the_agent(qtbot, demo_project, fake_cli, mo
     w.close()
 
 
-def test_a_bought_import_starts_a_rebuild_task_when_it_is_on(qtbot, demo_project, fake_cli, monkeypatch):
+def test_the_import_dialog_offers_the_rebuild(qtbot, tmp_path):
+    from gusset.app.components_panel import ImportDialog
+
+    chosen = []
+    dialog = ImportDialog(str(tmp_path / "bracket.step"), agent_available=True, rebuild=True, on_rebuild=chosen.append)
+    qtbot.addWidget(dialog)
+    assert dialog.rebuild.text() == "Rebuild from first principles" and dialog.rebuild.isChecked()
+    dialog.kind_made.click()
+    assert dialog.values() == {"kind": "made", "path": str(tmp_path / "bracket.step"), "rebuild": True}
+    assert "within 0.02 mm" in dialog.rebuild_note.text() and "the STEP is kept" in dialog.rebuild_note.text()
+    dialog.rebuild.click()
+    assert chosen == [False] and dialog.values()["rebuild"] is False  # the user's choice is remembered
+    dialog.kind_bought.click()
+    assert "After the import, a task's agent" in dialog.rebuild_note.text()
+    off = ImportDialog(str(tmp_path / "bracket.step"), agent_available=False, agent_reason="sign in to Claude",
+                       rebuild=True)
+    qtbot.addWidget(off)
+    off.kind_bought.click()
+    assert not off.rebuild.isEnabled() and off.values()["rebuild"] is False
+
+
+def test_the_import_prompt_follows_the_box():
+    from pathlib import Path
+
+    from gusset.agent.prompt import compose_step_import
+
+    on = compose_step_import(Path("stay.step"))
+    assert "rebuild every part from first principles" in on and "PART.imported(path, rebuild=rebuild)" in on
+    off = compose_step_import(Path("stay.step"), rebuild=False)
+    assert "I chose not to rebuild these parts" in off and "rebuild every part" not in off
+
+
+def test_a_bought_import_starts_a_rebuild_task_when_the_box_is_ticked(qtbot, demo_project, fake_cli, monkeypatch):
     from tests.ui.helpers import open_window
 
     w = open_window(qtbot, demo_project)
@@ -106,15 +138,15 @@ def test_a_bought_import_starts_a_rebuild_task_when_it_is_on(qtbot, demo_project
     comp = w.controller.service.project.components[0].name
     out = {"component": comp, "file": {"file": f"{comp}.step"}}
     w._on_imported(out)
-    assert sent == [] and w.controller.tasks.open_id is None  # off (as open_window sets it): the import acts alone
-    w.rebuild_bought = True
+    assert sent == [] and w.controller.tasks.open_id is None  # the box was not ticked: the import acts alone
+    w._rebuild_after_import = True  # import_step_file sets it from the dialog's values
     shown = w.agent.current
     w._on_imported(out)
     (tid, message, request), = sent
     assert request == f"Rebuild {comp} from first principles" and f'"component": "{comp}"' in message
     assert "component_rebuild" in message and w.controller.tasks.get(tid)["title"] == request
     assert w.agent.current == shown  # the user's view stays where it was
-    w._on_imported({**out, "refetched": True})  # a model fetched again is not a new import
+    assert w._rebuild_after_import is False  # one import, one task
+    w._on_imported(out)
     assert len(sent) == 1
-    assert w.tasks_panel.rebuild_bought.text() == "Rebuild bought STEP imports from first principles"
     w.close()

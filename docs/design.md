@@ -598,8 +598,11 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   agent to rebuild the part. A bought STEP component can carry the same rebuild:
   `components/<name>/rebuild.py` defines `rebuild()` returning the same solids as `model.step`
   (`component_rebuild`, one undoable step), checked the same way on every build, and component.toml's
-  `[geometry] use = "step"` keeps the STEP. After a bought STEP import the app starts a task whose agent
-  rebuilds the component, without moving the user's view. A catalog component is Gusset's geometry already. DFM runs on the geometry,
+  `[geometry] use = "step"` keeps the STEP. The Import STEP dialog has a **Rebuild from first principles**
+  box (it remembers the user's last choice; it needs the agent). For Made it tells the import task's agent to
+  rebuild each part (unticked: keep the STEP geometry). For Bought the app starts, after the import, a task
+  whose agent rebuilds the component, without moving the user's view. A catalog component is Gusset's
+  geometry already. DFM runs on the geometry,
   since the file has no operations:
   sheet metal sorts the faces into the two skins (the ray-cast thickness is the sheet's), the cut edges
   (strips no wider than t) and the rest (`sheet.uniform_thickness`); bends are coaxial cylinder pairs

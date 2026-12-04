@@ -175,7 +175,7 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
             capture_window(dialog, None, evidence_dir / "ui-step-import-choice.png")
             dialog.kind_made.click()
             assert dialog.made_box.isVisible() and not dialog.bought_box.isVisible()
-            assert dialog.values() == {"kind": "made", "path": str(source)}
+            assert dialog.values() == {"kind": "made", "path": str(source), "rebuild": False}
             capture_window(dialog, None, evidence_dir / "ui-step-import-made.png")
             dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).click()
         finally:

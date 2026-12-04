@@ -275,7 +275,6 @@ class TasksPanel(QWidget):
     actionRequested = Signal(str, str)  # action (approve, changes, reject, preview, chat, taskdiff), task id
     partsClicked = Signal(str, list)  # the user picked a row: its id and the parts to highlight
     autoApplyChanged = Signal(bool)
-    rebuildBoughtChanged = Signal(bool)  # rebuild bought STEP imports from first principles
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -302,17 +301,11 @@ class TasksPanel(QWidget):
         self.auto_apply.setToolTip("Off: each task waits for your Approve. On: Gusset applies a task when the agent's "
                                    "turn ends; it is still recorded here and undoable.")
         self.auto_apply.toggled.connect(self.autoApplyChanged.emit)
-        self.rebuild_bought = QCheckBox("Rebuild bought STEP imports from first principles", objectName="rebuildBought")
-        self.rebuild_bought.setToolTip("On: after you import a bought STEP, a task's agent rebuilds it in Gusset; the "
-                                       "rebuild is used only when it matches the STEP. Made STEP imports are always "
-                                       "rebuilt in their import task.")
-        self.rebuild_bought.toggled.connect(self.rebuildBoughtChanged.emit)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.addWidget(self.empty)
         layout.addWidget(self.list, 1)
         layout.addWidget(self.auto_apply)
-        layout.addWidget(self.rebuild_bought)
         self.set_tasks([], None)
 
     def set_tasks(self, tasks: list[dict[str, Any]], task_dir: Path | None, select: str | None = None,

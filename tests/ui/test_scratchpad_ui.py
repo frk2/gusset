@@ -59,7 +59,7 @@ def test_a_task_agents_scratchpad_shows_links_and_is_released_on_approve(qtbot, 
     pads = w.controller.scratchpads
     assert pads.get("T-1")["title"] == "Two cable hole sizes" and [p["id"] for p in pads.get("T-1")["proposals"]] == [
         "A", "B"]
-    assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text()  # nothing applied
+    assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")  # nothing applied
     # the card in T-1's conversation and the header's button; nothing opens by itself
     w.agent.show_conversation("T-1")
     assert w.scratch is None and not w.scratch_page.isVisible()
@@ -101,11 +101,11 @@ def test_a_task_agents_scratchpad_shows_links_and_is_released_on_approve(qtbot, 
     qtbot.waitUntil(lambda: not tasks.in_turn("T-1"), timeout=10000)
     w.task_action("approve", "T-1")
     qtbot.waitUntil(lambda: tasks.get("T-1")["status"] == "applied", timeout=60000)
-    qtbot.waitUntil(lambda: w.scratch is None, timeout=10000)
+    qtbot.waitUntil(lambda: w.scratch is None and "T-1" not in w.agent.scratchpads, timeout=10000)
     assert not w.scratch_page.isVisible() and not w.scratch_bar.isVisible()
     assert pads.get("T-1") is None and not pads.staging("T-1").exists()
     assert "T-1" not in w.agent.scratchpads and w.controller.shown_source == "project"
-    assert "sm.hole(10.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text()  # what was staged
+    assert "sm.hole(10.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")  # what was staged
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "scratchpad-released-approve.png")
     w.close()
@@ -120,9 +120,9 @@ def test_reject_releases_the_scratchpad_and_the_main_agent_has_its_own(qtbot, sc
     qtbot.waitUntil(lambda: not tasks.in_turn("T-1"), timeout=10000)
     w.task_action("reject", "T-1")
     qtbot.waitUntil(lambda: tasks.get("T-1")["status"] == "rejected", timeout=60000)
-    qtbot.waitUntil(lambda: w.scratch is None, timeout=10000)
+    qtbot.waitUntil(lambda: w.scratch is None and "T-1" not in w.agent.scratchpads, timeout=10000)
     assert pads.get("T-1") is None and "T-1" not in w.agent.scratchpads
-    assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text()
+    assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "scratchpad-released-reject.png")
 

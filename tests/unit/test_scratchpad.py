@@ -103,7 +103,7 @@ def test_a_proposal_is_built_on_a_scratch_copy_and_never_reaches_the_project(set
     assert a["id"] == "A" and a["parts"][0]["name"] == "bracket" and a["parts"][0]["status"] == "modified"
     assert a["parts"][0]["maker"] == "oshcut" and a["parts"][0]["material"] == "5052-H32"
     assert {j["how"] for j in a["joins"]} and all(j["b"] for j in a["joins"])  # bolted to the plate
-    assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text()  # project untouched
+    assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")  # project untouched
     svc = pads.proposal_service(MAIN, "A")
     assert "sm.hole(10.5" in svc.read_part("bracket")["source"] and svc.root != service.root
     assert svc.root.is_relative_to(demo_project / ".gusset" / "staging" / "scratchpad" / MAIN)
@@ -161,5 +161,5 @@ def test_every_agent_has_the_tool_and_the_skill_says_how():
     assert not is_mutating("scratchpad")  # it never changes the project: no task opens for it
     skill = (cli.PLUGIN_DIR / "skills" / "gusset-scratchpad" / "SKILL.md").read_text(encoding="utf-8")
     assert skill.startswith("---\nname: gusset-scratchpad\n") and "gusset:view/" in skill
-    assert "gusset:gusset-scratchpad" in (cli.PLUGIN_DIR / "skills" / "gusset-task" / "SKILL.md").read_text()
+    assert "gusset:gusset-scratchpad" in (cli.PLUGIN_DIR / "skills" / "gusset-task" / "SKILL.md").read_text(encoding="utf-8")
     assert "scratchpad" not in cli.SYSTEM_PROMPT  # the prompt is near Windows' command line limit: the skill says it

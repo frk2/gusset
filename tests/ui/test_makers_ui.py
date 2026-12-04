@@ -13,7 +13,7 @@ from tests.conftest import MAKER_FIXTURES, native_on_screen, read_log
 from tests.ui.helpers import approve_task, chat_text, open_window
 
 pytestmark = pytest.mark.gl
-BUILTIN_MAKERS = 8
+BUILTIN_MAKERS = 9
 COMPARABLE_MAKERS = BUILTIN_MAKERS - 1  # TraceFrame is reference only
 
 
@@ -47,7 +47,7 @@ def test_tree_and_panel_show_the_maker(qtbot, demo_project, fake_cli):
     assert panel.table.isHidden() and panel.overview.rowCount() == BUILTIN_MAKERS
     uses = {panel.overview.item(i, 0).text(): panel.overview.item(i, 4).text() for i in range(BUILTIN_MAKERS)}
     assert uses["OSH Cut"] == "bracket, handle" and uses["JLC3DP"] == "—"
-    assert uses["TraceFrame"] == uses["Fabworks"] == "—"
+    assert uses["TraceFrame"] == uses["Fabworks"] == "—" and uses["Digital Metal"] == "clevis"
 
 
 def test_manufacturers_tab_ranks_and_switches(qtbot, demo_project, fake_cli, evidence_dir):
@@ -67,7 +67,8 @@ def test_manufacturers_tab_ranks_and_switches(qtbot, demo_project, fake_cli, evi
     verdicts = {name.split("  ")[0]: dlg.table.item(i, 1).text() for i, name in enumerate(names)}
     assert verdicts["OSH Cut"] == "makes it" and verdicts["JLCCNC"] == "cannot" and verdicts["JLC3DP"] == "cannot"
     dfm = {name.split("  ")[0]: dlg.table.item(i, 2).text() for i, name in enumerate(names)}
-    assert names[-1] == "JLC3DP"  # cannot make sheet metal at all: last
+    assert set(names[-2:]) == {"JLC3DP", "Digital Metal"}  # cannot make sheet metal at all: last
+    assert verdicts["Digital Metal"] == "cannot"
     assert verdicts["Fabworks"] == "cannot" and "catalog not downloaded" in dlg.rows[names.index("Fabworks")]["notes"][0]
     assert "TraceFrame" not in verdicts
     assert dfm["OSH Cut"] == "clean" and "error" in dfm["JLCCNC"]

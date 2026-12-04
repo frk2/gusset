@@ -91,6 +91,40 @@ def offer_repair(tasks, sb, name="notch"):
     return r, card
 
 
+@pytest.mark.parametrize("batch", [False, True])
+def test_option_diff_uses_the_import_even_after_the_recommendation_is_staged(service, step_files, batch):
+    from gusset.geometry import metrics, read_brep
+
+    tasks = TaskManager(service)
+    sb = tasks.ensure_open()
+    source = str(step_files["sharp_notch"])
+    plan = {"name": "notch", "process": "machined", "maker": "jlccnc", "material": "6061-T6"}
+    if batch:
+        sb.import_step_parts(source, [dict(plan, solid=1)])
+        # Another task can add the same name to the live project while this task remains open.
+        service.new_part("notch", (service.root / "parts/plate.py").read_text())
+    else:
+        sb.import_part_step(source, **plan)
+    original = sb.results["notch"]["metrics"]["volume"]
+    as_drawn = sb.read_part("notch")["source"]
+    repair = repairs(sb)[0]
+    sb.edit_part("notch", code=repair["code"])
+    # A restored task may have no drawn snapshot. Opening the card for the first time must not record
+    # the already-staged recommendation as the original.
+    card = tasks.part_card("T-1", "notch", options=[
+        {"label": "Round the corners", "why": "Use an end mill"},
+        {"label": "Keep as drawn", "why": "Preserve the CAD", "code": as_drawn},
+    ])
+    assert [o["staged"] for o in card["options"]] == [True, False]
+    recommended = tasks.option_spec("T-1", "notch", 0)
+    alternative = tasks.option_spec("T-1", "notch", 1)
+    assert alternative["before"] == recommended["before"]
+    assert metrics(read_brep(alternative["before"]))["volume"] == pytest.approx(original)
+    assert recommended["added"] and not recommended["removed"]
+    assert not alternative["added"] and not alternative["removed"] and not alternative["groups"]
+    assert metrics(read_brep(alternative["after"]))["volume"] == pytest.approx(original)
+
+
 def test_import_sharp_corner_repair_is_an_option_and_reproducible(service, step_files):
     source = step_files["sharp_notch"]
     tasks, sb, rev = propose_import(service, source)

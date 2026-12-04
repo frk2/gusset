@@ -1159,8 +1159,9 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   applied task records `versions: {part: [before, after]}`, and an apply that rolls back forgets the versions
   its rebuild made. `versions(part)` and `part_diff(part, a, b)` are read-only agent tools.
 - **The part diff** (`partdiff.py`, the kernel's `diff` op). Two BREPs of one part are cut both ways
-  (`after − before` is added material, `before − after` removed); each connected solid is a region, slivers
-  below `[diff]` in `appearance.toml` are dropped. Full cylinders are round features (holes and bosses; a bend
+  (`after − before` is added material, `before − after` removed). The boolean cuts use the `[diff]` tolerance in
+  `appearance.toml` for coincident geometry. Every positive-volume solid they return is shown, regardless
+  of size. Full cylinders are round features (holes and bosses; a bend
   or a fillet is not one), matched by axis and position into changed diameters, moves, and features added or
   removed, equal changes grouped (`hole Ø3.4 → Ø5.1 ×4`). A *change group* is a feature change with the regions
   it sits on, or equal regions together. `propose_task` diffs every changed part (project build against staged

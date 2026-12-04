@@ -2,9 +2,9 @@
 
 Runs in the kernel worker (``diff`` op), on BREP files, with OCP only:
 
-- **Regions.** ``after − before`` and ``before − after`` (boolean cuts). Each connected solid is one region
-  with its volume, centroid and bounding box, in the part's own coordinates. Slivers below the tolerances in
-  ``data/appearance.toml`` (``[diff]``) are dropped, so a re-meshed or re-ordered build shows no change.
+- **Regions.** ``after − before`` and ``before − after`` (boolean cuts). Each positive-volume solid is one region
+  with its volume, centroid and bounding box, in the part's own coordinates. The boolean tolerance handles
+  coincident geometry. There is no size cutoff on the regions the cuts return.
 - **Features.** The part's round holes and bosses (full cylinders: a bend or a fillet is not one), matched
   between the two builds by axis and position: a changed diameter, a moved hole, a hole added or removed.
   Equal changes are grouped ("hole Ø3.4 → Ø5.1 ×4").
@@ -22,8 +22,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-DEFAULTS = {"sliver_volume": 0.05, "sliver_fraction": 1e-5, "match_distance": 4.0, "same_size": 0.03,
-            "fuzzy": 1e-5}
+DEFAULTS = {"match_distance": 4.0, "same_size": 0.03, "fuzzy": 1e-5}
 
 
 def settings() -> dict[str, float]:
@@ -98,18 +97,16 @@ def regions(before, after, opts: dict[str, float]) -> tuple[list[dict[str, Any]]
     of each kind (for drawing)."""
     from .geometry import bbox
 
-    ref = max(_volume(before)[0], _volume(after)[0], 1e-9)
-    floor = max(opts["sliver_volume"], opts["sliver_fraction"] * ref)
     out: list[dict[str, Any]] = []
     solids: dict[str, list] = {"added": [], "removed": []}
     for kind, a, b in (("added", after, before), ("removed", before, after)):
         for s in _solids(_cut(a, b, opts["fuzzy"])):
             vol, centroid = _volume(s)
-            if vol < floor:
+            if not math.isfinite(vol) or vol <= 0:
                 continue
             box = bbox(s)
             solids[kind].append(s)
-            out.append({"kind": kind, "volume": _r(vol, 2), "centroid": [_r(v) for v in centroid],
+            out.append({"kind": kind, "volume": vol, "centroid": [_r(v) for v in centroid],
                         "min": box["min"], "max": box["max"], "size": [_r(v) for v in box["size"]]})
     out.sort(key=lambda r: -r["volume"])
     for i, r in enumerate(out, 1):
@@ -311,7 +308,7 @@ def group_changes(regs: list[dict[str, Any]], feats: list[dict[str, Any]], opts:
         else:
             kinds = {by_id[i]["kind"] for i in g["regions"]}
             g["kind"] = kinds.pop() if len(kinds) == 1 else ("mixed" if kinds else "feature")
-        g["volume"] = _r(sum(by_id[i]["volume"] for i in g["regions"]), 2)
+        g["volume"] = sum(by_id[i]["volume"] for i in g["regions"])
     for i, g in enumerate(groups, 1):
         g["id"] = f"G{i}"
     return groups
@@ -327,6 +324,8 @@ def _similar(a: dict[str, Any], b: dict[str, Any], tol: float) -> bool:
 def _vol(v: float) -> str:
     if v >= 1000:
         return f"{v / 1000:.2f}".rstrip("0").rstrip(".") + " cm³"
+    if 0 < v < 0.1:
+        return f"{v:.2g} mm³"
     return f"{v:.1f}".rstrip("0").rstrip(".") + " mm³"
 
 
@@ -349,7 +348,7 @@ def diff_breps(before: str | None, after: str | None, out_dir: str | None = None
 
         box = bbox(shape)
         kind = "added" if a is not None else "removed"
-        regs = [{"id": "R1", "kind": kind, "volume": _r(vol, 2), "centroid": [_r(v) for v in centroid],
+        regs = [{"id": "R1", "kind": kind, "volume": vol, "centroid": [_r(v) for v in centroid],
                  "min": box["min"], "max": box["max"], "size": box["size"]}]
         out["regions"] = regs
         out["groups"] = [{"id": "G1", "kind": kind, "regions": ["R1"], "points": [regs[0]["centroid"]],
@@ -514,5 +513,5 @@ def compact(diff: dict[str, Any]) -> dict[str, Any]:
                          "at": (g.get("points") or [None])[0]} for i, g in enumerate(diff.get("groups", []), 1)],
             "features": [{k: f[k] for k in ("text", "kind", "change", "from", "to", "count", "at") if k in f}
                          for f in diff.get("features", [])],
-            "added_mm3": _r(added, 1), "removed_mm3": _r(removed, 1), "regions": len(diff.get("regions", [])),
+            "added_mm3": added, "removed_mm3": removed, "regions": len(diff.get("regions", [])),
             "note": "points are in the part's own coordinates (mm); no changes means the two builds are the same shape"}

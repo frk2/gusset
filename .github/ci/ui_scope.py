@@ -17,6 +17,7 @@ MOCK = ("test_mock_ui.py",)
 PART_IMPORT = ("test_part_import_ui.py",)
 TASKS = ("test_task_panel_ui.py", *AGENT, *DIFF)
 VENDOR = ("test_vendor_browser.py",)
+SCRATCHPAD = ("test_scratchpad_ui.py",)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (window, controller, kernel, etc.) intentionally use the
@@ -26,7 +27,7 @@ SOURCE_AREAS = (
     (VIEWPORT + ASSEMBLY, ("app/cosmetics.py", "data/welds.toml")),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
     (AGENT + FIRST_RUN + TASKS, ("app/agent_session.py", "agent/")),
-    (AGENT + TASKS + BRIDGE, ("app/agent_panel.py",)),
+    (AGENT + TASKS + BRIDGE + SCRATCHPAD, ("app/agent_panel.py",)),
     (ASSEMBLY + BRIDGE + MOCK + DIFF, ("assembly/", "app/assembly_panels.py", "data/joins.toml")),
     (BRIDGE + MOCK + ASSEMBLY, ("app/bridge_panels.py",)),
     (BRIDGE, ("bridge/", "data/bridge.toml", "data/mechanics.toml")),
@@ -42,6 +43,7 @@ SOURCE_AREAS = (
     (DIFF, ("app/diff_view.py", "app/markup.py", "partdiff.py", "versions.py")),
     (VENDOR, ("app/vendor_browser.py", "app/vendor_settings.py", "vendors/", "data/vendors.toml")),
     (FIRST_RUN, ("app/external.py",)),
+    (SCRATCHPAD + TASKS, ("scratchpad.py", "app/scratchpad_view.py")),
 )
 TEST_AREAS = {
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},
@@ -55,7 +57,7 @@ def ui_probes(path: str) -> frozenset[str]:
         name = path.removeprefix("tests/ui/")
         return frozenset(TEST_AREAS.get(name, ALL_UI_PROBES))
     if path == "tests/fake_claude.py":
-        return frozenset(TASKS + FIRST_RUN + MOCK + CATALOG)
+        return frozenset(TASKS + FIRST_RUN + MOCK + CATALOG + SCRATCHPAD)
     if path == "tests/conftest.py" or path.startswith(("tests/fixtures/", "examples/")):
         return ALL_UI_PROBES
     if path in {".python-version", "uv.lock", "pyproject.toml", ".github/workflows/ci.yml",

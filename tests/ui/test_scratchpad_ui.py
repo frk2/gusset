@@ -52,6 +52,7 @@ def scratch_task(qtbot, demo_project, fake_cli):
     return w, tasks
 
 
+@pytest.mark.pr_ui
 def test_a_task_agents_scratchpad_shows_links_and_is_released_on_approve(qtbot, scratch_task, demo_project,
                                                                           evidence_dir):
     w, tasks = scratch_task

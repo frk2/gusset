@@ -216,6 +216,12 @@ class GitEventTest(unittest.TestCase):
         self.assertEqual(self.pr(), PR_SHARED)
         self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "test_mock_ui.py,test_vendor_browser.py"))
 
+    def test_scratchpad_routes_to_its_probe_and_the_task_probes(self):
+        self.commit("src/gusset/scratchpad.py", "src/gusset/app/scratchpad_view.py")
+        self.assertEqual(self.pr(), PR_SHARED)
+        self.assertEqual(self.ui_targets, dict.fromkeys(
+            VERIFY_RUNNERS, "test_agent_panel.py,test_diff_ui.py,test_scratchpad_ui.py,test_task_panel_ui.py"))
+
     def test_long_task_test_routes_to_short_task_probes(self):
         self.commit("tests/ui/test_task_diff_ui.py")
         self.assertEqual(self.pr(), PR_SHARED)

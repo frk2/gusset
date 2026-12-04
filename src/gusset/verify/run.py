@@ -56,10 +56,13 @@ Steps (each one a pytest group or a direct check):
               the Components panel and the in-app vendor browser on a local stand-in site (GL, Qt WebEngine);
               agent tasks: a request
               staged as a task with its report card and Tasks tab row, markup of the frozen view with the
-              faces under a mark, the agent's revision, Approve as one step, undo, Reject
+              faces under a mark, the agent's revision, Approve as one step, undo, Reject; scratchpads: an agent's
+              page beside the model, links that glide the camera and switch to a proposal, release on Approve,
+              Reject and New chat
   agent       scripted agent scenarios with the mock CLI (changes approved as tasks), and the standalone
               MCP server
-  live        one real turn over the Claude Code subscription (only with --live)
+  live        real turns over the Claude Code subscription (only with --live): a part, and a task agent's
+              scratchpad shown, followed and released on Approve and Reject
   package     the installed (frozen) build, Linux (only with --package): builds dist/gusset with PyInstaller
               when it is missing (or with --package-build), then its smoke test (frozen resources, every
               maker's stock on first use from the local stand-in, the kernel worker building

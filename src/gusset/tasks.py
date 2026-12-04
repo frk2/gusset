@@ -72,7 +72,8 @@ READ_TOOLS = frozenset({
 EXPORT_TOOLS = frozenset({"export", "export_bom"})
 # Tools that act on the user's setup rather than the project: always the project's service.
 PROJECT_TOOLS = frozenset({"maker_stock", "versions", "catalog_save", "catalog_remove"})
-TASK_TOOLS = frozenset({"propose_task", "get_task", "view_markup", "show_part_options", "show_ready_parts"})
+TASK_TOOLS = frozenset({"propose_task", "get_task", "view_markup", "show_part_options", "show_ready_parts",
+                        "preview_staged"})
 # The dispatcher's own tools: it hands requests to task agents and never changes the project itself.
 DISPATCH_TOOLS = frozenset({"start_task", "message_task", "list_tasks"})
 
@@ -922,14 +923,22 @@ class TaskManager:
         return unexplained, no_change
 
     def _staged(self, part: str, task_id: str | None = None) -> dict[str, Any]:
-        """The diff of one part so far in an open task (the project's build against the staged one); its
-        changes are numbered in order."""
+        """The diff against the project's build, or the as-drawn build for a STEP imported in this task."""
         with self._lock:
             tid = self._id(task_id)
             sb = self.sandbox(tid)
             before, after = self.service.results.get(part), sb.results.get(part)
             if before is None and after is None:
                 raise TaskError(f"no part named {part!r} in the project or the task")
+            baseline = "project"
+            if before is None and (sb.root / "parts" / f"{part}.step").is_file():
+                drawn = self.task_dir(tid) / "drawn" / f"{part}.py"
+                if drawn.is_file():
+                    before = self._option_build(sb, part, drawn.read_text(encoding="utf-8"),
+                                                sb.root / ".gusset" / "staged-diff" / part)
+                    if not before.get("ok"):
+                        raise TaskError(f"cannot build the original import for {part!r}: {before.get('error')}")
+                    baseline = "original import"
             d = self._diff_part(tid, 0, part, before, after, [])
         if d is None:
             raise TaskError(f"{part!r} does not build in the project or the task")
@@ -937,15 +946,15 @@ class TaskManager:
             raise TaskError(f"the diff of {part!r} failed: {d['error']}")
         for i, g in enumerate(d["groups"], 1):
             g["pin"] = i
-        return {"diff": d, "after": snapshot(after), "before": snapshot(before)}
+        return {"diff": d, "after": snapshot(after), "before": snapshot(before), "baseline": baseline}
 
     def staged_diff(self, part: str, task_id: str | None = None) -> dict[str, Any]:
         """What an open task changed in one part so far (``part_diff`` in a task)."""
         from .partdiff import compact
 
         tid = self._id(task_id)
-        d = self._staged(part, tid)["diff"]
-        return {"part": part, "from": "project", "to": f"{tid} (staged)", **compact(d)}
+        entry = self._staged(part, tid)
+        return {"part": part, "from": entry["baseline"], "to": f"{tid} (staged)", **compact(entry["diff"])}
 
     def staged_view(self, part: str, task_id: str | None = None) -> dict[str, Any]:
         """An open task's diff of one part so far, as the viewer shows it (``render_view(diff=part)``)."""

@@ -70,6 +70,7 @@ class AppController(QObject):
     jobDone = Signal(object, object)  # callback, result: run on the main thread
     taskEvent = Signal(str, object)  # kind (opened, proposed, applied, rejected, changed, discarded, card), task
     previewChanged = Signal(bool)  # the viewport shows an open task's staged project (True) or the project
+    stagedModelRequested = Signal()  # leave a diff view when a task agent explicitly previews the model
     # the dispatcher hands a message to a task agent: task id, the message, "start" (a new task) or "message"
     taskMessage = Signal(str, str, str)
 
@@ -224,6 +225,19 @@ class AppController(QObject):
         if agent == DISPATCHER and tool in ("propose_task", "show_part_options", "show_ready_parts", "use_part_option"):
             raise ServiceError(f"{tool} is a task agent's: start_task hands the change to one")
         try:
+            if tool == "preview_staged":
+                if mine is None:
+                    raise ServiceError("preview_staged needs an open task agent")
+                tasks.sandbox(mine)  # build once here if the task was restored from a previous session
+
+                def show_model() -> None:
+                    if self.tasks is not tasks or not tasks.is_open(mine):
+                        raise ServiceError(f"{mine} is no longer open")
+                    self.stagedModelRequested.emit()
+                    self.set_preview(mine)
+
+                self.run_on_main(show_model)
+                return {"task": mine, "note": "The viewport now shows this task's staged model."}
             if tool == "propose_task":
                 return tasks.propose(args.get("title"), args.get("summary") or "", args.get("changes"), task_id=mine)
             if tool == "show_part_options":

@@ -55,7 +55,7 @@ def render_part(name: str, filename: str, maker: str, cls: str, args: dict[str, 
              f"            description={lit(description)})", "",
              f"# the geometry is {filename}, next to this file; DFM runs on it"]
     if options and "round_corners" in options:
-        lines.append("# User-selected internal fillets so a round end mill can cut the corners.")
+        lines.append("# Internal fillets so a round end mill can cut the corners.")
     lines.append(f"part = PART.imported({lit(filename)}{opts})")
     if orient:
         lines.append(f"part.orient({lit(orient)})")

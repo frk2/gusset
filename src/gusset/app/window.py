@@ -299,6 +299,7 @@ class MainWindow(QMainWindow):
         c = self.controller
         c.projectOpened.connect(self._on_project_opened)
         c.resultsReady.connect(self._on_results)
+        c.stagedModelRequested.connect(self._show_staged_model)
         c.busyChanged.connect(self._on_busy)
         c.errorRaised.connect(self._on_error)
         c.selectionChanged.connect(self.agent.set_chips)
@@ -2351,6 +2352,10 @@ class MainWindow(QMainWindow):
         tasks = self.controller.tasks
         tid = (self.diff or {}).get("task")
         self.mark_up(tid if tid and tasks is not None and tasks.open_id == tid else None)
+
+    def _show_staged_model(self) -> None:
+        if self.diff is not None:
+            self.exit_diff()
 
     def exit_diff(self) -> None:
         core = self.viewer.core

@@ -534,7 +534,8 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   relevant dimensions in mm, then chooses a process, material and maker. The batch requires one plan per solid
   and stages all parts in one transaction. It preserves source geometry and relative pose, placing the group
   beside the existing assembly without guessing joints. If a required dimension cannot be established or the
-  STEP cannot be staged, the agent says why and does not substitute a simplified model.
+  STEP cannot be staged, the agent says why. After staging the source as a baseline, the agent can make any
+  change it recommends, including rebuilding a part, without waiting for an option click.
 - **Made STEP cards.** The import is a task with its own task agent. The agent stages every solid with
   `import_step_parts`, checks DFM and the assembly and calls `propose_task` even with blockers, with a note and a
   why per part, and points to its cards in a short reply. For each part that cannot be made as drawn it stages the
@@ -548,6 +549,10 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   fillet (with an extra setup when one is needed) as an option's code. The agent tries code it is unsure of with
   the read-only `try_part(part, code)` (built in a scratch overlay: the build error, DFM and size; nothing staged)
   and never stages an edit only to test an idea or explore an API: every `edit_part` is a step the user reviews.
+  Staging the recommendation never replaces the options card. A geometry repair is one possible choice.
+  The card includes viable choices that do not change the shape, such as another maker, material, process
+  or setup. When a shape change is offered, the card also shows **Keep as drawn** with its original code
+  and says whether it leaves any blockers.
   Decided with Faraz on 2026-12-03, after a live swingarm import showed three probing edits and an undo. The parts that need no change share one
   **ready card** (`show_ready_parts(parts)`): each part's render, process, maker, stock row and the materials its
   maker offers for that process that fit it (the same gauge or tube section, a bar big enough;
@@ -560,9 +565,12 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   `processes/imported.py`): Gusset writes a `parts/<name>.step` per part (byte for byte for a single-solid
   source) and `parts/<name>.py` with the provenance header and `result = PART.imported("<name>.step").part()`.
   `PART.imported` returns the process's builder with the solid as its geometry, so the provenance, maker,
-  DFM, exports, compare_makers, set_maker and quotes work as for a designed part. Apart from an explicitly
-  authorized geometry change, the geometry is fixed.
-  Import again to replace it. DFM runs on the geometry, since the file has no operations:
+  DFM, exports, compare_makers, set_maker and quotes work as for a designed part. For a geometry change,
+  `PART.imported(path, modify=fn)` passes the original solid in STEP coordinates to a build123d function
+  that returns one edited solid. Gusset checks and exports that result. The agent can also replace the part
+  code with a new model from its process builder. The saved STEP remains unchanged in either case.
+  The staged part diff compares the edit against the original import. DFM runs on the geometry,
+  since the file has no operations:
   sheet metal sorts the faces into the two skins (the ray-cast thickness is the sheet's), the cut edges
   (strips no wider than t) and the rest (`sheet.uniform_thickness`); bends are coaxial cylinder pairs
   (r, r + t) and sharp concave edges between the skins (inside radius 0); holes are full cylinders through
@@ -1054,7 +1062,9 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   `GUSSET_AGENT=T-n`, and the app routes each of its calls to its task's sandbox). Its first message is the
   user's message with their selection and the main agent's brief (`<gusset-brief>`); it starts when the main
   agent's turn ends. It can stage anything at any time, also while its task is in review: geometry, material,
-  maker, process, the changes that pass DFM. Its conversation (`tasks/T-n/chat.json`) and Claude session
+  maker, process or assembly, even with new errors. `preview_staged()` switches the viewport from the project,
+  another task or a diff to this task's staged model without proposing or applying it. Its conversation
+  (`tasks/T-n/chat.json`) and Claude session
   (`session_id` in the task's record) survive a restart; a closed (applied or rejected) task takes no more
   changes.
 - **Several tasks at once.** Each open task has its own sandbox and agent, and their turns may run together.
@@ -1094,9 +1104,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   tell the agent to make exactly that call, run the check that fits (`check_assembly`, or `dfm` after a maker
   change), propose the task with one note and reply in one line, without exploring or adding changes beyond what
   the call needs. When the check shows an error the call caused (a DFM error under the new maker's limits, an
-  interference), the agent fixes it in the same task with the smallest change and a note of its own, checks again
-  and proposes once it is gone. When a fix needs the user's decision, the agent proposes a blocked card with
-  the options. A made import's shortcut does not authorize additional fixes beyond the chosen option.
+  interference), the agent can stage a fix in the same task with a note of its own, including a geometry fix
+  on an imported part. It checks again and proposes the staged result, blocked if new errors remain.
 - **Review.** A shortcut task is reviewed like any task: Approve, Change or Reject, or the auto-apply switch.
   With the shown or previewed task open, the shortcut joins it and its agent proposes it again.
 - **No agent.** Without a signed-in `claude` CLI, or while the target task's agent is in a turn, the shortcut buttons (and

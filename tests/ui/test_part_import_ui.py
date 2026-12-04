@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QDialogButtonBox, QFileDialog, QPushButton
 
 from gusset.app.capture import capture_window
 from gusset.app.components_panel import ImportDialog
+from gusset.tasks import TaskError
 from tests.conftest import read_log
 from tests.ui.helpers import approve_task, chat_text, open_window, review_buttons, run_agent
 
@@ -27,6 +28,70 @@ def card_button(qtbot, w, text):
 
     qtbot.waitUntil(lambda: find() is not None, timeout=5000)
     return find()
+
+
+@pytest.mark.pr_ui
+def test_task_agent_previews_an_unsubmitted_edit_to_an_import(qtbot, plate_project, fake_cli, tmp_path):
+    from build123d import Box
+
+    from tests.fixtures.step_fixtures import _write
+
+    source = _write(Box(45, 35, 2.03), tmp_path / "cover.step")
+    original = source.read_bytes()
+    w = open_window(qtbot, plate_project, count=1)
+    c, tasks = w.controller, w.controller.tasks
+    tid = tasks.start("Import and modify the cover", "Import the cover")["id"]
+    qtbot.waitUntil(lambda: c.preview_id == tid, timeout=30000)
+
+    def call(tool, **args):
+        return c.call_tool(tool, dict(args, _agent=tid))
+
+    call("import_step_parts", path=str(source), parts=[{"solid": 1, "name": "cover", "process": "sheet_metal",
+                                                        "material": "5052-H32", "maker": "oshcut"}])
+    sb = tasks.sandbox(tid)
+    original_code = sb.read_part("cover")["source"]
+    old_volume = sb.results["cover"]["metrics"]["volume"]
+    assert sb.results["cover"]["dfm_summary"]["errors"] == 0
+    # This arbitrary edit builds but makes the part no longer uniform sheet. No option was clicked.
+    code = ("from build123d import Box, Pos\n" + original_code).replace(
+        'PART.imported("cover.step")',
+        'PART.imported("cover.step", modify=lambda solid: solid + Pos(0, 0, 1) * Box(8, 8, 3))')
+    result = call("edit_part", name="cover", code=code)["part"]
+    assert result["ok"] and result["dfm"]["errors"] > 0
+    assert result["metrics"]["volume"] > old_volume
+    assert (sb.root / "parts" / "cover.step").read_bytes() == original
+    diff = call("part_diff", part="cover")
+    assert diff["from"] == "original import"
+    assert diff["added_mm3"] == pytest.approx(result["metrics"]["volume"] - old_volume)
+
+    opts = [
+        {"label": "Add boss", "what": "Add an 8 mm square boss", "why": "Locate a mating part"},
+        {"label": "Make with RMFG", "what": "Change the maker, keep the shape", "why": "Same sheet gauge",
+         "code": original_code.replace('by="oshcut"', 'by="rmfg"')},
+        {"label": "Keep as drawn", "what": "No change to the part", "why": "It is already a valid flat sheet",
+         "code": original_code},
+    ]
+    edit, alternate, as_drawn = call("show_part_options", part="cover", options=opts)["options"]
+    assert edit["staged"] and edit["changes"] and edit["dfm"]["errors"] > 0
+    assert all(o["builds"] and not o["staged"] and not o["changes"] and not o["dfm"]["errors"]
+               for o in (alternate, as_drawn))
+    other = tasks.start("Other task", "Other work")["id"]
+    qtbot.waitUntil(lambda: c.preview_id == other and "cover" not in w.items, timeout=30000)
+    w.card_action("optdiff", f"{tid}/cover/0")
+    assert w.diff["spec"]["before"] and not w.diff["spec"].get("additions_only")
+    assert call("preview_staged")["task"] == tid
+    assert w.diff is None and c.preview_id == tid and "cover" in w.viewer.core.items
+    qtbot.waitUntil(lambda: all(label in chat_text(w) for label in ("Add boss", "Make with RMFG", "Keep as drawn")),
+                    timeout=10000)
+    assert w.items["cover"]["metrics"]["volume"] == result["metrics"]["volume"]
+    assert not tasks.get(tid)["revisions"] and not (plate_project / "parts" / "cover.py").exists()
+
+    call("propose_task", title="Import and modify the cover",
+         changes=[{"part": "cover", "what": "Add an 8 mm square boss", "why": "Locate a mating part"}])
+    assert tasks.get(tid)["status"] == "blocked"
+    with pytest.raises(TaskError, match="error"):
+        tasks.apply(tid)
+    w.close()
 
 
 @pytest.mark.pr_ui

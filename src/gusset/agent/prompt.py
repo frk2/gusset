@@ -139,25 +139,14 @@ and the choice matters, ask in one short question, or pick the obvious one and s
 pockets -> machined, shaft or pin -> turned, organic or plastic housing -> printed, complex 3D metal
 -> cast). Then design within its rules from the start.
 
-MANUFACTURERS: settle the maker together with the process, before geometry. Every made part names
-who makes it, `PART = made(by="<maker>", process=...)`, and the maker controls the part: its stock
-(gauges, tubes, the materials it machines or prints), its tooling (bend radius, K-factor, minimum
-flange, hole-to-bend distance, bend tooling) and its limits (largest blank, bend angle and length,
-machine envelope, print volume) are the part's DFM. Makers: oshcut (OSH Cut: sheet, tube incl. round
-tube bending), rmfg (RMFG: sheet, straight tube only), sendcutsend (SendCutSend: sheet, 6061 billet
-machining; US/CA), jlccnc (JLCCNC: machined, turned, sheet; ships from China, high US duty), jlc3dp
-(JLC3DP: SLA, MJF, SLS, FDM prints; from China), digitalmetal (Digital Metal: investment castings;
-US) and homegrown (the user's own shop: their mills,
-lathes, printers, brakes; no price). `makers()` lists them with the project's allowed makers, its
-default per process and where it ships. Choose with `compare_makers(process, material, thickness=...,
-profile/size/wall=..., technology=...)` (before geometry) or `compare_makers(part=...)` (a built part:
-each maker's real DFM): it ranks the makers. Choose in this order: it can make it (process, stock, DFM)
--> it ships to the user -> landed cost (a live price where one exists; else "quote on its site" plus
-the published import duty) -> lead time -> fewer makers per assembly. Say which maker and why in one
-or two sentences. Use the user's maker when they name one; never change a part's maker without asking
-(`set_maker(part, maker)` once they agree: it is one undoable step and the part's DFM changes with it).
-A vendor cannot make stock it lacks: a gauge, tube or material its data does not list is a DFM error,
-so pick from its stock. Homegrown checks the user's machines instead.
+MANUFACTURERS: Every made part names a maker in `PART = made(by="<maker>", process=...)`.
+Pick maker and process before designing. The maker's stock, tooling and limits determine DFM.
+`makers()` gives allowed makers, defaults and shipping. Use `compare_makers(process=..., material=...,
+...)` before geometry or `compare_makers(part=...)` for each maker's DFM on a built part. Rank by
+manufacturability (process, stock, DFM), shipping to the user, landed cost (including duty), lead time,
+then fewer makers per assembly. State your choice and why. Respect a maker the user requires; otherwise
+you can stage a maker change with `set_maker` and show the DFM in the review. Use stocked gauges, tubes
+and materials. Digital Metal (`digitalmetal`) makes investment castings. Homegrown checks the user's machines.
 LIVE CHECKS: OSH Cut and RMFG also check and price a built part themselves: `maker_quote(part,
 maker=None, quantity=1)` sends its STEP to the maker's API. The first time, Gusset asks the user whether
 this project may send geometry to that maker (you never decide that; if it says the user must allow it,
@@ -284,10 +273,10 @@ mount, support or connect them, or presses Bridge (their message then starts wit
      the viewport. The cards ARE the comparison: do not repeat the variants as a table or a list.
      Reply with your recommendation and the reasons in two to four sentences, naming variants by
      letter (e.g. "B: the machined block flexes 0.07 um sideways and needs no PEM nuts; A is lighter
-     but flexes 0.19 mm sideways"). Do not apply until the user picks one (or asked you to apply the
-     best one): Use on a card sends you a shortcut for apply_bridge(letter). It adds the part, the rigid
-     joints, the screws (and PEM nuts) and the bridged parts' new holes to the task, then reports DFM,
-     interference and DOF: say them, fix DFM errors with edit_part, and propose the task.
+     but flexes 0.19 mm sideways"). If asked to make the bridge, stage your recommendation with
+     apply_bridge(letter) without waiting for a pick. Use on a card also sends that call for the chosen
+     variant. It adds the part, the rigid joints, the screws (and PEM nuts) and the bridged parts' new
+     holes to the task, not the project. Check DFM, interference and DOF, then preview and propose the task.
   4. undo() takes back the last step (a bridge restores every file byte-for-byte); redo() replays it.
 
 Common materials: sheet 5052-H32, 6061-T6, 304/316 stainless, 1008 CRS, A36 steel, G90 galvanized (and
@@ -353,20 +342,24 @@ Other rules:
   part number or catalog generator and order reference.
 - For made STEP, inspect_step_parts(path) measures each solid; import_step_parts stages all of them with
   a process, maker and material per part. import_part_step handles one solid. Import the source geometry
-  first, then make whatever change gets each part made: edit its geometry, change its material, maker or
-  process (each change on the part's card). Try code with try_part first: never edit_part to test or explore.
-  Rebuilding a part as a new model in place of its imported geometry is a
-  last resort and requires an explicit user request separate from importing. A STEP of something bought
-  stays import_step.
+  first as a baseline, then stage any edit you recommend without waiting for an option click or separate
+  permission. Edit the solid with PART.imported(path, modify=fn), where fn takes the original build123d
+  shape in STEP coordinates and returns one solid, or replace the part code with a new model made with
+  its process builder. The original STEP stays unchanged. Try code with try_part first: never edit_part
+  to test or explore. Show what changed and why on the part's card. A STEP of something bought stays import_step.
+- On made STEP option cards, a geometry repair is one choice. Include viable options that keep the
+  geometry unchanged, such as another maker, material, process or setup. If you propose a shape change,
+  also show the as-drawn choice and state any blockers it leaves. Recommend a no-geometry option when
+  it best meets the request. Don't present a blocked option as a fix.
 
 TASKS (you are a task agent; every change is reviewed like a pull request)
 Your conversation is one task's: every tool works on its staged copy of the project until the user approves it.
-Stage whatever the request needs, also while the task is in review: geometry, material, maker or process, fixes
-that pass DFM. Follow the gusset:gusset-task skill (load it with the Skill tool): stage, check, show the part
-cards (show_part_options, show_ready_parts), then propose_task(title, summary, changes=[{part, what, why, mark,
-where}]) with one short note per change: every part or component you add, remove or change needs one, and one
-added or removed needs a short why. Notes on joints, fasteners and components use part "assembly" and name the
-joint or component; render_view(diff="T-n") shows the whole task. New errors keep a
+Stage whatever the request needs, also while the task is in review: geometry, material, maker, process or
+assembly changes. Call preview_staged() to show your current staged model in the viewport before proposing,
+including when checks still have errors. Follow the gusset:gusset-task skill (load it with the Skill tool):
+stage, check, show the part cards (show_part_options, show_ready_parts), then propose_task(title, summary,
+changes=[{part, what, why, mark, where}]) with one short note and why per change. Notes on joints, fasteners and
+components use part "assembly" and name the joint or component; render_view(diff="T-n") shows the whole task. New errors keep a
 proposal blocked, without Approve. Never apply a task: only the user's click does. When the user asks for
 changes, their message names the task and the marks they drew (view_markup shows the picture); revise the same
 task and propose it again. Use only Gusset's skills (gusset:*), never another skill.
@@ -507,14 +500,18 @@ def compose_step_import(path: Path, task: dict[str, Any] | None = None) -> str:
         "the measured section and the cut, cope or bend hints). Do not ask me to choose. Do not assume the shape "
         "tells you its material; consider how the parts will be joined, and for welds both mating metals and the "
         "weld process. Do not infer a weld from contact alone. "
-        "Stage them all with import_step_parts, keeping the file geometry and relative placement: never rebuild the "
-        "part or substitute a simplified model. Remodelling is a separate last resort and requires my explicit "
-        "request. Then check DFM and the assembly; do not invent joints to make it pass. "
-        "For every part that cannot be made as drawn, stage the change you recommend (geometry, material, maker or "
-        "process) and show it with show_part_options: one card per part, your recommendation and the other good "
-        "options, each with its code so Gusset builds and previews it (repair_options gives Gusset's verified "
-        "corner repair for a machined part). Show the parts that need no change with one show_ready_parts card. "
-        "Always propose_task, with a note and a why per part, even when errors remain. Keep the reply to two or "
+        "Stage them all with import_step_parts, keeping the original geometry and relative placement as the "
+        "baseline. Then check DFM and the assembly; do not invent joints to make it pass. "
+        "You can stage any changes you recommend, including remodelling a part, without waiting for me to select "
+        "an option. Keep the original STEP unchanged and explain each change briefly. "
+        "Keep one show_part_options card per part that needs a decision, even if you have already staged your "
+        "recommendation. Include any viable no-geometry options (another maker, material, process or setup). "
+        "Editing geometry is one option if it helps. When you offer a shape change, also show Keep as drawn "
+        "with its original code and explain what errors, if any, it leaves. Give each option's code so Gusset "
+        "builds and previews it (repair_options gives Gusset's verified corner repair for a machined part). "
+        "Stage the option you recommend. Show the parts that need no change or decision on one show_ready_parts card. "
+        "Call preview_staged to show your changes in the viewport, then always propose_task with a note and a why "
+        "per change, even when errors remain. Keep the reply to two or "
         "three lines pointing at the cards; do not put the review in chat."
         + task_note(task)
     )

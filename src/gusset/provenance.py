@@ -310,9 +310,10 @@ class MadePart:
     def imported(self, path: str, **options: Any):
         """The builder of this part's process with a STEP file's solid as its geometry (a part designed
         in another CAD program): ``result = PART.imported("bracket.step").part()``. A relative path is
-        taken from the part file's folder (``parts/``). Sheet metal, printed, machined (``setups=["+Z",
-        "-Z"]``, the default) and turned parts. DFM runs on the geometry. An import's selected corner
-        repair, if any, is stored as explicit ``round_corners`` on the machined part."""
+        taken from the part file's folder (``parts/``). For any process, ``modify=fn`` passes the
+        STEP solid in source coordinates to ``fn``, which returns the edited build123d solid. The
+        STEP stays unchanged and DFM runs on the returned geometry. Machined imports also accept
+        ``setups=["+Z", "-Z"]`` (the default) and ``round_corners`` for the verified corner repair."""
         from .processes.imported import caller_file, imported_builder
 
         return imported_builder(self, path, caller_file=caller_file(2), **options)

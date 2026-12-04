@@ -1027,6 +1027,49 @@ class ViewerCore:
         if redraw:
             self.redraw()
 
+    def focus_box(self, names: list[str] = (), refs: list[dict[str, Any]] = (), point=None,
+                  size: float | None = None):
+        """The box around a point of interest: the named instances (or every instance of a part), the referenced
+        faces, edges or bodies where they are placed, and a point with ``size`` mm around it. None when none of it
+        is in the scene."""
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.TopLoc import TopLoc_Location
+
+        box = Bnd_Box()
+        for name in names:
+            for item in self.items_for(name):
+                BRepBndLib.Add_s(item.shape.Moved(TopLoc_Location(item.trsf())), box)
+        for ref in refs:
+            for item in self.items_for(ref.get("component", "")):
+                shape = item.shape
+                if ref.get("topology") in ("face", "edge"):
+                    m = indexed_map(item.shape, TopAbs_FACE if ref["topology"] == "face" else TopAbs_EDGE)
+                    index = int(ref.get("index") or 0)
+                    if not 1 <= index <= m.Extent():
+                        continue
+                    shape = m.FindKey(index)
+                BRepBndLib.Add_s(shape.Moved(TopLoc_Location(item.trsf())), box)
+        if point is not None:
+            half = float(size or 20.0) / 2.0
+            x, y, z = (float(v) for v in point)
+            box.Update(x - half, y - half, z - half, x + half, y + half, z + half)
+        return None if box.IsVoid() else box
+
+    def focus(self, box, direction: str | list[float] | None = None, redraw: bool = True) -> None:
+        """Look at ``box`` (``focus_box``) from ``direction`` (a named view or a vector from the target toward the
+        eye; None keeps the current one), filling most of the view."""
+        if direction is not None:
+            if isinstance(direction, str):
+                self.view.SetProj(VIEWS[direction])
+            else:
+                dx, dy, dz = (float(v) for v in direction)
+                self.view.SetProj(dx, dy, dz)
+        self.view.FitAll(box, 0.2, False)
+        self.view.ZFitAll()
+        if redraw:
+            self.redraw()
+
     # -------------------------------------------------------------- selection
     def _name_of(self, interactive) -> str | None:
         for name, ais in self.ais.items():

@@ -14,6 +14,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
 from ..agent.control import ControlServer
 from ..kernel.client import KernelClient
+from ..scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key
 from ..service import ProjectService, ServiceError
 from ..taskdiff import TASK_ID
 from ..tasks import DISPATCH_TOOLS, PROJECT_TOOLS, TASK_TOOLS, TaskError, TaskManager, is_mutating
@@ -73,12 +74,18 @@ class AppController(QObject):
     stagedModelRequested = Signal()  # leave a diff view when a task agent explicitly previews the model
     # the dispatcher hands a message to a task agent: task id, the message, "start" (a new task) or "message"
     taskMessage = Signal(str, str, str)
+    # an agent wrote or released its scratchpad: "main" or a task id, and the record (None: released)
+    scratchpadChanged = Signal(str, object)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self.kernel = KernelClient()
         self.project_service: ProjectService | None = None
         self.tasks: TaskManager | None = None
+        self.scratchpads: Scratchpads | None = None
+        # the model a shown scratchpad puts in the viewport ("project", "task:T-n" or "scratch:<agent>/<id>"); None:
+        # the viewport shows the previewed task or the project, as without a scratchpad
+        self.scratch_source: str | None = None
         self.preview_id: str | None = None  # the open task whose sandbox the viewport and the UI's edits are on
         self.dispatch_request = ""  # the user's message of the dispatcher's turn in progress (a task it starts gets it)
         # the selection each task agent's request came with: the viewport's selection is gone by the time a task
@@ -132,6 +139,11 @@ class AppController(QObject):
         tasks.sandbox_listeners.append(self._wire_sandbox)
         tasks.renderer = lambda jobs: self.run_on_main(lambda: self._render_report(jobs), timeout=600.0)
         self.tasks = tasks
+        pads = Scratchpads(service, base=lambda agent: tasks.current(agent) if agent != MAIN else service)
+        pads.sandbox_listeners.append(self._wire_proposal)
+        pads.listeners.append(self._on_scratchpad)
+        self.scratchpads = pads
+        self.scratch_source = None
         self.set_selection([])
         self.projectOpened.emit(service)
         self.regen_async()
@@ -143,6 +155,18 @@ class AppController(QObject):
         # a task's tools (bridge_context, ...) see the viewport's selection, else the one its request came with
         sandbox.selection_provider = lambda: list(self.selection) or list(
             self.turn_selection.get(getattr(sandbox, "task_id", "") or "", []))
+
+    def _on_scratchpad(self, agent: str, record: dict[str, Any] | None) -> None:
+        """A scratchpad was written or released: forget the builds of proposals it no longer has, tell the window."""
+        keep = {f"scratch:{agent}/{p['id']}" for p in (record or {}).get("proposals") or []}
+        for key in [k for k in list(self._last_event) if k.startswith(f"scratch:{agent}/") and k not in keep]:
+            self._last_event.pop(key, None)
+        self._report(self.scratchpadChanged, agent, record)
+
+    def _wire_proposal(self, agent: str, pid: str, sandbox: ProjectService) -> None:
+        source = f"scratch:{agent}/{pid}"
+        sandbox.listeners.append(lambda ev: self._on_results(ev, source))
+        sandbox.bridge_listeners.append(self._on_bridge)
 
     def set_auto_apply(self, on: bool) -> None:
         self.auto_apply = bool(on)
@@ -158,6 +182,8 @@ class AppController(QObject):
                 self.set_preview(task["id"])
             elif kind in ("applied", "rejected", "discarded") and self.preview_id == task["id"]:
                 self.set_preview(None)
+            if kind in ("applied", "rejected", "discarded") and self.scratchpads is not None:
+                self.scratchpads.release(task["id"])  # a closed task's scratchpad goes with it
             self.taskEvent.emit(kind, task)
         except RuntimeError:  # the window closed while a task's job ran: nobody to tell
             pass
@@ -179,9 +205,27 @@ class AppController(QObject):
         self.preview_id = task_id
         if changed:
             self.previewChanged.emit(task_id is not None)
-            event = self._last_event.get(f"task:{task_id}" if task_id else "project")
-            if event is not None:
-                self.resultsReady.emit(event)
+            if self.scratch_source is None:
+                event = self._last_event.get(self.shown_source)
+                if event is not None:
+                    self.resultsReady.emit(event)
+
+    @property
+    def shown_source(self) -> str:
+        """Whose builds the viewport shows: a shown scratchpad's model, else the previewed task's, else the
+        project's."""
+        if self.scratch_source:
+            return self.scratch_source
+        return f"task:{self.preview_id}" if self.preview_id else "project"
+
+    def show_source(self, source: str | None) -> bool:
+        """Show a scratchpad's model in the viewport (``project``, ``task:T-n`` or ``scratch:<agent>/<id>``), or the
+        previewed task or project again (None). False when that model has not built yet (it shows when it does)."""
+        self.scratch_source = source or None
+        event = self._last_event.get(self.shown_source)
+        if event is not None:
+            self.resultsReady.emit(event)
+        return event is not None
 
     def begin_turn(self, request: str, task_id: str | None = None) -> None:
         """An agent's turn starts: the dispatcher's (``task_id`` None) or a task agent's."""
@@ -273,6 +317,42 @@ class AppController(QObject):
             raise ServiceError(str(exc)) from exc
         raise ServiceError(f"unknown tool {tool!r}")
 
+    def _scratchpad_tool(self, args: dict[str, Any], agent: str | None) -> dict[str, Any]:
+        """An agent writes its conversation's scratchpad: the main agent's, or its task's (a task agent's task must be
+        open; without task agents, the newest open task's)."""
+        pads, tasks = self.scratchpads, self.tasks
+        if pads is None or tasks is None:
+            raise ServiceError("no project is open in Gusset")
+        owner = agent_key(agent)
+        if agent is None and tasks.open_id:
+            owner = tasks.open_id
+        if owner != MAIN:
+            if not tasks.is_open(owner):
+                raise ServiceError(f"{owner} is closed: its scratchpad went with it. Tell the user to ask the main "
+                                   "agent for a new task.")
+            tasks.sandbox(owner)  # built once here if the task was restored from a previous session
+        try:
+            return pads.write(owner, args.get("title") or "", args.get("model"),
+                              args.get("views"), args.get("proposals"))
+        except ScratchpadError as exc:
+            raise ServiceError(str(exc)) from exc
+
+    def scratchpad_source(self, agent: str, model: str) -> str:
+        """The builds a scratchpad's model shows (``show_source``): the project's, a task's staged model or a
+        proposal's scratch copy (rebuilt from its calls after a restart; this can take a while)."""
+        if model == "project" or self.tasks is None or self.scratchpads is None:
+            return "project"
+        if model == "staged":
+            if not self.tasks.is_open(agent):
+                return "project"
+            self.tasks.sandbox(agent)
+            return f"task:{agent}"
+        try:
+            self.scratchpads.proposal_service(agent, model)
+        except ScratchpadError as exc:
+            raise ServiceError(str(exc)) from exc
+        return f"scratch:{agent}/{model}"
+
     @staticmethod
     def _task_line(task: dict[str, Any]) -> dict[str, Any]:
         rev = (task.get("revisions") or [{}])[-1]
@@ -304,7 +384,7 @@ class AppController(QObject):
             self.errorRaised.emit(f"could not load shapes: {exc}")
             return
         self._last_event[source] = event
-        if source == (f"task:{self.preview_id}" if self.preview_id else "project"):
+        if source == self.shown_source:
             self.resultsReady.emit(event)
 
     def _on_bridge(self, kind: str, payload: dict[str, Any]) -> None:
@@ -366,6 +446,8 @@ class AppController(QObject):
         if service is None:
             raise ServiceError("no project is open in Gusset")
         tasks = self.tasks
+        if tool == "scratchpad":
+            return self._scratchpad_tool(args, agent)
         if tool in TASK_TOOLS or tool in DISPATCH_TOOLS or tool == "use_part_option":
             out = self._task_tool(tool, args, agent)
             if tool == "use_part_option" and tasks is not None:

@@ -116,6 +116,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return await revise_task(call, prompt)
         if "gland, grip and knob" in low:
             return await whole_task(call)
+        if "scratchpad" in low:
+            return await scratchpad_task(call)
         if "cable hole" in low:
             return await cable_hole_task(call)
         if "nema 17" in low:
@@ -196,6 +198,12 @@ async def dispatch(call, prompt: str) -> str:
         ok, out = await call("message_task", {"task": named, "message": "The user's follow-up for this task."})
         return f"Passed it on to {named}." if ok else f"message_task failed: {out}"
     if low.endswith("?") or low.startswith(("hello", "hi ")):
+        if "scratchpad" in low:
+            ok, out = await call("scratchpad", {
+                "title": "Where the bracket is held", "model": "project",
+                "views": [{"id": "screws", "label": "M5 screws", "parts": ["screw_1", "screw_2"], "direction": "top"}]})
+            return ("Two [M5 screws](gusset:view/screws) hold the bracket; it is in the scratchpad." if ok
+                    else f"scratchpad failed: {out}")
         if "selection" in low:
             ok, out = await call("get_selection", {})
             sel = out.get("selection", []) if isinstance(out, dict) else []
@@ -451,6 +459,41 @@ async def cable_hole_task(call) -> str:
     return (f"Staged {rep['task']}: the bracket's cable hole goes from Ø8.5 to Ø10.5 for an M8 gland "
             f"(DFM {dfm['summary'].get('errors', 0)} errors). Approve to apply it, or Request changes and mark "
             "what to change.")
+
+
+SCRATCH_REPLY = ("I compared two cable hole sizes in the scratchpad ({sizes}) and staged A. The bracket's "
+                 "[cable hole](gusset:view/hole) is Ø8.5 now. An M8 gland needs Ø10.5 ([proposal A](gusset:model/A)); "
+                 "an M10 gland needs Ø12.5 ([proposal B](gusset:model/B)). Both keep the "
+                 "[two M5 screws](gusset:view/screws) as they are.")
+
+
+def _hole(size: float) -> dict:
+    return {"tool": "edit_part", "args": {"name": "bracket", "find": "sm.hole(8.5, at=(0, 18)",
+                                          "replace": f"sm.hole({size}, at=(0, 18)"}}
+
+
+async def scratchpad_task(call) -> str:
+    """Scratchpads: a task agent compares two proposals in its scratchpad, stages the one it recommends and
+    proposes the task."""
+    ok, pad = await call("scratchpad", {
+        "title": "Two cable hole sizes", "model": "A",
+        "views": [{"id": "hole", "label": "Cable hole", "parts": ["bracket"], "direction": "left"},
+                  {"id": "screws", "label": "M5 screws", "parts": ["screw_1", "screw_2"], "direction": "top",
+                   "model": "project"}],
+        "proposals": [{"id": "A", "label": "Ø10.5 for M8", "calls": [_hole(10.5)]},
+                      {"id": "B", "label": "Ø12.5 for M10", "calls": [_hole(12.5)]}]})
+    if not ok:
+        return f"scratchpad failed: {pad}"
+    ok, out = await call("edit_part", _hole(10.5)["args"])
+    if not ok:
+        return f"edit_part failed: {out}"
+    ok, rep = await call("propose_task", {
+        "title": "Bigger cable hole in the bracket", "summary": "Ø10.5 for an M8 gland.",
+        "changes": [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5", "why": "fits an M8 gland"}]})
+    if not ok:
+        return f"propose_task failed: {rep}"
+    sizes = ", ".join(f"{p['id']}: {p['parts'][0]['maker']} {p['parts'][0]['material']}" for p in pad["proposals"])
+    return SCRATCH_REPLY.format(sizes=sizes)
 
 
 async def whole_task(call) -> str:

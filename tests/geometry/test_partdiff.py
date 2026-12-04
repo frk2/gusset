@@ -4,7 +4,7 @@ builds, change groups, and the agent's notes matched to them (the "Unexplained" 
 import pytest
 
 from gusset import partdiff
-from gusset.geometry import write_brep
+from gusset.geometry import metrics, read_brep, write_brep
 
 
 def _brep(shape, path):
@@ -52,10 +52,32 @@ def test_same_build_has_no_changes_and_moves_are_named(plates):
     assert g["kind"] == "mixed" and len(g["regions"]) == 2
 
 
+@pytest.mark.parametrize("width", [0.03, 0.6], ids=["below-absolute-cutoff", "below-relative-cutoff"])
+def test_small_additions_and_removals_are_kept(tmp_path, width):
+    from build123d import Box, Pos
+
+    plate = Box(50, 40, 20)
+    before = _brep(plate, tmp_path / "before.brep")
+    # Equal volumes on opposite sides: the net volume is unchanged.
+    added = Pos(10, 0, 10) * Box(width, width, 2)
+    removed = Pos(-10, 0, 10) * Box(width, width, 2)
+    after = _brep(plate + added - removed, tmp_path / "after.brep")
+    delta = partdiff.diff_breps(before, after, str(tmp_path))
+    volumes = {r["kind"]: r["volume"] for r in delta["regions"]}
+    assert len(delta["regions"]) == len(delta["groups"]) == 2
+    for kind, sign in (("added", "+"), ("removed", "−")):
+        assert volumes[kind] == pytest.approx(width**2)
+        rendered = metrics(read_brep(delta[kind]))
+        assert rendered["solids"] == 1 and rendered["volume"] == pytest.approx(width**2)
+        group, = (g for g in delta["groups"] if g["kind"] == kind)
+        assert group["text"].startswith(sign) and group["volume"] == pytest.approx(width**2)
+        assert not group["text"].startswith(f"{sign}0 mm³")
+        assert partdiff.compact(delta)[f"{kind}_mm3"] > 0
+
+
 def test_bends_are_not_holes(kernel, demo_project):
     """A sheet part's bends are part-cylinders, not features; its holes are."""
     items = {i["name"]: i for i in kernel.build(demo_project, motion=False)["items"]}
-    from gusset.geometry import read_brep
 
     feats = partdiff.features(read_brep(items["bracket"]["brep"]))
     assert sorted(f["d"] for f in feats) == [5.5, 5.5, 8.5]

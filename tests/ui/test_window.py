@@ -5,7 +5,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QDockWidget, QLabel, QToolBar, QToolButton
 
-from gusset.app import theme
+from gusset.app import look, theme
 from gusset.app.capture import capture_window
 from gusset.history import History
 from tests.ui.helpers import click_point, open_window
@@ -91,7 +91,7 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
     assert part.read_bytes() == after and not redo.isEnabled()
 
 
-def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli):
+def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     expect = {"base_plate": "MACHINED", "bracket": "SHEET", "clevis": "CAST", "handle": "TUBE", "knob": "PRINTED",
               "shaft": "TURNED", "bearing": "BOUGHT", "screw_1": "BOUGHT"}
@@ -102,6 +102,15 @@ def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli):
     assert w.tree.rows["handle"].parent() is w.tree.parts_root
     assert "Not in assembly" in w.tree.tag_of("handle")
     assert "handle" not in w.viewer.core.items
+    # opening the cast clevis shows it with its matte cast finish and its process
+    w.tree.setCurrentItem(w.tree.rows["clevis"])
+    assert "clevis" in w.viewer.core.items and w.process_panel.property("item") == "clevis"
+    assert look.finish_name(w.items["clevis"]["provenance"]) == "cast_aluminum"
+    assert "A356 · investment cast" in w.process_panel.toPlainText()
+    w.viewer.clear_selection()  # the selection colour would hide its finish
+    assert "clevis" in w.viewer.core.items
+    w.viewer.core.fit_to(["clevis"])
+    capture_window(w, w.viewer, evidence_dir / "ui-cast-clevis.png")
 
 
 def test_face_selection_becomes_chips(qtbot, demo_project, evidence_dir, fake_cli):

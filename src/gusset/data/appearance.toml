@@ -154,3 +154,8 @@ heat_set = "brass"
 fuzzy = 1e-5             # mm: the boolean cuts' fuzzy tolerance (coincident faces of the two builds)
 same_size = 0.03         # regions of one kind within 3 % in volume and size are one change ("in 4 places")
 match_distance = 4.0     # mm: a note's `where` within this of a change is that change
+# An option card's picture zooms onto its change: changes whose joint box is more than zoom_spread times the
+# largest one's diagonal get their own picture (at most zoom_pictures), so each change fills its picture.
+zoom_spread = 3.0
+zoom_pictures = 3
+zoom_fill = 0.65         # the change spans this share of its picture's width or height (at least half)

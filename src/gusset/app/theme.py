@@ -161,6 +161,15 @@ NOTICE_BG = CURRENT.notice_bg
 NOTICE_BORDER = CURRENT.notice_border
 
 
+def css_rgb(c: tuple[float, float, float]) -> str:
+    """A viewer colour (0–1 RGB) for a card's HTML."""
+    return "rgb({}, {}, {})".format(*(round(255 * v) for v in c))
+
+
+DIFF_ADDED_CSS = css_rgb(CURRENT.diff["added"])  # the diff's added material, as a card's legend shows it
+DIFF_REMOVED_CSS = css_rgb(CURRENT.diff["removed"])
+
+
 def tokens(theme: Theme | None = None) -> dict[str, str]:
     t = theme or CURRENT
     out = {k: str(v) for k, v in asdict(t).items() if isinstance(v, str | int)}

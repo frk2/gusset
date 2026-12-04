@@ -18,13 +18,26 @@ from typing import Any
 from PySide6.QtCore import QUrl
 
 from ..taskdiff import additions_only
-from .theme import ACCENT, ACCENT_TINT, BORDER, BORDER_SOFT, ERROR, MUTE, OK, ON_ACCENT, WARN
+from .theme import (
+    ACCENT,
+    ACCENT_TINT,
+    BORDER,
+    BORDER_SOFT,
+    DIFF_ADDED_CSS,
+    DIFF_REMOVED_CSS,
+    ERROR,
+    MUTE,
+    OK,
+    ON_ACCENT,
+    WARN,
+)
 
 STATUS_TEXT = {"open": "Staging…", "proposed": "Proposed", "blocked": "Blocked", "changes": "Changes requested", "applied": "Applied",
                "undone": "Undone", "reverted": "Reverted", "rejected": "Rejected", "failed": "Failed"}
 STATUS_COLOR = {"open": MUTE, "proposed": ACCENT, "blocked": ERROR, "changes": WARN, "applied": OK, "undone": MUTE, "reverted": MUTE,
                 "rejected": MUTE, "failed": ERROR}
 PICTURE = (480, 320)  # rendered size; shown at about half that in the chat
+ZOOM_PICTURE = (720, 420)  # an option card's zoomed change, shown about the card's width
 
 
 class ReportRenderer:
@@ -52,7 +65,8 @@ class ReportRenderer:
         """``jobs``: one part's diff each (``tasks.diff_view``: BREP paths ``before``, ``after``, ``added`` and
         ``removed``, ``pins``, ``provenance``) -> PNG bytes of each side. Both sides come from one camera fitted
         to the part before and after: "before" shows the removed material in red, "after" the added material
-        in green, each with the numbered pins. The part is alone, at its own origin."""
+        in green, each with the numbered pins. The part is alone, at its own origin. A job with ``zoom`` (an option
+        card's) gets its zoomed pictures instead (``_zoomed``)."""
         core = self._core()
         out: dict[str, dict[str, bytes | None]] = {}
         core.set_items([])
@@ -63,6 +77,9 @@ class ReportRenderer:
                     continue
                 spec = {k: job.get(k) for k in ("before", "after", "added", "removed", "pins", "provenance")}
                 spec.update(part=job["name"], context=1.0, highlight_hidden=job.get("highlight_hidden", False))
+                if job.get("zoom") is not None:
+                    out[job["name"]] = self._zoomed(core, job, spec, Path(tmp))
+                    continue
                 core.set_diff(dict(spec, mode="overlay"), redraw=False)
                 core.set_view(job.get("view") or "iso", redraw=False)
                 core.fit_diff(redraw=False, margin=0.06)
@@ -73,6 +90,30 @@ class ReportRenderer:
                 out[job["name"]] = pics
             core.set_diff(None, redraw=False)
         return out
+
+    @staticmethod
+    def _zoomed(core, job: dict[str, Any], spec: dict[str, Any], tmp: Path) -> dict[str, bytes | None]:
+        """An option card's pictures (``job["zoom"]``: ``partdiff.focus``): the part after the change with the
+        added material green and the removed red, zoomed so each view's change fills ``zoom_fill`` of it
+        (``zoom-1``, ``zoom-2``…; no pins: the colours say what changed); with no change, the whole part
+        (``after``). The change is drawn on top, so material added or removed behind the part's surface still
+        shows."""
+        from ..partdiff import settings
+
+        views = (job["zoom"] or {}).get("views") or []
+        if not views:
+            core.set_diff(dict(spec, mode="after"), redraw=False)
+            core.set_view(job.get("view") or "iso", redraw=False)
+            core.fit_diff(redraw=False, margin=0.06)
+            return {"after": core.render_png(tmp / "after.png", *ZOOM_PICTURE).read_bytes()}
+        fill = float(settings()["zoom_fill"])
+        pics: dict[str, bytes | None] = {}
+        for i, v in enumerate(views, 1):
+            core.set_diff(dict(spec, mode="overlay", pins=[], highlight_hidden=True), redraw=False)
+            core.set_view(job.get("view") or "iso", redraw=False)
+            core.fit_change(v["min"], v["max"], fill, redraw=False)
+            pics[f"zoom-{i}"] = core.render_png(tmp / f"zoom-{i}.png", *ZOOM_PICTURE).read_bytes()
+        return pics
 
     def render_diff(self, spec: dict[str, Any], size: tuple[int, int] = (960, 640), view: str = "iso") -> bytes:
         """One picture of a part diff (``render_view(diff=...)`` without the live viewer)."""
@@ -413,12 +454,46 @@ def _option_state(o: dict[str, Any]) -> str:
     return f'<span style="color:{OK}">DFM clean</span>'
 
 
+def _option_pictures(o: dict[str, Any], d: Path, ref: str, width: int) -> str:
+    """An option's picture: the part with the material it adds green and removes red, zoomed so the change fills
+    it (one picture per change far from the others), or the whole part when the shape is the same. A click opens
+    the diff in the viewport. Cards saved before the zoom keep their before/after pair."""
+    pics = o.get("images") or {}
+    zoom = [pics[k] for k in sorted((k for k in pics if k.startswith("zoom-")), key=lambda k: int(k[5:]))]
+    full = max(160, width - 40)
+
+    def pic(fname: str, w: int) -> str:
+        return f'<a href="task:optdiff:{_esc(ref)}">{_img(d, fname, w)}</a>'
+
+    if zoom:
+        w = full if len(zoom) == 1 else max(110, (full - 4 * len(zoom)) // len(zoom))
+        kinds = {g.get("kind") for g in (o.get("diff") or {}).get("groups") or []}
+        legend = []
+        if kinds - {"removed"}:
+            legend.append(f'<span style="color:{DIFF_ADDED_CSS}">■</span> added')
+        if kinds & {"removed", "mixed", "feature"}:
+            legend.append(f'<span style="color:{DIFF_REMOVED_CSS}">■</span> removed')
+        focus = (o.get("diff") or {}).get("focus") or {}
+        notes = [f"one of {v['places']} equal places shown" for v in focus.get("views") or [] if v.get("places")]
+        if focus.get("more"):
+            notes.append(f"{focus['more']} more change(s): View diff")
+        caption = " · ".join(["zoomed onto the change", *legend, *notes])
+        return ("<br>" + " ".join(pic(f, w) for f in zoom)
+                + f'<br><span style="color:{MUTE}; font-size:11px">{caption}</span>')
+    if pics.get("after") and not pics.get("before"):
+        return (f"<br>{pic(pics['after'], min(full, 260))}"
+                f'<br><span style="color:{MUTE}; font-size:11px">same shape as drawn</span>')
+    if pics:
+        w = max(90, min(150, (width - 60) // 2))
+        return "<br>" + " ".join(pic(pics[s], w) for s in ("before", "after") if pics.get(s))
+    return ""
+
+
 def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, width: int, *,
                    buttons: Callable[[str, list[tuple[str, str]]], str] | None, busy: bool = False) -> str:
     """A part card in a task's conversation (not the task card): what keeps the part from being made as drawn and
-    each option Gusset built and checked, with a before/after picture and a View diff into the viewport."""
+    each option Gusset built and checked, with a picture zoomed onto its change and a View diff into the viewport."""
     d = task_dir / "cards"
-    img_w = max(90, min(150, (width - 60) // 2))
     open_ = task["status"] in ("open", "proposed", "blocked", "changes")
     out = [f'<table width="100%" cellspacing="0" cellpadding="6" style="margin-top:8px; border:1px solid {BORDER}; '
            f'border-left:3px solid {WARN}"><tr><td><b>{_esc(card["part"])}</b> '
@@ -434,11 +509,7 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
         border = ACCENT if staged else BORDER_SOFT
         bg = f"background:{ACCENT_TINT}; " if staged else ""
         tag = f' <span style="color:{ACCENT}">· staged</span>' if staged else ""
-        pics = o.get("images") or {}
-        pictures = ""
-        if pics:
-            pictures = "<br>" + " ".join(f'<a href="task:optdiff:{_esc(ref)}">{_img(d, pics[s], img_w)}</a>'
-                                         for s in ("before", "after") if pics.get(s))
+        pictures = _option_pictures(o, d, ref, width)
         lines = [x for x in (o.get("what"), o.get("why")) if x]
         if o.get("changes"):
             lines.append("measured: " + "; ".join(o["changes"][:3]))

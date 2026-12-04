@@ -413,7 +413,8 @@ class TaskManager:
     """The project's tasks and the open ones' sandboxes.
 
     ``service`` is the project's ``ProjectService``. ``renderer(entries)`` (set by the app) returns
-    before/after PNG bytes per part: ``{name: {"before": bytes | None, "after": bytes | None}}``.
+    before/after PNG bytes per part: ``{name: {"before": bytes | None, "after": bytes | None}}``; for an option
+    card's job (with ``zoom``) its zoomed pictures (``zoom-1``…) or, with no change, ``after``.
     ``listeners`` get ``(kind, task)`` with kind opened, proposed, applied, rejected, changed, discarded or card
     (a part card or the ready card changed). Several tasks can be open at once, each with its own sandbox; a call
     names its task (``task_id``), and without one the newest open task is meant (the standalone tools' view).
@@ -1134,9 +1135,12 @@ class TaskManager:
     def part_card(self, task_id: str | None, part: str, problem: str = "",
                   options: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """A part card in the task's conversation: what keeps ``part`` from being added as drawn (its DFM errors)
-        and each option that would fix it, built and checked by Gusset, with a before/after picture against the
-        part as drawn. ``options``: [{"label", "what", "why", "code": <the whole part file for this option; omit
-        for the part as it is staged now>}]. Calling it again for the part replaces its card."""
+        and each option that would fix it, built and checked by Gusset, with a picture of its change against the
+        part as drawn (added material green, removed red, zoomed onto the change). ``options``: [{"label", "what",
+        "why", "code": <the whole part file for this option; omit for the part as it is staged now>}]. Calling it
+        again for the part replaces its card."""
+        from .partdiff import focus
+        from .partdiff import settings as diff_settings
 
         tid = self._id(task_id)
         sb = self.sandbox(tid)
@@ -1200,7 +1204,8 @@ class TaskManager:
                             g["pin"] = i
                         opt["diff"].update(added=Path(raw["added"]).name if raw.get("added") else None,
                                            removed=Path(raw["removed"]).name if raw.get("removed") else None,
-                                           groups=groups)
+                                           groups=groups,
+                                           focus=focus(raw, groups, diff_settings()))
                         opt["changes"] = [g["text"] for g in groups][:6]
                     except Exception as exc:  # noqa: BLE001 - the option still shows its build and DFM
                         opt["diff"]["error"] = str(exc)[:200]
@@ -1234,7 +1239,7 @@ class TaskManager:
         return {"task": tid, "part": part, "options": [
             {"option": i, "label": o["label"], "builds": o["ok"], "dfm": o["dfm"], "errors": o["errors"][:5],
              "staged": o.get("staged", False), "changes": o.get("changes", [])} for i, o in enumerate(out_opts)],
-            "note": "Shown to the user as a card with a before/after picture per option. use_part_option(part, "
+            "note": "Shown to the user as a card with a picture per option, zoomed onto its change (added material green, removed red). use_part_option(part, "
                     "option) stages one when the user picks it (their click sends you that call)."}
 
     @staticmethod
@@ -1247,6 +1252,7 @@ class TaskManager:
         job["pins"] = [{"label": str(g["pin"]), "point": (g.get("points") or [None])[0], "side":
                         "removed" if g.get("kind") == "removed" else "added", "text": g.get("text", "")}
                        for g in diff.get("groups") or [] if (g.get("points") or [None])[0] is not None]
+        job["zoom"] = diff.get("focus") or {}  # one red/green picture zoomed onto each change (or the part)
         return job
 
     def _mark_staged(self, task: dict[str, Any]) -> None:

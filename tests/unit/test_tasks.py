@@ -358,7 +358,8 @@ def test_a_component_named_in_an_assembly_note_is_explained_by_it(setup):
                "why": "Two more threads in the plate"}])
     (entry,) = out["parts"]
     assert entry["name"] == "screw_m5x16" and entry["status"] == "added" and entry["explained_by"] == [2]
-    assert [f["pin"] for f in entry["found"]] == [2]
+    assert entry["found"] == []  # the screw is new, not a list of feature changes
+    assert [p["label"] for p in tasks.diff_spec("T-1", "screw_m5x16")["pins"]] == ["2"]
     assert [(f["pin"], f["change"]) for f in out["assembly"]["found"]] == [
         (2, "+ fastener screw_m5x16_1 in bracket"),
         (1, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), (2, "− fastener screw_2 from bracket")]

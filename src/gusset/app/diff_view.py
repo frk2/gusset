@@ -92,8 +92,10 @@ class DiffBar(QWidget):
     def set_title(self, text: str) -> None:
         self.title.setText(text)
 
-    def set_whole_task(self, on: bool) -> None:
-        self.mode_buttons["side"].setVisible(not on)
+    def set_whole_task(self, on: bool, *, additions_only: bool = False) -> None:
+        for key, button in self.mode_buttons.items():
+            button.setVisible(not additions_only and (key != "side" or not on))
+        self.exit.setText("Exit review" if additions_only else "Exit diff")
 
     def set_versions(self, versions: list[dict[str, Any]], a: int | None, b: int | None) -> None:
         """Version pickers (hidden for a task's diff, whose two sides are the project and the staged copy)."""

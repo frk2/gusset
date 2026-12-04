@@ -44,6 +44,7 @@ class Balloon:
     anchors: tuple[QPointF, ...]
     rect: QRectF
     unexplained: bool = False
+    addition: bool = False
 
     def tail(self, anchor: QPointF) -> QPointF:
         """The nearest point on the balloon, where the arrow starts."""
@@ -237,7 +238,8 @@ class DiffCallouts:
         size = max(11, round(14 * scale))
         groups = {}
         for index, (part, pin, points) in enumerate(self.pins):
-            notes, anchors = groups.setdefault(part if part is not None else index, ({}, {}))
+            notes, anchors, _ = groups.setdefault(part if part is not None else index,
+                                                  ({}, {}, bool(pin.get("addition"))))
             text = " ".join((pin.get("text") or "").split())
             label = str(pin["label"])
             notes[label, text] = bool(pin.get("unexplained"))
@@ -246,9 +248,9 @@ class DiffCallouts:
                 x, y = round((p.X() + 1) * width / 2), round((1 - p.Y()) * height / 2)
                 if viewport.contains(x, y):
                     anchors[x, y] = None
-        visible = [(tuple(QPointF(x, y) for x, y in anchors), notes)
-                   for notes, anchors in groups.values() if anchors]
-        anchors = [points for points, _ in visible]
+        visible = [(tuple(QPointF(x, y) for x, y in anchors), notes, addition)
+                   for notes, anchors, addition in groups.values() if anchors]
+        anchors = [points for points, _, _ in visible]
         # Prefer a readable column of wrapped text. If it doesn't all fit, try tighter and wider
         # columns before giving up on boxes that cannot fit at this viewport size.
         best = []
@@ -257,12 +259,13 @@ class DiffCallouts:
             captions = [
                 tuple(line for label, text in sorted(notes, key=lambda n: int(n[0]) if n[0].isdigit() else float("inf"))
                       for line in wrap_caption(f"{label} · {text}" if text else label, size, available))
-                for _, notes in visible
+                for _, notes, _ in visible
             ]
             sizes = [(max(_width(line, size) for line in lines) + 18 * scale,
                       len(lines) * (size + 4 * scale) + 6 * scale) for lines in captions]
             rects = place_balloons(anchors, sizes, viewport, reserved, scale)
-            balloons = [Balloon(lines, points, rect, any(notes.values())) for lines, (points, notes), rect
+            balloons = [Balloon(lines, points, rect, any(notes.values()), addition)
+                        for lines, (points, notes, addition), rect
                         in zip(captions, visible, rects, strict=True) if rect is not None]
             if len(balloons) > len(best):
                 best = balloons
@@ -289,33 +292,41 @@ class DiffCallouts:
         for balloon in balloons:
             for point in balloon.anchors:
                 _arrow(light, balloon.tail(point), point, scale, outline=1.0)
-        dark = _fill(self.structure, CURRENT.text)
-        for balloon in balloons:
-            for point in balloon.anchors:
-                _arrow(dark, balloon.tail(point), point, scale)
+        styled = [([b for b in balloons if b.addition == addition], fill, ink)
+                  for addition, fill, ink in ((False, CURRENT.text, CURRENT.surface),
+                                              (True, CURRENT.accent_hover, CURRENT.on_accent))]
+        for group_balloons, fill, _ in styled:
+            if group_balloons:
+                leader = _fill(self.structure, fill)
+                for balloon in group_balloons:
+                    for point in balloon.anchors:
+                        _arrow(leader, balloon.tail(point), point, scale)
         for missing, token in ((False, CURRENT.surface), (True, CURRENT.notice_border)):
             border = _fill(self.structure, token)
             for balloon in balloons:
                 if balloon.unexplained == missing:
                     _box(border, balloon.rect, 5 * scale)
-        body = _fill(self.structure, CURRENT.text)
-        for balloon in balloons:
-            _box(body, balloon.rect.adjusted(scale, scale, -scale, -scale), 4 * scale)
-        group = self.structure.NewGroup()
-        style = Graphic3d_AspectText3d()
-        style.SetFont(FONT)
-        style.SetColor(_ink(CURRENT.surface))
-        group.SetPrimitivesAspect(style)
         size = max(11, round(14 * scale))
         line_height = size + 4 * scale
-        for balloon in balloons:
-            for i, line in enumerate(balloon.lines):
-                text = Graphic3d_Text(size)
-                x = balloon.rect.left() + 9 * scale
-                y = balloon.rect.top() + 3 * scale + (i + 0.5) * line_height
-                text.SetPosition(gp_Pnt(x, -y, 0))
-                text.SetText(line)
-                text.SetHorizontalAlignment(Graphic3d_HTA_LEFT)
-                text.SetVerticalAlignment(Graphic3d_VTA_CENTER)
-                group.AddText(text, True)
+        for group_balloons, fill, ink in styled:
+            if not group_balloons:
+                continue
+            body = _fill(self.structure, fill)
+            for balloon in group_balloons:
+                _box(body, balloon.rect.adjusted(scale, scale, -scale, -scale), 4 * scale)
+            group = self.structure.NewGroup()
+            style = Graphic3d_AspectText3d()
+            style.SetFont(FONT)
+            style.SetColor(_ink(ink))
+            group.SetPrimitivesAspect(style)
+            for balloon in group_balloons:
+                for i, line in enumerate(balloon.lines):
+                    text = Graphic3d_Text(size)
+                    x = balloon.rect.left() + 9 * scale
+                    y = balloon.rect.top() + 3 * scale + (i + 0.5) * line_height
+                    text.SetPosition(gp_Pnt(x, -y, 0))
+                    text.SetText(line)
+                    text.SetHorizontalAlignment(Graphic3d_HTA_LEFT)
+                    text.SetVerticalAlignment(Graphic3d_VTA_CENTER)
+                    group.AddText(text, True)
         self.structure.Display()

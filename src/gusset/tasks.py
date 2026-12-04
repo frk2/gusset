@@ -250,6 +250,21 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
     diff = entry.get("diff") or {}
     regions = {r["id"]: r for r in diff.get("regions", [])}
     notes = entry.get("changes", [])
+    prov = (entry.get("after") or entry.get("before") or {})
+    out = {"part": entry["name"], "kind": entry.get("kind", "part"), "pins": [], "groups": [],
+           "provenance": {k: prov.get(k) for k in ("tag", "maker", "material", "process") if prov.get(k)}, **extra}
+    if entry.get("status") == "added":
+        # A new part has no geometric delta. Anchor its review notes to the body, not to individual features.
+        # Older tasks kept a region for the whole solid, so its centroid can stand in for the saved anchor.
+        point = diff.get("anchor") or next(iter(regions.values()), {}).get("centroid")
+        if point is not None:
+            out["pins"] = [{"label": str(c["n"]), "point": point, "side": "added", "text": c.get("what", "")}
+                           for c in notes if c.get("n")]
+            if not notes and entry.get("explained_by"):
+                out["pins"] = [{"label": str(entry["explained_by"][0]), "point": point, "side": "added",
+                                "text": f"New {entry['name']}"}]
+        after = str(task_dir / diff["after"]) if diff.get("after") else None
+        return dict(out, additions_only=True, before=None, after=after, added=None, removed=None)
     locations = (diff.get("match") or {}).get("points") or []
     pins = []
     for g in diff.get("groups", []):
@@ -269,12 +284,9 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
         else:
             pins.append({"label": str(pin), "point": points[0], "unexplained": pin == "?",
                          "points": points, "side": side, "text": g.get("text", "")})
-    prov = (entry.get("after") or entry.get("before") or {})
-    out = {"part": entry["name"], "kind": entry.get("kind", "part"), "pins": pins, "groups": diff.get("groups", []),
-           "provenance": {k: prov.get(k) for k in ("tag", "maker", "material", "process") if prov.get(k)}}
+    out.update(pins=pins, groups=diff.get("groups", []))
     for key in ("before", "after", "added", "removed"):
         out[key] = str(task_dir / diff[key]) if diff.get(key) else None
-    out.update(extra)
     return out
 
 
@@ -625,10 +637,11 @@ class TaskManager:
                              "after": snapshot(built.get(name)) if status != "deleted" else None,
                              "changes": [{k: c[k] for k in ("what", "why", "mark", "where") if c.get(k)}
                                          for c in mine]}
-                    # parts and components alike: the whole-task diff draws each one before and after
+                    # Keep a new part's build too, even though there is no prior geometry to compare.
                     entry["diff"] = self._diff_part(task["id"], rev, name,
                                                     main.results.get(name) if status != "added" else None,
-                                                    built.get(name) if status != "deleted" else None, mine)
+                                                    built.get(name) if status != "deleted" else None, mine,
+                                                    addition=status == "added")
                     entries.append(entry)
             unexplained, no_change = self._number(entries, notes)
             names_known = {e["name"] for e in entries}
@@ -697,9 +710,10 @@ class TaskManager:
         return self.report(task)
 
     def _diff_part(self, task_id: str, rev: int, name: str, before: dict[str, Any] | None,
-                   after: dict[str, Any] | None, notes: list[dict[str, Any]]) -> dict[str, Any] | None:
-        """The geometric and feature diff of one part (the project's build to the staged one), kept with the task:
-        both builds, the added and removed solids, the change groups and which note each group answers."""
+                   after: dict[str, Any] | None, notes: list[dict[str, Any]], *,
+                   addition: bool = False) -> dict[str, Any] | None:
+        """Keep the builds, geometry changes and note matches with the task. For an addition in a proposal,
+        only keep its build and a whole-part anchor. The staged diff tools can still ask for the measured delta."""
         from .partdiff import match_notes, settings, where_faces
 
         d = self.task_dir(task_id)
@@ -712,6 +726,10 @@ class TaskManager:
                 kept[side] = f"{prefix}{side}.brep"
         if not kept:
             return None
+        if addition:
+            box = ((after or {}).get("metrics") or {}).get("bbox") or {}
+            anchor = [(a + b) / 2 for a, b in zip(box["min"], box["max"], strict=True)] if box else None
+            return {**kept, "anchor": anchor, "regions": [], "features": [], "groups": []}
         faces = sorted({i for c in notes for i in where_faces(c.get("where"))})
         try:
             raw = self.service.kernel.diff(d / kept["before"] if "before" in kept else None,
@@ -871,7 +889,7 @@ class TaskManager:
                 "files": r["files"], "parts": [compact_entry(e) for e in r["parts"]], "assembly": asm,
                 **({"makers": r["makers"]} if r.get("makers") else {}),
                 "checks": r["checks"], "errors": r.get("errors") or [],
-                "note": ("Shown to the user as a card with before/after pictures. Wait for them to approve, ask "
+                "note": ("Shown to the user as a card with part pictures. Wait for them to approve, ask "
                          "for changes or reject it; never apply it yourself.") if task["status"] == "proposed" else
                         f"{task['id']} is {task['status']}"}
 

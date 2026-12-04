@@ -80,6 +80,13 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     names = {"cut_plate", "pivot_pin"}
     qtbot.waitUntil(lambda: names <= w.tree.instance_rows.keys() and "Suggested 6061-T6" in w.agent.transcript_text()
                     and "approve" in review_buttons(w.agent.transcript), timeout=30000)
+    rev = task["revisions"][-1]
+    assert rev["images"].keys() == names
+    assert all(set(images) == {"after"} for images in rev["images"].values())
+    text = w.agent.transcript.toPlainText()
+    assert "View part" in text
+    assert "before" not in text.lower() and "?" not in text and "Unexplained" not in text
+    assert {p["after"]["dfm"]["errors"] for p in rev["parts"]} == {0}
     w.viewer.fit()
     capture_window(w, w.viewer, evidence_dir / "ui-step-import-task.png")
     calls = [c for run in read_log(fake_cli) for c in run.get("tool_calls", [])]
@@ -87,9 +94,36 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     assert not any(c["is_error"] for c in calls)
     assert all(p["changes"][0]["why"] for p in calls[-1]["result"]["parts"])
 
+    additions = review_buttons(w.agent.transcript)["taskdiff"]
+    assert additions.text() == "View additions"
+    additions.click()
+    assert w.diff["scope"] == "task" and w.diff["mode"] == "after"
+    assert "Additions" in w.diff_bar.title.text()
+    assert all(btn.isHidden() for btn in w.diff_bar.mode_buttons.values())
+    assert {b["part"] for b in w.diff["spec"]["bodies"]} == names
+    assert all(not b["before"] and not b["added"] for b in w.diff["spec"]["bodies"])
+    assert {p["label"] for b in w.diff["spec"]["bodies"] for p in b["pins"]} == {"1", "2"}
+    core = w.viewer.core
+    assert len(core.diff_ais) == len(core.diff_bodies) == 2  # only the shapes, no box or box label
+    balloons = core.diff_callouts.balloons
+    assert {" ".join(b.lines) for b in balloons} == {"cut plate", "pivot pin"}
+    assert all(b.addition and len(b.anchors) == 1 for b in balloons)
+    assert not balloons[0].rect.intersects(balloons[1].rect)
+    capture_window(w, w.viewer, evidence_dir / "ui-step-import-additions.png")
+    w.show_part_diff("cut_plate", task["id"])
+    assert "New part" in w.diff_bar.title.text() and "before" not in w.diff_bar.title.text().lower()
+    assert w.diff_bar.markup.isVisible() and all(btn.isHidden() for btn in w.diff_bar.mode_buttons.values())
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Space)
+    assert w.diff["mode"] == "after"
+    capture_window(w, w.viewer, evidence_dir / "ui-step-import-new-part.png")
+    w.diff_bar.exit.click()
+    assert w.diff is None
+
     approve_task(qtbot, w)
     assert (plate_project / "parts" / "cut_plate.step").is_file()
     assert (plate_project / "parts" / "pivot_pin.step").is_file()
+    qtbot.waitUntil(lambda: "cut_plate v1" in w.agent.transcript.toPlainText(), timeout=10000)
+    assert "v– →" not in w.agent.transcript.toPlainText()
     w.close()
 
 

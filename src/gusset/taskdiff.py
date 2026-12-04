@@ -312,6 +312,13 @@ def number_changes(changes: list[dict[str, Any]], notes: list[dict[str, Any]], f
 
 
 # ------------------------------------------------------------- the viewer's spec
+def additions_only(revision: dict[str, Any]) -> bool:
+    """Does this review add new parts without editing or moving anything already in the project?"""
+    parts = revision.get("parts") or []
+    changes = (revision.get("assembly") or {}).get("changes") or []
+    return bool(parts) and all(p["status"] == "added" for p in parts) and all(c["change"] == "added" for c in changes)
+
+
 def _rel(task_dir: Path, name: str | None) -> str | None:
     return str(task_dir / name) if name else None
 
@@ -328,6 +335,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
     if not revs:
         raise ValueError(f"{task['id']} has no revision {rev}" if rev else f"{task['id']} has nothing proposed yet")
     r = revs[-1]
+    new_only = additions_only(r)
     scene = r.get("scene") or {}
     versions = task.get("versions") or {}
     bodies: list[dict[str, Any]] = []
@@ -343,7 +351,9 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             continue
         view = diff_view(task_dir, e)
         vs = versions.get(e["name"])
-        label = f"{e['name']} v{vs[0] or '–'} → v{vs[1] or '–'}" if vs else f"{e['name']} · {word[e['status']]}"
+        label = f"{e['name']} · {word[e['status']]}"
+        if vs:
+            label = f"{e['name']} v{vs[0] or '–'} → v{vs[1] or '–'}" if vs[0] else f"{e['name']} v{vs[1]}"
         side = scene.get("before" if e["status"] == "deleted" else "after") or {}
         insts = [n for n, i in side.items() if i.get("source") == e["name"]]
         base = dict(view, kind=e.get("kind", "part"), label=label)
@@ -393,7 +403,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             instance = c["name"] if c["kind"] in ("component", "moved") else None
         point = part_anchors.get(instance) if c["kind"] == "fastener" else None
         point = point or c.get("point")
-        if point:
+        if point and (pin != "?" or not new_only):
             side = "before" if c["change"] == "removed" else "after"
             source = ((scene.get(side) or {}).get(instance) or {}).get("source")
             key = c["id"] if pin == "?" else pin
@@ -409,6 +419,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             assembly_pins[key]["part"] = next(iter(sources))
     title = f"{task['id']} rev {r['rev']}"
     return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies,
+            "additions_only": new_only,
             "pins": list(assembly_pins.values()),
             "hide": sorted(hide), "hide_sources": sorted(hide_sources), "groups": groups, "parts": parts}
 

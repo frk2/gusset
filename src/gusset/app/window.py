@@ -1939,9 +1939,11 @@ class MainWindow(QMainWindow):
             if open_task and not self.controller.previewing:
                 self.controller.set_preview(True)
             what = "the project → staged" if open_task else "before → after"
+            title = (f"<b>New part · {html_escape(part)}</b> · {task} rev {spec.get('rev')}"
+                     if spec.get("additions_only") else
+                     f"<b>Diff {html_escape(part)}</b> · {task} rev {spec.get('rev')}: {what}")
             self._enter_diff({"part": part, "task": task, "rev": spec.get("rev"), "a": None, "b": None,
-                              "scope": "part"}, spec,
-                             f"<b>Diff {html_escape(part)}</b> · {task} rev {spec.get('rev')}: {what}", [], then)
+                              "scope": "part"}, spec, title, [], then)
             return
         store = service.versions
         if store is None or (len(store.timeline(part)) < 2 and a is None):
@@ -1980,9 +1982,10 @@ class MainWindow(QMainWindow):
             self.controller.set_preview(True)
         n = len(spec["parts"])
         extra = sum(1 for g in spec["groups"] if g.get("part") == "assembly")
+        label = "Additions · " if spec["additions_only"] else "Diff "
         what = f"{n} part{'s' if n != 1 else ''}" + (f", {extra} in assembly" if extra else "")
         self._enter_diff({"part": None, "task": task, "rev": spec["rev"], "a": None, "b": None, "scope": "task"},
-                         spec, f"<b>Diff {html_escape(task)}</b> rev {spec['rev']} · {what}", [], then)
+                         spec, f"<b>{label}{html_escape(task)}</b> rev {spec['rev']} · {what}", [], then)
 
     def _enter_diff(self, state: dict[str, Any], spec: dict[str, Any], title: str,
                     timeline: list[dict[str, Any]], then=None) -> None:
@@ -1992,19 +1995,24 @@ class MainWindow(QMainWindow):
         first = self.diff is None
         if first:
             self._diff_camera = core.camera()
-        mode = (self.diff or {}).get("mode", "overlay")
+        new_only = bool(spec.get("additions_only"))
+        previous = self.diff or {}
+        mode = previous.get("mode", "overlay") if not previous.get("spec", {}).get("additions_only") else "overlay"
+        if new_only:
+            mode = "after"
         if mode == "side" and state.get("scope") == "task":
             mode = "overlay"  # side by side is for one part
         context = (self.diff or {}).get("context", 1.0 - self.diff_bar.context.value() / 100.0)
         self.diff = dict(state, mode=mode, context=context, spec=spec)
         self.diff_bar.set_title(title)
         self.diff_bar.set_mode(mode)
-        self.diff_bar.set_whole_task(state.get("scope") == "task")
+        self.diff_bar.set_whole_task(state.get("scope") == "task", additions_only=new_only)
         self.diff_bar.set_versions(timeline, state.get("a"), state.get("b"))
         self.diff_bar.show()
         self.viewer.clear_selection()
         self._apply_diff(fit=True)
-        self.statusBar().showMessage("Diff: Space flips before and after, Esc or Exit diff returns to the model", 6000)
+        self.statusBar().showMessage("Review: Esc or Exit review returns to the model" if new_only else
+                                     "Diff: Space flips before and after, Esc or Exit diff returns to the model", 6000)
         if then is not None:
             QTimer.singleShot(150, then)
 
@@ -2019,7 +2027,7 @@ class MainWindow(QMainWindow):
             core.fit_diff(margin=0.2)
 
     def set_diff_mode(self, mode: str) -> None:
-        if self.diff is None:
+        if self.diff is None or self.diff["spec"].get("additions_only"):
             return
         refit = (mode == "side") != (self.diff["mode"] == "side")
         self.diff["mode"] = mode

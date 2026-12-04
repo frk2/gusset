@@ -3,6 +3,7 @@
 import datetime as dt
 
 from gusset.app.task_panel import revert_entries, task_parts, when_text
+from gusset.app.task_report import task_card_html
 
 NOW = dt.datetime(2026, 11, 30, 15, 0, tzinfo=dt.timezone(dt.timedelta(hours=-8)))
 
@@ -30,3 +31,23 @@ def test_task_parts_and_revert_rows():
              {"id": 5, "kind": "revert", "applied": False, "info": {"revert_to": "T-2"}, "files": []}]
     (row,) = revert_entries(steps)
     assert row["id"] == "step-4" and row["title"] == "Reverted to T-1" and row["parts"] == ["bracket"]
+
+
+def test_new_part_report_keeps_errors_not_comparison_chrome(tmp_path):
+    part = {
+        "name": "imported", "status": "added",
+        "after": {"ok": True, "tag": "TUBE", "dfm": {"errors": 1, "warnings": 0}},
+        "diff": {"after": "imported.brep", "added": "delta.brep",
+                 "groups": [{"id": "G1", "pin": "?", "text": "new part"}]},
+    }
+    rev = {
+        "rev": 1, "parts": [part], "images": {"imported": {"after": "imported.png"}},
+        "checks": {"unexplained": [{"part": "imported", "text": "new part"}]},
+        "errors": [{"part": "imported", "message": "No tooling for this bend"}],
+    }
+    task = {"id": "T-1", "title": "Import STEP", "status": "proposed", "revisions": [rev]}
+    card = task_card_html(task, tmp_path, buttons=lambda _, actions: " | ".join(label for _, label in actions))
+    assert "No tooling for this bend" in card and "Cannot be approved" in card
+    assert "Approve" not in card and "Change | Reject | View additions" in card
+    assert card.count("<img ") == 1 and "View part" in card
+    assert "before" not in card and "?" not in card and "Unexplained" not in card

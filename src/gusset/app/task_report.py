@@ -16,6 +16,7 @@ from typing import Any
 
 from PySide6.QtCore import QUrl
 
+from ..taskdiff import additions_only
 from .theme import ACCENT, ACCENT_TINT, BORDER_SOFT, ERROR, MUTE, OK, ON_ACCENT, WARN
 
 STATUS_TEXT = {"open": "Staging…", "proposed": "Proposed", "changes": "Changes requested", "applied": "Applied",
@@ -175,6 +176,7 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
     by_number.update({c["n"]: c for e in rev["parts"] for c in e.get("changes", []) if c.get("n")})
     for e in rev["parts"]:
         a, b = e.get("before"), e.get("after")
+        new = e["status"] == "added"
         info = b or a or {}
         what = " · ".join(_esc(x) for x in (info.get("tag"), info.get("maker"), info.get("material")) if x)
         status = {"added": "new", "deleted": "removed", "modified": "changed"}[e["status"]]
@@ -182,7 +184,10 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
                    f'{" · " + what if what else ""}</span></p>')
         pics = (rev.get("images") or {}).get(e["name"], {})
         ref = f"{task['id']}/{e['name']}"
-        if pics:
+        if new:
+            if pics.get("after"):
+                out.append(f'<p>{_pic(task_dir, pics["after"], max(110, min(280, width - 40)), ref)}</p>')
+        elif pics:
             out.append('<table cellspacing="0" cellpadding="2"><tr>'
                        f'<td align="center">{_pic(task_dir, pics.get("before"), img_w, ref)}</td>'
                        f'<td align="center">{_pic(task_dir, pics.get("after"), img_w, ref)}</td></tr>'
@@ -191,7 +196,7 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
                        f'<td align="center" style="color:{MUTE}; font-size:11px">after'
                        f'{" · added in green" if (e.get("diff") or {}).get("added") else ""}</td></tr></table>')
         diff = e.get("diff") or {}
-        groups = {g["id"]: g for g in diff.get("groups", [])}
+        groups = {} if new else {g["id"]: g for g in diff.get("groups", [])}
         rows = []
         for c in e.get("changes", []):
             n += 1
@@ -207,12 +212,12 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
             if c:
                 why = f' <span style="color:{MUTE}">({_esc(c["why"])})</span>' if c.get("why") else ""
                 rows.append(f"<tr><td valign=\"top\">{_pin(num)}</td><td>{_esc(c.get('what', ''))}{why}</td></tr>")
-        for g in diff.get("groups", []):
+        for g in groups.values():
             if g.get("pin") == "?":
                 lead = "Unexplained" if e.get("changes") else "Found"
                 rows.append(f'<tr><td valign="top">{_pin("?", WARN)}</td><td style="color:{WARN}">{lead}: '
                             f'{_esc(g["text"])}</td></tr>')
-        if diff.get("error"):
+        if not new and diff.get("error"):
             rows.append(f'<tr><td></td><td style="color:{MUTE}; font-size:11px">No geometric diff: '
                         f'{_esc(diff["error"])}</td></tr>')
         if rows:
@@ -225,7 +230,7 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
             facts.append("size " + " × ".join(_num(v) for v in b["size"]) + " mm")
         facts.append(f"DFM {_dfm(b)}" + (f" (was {_dfm(a)})" if a and _dfm(a) != _dfm(b) else ""))
         if diff.get("before") or diff.get("after"):
-            facts.append(link("diff", ref, "View diff"))
+            facts.append(link("diff", ref, "View part" if new else "View diff"))
         out.append(f'<p style="color:{MUTE}; font-size:11px">' + " · ".join(facts) + "</p>")
     asm = rev.get("assembly") or {}
     ab, aa = asm.get("before"), asm.get("after")
@@ -239,6 +244,7 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
         else:
             out.append(f'<p style="color:{ERROR}">assembly.py fails: {_esc(aa.get("error"))}</p>')
     changes = {c["id"]: c for c in asm.get("changes") or []}
+    new_only = additions_only(rev)
     notes = asm.get("notes") or [{"what": w} for w in rev.get("assembly_notes") or []]
     rows = []
     for note in notes:
@@ -252,7 +258,8 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
     for c in changes.values():
         if c.get("pin") == "?":
             lead = "Unexplained" if notes else "Found"
-            rows.append(f'<tr><td valign="top">{_pin("?", WARN)}</td><td style="color:{WARN}">{lead}: '
+            badge = "" if new_only else _pin("?", WARN)
+            rows.append(f'<tr><td valign="top">{badge}</td><td style="color:{WARN}">{lead}: '
                         f'{_esc(c["text"])}</td></tr>')
     if rows:
         out.append('<table cellspacing="0" cellpadding="2">' + "".join(rows) + "</table>")
@@ -268,11 +275,16 @@ def revision_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, wid
         warn.append("Changed but not described by the agent: " + ", ".join(checks["undescribed"]))
     for c in checks.get("unmatched") or []:
         warn.append(f"The agent noted a change to {c.get('part')} ({c.get('what', '')}), but that part did not change.")
+    new_names = {e["name"] for e in rev["parts"] if e["status"] == "added"}
     for u in checks.get("unexplained") or []:
+        if u["part"] in new_names:
+            continue  # older revisions treated every feature of a new part as a change
         found = "the assembly" if u["part"] == "assembly" else "the geometric diff"
         warn.append(f"Unexplained change in {u['part']}: {u['text']}. The agent did not list it; Gusset found it "
                     f"in {found}.")
     for c in checks.get("no_change") or []:
+        if c["part"] in new_names:
+            continue
         warn.append(f"Note {c.get('n', '')} on {c['part']} ({c.get('what', '')}): no geometric change where the agent "
                     "said.")
     if checks.get("marks_open"):
@@ -344,7 +356,8 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
     if history and task.get("request_markup"):
         body.append(feedback_html(task["request_markup"], task_dir, width))
     if task.get("versions"):
-        vers = " · ".join(f"{_esc(name)} v{a or '–'} → v{b or '–'} {link('diff', task['id'] + '/' + name, 'diff')}"
+        vers = " · ".join(f"{_esc(name)} " + (f"v{a} → v{b or '–'}" if a else f"v{b}") + " "
+                          + link("diff", task["id"] + "/" + name, "diff" if a else "view")
                           for name, (a, b) in task["versions"].items())
         body.append(f'<p style="font-size:11px"><b>Versions</b>: {vers}</p>')
     if rev is None:
@@ -376,7 +389,7 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
                 actions.append(("approve", "Approve"))
             actions += [("changes", "Change"), ("reject", "Reject")]
     if rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
-        actions.append(("taskdiff", "Diff"))
+        actions.append(("taskdiff", "View additions" if additions_only(rev) else "Diff"))
     if status in ("open", "proposed", "changes"):
         actions.append(("preview", "Preview"))
     elif status == "applied":

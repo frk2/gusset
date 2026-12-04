@@ -1,8 +1,9 @@
 # How parts look in the viewer: physically based finishes (base colour, metalness, roughness).
 #
 # The viewer shades every body with OCCT's PBR model, lit by a studio environment (see
-# app/look.py). A made part takes the finish of its material (`[material]` by canonical name,
-# else `[family]` by the material's family from materials.toml); a bought part takes the finish
+# app/look.py). A made part takes the finish of its process and material family (`[process.<kind>]`,
+# a casting), else of its material (`[material]` by canonical name, else `[family]` by the material's
+# family from materials.toml); a bought part takes the finish
 # of its catalog family (`[catalog]` by family id, else by the family's category); anything else
 # (an imported STEP, a material no data lists) takes `default`. A mock part (its source not decided
 # yet) takes `mock`: a flat, slightly see-through slate, so nobody takes it for a real part.
@@ -70,6 +71,16 @@ color = [0.035, 0.035, 0.04]
 metallic = 0.0
 roughness = 0.45
 
+[finish.cast_aluminum]  # an aluminum casting: as cast or bead blasted, matte
+color = [0.84, 0.85, 0.85]
+metallic = 1.0
+roughness = 0.62
+
+[finish.cast_steel]  # a steel or stainless casting: as cast or bead blasted, matte
+color = [0.58, 0.58, 0.57]
+metallic = 1.0
+roughness = 0.58
+
 [finish.plastic]  # a printed or moulded part
 color = [0.80, 0.42, 0.10]
 metallic = 0.0
@@ -104,6 +115,12 @@ plastic = "plastic"
 # Canonical material name -> finish, over its family's.
 [material]
 Delrin = "delrin"
+
+# A process's finish by material family, over the two above: a casting is matte whatever its alloy.
+[process.cast]
+aluminum = "cast_aluminum"
+steel = "cast_steel"
+stainless = "cast_steel"
 
 # Catalog family id or category (catalog.toml) -> finish. A family id wins over its category.
 [catalog]

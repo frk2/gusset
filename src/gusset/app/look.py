@@ -66,13 +66,17 @@ def finishes() -> dict[str, dict[str, Any]]:
 
 
 def finish_name(provenance: dict[str, Any] | None) -> str:
-    """The finish a body with this provenance gets (see appearance.toml)."""
+    """The finish a body with this provenance gets (see appearance.toml): by process and family (a casting),
+    by material, by family, by catalog family, else the default."""
     look = data.load("appearance")
     prov = provenance or {}
     if prov.get("kind") == "mock":
         return look.get("mock", look["default"])
     if prov.get("material"):
         canonical, info = data.material(str(prov["material"]))
+        by_process = look.get("process", {}).get(str(prov.get("process") or ""), {})
+        if info.get("family") in by_process:
+            return by_process[info["family"]]
         if canonical in look.get("material", {}):
             return look["material"][canonical]
         fam = info.get("family")

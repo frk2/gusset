@@ -45,6 +45,23 @@ def test_api_key_is_never_passed(monkeypatch):
     assert "ANTHROPIC_API_KEY" not in cli.cli_env()
 
 
+def test_skill_processes_carry_their_builder_and_rules():
+    """A process whose details live in a skill (the system prompt is near Windows' command line limit): the prompt
+    names the skill and the header; the skill has the prompt's example and every rule of the process."""
+    from gusset.agent.prompt import EXAMPLES, SKILL_PROCESSES
+    from gusset.processes.rules import rules_for
+
+    for kind, name in SKILL_PROCESSES.items():
+        skill = (cli.PLUGIN_DIR / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        assert skill.startswith(f"---\nname: {name}\n")
+        assert f"gusset:{name}" in cli.SYSTEM_PROMPT and EXAMPLES[kind].splitlines()[2] in cli.SYSTEM_PROMPT
+        assert EXAMPLES[kind].strip() in skill
+        for rule in rules_for(kind):
+            if rule.process == kind:
+                assert f"{rule.id} ({rule.severity})" in skill
+                assert f"{rule.id} ({rule.severity})" not in cli.SYSTEM_PROMPT
+
+
 def test_turn_args_restrict_tools(tmp_path):
     args = cli.turn_args(tmp_path / "mcp.json", "sess")
     t = args.index("--tools")  # no built-in tool but Skill (Gusset's skills) and WebSearch (a maker's site)

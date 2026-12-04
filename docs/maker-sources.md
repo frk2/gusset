@@ -1,4 +1,4 @@
-# Fabworks and TraceFrame sources
+# Maker sources
 
 Public sources checked on **2026-12-03**. No account, upload, or order was used.
 
@@ -38,3 +38,33 @@ Public sources checked on **2026-12-03**. No account, upload, or order was used.
   radius and 2° minimum sliding-wall draft relative to the pull direction. No general finished-part tolerance
   or fixed cured laminate thickness table was published in the guides. Gusset lists the applicable materials
   and process for reference without applying those limits to sheet metal, printing or another builder.
+
+## Digital Metal
+
+Public pages read on **2026-12-03**. No account, API key, upload or order was used. Digital Metal, Inc. serves the
+same site at digitalmetal.io and digicastmetal.com.
+
+- The [homepage](https://www.digitalmetal.io/) gives the San Francisco and Austin footer, ceramic-shell
+  investment casting from 3D-printed patterns, instant quotes with no account and no tooling fee, from one piece,
+  5–7 business days, raw or sandblasted. Its technical specifications list a 300 × 195 × 290 mm envelope, a 30 mm
+  smallest part (longest side), 2 mm minimum and 8 mm maximum wall, 0.8 mm minimum fillet and ±0.1 mm per cm as
+  cast. STEP, glTF and GLB are accepted up to 25 MB.
+- The [FAQ](https://www.digitalmetal.io/resources/faq) confirms the 2 mm wall, 30 mm minimum size, ±0.1 mm per cm,
+  Ra 3.2 µm as cast, no draft needed, pricing by volume, surface area, alloy and quantity, Stripe payment, and
+  shipping options at checkout.
+- The [DFM guide](https://www.digitalmetal.io/resources/dfm) gives every wall ≥ 2.0 mm, internal corners
+  r ≥ 0.5 t (0.3 mm absolute), through holes and slots: below 1.5 mm machined, from 3 mm cast reliably; blind depth
+  / width ≤ 1.5 recommended and 2.0 at most; channels ≥ 4 mm; enclosed voids need two drain holes of at least
+  Ø6 mm; L / W ≤ 8 : 1; shrink +1.5–2.5 % on the pattern. Gusset uses the homepage's 0.8 mm fillet, the stricter
+  of the two.
+- **Alloys disagree.** The homepage lists 17-4 stainless, 304 stainless, 4140 steel and A356 aluminum. The FAQ and
+  the [terms](https://www.digitalmetal.io/terms) (updated 12/3/2026) list A356 and 316L. Gusset offers all five
+  (the user's choice, 2026-12-03) and the quote page has the final say. The materials page loads its list only
+  through the API.
+- [Post-processing](https://www.digitalmetal.io/resources/post-processing) lists gate removal, heat treatment,
+  CNC machining, polishing, bead blasting, tumbling, powder coat, plating, passivation and CMM inspection.
+- The [API](https://www.digitalmetal.io/resources/api) (quoting and DFM) and the
+  [MCP server](https://www.digitalmetal.io/resources/mcp) need a `dm_live_…` key from an account. Gusset does
+  not integrate them: the Get quote button exports STEP for its [quote page](https://www.digitalmetal.io/quote).
+- `robots.txt`, `llms.txt` and `sitemap.xml` return 404. The terms say nothing about automated access. Gusset
+  downloads nothing from the site: its limits are Gusset's curated data in `makers.toml`.

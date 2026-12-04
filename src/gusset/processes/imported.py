@@ -10,7 +10,7 @@ taken from the part file's folder, then from the project's ``parts/``), converts
 caches it with the project's STEP cache. The file must hold one solid. The returned builder is the
 process's own builder with the file's shape as its geometry, so the provenance, maker, DFM, exports
 and quotes work as for a part designed in Gusset; the geometry is fixed (the builder's operations
-raise). Sheet metal, tube, printed, machined and turned parts can be imported.
+raise). Sheet metal, tube, printed, machined, turned and cast parts can be imported.
 
 DFM works from the geometry, since the file has no feature history:
 
@@ -31,6 +31,7 @@ DFM works from the geometry, since the file has no feature history:
   is moved so that axis is Z with its low end at z = 0, and its half-section is cut from it, so the
   bar, length, slenderness and internal access checks and the drawing run as for a designed part.
 * **printed** - the solid is the file's; orientation and settings work as usual.
+* **cast** - the solid is the file's, at its finished size; every casting rule runs on it.
 """
 
 from __future__ import annotations
@@ -892,9 +893,29 @@ class ImportedPrintedBuilder(ImportedMixin, PrintedBuilder):
 
 ImportedPrintedBuilder.solid = _fixed("solid")
 
+
+# ----------------------------------------------------------------------------- cast
+
+from .cast import CastBuilder  # noqa: E402
+
+
+class ImportedCastBuilder(ImportedMixin, CastBuilder):
+    """A cast part from a STEP file: ``PART.imported("housing.step")``, at its finished size."""
+
+    def __init__(self, part, shape, source: dict[str, Any]):
+        super().__init__(part)
+        self.source = source
+        self._solid = shape
+
+    def summary(self) -> dict[str, Any]:
+        return {**super().summary(), "imported": self._imported_info()}
+
+
+ImportedCastBuilder.solid = _fixed("solid")
+
 IMPORT_BUILDERS = {cls.process_cls.kind: cls for cls in (
     ImportedSheetMetalBuilder, ImportedTubeBuilder, ImportedMachinedBuilder,
-    ImportedTurnedBuilder, ImportedPrintedBuilder,
+    ImportedTurnedBuilder, ImportedPrintedBuilder, ImportedCastBuilder,
 )}
 
 

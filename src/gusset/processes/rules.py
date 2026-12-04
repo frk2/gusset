@@ -16,7 +16,7 @@ SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}
 @dataclass(frozen=True)
 class Rule:
     id: str
-    process: str  # sheet_metal | tube | machined | turned | printed | common
+    process: str  # sheet_metal | tube | machined | turned | printed | cast | common
     title: str
     severity: str  # the highest severity the rule reports
     check: str  # what it checks, for the agent and the DFM panel
@@ -133,6 +133,26 @@ _RULES = [
          "The part in its print orientation fits the printer's build volume."),
     Rule("printed.hole_compensation", "printed", "Hole compensation", "info",
          "Notes how holes print: vertical holes come out undersize, horizontal holes print oval."),
+    # cast (investment)
+    Rule("cast.min_wall", "cast", "Minimum wall", "error",
+         "Walls are at least the maker's minimum (Digital Metal 2 mm), or the metal does not fill them."),
+    Rule("cast.max_wall", "cast", "Thick section", "warning",
+         "No section is thicker than the maker's maximum wall (Digital Metal 8 mm): a thick section shrinks "
+         "and leaves porosity; core it out or blend it into thinner walls."),
+    Rule("cast.fillet", "cast", "Internal fillet", "error",
+         "Internal corners have a fillet of at least the maker's minimum radius (Digital Metal 0.8 mm); a sharp "
+         "internal corner cracks or tears as the metal cools."),
+    Rule("cast.hole", "cast", "Cast holes", "error",
+         "Through holes are at least the width cast reliably (3 mm; narrower ones are drilled after casting, a "
+         "warning) and blind holes are at most 2 x their width deep (1.5 x recommended)."),
+    Rule("cast.enclosed_void", "cast", "No enclosed void", "error",
+         "The part has no void sealed inside it: the shell and core cannot be removed from one."),
+    Rule("cast.aspect", "cast", "Length to width", "warning",
+         "The part's length is at most the maker's ratio (8 : 1) to its width (its box's two longest sides); a "
+         "long thin casting warps."),
+    Rule("cast.tolerance", "cast", "As-cast tolerance", "info",
+         "Notes how a part's holes come out as cast (+/-0.1 mm per 10 mm, Ra 3.2 um, the shrink the maker allows "
+         "for): ream bores and fits and tap threads after casting."),
 ]
 
 RULES: dict[str, Rule] = {r.id: r for r in _RULES}

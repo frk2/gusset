@@ -374,7 +374,7 @@ def fastener_options(support: dict[str, Any], supported: list[dict[str, Any]]) -
                                     "min_edge": nut[1]["min_edge"], "min_sheet": nut[1]["min_sheet"]}
             else:
                 entry["support"] = {"kind": "clearance", "note": f"no {size} PEM nut for {t:g} mm sheet"}
-        elif process in ("machined", "turned"):
+        elif process in ("machined", "turned", "cast"):  # a casting is drilled and tapped after casting
             th = data.thread(size)
             entry["support"] = {"kind": "tapped", "thread": size, "tap_drill": (th or {}).get("tap_drill")}
         elif process == "printed":

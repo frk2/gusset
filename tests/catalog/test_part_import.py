@@ -50,6 +50,21 @@ def test_sheet_part_from_step(service, step_files):
     assert "sheet_bracket" not in (root / "assembly.py").read_text(encoding="utf-8")
 
 
+def test_cast_part_from_step(service, tmp_path):
+    from build123d import Box, Pos, export_step
+
+    path = tmp_path / "cast_foot.step"
+    export_step(Box(50, 30, 6) + Pos(0, 0, 8) * Box(50, 4, 10), str(path))  # a rib on a foot: sharp corners
+    out = service.import_part_step(str(path), "investment casting", maker="digitalmetal")
+    assert out["process"] == "cast" and out["part"] == "cast_foot"
+    code = (service.root / "parts" / "cast_foot.py").read_text(encoding="utf-8")
+    assert 'PART = made(by="digitalmetal", process=Cast(material="A356"),' in code
+    assert 'PART.imported("cast_foot.step")' in code
+    assert {f["rule"] for f in out["dfm"]} >= {"cast.fillet"}
+    service.undo()
+    assert not (service.root / "parts" / "cast_foot.py").exists()
+
+
 def test_turned_and_machined_defaults(service, step_files):
     pin = service.import_part_step(str(step_files["turned_pin"]), "turning", maker="homegrown", material="6061-T6",
                                    name="pin")

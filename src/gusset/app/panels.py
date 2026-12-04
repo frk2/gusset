@@ -99,6 +99,8 @@ def _made_process_detail(prov: dict[str, Any]) -> str:
         return f"{mat} · Ø{prov.get('bar_diameter')} bar"
     if process == "printed":
         return f"{mat} · {prov.get('technology')} · {prov.get('layer_height')} mm layers"
+    if process == "cast":
+        return f"{mat} · investment cast"
     return mat
 
 
@@ -469,6 +471,10 @@ def _process_facts(prov: dict[str, Any], info: dict[str, Any]) -> str:
         up = ", ".join(f"{v:g}" for v in info.get("build_direction", []))
         return (f"build direction ({up}) · {size} mm on {info.get('printer', '')} · "
                 f"supports {'on' if info.get('supports') else 'off'}")
+    if kind == "cast":
+        size = " × ".join(f"{v:g}" for v in info.get("size", []))
+        return (f"{size} mm · {info.get('mass_g', 0):g} g · as cast ±{info.get('tolerance', 0):g} mm · "
+                f"Ra {info.get('surface_ra', 0):g} µm")
     return ""
 
 

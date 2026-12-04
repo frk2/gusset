@@ -27,7 +27,7 @@ def test_mock_header():
     with pytest.raises(ProvenanceError, match="description"):
         mock("")
     with pytest.raises(ProvenanceError, match="becomes"):
-        mock("a pump", becomes="cast")
+        mock("a pump", becomes="forged")
     with pytest.raises(ProvenanceError, match="mass"):
         mock("a pump", mass=-1)
     # no maker: a mock is the one part without made(by=...)

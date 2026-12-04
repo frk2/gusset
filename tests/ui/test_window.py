@@ -93,8 +93,8 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
 
 def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli):
     w = open_window(qtbot, demo_project)
-    expect = {"base_plate": "MACHINED", "bracket": "SHEET", "handle": "TUBE", "knob": "PRINTED", "shaft": "TURNED",
-              "bearing": "BOUGHT", "screw_1": "BOUGHT"}
+    expect = {"base_plate": "MACHINED", "bracket": "SHEET", "clevis": "CAST", "handle": "TUBE", "knob": "PRINTED",
+              "shaft": "TURNED", "bearing": "BOUGHT", "screw_1": "BOUGHT"}
     for name, tag in expect.items():
         assert tag in w.tree.tag_of(name), name
     assert "catalog · 6000-2RS · order: McMaster &quot;6000-2RS&quot;" in w.tree.instance_text("bearing")

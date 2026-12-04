@@ -24,7 +24,7 @@ def service(kernel, demo_project):
 def test_makers_lists_makers_and_project_settings(service):
     out = service.makers()
     assert [m["id"] for m in out["makers"]] == [
-        "oshcut", "rmfg", "sendcutsend", "jlccnc", "jlc3dp", "fabworks", "traceframe", "homegrown",
+        "oshcut", "rmfg", "sendcutsend", "jlccnc", "jlc3dp", "fabworks", "traceframe", "digitalmetal", "homegrown",
     ]
     hg = next(m for m in out["makers"] if m["id"] == "homegrown")
     assert hg["shop"] == "project" and {m["id"] for m in hg["machines"]} == {"bridgeport", "tormach", "lathe", "voron"}
@@ -34,7 +34,8 @@ def test_makers_lists_makers_and_project_settings(service):
 def test_every_demo_part_names_its_maker(service):
     parts = {p["name"]: p["provenance"] for p in service.list_project()["parts"]}
     assert {n: p["maker"] for n, p in parts.items()} == {
-        "base_plate": "jlccnc", "bracket": "oshcut", "handle": "oshcut", "knob": "homegrown", "shaft": "homegrown"}
+        "base_plate": "jlccnc", "bracket": "oshcut", "clevis": "digitalmetal", "handle": "oshcut", "knob": "homegrown",
+        "shaft": "homegrown"}
 
 
 def test_compare_makers_builds_the_part_at_every_maker(service, demo_project, evidence_dir):

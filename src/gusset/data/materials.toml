@@ -35,7 +35,7 @@ stock = ["Aluminum 7075 T6"]
 [material."304 stainless"]
 family = "stainless"
 aliases = ["304", "ss304", "304ss", "stainless 304", "304 stainless steel", "304-2b"]
-processes = ["sheet_metal", "tube", "machined", "turned"]
+processes = ["sheet_metal", "tube", "machined", "turned", "cast"]
 stock = ["Stainless Steel 304, #2B finish", "Stainless Steel 304, #4 finish, with top film",
          "Stainless Steel 304, #1 finish", "Stainless Steel 304, #8 finish, with top film",
          "Stainless Steel 304, mechanical", "Stainless Steel 304, ornamental"]
@@ -47,15 +47,26 @@ processes = ["machined", "turned"]
 
 [material."316 stainless"]
 family = "stainless"
-aliases = ["316", "316l", "ss316", "stainless 316"]
-processes = ["sheet_metal", "machined", "turned"]
+aliases = ["316", "316l", "ss316", "stainless 316", "316l stainless"]
+processes = ["sheet_metal", "machined", "turned", "cast"]
 stock = ["Stainless Steel 316, #2B finish", "Stainless Steel 316, #1 finish"]
+
+[material."17-4 PH stainless"]
+family = "stainless"
+aliases = ["17-4", "17-4ph", "17-4 ph", "ss17-4", "630", "17-4 stainless"]
+processes = ["cast"]
 
 [material."1008 CRS"]
 family = "steel"
 aliases = ["crs", "cold rolled steel", "mild steel", "1008", "steel"]
 processes = ["sheet_metal"]
 stock = ["Steel, A1008, CR"]
+
+[material."A356"]
+family = "aluminum"
+aliases = ["a356.0", "a356-t6", "aluminum a356", "aluminium a356", "a356 aluminum", "a356 aluminium",
+           "a356 aluminum alloy"]
+processes = ["cast"]
 
 [material."6063-T52"]
 family = "aluminum"
@@ -74,6 +85,11 @@ family = "steel"
 aliases = ["4130", "chromoly", "4130 chromoly", "chromoly steel", "4130 chromoly steel"]
 processes = ["sheet_metal", "tube", "machined", "turned"]
 stock = ["Steel, 4130, annealed", "Steel, 4130, cold drawn"]
+
+[material."4140 steel"]
+family = "steel"
+aliases = ["4140", "aisi 4140", "4140 alloy steel"]
+processes = ["cast"]
 
 [material."A500 steel"]
 family = "steel"

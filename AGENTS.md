@@ -53,13 +53,13 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 
 ```
 src/gusset/
-  provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed, mock(), component.toml schema
+  provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed/Cast, mock(), component.toml schema
   mocks.py          mock parts (source not decided): new_mock at attach points, mocks, lock_mock to a component
-  processes/        builders per process (sheet, tube, machined, turned, printed), DFM rules, data loader, made
+  processes/        builders per process (sheet, tube, machined, turned, printed, cast), DFM rules, data loader, made
                     parts from a STEP file (imported.py: PART.imported, DFM on the file's geometry)
   data/             DFM limits: materials, makers (makers.toml), JLCCNC's curated sheet limits (jlccnc.toml; no
                     maker's stock ships), Homegrown machine templates (machines.toml), factors, PEM, tools,
-                    threads, bars, printers; mechanics (density, E) and bridge defaults (load, processes, screws);
+                    threads, bars, printers, casting; mechanics (density, E) and bridge defaults (load, processes, screws);
                     viewer finishes (appearance.toml)
   makers/           manufacturers: the Maker interface (base.py), registry (built-ins + entry points), Homegrown
                     shops (homegrown.py), makers the user had the agent add (added.py: validate, stage in a task,
@@ -181,7 +181,7 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   (bd_warehouse sizes in the generated `catalog_index.json`), never in code; a new family needs a
   representative size in `tests/catalog/test_catalog.py`.
 - A made part's `result` comes from its process's builder (`PART.builder()`); the kernel rejects
-  anything else. Plain build123d is for inputs (sketches, profiles, a printed part's solid).
+  anything else. Plain build123d is for inputs (sketches, profiles, a printed or cast part's solid).
 - DFM limits live in `src/gusset/data/*.toml` (and a project's `materials.toml`), never as numbers in
   rule code. A new rule goes in
   `processes/rules.py` with a passing and a firing fixture in `tests/dfm/cases.py`, and fires in

@@ -27,7 +27,7 @@ def test_standalone_server_tools(demo_project):
                     "add_joint", "edit_joint", "set_joint_value", "remove", "fasten", "check_assembly",
                     "export_bom"} <= names
             listing = (await client.call_tool("list_project", {})).structured_content
-            assert len(listing["parts"]) == 5 and all(p["ok"] for p in listing["parts"])
+            assert len(listing["parts"]) == 6 and all(p["ok"] for p in listing["parts"])
             vers = (await client.call_tool("versions", {"part": "bracket"})).structured_content
             assert [(v["v"], v["label"], v["state"]) for v in vers["versions"]] == [(1, "as opened", "current")]
             edited = await client.call_tool("edit_part", {"name": "bracket", "find": "sm.hole(8.5, at=(0, 18)",

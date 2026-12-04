@@ -20,7 +20,7 @@ from typing import Any
 COLUMNS = ["item", "qty", "name", "kind", "tag", "maker", "process", "material", "stock", "vendor", "part_number",
            "generator", "order_ref", "description", "instances"]
 PROCESS_NAMES = {"sheet_metal": "sheet metal", "tube": "tube", "machined": "machined", "turned": "turned",
-                 "printed": "3D printed"}
+                 "printed": "3D printed", "cast": "cast"}
 
 
 def _g(v: Any) -> str:
@@ -43,6 +43,8 @@ def stock_text(prov: dict[str, Any]) -> str:
         return f"Ø{_g(prov.get('bar_diameter'))} mm bar"
     if process == "printed":
         return f"{prov.get('technology')} {_g(prov.get('layer_height'))} mm layers"
+    if process == "cast":
+        return "investment cast"
     return ""
 
 

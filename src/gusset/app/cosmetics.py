@@ -3,8 +3,8 @@
 The kernel builds each weld's mesh (``assembly/welds.py``) and the assembly result lists them in
 ``cosmetics``. Here each becomes three coloured triangle meshes in its component's coordinates: the bead, with
 its own roughness, and a heat-affected zone on each part, with that part's finish so its outer edge disappears
-into the part. They are never pickable, follow their component when it moves, are hidden in a diff, and the view
-bar's Cosmetics button hides them all.
+into the part. They are never pickable and follow their component when it moves. The view bar's Cosmetics
+button hides live and diff welds alike.
 """
 
 from __future__ import annotations
@@ -79,27 +79,34 @@ def colored(V: np.ndarray, N: np.ndarray, rgb: np.ndarray, closed: bool, finish:
     return ais
 
 
-def weld_presentations(spec: dict[str, Any], prov_a: dict[str, Any], prov_b: dict[str, Any]) -> list:
+def weld_presentations(spec: dict[str, Any], prov_a: dict[str, Any], prov_b: dict[str, Any], *,
+                       zones: bool = True, ghost_color: tuple[float, float, float] | None = None) -> list:
     """The bead and both heat-affected zones of a weld (``assembly.welds.build``'s entry): AIS objects in the
-    weld edge component's coordinates. ``prov_a`` is that component's provenance, ``prov_b`` the other's."""
+    weld edge component's coordinates. ``prov_a`` is that component's provenance, ``prov_b`` the other's.
+    Diffs omit the zones so their red and green faces remain readable. A removed weld in an overlay
+    is colored like other removals."""
     with np.load(Path(spec["mesh"])) as d:
         V, N, w = d["V"].astype(float), d["N"].astype(float), d["w"].astype(float)
         closed, K, ring = bool(d["closed"]), int(d["K"]), int(d["ring"])
         toe_b, toe_a = d["toe_n_b"].astype(float), d["toe_n_a"].astype(float)
+    bead = slice(K, K + ring)
+    layer = int(spec.get("layer", 0))
+    if ghost_color is not None:
+        rgb = np.broadcast_to(ghost_color, V[:, bead].shape)
+        return [colored(V[:, bead], N[:, bead], rgb, closed, {"metallic": 0.0, "roughness": 0.4}, layer)]
     cfg = data.load("welds")
     finish_a, finish_b = look.finish(prov_a), look.finish(prov_b)
     stops = cfg["tint"].get(spec.get("tint") or "", cfg["tint"][spec.get("process", "mig")])["stops"]
     rgb = ramp(w, stops, finish_b["color"], finish_a["color"])[None, :, :].repeat(len(V), 0)
-    layer = int(spec.get("layer", 0))
-    bead = slice(K, K + ring)
     out = [colored(V[:, bead], N[:, bead], rgb[:, bead], closed,
                    {"metallic": 1.0, "roughness": spec.get("roughness", 0.4)}, layer)]
+    if not zones or not K:
+        return out
     # each zone runs from the bead's toe, where it takes the part's normal, out onto the part
     nb = np.concatenate([N[:, :K], toe_b[:, None, :]], axis=1)
     na = np.concatenate([toe_a[:, None, :], N[:, K + ring:]], axis=1)
-    if K:
-        out.append(colored(V[:, :K + 1], nb, rgb[:, :K + 1], closed, finish_b, layer))
-        out.append(colored(V[:, K + ring - 1:], na, rgb[:, K + ring - 1:], closed, finish_a, layer))
+    out.append(colored(V[:, :K + 1], nb, rgb[:, :K + 1], closed, finish_b, layer))
+    out.append(colored(V[:, K + ring - 1:], na, rgb[:, K + ring - 1:], closed, finish_a, layer))
     return out
 
 

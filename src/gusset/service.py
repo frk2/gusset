@@ -133,7 +133,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
                     self.results[item["name"]] = item
                     if self.versions is not None and item["name"] in raw["parts"]:
                         try:
-                            self.versions.record(item)
+                            self.versions.record(item, self.assembly)
                         except OSError:  # a full disk: no version this time, the build still counts
                             pass
             event = {

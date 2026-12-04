@@ -54,3 +54,72 @@ CASES = [
      ARM + HINGE.format(x=-20, angle=0) + POST.format(offset="(60, 0, 0)"),
      ARM + HINGE.format(x=-20, angle=0) + POST.format(offset="(0, 0, 0)")),
 ]
+
+
+# Solid pairs that exercise the mesh cross-check even on platforms where Common does not miss.
+def coped_tube_pair():
+    """A synthetic ruled spline cope meeting a raised cylindrical pivot, in mm."""
+    from math import cos, pi, sin, sqrt
+
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+    from OCP.BRepFill import BRepFill
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism
+    from OCP.collections import HArray1_gp_Pnt
+    from OCP.GeomAPI import GeomAPI_Interpolate
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec
+
+    ax, az = 87.051, 199.696
+    length = sqrt(0.3182**2 + 0.948**2)
+    dx, dz = -0.3182 / length, -0.948 / length
+    inner, outer = 12.827, 15.875
+    pin, pout = [], []
+    for k in range(180):
+        angle = 2 * pi * k / 180
+        x, y, z = dz * cos(angle), sin(angle), -dx * cos(angle)
+        pivot_z = sqrt(outer**2 - (inner * y)**2)
+        along = (pivot_z - az - inner * z) / dz
+        for radius, points in ((inner, pin), (outer, pout)):
+            points.append(gp_Pnt(ax + along * dx + radius * x, radius * y, az + along * dz + radius * z))
+
+    def spline(points):
+        arr = HArray1_gp_Pnt(1, len(points))
+        for i, point in enumerate(points, 1):
+            arr.SetValue(i, point)
+        curve = GeomAPI_Interpolate(arr, True, 1e-9)
+        curve.Perform()
+        return BRepBuilderAPI_MakeEdge(curve.Curve()).Edge()
+
+    cope = BRepFill.Face_s(spline(pin), spline(pout))
+    stay = BRepPrimAPI_MakePrism(cope, gp_Vec(-60 * dx, 0, -60 * dz)).Shape()
+    axis = gp_Ax2(gp_Pnt(0, 0, 2), gp_Dir(1, 0, 0))
+    pivot = BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(axis, outer, 80).Shape(),
+                           BRepPrimAPI_MakeCylinder(axis, inner, 80).Shape()).Shape()
+    return stay, pivot
+
+
+def flush_contact_pair():
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+
+    return (BRepPrimAPI_MakeBox(3, 4, 5).Shape(),
+            BRepPrimAPI_MakeBox(gp_Pnt(3, 0, 0), 3, 4, 5).Shape())
+
+
+def rotated_exact_fit_pair(bore_radius=5.0):
+    from math import radians
+
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
+
+    def cylinder(z, length, radius=5.0):
+        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1)), radius, length).Shape()
+
+    rotate = gp_Trsf()
+    rotate.SetRotation(gp_Ax1(gp_Pnt(), gp_Dir(0, 0, 1)), radians(1.234))
+    pin = BRepBuilderAPI_Transform(cylinder(-5, 30), rotate, True).Shape()
+    block = BRepPrimAPI_MakeBox(gp_Pnt(-15, -15, 0), 30, 30, 20).Shape()
+    bore = BRepAlgoAPI_Cut(block, cylinder(-1, 22, bore_radius)).Shape()
+    return pin, bore

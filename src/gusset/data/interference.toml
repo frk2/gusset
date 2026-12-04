@@ -1,0 +1,8 @@
+# Assembly interference at the current pose and over motion.
+min_volume = 0.01          # mm³, ignore negligible Common and mesh volumes
+volume_precision = 1e-6   # relative error for OCCT's adaptive integration
+mesh_deflection = 0.01    # mm, absolute linear tessellation deflection
+mesh_angle = 0.05         # radians, angular tessellation deflection
+elementary_mesh_angle = 0.15  # radians, pairs of elementary surfaces, with the same linear deflection
+mesh_weld = 1e-5          # mm, join coincident tessellation vertices along face seams
+min_depth = 0.01          # mm inside BOTH exact B-reps to confirm a mesh hit

@@ -75,7 +75,7 @@ class ReportRenderer:
                 sides = [s for s in ("before", "after") if job.get(s) and Path(job[s]).is_file()]
                 if not sides:
                     continue
-                spec = {k: job.get(k) for k in ("before", "after", "added", "removed", "pins", "provenance")}
+                spec = {k: job.get(k) for k in ("before", "after", "added", "removed", "pins", "provenance", "welds")}
                 spec.update(part=job["name"], context=1.0, highlight_hidden=job.get("highlight_hidden", False))
                 if job.get("zoom") is not None:
                     out[job["name"]] = self._zoomed(core, job, spec, Path(tmp))
@@ -115,10 +115,12 @@ class ReportRenderer:
             pics[f"zoom-{i}"] = core.render_png(tmp / f"zoom-{i}.png", *ZOOM_PICTURE).read_bytes()
         return pics
 
-    def render_diff(self, spec: dict[str, Any], size: tuple[int, int] = (960, 640), view: str = "iso") -> bytes:
+    def render_diff(self, spec: dict[str, Any], size: tuple[int, int] = (960, 640), view: str = "iso", *,
+                    cosmetics: bool = True) -> bytes:
         """One picture of a part diff (``render_view(diff=...)`` without the live viewer)."""
         core = self._core()
         core.set_items([])
+        core.show_cosmetics = cosmetics
         try:
             core.set_diff(dict(spec, context=1.0), redraw=False)
             core.set_view(view, redraw=False)
@@ -127,6 +129,7 @@ class ReportRenderer:
                 return core.render_png(Path(tmp) / "diff.png", *size).read_bytes()
         finally:
             core.set_diff(None, redraw=False)
+            core.show_cosmetics = True
 
     def close(self) -> None:
         if self.widget is not None:

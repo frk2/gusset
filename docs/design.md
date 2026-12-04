@@ -284,12 +284,25 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   tree's sum minus `6 - f` per consistent loop. A component not connected to the grounded
   one is `assembly.floating` (6 free DOF, reported apart).
 - **Interference** at the current pose: every pair of placed components whose boxes
-  overlap is intersected (`BRepAlgoAPI_Common`); more than 0.01 mm³ is an error with the
-  faces of both (exact fits such as a shaft in a bearing bore give zero). **Over motion**:
+  overlap is intersected with `BRepAlgoAPI_Common` and adaptive volume integration.
+  More than 0.01 mm³ is an error with the faces of both. If the Boolean finds no
+  meaningful volume, Manifold cross-checks the overlapping solids' cached meshes.
+  Pairs made only of elementary surfaces use a looser angular deflection with
+  the same linear deflection and surface deflection checks enabled. Pairs with
+  non-elementary surfaces keep the tighter angular setting on both components.
+  A mesh volume above 0.01 mm³ counts only if a sampled point is more than 0.01 mm
+  inside both exact B-reps, measured to their boundary shells. This rejects mesh
+  slivers from flush faces or exact fits such as a shaft in a bore. A confirmed
+  cross-check reports the estimated volume and the witness depth, without Boolean
+  face references. The limits and mesh deflections live in `data/interference.toml`.
+  **Over motion**:
   for each moving joint, its subtree is posed at samples over its limits (revolute 12 per
   full turn or 13 over a partial range, linear 9, cylindrical 5 × 8, ball 5 per axis) and
-  checked against the rest; each colliding pair is one `assembly.motion_interference`
-  finding with the joint values where it hits and the worst pose.
+  checked the same way against the rest. Each colliding pair is one
+  `assembly.motion_interference` finding with the joint values where it hits and the
+  worst pose. Unchanged source shapes can reuse a cross-check at the same exact
+  relative pose. The solve's timing includes the mesh cross-check and breaks it out
+  separately as `mesh_cross_check`.
 - **fasten(screw, hole, seat=None, depth=0)**: a rigid joint from the hole's axis where it
   pierces the seat face (default: the planar face around the hole at its +z end) to the
   screw's `head` frame (underside of the head), so the screw's axis lies on the hole's and
@@ -356,9 +369,18 @@ toggle is off when the app opens. Turn it on to draw each joint's axis or frame 
 
   The viewer draws each weld as three vertex-coloured meshes: the bead with its own roughness, and each
   zone with its part's finish. They are not pickable, they move with their component, and they are hidden
-  in a diff, a flat pattern and while **Cosmetics** in the view bar is off (Ctrl+Shift+W). Cosmetics are
-  on by default, and the app remembers the setting. `python -m gusset.render --no-cosmetics` leaves them
-  out. `render_view` shows the viewport as it is.
+  in a flat pattern and while **Cosmetics** in the view bar is off (Ctrl+Shift+W). Cosmetics are on by
+  default, and the app remembers the setting. `python -m gusset.render --no-cosmetics` leaves them out.
+  `render_view` shows the viewport as it is.
+
+  Diffs keep solved weld meshes with their builds, separate from the BREPs and measurements. A task diff shows
+  welds at their saved assembly placements for the instances involved in the change. A part diff shows the
+  welds of one instance, placed relative to that part even in side-by-side mode and in standalone report
+  pictures. Diffs draw only the bead so the heat-affected zones do not cover the red and green faces.
+  Before and After use their own welds. Overlay shows the after beads in their normal finish and
+  a translucent red bead for a weld that disappeared. Zoomed option pictures use the welds solved against
+  that option's geometry. Saved comparisons from before weld snapshots were recorded have no historical
+  welds to draw.
 
 Agent tools: `list_assembly`, `joint_frames(component)`, `add_component`, `add_joint`,
 `edit_joint`, `set_joint_value`, `remove`, `fasten`, `check_assembly` and `export_bom`;

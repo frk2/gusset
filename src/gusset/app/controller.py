@@ -602,7 +602,9 @@ class AppController(QObject):
             from .task_report import ReportRenderer
 
             self.report_renderer = ReportRenderer()
-        data = self.report_renderer.render_diff(spec, (int(width), int(height)), "iso" if view == "current" else view)
+        core = self.viewer.core if self.viewer is not None else None
+        data = self.report_renderer.render_diff(spec, (int(width), int(height)), "iso" if view == "current" else view,
+                                                cosmetics=core.show_cosmetics if core is not None else True)
         changes = [{"n": g.get("pin"), "change": g.get("text")} for g in spec.get("groups", [])]
         return {"png_base64": base64.b64encode(data).decode(), "view": view, "diff": spec.get("part"),
                 "changes": changes}

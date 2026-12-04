@@ -40,11 +40,12 @@ _LOCKS_GUARD = threading.Lock()
 
 
 def _sources() -> dict[str, type[StockSource]]:
+    from .fabworks import Fabworks
     from .oshcut import OshCut
     from .rmfg import Rmfg
     from .sendcutsend import SendCutSend
 
-    return {s.maker: s for s in (OshCut, Rmfg, SendCutSend)}
+    return {s.maker: s for s in (OshCut, Rmfg, SendCutSend, Fabworks)}
 
 
 SOURCES: dict[str, type[StockSource]] = {}

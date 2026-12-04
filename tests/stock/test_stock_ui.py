@@ -58,7 +58,7 @@ def test_settings_lists_every_makers_stock_state(qtbot, maker_dir, server, monke
     assert rows["SendCutSend"][2].startswith("not downloaded (failed: cannot reach 127.0.0.1")
     assert rows["JLCCNC"] == ("https://jlccnc.com/help/article/sheet-metal-fabrication-guidelines",
                               "curated by Gusset, 2026-11-29", "curated · no download")
-    assert set(dlg.stock.buttons) == {"oshcut", "rmfg", "sendcutsend"}  # no Refresh for curated data
+    assert set(dlg.stock.buttons) == {"oshcut", "rmfg", "sendcutsend", "fabworks"}  # no Refresh for curated data
     assert dlg.stock.table.item(3, 4).text() == "no download"
     dlg.resize(1100, 420)
     qtbot.wait(50)
@@ -79,6 +79,24 @@ def test_settings_lists_every_makers_stock_state(qtbot, maker_dir, server, monke
     overview = {dlg.overview.item(i, 0).text(): dlg.overview.item(i, 4).text() for i in range(dlg.overview.rowCount())}
     assert overview["RMFG"].startswith("up to date · 20") and overview["JLCCNC"] == "curated · 2026-11-29"
     dlg.grab().save(str(evidence_dir / "ui-stock-refreshed.png"))
+
+
+def test_default_manufacturers_show_traceframe_reference_and_fabworks(qtbot, maker_dir, evidence_dir):
+    from gusset.app.maker_dialog import ManufacturerSettingsDialog
+
+    stock.refresh("fabworks")
+    dlg = ManufacturerSettingsDialog(None, controller=None)
+    qtbot.addWidget(dlg)
+    dlg.resize(1100, 420)
+    dlg.show()
+    rows = {dlg.overview.item(i, 0).text(): i for i in range(dlg.overview.rowCount())}
+    traceframe = dlg.overview.item(rows["TraceFrame"], 1)
+    assert traceframe.text() == "Composite wet layup (reference only)"
+    assert all(m in traceframe.toolTip() for m in ("carbon fiber", "E-glass", "Gurit Ampreg 30"))
+    assert dlg.overview.item(rows["Fabworks"], 1).text() == "sheet metal, tube"
+    assert _table(dlg)["Fabworks"][2] == "up to date"
+    assert "TraceFrame" not in _table(dlg)
+    dlg.grab().save(str(evidence_dir / "ui-manufacturers-fabworks-traceframe.png"))
 
 
 @pytest.mark.gl

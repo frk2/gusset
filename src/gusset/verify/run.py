@@ -29,7 +29,7 @@ Steps (each one a pytest group or a direct check):
               My library refuses a McMaster download; McMaster network code only in the API client and
               the in-app browser, which never scripts the page (a network guard and a source grep)
   makers      every maker's data loads (OSH Cut and RMFG from the test snapshots in tests/fixtures/stock,
-              JLCCNC curated; SendCutSend converted from a synthetic fixture); each maker's own tooling for
+              JLCCNC curated; TraceFrame reference only); each maker's own tooling for
               one gauge; the ranking of compare_makers; a part built at every maker in staging; set_maker as
               one undoable step; Homegrown shops (user and project); made(by=) required and checked; live
               checks, quotes and carts at OSH Cut and RMFG against local mocks (nothing sent before the user
@@ -37,7 +37,8 @@ Steps (each one a pytest group or a direct check):
               checkout); Get quote exports; no code but the stock client and live.request() reaches a maker,
               and that one refuses every host but the loopback offline
   stock       every maker's stock downloaded from a local stand-in of its public source (never the maker):
-              first download, 304 Not Modified, an unchanged source, the stale refresh on start (the age is a
+              Fabworks sheet and tube plus SendCutSend from synthetic feeds; first download, 304 Not Modified,
+              an unchanged source, the stale refresh on start (the age is a
               setting), offline and broken sources keeping the last good copy, the parsers failing loudly, the
               agent's refresh policy, the CLI, Settings ▸ Manufacturers ▸ Stock states, the Process / DFM
               panel's Refresh and the project rebuilding after the first download (no "moved" joint) with a

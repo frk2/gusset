@@ -63,9 +63,11 @@ def test_frozen_smoke(app, evidence_dir, tmp_path):
     assert checks["kernel"]["detail"]["dof"]["total"] == 1
     after = checks["stock"]["detail"]["after"]
     assert {m: s["state"] for m, s in after.items()} == {"oshcut": "up to date", "rmfg": "up to date",
-                                                         "sendcutsend": "up to date", "jlccnc": "curated"}
+                                                         "sendcutsend": "up to date", "jlccnc": "curated",
+                                                         "fabworks": "up to date"}
     assert {r["path"].split("?")[0] for r in server.requests} >= {"/api/mcp", "/docs/manufacturing-rules.txt",
-                                                                    "/sendcutsend-catalog.json"}
+                                                                    "/sendcutsend-catalog.json", "/llms/catalog.json",
+                                                                    "/llms/specs.json"}
     if (out / "catalog_demo.png").is_file():
         shutil.copy2(out / "catalog_demo.png", evidence_dir / "package-catalog_demo.png")
 

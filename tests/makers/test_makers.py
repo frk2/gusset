@@ -19,13 +19,28 @@ FIX = Path(__file__).resolve().parents[1] / "fixtures" / "makers"
 
 def test_builtin_makers():
     ms = registry.makers()
-    assert list(ms) == ["oshcut", "rmfg", "sendcutsend", "jlccnc", "jlc3dp", "homegrown"]
+    assert list(ms) == ["oshcut", "rmfg", "sendcutsend", "jlccnc", "jlc3dp", "fabworks", "traceframe", "homegrown"]
     assert ms["rmfg"].processes == ["sheet_metal", "tube"] and ms["rmfg"].limits("tube")["bending"] is False
     assert ms["jlc3dp"].processes == ["printed"] and set(ms["jlc3dp"].technologies()) == {"SLA", "MJF", "SLS", "FDM"}
     assert ms["homegrown"].kind == "homegrown" and not ms["homegrown"].strict and ms["oshcut"].strict
     assert ms["jlccnc"].duty("machined", "aluminum") == 0.9 and ms["oshcut"].duty("sheet_metal", "aluminum") is None
     assert ms["sendcutsend"].ships("CA") and not ms["rmfg"].ships("CA")
-    assert {m.id for m in registry.for_process("tube")} == {"oshcut", "rmfg", "homegrown"}
+    assert {m.id for m in registry.for_process("tube")} == {"oshcut", "rmfg", "fabworks", "homegrown"}
+
+
+def test_traceframe_reference_does_not_supply_a_gusset_process():
+    from gusset.makers.compare import evaluate
+    from gusset.provenance import ProvenanceError, SheetMetal, made
+
+    maker = registry.require("traceframe")
+    assert maker.processes == [] and maker.stock is None
+    assert maker.to_dict()["reference"]["materials"] == [
+        "3K carbon fiber cloth (200 g/m², 2×2 twill)", "E-glass cloth (100 g/m², 2×2 twill)",
+        "Gurit Ampreg 30 epoxy with Ampreg 3X Standard Hardener",
+    ]
+    assert evaluate(maker, "sheet_metal", "5052-H32")["verdict"] == "no"
+    with pytest.raises(ProvenanceError, match="does not make"):
+        made(by=maker.id, process=SheetMetal(material="5052-H32", thickness=1.6))
 
 
 def test_each_maker_has_its_own_tooling_for_one_gauge():

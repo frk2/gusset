@@ -1,0 +1,14 @@
+{
+  "generatedAt": "2026-01-01",
+  "sheetMaterials": [
+    {"material": "Aluminum", "grade": "5052-H32", "thicknessIn": 0.1, "maxPartLengthIn": 10, "maxPartWidthIn": 8},
+    {"material": "Aluminum", "grade": "6061-T6", "thicknessIn": 0.2, "maxPartLengthIn": 12, "maxPartWidthIn": 10}
+  ],
+  "tubeProfiles": [
+    {"material": "Steel", "grade": "A519", "shape": "round", "outsideDiameterIn": 1, "wallThicknessIn": 0.1},
+    {"material": "Aluminum", "grade": "6061-T6", "shape": "box", "widthIn": 1, "heightIn": 1,
+     "wallThicknessIn": 0.1},
+    {"material": "Steel", "grade": "A513", "shape": "box", "widthIn": 1, "heightIn": 2,
+     "wallThicknessIn": 0.1, "cornerRadiusIn": 0.2}
+  ]
+}

@@ -22,7 +22,7 @@ from gusset.processes import data
 from tests.conftest import STOCK_FIXTURES
 from tests.fixtures.stock_server import SOURCES, StockServer, closed_port
 
-DOWNLOADED = ("oshcut", "rmfg", "sendcutsend")
+DOWNLOADED = ("oshcut", "rmfg", "sendcutsend", "fabworks")
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def _age(maker: str, days: float) -> None:
 
 
 def test_first_download_of_every_maker(maker_dir, server):
-    assert [s["state"] for s in stock.statuses() if s["maker"] in DOWNLOADED] == ["not downloaded"] * 3
+    assert [s["state"] for s in stock.statuses() if s["maker"] in DOWNLOADED] == ["not downloaded"] * len(DOWNLOADED)
     assert stock.due() == list(DOWNLOADED) and stock.missing() == list(DOWNLOADED)
     out = stock.refresh_many()
     assert set(out) == set(DOWNLOADED)
@@ -107,6 +107,42 @@ def test_conditional_requests_and_unchanged_sources(maker_dir, server):
     # one of SendCutSend's two files changed: both are read again, the catalog is rewritten
     server.last_modified = "Wed, 25 Nov 2026 09:00:00 GMT"
     assert stock.refresh("sendcutsend")["result"] in ("downloaded", "unchanged")
+
+
+def test_fabworks_stock_is_available_to_materials_and_comparison(maker_dir, demo_project):
+    from gusset.makers.compare import compare
+    from gusset.service import ProjectService
+
+    out = stock.refresh("fabworks")
+    assert (out["materials"], out["sheet"], out["tube"]) == (4, 2, 3)
+    lim = data.sheet_limits("5052-H32", 2.54, "fabworks")
+    assert lim["gauge"]["tol"] == [0.1016, 0.1016]
+    assert lim["bendable"] and lim["min_radius"] == 3.81 and lim["min_flange"] == 7.62
+    assert lim["k_factor"] == 0.4 and lim["max_angle"] == 120 and lim["max_bend_length"] == 228.6
+    assert lim["min_hole"] == 1.27 and lim["max_blank"] == (254.0, 203.2)
+    assert "hole_to_bend" not in lim["gauge"]
+    assert not data.sheet_limits("6061-T6", 5.08, "fabworks")["bendable"]
+    assert data.tube_stock("6061", "square", 25.4, 2.54, "fabworks")["row"]["bends"] == []
+    rect = data.tube_stock("A513", "rectangular", [50.8, 25.4], 2.54, "fabworks")["row"]
+    assert rect["corner_radius"] == 5.08 and "max_length" not in rect
+    svc = ProjectService(demo_project, kernel=None)
+    offered = svc.materials(process="tube", maker="fabworks")["materials"]
+    assert {m["name"] for m in offered} == {"6061-T6", "A513 steel", "A519 steel"}
+    [row] = compare("tube", "A519", allowed=["fabworks"], profile="round", size=25.4, wall=2.54)
+    assert row["verdict"] == "check" and "straight tube only (no bending)" in row["notes"]
+
+
+def test_fabworks_refreshes_both_feeds_if_only_one_changed(maker_dir, server):
+    stock.refresh("fabworks")
+    assert stock.refresh("fabworks")["result"] == "not modified"
+    path = "/llms/specs.json"
+    before = server.fabworks[path]
+    server.fabworks[path] = before.replace(b'0.15', b'0.16')
+    server.fabworks_etags[path] = '"rev-2"'
+    server.requests.clear()
+    assert stock.refresh("fabworks")["changed"]
+    assert server.paths() == ["/llms/catalog.json", path, "/llms/catalog.json"]
+    assert data.sheet_limits("5052-H32", 2.54, "fabworks")["min_radius"] == 4.064
 
 
 def test_stale_stock_is_due_on_start_and_the_age_is_a_setting(maker_dir, server):
@@ -214,7 +250,8 @@ def test_cli_lists_and_refreshes(maker_dir, server, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["settings"]["max_age_days"] == 14
     assert {s["maker"]: s["state"] for s in out["makers"]} == {"oshcut": "not downloaded", "rmfg": "up to date",
-                                                               "sendcutsend": "not downloaded", "jlccnc": "curated"}
+                                                               "sendcutsend": "not downloaded", "jlccnc": "curated",
+                                                               "fabworks": "not downloaded"}
 
 
 # --------------------------------------------------------------- the project
@@ -278,7 +315,7 @@ def test_a_fresh_copy_of_the_fixtures_is_up_to_date():
     """The suite's maker data folder (conftest) holds the snapshots as if just downloaded."""
     states = {s["maker"]: s["state"] for s in stock.statuses()}
     assert states == {"oshcut": "up to date", "rmfg": "up to date", "sendcutsend": "not downloaded",
-                      "jlccnc": "curated"}
+                      "jlccnc": "curated", "fabworks": "not downloaded"}
     assert {p.name for p in STOCK_FIXTURES.glob("stock_*.toml")} == {"stock_oshcut.toml", "stock_rmfg.toml"}
 
 

@@ -1,5 +1,5 @@
 """The registered makers: Gusset's built-ins (``data/makers.toml``: OSH Cut, RMFG, SendCutSend,
-JLCCNC, JLC3DP and Homegrown), every addon a Python package declares in the ``gusset.makers``
+JLCCNC, JLC3DP, Fabworks, TraceFrame and Homegrown), every addon a Python package declares in the ``gusset.makers``
 entry point group, and the makers the user added (``added.toml`` in the maker data folder: the agent researched
 them and the user approved the task; ``gusset.makers.added``). An addon is declared e.g. in its ``pyproject.toml``::
 

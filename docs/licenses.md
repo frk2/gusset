@@ -195,6 +195,7 @@ IPython, are left out of the build where Gusset never imports them):
 | jsonschema-specifications | 2025.9.1 | MIT |
 | keyring | 25.7.0 | MIT |
 | lib3mf | 2.5.0 | BSD License |
+| manifold3d | 3.5.5 | Apache-2.0 |
 | marshmallow | 3.26.2 | MIT License |
 | matplotlib-inline | 0.2.2 | BSD-3-Clause |
 | mcp | 2.3.0 | MIT |

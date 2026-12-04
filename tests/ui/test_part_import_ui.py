@@ -264,6 +264,8 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     approve_task(qtbot, w)
     assert (plate_project / "parts" / "cut_plate.step").is_file()
     assert (plate_project / "parts" / "pivot_pin.step").is_file()
+    qtbot.waitUntil(lambda: w.agent.current == "", timeout=10000)
+    w.open_conversation(task["id"])
     qtbot.waitUntil(lambda: "cut_plate v1" in chat_text(w), timeout=10000)
     assert "v– →" not in chat_text(w)
     w.close()

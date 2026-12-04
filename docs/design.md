@@ -356,9 +356,18 @@ toggle is off when the app opens. Turn it on to draw each joint's axis or frame 
 
   The viewer draws each weld as three vertex-coloured meshes: the bead with its own roughness, and each
   zone with its part's finish. They are not pickable, they move with their component, and they are hidden
-  in a diff, a flat pattern and while **Cosmetics** in the view bar is off (Ctrl+Shift+W). Cosmetics are
-  on by default, and the app remembers the setting. `python -m gusset.render --no-cosmetics` leaves them
-  out. `render_view` shows the viewport as it is.
+  in a flat pattern and while **Cosmetics** in the view bar is off (Ctrl+Shift+W). Cosmetics are on by
+  default, and the app remembers the setting. `python -m gusset.render --no-cosmetics` leaves them out.
+  `render_view` shows the viewport as it is.
+
+  Diffs keep solved weld meshes with their builds, separate from the BREPs and measurements. A task diff shows
+  welds at their saved assembly placements for the instances involved in the change. A part diff shows the
+  welds of one instance, placed relative to that part even in side-by-side mode and in standalone report
+  pictures. Diffs draw only the bead so the heat-affected zones do not cover the red and green faces.
+  Before and After use their own welds. Overlay shows the after beads in their normal finish and
+  a translucent red bead for a weld that disappeared. Zoomed option pictures use the welds solved against
+  that option's geometry. Saved comparisons from before weld snapshots were recorded have no historical
+  welds to draw.
 
 Agent tools: `list_assembly`, `joint_frames(component)`, `add_component`, `add_joint`,
 `edit_joint`, `set_joint_value`, `remove`, `fasten`, `check_assembly` and `export_bom`;

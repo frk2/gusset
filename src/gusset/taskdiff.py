@@ -17,6 +17,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .cosmeticdiff import weld_paths
+
 MOVE_MM = 0.01  # an instance whose origin moved less than this, and turned less than MOVE_DEG, did not move
 MOVE_DEG = 0.05
 GHOST_MM = 0.5  # a moved instance's old place is drawn only when its centre moved at least this far
@@ -420,6 +422,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
     title = f"{task['id']} rev {r['rev']}"
     return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies,
             "additions_only": new_only,
+            "welds": weld_paths(task_dir, r.get("welds")),
             "pins": list(assembly_pins.values()),
             "hide": sorted(hide), "hide_sources": sorted(hide_sources), "groups": groups, "parts": parts}
 

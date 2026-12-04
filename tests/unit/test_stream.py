@@ -66,3 +66,11 @@ def test_step_import_prompt_keeps_the_baseline_but_delegates_staged_changes():
     assert "without waiting for me to select an option" in msg
     assert "Keep the original STEP unchanged" in msg and "a note and a why per change" in msg
     assert "PART.imported(path, modify=fn)" in SYSTEM_PROMPT
+
+
+def test_step_import_keeps_option_cards_with_alternatives_to_editing_geometry():
+    msg = compose_step_import(Path("part.step"))
+    assert "one show_part_options card per part that needs a decision" in msg
+    assert "viable no-geometry options (another maker, material, process or setup)" in msg
+    assert "Keep as drawn with its original code" in msg and "what errors, if any, it leaves" in msg
+    assert "Recommend a no-geometry option when" in SYSTEM_PROMPT

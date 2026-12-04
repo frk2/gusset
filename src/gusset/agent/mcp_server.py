@@ -40,8 +40,10 @@ INSTRUCTIONS = (
     "inspect_step_parts and import_step_parts (or import_part_step for one solid). Keep the saved STEP unchanged "
     "as the baseline. In your task you can stage any changes you recommend, including geometry edits, without "
     "a user option click. Use preview_staged to show the current staged model before submitting it for review. "
-    "Show what changed and why on part cards (show_part_options; "
-    "show_ready_parts for the parts that need no change). Catalogs (catalogs, catalog_save, catalog_remove: the user's own, kept in their folder) "
+    "Keep part cards (show_part_options) with any viable alternatives that preserve the shape. If a card "
+    "offers a geometry change, show the as-drawn choice too and explain any blockers it leaves. Use "
+    "show_ready_parts for parts that need no change or decision. Catalogs (catalogs, catalog_save, catalog_remove: "
+    "the user's own, kept in their folder) "
     "include agentic ones such as McMaster-Carr, searched by catalog_search(catalog=...) with a background browser "
     "agent; vendors (McMaster-Carr, addons): vendor_lookup and vendor_fetch_cad through a configured vendor API, "
     "vendor_browse opens a vendor's page in Gusset's browser for the user. Never fetch a vendor's site yourself "
@@ -529,15 +531,17 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def show_part_options(part: str, options: list[dict[str, Any]], problem: str = "") -> dict[str, Any]:
-        """Show the user one card in your conversation for a changed part: the reason to change it (problem;
+        """Show the user one card in your conversation for a part that needs a choice: the problem (if any;
         Gusset adds any as-drawn DFM errors) and the recommended edit and alternatives.
         options: [{"label": "<short choice>", "what": "<the change, with numbers>", "why": "<one line>",
         "code": "<the whole part file for this option; omit for the part as staged now>"}]. Gusset builds every
         option in a scratch copy (nothing is staged), runs its DFM and renders it before and after against the part
         as drawn; the user can open each option's diff in the viewport. Stage the option you recommend (edit_part)
-        before calling this, so it shows as staged. Use one card per part that needs changes, for any change: a
-        geometry edit, another material or maker, another process. Calling it again for the part replaces its
-        card. Returns each option's build, DFM and the changes Gusset measured."""
+        before calling this, so it shows as staged. Include viable alternatives that leave the shape unchanged
+        (e.g. another material, maker, process or setup). If you offer a geometry change for a STEP import,
+        include Keep as drawn with its original code and say whether it leaves blockers. Omitting code uses
+        the staged version, not the original. Calling this again replaces the card. Returns each option's
+        build, DFM and the changes Gusset measured."""
         return call("show_part_options", part=part, options=options, problem=problem)
 
     @server.tool(structured_output=True)

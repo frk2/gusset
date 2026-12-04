@@ -537,6 +537,10 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   fillet (with an extra setup when one is needed) as an option's code. The agent tries code it is unsure of with
   the read-only `try_part(part, code)` (built in a scratch overlay: the build error, DFM and size; nothing staged)
   and never stages an edit only to test an idea or explore an API: every `edit_part` is a step the user reviews.
+  Staging the recommendation never replaces the options card. A geometry repair is one possible choice.
+  The card includes viable choices that do not change the shape, such as another maker, material, process
+  or setup. When a shape change is offered, the card also shows **Keep as drawn** with its original code
+  and says whether it leaves any blockers.
   Decided with Faraz on 2026-12-03, after a live swingarm import showed three probing edits and an undo. The parts that need no change share one
   **ready card** (`show_ready_parts(parts)`): each part's render, process, maker, stock row and the materials its
   maker offers for that process that fit it (the same gauge or tube section, a bar big enough;

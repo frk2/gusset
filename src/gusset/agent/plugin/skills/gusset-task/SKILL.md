@@ -27,14 +27,17 @@ brief; the user can also talk to you directly in your conversation.
 
 Show the user what you recommend for each part:
 
-- **One card per changed part** (`show_part_options(part, options, problem)`): `problem` says in one
+- **One card per part that needs a decision** (`show_part_options(part, options, problem)`): `problem` says in one
   line why you recommend a change (Gusset adds any as-drawn DFM errors). Each option is
   `{label, what, why, code}`, where `code` is the whole part file for that option (omit it for the part as staged
   now). Gusset builds every option in a scratch copy, runs DFM and shows a before/after picture against the part
   as drawn; the user can open each option's diff in the viewport. Stage the option you recommend first
-  (`edit_part`, `set_material`, `set_maker`), so the card shows it as staged, and add the other good options:
-  another fix, another material or maker. For an imported machined part with sharp inside corners,
-  `repair_options(part)` gives Gusset's verified corner repair as a part file to offer.
+  (`edit_part`, `set_material`, `set_maker`), so the card shows it as staged, and show the other viable
+  options. Look for choices that preserve the geometry, such as a different maker, material, process or setup.
+  If any option edits an imported shape, also show **Keep as drawn** with its original code and name any errors
+  that would remain. Save the original with `read_part` before editing so you can pass its code explicitly.
+  Omitting `code` means the staged shape, not the original. For an imported machined part with sharp inside
+  corners, `repair_options(part)` gives Gusset's verified corner repair as another option.
 - **One card for every part that needs no change** (`show_ready_parts(parts)`): each part's picture, process,
   maker, material and stock, and every material its maker offers that fits it.
 - When the user clicks an option, you get `use_part_option(part, option)`; a click on a material gets
@@ -85,9 +88,11 @@ their relative pose and source geometry, and check DFM and the assembly.
 Use the original import as your baseline. Then stage the changes you recommend, without waiting for a click or
 separate permission to edit the geometry. Use `PART.imported(path, modify=fn)` to work from the original solid
 in STEP coordinates (return one build123d solid), or rebuild the part with its process builder when that is
-better. Keep the original STEP unchanged either way. For each changed part show the recommendation and any other
-good options on a part card. Show the rest on one ready card. Call `preview_staged()` to show the current model,
-and propose with a note and a why per change. In chat use two or three lines pointing at the cards.
+better. Keep the original STEP unchanged either way. Before recommending a geometry repair, look for a fix
+that leaves the shape unchanged. Even after staging your recommendation, keep the part's option card with
+viable alternatives and the as-drawn choice if you offer a shape change. Show parts that need no change or
+decision on one ready card. Call `preview_staged()` to show the current model, and propose with a note and a
+why per change. In chat use two or three lines pointing at the cards.
 
 ## 1. Plan
 

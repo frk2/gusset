@@ -529,9 +529,10 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   why per part, and points to its cards in a short reply. For each part that cannot be made as drawn it stages the
   change it recommends (geometry, material, maker or process) and shows one **part card**
   (`show_part_options(part, options, problem)`): the problem and every option the agent offers, each a whole part
-  file that Gusset builds in an overlay of the task's sandbox, checks for DFM, diffs against the part as drawn
-  (`tasks/T-n/drawn/`, kept when the part was first staged) and renders before and after. The card marks the
-  staged option. **View diff** opens that option's diff in the viewport like a task diff; **Use A** is a shortcut
+  file that Gusset builds in an overlay of the task's sandbox, checks for DFM, diffs against the original STEP
+  solid (rebuilt from the source and STEP saved together in the sandbox's import history) and renders before
+  and after. The card marks the staged option. **View diff** opens that option's diff in the viewport like a
+  task diff; **Use A** is a shortcut
   for `use_part_option(part, option)`. For sharp machined corners `repair_options(part)` gives Gusset's verified
   fillet (with an extra setup when one is needed) as an option's code. The agent tries code it is unsure of with
   the read-only `try_part(part, code)` (built in a scratch overlay: the build error, DFM and size; nothing staged)

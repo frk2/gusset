@@ -264,13 +264,13 @@ async def made_step_import(call, prompt: str) -> str:
             options.append({"label": r["label"], "what": r["what"], "why": r["why"], "code": r["code"]})
         options.append({"label": "Keep as drawn", "what": "The STEP geometry unchanged",
                         "why": "Keeps the source CAD as it is; the DFM errors stay.", "code": drawn["source"]})
-        ok, card = await call("show_part_options", {"part": row["part"], "options": options,
-                                                    "problem": "; ".join(f["message"] for f in errors)[:300]})
-        if ok and len(options) > 1:  # stage the recommendation: the first option
-            await call("use_part_option", {"part": row["part"], "option": 0})
+        if len(options) > 1:  # stage the recommendation before showing the card, as the task agent does
+            await call("edit_part", {"name": row["part"], "code": options[0]["code"]})
             for n in notes:
                 if n["part"] == row["part"]:
                     n["what"] += "; " + options[0]["label"].lower()
+        await call("show_part_options", {"part": row["part"], "options": options,
+                                         "problem": "; ".join(f["message"] for f in errors)[:300]})
     if ready:
         await call("show_ready_parts", {"parts": ready})
     ok, proposed = await call("propose_task", {"title": prompt.splitlines()[0],

@@ -571,7 +571,8 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   the change's projected mesh, `ViewerCore.fit_change`). Changes far apart get a picture each, at most
   `zoom_pictures`, and equal changes far apart ("in 4 places") are shown by one (`partdiff.focus`); an option
   with the same shape shows the whole part. Decided with Faraz on 2026-12-04: side-by-side before and after
-  thumbnails were too small to see a change. Part cards are width-capped and separated by borders and spacing.
+  thumbnails were too small to see a change. Part cards are width-capped, with tinted headers, heavier
+  outlines and an offset edge so neighboring cards read as separate surfaces.
   A single close-up sits beside its option details when there is room, and close-ups wrap on narrow docks.
   The card marks the staged option. **View diff** opens that option's diff in the viewport like a
   task diff; **Use A** is a shortcut

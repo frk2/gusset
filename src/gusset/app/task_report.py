@@ -27,8 +27,10 @@ from .theme import (
     DIFF_REMOVED_CSS,
     ERROR,
     MUTE,
+    NOTICE_BORDER,
     OK,
     ON_ACCENT,
+    SURFACE,
     WARN,
 )
 
@@ -486,7 +488,7 @@ def _option_pictures(o: dict[str, Any], d: Path, ref: str, width: int) -> tuple[
     if not names:
         return [], ""
     # Keep separate close-ups legible instead of shrinking three into a narrow dock. Qt wraps at the spaces.
-    columns = min(len(names), max(1, width // 110))
+    columns = min(len(names), max(1, width // 104))
     thumb = min(OPTION_PREVIEW_WIDTH, max(1, (width - 4 * columns) // columns))
     return [f'<a href="task:optdiff:{_esc(ref)}">{_img(d, name, thumb)}</a>' for name in names], caption
 
@@ -498,8 +500,12 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
     d = task_dir / "cards"
     open_ = task["status"] in ("open", "proposed", "blocked", "changes")
     card_width = min(width, PART_CARD_WIDTH)
-    out = [f'<table width="{card_width}" cellspacing="0" cellpadding="8" style="margin-top:8px; '
-           f'margin-bottom:8px; border:1px solid {BORDER}; border-left:3px solid {WARN}"><tr><td>'
+    # The transcript is Qt rich text. Asymmetric cell borders draw depth without a CSS box-shadow.
+    edge = f"border-left:3px solid {NOTICE_BORDER}; border-right:5px solid {BORDER}"
+    out = [f'<table width="{card_width}" cellspacing="0" cellpadding="8" style="margin-top:10px; '
+           f'margin-bottom:10px; border-collapse:collapse"><tr>'
+           f'<td style="background:{ACCENT_TINT}; border-top:3px solid {NOTICE_BORDER}; '
+           f'border-bottom:1px solid {NOTICE_BORDER}; {edge}">'
            f'<b>{_esc(card["part"])}</b> '
            f'<span style="color:{MUTE}; font-size:11px">needs a change to be made</span>']
     if card.get("problem"):
@@ -507,13 +513,14 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
     for f in card.get("findings") or []:
         out.append(f'<br><span style="color:{ERROR}; font-size:11px">✗ {_esc(f.get("rule") or "")} · '
                    f'{_esc(f.get("message", ""))}</span>')
+    out.append(f'</td></tr><tr><td style="background:{SURFACE}; border-bottom:5px solid {BORDER}; {edge}">')
     for k, o in enumerate(card["options"]):
         ref = f"{task['id']}/{card['part']}/{k}"
         staged = o.get("staged")
         border = ACCENT if staged else BORDER_SOFT
         bg = f"background:{ACCENT_TINT}; " if staged else ""
         tag = f' <span style="color:{ACCENT}">· staged</span>' if staged else ""
-        pictures, caption = _option_pictures(o, d, ref, card_width - 32)  # both the card and option cell padding
+        pictures, caption = _option_pictures(o, d, ref, card_width - 40)  # allow for both cells' edges and padding
         lines = [x for x in (o.get("what"), o.get("why")) if x]
         if o.get("changes"):
             lines.append("measured: " + "; ".join(o["changes"][:3]))
@@ -541,7 +548,7 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
         else:
             preview = [" ".join(pictures)] if pictures else []
             cells = f'<td>{"<br>".join([heading, *details, *preview, *controls])}</td>'
-        out.append(f'<table width="100%" cellspacing="0" cellpadding="5" style="margin-top:6px; {bg}'
+        out.append(f'<table width="100%" cellspacing="0" cellpadding="5" style="margin-top:{6 if k else 0}px; {bg}'
                    f'border:1px solid {border}"><tr>{cells}</tr></table>')
     out.append("</td></tr></table>")
     return "".join(out)

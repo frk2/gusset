@@ -52,6 +52,7 @@ def test_consecutive_part_proposals(qtbot, plate_project, fake_cli, tmp_path, ev
     """Three distinct part cards in the same real conversation, each with a localized geometry change."""
     from build123d import Box
 
+    from gusset.app.theme import ACCENT_TINT, BORDER, NOTICE_BORDER
     from tests.fixtures.step_fixtures import _write
 
     w = open_window(qtbot, plate_project, count=1)
@@ -92,7 +93,13 @@ def test_consecutive_part_proposals(qtbot, plate_project, fake_cli, tmp_path, ev
         rect = doc.documentLayout().frameBoundingRect
         for card in cards:
             assert rect(card).width() < rect(header).width() - 24
-            assert card.frameFormat().border() > 0 and card.frameFormat().bottomMargin() >= 8
+            assert card.frameFormat().bottomMargin() >= 8
+            title = card.cellAt(0, 0).format().toTableCellFormat()
+            body = card.cellAt(1, 0).format().toTableCellFormat()
+            assert title.background().color().name() == ACCENT_TINT
+            assert title.topBorder() >= 3 and title.topBorderBrush().color().name() == NOTICE_BORDER
+            assert body.rightBorder() == body.bottomBorder() > title.topBorder()
+            assert body.bottomBorderBrush().color().name() == BORDER
         height = min(browser.viewport().height(), math.ceil(doc.size().height()))
         assert browser.viewport().grab(QRect(0, 0, browser.viewport().width(), height)).save(
             str(evidence_dir / "ui-consecutive-part-proposals.png"))

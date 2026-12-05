@@ -205,6 +205,7 @@ class Annotations:
         if not self.visible or hidden:
             return
         size = self._scene_size()
+        self._spots = []  # where tags are: a dimension or badge placed later keeps clear of them
         for name, item in self.items.items():
             for dname, fr in sorted((getattr(item, "datums", None) or {}).items()):
                 try:
@@ -316,7 +317,9 @@ class Annotations:
             over = 0.12 * max(hi - lo, 1.0) + 0.03 * diag
             a, b = _add(o, _mul(z, lo - over)), _add(o, _mul(z, hi + over))
             self._lines([_segment(a, b)], color, DATUM_WIDTH, Aspect_TOL_DOTDASH, instance)
-            self._tag(text, _world(item.trsf(), b), fg, bg)
+            at = _world(item.trsf(), b)
+            self._spots.append(at)
+            self._tag(text, at, fg, bg)
         elif kind == "plane":
             y = _unit(_cross(z, x))
             h = 0.16 * diag
@@ -326,13 +329,17 @@ class Annotations:
                 poly.Add(_pnt(p))
             poly.Close()
             self._lines([poly.Wire()], color, LINE_WIDTH, Aspect_TOL_DASH, instance)
-            self._tag(text, _world(item.trsf(), pts[2]), fg, bg)
+            at = _world(item.trsf(), pts[2])
+            self._spots.append(at)
+            self._tag(text, at, fg, bg)
         else:  # a point
             h = 0.03 * diag
             y = _unit(_cross(z, x))
             edges = [_segment(_add(o, _mul(d, -h)), _add(o, _mul(d, h))) for d in (x, y, z)]
             self._lines(edges, color, DATUM_WIDTH, Aspect_TOL_SOLID, instance)
-            self._tag(text, _world(item.trsf(), _add(o, _mul(_unit(_add(x, y)), h))), fg, bg)
+            at = _world(item.trsf(), _add(o, _mul(_unit(_add(x, y)), h)))
+            self._spots.append(at)
+            self._tag(text, at, fg, bg)
 
     # ---------------------------------------------------- dimensions, constraints
     def _anchor(self, anchor) -> list[float] | None:
@@ -366,7 +373,6 @@ class Annotations:
         return p
 
     def _relations(self, size: float) -> None:
-        self._spots = []
         for d in self.data.get("dimensions") or []:
             try:
                 if self._dimension(d, size):

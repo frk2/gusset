@@ -63,14 +63,15 @@ def test_live_agent_adds_datums_dimension_and_constraint(qtbot, tmp_path, eviden
                                                                      encoding="utf-8")
     (evidence_dir / "agent-live-annotations-part.py").write_text((root / "parts" / "swingarm.py").read_text("utf-8"),
                                                                  encoding="utf-8")
-    transcript = w.agent.transcript_text()
+    transcript = w.agent.transcript_text("*")  # the main agent's and the task agent's conversations
     (evidence_dir / "agent-live-annotations-transcript.txt").write_text(transcript, encoding="utf-8")
     datums = {d["name"] for d in ann["datums"]}
     assert len(datums) >= 2, ann
     dims = [d for d in ann["dimensions"] if d.get("target") == pytest.approx(420)]
     assert dims and dims[0]["status"] == "ok" and dims[0]["value"] == pytest.approx(420, abs=0.5), ann
     assert any(c["kind"] == "parallel" and c["status"] == "ok" for c in ann["constraints"]), ann
-    assert "add_dimension" in transcript and "add_constraint" in transcript
+    text = (root / "assembly.py").read_text("utf-8")
+    assert "ASSEMBLY.dimension(" in text and "ASSEMBLY.constrain(" in text  # written by add_dimension / add_constraint
     assert w.viewer.core.annotations.drawn["dimensions"] and w.viewer.core.annotations.drawn["constraints"]
     w.close()
 
@@ -109,7 +110,7 @@ def test_live_made_step_import_names_datums(qtbot, tmp_path, kernel, evidence_di
     assert parts, "nothing imported"
     code = {p.name: p.read_text(encoding="utf-8") for p in parts}
     (evidence_dir / "agent-live-import-parts.json").write_text(json.dumps(code, indent=1), encoding="utf-8")
-    (evidence_dir / "agent-live-import-transcript.txt").write_text(w.agent.transcript_text(), encoding="utf-8")
+    (evidence_dir / "agent-live-import-transcript.txt").write_text(w.agent.transcript_text("*"), encoding="utf-8")
     w.viewer.core.set_view("iso")
     qtbot.wait(500)
     capture_window(w, w.viewer, evidence_dir / "agent-live-import-datums.png")

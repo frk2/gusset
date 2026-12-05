@@ -98,7 +98,8 @@ recommendation, keep the part's option card with viable alternatives and the as-
 shape change. When the repair edits an accepted reconstruction, **Keep as drawn** keeps that reconstruction
 without the repair. Show parts that need no change or decision on one ready card. Call `preview_staged()`
 to show the current model, and propose with a note and a why per change. In chat use two or three lines
-pointing at the cards. Name each part's functional datums (see "Datums, dimensions and constraints").
+pointing at the cards. Add each part's functional datums with generic names and ask what the part is for, with
+three guesses (see "Datums, dimensions and constraints").
 
 ## Rebuild every STEP
 
@@ -151,17 +152,34 @@ that must hold.
 - **Constraints** relate two of them: `add_constraint(name, "parallel"|"perpendicular"|"coaxial"|"coincident",
   a, b)`. One that no longer holds is an error that blocks the task.
 
-When you **create a part**, name its functional datums in `DATUMS` as you write it: every axis something turns
+When you **create a part**, add its functional datums to `DATUMS` as you write it: every axis something turns
 about or slides along, every bore, shaft or pin axis, every mounting or locating plane. When you **import a STEP**
 (made parts, a rebuild, a bought component you were asked to rebuild), find the same from its geometry
 (`step_faces`: cylinder axes, the planes holes and slots sit on) and add the datums without being asked, then add a
-dimension for each defining distance between them (a pivot-to-axle length, a bolt-circle diameter) as a reference,
-or with `value` when the user gave the number. Name them for their job ("pivot", "axle", "motor_mount"), never
-"axis_1". Don't add a datum to every face: the few the design depends on.
+dimension for each defining distance between them (a centre distance, a bolt-circle diameter) as a reference, or
+with `value` when the user gave the number. Add only the few the design depends on, not a datum per face.
+
+**Names come from the part's mechanical intent, and the user confirms it.** The same two parallel axes are a
+swing arm's pivot and axle, a gearbox's input and output shafts, or a door's hinge and latch. So:
+
+- If the user already said what the part is or does ("the swingarm's pivot", "a motor mount"), name everything for
+  that job: `pivot`, `axle`, `pivot_to_axle`.
+- Otherwise, until the user confirms, use generic names by kind and number: datums `axis_1`, `axis_2`,
+  `plane_1`, `point_1`; dimensions `distance_1`, `diameter_1`, `angle_1`; constraints `parallel_1`. Stage the
+  work with these names, never with a guess.
+- Then ask, in your reply and on the part's card: what is this part for? Give **three guesses** of your own, each
+  with the names it would give ("A. A motorcycle swing arm: axis_1 = pivot, axis_2 = rear axle. B. A gate frame:
+  hinge axis and latch axis. C. A hand-truck handle: grip axis and wheel axle."), and invite the user to pick one or
+  describe it. Make the guesses different machines that fit the geometry, most likely first.
+- When the user answers, rename to match: the names in `DATUMS` (or `component_frames`), every
+  `datum(...)` that uses them in assembly.py (`edit_joint` for joints; dimensions and constraints: remove the old
+  name and add it again with the new one), and the dimensions and constraints. Propose again with one note per
+  renamed group ("Datums axis_1, axis_2 -> pivot, axle").
+- If the user does not describe it, leave the generic names.
 
 Notes: a datum added in a part file is a change of that part ("part": the part, what: "Datums pivot and axle
 axes", no `where`); a dimension or constraint is an assembly change ("part": "assembly", naming it in `what`:
-"Dimension pivot_to_axle 420 ±0.5").
+"Dimension pivot_to_axle 420 ±0.5"). A rename is a change too ("Datums axis_1, axis_2 -> pivot, axle").
 
 ## 1. Plan
 

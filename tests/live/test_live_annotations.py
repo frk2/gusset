@@ -103,19 +103,60 @@ def test_live_made_step_import_names_datums(qtbot, tmp_path, kernel, evidence_di
     _session(qtbot, w, monkeypatch)
     w.import_step_file(str(step), values={"kind": "made", "rebuild": False})
     wait_agents(qtbot, w, timeout=1800000)
+    tasks = w.controller.tasks
+    qtbot.waitUntil(lambda: not tasks.turn_active and tasks.open_id is not None
+                    and tasks.get(tasks.open_id)["status"] == "proposed", timeout=900000)
+    tid = tasks.open_id
+
+    # Nobody said what the part is for: generic names, and three guesses to confirm
+    staged = tasks.get(tid)
+    datums = _staged_datums(w, tid)
+    asked = w.agent.transcript_text(tid)
+    w.viewer.core.set_view("iso")
+    qtbot.wait(500)
+    capture_window(w, w.viewer, evidence_dir / "agent-live-import-generic.png")
+    (evidence_dir / "agent-live-import-ask.txt").write_text(asked, encoding="utf-8")
+    assert datums and all(re.fullmatch(r"(axis|plane|point)_\d+", d) for d in datums), datums
+    reply = asked.rsplit("assistant:", 1)[-1]
+    guesses = re.findall(r"(?<![A-Za-z])\**([ABC])\**[.):]\**\s", reply)
+    assert len(set(guesses)) >= 3, f"three lettered guesses expected:\n{asked[-3000:]}"
+
+    # The user says what it is: the agent renames the datums and dimensions for that job
+    w.agent.show_conversation(tid)
+    w.send_message("It's a motorcycle rear swing arm: the cross tube turns on the frame's pivot bolt and the rear "
+                   "wheel's axle goes through the two holes.")
+    wait_agents(qtbot, w, timeout=1800000)
     approve_if_open(qtbot, w, timeout=900000)
     qtbot.waitUntil(lambda: bool(w.items), timeout=120000)
     qtbot.wait(1500)
     parts = sorted((root / "parts").glob("*.py"))
     assert parts, "nothing imported"
     code = {p.name: p.read_text(encoding="utf-8") for p in parts}
-    (evidence_dir / "agent-live-import-parts.json").write_text(json.dumps(code, indent=1), encoding="utf-8")
+    (evidence_dir / "agent-live-import-parts.json").write_text(json.dumps({"code": code, "staged": staged,
+                                                                             "assembly": (root / "assembly.py").read_text("utf-8")},
+                                                                            indent=1, default=str), encoding="utf-8")
     (evidence_dir / "agent-live-import-transcript.txt").write_text(w.agent.transcript_text("*"), encoding="utf-8")
     w.viewer.core.set_view("iso")
     qtbot.wait(500)
     capture_window(w, w.viewer, evidence_dir / "agent-live-import-datums.png")
     assert any(re.search(r"^DATUMS\s*=", text, re.M) for text in code.values()), code
-    datums = [k for i in w.items.values() for k, v in (i.get("frames") or {}).items() if v.get("datum")]
-    assert len(datums) >= 2, datums
+    named = [k for i in w.items.values() for k, v in (i.get("frames") or {}).items() if v.get("datum")]
+    assert any("pivot" in n for n in named) and any("axle" in n for n in named), named
+    dims = [d["name"] for d in (w.assembly.get("annotations") or {}).get("dimensions", [])]
+    assert not any(re.fullmatch(r"distance_\d+", d) for d in dims), dims
     assert w.viewer.core.annotations.drawn["datums"]
     w.close()
+
+
+def _staged_datums(w, tid):
+    """The datum names of the task's staged parts (its preview)."""
+    import ast
+
+    root = w.controller.tasks.sandbox_root(tid)
+    names = []
+    for path in root.glob("parts/*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "DATUMS" for t in node.targets):
+                names += [k.value for k in node.value.keys if isinstance(k, ast.Constant)]
+    return names

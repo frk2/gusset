@@ -212,9 +212,10 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def new_part(name: str, code: str) -> dict[str, Any]:
         """Create parts/<name>.py and build it. The code starts with its provenance header
         `PART = made(by=<maker>, process=...)`, builds with that process's builder (`b = PART.builder()`) and
-        assigns `result = b.part()`. Name its functional datums (pivot and axle axes, bores, mounting planes) in
-        `DATUMS = {"pivot": Axis(...), "mount": Plane(...)}`: Gusset draws them in the viewport and they are joint
-        frames too. Returns build status, errors, metrics and the DFM summary (errors, warnings, info and each
+        assigns `result = b.part()`. Add its functional datums (axes it turns about, bores, mounting planes) in
+        `DATUMS = {"pivot": Axis(...), "mount": Plane(...)}`, named for their job once the user has said what the
+        part is for, else generically (axis_1, plane_1): Gusset draws them in the viewport and they are joint frames
+        too. Returns build status, errors, metrics and the DFM summary (errors, warnings, info and each
         finding)."""
         return call("new_part", name=name, code=code)
 

@@ -7,6 +7,7 @@ spline cope as its only spline face, and it must overlap the cross tube by the s
 from __future__ import annotations
 
 import math
+from importlib import metadata
 
 import pytest
 from build123d import Plane, Solid, Vector
@@ -17,6 +18,9 @@ RO, RI, RP = 15.875, 12.827, 15.875
 LEAN = math.radians(18.55)
 D = Vector(-math.sin(LEAN), 0, -math.cos(LEAN))  # down the tube, towards the cross tube (axis X at the origin)
 BASE = Vector(0, 0, 0) - D * 30.0  # a point on the tube's axis 30 mm above the cross tube's axis
+# Gusset's OCCT build (pyproject.toml) finds the exact-contact overlap; PyPI's, which a Mac without a patched wheel
+# keeps, does not.
+PATCHED = "+frk2." in metadata.version("cadquery-ocp-novtk")
 
 
 def _closed(points):
@@ -78,8 +82,7 @@ def test_the_cope_recipe_matches_an_all_spline_step():
 
 def test_the_rebuilt_cope_is_a_sound_boolean_operand():
     """Off exact contact the Boolean finds the cope's real overlap with a hollow cross tube, for any number of cope
-    points. At exact contact (the bore edge on the OD, as designed) OCCT's Common still returns nothing on this
-    geometry, also with Gusset's OCCT build: the rebuild does not fix that pose (see the known miss below)."""
+    points. Exact contact (the bore edge on the OD, as designed) is the interference check's test below."""
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 
     def overlap(n, dz):
@@ -93,15 +96,16 @@ def test_the_rebuilt_cope_is_a_sound_boolean_operand():
         assert overlap(n, -0.05) > overlap(n, -0.2) > 1.0  # mm³, and less as the cross tube moves away
 
 
-@pytest.mark.xfail(strict=True, reason="known OCCT miss: Common of this rebuilt cope at exact contact is empty, also "
-                   "with Gusset's OCCT build (a different bug from the one it fixes); when it passes, drop this mark")
+@pytest.mark.xfail(not PATCHED, strict=True, reason="PyPI's OCCT 8.0.1 misses this overlap: its Common is empty")
 def test_the_interference_check_catches_the_exact_contact_overlap():
-    """At exact contact (the bore edge on the cross tube's OD) the cope overlaps the cross tube by about 17.1 mm³,
-    but OCCT's Common returns nothing, so the interference check (OCCT's Common alone) does not report it."""
+    """At exact contact (the bore edge on the cross tube's OD) the cope overlaps the cross tube by about 17.1 mm³.
+    PyPI's OCCT does not split the section curve where it leaves the bore edge, which lies on both tubes, and its
+    Common is empty; Gusset's build (frk2/OCCT 62897471d2) finds it, with the faces of both."""
     from gusset.assembly.solve import overlap
 
     plane = Plane(origin=(-100, 0, 0), z_dir=(1, 0, 0))
     cross = Solid.make_cylinder(RP, 200, plane) - Solid.make_cylinder(RI, 200, plane)
     tube = coped_tube()
     found = overlap(tube.wrapped, cross.wrapped)
-    assert found is not None and found["volume"] == pytest.approx(17.1, abs=0.2)
+    assert found is not None and found["volume"] == pytest.approx(17.0992, abs=1e-3)
+    assert found["faces_a"] and found["faces_b"]

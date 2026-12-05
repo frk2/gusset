@@ -1,6 +1,7 @@
 """Interference is OCCT's exact Common: Gusset's OCCT build, exact fits and contacts, reused pair results."""
 
 import math
+import platform
 import sys
 from importlib import metadata
 
@@ -14,8 +15,9 @@ from gusset.assembly import solve as solver
 from gusset.geometry import indexed_map
 from tests.assembly.cases import coped_tube_pair, flush_contact_pair, half_cope_and_cylinder, rotated_exact_fit_pair
 
-# Linux x86_64 and Windows get OCCT 8.0.1 with the Boolean fix (pyproject.toml); macOS keeps PyPI's build.
-PATCHED = not sys.platform.startswith("darwin")
+# Linux x86_64, Windows and Intel macOS get OCCT 8.0.1 with the Boolean fixes (pyproject.toml); Apple silicon keeps
+# PyPI's build.
+PATCHED = not (sys.platform == "darwin" and platform.machine() == "arm64")
 
 
 def _sources(a, b):
@@ -35,12 +37,12 @@ def test_coped_tube_overlap():
     assert solver.overlap(*coped_tube_pair())["volume"] > 200
 
 
-@pytest.mark.skipif(not PATCHED, reason="no OCCT build with the Boolean fix for macOS yet")
+@pytest.mark.skipif(not PATCHED, reason="no OCCT build with the Boolean fixes for Apple silicon yet")
 def test_gusset_occt_build_has_the_boolean_fix():
     assert "+frk2." in metadata.version("cadquery-ocp-novtk")
 
 
-@pytest.mark.skipif(not PATCHED, reason="no OCCT build with the Boolean fix for macOS yet")
+@pytest.mark.skipif(not PATCHED, reason="no OCCT build with the Boolean fixes for Apple silicon yet")
 def test_section_curve_ending_on_a_cope_boundary_is_kept():
     """OCCT's GTest for the fix (BOPAlgo_PaveFillerTest.SectionCurveEndingOnBoundaryEdgeWithinTolerance): a ruled
     spline tube cope against a cylinder. PyPI's OCCT 8.0.1 loses the crossing section curve (one section edge, the

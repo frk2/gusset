@@ -284,7 +284,8 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   tree's sum minus `6 - f` per consistent loop. A component not connected to the grounded
   one is `assembly.floating` (6 free DOF, reported apart).
 - **Interference** at the current pose: every pair of placed components whose boxes
-  overlap is intersected with `BRepAlgoAPI_Common` and adaptive volume integration.
+  overlap is intersected with `BRepAlgoAPI_Common` (in OCCT's parallel mode, which gives the
+  same result as the serial Boolean in about half the time) and adaptive volume integration.
   More than 0.01 mm³ is an error with the faces of both. If the Boolean finds no
   meaningful volume, Manifold cross-checks the overlapping solids' cached meshes.
   Pairs made only of elementary surfaces use a looser angular deflection with
@@ -301,8 +302,10 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   checked the same way against the rest. Each colliding pair is one
   `assembly.motion_interference` finding with the joint values where it hits and the
   worst pose. Unchanged source shapes can reuse a cross-check at the same exact
-  relative pose. The solve's timing includes the mesh cross-check and breaks it out
-  separately as `mesh_cross_check`.
+  relative pose, and a pair's whole result (Boolean and cross-check) when both are at
+  the same exact placements again, as in a re-check after another part changed. The
+  solve's timing includes the mesh cross-check and breaks it out separately as
+  `mesh_cross_check`.
 - **fasten(screw, hole, seat=None, depth=0)**: a rigid joint from the hole's axis where it
   pierces the seat face (default: the planar face around the hole at its +z end) to the
   screw's `head` frame (underside of the head), so the screw's axis lies on the hole's and

@@ -5,10 +5,11 @@ from __future__ import annotations
 import time
 import tomllib
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from importlib.resources import files
+from typing import TypeVar
 from weakref import WeakKeyDictionary
 
 import numpy as np
@@ -35,9 +36,14 @@ _DATA = tomllib.loads(files("gusset.data").joinpath("interference.toml").read_te
 INTERFERENCE_MIN = _DATA["min_volume"]
 VOLUME_PRECISION = _DATA["volume_precision"]
 _ELEMENTARY = {GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus}
-_POSE_CACHE_SIZE = 64  # one cylindrical joint's sweep plus other recent poses
+_POSE_CACHE_SIZE = 256  # one ball joint's sweep (125 samples) plus other recent poses
 _PoseKey = tuple[tuple[float, ...], ...]
 _MeshHit = tuple[float, float] | None
+_Result = TypeVar("_Result")
+
+
+def _matrix(transform: gp_Trsf) -> _PoseKey:
+    return tuple(tuple(transform.Value(row, col) for col in range(1, 5)) for row in range(1, 4))
 
 
 def _triangulate(solid: TopoDS_Solid, *, elementary: bool = False) -> Manifold | None:
@@ -146,6 +152,10 @@ class _Source:
     def poses(self) -> WeakKeyDictionary[_Source, OrderedDict[_PoseKey, _MeshHit]]:
         return WeakKeyDictionary()
 
+    @cached_property
+    def results(self) -> WeakKeyDictionary[_Source, OrderedDict[tuple[_PoseKey, _PoseKey], object]]:
+        return WeakKeyDictionary()
+
 
 # The kernel keeps the original source wrappers for unchanged builds. Meshes leave this cache
 # when the kernel drops or replaces a build. The cached source has a separate, unlocated wrapper.
@@ -248,8 +258,15 @@ def _check_pose(sa: _Source, sb: _Source, b_to_a: gp_Trsf, transform: _PoseKey) 
     return (volume, depth) if depth is not None else None
 
 
+def _remember(cache: OrderedDict, key, value):
+    cache[key] = value
+    if len(cache) > _POSE_CACHE_SIZE:
+        cache.popitem(last=False)
+    return value
+
+
 class MeshCrossCheck:
-    """Reuse meshes, exact classifiers and checked relative poses for unchanged builds."""
+    """Reuse meshes, exact classifiers, checked relative poses and whole pair results for unchanged builds."""
 
     def __init__(self, shapes: Iterable[TopoDS_Shape] = ()):
         self._sources: dict[int, list[_Source]] = {}
@@ -277,20 +294,30 @@ class MeshCrossCheck:
             # Intersect in A's source coordinates, so assemblies far from the origin
             # do not lose precision and neither source needs re-meshing at a new pose.
             b_to_a = a.Location().Transformation().Inverted().Multiplied(b.Location().Transformation())
-            transform = tuple(tuple(b_to_a.Value(row, col) for col in range(1, 5)) for row in range(1, 4))
+            transform = _matrix(b_to_a)
             if (poses := sa.poses.get(sb)) is None:
                 poses = sa.poses[sb] = OrderedDict()
             if transform in poses:
                 poses.move_to_end(transform)
                 return poses[transform]
-            hit = _check_pose(sa, sb, b_to_a, transform)
             # No rounding: even a tiny shift is a different pose. Rebuilding either
             # source also invalidates the results by discarding its _Source.
-            poses[transform] = hit
-            if len(poses) > _POSE_CACHE_SIZE:
-                poses.popitem(last=False)
-            return hit
+            return _remember(poses, transform, _check_pose(sa, sb, b_to_a, transform))
         except Standard_Failure:
             return None  # a mesh hit that OCCT cannot confirm is not an interference finding
         finally:
             self.seconds += time.perf_counter() - started
+
+    def reuse(self, a: TopoDS_Shape, b: TopoDS_Shape, check: Callable[[], _Result]) -> _Result:
+        """The pair's earlier result when both built shapes are unchanged and at the same placements.
+
+        The key is both absolute placements, not the relative pose: OCCT's exact Boolean then sees
+        identical inputs, so its answer, face history and common shape cannot differ."""
+        sa, sb = self._source(a), self._source(b)
+        key = (_matrix(a.Location().Transformation()), _matrix(b.Location().Transformation()))
+        if (results := sa.results.get(sb)) is None:
+            results = sa.results[sb] = OrderedDict()
+        if key in results:
+            results.move_to_end(key)
+            return results[key]
+        return _remember(results, key, check())

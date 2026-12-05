@@ -536,12 +536,13 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         Gusset adds any as-drawn DFM errors) and the recommended edit and alternatives.
         options: [{"label": "<short choice>", "what": "<the change, with numbers>", "why": "<one line>",
         "code": "<the whole part file for this option; omit for the part as staged now>"}]. Gusset builds every
-        option in a scratch copy (nothing is staged), runs its DFM and renders it before and after against the part
-        as drawn; the user can open each option's diff in the viewport. Stage the option you recommend (edit_part)
+        option in a scratch copy (nothing is staged), runs its DFM and renders the edit against the geometry it
+        changes (STEP or accepted rebuild); the user can open each option's diff in the viewport.
+        Stage the option you recommend (edit_part)
         before calling this, so it shows as staged. Include viable alternatives that leave the shape unchanged
         (e.g. another material, maker, process or setup). If you offer a geometry change for a STEP import,
-        include Keep as drawn with its original code and say whether it leaves blockers. Omitting code uses
-        the staged version, not the original. Calling this again replaces the card. Returns each option's
+        include Keep as drawn with the unedited STEP or unedited rebuild, and say whether it leaves blockers.
+        Omitting code uses the staged version, not the original. Calling this again replaces the card. Returns each option's
         build, DFM and the changes Gusset measured."""
         return call("show_part_options", part=part, options=options, problem=problem)
 

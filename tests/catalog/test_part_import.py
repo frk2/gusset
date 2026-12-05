@@ -169,6 +169,42 @@ def test_import_sharp_corner_repair_is_an_option_and_reproducible(service, step_
     assert service.results["notch"]["metrics"] == updated
 
 
+def test_mixed_dfm_options_diff_only_the_repair_against_the_geometry_each_uses(service, step_files):
+    from gusset.geometry import metrics, read_brep
+    from tests.fixtures.step_fixtures import with_notch_rebuild
+
+    source = step_files["sharp_notch"]
+    tasks, sb, _ = propose_import(service, source)
+    original = sb.results["notch"]["metrics"]["volume"]
+    repair = repairs(sb)[0]
+    code = with_notch_rebuild(repair["code"], "notch")
+    sb.edit_part("notch", code=code)
+    assert sb.results["notch"]["provenance"]["geometry"] == "rebuild"
+
+    staged = tasks.staged_diff("notch", "T-1")
+    assert staged["from"] == "reconstructed import"
+    assert staged["added_mm3"] == pytest.approx(repair["added_volume"], abs=1e-4)
+    assert staged["removed_mm3"] == 0
+    card = tasks.part_card("T-1", "notch", options=[
+        {"label": "Repair the rebuild", "why": "Round the corners"},
+        {"label": "Repair the STEP", "why": "Keep the file geometry", "code": repair["code"]},
+        {"label": "Repair with STEP selected", "why": "Disable the rebuild",
+         "code": with_notch_rebuild(repair["code"], "notch", use_step=True)},
+        {"label": "Repair with bad rebuild", "why": "Fall back to STEP",
+         "code": with_notch_rebuild(repair["code"], "notch", trim=1.0)},
+    ])
+    assert [o["staged"] for o in card["options"]] == [True, False, False, False]
+    assert all(o["builds"] and o["dfm"]["errors"] == 0 for o in card["options"])
+    for i in range(4):
+        spec = tasks.option_spec("T-1", "notch", i)
+        before = metrics(read_brep(spec["before"]))["volume"]
+        assert before == pytest.approx(original - (0.01 * 40 * 12 if i == 0 else 0), abs=1e-5)
+        assert metrics(read_brep(spec["added"]))["volume"] == pytest.approx(repair["added_volume"], abs=1e-4)
+        assert not spec["removed"]
+    assert (sb.root / "parts/notch.step").read_bytes() == source.read_bytes()
+    assert sb.read_part("notch")["source"] == code
+
+
 def test_import_does_not_offer_repair_for_small_bore_or_existing_radius(service, step_files):
     _, sb, rev = propose_import(service, step_files["pocket_block"])
     assert any(f["rule"] == "machined.internal_radius" and f["measured"] > 0 for f in sb.results["notch"]["dfm"])

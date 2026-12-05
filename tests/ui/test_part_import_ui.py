@@ -347,6 +347,56 @@ def test_a_part_that_needs_a_change_gets_a_card_with_its_options(qtbot, plate_pr
 
 
 @pytest.mark.pr_ui
+@pytest.mark.parametrize("geometry", ["step", "rebuild"])
+def test_dfm_repair_diff_previews_the_geometry_it_edits(qtbot, plate_project, step_files, fake_cli,
+                                                       evidence_dir, geometry):
+    from gusset.geometry import metrics, read_brep
+    from tests.fixtures.step_fixtures import with_notch_rebuild
+
+    w = open_window(qtbot, plate_project, count=1)
+    w.resize(1600, 1030)
+    w.resizeDocks([w.agent_dock], [560], Qt.Orientation.Horizontal)
+    c, tasks = w.controller, w.controller.tasks
+    tid = tasks.start("DFM repair", "Round the sharp internal corners")["id"]
+    qtbot.waitUntil(lambda: c.preview_id == tid, timeout=30000)
+
+    def call(tool, **args):
+        return c.call_tool(tool, dict(args, _agent=tid))
+
+    part = "notch"
+    source = step_files["sharp_notch"]
+    call("import_step_parts", path=str(source), parts=[{"solid": 1, "name": part, "process": "machined",
+                                                        "material": "6061-T6", "maker": "jlccnc"}])
+    sb = tasks.sandbox(tid)
+    drawn = sb.read_part(part)["source"]
+    repair, = call("repair_options", part=part)["repairs"]
+    code = repair["code"]
+    label = "Round corners on STEP"
+    expected_min_x = -30
+    if geometry == "rebuild":
+        drawn, code = (with_notch_rebuild(s, part) for s in (drawn, code))
+        label = "Round corners on reconstruction"
+        expected_min_x = -29.99
+    call("edit_part", name=part, code=code)
+    assert sb.results[part]["provenance"]["geometry"] == geometry
+    call("show_part_options", part=part, problem="Sharp inside corners cannot be cut by the round end mill",
+         options=[{"label": label, "what": repair["what"], "why": repair["why"]},
+                  {"label": "Keep as drawn", "why": "Keep the sharp corners", "code": drawn}])
+    call("propose_task", title="Fix notch DFM", changes=[{"part": part, "what": label, "why": repair["why"]}])
+    qtbot.waitUntil(lambda: label in chat_text(w), timeout=10000)
+    w.task_action("optdiff", f"{tid}/{part}/0")
+    spec = w.diff["spec"]
+    assert metrics(read_brep(spec["before"]))["bbox"]["min"][0] == pytest.approx(expected_min_x)
+    assert metrics(read_brep(spec["added"]))["volume"] == pytest.approx(repair["added_volume"], abs=1e-4)
+    assert not spec["removed"]
+    unchanged = tasks.option_spec(tid, part, 1)
+    assert not unchanged["added"] and not unchanged["removed"]
+    assert (sb.root / "parts/notch.step").read_bytes() == source.read_bytes()
+    capture_window(w, w.viewer, evidence_dir / f"ui-dfm-repair-{geometry}-baseline.png")
+    w.close()
+
+
+@pytest.mark.pr_ui
 def test_import_bought_tube_directly(qtbot, plate_project, my_library, step_files, fake_cli, evidence_dir,
                                     monkeypatch):
     w = open_window(qtbot, plate_project, count=1)

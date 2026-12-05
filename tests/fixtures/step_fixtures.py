@@ -111,6 +111,19 @@ def sharp_notch(side_pocket=False):
     return block - Pos(25, 0, 0) * Box(25, 8, 4) if side_pocket else block
 
 
+def with_notch_rebuild(code, name, trim=0.01, *, use_step=False):
+    """Reconstruct sharp_notch with a small difference far from the repaired corners."""
+    rebuild = (
+        "from build123d import Box, Pos\n\n"
+        "def rebuild():\n"
+        f"    body = Pos({trim / 2}, 0, 0) * Box({60 - trim}, 40, 12)\n"
+        "    return body - Pos(25, 0, 0) * Box(20, 16, 12)\n\n"
+    )
+    use = ', use="step"' if use_step else ""
+    return code.replace("part = PART.imported", rebuild + "part = PART.imported").replace(
+        f'PART.imported("{name}.step"', f'PART.imported("{name}.step", rebuild=rebuild{use}')
+
+
 def turned_pin():
     """A stepped pin (Ø20 x 30 then Ø12 x 25), a Ø6 bore 10 deep and a Ø4 cross hole, on a tilted axis away
     from the origin (as another CAD program might place it)."""

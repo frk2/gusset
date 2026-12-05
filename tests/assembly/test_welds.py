@@ -77,6 +77,45 @@ def test_zoo_weld_is_a_cosmetic(tmp_path, kernel):
     assert (root / ".gusset" / "cache").joinpath(again["mesh"].rsplit("/", 1)[-1]).stat().st_mtime_ns == mtime
 
 
+def _floating_weldment(root, block_at):
+    """The zoo's welded block on its base, neither joined to the grounded arm: a weldment not yet in the
+    assembly, the block at ``block_at`` (the welded pose puts it at (-0.148188, 0.12349, 10), turned 180°)."""
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    start = text.index("# components")
+    end = text.index("ASSEMBLY.revolute(")
+    weld = text[text.index("ASSEMBLY.rigid("):end]
+    (root / "assembly.py").write_text(
+        text[:start] + 'ASSEMBLY.add("arm", ground=True, at=(150, 0, 0))\nASSEMBLY.add("base")\n'
+        f'ASSEMBLY.add("stop_block", at={block_at}, rotate=(0, 0, 180))\n\n' + weld, encoding="utf-8")
+
+
+def test_a_floating_weldment_is_welded(tmp_path, kernel):
+    """Welded parts that are not joined to the ground yet (the joint is "unreached": not solved, each part at its
+    own ``at``) still get their bead when they sit where the weld joins them, as a swingarm's tubes do before
+    its dropouts are joined."""
+    root = _copy(ZOO, tmp_path, "zoo")
+    _floating_weldment(root, (-0.148188, 0.12349, 10))
+    asm = kernel.build(root)["assembly"]
+    assert asm["ok"] and set(asm["floating"]) == {"base", "stop_block"}
+    (joint,) = asm["joints"]
+    assert joint["status"] == "unreached"
+    (weld,) = asm["cosmetics"]
+    assert "error" not in weld, weld
+    assert (weld["instance"], weld["other"]) == ("stop_block", "base") and weld["closed"] and weld["length"] > 40
+    with np.load(weld["mesh"]) as d:
+        assert np.isfinite(d["V"]).all()
+
+
+def test_floating_parts_apart_get_no_bead(tmp_path, kernel):
+    """Floating parts that do not sit where their weld joins them: no bead in the wrong place, and the result
+    says why."""
+    root = _copy(ZOO, tmp_path, "zoo")
+    _floating_weldment(root, (-0.148188, 0.12349, 40))
+    asm = kernel.build(root)["assembly"]
+    (weld,) = asm["cosmetics"]
+    assert "mesh" not in weld and "floating" in weld["error"]
+
+
 def test_join_process_overrides_material(tmp_path, kernel):
     root = _copy(ZOO, tmp_path, "zoo")
     path = root / "assembly.py"

@@ -57,6 +57,7 @@ class SceneItem:
     overlay: TopoDS_Shape | None = None  # extra lines drawn on top (the flat pattern's bend lines)
     source: str = ""  # the part or component it is an instance of
     placement: gp_Trsf | None = None  # assembly placement; None = laid out by ``arrange``
+    datums: dict[str, dict[str, Any]] = field(default_factory=dict)  # the source's datums (own coordinates)
 
     def __post_init__(self) -> None:
         self.source = self.source or self.name
@@ -132,7 +133,7 @@ def items_from_results(results: list[dict[str, Any]], assembly: dict[str, Any] |
             prov = by_name[src].get("provenance") or {}
             out.append(SceneItem(name=inst["name"], kind=by_name[src]["kind"], tag=prov.get("tag", "BOUGHT"),
                                  shape=shape(src), provenance=prov, source=src,
-                                 placement=from_list(inst["placement"])))
+                                 placement=from_list(inst["placement"]), datums=_datums(by_name[src])))
     has_assembly = bool(assembly and assembly.get("ok"))
     for r in results:
         if r["name"] not in by_name or r["name"] in instanced:
@@ -141,8 +142,12 @@ def items_from_results(results: list[dict[str, Any]], assembly: dict[str, Any] |
             continue  # not in the assembly: listed in the tree, hidden from the assembly view
         prov = r.get("provenance") or {}
         out.append(SceneItem(name=r["name"], kind=r["kind"], tag=prov.get("tag", "BOUGHT"), shape=shape(r["name"]),
-                             provenance=prov))
+                             provenance=prov, datums=_datums(r)))
     return out
+
+
+def _datums(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {k: v for k, v in (result.get("frames") or {}).items() if isinstance(v, dict) and v.get("datum")}
 
 
 def flat_variant(item: SceneItem, result: dict[str, Any]) -> SceneItem:

@@ -299,6 +299,9 @@ class ViewerCore:
         self.glyphs: dict[str, AIS_Shape] = {}  # joint name -> glyph
         self.glyph_joints: list[dict[str, Any]] = []
         self.show_glyphs = True
+        from .annotations import Annotations
+
+        self.annotations = Annotations(self.context, scale)  # datums, dimensions and constraints (always drawn)
         self.filters = {"body": True, "face": True, "edge": False}
         self.cosmetic_specs: list[dict[str, Any]] = []  # the assembly's cosmetics (weld beads; app/cosmetics.py)
         self.cosmetic_ais: list[tuple[str, Any]] = []  # (instance, presentation), never pickable
@@ -379,6 +382,8 @@ class ViewerCore:
         self.apply_filters()
         self._draw_glyphs()
         self._draw_cosmetics()
+        self.annotations.items = dict(self.items)
+        self._draw_annotations()
         if self.diff_spec is not None:
             self.set_diff(self.diff_spec, redraw=False)
         if fit:
@@ -426,6 +431,7 @@ class ViewerCore:
                 self._draw_glyphs()
                 self._draw_cosmetics()
                 self._draw_diff_welds()
+                self._draw_annotations()
             if redraw:
                 self.redraw()
             return
@@ -465,6 +471,7 @@ class ViewerCore:
                 self.context.SetTransparency(ais, context, False)
         for ais in self.overlays + list(self.glyphs.values()):
             self.context.Erase(ais, False)
+        self.annotations.clear()  # a diff shows the change, not the datums and dimensions
         mode = spec.get("mode") if spec.get("mode") in DIFF_MODES else "overlay"
         additions = bool(spec.get("additions_only"))
         if additions:
@@ -797,6 +804,8 @@ class ViewerCore:
         if moved:
             self._place_glyphs()
             self._place_cosmetics()
+            if self.diff_spec is None:
+                self.annotations.moved()
         if redraw:
             self.redraw()
 
@@ -850,6 +859,23 @@ class ViewerCore:
             j = joints[name]
             la, _lb = joint_parts(j)
             self.context.SetLocation(ais, TopLoc_Location(mul(self.items[j["a"]["instance"]].trsf(), la)))
+
+    # ---------------------------------------------- datums, dimensions, constraints
+    def set_annotations(self, data: dict[str, Any] | None, redraw: bool = True) -> None:
+        """The assembly's ``annotations`` (dimensions and constraints, measured by the kernel); datums come with the
+        scene items. Drawn while ``annotations.visible``, hidden in a diff."""
+        self.annotations.data = data or {}
+        self._draw_annotations()
+        if redraw:
+            self.redraw()
+
+    def set_annotations_visible(self, on: bool) -> None:
+        self.annotations.visible = bool(on)
+        self._draw_annotations()
+        self.redraw()
+
+    def _draw_annotations(self) -> None:
+        self.annotations.draw(hidden=self.diff_spec is not None)
 
     def set_glyphs_visible(self, on: bool) -> None:
         self.show_glyphs = on
@@ -1391,6 +1417,9 @@ class OCCViewerWidget(QWidget):
             if getattr(self, "_pending_cosmetics", None) is not None:
                 self.core.set_cosmetics(self._pending_cosmetics)
                 self._pending_cosmetics = None
+            if getattr(self, "_pending_annotations", None) is not None:
+                self.core.set_annotations(self._pending_annotations)
+                self._pending_annotations = None
             self.ready.emit()
         return self.core
 
@@ -1497,6 +1526,12 @@ class OCCViewerWidget(QWidget):
             self.core.set_cosmetics(cosmetics)
         else:
             self._pending_cosmetics = cosmetics
+
+    def set_annotations(self, annotations: dict[str, Any] | None) -> None:
+        if self.core is not None:
+            self.core.set_annotations(annotations)
+        else:
+            self._pending_annotations = annotations
 
     def clear_highlight(self) -> None:
         if self.core:

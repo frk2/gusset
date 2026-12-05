@@ -59,8 +59,8 @@ def _face_ref(w, instance, index):
 def test_tree_lists_parts_and_joints_without_axes_by_default(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: bool(w.tree.joint_rows), timeout=30000)
-    assert w.tree.topLevelItemCount() == 2
-    assert [w.tree.topLevelItem(i).text(0).split()[0] for i in range(2)] == ["PARTS", "JOINTS"]
+    shown = [w.tree.topLevelItem(i) for i in range(w.tree.topLevelItemCount()) if not w.tree.topLevelItem(i).isHidden()]
+    assert [r.text(0).split()[0] for r in shown] == ["PARTS", "JOINTS"]  # DIMENSIONS only with datums or dimensions
     assert set(w.tree.instance_rows) == {"base_plate", "bearing", "shaft", "knob", "bracket", "screw_1", "screw_2",
                                         "knob_set_screw"}
     assert set(w.tree.rows) == {"clevis", "handle"} and w.tree.parts_root.childCount() == 10

@@ -53,6 +53,9 @@ RULES = {
     "assembly.rigid_join": ("Rigid joints held", "each rigid joint says how it is held and that holds up: "
                             "fastened (screws into nuts or tapped threads), clamped (by a part), welded (along an "
                             "edge where the two meet) or pressed (a press-in part)"),
+    "assembly.constraint": ("Dimensions and constraints hold", "each dimension with a target is within its "
+                            "tolerance and each constraint (parallel, perpendicular, coaxial, coincident) holds at the "
+                            "current pose"),
     "assembly.mock_unattached": ("Mock parts attached", "every mock part (source not decided yet) is joined to the "
                                  "assembly at one of its attach points at least"),
 }
@@ -715,6 +718,10 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                     joint=jd["name"], measured=round(rec["volume"], 3), limit=0, unit="mm³",
                     components=[rec["moving"], rec["static"]], value=rec["at"],
                     values=rec["values"], refs=rec["refs"]))
+    from .annotations import measure
+
+    annotations, more = measure(asm, sources, placements)
+    findings += more
     severity_rank = {"error": 0, "warning": 1, "info": 2}
     findings.sort(key=lambda f: (severity_rank[f["severity"]], f["rule"]))
     summary = {s: sum(1 for f in findings if f["severity"] == s) for s in ("error", "warning", "info")}
@@ -729,6 +736,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         "floating": floating,
         "grounded": [g for g in grounds if g in instances],
         "findings": findings,
+        "annotations": annotations,
         "summary": {"errors": summary["error"], "warnings": summary["warning"], "info": summary["info"]},
         "motion": motion_report,
         "seconds": {"total": round(time.perf_counter() - t0, 3), "interference": round(interference_seconds, 3),

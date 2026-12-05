@@ -433,6 +433,7 @@ class BoughtSource:
     retrieved: str | None = None
     library: LibrarySpec | None = None
     frames: dict[str, dict[str, Any]] = field(default_factory=dict)  # [frames]: joint frames (STEP imports)
+    datums: dict[str, dict[str, Any]] = field(default_factory=dict)  # [datums]: named axes, planes, points (drawn)
     spec: dict[str, Any] = field(default_factory=dict)  # [spec]: bore, OD, width, thread, ...
     geometry_use: str = "rebuild"  # [geometry] use: "step" keeps model.step even when rebuild.py matches it
 
@@ -467,6 +468,8 @@ class BoughtSource:
             data["spec"] = dict(self.spec)
         if self.frames:
             data["frame_names"] = sorted(self.frames)
+        if self.datums:
+            data["datum_names"] = sorted(self.datums)
         if self.geometry_use != "rebuild":
             data["geometry_use"] = self.geometry_use
         return data
@@ -550,6 +553,7 @@ def parse_bought(data: dict[str, Any], *, where: str = "component.toml") -> Boug
         retrieved=retrieved,
         library=library,
         frames=parse_frames(data.get("frames"), where),
+        datums=parse_datums(data.get("datums"), data.get("frames"), where),
         spec=parse_spec(data.get("spec"), where),
         geometry_use=_geometry_use(data.get("geometry"), where, library is not None),
     )
@@ -573,25 +577,38 @@ def _vec3(value: Any) -> bool:
             and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value))
 
 
-def parse_frames(table: Any, where: str = "component.toml") -> dict[str, dict[str, Any]]:
+def parse_frames(table: Any, where: str = "component.toml", section: str = "frames") -> dict[str, dict[str, Any]]:
     """``[frames]``: named joint frames in the component's own coordinates, each
-    ``{origin = [x, y, z], z = [..], x = [..] (optional), kind = "axis"|"plane"|"point"}``."""
+    ``{origin = [x, y, z], z = [..], x = [..] (optional), kind = "axis"|"plane"|"point"}``. ``[datums]`` has the
+    same form."""
     if table is None:
         return {}
-    _require(isinstance(table, dict), f"{where}: [frames] must be a table of name = {{origin, z, kind}}")
+    _require(isinstance(table, dict), f"{where}: [{section}] must be a table of name = {{origin, z, kind}}")
     out = {}
     for name, fr in table.items():
-        _require(isinstance(fr, dict), f"{where}: [frames] {name} must be a table")
+        _require(isinstance(fr, dict), f"{where}: [{section}] {name} must be a table")
         _require(re.fullmatch(r"[a-z][a-z0-9_]{0,40}", str(name)) is not None,
-                 f"{where}: [frames] name {name!r} must be lowercase letters, digits and _")
-        _require(_vec3(fr.get("origin")), f"{where}: [frames] {name}.origin must be [x, y, z]")
+                 f"{where}: [{section}] name {name!r} must be lowercase letters, digits and _")
+        _require(_vec3(fr.get("origin")), f"{where}: [{section}] {name}.origin must be [x, y, z]")
         _require(_vec3(fr.get("z")) and any(abs(v) > 1e-9 for v in fr["z"]),
-                 f"{where}: [frames] {name}.z must be a direction [x, y, z]")
-        _require(fr.get("x") is None or _vec3(fr["x"]), f"{where}: [frames] {name}.x must be a direction [x, y, z]")
+                 f"{where}: [{section}] {name}.z must be a direction [x, y, z]")
+        _require(fr.get("x") is None or _vec3(fr["x"]),
+                 f"{where}: [{section}] {name}.x must be a direction [x, y, z]")
         kind = fr.get("kind", "frame")
-        _require(kind in FRAME_KINDS, f"{where}: [frames] {name}.kind must be one of {', '.join(FRAME_KINDS)}")
+        _require(kind in FRAME_KINDS,
+                 f"{where}: [{section}] {name}.kind must be one of {', '.join(FRAME_KINDS)}")
         out[str(name)] = {k: (list(v) if isinstance(v, (list, tuple)) else v) for k, v in fr.items()}
         out[str(name)]["kind"] = kind
+    return out
+
+
+def parse_datums(table: Any, frames: Any, where: str = "component.toml") -> dict[str, dict[str, Any]]:
+    """``[datums]``: the component's named axes, planes and points (a hub's axle axis, a mounting face), drawn in
+    the viewport with their names and usable as joint frames. A name in both [frames] and [datums] is an error."""
+    out = parse_frames(table, where, "datums")
+    both = sorted(set(out) & set(frames or {})) if isinstance(frames, dict) else []
+    _require(not both, f"{where}: {', '.join(both)} is in both [frames] and [datums]; a datum is a joint frame too, "
+             "so name it once (in [datums])")
     return out
 
 

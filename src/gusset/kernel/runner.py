@@ -283,6 +283,14 @@ class _MissingModel(Exception):
     pass
 
 
+def _toml_frames(source) -> dict[str, dict[str, Any]]:
+    """A component's [frames] and [datums] (a datum's frame carries ``"datum": True``)."""
+    out = {k: {**v, "source": v.get("source") or "component.toml [frames]"} for k, v in source.frames.items()}
+    out.update({k: {**v, "source": v.get("source") or "component.toml [datums]", "datum": True}
+                for k, v in source.datums.items()})
+    return out
+
+
 def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
     where = f"components/{comp.name}"
     out: dict[str, Any] = {"name": comp.name, "kind": "component", "path": str(comp.path), "ok": False}
@@ -292,9 +300,7 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
         if comp.missing_model:
             # git-ignored vendor CAD that is not on this machine (a clone): not a build error
             out.update(missing_model=True, error_kind="missing_model", error=comp.error,
-                       provenance=comp.source.to_dict(),
-                       frames={k: {**v, "source": v.get("source") or "component.toml [frames]"}
-                               for k, v in comp.source.frames.items()})
+                       provenance=comp.source.to_dict(), frames=_toml_frames(comp.source))
             frames = out["frames"]
             raise _MissingModel()
         if comp.error or comp.source is None:
@@ -306,14 +312,12 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
 
             shape, frames, cached = generate(comp.source.library, project.cache_dir)
             out["cached"] = cached
-            frames = {**frames, **{k: {**v, "source": v.get("source") or "component.toml [frames]"}
-                                   for k, v in comp.source.frames.items()}}
+            frames = {**frames, **_toml_frames(comp.source)}
         else:
             from ..catalog.stepfile import load_step
 
             shape, info = load_step(comp.model_path, project.cache_dir)
-            frames = {k: {**v, "source": v.get("source") or "component.toml [frames]"}
-                      for k, v in comp.source.frames.items()}
+            frames = _toml_frames(comp.source)
             out["step"] = info
             shape, geometry = _component_rebuild(project, comp, shape)
             if geometry is not None:

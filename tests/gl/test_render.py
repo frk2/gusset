@@ -1,7 +1,7 @@
 """Offscreen viewer render snapshots (needs OpenGL; software GL is fine)."""
 
 import pytest
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QColor, QImage
 
 from gusset.app.scene import items_from_results
 from gusset.app.viewer import OCCViewerWidget
@@ -170,6 +170,29 @@ def test_weld_bead_renders(evidence_dir, tmp_path):
     assert len(changed) > 300, len(changed)  # the bead and its zone
     xs, ys = [p[0] for p in changed], [p[1] for p in changed]
     assert max(xs) - min(xs) < 300 and max(ys) - min(ys) < 200  # only round the stop block
+
+
+def test_annotations_render(evidence_dir, tmp_path):
+    """The swingarm's datums, dimension and constraints are drawn in an offscreen render (as in the viewport):
+    datum-coloured lines and tags appear; without annotations they do not."""
+    import shutil
+
+    from gusset.app.theme import CURRENT
+    from gusset.render import render_project
+    from tests.conftest import REPO
+
+    arm = tmp_path / "swingarm"
+    shutil.copytree(REPO / "examples" / "swingarm", arm, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    on = render_project(arm, evidence_dir / "render-annotations-on.png", "iso", 1000, 700, glyphs=False)["out"]
+    off = render_project(arm, evidence_dir / "render-annotations-off.png", "iso", 1000, 700, glyphs=False,
+                         annotations=False)["out"]
+    datum = QColor(CURRENT.annotation["datum"])
+
+    def cyan(image):
+        return sum(1 for y in range(0, 700, 2) for x in range(0, 1000, 2)
+                   if abs(image.pixelColor(x, y).hue() - datum.hue()) < 12 and image.pixelColor(x, y).saturation() > 120)
+
+    assert cyan(QImage(on)) > 150 and cyan(QImage(off)) < 10
 
 
 def test_high_quality_ground_and_shadow(monkeypatch, qtbot, scene, evidence_dir):

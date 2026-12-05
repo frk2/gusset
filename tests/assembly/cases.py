@@ -50,6 +50,12 @@ CASES = [
     ("assembly.rigid_join", "error",
      BLOCK + ON_TOP,
      BLOCK + ON_TOP.replace(", " + WELD, "")),
+    ("assembly.constraint", "error",  # the hinge axis is sqrt(60² + 20²) = 63.25 mm from the block's seat
+     BLOCK + ON_TOP + 'ASSEMBLY.dimension("hinge_to_seat", frame("plate", "hinge"), frame("plate", "block_seat"), '
+                      'value=63.25, tol=0.1)\n'
+     'ASSEMBLY.constrain("seated", "coincident", frame("plate", "block_seat"), origin("block"))\n',
+     BLOCK + ON_TOP + 'ASSEMBLY.dimension("hinge_to_seat", frame("plate", "hinge"), frame("plate", "block_seat"), '
+                      'value=60, tol=0.1)\n'),
     ("assembly.motion_interference", "error",
      ARM + HINGE.format(x=-20, angle=0) + POST.format(offset="(60, 0, 0)"),
      ARM + HINGE.format(x=-20, angle=0) + POST.format(offset="(0, 0, 0)")),

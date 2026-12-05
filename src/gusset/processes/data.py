@@ -22,7 +22,7 @@ from typing import Any
 from ..provenance import ProvenanceError
 
 FILES = ("materials", "sheet_metal", "tube", "pem", "machining", "threads", "turning", "printing", "casting",
-         "mechanics", "bridge", "appearance", "makers", "machines", "welds", "rebuild")
+         "mechanics", "bridge", "appearance", "makers", "machines", "welds", "rebuild", "annotations")
 # No maker's stock ships with Gusset: every stock file (makers.toml's ``stock``) is downloaded on the user's
 # machine into ``maker_data_dir()`` by its maker's downloader (gusset.makers.stock), except a maker Gusset
 # curates (its numeric limits are Gusset's own facts, packaged under another name: docs/licenses.md).

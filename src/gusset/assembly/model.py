@@ -47,6 +47,7 @@ __all__ = [
     "Join",
     "Ref",
     "clamped",
+    "datum",
     "edge",
     "face",
     "fastened",
@@ -68,6 +69,9 @@ DEFAULT_LIMITS = {
 }
 AT_WORDS = ("start", "mid", "end", "center")
 JOIN_KINDS = ("fastened", "clamped", "welded", "pressed")
+# what ASSEMBLY.dimension measures and ASSEMBLY.constrain holds (assembly/annotations.py measures them)
+DIMENSION_KINDS = ("distance", "angle", "diameter", "radius")
+CONSTRAINT_KINDS = ("parallel", "perpendicular", "coaxial", "coincident")
 
 
 class AssemblyError(ValueError):
@@ -207,6 +211,15 @@ def frame(component: Any, name: str | None = None) -> Ref:
     if not isinstance(name, str) or not name:
         raise AssemblyError(f"frame(): name must be a string, got {name!r}")
     return Ref(_instance_name(component), "frame", name=name)
+
+
+def datum(component: Any, name: str) -> Ref:
+    """A named datum of a component instance (``DATUMS`` in its part file, ``[datums]`` in its component.toml): an
+    axis, plane or point the viewport draws with its name, such as a swing arm's pivot axis. Same as ``frame``:
+    a datum is a joint frame too."""
+    if not isinstance(name, str) or not name:
+        raise AssemblyError(f"datum(): name must be a string, got {name!r}")
+    return frame(component, name)
 
 
 def origin(component: Any) -> Ref:
@@ -368,6 +381,54 @@ class Joint:
         return out
 
 
+@dataclass
+class Dimension:
+    """A dimension the viewport shows: ``distance`` between two refs (points, axes, planes), the ``angle`` between
+    two, or the ``diameter``/``radius`` of one round face or edge. With ``value`` it is a target the design must
+    hold within ``tol`` (checked on every solve, ``assembly.constraint``); without, a reference dimension."""
+
+    name: str
+    kind: str
+    refs: tuple[Any, ...]
+    value: float | None = None
+    tol: float | None = None
+    error: str | None = None
+    line: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out = {"name": self.name, "kind": self.kind, "refs": [_side(r) for r in self.refs], "line": self.line}
+        for key in ("value", "tol", "error"):
+            if getattr(self, key) is not None:
+                out[key] = getattr(self, key)
+        return out
+
+
+@dataclass
+class Constraint:
+    """A relation two refs must keep: ``parallel``, ``perpendicular``, ``coaxial`` (two axes on one line) or
+    ``coincident`` (a point on a point, axis or plane; two planes in one). Checked on every solve within ``tol``
+    (mm and degrees; default from data/annotations.toml), ``assembly.constraint``."""
+
+    name: str
+    kind: str
+    a: Any
+    b: Any
+    tol: float | None = None
+    error: str | None = None
+    line: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out = {"name": self.name, "kind": self.kind, "a": _side(self.a), "b": _side(self.b), "line": self.line}
+        for key in ("tol", "error"):
+            if getattr(self, key) is not None:
+                out[key] = getattr(self, key)
+        return out
+
+
+def _side(r: Any) -> dict[str, Any]:
+    return r.to_dict() if isinstance(r, Ref) else {"invalid": _describe(r)}
+
+
 def _describe(v: Any) -> str:
     if isinstance(v, str):
         return f"the name {v!r}"
@@ -398,6 +459,8 @@ class Assembly:
         self.name = name
         self.instances: dict[str, Instance] = {}
         self.joints: dict[str, Joint] = {}
+        self.dimensions: dict[str, Dimension] = {}
+        self.constraints: dict[str, Constraint] = {}
         self.problems: list[dict[str, Any]] = []  # declaration problems found while recording
 
     # -------------------------------------------------------------- components
@@ -410,7 +473,7 @@ class Assembly:
         source = name if source is None else source
         if not isinstance(source, str) or not NAME_RE.match(source):
             raise AssemblyError(f"add({name!r}): source must be the name of a part or component, got {source!r}")
-        if name in self.instances or name in self.joints:
+        if name in self.instances or name in self.joints or name in self.dimensions or name in self.constraints:
             raise AssemblyError(f"add({name!r}): the name is already used in this assembly")
         inst = Instance(name, source, bool(ground), _vec("at", at), _vec("rotate", rotate), line=_caller_line())
         self.instances[name] = inst
@@ -479,7 +542,52 @@ class Assembly:
             joint.error = f"fasten {name!r}: the seat must be on the same component as the hole ({hole.instance})"
         return joint
 
+    # ------------------------------------------------------ dimensions and constraints
+    def dimension(self, name: str, a: Any, b: Any = None, *, kind: str | None = None, value: float | None = None,
+                  tol: float | None = None) -> Dimension:
+        """A dimension drawn in the viewport. Two refs: ``distance`` (default; between points, axes and planes, e.g.
+        a swing arm's pivot to axle) or ``angle`` (degrees between two axes or planes). One ref, a round face or
+        edge: ``diameter`` (default) or ``radius``. ``value`` makes it a target to hold within ``tol``."""
+        self._check_name(name, "dimension")
+        self._free(name, "dimension")
+        refs = (a,) if b is None else (a, b)
+        kind = kind or ("diameter" if b is None else "distance")
+        if kind not in DIMENSION_KINDS:
+            raise AssemblyError(f"dimension({name!r}): kind must be one of {', '.join(DIMENSION_KINDS)}, got {kind!r}")
+        if value is not None and not _num(value):
+            raise AssemblyError(f"dimension({name!r}): value must be a number, got {value!r}")
+        if tol is not None and not (_num(tol) and tol >= 0):
+            raise AssemblyError(f"dimension({name!r}): tol must be a number >= 0, got {tol!r}")
+        dim = Dimension(name, kind, refs, None if value is None else float(value), None if tol is None else float(tol),
+                        line=_caller_line())
+        need = 1 if kind in ("diameter", "radius") else 2
+        if len(refs) != need:
+            dim.error = (f"dimension {name!r}: a {kind} takes {'one round face or edge' if need == 1 else 'two refs'}, "
+                         f"got {len(refs)}")
+        dim.error = dim.error or _refs_error(f"dimension {name!r}", refs)
+        self.dimensions[name] = dim
+        return dim
+
+    def constrain(self, name: str, kind: str, a: Any, b: Any, *, tol: float | None = None) -> Constraint:
+        """A relation the design keeps, drawn as a symbol between ``a`` and ``b``: ``parallel``, ``perpendicular``,
+        ``coaxial`` or ``coincident``. Checked on every solve (``tol``: mm and degrees)."""
+        self._check_name(name, "constraint")
+        self._free(name, "constraint")
+        if kind not in CONSTRAINT_KINDS:
+            raise AssemblyError(f"constrain({name!r}): kind must be one of {', '.join(CONSTRAINT_KINDS)}, "
+                                f"got {kind!r}")
+        if tol is not None and not (_num(tol) and tol >= 0):
+            raise AssemblyError(f"constrain({name!r}): tol must be a number >= 0, got {tol!r}")
+        con = Constraint(name, kind, a, b, None if tol is None else float(tol), line=_caller_line())
+        con.error = _refs_error(f"constraint {name!r}", (a, b))
+        self.constraints[name] = con
+        return con
+
     # --------------------------------------------------------------- internals
+    def _free(self, name: str, what: str) -> None:
+        if name in self.instances or name in self.joints or name in self.dimensions or name in self.constraints:
+            raise AssemblyError(f"{what}({name!r}): the name is already used in this assembly")
+
     def _check_name(self, name: Any, what: str) -> None:
         if not isinstance(name, str) or not NAME_RE.match(name):
             raise AssemblyError(f"invalid {what} name {name!r}: use lowercase letters, digits and underscores, "
@@ -487,7 +595,7 @@ class Assembly:
 
     def _joint(self, name, type_, a, b, values, limits, offset, offset_rotate, flip) -> Joint:
         self._check_name(name, "joint")
-        if name in self.joints or name in self.instances:
+        if name in self.joints or name in self.instances or name in self.dimensions or name in self.constraints:
             raise AssemblyError(f"{type_}({name!r}): the name is already used in this assembly")
         vals = {}
         for key, value in values.items():
@@ -518,4 +626,14 @@ class Assembly:
 
     def to_dict(self) -> dict[str, Any]:
         return {"name": self.name, "instances": [i.to_dict() for i in self.instances.values()],
-                "joints": [j.to_dict() for j in self.joints.values()]}
+                "joints": [j.to_dict() for j in self.joints.values()],
+                "dimensions": [d.to_dict() for d in self.dimensions.values()],
+                "constraints": [c.to_dict() for c in self.constraints.values()]}
+
+
+def _refs_error(where: str, refs: tuple[Any, ...]) -> str | None:
+    for i, ref in enumerate(refs):
+        if not isinstance(ref, Ref):
+            return (f"{where}: ref {i + 1} is {_describe(ref)}; use datum(component, name), frame(component, name), "
+                    "face(component, index, ...), edge(component, index, ...) or origin(component)")
+    return None

@@ -164,7 +164,7 @@ def is_mutating(tool: str, args: dict[str, Any] | None = None) -> bool:
         return False
     if tool == "component_frames":
         a = args or {}
-        return any(a.get(k) for k in ("frames", "spec", "remove")) or bool(a.get("propose"))
+        return any(a.get(k) for k in ("frames", "spec", "remove", "datums")) or bool(a.get("propose"))
     return True
 
 

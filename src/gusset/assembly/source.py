@@ -13,11 +13,12 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from .model import JOINT_TYPES
+from .model import CONSTRAINT_KINDS, DIMENSION_KINDS, JOINT_TYPES
 
 VAR = "ASSEMBLY"
 JOINT_METHODS = (*JOINT_TYPES, "fasten")
-REF_FUNCS = ("face", "edge", "frame", "origin")
+ANNOTATION_METHODS = ("dimension", "constrain")
+REF_FUNCS = ("face", "edge", "frame", "origin", "datum")
 JOIN_FUNCS = ("fastened", "clamped", "welded", "pressed")
 
 TEMPLATE = '''"""{title} assembly: component instances and the joints between them."""
@@ -30,6 +31,7 @@ ASSEMBLY = Assembly({name})
 
 # joints: side a (nearer the ground) <-> side b
 '''
+ANNOTATIONS_MARKER = "# dimensions and constraints"
 
 
 class SourceError(ValueError):
@@ -42,7 +44,7 @@ def new_file(project_name: str) -> str:
 
 @dataclass
 class Statement:
-    kind: str  # "add" or "joint"
+    kind: str  # "add", "joint" or "annotation" (a dimension or constraint)
     method: str
     name: str
     start: int  # character offsets of the whole statement
@@ -103,6 +105,9 @@ def statements(source: str) -> list[Statement]:
                     name = f"fasten_{screw}" if screw else None
             else:
                 name = _const(call.args[0]) if call.args else None
+        elif method in ANNOTATION_METHODS:
+            kind = "annotation"
+            name = _const(call.args[0]) if call.args else None
         else:
             continue
         if not isinstance(name, str):
@@ -125,23 +130,32 @@ def _line_bounds(source: str, start: int, end: int) -> tuple[int, int]:
 
 
 def insert(source: str, code: str, kind: str) -> str:
-    """Add a statement after the last one of its kind (instances before joints)."""
+    """Add a statement after the last one of its kind (instances, then joints, then dimensions and constraints)."""
     stmts = statements(source)
     same = [s for s in stmts if s.kind == kind]
     code = code.rstrip("\n") + "\n"
     if same:
         _ls, le = _line_bounds(source, same[-1].start, same[-1].end)
         return source[:le] + code + source[le:]
+    if kind == "annotation":
+        idx = source.find(ANNOTATIONS_MARKER)
+        if idx >= 0:
+            _ls, le = _line_bounds(source, idx, idx)
+            return source[:le] + code + source[le:]
+        if not source.endswith("\n"):
+            source += "\n"
+        return source + ("\n" if source.strip() else "") + ANNOTATIONS_MARKER + "\n" + code
     marker = "# components" if kind == "add" else "# joints"
     idx = source.find(marker)
     if idx >= 0:
         _ls, le = _line_bounds(source, idx, idx)
         return source[:le] + code + source[le:]
-    if kind == "add":
-        joints = [s for s in stmts if s.kind == "joint"]
-        if joints:
-            ls, _le = _line_bounds(source, joints[0].start, joints[0].end)
-            return source[:ls] + code + source[ls:]
+    later = [s for s in stmts if s.kind == "joint"] if kind == "add" else []
+    later += [s for s in stmts if s.kind == "annotation"]
+    if later:
+        first = min(later, key=lambda s: s.start)
+        ls, _le = _line_bounds(source, first.start, first.end)
+        return source[:ls] + code + source[ls:]
     if not source.endswith("\n"):
         source += "\n"
     return source + code
@@ -150,20 +164,21 @@ def insert(source: str, code: str, kind: str) -> str:
 def replace(source: str, name: str, code: str) -> str:
     s = find(source, name)
     if s is None:
-        raise SourceError(f"assembly.py has no instance or joint named {name!r}")
+        raise SourceError(f"assembly.py has nothing named {name!r}")
     return source[:s.start] + code.rstrip("\n") + source[s.end:]
 
 
 def remove(source: str, name: str) -> str:
     s = find(source, name)
     if s is None:
-        raise SourceError(f"assembly.py has no instance or joint named {name!r}")
+        raise SourceError(f"assembly.py has nothing named {name!r}")
     ls, le = _line_bounds(source, s.start, s.end)
     return source[:ls] + source[le:]
 
 
 def references(stmt: Statement, instance: str) -> bool:
-    """Does a joint statement reference the instance (through face/edge/frame/origin or fasten's screw)?"""
+    """Does a joint, dimension or constraint statement reference the instance (through face/edge/frame/datum/origin
+    or fasten's screw)?"""
     if stmt.method == "fasten" and stmt.call.args and _const(stmt.call.args[0]) == instance:
         return True
     for node in ast.walk(stmt.call):
@@ -213,7 +228,7 @@ def set_kwargs(source: str, name: str, values: dict[str, str | None]) -> str:
     """Set (or with None, remove) keyword arguments of a statement's call; values are code."""
     s = find(source, name)
     if s is None:
-        raise SourceError(f"assembly.py has no instance or joint named {name!r}")
+        raise SourceError(f"assembly.py has nothing named {name!r}")
     starts = _offsets(source)
     edits: list[tuple[int, int, str]] = []
     existing = {k.arg: k for k in s.call.keywords if k.arg}
@@ -278,7 +293,7 @@ def ref_code(ref: dict[str, Any]) -> str:
     if kind == "origin":
         return f"origin({inst})"
     if kind == "frame":
-        return f"frame({inst}, {q(ref['name'])})"
+        return f"{'datum' if ref.get('datum') else 'frame'}({inst}, {q(ref['name'])})"
     parts = [inst, str(int(ref["index"]))]
     sig = ref.get("signature") or {}
     order = ("type", "radius", "center", "normal", "axis") if kind == "face" else ("type", "radius", "center", "axis")
@@ -376,3 +391,29 @@ def fasten_code(screw: str, hole: dict[str, Any], seat: dict[str, Any] | None = 
     if depth:
         args.append(f"depth={num(depth)}")
     return f"{VAR}.fasten({', '.join(args)})"
+
+
+def dimension_code(name: str, refs: list[dict[str, Any]], kind: str | None = None, value: float | None = None,
+                   tol: float | None = None) -> str:
+    """``ASSEMBLY.dimension("name", a, b, value=..., tol=...)``; ``kind`` only where it is not the default
+    (distance for two refs, diameter for one)."""
+    default = "diameter" if len(refs) == 1 else "distance"
+    if kind is not None and kind not in DIMENSION_KINDS:
+        raise SourceError(f"a dimension's kind is one of {', '.join(DIMENSION_KINDS)}, got {kind!r}")
+    args = [q(name)] + [ref_code(r) for r in refs]
+    if kind and kind != default:
+        args.append(f"kind={q(kind)}")
+    if value is not None:
+        args.append(f"value={num(value)}")
+    if tol is not None:
+        args.append(f"tol={num(tol)}")
+    return f"{VAR}.dimension({', '.join(args)})"
+
+
+def constraint_code(name: str, kind: str, a: dict[str, Any], b: dict[str, Any], tol: float | None = None) -> str:
+    if kind not in CONSTRAINT_KINDS:
+        raise SourceError(f"a constraint's kind is one of {', '.join(CONSTRAINT_KINDS)}, got {kind!r}")
+    args = [q(name), q(kind), ref_code(a), ref_code(b)]
+    if tol is not None:
+        args.append(f"tol={num(tol)}")
+    return f"{VAR}.constrain({', '.join(args)})"

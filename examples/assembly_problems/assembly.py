@@ -10,6 +10,7 @@
 - assembly.motion_interference   the arm's swing hits the post
 - assembly.mock_unattached       a mock sensor that no joint attaches
 - assembly.rigid_join            the post stands on the plate, but nothing says how it is held
+- assembly.constraint            the hinge-to-seat dimension misses its 60 mm target (it is 63.25)
 """
 
 from gusset.assembly import *
@@ -45,3 +46,7 @@ ASSEMBLY.rigid("lost", face("plate", 40, type="cylinder", radius=7.7, center=(1,
 # joints connect components only
 ASSEMBLY.rigid("to_a_point", origin("plate"), (10, 0, 0))
 ASSEMBLY.rigid("to_a_part", origin("plate"), frame("bare_part"))
+
+# dimensions and constraints
+# the hinge axis is 63.25 mm from the block seat, not the 60 this dimension asks for
+ASSEMBLY.dimension("hinge_to_seat", frame("plate", "hinge"), frame("plate", "block_seat"), value=60, tol=0.5)

@@ -8,7 +8,7 @@ import re
 import tomllib
 from typing import Any
 
-ORDER = ("source", "library", "spec", "frames")
+ORDER = ("source", "library", "spec", "frames", "datums")
 SOURCE_KEYS = ("kind", "vendor", "part_number", "url", "description", "cad_origin", "retrieved")
 
 
@@ -33,7 +33,7 @@ def _key(k: str) -> str:
 
 
 def render(doc: dict[str, Any]) -> str:
-    """A component.toml from its tables: [source], [library], [spec] and [frames.<name>]."""
+    """A component.toml from its tables: [source], [library], [spec], [frames.<name>] and [datums.<name>]."""
     lines: list[str] = []
     src = dict(doc.get("source") or {})
     lines.append("[source]")
@@ -47,11 +47,12 @@ def render(doc: dict[str, Any]) -> str:
         lines += ["", "[library]"] + [f"{_key(k)} = {_value(v)}" for k, v in doc["library"].items() if v is not None]
     if doc.get("spec"):
         lines += ["", "[spec]"] + [f"{_key(k)} = {_value(v)}" for k, v in doc["spec"].items() if v is not None]
-    for name, fr in (doc.get("frames") or {}).items():
-        lines += ["", f"[frames.{_key(name)}]"]
-        for k in ("kind", "origin", "z", "x", "source"):
-            if fr.get(k) is not None:
-                lines.append(f"{k} = {_value(fr[k])}")
+    for table in ("frames", "datums"):
+        for name, fr in (doc.get(table) or {}).items():
+            lines += ["", f"[{table}.{_key(name)}]"]
+            for k in ("kind", "origin", "z", "x", "source"):
+                if fr.get(k) is not None:
+                    lines.append(f"{k} = {_value(fr[k])}")
     for k, v in doc.items():
         if k not in ORDER and isinstance(v, dict):
             lines += ["", f"[{_key(k)}]"] + [f"{_key(a)} = {_value(b)}" for a, b in v.items()]

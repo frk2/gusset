@@ -204,6 +204,7 @@ def style_sheet(theme: Theme | None = None) -> str:
 
 STYLE = style_sheet()
 SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld beads)
+SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (datums, dimensions, constraints)
 
 
 class MainWindow(QMainWindow):
@@ -574,6 +575,14 @@ class MainWindow(QMainWindow):
         self.cosmetics_button.setChecked(QSettings("Gusset", "Gusset").value(SETTING_COSMETICS, True, type=bool))
         self.cosmetics_button.toggled.connect(self.set_cosmetics_visible)
         layout.addWidget(self.cosmetics_button)
+        self.annotations_button = QToolButton(text="Dimensions", checkable=True)
+        self.annotations_button.setObjectName("annotations_toggle")
+        self.annotations_button.setToolTip("Draw datums, dimensions and constraints (the agent adds them; a target or "
+                                           "constraint that no longer holds turns red) (Ctrl+Shift+D)")
+        self.annotations_button.setShortcut(QKeySequence("Ctrl+Shift+D"))
+        self.annotations_button.setChecked(QSettings("Gusset", "Gusset").value(SETTING_ANNOTATIONS, True, type=bool))
+        self.annotations_button.toggled.connect(self.set_annotations_visible)
+        layout.addWidget(self.annotations_button)
         layout.addSpacing(10)
         self.markup_button = QToolButton(text="✎ Mark up")
         self.markup_button.setObjectName("markupButton")
@@ -595,6 +604,12 @@ class MainWindow(QMainWindow):
         QSettings("Gusset", "Gusset").setValue(SETTING_COSMETICS, bool(on))
         if self.viewer.core is not None:
             self.viewer.core.set_cosmetics_visible(on)
+
+    def set_annotations_visible(self, on: bool) -> None:
+        """Show or hide datums, dimensions and constraints; remembered across sessions."""
+        QSettings("Gusset", "Gusset").setValue(SETTING_ANNOTATIONS, bool(on))
+        if self.viewer.core is not None:
+            self.viewer.core.set_annotations_visible(on)
 
     # ---------------------------------------------------------------- project
     def open_project(self, root: str | Path) -> None:
@@ -870,6 +885,7 @@ class MainWindow(QMainWindow):
         if core is not None:
             core.set_glyphs_visible(self.glyph_button.isChecked())
             core.set_cosmetics_visible(self.cosmetics_button.isChecked())
+            core.set_annotations_visible(self.annotations_button.isChecked())
         info = core.gl_info() if core else {}
         self.gl_label.setText(f"  {info.get('GLdevice', 'OpenGL')} · GL {info.get('GLversion', '?').split(' ')[0]}  ")
         self.gl_info = info
@@ -1713,6 +1729,7 @@ class MainWindow(QMainWindow):
         self.viewer.set_items(items, fit=fit)
         self.viewer.set_joints((self.assembly or {}).get("joints", []) if (self.assembly or {}).get("ok") else [])
         self.viewer.set_cosmetics((self.assembly or {}).get("cosmetics", []) if (self.assembly or {}).get("ok") else [])
+        self.viewer.set_annotations((self.assembly or {}).get("annotations") if (self.assembly or {}).get("ok") else None)
         self.last_highlight = None
 
     def set_flat_view(self, on: bool, name: str | None = None) -> None:

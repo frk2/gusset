@@ -1,0 +1,19 @@
+[source]
+kind = "bought"
+vendor = "library"
+description = "Precision shaft 12 mm h6, 400 mm long"
+cad_origin = "parametric"
+retrieved = "2026-12-05"
+
+[library]
+generator = "gusset.catalog.generators.Shaft"
+size = "12"
+family = "shaft_round"
+params = { length = 400 }
+order_as = { vendor = "mcmaster", search = "12 mm precision shaft h6 400 mm long" }
+
+[spec]
+diameter = 12
+od = 12
+tolerance = "h6"
+length = 400

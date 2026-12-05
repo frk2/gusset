@@ -12,9 +12,11 @@ An assembly file starts with ``from gusset.assembly import *`` and builds ``ASSE
 
 Joints: ``rigid``, ``revolute``, ``linear``, ``cylindrical``, ``ball`` (build123d's five) and
 ``fasten`` (a screw into a hole). They connect components only. A rigid joint says how it is
-held: ``join=fastened(screws...)``, ``clamped(parts...)``, ``welded(edge(...))`` or ``pressed()``. See ``model`` for the API,
-``pose`` for the math, ``solve`` for the checks (kernel worker), ``source`` for editing the
-file and ``bom`` for the bill of materials.
+held: ``join=fastened(screws...)``, ``clamped(parts...)``, ``welded(edge(...))`` or ``pressed()``.
+``ASSEMBLY.dimension`` and ``ASSEMBLY.constrain`` declare dimensions and constraints between the
+components' datums, faces and edges; the viewport draws them and the solve checks them
+(``annotations``). See ``model`` for the API, ``pose`` for the math, ``solve`` for the checks
+(kernel worker), ``source`` for editing the file and ``bom`` for the bill of materials.
 """
 
 from .model import (
@@ -24,6 +26,7 @@ from .model import (
     Instance,
     Ref,
     clamped,
+    datum,
     edge,
     face,
     fastened,
@@ -35,5 +38,5 @@ from .model import (
 
 ASSEMBLY_FILE = "assembly.py"
 
-__all__ = ["Assembly", "AssemblyError", "Instance", "JOINT_TYPES", "Ref", "clamped", "edge", "face", "fastened",
-           "frame", "origin", "pressed", "welded"]
+__all__ = ["Assembly", "AssemblyError", "Instance", "JOINT_TYPES", "Ref", "clamped", "datum", "edge", "face",
+           "fastened", "frame", "origin", "pressed", "welded"]

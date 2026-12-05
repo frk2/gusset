@@ -27,7 +27,11 @@ ASSEMBLY_HINT = (
     "joint_frames(component) lists a component's named frames and faces.\n"
     "A rigid joint says how it is held: join=fastened(\"screw_1\", ...) (screws placed with fasten, each into a "
     "nut or a tapped hole), clamped(\"clamp\") (the part or parts that clamp), welded(edge(...)) (the edge the "
-    "weld runs along) or pressed() (a press-in part such as a bearing)."
+    "weld runs along) or pressed() (a press-in part such as a bearing).\n"
+    "Dimensions and constraints (drawn in the viewport, checked on every solve) follow the joints:\n"
+    "  ASSEMBLY.dimension(\"pivot_to_axle\", datum(\"arm\", \"pivot\"), datum(\"arm\", \"axle\"), value=420, tol=0.5)\n"
+    "  ASSEMBLY.constrain(\"axle_parallel\", \"parallel\", datum(\"arm\", \"axle\"), datum(\"arm\", \"pivot\"))\n"
+    "A datum is a part's DATUMS entry (a component's [datums]): a named axis, plane or point, also a joint frame."
 )
 
 
@@ -106,7 +110,7 @@ class AssemblyToolsMixin:
             at = at or None
             bits = text.strip().split("/")
             ref = {"component": bits[0]}
-            if len(bits) == 3 and bits[1] == "frame":
+            if len(bits) == 3 and bits[1] in ("frame", "datum"):
                 ref["frame"] = bits[2]
             elif len(bits) == 3 and bits[1] in ("face", "edge"):
                 ref.update(topology=bits[1], index=int(bits[2]))
@@ -114,7 +118,7 @@ class AssemblyToolsMixin:
                 ref["topology"] = "body"
             else:
                 raise self._error(f"{what}: {text!r} is not a reference; use \"inst\", \"inst/frame/<name>\", "
-                                  "\"inst/face/<n>\" or \"inst/edge/<n>\"")
+                                  "\"inst/datum/<name>\", \"inst/face/<n>\" or \"inst/edge/<n>\"")
         if not isinstance(ref, dict):
             raise self._error(f"{what} must be a component reference, got {type(ref).__name__}. Joints connect "
                               "components only.")
@@ -131,7 +135,10 @@ class AssemblyToolsMixin:
             if fname not in frames:
                 raise self._error(f"{what}: {name} has no frame {fname!r}; its frames: "
                                   f"{', '.join(sorted(frames)) or 'none'}")
-            return {"instance": name, "kind": "frame", "name": fname}
+            out = {"instance": name, "kind": "frame", "name": fname}
+            if (frames.get(fname) or {}).get("datum"):
+                out["datum"] = True
+            return out
         topo = ref.get("topology") or ref.get("kind")
         if topo in (None, "body", "origin"):
             return {"instance": name, "kind": "origin"}
@@ -155,7 +162,7 @@ class AssemblyToolsMixin:
         return out
 
     # ------------------------------------------------------------------ edits
-    def _write(self, new: str, title: str = "edit assembly", tx=None) -> dict[str, Any]:
+    def _write(self, new: str, title: str = "edit assembly", tx=None, check=None) -> dict[str, Any]:
         """Write assembly.py as one history step and re-solve; a file that fails to run is
         rolled back (no step). With ``tx`` (a transaction that already wrote other files, such as
         a dropped-in component) the step is that transaction, rolled back whole on failure."""
@@ -173,6 +180,11 @@ class AssemblyToolsMixin:
             tx.rollback()
             self.solve()
             raise self._error(f"the change was undone: {asm.get('error', 'assembly.py failed')}")
+        problem = check(asm) if check is not None else None
+        if problem:
+            tx.rollback()
+            self.solve()
+            raise self._error(f"the change was undone: {problem}")
         tx.commit()
         return out
 
@@ -331,6 +343,7 @@ class AssemblyToolsMixin:
                              **({"error": j["error"]} if j.get("error") else {}),
                              **({"loop": j["loop"]} if j.get("loop") else {})})
         return {"exists": True, "ok": True, "file": ASSEMBLY_FILE, "instances": instances, "joints": joints,
+                **annotation_summary(asm),
                 "dof": asm["dof"]["total"], "dof_detail": asm["dof"], "floating": asm["floating"],
                 "summary": asm["summary"],
                 "findings": [{k: f[k] for k in ("rule", "severity", "message") if k in f}
@@ -370,8 +383,10 @@ class AssemblyToolsMixin:
             faces.append(entry)
         planes = sorted((f for f in faces if f["type"] == "plane"), key=lambda f: -f.get("area", 0))[:12]
         others = [f for f in faces if f["type"] != "plane"]
-        frames = [{"ref": f"{name}/frame/{k}", "kind": v.get("kind"), "origin": v["origin"], "z": v["z"],
-                   "source": v.get("source", "")} for k, v in sorted((item.get("frames") or {}).items())]
+        frames = [{"ref": f"{name}/{'datum' if v.get('datum') else 'frame'}/{k}", "kind": v.get("kind"),
+                   "origin": v["origin"], "z": v["z"], "source": v.get("source", ""),
+                   **({"datum": True} if v.get("datum") else {})}
+                  for k, v in sorted((item.get("frames") or {}).items())]
         return {"component": name, "source": source, "frames": frames, "faces": others + planes,
                 "note": "axis frames (cylinders) sit at the face's lowest point along +z by default; add @end or "
                         "@mid to the ref. Plane frames point out of the material."}
@@ -559,16 +574,17 @@ class AssemblyToolsMixin:
                                angles=[values[k] for k in ("rx", "ry", "rz")] if t == "ball" else None)
 
     def remove(self, name: str) -> dict[str, Any]:
-        """Remove an instance (and the joints that reference it) or a joint from assembly.py."""
+        """Remove an instance (and the joints, dimensions and constraints that reference it), a joint, a dimension or
+        a constraint from assembly.py."""
         with self._lock:
             text = self._source_text()
             stmt = src.find(text, name)
             if stmt is None:
-                raise self._error(f"assembly.py has no instance or joint named {name!r}")
+                raise self._error(f"assembly.py has no instance, joint, dimension or constraint named {name!r}")
             removed = [name]
             if stmt.kind == "add":
                 for s in src.statements(text):
-                    if s.kind == "joint" and src.references(s, name):
+                    if s.kind in ("joint", "annotation") and src.references(s, name):
                         removed.append(s.name)
             for n in removed:
                 text = src.remove(text, n)
@@ -641,6 +657,7 @@ class AssemblyToolsMixin:
             "floating": asm["floating"],
             "loops": [{"joint": n, **(next(j for j in asm["joints"] if j["name"] == n).get("loop") or {})}
                       for n in asm["loops"]],
+            **annotation_summary(asm),
             "interference": by_rule.get("assembly.interference", []),
             "motion_interference": by_rule.get("assembly.motion_interference", []),
             "motion": asm.get("motion", []),
@@ -649,6 +666,52 @@ class AssemblyToolsMixin:
             "summary": asm["summary"],
             "seconds": asm.get("seconds"),
         }
+
+    # -------------------------------------------------------- dimensions and constraints
+    def add_dimension(self, name: str, a: Any, b: Any = None, kind: str | None = None, value: float | None = None,
+                      tol: float | None = None) -> dict[str, Any]:
+        """Add (or, under the name of an existing one, replace) a dimension in assembly.py: the distance or angle
+        between two refs, or the diameter or radius of one round face or edge. ``value`` makes it a target the
+        design must hold within ``tol``. The viewport draws it; returns what it measures."""
+        with self._lock:
+            refs = [self._ref(a, what="ref a")] + ([self._ref(b, what="ref b")] if b is not None else [])
+            try:
+                line = src.dimension_code(name, refs, kind, value, tol)
+            except src.SourceError as exc:
+                raise self._error(str(exc)) from exc
+            text = self._annotation_text(name, line)
+            self._write(text, f"dimension {name}", check=lambda asm: _refused(asm, name, "dimensions"))
+            return self._annotation_result(name, line, "dimensions")
+
+    def add_constraint(self, name: str, kind: str, a: Any, b: Any, tol: float | None = None) -> dict[str, Any]:
+        """Add (or replace) a constraint in assembly.py: ``a`` and ``b`` parallel, perpendicular, coaxial or
+        coincident. The viewport draws its symbol; every solve checks it. Returns whether it holds."""
+        with self._lock:
+            ra, rb = self._ref(a, what="ref a"), self._ref(b, what="ref b")
+            try:
+                line = src.constraint_code(name, kind, ra, rb, tol)
+            except src.SourceError as exc:
+                raise self._error(str(exc)) from exc
+            text = self._annotation_text(name, line)
+            self._write(text, f"constraint {name}", check=lambda asm: _refused(asm, name, "constraints"))
+            return self._annotation_result(name, line, "constraints")
+
+    def _annotation_text(self, name: str, line: str) -> str:
+        if not NAME_RE.match(name or ""):
+            raise self._error(f"invalid name {name!r}: lowercase letters, digits and _, starting with a letter")
+        if not self.has_assembly():
+            raise self._error("the project has no assembly.py yet: add_component(part) adds the part first")
+        text = self._source_text()
+        stmt = src.find(text, name)
+        if stmt is not None and stmt.kind != "annotation":
+            raise self._error(f"the name {name!r} is already used in assembly.py by {stmt.method}")
+        return src.replace(text, name, line) if stmt is not None else src.insert(text, line, "annotation")
+
+    def _annotation_result(self, name: str, line: str, table: str) -> dict[str, Any]:
+        asm = self.assembly or {}
+        found = next((x for x in (asm.get("annotations") or {}).get(table, []) if x["name"] == name), None)
+        return {"changed": [name], "code": [line], table[:-1]: _brief(found) if found else None,
+                "summary": asm.get("summary")}
 
     def export_bom(self, kind: str = "all") -> dict[str, Any]:
         """Write the bill of materials (exports/bom.csv and bom.md) from the assembly's instances."""
@@ -667,3 +730,25 @@ class AssemblyToolsMixin:
             out["not_decided"] = mocks
             out["note"] = f"{len(mocks)} mock part(s) not decided yet: lock them down before ordering"
         return out
+
+
+def _refused(asm: dict[str, Any], name: str, table: str) -> str | None:
+    """A new dimension or constraint that cannot be measured (a ref that is not there, a diameter of something
+    that is not round) is refused; one whose target or relation does not hold yet is kept, with its error."""
+    found = next((x for x in (asm.get("annotations") or {}).get(table, []) if x["name"] == name), None)
+    return found.get("error") if found and found.get("status") == "error" else None
+
+
+def _brief(x: dict[str, Any]) -> dict[str, Any]:
+    keep = ("name", "kind", "refs", "text", "value", "unit", "target", "tol", "off", "status", "error", "note")
+    return {k: x[k] for k in keep if k in x}
+
+
+def annotation_summary(asm: dict[str, Any]) -> dict[str, Any]:
+    """The assembly's datums (per instance), dimensions (measured) and constraints (held or how far off)."""
+    ann = asm.get("annotations") or {}
+    datums: dict[str, list[str]] = {}
+    for d in ann.get("datums") or []:
+        datums.setdefault(d["instance"], []).append(f"{d['name']} ({d.get('kind')})")
+    return {"datums": datums, "dimensions": [_brief(d) for d in ann.get("dimensions") or []],
+            "constraints": [_brief(c) for c in ann.get("constraints") or []]}

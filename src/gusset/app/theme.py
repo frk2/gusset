@@ -59,7 +59,18 @@ class Theme:
     edge: tuple[float, float, float]  # the lines tracing a body's edges and its outline (app/look.py)
     edge_on_dark: tuple[float, float, float]  # the same on a near-black finish (black oxide, a motor's paint)
     cube: tuple[tuple[float, float, float], tuple[float, float, float]]  # the view cube: box and label colours
+    # datums, dimensions and constraints in the viewport (app/annotations.py), as sRGB hex: lines, tag text and fill
+    annotation: dict[str, str]
 
+
+# Datums are one cyan in each mode; dimensions are near-white on the dark viewport and near-black on the light one;
+# a constraint that holds is green, and a missed target or broken constraint red.
+ANNOTATION_DARK = {"datum": "#3ec6e0", "datum_text": "#c4f1f9", "datum_fill": "#173a42",
+                   "dimension": "#f2f2f2", "dimension_text": "#f4f4f4", "dimension_fill": "#2b2b2b",
+                   "ok": "#9fdc9a", "ok_text": "#c9f0c6", "off": "#ff6b6b", "off_text": "#ffd6d6", "off_fill": "#4d1c1c"}
+ANNOTATION_LIGHT = {"datum": "#00839b", "datum_text": "#004a59", "datum_fill": "#dcf3f7",
+                    "dimension": "#262626", "dimension_text": "#1d1d1d", "dimension_fill": "#fbfbfb",
+                    "ok": "#0e8420", "ok_text": "#0b5e18", "off": "#c7162b", "off_text": "#8f0d1d", "off_fill": "#fde3e3"}
 
 # Material removed in a diff uses the same cool red in both themes, distinct from the orange
 # accent, warning highlights and unexplained pins even when the removed material is translucent.
@@ -104,6 +115,7 @@ CLASSIC = Theme(
     edge=(0.10, 0.10, 0.11),
     edge_on_dark=(0.32, 0.32, 0.33),
     cube=((0.97, 0.97, 0.96), (0.0, 0.0, 0.0)),
+    annotation=ANNOTATION_LIGHT,
 )
 
 # Yaru (Ubuntu's GTK theme): Ubuntu orange #E95420, aubergine #77216F, neutral greys. Warnings
@@ -146,6 +158,7 @@ UBUNTU = Theme(
     edge=(0.10, 0.10, 0.11),
     edge_on_dark=(0.32, 0.32, 0.33),
     cube=((0.97, 0.97, 0.96), (0.0, 0.0, 0.0)),
+    annotation=ANNOTATION_LIGHT,
 )
 
 # The dark themes keep each family's accent and selection; panels are near-black greys (warm for classic, neutral
@@ -190,6 +203,7 @@ CLASSIC_DARK = Theme(
     edge=(0.06, 0.06, 0.065),
     edge_on_dark=(0.26, 0.26, 0.27),
     cube=((0.30, 0.30, 0.30), (0.92, 0.92, 0.92)),
+    annotation=ANNOTATION_DARK,
 )
 
 UBUNTU_DARK = Theme(
@@ -230,6 +244,7 @@ UBUNTU_DARK = Theme(
     edge=(0.06, 0.06, 0.065),
     edge_on_dark=(0.26, 0.26, 0.27),
     cube=((0.30, 0.30, 0.30), (0.92, 0.92, 0.92)),
+    annotation=ANNOTATION_DARK,
 )
 
 THEMES = {t.name: t for t in (CLASSIC_DARK, CLASSIC, UBUNTU_DARK, UBUNTU)}

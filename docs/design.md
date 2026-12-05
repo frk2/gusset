@@ -355,7 +355,9 @@ toggle is off when the app opens. Turn it on to draw each joint's axis or frame 
   B-rep, DFM, mass, interference, BOM or STEP export, and a cosmetic that cannot be built is left out
   rather than reported as an error. The first cosmetic is the weld bead. Each rigid joint held by
   `welded(edge(...))` that holds at the solved pose gets a fillet-weld mesh, built in the kernel after
-  the solve:
+  the solve. So does a weldment not yet joined to the grounded component (a welded joint between two floating
+  components, which the solver leaves unsolved) when its parts already sit where the weld joins them; parts
+  that sit apart get no bead, and the result's cosmetic entry says why:
   - The bead follows the smooth run of the weld edge's component edges along the other component (both
     halves of a cope). When that edge is a bore's (a tube coped to the other's inside), the weld moves to
     the outer loop of the same cut faces.

@@ -580,8 +580,20 @@ def _hash_of(path: str | None) -> str | None:
     return _file_hash(str(path), st.st_mtime_ns, st.st_size)
 
 
+def holds(jd: dict[str, Any], instances: dict[str, dict[str, Any]]) -> bool:
+    """Whether a rigid joint holds at its components' placements. A joint between two floating components (a
+    weldment not yet joined to the ground, status "unreached") is not solved: each sits at its own ``at``, and
+    its weld is drawn only when they already sit where the joint puts them, as a consistent loop does."""
+    a, b = jd["a"]["instance"], jd["b"]["instance"]
+    la, lb = pose.joint_parts(jd)
+    rel = pose.mul(pose.inv(pose.mul(pose.from_list(instances[a]["placement"]), la)),
+                   pose.from_list(instances[b]["placement"]), lb)
+    return bool(pose.closure("rigid", rel)["closes"])
+
+
 def build(result: dict[str, Any], asm, sources: dict[str, Any], cache_dir: Path) -> list[dict[str, Any]]:
-    """A weld for each welded rigid joint that holds (``result`` is ``solve``'s): {"kind": "weld", "joint",
+    """A weld for each welded rigid joint that holds (``result`` is ``solve``'s), also between two floating
+    components that already sit where the joint puts them (``holds``): {"kind": "weld", "joint",
     "instance" (the weld edge's component: the mesh is in its coordinates), "other", "process", "label",
     "tint", "roughness", "leg", "length", "closed", "mesh" (the .npz), "seconds"}, or {"kind": "weld",
     "joint", "error"} when its bead cannot be built."""
@@ -596,7 +608,7 @@ def build(result: dict[str, Any], asm, sources: dict[str, Any], cache_dir: Path)
         join = jd.get("join") or {}
         if jd.get("type") != "rigid" or join.get("kind") != "welded" or not jd.get("join_ok"):
             continue
-        if jd.get("status") not in ("ok", "loop_ok"):
+        if jd.get("status") not in ("ok", "loop_ok", "unreached"):
             continue
         t0 = time.perf_counter()
         edge_ref = join.get("edge") or {}
@@ -607,6 +619,8 @@ def build(result: dict[str, Any], asm, sources: dict[str, Any], cache_dir: Path)
             ia, ib = instances.get(a), instances.get(b)
             if not ia or not ib or "placement" not in ia or "placement" not in ib:
                 raise WeldError("not placed")
+            if jd["status"] == "unreached" and not holds(jd, instances):
+                raise WeldError("both parts are floating and do not sit where the weld joins them")
             src_a, src_b = sources[asm.instances[a].source], sources[asm.instances[b].source]
             if src_a.shape is None or src_b.shape is None:
                 raise WeldError("a model is not downloaded")

@@ -56,7 +56,63 @@ CASES = [
 ]
 
 
-# Solid pairs that exercise the mesh cross-check even on platforms where Common does not miss.
+def half_cope_and_cylinder(n: int = 51, drift: float = 1e-7):
+    """OCCT's GTest geometry for the Boolean fix Gusset's OCCT build carries: half of a tube cope cut square to the
+    wall (a ruled B-spline face, U = 0 outer to U = 1 inner, cubic along the cope over V) whose inner edge lies on a
+    cylinder of the tube's OD, and that cylinder's half face. The inner edge's p-curve drifts from U = 1 by
+    ``drift``, far inside the edge's tolerance; PyPI's OCCT 8.0.1 then drops the section curve ending on it."""
+    from math import cos, pi, sin, sqrt
+
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepLib import BRepLib
+    from OCP.collections import Array1_double, Array1_int, Array2_gp_Pnt, HArray1_double, HArray1_gp_Pnt
+    from OCP.Geom import Geom_BSplineSurface
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.GeomAPI import GeomAPI_Interpolate
+    from OCP.gp import gp_Ax3, gp_Cylinder, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d, gp_XYZ
+
+    r_cyl, r_in, r_out = 15.875, 12.827, 15.875
+    axis = gp_XYZ(0.3182, 0.0, -0.948)
+    axis.Normalize()
+    start, e2 = gp_XYZ(-25.0, 0.0, 100.0), gp_XYZ(0.0, 1.0, 0.0)
+    e1 = e2.Crossed(axis)
+    e1.Normalize()
+    inner, outer, params = HArray1_gp_Pnt(1, n + 1), HArray1_gp_Pnt(1, n + 1), HArray1_double(1, n + 1)
+    for k in range(n + 1):
+        radial = e1.Multiplied(cos(pi * k / n)).Added(e2.Multiplied(sin(pi * k / n)))
+        y = r_in * radial.Y()
+        along = (sqrt(r_cyl**2 - y**2) - start.Z() - r_in * radial.Z()) / axis.Z()
+        center = start.Added(axis.Multiplied(along))
+        inner.SetValue(k + 1, gp_Pnt(center.Added(radial.Multiplied(r_in))))
+        outer.SetValue(k + 1, gp_Pnt(center.Added(radial.Multiplied(r_out))))
+        params.SetValue(k + 1, k / n)
+    curves = []
+    for points in (inner, outer):
+        fit = GeomAPI_Interpolate(points, params, False, 1e-9)
+        fit.Perform()
+        curves.append(fit.Curve())
+    c_in, c_out = curves
+    poles = Array2_gp_Pnt(1, 2, 1, c_in.NbPoles())
+    for j in range(1, c_in.NbPoles() + 1):
+        poles.SetValue(1, j, c_out.Pole(j))
+        poles.SetValue(2, j, c_in.Pole(j))
+    u_knots, u_mults = Array1_double(1, 2), Array1_int(1, 2)
+    u_knots.SetValue(1, 0.0)
+    u_knots.SetValue(2, 1.0)
+    u_mults.Init(2)
+    surface = Geom_BSplineSurface(poles, u_knots, c_in.Knots(), u_mults, c_in.Multiplicities(), 1, c_in.Degree())
+    corners = [gp_Pnt2d(0, 0), gp_Pnt2d(1, 0), gp_Pnt2d(1 - drift, 1), gp_Pnt2d(0, 1)]
+    wire = BRepBuilderAPI_MakeWire()
+    for a, b in zip(corners, corners[1:] + corners[:1], strict=True):
+        line = Geom2d_Line(a, gp_Dir2d(b.X() - a.X(), b.Y() - a.Y()))
+        wire.Add(BRepBuilderAPI_MakeEdge(line, surface, 0.0, a.Distance(b)).Edge())
+    cope = BRepBuilderAPI_MakeFace(surface, wire.Wire(), True).Face()
+    BRepLib.BuildCurves3d_s(cope)
+    cylinder = gp_Cylinder(gp_Ax3(gp_Pnt(58, 0, 0), gp_Dir(-1, 0, 0), gp_Dir(0, 0, 1)), r_cyl)
+    u0 = 0.0 if cylinder.Position().YDirection().Y() > 0 else pi
+    return cope, BRepBuilderAPI_MakeFace(cylinder, u0, u0 + pi, 0.0, 116.0).Face()
+
+
 def coped_tube_pair():
     """A synthetic ruled spline cope meeting a raised cylindrical pivot, in mm."""
     from math import cos, pi, sin, sqrt

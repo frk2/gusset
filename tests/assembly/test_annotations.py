@@ -177,3 +177,16 @@ def test_tag_text():
     assert label("dimension", {**d, "text": "412.0", "status": "off"}) == "412.0 ≠ 420 ±0.5"
     assert label("constraint", {"name": "par", "symbol": "∥", "status": "ok"}) == "∥ par"
     assert label("constraint", {"name": "par", "symbol": "∥", "status": "off", "off": {"deg": 3.0}}) == "∥ par off 3°"
+
+
+def test_tag_font_has_the_symbols():
+    """On Windows the tags' font itself has ∥ ⊥ ◎ ≡ ⌀ (OCCT's fallback there has none); on Linux the theme's
+    font, with OCCT's fallback, which a font on the system has them for."""
+    import sys
+
+    from gusset.app.annotations import has_glyphs, label_font
+
+    if sys.platform == "win32":
+        assert has_glyphs(label_font()), label_font()
+    else:
+        assert has_glyphs("sans-serif") or has_glyphs("DejaVu Sans")

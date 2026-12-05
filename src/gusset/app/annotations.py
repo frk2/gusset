@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import math
+import sys
 from typing import Any
 
 from OCP.AIS import AIS_DisplayMode, AIS_InteractiveContext, AIS_Shape, AIS_TextLabel
@@ -45,7 +46,33 @@ from .theme import CURRENT
 log = logging.getLogger(__name__)
 
 COLORS = CURRENT.annotation
-FONT = CURRENT.font[0] if CURRENT.font else "sans-serif"  # OCCT's alias for the system's sans font
+GLYPHS = "∥⊥◎≡⌀≠±°"  # what the tags write beyond plain Latin
+_font: str | None = None
+
+
+def has_glyphs(name: str, glyphs: str = GLYPHS) -> bool:
+    """Whether the installed font ``name`` has every glyph in ``glyphs``."""
+    from OCP.Font import Font_FA_Regular, Font_FTFont, Font_FTFontParams, Font_StrictLevel_Aliases
+
+    try:
+        font = Font_FTFont.FindAndCreate_s(name, Font_FA_Regular, Font_FTFontParams(), Font_StrictLevel_Aliases)
+    except Exception:  # noqa: BLE001 - not installed
+        return False
+    return font is not None and all(font.HasSymbol(ch) for ch in glyphs)
+
+
+def label_font() -> str:
+    """The tags' font. On Linux the theme's font: OCCT's fallback fills in what it lacks. On Windows OCCT's fallback
+    has no font with ∥ or ◎ (nor do Arial and Segoe UI), so the first font with every glyph in ``GLYPHS``."""
+    global _font
+    if _font is None:
+        _font = CURRENT.font[0] if CURRENT.font else "sans-serif"
+        if sys.platform == "win32":
+            for name in ("Segoe UI Symbol", "Segoe UI", "Arial"):
+                if has_glyphs(name):
+                    _font = name
+                    break
+    return _font
 ARROW = (11.0, 3.6)  # arrowhead length and half width, in pixels (zoom-persistent)
 LINE_WIDTH = 1.5
 DATUM_WIDTH = 2.0
@@ -260,7 +287,7 @@ class Annotations:
         ais.SetText(TCollection_ExtendedString(f" {text} ", True))
         ais.SetPosition(_pnt(at))
         ais.SetHeight(max(12.0, 13.5 * self.scale))
-        ais.SetFont(FONT)
+        ais.SetFont(label_font())
         ais.SetDisplayType(Aspect_TODT_SUBTITLE)
         ais.SetColor(_color(fg))
         ais.SetColorSubTitle(_color(bg))

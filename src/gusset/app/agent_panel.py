@@ -10,8 +10,8 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QKeyEvent, QTextDocument
+from PySide6.QtCore import QPointF, QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QKeyEvent, QPainter, QTextDocument
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
+    QStackedLayout,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -30,6 +31,7 @@ from .. import topology
 from ..agent.cli import ModelOption
 from ..agent.stream import AgentEvent, short_tool_name
 from ..scratchpad import link_target
+from . import motion
 from .task_buttons import TaskReviewBrowser
 from .theme import (
     ACCENT,
@@ -326,6 +328,39 @@ class Conversation:
         self.first_tool = True
 
 
+class _ActivityDots(QWidget):
+    """Decorative working indicator. Its timer runs only while the dots are visible."""
+
+    def __init__(self):
+        super().__init__(objectName="agentActivityDots")
+        self.setFixedSize(23, 12)
+        self._phase = 0
+        self._timer = QTimer(self, interval=180)
+        self._timer.timeout.connect(self._advance)
+
+    def _advance(self) -> None:
+        self._phase = (self._phase + 1) % 3
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._phase = 0
+        if motion.enabled():
+            self._timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            for i in range(3):
+                painter.setBrush(QColor(ACCENT if not self._timer.isActive() or i == self._phase else MUTE))
+                painter.drawEllipse(QPointF(3.5 + 8 * i, self.height() / 2), 2.5, 2.5)
+
+
 class AgentPanel(QWidget):
     """The Agent dock: the dispatcher's conversation (the main agent, with the open tasks listed above it) or a task
     agent's (its brief task card at the top, its part cards in it). ``current`` is the one shown."""
@@ -355,10 +390,18 @@ class AgentPanel(QWidget):
         self.status = QLabel("Checking Claude Code…")
         self.status.setObjectName("agentStatus")
         self.status.setWordWrap(True)
+        self.working = QWidget()
+        working = QHBoxLayout(self.working)
+        working.setContentsMargins(0, 0, 0, 0)
+        working.addWidget(_ActivityDots())
+        working.addWidget(QLabel("Working…", objectName="agentWorking"), 1)
+        self._status_stack = QStackedLayout()
+        self._status_stack.addWidget(self.status)
+        self._status_stack.addWidget(self.working)
         self.new_chat = QToolButton(text="New chat")
         self.new_chat.clicked.connect(self._on_new_chat)
         header = QHBoxLayout()
-        header.addWidget(self.status, 1)
+        header.addLayout(self._status_stack, 1)
         header.addWidget(self.new_chat)
 
         self.back = QToolButton(text="‹ Main agent", objectName="agentBack")
@@ -481,7 +524,7 @@ class AgentPanel(QWidget):
         changed = conv_id != self.current
         self.current = conv_id
         self._update_header()
-        self._update_turn_options()
+        self._update_busy_state()
         self._render(follow_tail=True, force_tail=changed)
         if changed:
             self.conversationChanged.emit(conv_id)
@@ -584,13 +627,17 @@ class AgentPanel(QWidget):
             conv.first_tool = True
         conv.busy = busy
         if conv_id == self.current:
-            self._update_turn_options()
+            self._update_busy_state()
             self._render_timer.start()  # cards' buttons wait for the turn to end
         if conv_id != self.current and not self.current:
             self._render_timer.start()  # the dispatcher's list shows which task agents are working
 
     def is_busy(self, conv_id: str | None = None) -> bool:
         return self.conversation(self.current if conv_id is None else conv_id).busy
+
+    def _update_busy_state(self) -> None:
+        self._status_stack.setCurrentWidget(self.working if self.conv.busy else self.status)
+        self._update_turn_options()
 
     # ------------------------------------------------------------ turn options
     def set_turn_options(self, models: tuple[ModelOption, ...], model: str = "", effort: str = "") -> None:

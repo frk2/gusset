@@ -64,6 +64,10 @@ The agent step also checks that the composer's CLI-reported effort levels follow
 model, that compatible options reach new and resumed turns, and that Default omits the overrides.
 It captures the selected options and resumed chat in `agent-model-effort.png`.
 
+The Agent panel UI probes hold a mock Claude turn open and capture two positions of the working
+indicator (`ui-agent-working-1.png`, `ui-agent-working-2.png`) and the restored header
+(`ui-agent-working-finished.png`). They also check Stop, conversation switches and reduced motion.
+
 `.gusset-verify/<timestamp>/` (ignored by git): `report.md`, `report.json`, `junit-<step>.xml`,
 `pytest-<step>.log`, `provenance.json`, `gl-info.json`, `dfm-rule-cases.json`, `dfm-violations.json`,
 `flat-pattern-check.json`, `exports/` (every export kind), `assembly-check-cases.json`,

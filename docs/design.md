@@ -1133,6 +1133,9 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   agent's conversation opens with the list of open tasks. The message box is one line (it grows as you type, up
   to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, its card's
   Preview, the banner's Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back.
+- **While the agent works.** The open conversation's header shows Working… with three animated dots and goes
+  back to Claude Code status when the turn ends, including after Stop. Hidden conversations do not animate.
+  With reduced motion on, Working… stays visible with still dots.
 
 The Agent chat groups all tool calls in a turn under one collapsed row at the first call.
 The row counts the calls and flags any failures. Click it to see each call's status, arguments

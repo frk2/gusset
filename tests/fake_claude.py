@@ -9,6 +9,7 @@ Env:
   FAKE_CLAUDE_LOGGED_OUT=1   report "not signed in"
   FAKE_CLAUDE_NO_MODELS=1    reject model discovery like an older CLI
   FAKE_CLAUDE_LOG=<path>     append one JSON record per run (argv, prompt, env checks, tool calls)
+  FAKE_CLAUDE_TURN_GATE=<path> pause a turn after init until this file exists
 """
 
 from __future__ import annotations
@@ -17,7 +18,9 @@ import asyncio
 import json
 import os
 import sys
+import time
 import uuid
+from pathlib import Path
 
 PLATE_CODE = '''\
 from build123d import *
@@ -735,6 +738,12 @@ def main() -> int:
                                                     "export_bom", "bridge_context", "propose_bridge",
                                                     "apply_bridge", "undo", "redo", "history")]})
     try:
+        if gate := os.environ.get("FAKE_CLAUDE_TURN_GATE"):
+            deadline = time.monotonic() + 30
+            while not Path(gate).exists():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("The test did not release the mock Claude turn")
+                time.sleep(0.02)
         reply = asyncio.run(run_turn(argv, prompt, record))
         say(reply)
         emit({"type": "result", "subtype": "success", "is_error": False, "result": reply, "session_id": session, "duration_ms": 1, "num_turns": 1})

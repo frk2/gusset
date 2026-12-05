@@ -100,8 +100,8 @@ dependencies = [
     { name = "anytree" },
     { name = "bd-materials" },
     { name = "cadquery-ocp-novtk", version = "8.0.1.1.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'AMD64' and platform_machine != 'x86_64') or (platform_machine == 'AMD64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "cadquery-ocp-novtk", version = "8.0.1.1.0+frk2.4d097e1", source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.4d097e1/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.4d097e1-cp312-cp312-manylinux_2_28_x86_64.whl" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "cadquery-ocp-novtk", version = "8.0.1.1.0+frk2.4d097e1", source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.4d097e1/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.4d097e1-cp312-cp312-win_amd64.whl" }, marker = "platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "cadquery-ocp-novtk", version = "8.0.1.1.0+frk2.6289747", source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-manylinux_2_28_x86_64.whl" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "cadquery-ocp-novtk", version = "8.0.1.1.0+frk2.6289747", source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-win_amd64.whl" }, marker = "platform_machine == 'AMD64' and sys_platform == 'win32'" },
     { name = "ezdxf" },
     { name = "fonttools" },
     { name = "ipython" },
@@ -150,8 +150,8 @@ wheels = [
 
 [[package]]
 name = "cadquery-ocp-novtk"
-version = "8.0.1.1.0+frk2.4d097e1"
-source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.4d097e1/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.4d097e1-cp312-cp312-manylinux_2_28_x86_64.whl" }
+version = "8.0.1.1.0+frk2.6289747"
+source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-manylinux_2_28_x86_64.whl" }
 resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
@@ -159,7 +159,7 @@ dependencies = [
     { name = "cadquery-ocp-proxy" },
 ]
 wheels = [
-    { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.4d097e1/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.4d097e1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:3ac950ddb96b41f800ae6a565b8cac60f3bf5ea545d9804117e784a5bb647440" },
+    { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:f56e3f5834860331604c0fc1938f383a663e182e0a8cd5f73330143f95abed48" },
 ]
 
 [package.metadata]
@@ -167,8 +167,8 @@ requires-dist = [{ name = "cadquery-ocp-proxy", specifier = "==8.0.1.1.0" }]
 
 [[package]]
 name = "cadquery-ocp-novtk"
-version = "8.0.1.1.0+frk2.4d097e1"
-source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.4d097e1/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.4d097e1-cp312-cp312-win_amd64.whl" }
+version = "8.0.1.1.0+frk2.6289747"
+source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-win_amd64.whl" }
 resolution-markers = [
     "platform_machine == 'AMD64' and sys_platform == 'win32'",
 ]
@@ -176,7 +176,7 @@ dependencies = [
     { name = "cadquery-ocp-proxy" },
 ]
 wheels = [
-    { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.4d097e1/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.4d097e1-cp312-cp312-win_amd64.whl", hash = "sha256:bf9d27e0f10725031148715dd07a1754f681fcdfba1101f7a1edbc63f66fb6ae" },
+    { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-win_amd64.whl", hash = "sha256:dc0eb1118a36d8eb7b306c851865692a814a0c8625ba7a885407a243d4f66484" },
 ]
 
 [package.metadata]
@@ -484,8 +484,8 @@ source = { editable = "." }
 dependencies = [
     { name = "bd-warehouse" },
     { name = "build123d" },
-    { name = "cadquery-ocp-novtk", version = "8.0.1.1.0+frk2.4d097e1", source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.4d097e1/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.4d097e1-cp312-cp312-manylinux_2_28_x86_64.whl" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "cadquery-ocp-novtk", version = "8.0.1.1.0+frk2.4d097e1", source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.4d097e1/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.4d097e1-cp312-cp312-win_amd64.whl" }, marker = "platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "cadquery-ocp-novtk", version = "8.0.1.1.0+frk2.6289747", source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-manylinux_2_28_x86_64.whl" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "cadquery-ocp-novtk", version = "8.0.1.1.0+frk2.6289747", source = { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-win_amd64.whl" }, marker = "platform_machine == 'AMD64' and sys_platform == 'win32'" },
     { name = "cryptography" },
     { name = "gmsh" },
     { name = "keyring" },
@@ -510,8 +510,8 @@ package = [
 requires-dist = [
     { name = "bd-warehouse", specifier = ">=0.4" },
     { name = "build123d", specifier = "==0.13.*" },
-    { name = "cadquery-ocp-novtk", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.4d097e1/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.4d097e1-cp312-cp312-manylinux_2_28_x86_64.whl" },
-    { name = "cadquery-ocp-novtk", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.4d097e1/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.4d097e1-cp312-cp312-win_amd64.whl" },
+    { name = "cadquery-ocp-novtk", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-manylinux_2_28_x86_64.whl" },
+    { name = "cadquery-ocp-novtk", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-win_amd64.whl" },
     { name = "cryptography", specifier = ">=43" },
     { name = "gmsh", specifier = ">=4.15.2" },
     { name = "keyring", specifier = ">=25" },

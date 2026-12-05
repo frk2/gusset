@@ -1,0 +1,661 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9b21fedd..8842d012 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -579,23 +579,6 @@ else()
+   OCCT_CHECK_AND_UNSET ("USE_XLIB")
+ endif()
+ 
+-# FreeType
+-if (CAN_USE_FREETYPE AND USE_FREETYPE)
+-  message (STATUS "Info: FreeType is used by OCCT")
+-  add_definitions (-DHAVE_FREETYPE)
+-  OCCT_ADD_VCPKG_FEATURE ("freetype")
+-  list (APPEND OCCT_3RDPARTY_CMAKE_LIST "adm/cmake/freetype")
+-else()
+-  if (NOT CAN_USE_FREETYPE)
+-    OCCT_CHECK_AND_UNSET ("USE_FREETYPE")
+-  endif()
+-  OCCT_UNSET_VCPKG_FEATURE ("freetype")
+-  OCCT_CHECK_AND_UNSET_GROUP ("3RDPARTY_FREETYPE")
+-  OCCT_CHECK_AND_UNSET ("3RDPARTY_FREETYPE_INCLUDE_DIR_freetype2")
+-  OCCT_CHECK_AND_UNSET ("3RDPARTY_FREETYPE_INCLUDE_DIR_ft2build")
+-  OCCT_CHECK_AND_UNSET ("INSTALL_FREETYPE")
+-endif()
+-
+ # VTK
+ if (USE_VTK)
+   add_definitions (-DHAVE_VTK)
+@@ -613,6 +596,23 @@ else()
+   endif()
+ endif()
+ 
++# FreeType
++if (CAN_USE_FREETYPE AND USE_FREETYPE)
++  message (STATUS "Info: FreeType is used by OCCT")
++  add_definitions (-DHAVE_FREETYPE)
++  OCCT_ADD_VCPKG_FEATURE ("freetype")
++  list (APPEND OCCT_3RDPARTY_CMAKE_LIST "adm/cmake/freetype")
++else()
++  if (NOT CAN_USE_FREETYPE)
++    OCCT_CHECK_AND_UNSET ("USE_FREETYPE")
++  endif()
++  OCCT_UNSET_VCPKG_FEATURE ("freetype")
++  OCCT_CHECK_AND_UNSET_GROUP ("3RDPARTY_FREETYPE")
++  OCCT_CHECK_AND_UNSET ("3RDPARTY_FREETYPE_INCLUDE_DIR_freetype2")
++  OCCT_CHECK_AND_UNSET ("3RDPARTY_FREETYPE_INCLUDE_DIR_ft2build")
++  OCCT_CHECK_AND_UNSET ("INSTALL_FREETYPE")
++endif()
++
+ # FREEIMAGE
+ if (CAN_USE_FREEIMAGE AND USE_FREEIMAGE)
+   add_definitions (-DHAVE_FREEIMAGE)
+diff --git a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_PaveFiller_6.cxx b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_PaveFiller_6.cxx
+index ac522f55..09d3bbd7 100644
+--- a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_PaveFiller_6.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_PaveFiller_6.cxx
+@@ -16,65 +16,78 @@
+ // commercial license or contractual agreement.
+ 
+ #include <BOPAlgo_PaveFiller.hxx>
++
+ #include <Bnd_Box.hxx>
++#include <Bnd_Tools.hxx>
++#include <BndLib_Add3dCurve.hxx>
+ #include <BOPAlgo_Alerts.hxx>
+ #include <BOPAlgo_SectionAttribute.hxx>
+ #include <BOPAlgo_Tools.hxx>
+ #include <BOPDS_CoupleOfPaveBlocks.hxx>
+ #include <BOPDS_Curve.hxx>
+-#include <NCollection_DataMap.hxx>
+-#include <BOPDS_PaveBlock.hxx>
+-#include <Standard_Handle.hxx>
+ #include <BOPDS_DS.hxx>
+ #include <BOPDS_FaceInfo.hxx>
+ #include <BOPDS_Interf.hxx>
+ #include <BOPDS_Iterator.hxx>
+-#include <NCollection_List.hxx>
+ #include <BOPDS_Pave.hxx>
+-#include <NCollection_Map.hxx>
++#include <BOPDS_PaveBlock.hxx>
+ #include <BOPDS_Point.hxx>
+ #include <BOPDS_ShapeInfo.hxx>
+-#include <NCollection_DynamicArray.hxx>
+ #include <BOPTools_AlgoTools.hxx>
+ #include <BOPTools_AlgoTools3D.hxx>
+ #include <BOPTools_BoxSelector.hxx>
+ #include <BOPTools_Parallel.hxx>
+-#include <Bnd_Tools.hxx>
+ #include <BRep_Builder.hxx>
+ #include <BRep_TEdge.hxx>
+ #include <BRep_Tool.hxx>
++#include <BRepAdaptor_Curve.hxx>
+ #include <BRepBndLib.hxx>
+ #include <BRepLib.hxx>
+ #include <BRepTools.hxx>
++#include <GCPnts_AbscissaPoint.hxx>
++#include <Geom2d_Curve.hxx>
++#include <Geom_BSplineCurve.hxx>
+ #include <Geom_Curve.hxx>
++#include <Geom_OffsetSurface.hxx>
+ #include <Geom_Plane.hxx>
+ #include <Geom_RectangularTrimmedSurface.hxx>
+-#include <Geom_OffsetSurface.hxx>
+-#include <Geom2d_Curve.hxx>
++#include <GeomAdaptor_Curve.hxx>
+ #include <GeomAPI_ProjectPointOnCurve.hxx>
+ #include <GeomAPI_ProjectPointOnSurf.hxx>
++#include <gp_Dir.hxx>
+ #include <gp_Pnt.hxx>
++#include <gp_Vec.hxx>
+ #include <IntSurf_PntOn2S.hxx>
+-#include <Standard_ErrorHandler.hxx>
+ #include <IntTools.hxx>
+ #include <IntTools_Context.hxx>
+ #include <IntTools_Curve.hxx>
+ #include <IntTools_EdgeFace.hxx>
+ #include <IntTools_FaceFace.hxx>
+ #include <IntTools_PntOn2Faces.hxx>
+-#include <NCollection_Sequence.hxx>
+ #include <IntTools_Tools.hxx>
++#include <NCollection_Array1.hxx>
++#include <NCollection_DataMap.hxx>
++#include <NCollection_DynamicArray.hxx>
+ #include <NCollection_IncAllocator.hxx>
++#include <NCollection_LinearVector.hxx>
++#include <NCollection_List.hxx>
++#include <NCollection_Map.hxx>
++#include <NCollection_Sequence.hxx>
+ #include <Precision.hxx>
++#include <Standard_ErrorHandler.hxx>
++#include <Standard_Handle.hxx>
+ #include <Standard_Integer.hxx>
+ #include <TopExp_Explorer.hxx>
+ #include <TopoDS.hxx>
+ #include <TopoDS_Compound.hxx>
+ #include <TopoDS_Edge.hxx>
+ #include <TopoDS_Face.hxx>
+-#include <TopoDS_Vertex.hxx>
+ #include <TopoDS_Shape.hxx>
++#include <TopoDS_Vertex.hxx>
+ #include <TopTools_ShapeMapHasher.hxx>
++
++#include <algorithm>
++
+ class BOPDS_PaveBlock;
+ 
+ static double ToleranceFF(const BRepAdaptor_Surface& aBAS1, const BRepAdaptor_Surface& aBAS2);
+@@ -644,6 +657,302 @@ static void UpdateSavedTolerance(const BOPDS_PDS&                  theDS,
+   }
+ }
+ 
++namespace
++{
++//! Point of a section curve where it leaves the edges lying on both faces.
++struct SplitPoint
++{
++  double Parameter; //!< parameter on the section curve
++  double Distance;  //!< distance from the curve at the parameter to the edges
++};
++
++//==================================================================================================
++
++//! Checks if the curve runs along one of the edges at the parameter: the point is within
++//! the tolerance of the edge, and the tangents are parallel. theDistance is the distance
++//! from the point to that edge.
++bool isCurveAlongEdges(const GeomAdaptor_Curve&                                        theCurve,
++                       const double                                                    theParameter,
++                       const NCollection_LinearVector<occ::handle<BRepAdaptor_Curve>>& theEdges,
++                       const double                                                    theTolerance,
++                       const occ::handle<IntTools_Context>&                            theContext,
++                       double&                                                         theDistance)
++{
++  // Same criterion as for the coincidence of a section curve with an existing edge
++  constexpr double aMinCos      = 0.9063;
++  const auto [aPoint, aTangent] = theCurve.EvalD1(theParameter);
++  if (aTangent.SquareMagnitude() < gp::Resolution())
++  {
++    return false;
++  }
++  const gp_Dir aDirection(aTangent);
++  for (const occ::handle<BRepAdaptor_Curve>& anEdgeCurve : theEdges)
++  {
++    const TopoDS_Edge& anEdge = anEdgeCurve->Edge();
++    // The tolerance of the edge counts up to the curve's tolerance: within a much larger
++    // tolerance of the edge, a curve touching the edge would seem to run along it.
++    const double aTolerance = theTolerance + std::min(BRep_Tool::Tolerance(anEdge), theTolerance);
++    double       aParameter = 0.0, aDistance = 0.0;
++    if (theContext->ComputePE(aPoint, theTolerance, anEdge, aParameter, aDistance) != 0
++        || aDistance > aTolerance)
++    {
++      continue;
++    }
++    const gp_Vec anEdgeTangent = anEdgeCurve->EvalD1(aParameter).D1;
++    if (anEdgeTangent.SquareMagnitude() > gp::Resolution()
++        && std::abs(aDirection.Dot(gp_Dir(anEdgeTangent))) >= aMinCos)
++    {
++      theDistance = aDistance;
++      return true;
++    }
++  }
++  return false;
++}
++
++//==================================================================================================
++
++//! Splits the pave blocks of the section curve which run from one of their ends, and not from
++//! the other, along an edge lying on both faces for most of their length, where the curve leaves
++//! the edge.
++//! At a tangency of the faces two branches of the intersection meet, and the intersection can
++//! continue a branch crossing the faces along a boundary edge lying on both faces. A block is
++//! classified by its middle point, so such a block is either rejected as a whole, losing the
++//! crossing part, or makes a section edge overlapping the boundary edge. The new vertex splits it
++//! into the crossing part and the part on the edge, which is then rejected or recognized as the
++//! existing edge. The new vertices are appended to theLBV to split the edges lying on both faces
++//! as well.
++void splitBlocksRunningAlongEdges(
++  BOPDS_DS* const&                                            theDS,
++  const occ::handle<IntTools_Context>&                        theContext,
++  const NCollection_IndexedMap<occ::handle<BOPDS_PaveBlock>>& theMPBOnIn,
++  BOPTools_BoxTree&                                           thePBTree,
++  BOPDS_Curve&                                                theNC,
++  NCollection_List<int>&                                      theLBV)
++{
++  if (theMPBOnIn.IsEmpty())
++  {
++    return;
++  }
++
++  const IntTools_Curve&         aIC     = theNC.Curve();
++  const double                  aTolR3D = std::max(theNC.Tolerance(), theNC.TangentialTolerance());
++  occ::handle<BOPDS_PaveBlock>& aPB1    = theNC.ChangePaveBlock1();
++
++  // The future pave blocks of the curve are between its sorted paves.
++  const NCollection_List<BOPDS_Pave>& anExtPaves = aPB1->ExtPaves();
++  if (anExtPaves.Extent() < 2)
++  {
++    return;
++  }
++  NCollection_Array1<BOPDS_Pave> aPaves(1, anExtPaves.Extent());
++  int                            aPaveIndex = aPaves.Lower();
++  for (const BOPDS_Pave& aPave : anExtPaves)
++  {
++    aPaves(aPaveIndex++) = aPave;
++  }
++  std::sort(aPaves.begin(), aPaves.end());
++
++  // The curve is sampled in each span between its knots, where the walking points of the
++  // intersection are; the approximation may place a long part of the curve in a short span.
++  const occ::handle<Geom_BSplineCurve> aBSpline = occ::down_cast<Geom_BSplineCurve>(aIC.Curve());
++  GeomAdaptor_Curve                    aCurveAdaptor(aIC.Curve());
++  const double                         aTolParameter     = aCurveAdaptor.Resolution(aTolR3D);
++  constexpr int                        aNbSpanSamples    = 4;
++  constexpr int                        aNbUniformSamples = 100;
++  constexpr int                        aMaxBisections    = 60;
++  // Part of the block's length that the curve must run along the edges for the block to be split
++  constexpr double aMinRunRatio = 0.75;
++
++  NCollection_LinearVector<SplitPoint>                     aSplits;
++  NCollection_LinearVector<occ::handle<BRepAdaptor_Curve>> anEdges;
++  NCollection_LinearVector<double>                         aSamples;
++  for (int aBlockIndex = aPaves.Lower(); aBlockIndex < aPaves.Upper(); ++aBlockIndex)
++  {
++    int    nV1 = -1, nV2 = -1;
++    double aT1 = 0.0, aT2 = 0.0;
++    aPaves(aBlockIndex).Contents(nV1, aT1);
++    aPaves(aBlockIndex + 1).Contents(nV2, aT2);
++    if (aT2 - aT1 < 2. * aTolParameter)
++    {
++      continue;
++    }
++
++    // Edges lying on both faces near the block
++    Bnd_Box aBlockBox;
++    BndLib_Add3dCurve::Add(aCurveAdaptor, aT1, aT2, aTolR3D, aBlockBox);
++    BOPTools_BoxTreeSelector aSelector;
++    aSelector.SetBox(Bnd_Tools::Bnd2BVH(aBlockBox));
++    aSelector.SetBVHSet(&thePBTree);
++    if (!aSelector.Select())
++    {
++      continue;
++    }
++    anEdges.Clear();
++    for (const int anIndex : aSelector.Indices())
++    {
++      anEdges.Append(
++        new BRepAdaptor_Curve(TopoDS::Edge(theDS->Shape(theMPBOnIn(anIndex)->Edge()))));
++    }
++    if (anEdges.IsEmpty())
++    {
++      continue;
++    }
++
++    // Sample parameters of the block
++    aSamples.Clear();
++    aSamples.Append(aT1);
++    if (!aBSpline.IsNull())
++    {
++      for (int aKnot = aBSpline->FirstUKnotIndex(); aKnot < aBSpline->LastUKnotIndex(); ++aKnot)
++      {
++        const double aK1 = aBSpline->Knot(aKnot);
++        const double aK2 = aBSpline->Knot(aKnot + 1);
++        for (int aSample = 0; aSample < aNbSpanSamples; ++aSample)
++        {
++          const double aT = aK1 + (aK2 - aK1) * aSample / aNbSpanSamples;
++          if (aT > aT1 && aT < aT2)
++          {
++            aSamples.Append(aT);
++          }
++        }
++      }
++    }
++    else
++    {
++      for (int aSample = 1; aSample < aNbUniformSamples; ++aSample)
++      {
++        aSamples.Append(aT1 + (aT2 - aT1) * aSample / aNbUniformSamples);
++      }
++    }
++    aSamples.Append(aT2);
++
++    // From each end of the block lying on the edges, find where the curve leaves them.
++    double     aBlockLength = -1.0;
++    const int  aNbSamples   = static_cast<int>(aSamples.Size());
++    bool       hasRun[2]    = {false, false};
++    bool       isSplit[2]   = {false, false};
++    SplitPoint aSplit[2]    = {{0.0, 0.0}, {0.0, 0.0}};
++    for (int anEnd = 0; anEnd < 2; ++anEnd)
++    {
++      const int    aStep       = anEnd == 0 ? 1 : -1;
++      const int    aFirst      = anEnd == 0 ? 0 : aNbSamples - 1;
++      const double aTFirst     = aSamples.Value(aFirst);
++      double       aDistanceOn = 0.0;
++      if (!isCurveAlongEdges(aCurveAdaptor, aTFirst, anEdges, aTolR3D, theContext, aDistanceOn))
++      {
++        continue;
++      }
++
++      // The last sample on the edges and the first one off them
++      int    anOff     = aFirst + aStep;
++      double aDistance = 0.0;
++      for (int aCount = 1; aCount < aNbSamples; ++aCount, anOff += aStep)
++      {
++        if (!isCurveAlongEdges(aCurveAdaptor,
++                               aSamples.Value(anOff),
++                               anEdges,
++                               aTolR3D,
++                               theContext,
++                               aDistance))
++        {
++          break;
++        }
++        aDistanceOn = aDistance;
++      }
++      if (anOff < 0 || anOff >= aNbSamples)
++      {
++        // The whole block is on the edges
++        break;
++      }
++
++      double aTOn  = aSamples.Value(anOff - aStep);
++      double aTOff = aSamples.Value(anOff);
++      for (int anIter = 0; anIter < aMaxBisections && std::abs(aTOff - aTOn) > aTolParameter;
++           ++anIter)
++      {
++        const double aTMid = 0.5 * (aTOn + aTOff);
++        if (isCurveAlongEdges(aCurveAdaptor, aTMid, anEdges, aTolR3D, theContext, aDistance))
++        {
++          aTOn        = aTMid;
++          aDistanceOn = aDistance;
++        }
++        else
++        {
++          aTOff = aTMid;
++        }
++      }
++
++      // Split only a block mostly on the edges, which is lost or makes an edge overlapping them.
++      // A shorter run is where the curve touches the edges or keeps close to them. Skip also a
++      // split inside the tolerance of an end vertex of the block.
++      const gp_Pnt aSplitPnt = aCurveAdaptor.EvalD0(aTOn);
++      const double aTolSplit = std::max(aTolR3D, aDistanceOn);
++      if (aBlockLength < 0.0)
++      {
++        aBlockLength = GCPnts_AbscissaPoint::Length(aCurveAdaptor, aT1, aT2);
++      }
++      const double aRunLength = GCPnts_AbscissaPoint::Length(aCurveAdaptor,
++                                                             std::min(aTFirst, aTOn),
++                                                             std::max(aTFirst, aTOn));
++      bool         isSkipped  = aRunLength < aMinRunRatio * aBlockLength;
++      for (const int nV : {nV1, nV2})
++      {
++        const TopoDS_Vertex& aV = TopoDS::Vertex(theDS->Shape(nV));
++        isSkipped =
++          isSkipped
++          || aSplitPnt.Distance(BRep_Tool::Pnt(aV)) <= BRep_Tool::Tolerance(aV) + aTolSplit;
++      }
++      hasRun[anEnd]  = true;
++      isSplit[anEnd] = !isSkipped;
++      aSplit[anEnd]  = {aTOn, aDistanceOn};
++    }
++
++    // A block running along the edges from both ends is on them, or near them as where the curve
++    // turns back along them or its approximation deviates from them: it is left as it is.
++    if (hasRun[0] && hasRun[1])
++    {
++      continue;
++    }
++    for (int anEnd = 0; anEnd < 2; ++anEnd)
++    {
++      if (isSplit[anEnd])
++      {
++        aSplits.Append(aSplit[anEnd]);
++      }
++    }
++  }
++
++  for (const SplitPoint& aSplit : aSplits)
++  {
++    int aUsedVertex = -1;
++    if (aPB1->ContainsParameter(aSplit.Parameter, aTolParameter, aUsedVertex))
++    {
++      continue;
++    }
++
++    TopoDS_Vertex aVertex;
++    // The vertex is on the curve and covers the distance to the edge
++    const double aTolVertex = std::max(aTolR3D, aSplit.Distance + BOPTools_AlgoTools::DTolerance());
++    BOPTools_AlgoTools::MakeNewVertex(aCurveAdaptor.EvalD0(aSplit.Parameter), aTolVertex, aVertex);
++    BOPTools_AlgoTools::UpdateVertex(aIC, aSplit.Parameter, aVertex);
++
++    BOPDS_ShapeInfo aVertexInfo;
++    aVertexInfo.SetShapeType(TopAbs_VERTEX);
++    aVertexInfo.SetShape(aVertex);
++    Bnd_Box& aBox = aVertexInfo.ChangeBox();
++    BRepBndLib::Add(aVertex, aBox);
++    aBox.SetGap(aBox.GetGap() + Precision::Confusion());
++    const int aVertexIndex = theDS->Append(aVertexInfo);
++
++    BOPDS_Pave aPave;
++    aPave.SetIndex(aVertexIndex);
++    aPave.SetParameter(aSplit.Parameter);
++    aPB1->AppendExtPave(aPave);
++    theLBV.Append(aVertexIndex);
++  }
++}
++} // namespace
++
+ //=================================================================================================
+ 
+ void BOPAlgo_PaveFiller::MakeBlocks(const Message_ProgressRange& theRange)
+@@ -874,6 +1183,23 @@ void BOPAlgo_PaveFiller::MakeBlocks(const Message_ProgressRange& theRange)
+       }
+     }
+ 
++    // Split the curves where they run along the edges lying on both faces
++    NCollection_List<int> aLSplitV;
++    for (j = 0; j < aNbC; ++j)
++    {
++      splitBlocksRunningAlongEdges(myDS,
++                                   myContext,
++                                   aMPBOnIn,
++                                   aPBTree,
++                                   aVC.ChangeValue(j),
++                                   aLSplitV);
++      if (!aLSplitV.IsEmpty())
++      {
++        // Append() moves the vertices out of aLSplitV, leaving it empty for the next curve
++        aDMBV.TryBound(j, NCollection_List<int>()).Append(aLSplitV);
++      }
++    }
++
+     // Added additional check of Face-Face intersection to avoid missing section edges
+     // because of sequence of Face-Face interference processing
+     bool isToRecheck = aNbC > 0 && i < aNbFFPrev;
+@@ -1639,11 +1965,21 @@ void BOPAlgo_PaveFiller::PostTreatFF(
+               (*pPBC)->SetPave2(aPaveR2);
+               (*pPBC)->SetEdge(iE);
+             }
+-            //
++
++            // Keep an existing edge's pave parameters in its own parameter space.
+             if (bOld)
+             {
+-              (*pPBC)->SetOriginalEdge(aPB1->OriginalEdge());
+-              aDMExEdges.ChangeFind(aPB1).Append(*pPBC);
++              occ::handle<BOPDS_PaveBlock> anExistingPaveBlock = *pPBC;
++              if (aPBRx != aPBx)
++              {
++                // The common block's representative is parameterized on a different edge.
++                anExistingPaveBlock = new BOPDS_PaveBlock();
++                anExistingPaveBlock->SetPave1(aPave[0]);
++                anExistingPaveBlock->SetPave2(aPave[1]);
++                anExistingPaveBlock->SetEdge(iE);
++              }
++              anExistingPaveBlock->SetOriginalEdge(aPB1->OriginalEdge());
++              aDMExEdges.ChangeFind(aPB1).Append(anExistingPaveBlock);
+             }
+             else
+             {
+@@ -2250,6 +2586,50 @@ bool BOPAlgo_PaveFiller::IsExistingPaveBlock(
+   return bFound;
+ }
+ 
++namespace
++{
++//==================================================================================================
++
++//! Checks if the point is in the tolerance zone of a boundary edge of the face.
++bool isPointOnFaceBoundary(const gp_Pnt&                        thePoint,
++                           const TopoDS_Face&                   theFace,
++                           const double                         theTolerance,
++                           const occ::handle<IntTools_Context>& theContext)
++{
++  for (TopExp_Explorer anExplorer(theFace, TopAbs_EDGE); anExplorer.More(); anExplorer.Next())
++  {
++    const TopoDS_Edge& anEdge = TopoDS::Edge(anExplorer.Current());
++    if (BRep_Tool::Degenerated(anEdge))
++    {
++      continue;
++    }
++
++    const double aTolerance = theTolerance + BRep_Tool::Tolerance(anEdge);
++    double       aParameter = 0.0;
++    double       aDistance  = 0.0;
++    if (theContext->ComputePE(thePoint, aTolerance, anEdge, aParameter, aDistance) == 0)
++    {
++      return true;
++    }
++  }
++  return false;
++}
++
++//==================================================================================================
++
++//! Checks whether the endpoint of a section curve belongs to the face or its boundary.
++bool isValidBoundPointForFace(const gp_Pnt&                        thePoint,
++                              const TopoDS_Face&                   theFace,
++                              const double                         theTolerance,
++                              const occ::handle<IntTools_Context>& theContext)
++{
++  // The 2D classifier uses the face tolerance. A boundary p-curve can deviate from the
++  // surface bound by more than that tolerance while remaining within the edge tolerance.
++  return theContext->IsValidPointForFace(thePoint, theFace, theTolerance)
++         || isPointOnFaceBoundary(thePoint, theFace, theTolerance, theContext);
++}
++} // namespace
++
+ //=================================================================================================
+ 
+ static void getBoundPaves(const BOPDS_DS* theDS, const BOPDS_Curve& theNC, int theNV[2])
+@@ -2305,65 +2685,64 @@ static void getBoundPaves(const BOPDS_DS* theDS, const BOPDS_Curve& theNC, int t
+ 
+ //=================================================================================================
+ 
+-void BOPAlgo_PaveFiller::PutBoundPaveOnCurve(const TopoDS_Face&     aF1,
+-                                             const TopoDS_Face&     aF2,
+-                                             BOPDS_Curve&           aNC,
+-                                             NCollection_List<int>& aLVB)
++void BOPAlgo_PaveFiller::PutBoundPaveOnCurve(const TopoDS_Face&     theF1,
++                                             const TopoDS_Face&     theF2,
++                                             BOPDS_Curve&           theNC,
++                                             NCollection_List<int>& theLBV)
+ {
+-  const IntTools_Curve& aIC = aNC.Curve();
+-  double                aT[2];
+-  gp_Pnt                aP[2];
+-  aIC.Bounds(aT[0], aT[1], aP[0], aP[1]);
+-  double                        aTolR3D = std::max(aNC.Tolerance(), aNC.TangentialTolerance());
+-  occ::handle<BOPDS_PaveBlock>& aPB     = aNC.ChangePaveBlock1();
++  const int             aNbEndpoints              = 2;
++  const IntTools_Curve& aCurve                    = theNC.Curve();
++  double                aParameters[aNbEndpoints] = {};
++  gp_Pnt                aPoints[aNbEndpoints];
++  aCurve.Bounds(aParameters[0], aParameters[1], aPoints[0], aPoints[1]);
++  const double aCurveTolerance = std::max(theNC.Tolerance(), theNC.TangentialTolerance());
++  occ::handle<BOPDS_PaveBlock>& aPaveBlock = theNC.ChangePaveBlock1();
+   // Get numbers of vertices assigned to the ends of the curve
+-  int aBndNV[2];
+-  getBoundPaves(myDS, aNC, aBndNV);
+-  //
+-  double aTolVnew = Precision::Confusion();
+-  bool   isClosed = aP[1].IsEqual(aP[0], aTolVnew);
+-  if (isClosed && (aBndNV[0] > 0 || aBndNV[1] > 0))
++  int aBoundVertexIndices[aNbEndpoints] = {};
++  getBoundPaves(myDS, theNC, aBoundVertexIndices);
++
++  const bool isClosed = aPoints[1].IsEqual(aPoints[0], Precision::Confusion());
++  if (isClosed && (aBoundVertexIndices[0] > 0 || aBoundVertexIndices[1] > 0))
+   {
+     return;
+   }
+ 
+-  for (int j = 0; j < 2; ++j)
++  for (int anEndIndex = 0; anEndIndex < aNbEndpoints; ++anEndIndex)
+   {
+-    if (aBndNV[j] < 0)
++    if (aBoundVertexIndices[anEndIndex] >= 0 || (anEndIndex != 0 && isClosed))
+     {
+-      // no vertex on this end
+-      if (j && isClosed)
+-      {
+-        // if curve is closed, process only one bound
+-        continue;
+-      }
+-      bool bVF = myContext->IsValidPointForFaces(aP[j], aF1, aF2, aTolR3D);
+-      if (!bVF)
+-      {
+-        continue;
+-      }
+-      TopoDS_Vertex aVn;
+-      BOPTools_AlgoTools::MakeNewVertex(aP[j], aTolR3D, aVn);
+-      BOPTools_AlgoTools::UpdateVertex(aIC, aT[j], aVn);
+-      aTolVnew = BRep_Tool::Tolerance(aVn);
++      // Skip existing vertices and process only one endpoint of a closed curve.
++      continue;
++    }
+ 
+-      BOPDS_ShapeInfo aSIVn;
+-      aSIVn.SetShapeType(TopAbs_VERTEX);
+-      aSIVn.SetShape(aVn);
++    const gp_Pnt& anEndPoint = aPoints[anEndIndex];
++    if (!isValidBoundPointForFace(anEndPoint, theF1, aCurveTolerance, myContext)
++        || !isValidBoundPointForFace(anEndPoint, theF2, aCurveTolerance, myContext))
++    {
++      continue;
++    }
+ 
+-      Bnd_Box& aBox = aSIVn.ChangeBox();
+-      BRepBndLib::Add(aVn, aBox);
+-      aBox.SetGap(aBox.GetGap() + Precision::Confusion());
++    // Build the endpoint vertex and register its pave on the section curve.
++    TopoDS_Vertex aNewVertex;
++    BOPTools_AlgoTools::MakeNewVertex(anEndPoint, aCurveTolerance, aNewVertex);
++    BOPTools_AlgoTools::UpdateVertex(aCurve, aParameters[anEndIndex], aNewVertex);
+ 
+-      int nVn = myDS->Append(aSIVn);
++    BOPDS_ShapeInfo aVertexInfo;
++    aVertexInfo.SetShapeType(TopAbs_VERTEX);
++    aVertexInfo.SetShape(aNewVertex);
+ 
+-      BOPDS_Pave aPn;
+-      aPn.SetIndex(nVn);
+-      aPn.SetParameter(aT[j]);
+-      aPB->AppendExtPave(aPn);
++    Bnd_Box& aBox = aVertexInfo.ChangeBox();
++    BRepBndLib::Add(aNewVertex, aBox);
++    aBox.SetGap(aBox.GetGap() + Precision::Confusion());
+ 
+-      aLVB.Append(nVn);
+-    }
++    const int aNewVertexIndex = myDS->Append(aVertexInfo);
++
++    BOPDS_Pave aPave;
++    aPave.SetIndex(aNewVertexIndex);
++    aPave.SetParameter(aParameters[anEndIndex]);
++    aPaveBlock->AppendExtPave(aPave);
++
++    theLBV.Append(aNewVertexIndex);
+   }
+ }
+ 

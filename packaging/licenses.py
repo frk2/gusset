@@ -31,7 +31,7 @@ VENDORED = ROOT / "packaging" / "licenses"
 # Packages the frozen build leaves out (see gusset.spec's excludes) although a dependency names them.
 GMSH_SOURCE = ("https://gmsh.info/src/gmsh-4.15.2-source.tgz",
                "be3f66f225d27ba9fa014f07e83169285da8a051b0e8ab7103d88066b39bdd3e")
-OCCT_PATCH = ROOT / "packaging" / "source" / "occt-8.0.1-frk2.4d097e1.patch"
+OCCT_PATCH = ROOT / "packaging" / "source" / "occt-8.0.1-frk2.6289747.patch"
 EXCLUDED = {"jedi", "parso", "prompt-toolkit", "pexpect", "ptyprocess", "pyinstaller", "pyinstaller-hooks-contrib",
             "altgraph", "setuptools", "packaging"}
 
@@ -146,7 +146,7 @@ def collect(dest: Path, sources: bool = True) -> dict:
             "  gmsh-<version>-source.tgz        gmsh, as released at https://gmsh.info\n"
             f"  {OCCT_PATCH.name}   the changes of this build's Open CASCADE (LGPL-2.1) to OCCT's\n"
             "                                   V8_0_1 tag (github.com/Open-Cascade-SAS/OCCT); built source at\n"
-            "                                   github.com/frk2/OCCT, release ocp-8.0.1.1.0-frk2.4d097e1\n"
+            "                                   github.com/frk2/OCCT, release ocp-8.0.1.1.0-frk2.6289747\n"
             "Qt, PySide6 and the other libraries are unmodified releases; licenses.md says where their source is.\n",
             encoding="utf-8")
     shutil.copytree(VENDORED, dest / "third-party")

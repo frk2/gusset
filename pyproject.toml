@@ -17,9 +17,10 @@ dependencies = [
     "pyside6-webengine==6.12.0.140",
     "cryptography>=43",
     # OCCT 8.0.1 with two Boolean fixes (packaging/source/): its Common finds a tube cope's overlap with a cylinder,
-    # also at exact contact, that PyPI's build misses. The wheels are in [tool.uv.sources]; macOS keeps PyPI's.
+    # also at exact contact, that PyPI's build misses. The wheels are in [tool.uv.sources]; Apple silicon keeps PyPI's.
     "cadquery-ocp-novtk==8.0.1.1.0+frk2.6289747; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "cadquery-ocp-novtk==8.0.1.1.0+frk2.6289747; sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "cadquery-ocp-novtk==8.0.1.1.0+frk2.6289747; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 
 [project.scripts]
@@ -43,6 +44,7 @@ package = [
 cadquery-ocp-novtk = [
     { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-manylinux_2_28_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },
     { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-win_amd64.whl", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" },
+    { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-macosx_11_0_x86_64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'x86_64'" },
 ]
 
 [build-system]

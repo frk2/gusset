@@ -294,8 +294,8 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   not split a section curve where it leaves an edge lying on both faces, so Common
   of a ruled spline tube cope against a cylinder could come back empty, also for a
   rebuilt cope whose bore edge lies exactly on the cross tube's OD
-  (`tests/geometry/test_rebuild_cope.py`). Linux x86_64 and Windows use it; macOS
-  keeps PyPI's build until a patched wheel exists.
+  (`tests/geometry/test_rebuild_cope.py`). Linux x86_64, Windows and Intel macOS
+  use it; Apple silicon keeps PyPI's build until an arm64 wheel exists.
   **Over motion**:
   for each moving joint, its subtree is posed at samples over its limits (revolute 12 per
   full turn or 13 over a partial range, linear 9, cylindrical 5 × 8, ball 5 per axis) and

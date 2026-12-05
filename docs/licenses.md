@@ -125,12 +125,6 @@ the `PySide6` and `shiboken6` extension modules). You may replace them with your
 https://download.qt.io/official_releases/qt/6.12/ and PySide6's at https://code.qt.io/cgit/pyside/pyside-setup.git
 (tag v6.12.0); on request we provide the exact sources used for a release.
 
-## Bundled assets
-
-| Asset | Source | License | Where |
-|---|---|---|---|
-| The viewer's studio environment (`gusset/data/studio.png`, a cubemap with an added overhead scrim, made by `scripts/studio_env.py`) | "Studio Small 09" by Sergej Majboroda, Poly Haven (https://polyhaven.com/a/studio_small_09) | CC0-1.0 (public domain; credit given though not required) | `_internal/gusset/data/studio.png` |
-
 ## Native components
 
 | Component | Version | License | Where in the bundle |

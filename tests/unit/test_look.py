@@ -1,4 +1,4 @@
-"""Viewer finishes (data/appearance.toml) and the studio environment, without OpenGL."""
+"""Viewer finishes (data/appearance.toml), edges and the studio environment, without OpenGL."""
 
 import pytest
 
@@ -65,34 +65,54 @@ def test_material_carries_pbr_and_phong():
 
 
 def test_studio_environment():
-    """The packed cubemap is 6 square faces in a row; overhead is the bright scrim, not the studio's black ceiling."""
-    from PySide6.QtGui import QImage
-
-    img = QImage(str(look.studio_path()))
-    assert not img.isNull()
-    n = img.height()
-    assert img.width() == 6 * n
-    # +Z world lands on GL's +Y face (index 2): an upward metal face reflects a light panel there
-    assert img.pixelColor(2 * n + n // 2, n // 2).value() > 150
-
-
-def test_environment_is_evened_out():
-    """The view lights from the studio with its contrast evened out: no near-black walls for a metal to reflect, the
-    overhead scrim still the brightest, the same size and face order."""
+    """The packed cubemap is 6 square faces in a row: bright overhead, a mid-grey floor (never black, so a side face
+    reflects grey), brighter towards the front left, and smooth: no softbox or wall edge to sweep across a part."""
     import numpy as np
     from PySide6.QtGui import QImage
 
-    def luma(path):
-        img = QImage(str(path)).convertToFormat(QImage.Format.Format_Grayscale8)
-        rows = np.frombuffer(img.constBits(), dtype=np.uint8).reshape(img.height(), img.bytesPerLine())
-        return rows[:, :img.width()].astype(float) / 255
+    img = QImage(str(look.environment_path()))
+    assert not img.isNull()
+    n = img.height()
+    assert img.width() == 6 * n
+    lin = look.studio()
+    lum = lin.mean(axis=-1)
+    up, down = lum[:, 2 * n:3 * n], lum[:, 3 * n:4 * n]  # world +Z is GL's +Y face (index 2), -Z is index 3
+    assert up.mean() > 0.9 and up.mean() > down.mean() + 0.5
+    assert 0.25 < down.mean() < 0.45
+    # at the horizon, world -Y (GL's -X face, index 1: in front of the iso camera) is brighter than world +Y (index 0)
+    assert lum[n // 2, n + n // 2] > lum[n // 2, n // 2] + 0.15
+    for face in range(6):  # smooth: neighbouring texels differ by little anywhere on a face
+        tile = lum[:, face * n:(face + 1) * n]
+        assert np.abs(np.diff(tile, axis=0)).max() < 0.05 and np.abs(np.diff(tile, axis=1)).max() < 0.05
 
-    studio, even = luma(look.studio_path()), luma(look.environment_path())
-    assert even.shape == studio.shape
-    assert np.percentile(even, 1) > np.percentile(studio, 1) + 0.15  # the darkest walls are lifted
-    assert np.percentile(even, 95) - np.percentile(even, 5) < 0.75 * (np.percentile(studio, 95) - np.percentile(studio, 5))
-    n = even.shape[0]
-    assert even[n // 2, 2 * n + n // 2] > 0.5  # an upward face still reflects the bright scrim
+
+def test_edge_colour_by_finish():
+    """Edges trace in the theme's colour, and in its lighter one on a near-black finish where dark lines would vanish."""
+    fins = look.finishes()
+    assert look.edge_color(fins["steel"]) == look.CURRENT.edge
+    assert look.edge_color(fins["aluminum"]) == look.CURRENT.edge
+    for name in ("black_oxide", "black_paint"):
+        assert look.edge_color(fins[name]) == look.CURRENT.edge_on_dark, name
+
+
+def test_body_edges_outline_only_on_a_gpu():
+    """``body_edges`` always traces edges; the outline (silhouette) comes only on "high" and never on a see-through
+    body, and only on the body's own shading aspect."""
+    from OCP.AIS import AIS_Shape
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    def body(tier, spec):
+        ais = AIS_Shape(BRepPrimAPI_MakeBox(10, 10, 10).Shape())
+        ais.SetMaterial(look.material(spec))
+        look.body_edges(ais.Attributes(), spec, tier)
+        return ais.Attributes()
+
+    fins = look.finishes()
+    high = body("high", fins["steel"])
+    assert high.FaceBoundaryDraw() and high.FaceBoundaryAspect().Aspect().Width() == pytest.approx(look.EDGE_WIDTH)
+    assert high.ShadingAspect().Aspect().ToDrawSilhouette()
+    assert not body("low", fins["steel"]).ShadingAspect().Aspect().ToDrawSilhouette()
+    assert not body("high", fins["mock"]).ShadingAspect().Aspect().ToDrawSilhouette()
 
 
 def test_metals_are_a_little_matte():

@@ -75,7 +75,6 @@ MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
 CLICK_SLOP = 4
 HIGHLIGHT = CURRENT.highlight
 BEND_LINE = (0.80, 0.20, 0.15)
-EDGE_LINE = CURRENT.edge  # thin and soft: the shading carries the form, edges only trace it
 BACKGROUND = (CURRENT.view_top, CURRENT.view_bottom)  # gradient, top to bottom (the theme's)
 GHOST_FASTENER = (0.42, 0.41, 0.38)
 GHOST_CHANGED = (0.95, 0.50, 0.08)  # new holes in a bridged part
@@ -360,12 +359,11 @@ class ViewerCore:
             ais = AIS_Shape(item.shape)
             ais.SetLocalTransformation(item.trsf())
             ais.SetMaterial(self._material(item.provenance))
-            see_through = float(look.finish(item.provenance).get("transparency") or 0.0)
+            spec = look.finish(item.provenance)
+            see_through = float(spec.get("transparency") or 0.0)
             if see_through:
                 ais.SetTransparency(see_through)  # a mock part: not the real thing yet
-            drawer = ais.Attributes()
-            drawer.SetFaceBoundaryDraw(True)
-            drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(_color(EDGE_LINE), Aspect_TOL_SOLID, 1.0))
+            look.body_edges(ais.Attributes(), spec, self.quality)
             self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
             self.items[item.name] = item
             self.ais[item.name] = ais
@@ -519,8 +517,7 @@ class ViewerCore:
             ais = AIS_Shape(shapes[key])
             ais.SetLocalTransformation(where)
             ais.SetMaterial(self._material(provenance))
-            ais.Attributes().SetFaceBoundaryDraw(True)
-            ais.Attributes().SetFaceBoundaryAspect(Prs3d_LineAspect(_color(EDGE_LINE), Aspect_TOL_SOLID, 1.0))
+            look.body_edges(ais.Attributes(), look.finish(provenance), self.quality)
             self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
             self.context.Deactivate(ais)  # pickable only while marks are picked (pick_refs)
             self.diff_ais.append(ais)

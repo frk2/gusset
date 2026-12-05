@@ -1,18 +1,24 @@
-"""How bodies look in the viewer: physically based finishes, the studio lighting, and the ground.
+"""How bodies look in the viewer: physically based finishes, the studio lighting, edges and outlines, and the ground.
 
 Each body gets a finish from ``data/appearance.toml`` (metal by its material, a bought part by
-its catalog family). The view shades with OCCT's PBR model and image-based lighting from a
-studio environment made from a CC0 studio HDRI (``data/studio.png``, ``scripts/studio_env.py``),
-so metals reflect softboxes and walls and read as metal; its contrast is evened out first (``environment_path``)
-and metals are a little rough, so a part keeps an even, matte look as the view turns. The environment only lights
-the scene: the background stays the plain gradient (the theme's). Where the driver has no PBR (very old GL), the
-same finishes map to Phong materials.
+its catalog family). The view shades with OCCT's PBR model and image-based lighting from a smooth studio made here
+(``environment_path``): a bright sky overhead that falls off to a mid-grey floor, a little brighter towards the
+front left. A metal's shading is what it reflects, so a face that looks up reflects the sky and a face that looks
+sideways the darker horizon: the top, front and side of a box read as three tones and a tube shades from light to dark
+across its diameter. The studio has no softboxes or walls, so nothing sweeps across a part as hard bands while the
+view turns. A camera-relative key light adds a highlight on top. The environment only lights the scene: the
+background stays the plain gradient (the theme's). Where the driver has no PBR (very old GL), the same finishes map to
+Phong materials.
+
+Every body traces its edges in the theme's edge colour (a lighter one on a near-black finish, where dark lines would
+vanish), and on a hardware GPU also its outline (``body_edges``): OCCT's silhouette pass, which draws each closed solid
+a second time.
 
 The view has two quality tiers (``quality``). On a hardware GPU ("high") an overhead light casts
 a shadow map onto a ground under the scene: a disc that fades into the background, so the
 parts sit on something. Software OpenGL (Mesa llvmpipe: CI, virtual displays, a Windows VM)
-gets "low": the same lighting without the ground and shadow, which would nearly halve its frame
-rate. ``GUSSET_VIEW_QUALITY=high|low`` overrides the choice.
+gets "low": the same lighting and edges without the ground, shadow and outline, which would cost it frames.
+``GUSSET_VIEW_QUALITY=high|low`` overrides the choice.
 """
 
 from __future__ import annotations
@@ -44,22 +50,25 @@ from OCP.TCollection import TCollection_AsciiString
 from ..processes import data
 from .theme import CURRENT
 
-STUDIO = Path(__file__).resolve().parents[1] / "data" / "studio.png"
 MSAA_SAMPLES = 8
-# The studio's contrast is evened out before it lights the scene (``environment_path``): each texel's linear radiance
-# moves toward the studio's mean by 1 - ENV_CONTRAST and is scaled by ENV_GAIN. Its bright floor, softboxes and dark
-# walls would otherwise sweep across a metal part as hard light and dark bands while the view turns.
-ENV_CONTRAST = 0.65
-ENV_GAIN = 0.9
+# The studio (``environment_path``), in linear radiance by the direction's height z (-1 down, 1 up):
+# ENV_FLOOR + ENV_SKY * ((1 + z) / 2) ** 2, plus up to ENV_SIDE towards the front left at the horizon.
+ENV_FLOOR = 0.34
+ENV_SKY = 0.72
+ENV_SIDE = 0.16
+ENV_FACE = 128  # each cube face's size in texels: the studio is smooth, so a small map loses nothing
 ENV_POW2 = {"high": 9, "low": 7}  # baked IBL map size (2^n): sharper reflections on a GPU; small for software GL
-KEY_LIGHT = {"high": 0.4, "low": 0.7}  # camera-relative key light, on top of the environment
+KEY_LIGHT = {"high": 1.1, "low": 1.1}  # camera-relative key light, on top of the environment
 SUN = 1.0  # the overhead light that casts the ground shadow ("high" only)
 SUN_DIR = (0.06, 0.1, -1.0)  # nearly straight down: shadows fall under the parts, as under a softbox
 SHADOW_MAP = 4096
-IBL = 1.0  # under PBR the ambient light scales the image-based lighting
+IBL = 0.8  # under PBR the ambient light scales the image-based lighting
 # Tessellation of curved faces (angle, chordal deviation relative to the body's size). A GPU draws the finer mesh
 # at full rate (tubes and bores read round); software GL keeps OCCT's defaults, as the triangles cost it frames.
 DEVIATION = {"high": (math.radians(12), 0.001), "low": (math.radians(20), 0.001)}
+EDGE_WIDTH = 1.6  # px, a body's edges
+OUTLINE_WIDTH = 2.2  # px, its silhouette ("high" only)
+DARK_FINISH = 0.15  # a finish whose brightest channel is below this traces its edges in the theme's edge_on_dark
 SOFTWARE_GL = ("llvmpipe", "softpipe", "swrast", "gdi generic", "microsoft basic", "lavapipe")
 
 
@@ -133,32 +142,62 @@ def material(spec: dict[str, Any]) -> Graphic3d_MaterialAspect:
     return m
 
 
+def edge_color(spec: dict[str, Any]) -> tuple[float, float, float]:
+    """The colour a body with this finish traces its edges in: the theme's, or its lighter one on a near-black finish."""
+    return CURRENT.edge_on_dark if max(float(c) for c in spec["color"]) < DARK_FINISH else CURRENT.edge
+
+
+def body_edges(drawer, spec: dict[str, Any], tier: str = "low") -> None:
+    """Trace a body's edges (``EDGE_WIDTH``) in its finish's edge colour; on "high", also its outline. A see-through
+    body (a mock) gets no outline: OCCT draws a silhouette only round closed, opaque solids. Call it after the body's
+    SetMaterial, which gives it its own shading aspect (else the outline would go on the shared default)."""
+    from OCP.Aspect import Aspect_TOL_SOLID
+    from OCP.Prs3d import Prs3d_LineAspect
+
+    color = _rgb(edge_color(spec))
+    drawer.SetFaceBoundaryDraw(True)
+    drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, EDGE_WIDTH))
+    if tier == "high" and not spec.get("transparency") and drawer.HasOwnShadingAspect():  # set by SetMaterial
+        aspect = drawer.ShadingAspect().Aspect()
+        aspect.SetDrawSilhouette(True)
+        aspect.SetEdgeColor(color)
+        aspect.SetEdgeWidth(OUTLINE_WIDTH)
+
+
 # --------------------------------------------------------------- environment
-def studio_path() -> Path:
-    """The studio environment: a packed cubemap (six faces in a row, in OCCT's order) made from a CC0 studio HDRI
-    by ``scripts/studio_env.py``: softboxes overhead and to the sides, darker walls, a light floor."""
-    return STUDIO
+def studio(face: int = ENV_FACE):
+    """The studio's linear radiance as a packed cubemap strip (face, 6 * face, 3) of floats, in OCCT's face order.
+
+    OCCT samples a cubemap in GL convention, which is world (x, y, z) = GL (z, x, y) for Gusset's Z-up views."""
+    import numpy as np
+
+    s = (np.arange(face) + 0.5) / face * 2 - 1
+    sc, tc = np.meshgrid(s, s)
+    one = np.ones_like(sc)
+    gl_faces = [(one, -tc, -sc), (-one, -tc, sc), (sc, one, tc), (sc, -one, -tc), (sc, -tc, one), (-sc, -tc, -one)]
+    tiles = []
+    for gx, gy, gz in gl_faces:
+        d = np.stack([gz, gx, gy], axis=-1)
+        d /= np.linalg.norm(d, axis=-1, keepdims=True)
+        x, y, z = d[..., 0], d[..., 1], d[..., 2]
+        lum = ENV_FLOOR + ENV_SKY * ((1 + z) / 2) ** 2
+        lum = lum + ENV_SIDE * (-(x + y) / math.sqrt(2)) * (1 - np.abs(z))  # the front left (iso camera's) side
+        lum = np.clip(lum, 0.0, 1.0)
+        tiles.append(np.stack([lum, lum * 0.99, lum * 0.97], axis=-1))  # a touch warm
+    return np.concatenate(tiles, axis=1)
 
 
 @functools.cache
 def environment_path() -> Path:
-    """The studio with its contrast evened out (``ENV_CONTRAST``, ``ENV_GAIN``), as a PNG in the work folder: what
-    the view bakes its image-based lighting from."""
+    """The studio (``studio``) as an sRGB PNG in the work folder: what the view bakes its image-based lighting from."""
     import numpy as np
     from PySide6.QtGui import QImage
 
-    img = QImage(str(studio_path())).convertToFormat(QImage.Format.Format_RGB888)
-    if img.isNull():
-        raise OSError(f"cannot read {studio_path()}")
-    w, h = img.width(), img.height()
-    srgb = np.frombuffer(img.constBits(), dtype=np.uint8).reshape(h, img.bytesPerLine())[:, :3 * w]
-    srgb = srgb.reshape(h, w, 3).astype(np.float64) / 255.0
-    lin = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
-    mean = lin.reshape(-1, 3).mean(axis=0)
-    lin = np.clip(ENV_GAIN * (mean + (lin - mean) * ENV_CONTRAST), 0.0, 1.0)
+    lin = studio()
     out = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
     rgb = np.ascontiguousarray((out * 255 + 0.5).astype(np.uint8))
-    path = _workdir() / "studio-even.png"
+    h, w = rgb.shape[:2]
+    path = _workdir() / "studio.png"
     if not QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy().save(str(path)):
         raise OSError(f"cannot write {path}")
     return path

@@ -56,7 +56,8 @@ class Theme:
     # The viewport's ground disc (GPU tier, app/look.py): base colour and emission, tuned so the open floor meets
     # view_bottom where it fades out.
     ground: tuple[tuple[float, float, float], float]
-    edge: tuple[float, float, float]  # the thin lines tracing a body's edges
+    edge: tuple[float, float, float]  # the lines tracing a body's edges and its outline (app/look.py)
+    edge_on_dark: tuple[float, float, float]  # the same on a near-black finish (black oxide, a motor's paint)
     cube: tuple[tuple[float, float, float], tuple[float, float, float]]  # the view cube: box and label colours
 
 
@@ -99,8 +100,9 @@ CLASSIC = Theme(
     highlight={"error": (0.86, 0.16, 0.12), "warning": (0.96, 0.55, 0.10), "info": (0.18, 0.44, 0.87)},
     diff={"added": (0.20, 0.66, 0.28), "removed": DIFF_REMOVED, "unexplained": (0.79, 0.44, 0.11),
           "outline": (0.30, 0.33, 0.40)},
-    ground=((0.55, 0.55, 0.55), 0.37),
-    edge=(0.40, 0.40, 0.42),
+    ground=((0.30, 0.30, 0.30), 0.62),
+    edge=(0.10, 0.10, 0.11),
+    edge_on_dark=(0.32, 0.32, 0.33),
     cube=((0.97, 0.97, 0.96), (0.0, 0.0, 0.0)),
 )
 
@@ -140,8 +142,9 @@ UBUNTU = Theme(
     highlight={"error": (0.78, 0.09, 0.17), "warning": (0.90, 0.65, 0.04), "info": (0.47, 0.13, 0.44)},
     diff={"added": (0.06, 0.60, 0.20), "removed": DIFF_REMOVED, "unexplained": (0.61, 0.43, 0.01),
           "outline": (0.33, 0.31, 0.33)},
-    ground=((0.55, 0.55, 0.55), 0.37),
-    edge=(0.40, 0.40, 0.42),
+    ground=((0.30, 0.30, 0.30), 0.62),
+    edge=(0.10, 0.10, 0.11),
+    edge_on_dark=(0.32, 0.32, 0.33),
     cube=((0.97, 0.97, 0.96), (0.0, 0.0, 0.0)),
 )
 
@@ -176,15 +179,16 @@ CLASSIC_DARK = Theme(
     agent_bg="#232220",
     radius=5,
     font=(),
-    view_top=(0.058, 0.057, 0.054),
-    view_bottom=(0.025, 0.024, 0.023),
+    view_top=(0.165, 0.163, 0.157),
+    view_bottom=(0.072, 0.071, 0.068),
     select=(0.298, 0.553, 1.0),
     hover=(0.52, 0.70, 1.0),
     highlight={"error": (0.94, 0.27, 0.22), "warning": (0.98, 0.62, 0.18), "info": (0.35, 0.60, 1.0)},
     diff={"added": (0.30, 0.78, 0.38), "removed": DIFF_REMOVED, "unexplained": (0.90, 0.56, 0.20),
           "outline": (0.70, 0.73, 0.80)},
-    ground=((0.035, 0.035, 0.035), 0.0),
-    edge=(0.17, 0.17, 0.18),
+    ground=((0.06, 0.06, 0.06), 0.04),
+    edge=(0.06, 0.06, 0.065),
+    edge_on_dark=(0.26, 0.26, 0.27),
     cube=((0.30, 0.30, 0.30), (0.92, 0.92, 0.92)),
 )
 
@@ -215,15 +219,16 @@ UBUNTU_DARK = Theme(
     agent_bg="#222222",
     radius=6,
     font=("Ubuntu Sans", "Ubuntu"),
-    view_top=(0.058, 0.058, 0.058),
-    view_bottom=(0.025, 0.024, 0.024),
+    view_top=(0.165, 0.165, 0.165),
+    view_bottom=(0.072, 0.072, 0.072),
     select=(0.914, 0.329, 0.125),
     hover=(0.98, 0.60, 0.42),
     highlight={"error": (0.94, 0.20, 0.25), "warning": (0.95, 0.72, 0.15), "info": (0.75, 0.45, 0.72)},
     diff={"added": (0.20, 0.76, 0.34), "removed": DIFF_REMOVED, "unexplained": (0.85, 0.62, 0.12),
           "outline": (0.74, 0.72, 0.74)},
-    ground=((0.035, 0.035, 0.035), 0.0),
-    edge=(0.17, 0.17, 0.18),
+    ground=((0.06, 0.06, 0.06), 0.04),
+    edge=(0.06, 0.06, 0.065),
+    edge_on_dark=(0.26, 0.26, 0.27),
     cube=((0.30, 0.30, 0.30), (0.92, 0.92, 0.92)),
 )
 

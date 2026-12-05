@@ -4,7 +4,7 @@ import pytest
 from OCP.BRep import BRep_Builder
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Pnt
-from OCP.TopAbs import TopAbs_SOLID
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
 from OCP.TopoDS import TopoDS, TopoDS_Compound
 
 from gusset.assembly import Assembly, origin
@@ -27,7 +27,7 @@ def empty_common(monkeypatch):
         def Shape(self):
             return self.shape
 
-    monkeypatch.setattr(solver, "BRepAlgoAPI_Common", EmptyCommon)
+    monkeypatch.setattr(solver, "_exact_common", EmptyCommon)
 
 
 def _sources(a, b):
@@ -164,3 +164,51 @@ def test_exact_overlap_keeps_face_history_and_skips_mesh(monkeypatch):
     assert hit["volume"] == pytest.approx(32)
     assert hit["shape"] is not None and hit["faces_a"] and hit["faces_b"]
     assert "depth" not in hit
+
+
+def test_parallel_exact_common_matches_the_serial_boolean():
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+
+    stay, pivot = coped_tube_pair()
+    serial, parallel = BRepAlgoAPI_Common(stay, pivot), solver._exact_common(stay, pivot)
+
+    def result(op):
+        faces = [indexed_map(s, TopAbs_FACE) for s in (stay, pivot)]
+        return (solver._volume(op.Shape(), precision=solver.VOLUME_PRECISION),
+                [[i for i in range(1, m.Extent() + 1) if not op.IsDeleted(m.FindKey(i))] for m in faces])
+
+    assert result(parallel) == result(serial)
+
+
+def test_resolve_reuses_exact_results_until_a_source_or_pose_changes(monkeypatch):
+    calls = 0
+    exact = solver._exact_common
+
+    def count(a, b):
+        nonlocal calls
+        calls += 1
+        return exact(a, b)
+
+    monkeypatch.setattr(solver, "_exact_common", count)
+    asm = _assembly()
+    asm.linear("slide", origin("a"), origin("b"), limits=(0, 6))
+    a = BRepPrimAPI_MakeBox(4, 4, 4).Shape()
+    b = BRepPrimAPI_MakeBox(gp_Pnt(1, 1, -5), 2, 2, 2).Shape()
+    sources = _sources(a, b)
+    report = solver.solve(asm, sources)
+    hit, = [f for f in report["findings"] if f["rule"] == "assembly.motion_interference"]
+    assert hit["measured"] == pytest.approx(8) and "depth" not in hit  # the exact Boolean found it
+    checked = calls
+    assert checked > 1
+    assert solver.solve(asm, sources)["findings"] == report["findings"]
+    assert calls == checked  # the same shapes at the same placements: nothing to compute again
+    moved = solver.solve(asm, sources, motion=False, overrides={"slide": {"position": 5.9}})
+    assert [f["measured"] for f in moved["findings"] if f["rule"] == "assembly.interference"] == [
+        pytest.approx(8)]
+    assert calls == checked + 1
+    narrower = BRepPrimAPI_MakeBox(gp_Pnt(1, 1, -5), 1, 2, 2).Shape()
+    rebuilt = solver.solve(asm, _sources(a, narrower), motion=False, overrides={"slide": {"position": 5.9}})
+    assert [f["measured"] for f in rebuilt["findings"] if f["rule"] == "assembly.interference"] == [
+        pytest.approx(4)]
+    assert calls == checked + 2
+

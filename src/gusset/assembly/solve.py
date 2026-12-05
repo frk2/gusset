@@ -20,6 +20,7 @@ from OCP.Bnd import Bnd_Box
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepGProp import BRepGProp
+from OCP.collections import List_TopoDS_Shape
 from OCP.GProp import GProp_GProps
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCP.TopLoc import TopLoc_Location
@@ -181,9 +182,31 @@ def _volume(shape, *, precision: float | None = None) -> float:
     return p.Mass()
 
 
+def _exact_common(a, b) -> BRepAlgoAPI_Common:
+    """OCCT's Common of two located shapes, built with its parallel mode: the same result in about half the time."""
+    arguments, tools = List_TopoDS_Shape(), List_TopoDS_Shape()
+    arguments.Append(a)
+    tools.Append(b)
+    op = BRepAlgoAPI_Common()
+    op.SetArguments(arguments)
+    op.SetTools(tools)
+    op.SetRunParallel(True)
+    op.Build()
+    return op
+
+
 def overlap(a, b, mesh_check: MeshCrossCheck | None = None) -> dict[str, Any] | None:
-    """Interference of two located shapes, with exact face history when Common finds it."""
-    op = BRepAlgoAPI_Common(a, b)  # the two-shape constructor already builds Common
+    """Interference of two located shapes, with exact face history when Common finds it.
+
+    With a solve's ``mesh_check``, the same two built shapes at the same two placements reuse the
+    earlier result: the inputs are identical, so the check would give the same answer again."""
+    if mesh_check is None:
+        return _overlap(a, b, None)
+    return mesh_check.reuse(a, b, lambda: _overlap(a, b, mesh_check))
+
+
+def _overlap(a, b, mesh_check: MeshCrossCheck | None) -> dict[str, Any] | None:
+    op = _exact_common(a, b)
     common = op.Shape() if op.IsDone() else None
     vol = _volume(common, precision=VOLUME_PRECISION) if common is not None and not common.IsNull() else 0.0
     if vol <= INTERFERENCE_MIN:

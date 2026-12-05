@@ -1,6 +1,6 @@
 # How parts look in the viewer: physically based finishes (base colour, metalness, roughness).
 #
-# The viewer shades every body with OCCT's PBR model, lit by a studio environment (see
+# The viewer shades every body with OCCT's PBR model, lit by a smooth studio environment (see
 # app/look.py). A made part takes the finish of its process and material family (`[process.<kind>]`,
 # a casting), else of its material (`[material]` by canonical name, else `[family]` by the material's
 # family from materials.toml); a bought part takes the finish

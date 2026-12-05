@@ -63,7 +63,7 @@ from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
 from .task_panel import TasksPanel, task_parts
-from .theme import CURRENT, MUTE, Theme, qss
+from .theme import CURRENT, MUTE, SETTING_DARK, Theme, qss
 from .viewer import OCCViewerWidget
 
 STYLE_TEMPLATE = """
@@ -197,7 +197,7 @@ QTabBar::tab:selected { border-top: 2px solid $accent; }
 def style_sheet(theme: Theme | None = None) -> str:
     theme = theme or CURRENT
     out = qss(STYLE_TEMPLATE, theme) + qss(DIFF_STYLE, theme)
-    if theme.name == "ubuntu":
+    if theme.family == "ubuntu":
         out += qss(UBUNTU_TEMPLATE, theme)
     return out
 
@@ -508,6 +508,13 @@ class MainWindow(QMainWindow):
         self.act_refresh_stock.setToolTip("Download every maker's current sheet and tube stock for the DFM checks "
                                           "(OSH Cut, RMFG, SendCutSend), from their public sources")
         settings_menu.addAction(self.act_refresh_stock)
+        settings_menu.addSeparator()
+        self.act_dark = QAction(action_icon("dark"), "Dark mode", self, checkable=True)
+        self.act_dark.setObjectName("darkMode")
+        self.act_dark.setChecked(CURRENT.dark)
+        self.act_dark.setToolTip("Dark or light panels and viewport (from the next start)")
+        self.act_dark.toggled.connect(self._save_dark_mode)
+        settings_menu.addAction(self.act_dark)
         # first start (no stock yet) or stock older than the setting: in the background, never blocking the window
         QTimer.singleShot(0, self.stock.start_due)
         help_menu = self.menuBar().addMenu("&Help")
@@ -517,6 +524,13 @@ class MainWindow(QMainWindow):
         help_menu.addAction(self.act_claude_setup)
         help_menu.addSeparator()
         help_menu.addAction(self.act_about)
+
+    def _save_dark_mode(self, on: bool) -> None:
+        """Settings ▸ Dark mode: saved for the next start (the theme's colours are fixed while Gusset runs)."""
+        QSettings("Gusset", "Gusset").setValue(SETTING_DARK, bool(on))
+        now = "dark" if on else "light"
+        self.statusBar().showMessage(f"Gusset opens in {now} mode from the next start" if on != CURRENT.dark
+                                     else f"Gusset is in {now} mode", 8000)
 
     def _build_view_bar(self) -> QWidget:
         bar = QWidget()

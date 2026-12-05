@@ -17,54 +17,54 @@ default = "steel"
 mock = "mock"
 
 [finish.aluminum]  # mill finish sheet, machined 6061
-color = [0.91, 0.92, 0.92]
+color = [0.88, 0.89, 0.89]
 metallic = 1.0
-roughness = 0.32
+roughness = 0.40
 
 [finish.anodized]  # clear anodized extrusion: duller, slightly grey
-color = [0.78, 0.79, 0.80]
+color = [0.76, 0.77, 0.78]
 metallic = 1.0
-roughness = 0.45
+roughness = 0.52
 
 [finish.stainless]
-color = [0.67, 0.64, 0.60]
+color = [0.63, 0.60, 0.57]
+metallic = 1.0
+roughness = 0.36
+
+[finish.steel]  # bare or ground carbon steel
+color = [0.52, 0.53, 0.54]
+metallic = 1.0
+roughness = 0.44
+
+[finish.polished_steel]  # bearing races, ground shafts
+color = [0.58, 0.58, 0.58]
 metallic = 1.0
 roughness = 0.24
 
-[finish.steel]  # bare or ground carbon steel
-color = [0.56, 0.57, 0.58]
-metallic = 1.0
-roughness = 0.34
-
-[finish.polished_steel]  # bearing races, ground shafts
-color = [0.62, 0.62, 0.62]
-metallic = 1.0
-roughness = 0.14
-
 [finish.zinc]  # zinc plated hardware
-color = [0.70, 0.72, 0.74]
+color = [0.66, 0.68, 0.70]
 metallic = 1.0
-roughness = 0.38
+roughness = 0.46
 
 [finish.black_oxide]  # alloy socket screws, collars
 color = [0.10, 0.10, 0.11]
 metallic = 1.0
-roughness = 0.42
+roughness = 0.48
 
 [finish.brass]
-color = [0.91, 0.78, 0.42]
+color = [0.88, 0.76, 0.41]
 metallic = 1.0
-roughness = 0.28
+roughness = 0.36
 
 [finish.copper]
-color = [0.95, 0.64, 0.54]
+color = [0.92, 0.62, 0.52]
 metallic = 1.0
-roughness = 0.28
+roughness = 0.36
 
 [finish.nickel]
-color = [0.66, 0.61, 0.53]
+color = [0.64, 0.59, 0.51]
 metallic = 1.0
-roughness = 0.26
+roughness = 0.36
 
 [finish.black_paint]  # a stepper motor's can
 color = [0.035, 0.035, 0.04]

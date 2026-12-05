@@ -195,16 +195,25 @@ def test_high_quality_ground_and_shadow(monkeypatch, qtbot, scene, evidence_dir)
     ground._show(False)
     core.set_view("iso")
     assert core.view.Camera().Scale() == pytest.approx(scale, rel=1e-3)  # the ground never widens the fit
-    bare = QImage(str(core.render_png(evidence_dir / "render-high-iso-bare.png", 800, 600)))
+    core.render_png(evidence_dir / "render-high-iso-bare.png", 800, 600)  # evidence: the view without the ground
+    core.ground = ground
+    # the shadow: the same view with the overhead light's shadows off. Against the ground itself, not the bare
+    # background: on the dark theme's floor a shadow cannot fall far below an already dark background.
+    from gusset.app.look import _lights
+
+    sun = next(light for light in _lights(core.viewer) if light.ToCastShadows())
+    core.set_view("iso")
+    sun.SetCastShadows(False)
+    unshadowed = QImage(str(core.render_png(evidence_dir / "render-high-iso-unshadowed.png", 800, 600)))
+    sun.SetCastShadows(True)
     darker = sum(
         1
         for y in range(0, 600, 4)
         for x in range(0, 800, 4)
-        if sum(bare.pixelColor(x, y).getRgb()[:3]) - sum(with_ground.pixelColor(x, y).getRgb()[:3]) > 24
+        if sum(unshadowed.pixelColor(x, y).getRgb()[:3]) - sum(with_ground.pixelColor(x, y).getRgb()[:3]) > 24
     )
     assert darker / (200 * 150) > 0.01, "no shadow on the ground"
 
-    core.ground = ground
     core.set_view("bottom")
     core.render_png(evidence_dir / "render-high-bottom.png", 800, 600)
     assert not ground.shown

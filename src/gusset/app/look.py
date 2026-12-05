@@ -3,8 +3,9 @@
 Each body gets a finish from ``data/appearance.toml`` (metal by its material, a bought part by
 its catalog family). The view shades with OCCT's PBR model and image-based lighting from a
 studio environment made from a CC0 studio HDRI (``data/studio.png``, ``scripts/studio_env.py``),
-so metals reflect softboxes and dark walls and read as metal. The environment only lights the
-scene: the background stays the plain gradient. Where the driver has no PBR (very old GL), the
+so metals reflect softboxes and walls and read as metal; its contrast is evened out first (``environment_path``)
+and metals are a little rough, so a part keeps an even, matte look as the view turns. The environment only lights
+the scene: the background stays the plain gradient (the theme's). Where the driver has no PBR (very old GL), the
 same finishes map to Phong materials.
 
 The view has two quality tiers (``quality``). On a hardware GPU ("high") an overhead light casts
@@ -41,12 +42,18 @@ from OCP.Quantity import Quantity_Color, Quantity_ColorRGBA, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_AsciiString
 
 from ..processes import data
+from .theme import CURRENT
 
 STUDIO = Path(__file__).resolve().parents[1] / "data" / "studio.png"
 MSAA_SAMPLES = 8
+# The studio's contrast is evened out before it lights the scene (``environment_path``): each texel's linear radiance
+# moves toward the studio's mean by 1 - ENV_CONTRAST and is scaled by ENV_GAIN. Its bright floor, softboxes and dark
+# walls would otherwise sweep across a metal part as hard light and dark bands while the view turns.
+ENV_CONTRAST = 0.65
+ENV_GAIN = 0.9
 ENV_POW2 = {"high": 9, "low": 7}  # baked IBL map size (2^n): sharper reflections on a GPU; small for software GL
-KEY_LIGHT = {"high": 0.55, "low": 1.0}  # camera-relative key light, on top of the environment
-SUN = 1.3  # the overhead light that casts the ground shadow ("high" only)
+KEY_LIGHT = {"high": 0.4, "low": 0.7}  # camera-relative key light, on top of the environment
+SUN = 1.0  # the overhead light that casts the ground shadow ("high" only)
 SUN_DIR = (0.06, 0.1, -1.0)  # nearly straight down: shadows fall under the parts, as under a softbox
 SHADOW_MAP = 4096
 IBL = 1.0  # under PBR the ambient light scales the image-based lighting
@@ -131,6 +138,30 @@ def studio_path() -> Path:
     """The studio environment: a packed cubemap (six faces in a row, in OCCT's order) made from a CC0 studio HDRI
     by ``scripts/studio_env.py``: softboxes overhead and to the sides, darker walls, a light floor."""
     return STUDIO
+
+
+@functools.cache
+def environment_path() -> Path:
+    """The studio with its contrast evened out (``ENV_CONTRAST``, ``ENV_GAIN``), as a PNG in the work folder: what
+    the view bakes its image-based lighting from."""
+    import numpy as np
+    from PySide6.QtGui import QImage
+
+    img = QImage(str(studio_path())).convertToFormat(QImage.Format.Format_RGB888)
+    if img.isNull():
+        raise OSError(f"cannot read {studio_path()}")
+    w, h = img.width(), img.height()
+    srgb = np.frombuffer(img.constBits(), dtype=np.uint8).reshape(h, img.bytesPerLine())[:, :3 * w]
+    srgb = srgb.reshape(h, w, 3).astype(np.float64) / 255.0
+    lin = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+    mean = lin.reshape(-1, 3).mean(axis=0)
+    lin = np.clip(ENV_GAIN * (mean + (lin - mean) * ENV_CONTRAST), 0.0, 1.0)
+    out = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
+    rgb = np.ascontiguousarray((out * 255 + 0.5).astype(np.uint8))
+    path = _workdir() / "studio-even.png"
+    if not QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy().save(str(path)):
+        raise OSError(f"cannot write {path}")
+    return path
 
 
 @functools.cache
@@ -227,7 +258,7 @@ def setup_view(view, driver, restore_background, tier: str = "low") -> bool:
     params.PbrEnvBakingDiffNbSamples = 512
     params.PbrEnvBakingSpecNbSamples = 1024
     view.SetShadingModel(Graphic3d_TypeOfShadingModel.Graphic3d_TypeOfShadingModel_Pbr)
-    cubemap = Graphic3d_CubeMapPacked(TCollection_AsciiString(str(studio_path())))
+    cubemap = Graphic3d_CubeMapPacked(TCollection_AsciiString(str(environment_path())))
     # The environment is baked into IBL maps on the next redraw; afterwards the background can
     # go back to the gradient and the baked lighting stays.
     view.SetBackgroundCubeMap(cubemap, True, False)
@@ -240,9 +271,8 @@ def setup_view(view, driver, restore_background, tier: str = "low") -> bool:
 GROUND_TEXTURE = 256
 # The ground's brightness is mostly emission, with less of it lit: OCCT multiplies the lit part of a blended
 # surface by its alpha twice (the emission once), so a lit-only floor darkens into a grey ring where it fades out.
-# The lit part is what the shadow takes away. Tuned so the open floor meets the theme's background.
-GROUND_COLOR = (0.55, 0.55, 0.55)
-GROUND_EMISSION = 0.37
+# The lit part is what the shadow takes away. Each theme tunes both (``Theme.ground``) so the open floor meets its
+# background.
 GROUND_RAMP = 0.7  # the outer share of the disc's radius over which it fades out
 GROUND_REACH = 1.6  # the disc's radius, in multiples of the scene's horizontal half-diagonal
 GROUND_GAP = 0.002  # below the lowest point, in multiples of the scene's diagonal (no z-fighting with a base face)
@@ -296,7 +326,8 @@ class Ground:
         ais.SetTextureRepeat(False, 1.0, 1.0)
         ais.SetTextureMapOn()
         ais.EnableTextureModulate()
-        ais.SetMaterial(material({"color": GROUND_COLOR, "metallic": 0.0, "roughness": 0.95, "emission": GROUND_EMISSION}))
+        color, emission = CURRENT.ground
+        ais.SetMaterial(material({"color": color, "metallic": 0.0, "roughness": 0.95, "emission": emission}))
         drawer = ais.Attributes()
         drawer.SetFaceBoundaryDraw(False)
         drawer.SetFreeBoundaryDraw(False)

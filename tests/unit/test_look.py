@@ -76,6 +76,33 @@ def test_studio_environment():
     assert img.pixelColor(2 * n + n // 2, n // 2).value() > 150
 
 
+def test_environment_is_evened_out():
+    """The view lights from the studio with its contrast evened out: no near-black walls for a metal to reflect, the
+    overhead scrim still the brightest, the same size and face order."""
+    import numpy as np
+    from PySide6.QtGui import QImage
+
+    def luma(path):
+        img = QImage(str(path)).convertToFormat(QImage.Format.Format_Grayscale8)
+        rows = np.frombuffer(img.constBits(), dtype=np.uint8).reshape(img.height(), img.bytesPerLine())
+        return rows[:, :img.width()].astype(float) / 255
+
+    studio, even = luma(look.studio_path()), luma(look.environment_path())
+    assert even.shape == studio.shape
+    assert np.percentile(even, 1) > np.percentile(studio, 1) + 0.15  # the darkest walls are lifted
+    assert np.percentile(even, 95) - np.percentile(even, 5) < 0.75 * (np.percentile(studio, 95) - np.percentile(studio, 5))
+    n = even.shape[0]
+    assert even[n // 2, 2 * n + n // 2] > 0.5  # an upward face still reflects the bright scrim
+
+
+def test_metals_are_a_little_matte():
+    """Bare and plated metals are rough enough that a tube reads as one even surface, not a mirror of the studio."""
+    fins = look.finishes()
+    for name in ("steel", "stainless", "zinc", "black_oxide", "aluminum", "anodized"):
+        assert fins[name]["roughness"] >= 0.36, name
+    assert fins["polished_steel"]["roughness"] < fins["steel"]["roughness"]  # ground races and shafts stay brighter
+
+
 def test_quality_tier(monkeypatch):
     """A hardware GPU gets "high", software OpenGL or an unknown device "low"; the environment overrides both."""
     monkeypatch.delenv("GUSSET_VIEW_QUALITY", raising=False)

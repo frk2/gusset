@@ -113,7 +113,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     (Qt WebEngine), the scratchpad's bar (scratchpad_view.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,
-                    theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere) and transitions (motion.py)
+                    theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere, each dark by default or light) and transitions (motion.py)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI
   runtime.py        checkout vs installed (frozen) build: child-process commands (-m), the user's environment

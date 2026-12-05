@@ -142,8 +142,9 @@ def _build_mock(project: Project, part: PartFile, prov: MockPart, namespace: dic
     return shape
 
 
-def build_part(project: Project, part: PartFile) -> dict[str, Any]:
+def build_part(project: Project, part: PartFile, *, unmodified_import: bool = False) -> dict[str, Any]:
     from ..processes.base import BuilderError, sort_findings, summarize
+    from ..processes.imported import OMIT_IMPORT_EDITS
 
     where = f"parts/{part.name}.py"
     out: dict[str, Any] = {"name": part.name, "kind": "part", "path": str(part.path), "ok": False}
@@ -156,7 +157,11 @@ def build_part(project: Project, part: PartFile) -> dict[str, Any]:
         namespace = {"__name__": f"gusset_part_{part.name}", "__file__": str(part.path)}
         code = compile(source, str(part.path), "exec")
         with contextlib.redirect_stdout(log):
-            exec(code, namespace)  # noqa: S102 - running the project's own part code is the point
+            token = OMIT_IMPORT_EDITS.set(unmodified_import)
+            try:
+                exec(code, namespace)  # noqa: S102 - running the project's own part code is the point
+            finally:
+                OMIT_IMPORT_EDITS.reset(token)
         prov = namespace.get("PART")
         if isinstance(prov, MockPart):
             out["provenance"] = prov.to_dict()
@@ -454,9 +459,11 @@ def _seed_overlay(project: Project) -> None:
 def build_project(root: str, parts: list[str] | None = None, components: bool | list[str] = True,
                   assembly: bool = True,
                   motion: bool = True, overrides: dict[str, dict[str, float]] | None = None,
-                  overlay: str | None = None) -> dict[str, Any]:
+                  overlay: str | None = None, unmodified_import: bool = False) -> dict[str, Any]:
     """Build the named parts (or all) and, optionally, all components, then solve the assembly.
     With ``overlay`` (a bridge variant's staging folder) its files stand in for the project's."""
+    if unmodified_import and (overlay is None or not parts):
+        raise ValueError("an unmodified import build needs a part and a scratch overlay")
     project = load_project(root, overlay)
     _prepare(project)
     if project.overlay is not None:
@@ -468,7 +475,7 @@ def build_project(root: str, parts: list[str] | None = None, components: bool | 
         items.append({"name": name, "kind": "part", "ok": False, "error": f"no part named {name!r}"})
     for part in project.parts:
         if wanted is None or part.name in wanted:
-            items.append(build_part(project, part))
+            items.append(build_part(project, part, unmodified_import=unmodified_import))
     if components:
         only = set(components) if isinstance(components, (list, tuple, set)) else None
         for comp in project.components:

@@ -942,7 +942,7 @@ class TaskManager:
         return unexplained, no_change
 
     def _staged(self, part: str, task_id: str | None = None) -> dict[str, Any]:
-        """The diff against the project's build, or the as-drawn build for a STEP imported in this task."""
+        """The diff against the project's build, or the geometry edited on a new STEP import."""
         with self._lock:
             tid = self._id(task_id)
             sb = self.sandbox(tid)
@@ -951,14 +951,25 @@ class TaskManager:
                 raise TaskError(f"no part named {part!r} in the project or the task")
             baseline = "project"
             if before is None and (sb.root / "parts" / f"{part}.step").is_file():
+                work = sb.root / ".gusset" / "staged-diff" / part
                 drawn = self.task_dir(tid) / "drawn" / f"{part}.py"
-                if drawn.is_file():
-                    before = self._option_build(sb, part, drawn.read_text(encoding="utf-8"),
-                                                sb.root / ".gusset" / "staged-diff" / part)
-                    if not before.get("ok"):
-                        raise TaskError(f"cannot build the original import for {part!r}: {before.get('error')}")
-                    baseline = "original import"
-            d = self._diff_part(tid, 0, part, before, after, [])
+                imported = self._import_baseline(tid, sb, part)
+                try:
+                    if (after or {}).get("provenance", {}).get("geometry") == "rebuild":
+                        code = (sb.root / "parts" / f"{part}.py").read_text(encoding="utf-8")
+                        before = self._option_build(sb, part, code, work, unmodified_import=True)
+                        baseline = "reconstructed import"
+                    elif imported is not None or drawn.is_file():
+                        code, step = imported if imported is not None else (drawn.read_text(encoding="utf-8"), None)
+                        before = self._option_build(sb, part, code, work, step_bytes=step)
+                        baseline = "original import"
+                    if before is not None and not before.get("brep"):
+                        raise TaskError(f"cannot build the {baseline} for {part!r}: {before.get('error', 'no shape')}")
+                    d = self._diff_part(tid, 0, part, before, after, [])
+                finally:
+                    self._drop_option_build(work)
+            else:
+                d = self._diff_part(tid, 0, part, before, after, [])
         if d is None:
             raise TaskError(f"{part!r} does not build in the project or the task")
         if d.get("error"):
@@ -1137,7 +1148,7 @@ class TaskManager:
         return None
 
     def _option_build(self, sb, part: str, code: str, stage: Path, *, step_bytes: bytes | None = None,
-                      assembly: bool = False) -> dict[str, Any]:
+                      assembly: bool = False, unmodified_import: bool = False) -> dict[str, Any]:
         """Build one version of a part in an overlay of the sandbox (nothing staged changes)."""
         shutil.rmtree(stage, ignore_errors=True)
         target = stage / "parts"
@@ -1151,7 +1162,7 @@ class TaskManager:
                     shutil.copy2(f, target / f.name)
         try:
             built = self.service.kernel.build(sb.root, parts=[part], components=False, assembly=assembly,
-                                              motion=False, overlay=stage)
+                                              motion=False, overlay=stage, unmodified_import=unmodified_import)
             item = next((i for i in built["items"] if i["name"] == part), None)
             if item is not None and assembly:
                 item["assembly"] = built.get("assembly")
@@ -1159,11 +1170,20 @@ class TaskManager:
             item = {"name": part, "ok": False, "error": str(exc)[:300]}
         return item or {"name": part, "ok": False, "error": "no result"}
 
+    def _drop_option_build(self, stage: Path) -> None:
+        if not stage.is_dir():
+            return
+        shutil.rmtree(stage, ignore_errors=True)
+        try:
+            self.service.kernel.drop_overlay(stage)
+        except Exception:  # noqa: BLE001 - a dead kernel forgets its builds
+            pass
+
     def part_card(self, task_id: str | None, part: str, problem: str = "",
                   options: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """A part card in the task's conversation: what keeps ``part`` from being added as drawn (its DFM errors)
-        and each option that would fix it, built and checked by Gusset, with a picture of its change against the
-        part as drawn (added material green, removed red, zoomed onto the change). ``options``: [{"label", "what",
+        and each option that would fix it, built and checked by Gusset, with a picture against the geometry that
+        option edits (added material green, removed red, zoomed onto the change). ``options``: [{"label", "what",
         "why", "code": <the whole part file for this option; omit for the part as it is staged now>}]. Calling it
         again for the part replaces its card."""
         from .partdiff import focus
@@ -1210,13 +1230,14 @@ class TaskManager:
             before = sb.results.get(part) or {}
             before_asm = sb.assembly
         stamp = _now().replace(":", "").replace("-", "")[:15]
+        before_file = None
         if before.get("ok") and before.get("brep"):
-            shutil.copy2(before["brep"], d / f"{part}-{stamp}-before.brep")
-        before_file = f"{part}-{stamp}-before.brep" if (d / f"{part}-{stamp}-before.brep").is_file() else None
-        findings = [{"rule": f.get("rule"), "message": f.get("message", "")} for f in before.get("dfm") or []
-                    if f.get("severity") == "error"]
+            before_file = f"{part}-{stamp}-before.brep"
+            shutil.copy2(before["brep"], d / before_file)
         out_opts, jobs = [], []
         before_welds = capture_welds(before_asm, d, part) if before_file else []
+        card_baseline = before
+        before_prov = before.get("provenance") or {}
         for k, o in enumerate(opts):
             code = o.get("code") if isinstance(o.get("code"), str) and o["code"].strip() else staged_code
             if code == staged_code:
@@ -1237,11 +1258,34 @@ class TaskManager:
             elif item.get("brep"):
                 name = f"{part}-{stamp}-o{k}"
                 shutil.copy2(item["brep"], d / f"{name}.brep")
-                opt["diff"] = {"before": before_file, "after": f"{name}.brep"}
-                opt["welds"] = {"before": before_welds, "after": capture_welds(after_asm, d, part)}
-                if before_file:
+                base_file, base_welds, baseline = before_file, before_welds, before
+                # Use the kernel's actual choice, not the presence of a rebuild= argument. A rejected or
+                # explicitly disabled rebuild is still an edit of the STEP. If the option switches source
+                # (or carries a different rebuild), build its unedited input with the same process.
+                source = prov.get("geometry")
+                keep_project = before is main_item and prov.get("imported") == before_prov.get("imported")
+                baseline_error = None
+                if source and (source != before_prov.get("geometry")
+                               or prov.get("imported") != before_prov.get("imported")
+                               or (source == "rebuild" and not keep_project)):
+                    baseline = self._option_build(sb, part, code, work / f"baseline-{k}",
+                                                  assembly=welded, unmodified_import=True)
+                    if baseline.get("brep"):
+                        base_file = f"{name}-before.brep"
+                        shutil.copy2(baseline["brep"], d / base_file)
+                        base_welds = capture_welds(baseline.get("assembly"), d, part)
+                    else:
+                        base_file, base_welds = None, []
+                        baseline_error = baseline.get("error", "no baseline shape")
+                if not jobs or code == staged_code:
+                    card_baseline = baseline
+                opt["diff"] = {"before": base_file, "after": f"{name}.brep"}
+                if baseline_error:
+                    opt["diff"]["error"] = baseline_error
+                opt["welds"] = {"before": base_welds, "after": capture_welds(after_asm, d, part)}
+                if base_file:
                     try:
-                        raw = self.service.kernel.diff(d / before_file, d / f"{name}.brep", d, f"{name}-")
+                        raw = self.service.kernel.diff(d / base_file, d / f"{name}.brep", d, f"{name}-")
                         groups = [g for g in raw["groups"] if g.get("text")]
                         for i, g in enumerate(groups, 1):
                             g["pin"] = i
@@ -1254,11 +1298,12 @@ class TaskManager:
                         opt["diff"]["error"] = str(exc)[:200]
                 jobs.append((k, self._option_job(part, opt, d, prov)))
             out_opts.append(opt)
+        if work.is_dir():
+            for stage in work.iterdir():
+                self._drop_option_build(stage)
         shutil.rmtree(work, ignore_errors=True)
-        try:
-            self.service.kernel.drop_overlay(work)
-        except Exception:  # noqa: BLE001
-            pass
+        findings = [{"rule": f.get("rule"), "message": f.get("message", "")} for f in card_baseline.get("dfm") or []
+                    if f.get("severity") == "error"]
         if jobs and self.renderer is not None:
             try:
                 pictures = self.renderer([j for _, j in jobs])
@@ -1309,7 +1354,7 @@ class TaskManager:
                 o["staged"] = now is not None and o.get("code") == now
 
     def option_spec(self, task_id: str, part: str, option: int) -> dict[str, Any]:
-        """What the viewer needs to show one option of a part card against the part as drawn."""
+        """What the viewer needs to show one option of a part card against the geometry it edits."""
         task = self._load(task_id)
         card = ((task.get("cards") or {}).get("parts") or {}).get(part)
         if card is None or not 0 <= option < len(card["options"]):

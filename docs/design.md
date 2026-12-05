@@ -564,8 +564,10 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   why per part, and points to its cards in a short reply. For each part that cannot be made as drawn it stages the
   change it recommends (geometry, material, maker or process) and shows one **part card**
   (`show_part_options(part, options, problem)`): the problem and every option the agent offers, each a whole part
-  file that Gusset builds in an overlay of the task's sandbox, checks for DFM, diffs against the original STEP
-  solid (rebuilt from the source and STEP saved together in the sandbox's import history) and renders as one
+  file that Gusset builds in an overlay of the task's sandbox and checks for DFM. Each option diffs against
+  the geometry it edits: the existing build when it uses the same source, the original STEP for a new STEP
+  edit (from the sandbox's import history), or the accepted reconstruction before the edit. A disabled or
+  rejected rebuild still edits the STEP. Gusset renders the diff as one
   picture: the part after the change with the added material green and the removed red, drawn on top, zoomed so
   the change spans at least half the picture (`zoom_fill` in `[diff]` of `data/appearance.toml`; the camera fits
   the change's projected mesh, `ViewerCore.fit_change`). Changes far apart get a picture each, at most
@@ -597,7 +599,8 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   `PART.imported(path, modify=fn)` passes the original solid in STEP coordinates to a build123d function
   that returns one edited solid. Gusset checks and exports that result. The agent can also replace the part
   code with a new model from its process builder. The saved STEP remains unchanged in either case.
-  The staged part diff compares the edit against the original import.
+  On a new import the staged part diff compares the edit against the source the kernel used (STEP or
+  accepted rebuild), before the edit. The whole-task diff still treats the import as a new body.
 - **Rebuild from first principles** (`PART.imported(path, rebuild=fn)`, `processes/rebuild.py`,
   `data/rebuild.toml`): a STEP from another CAD program often holds spline faces where Gusset would make
   planes, cylinders and tori, which makes measurements, DFM and Booleans less exact. So the import task's agent

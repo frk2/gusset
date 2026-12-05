@@ -44,6 +44,7 @@ from __future__ import annotations
 import math
 import sys
 from collections.abc import Callable
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +129,10 @@ def read_solid(path: str | Path) -> tuple[Any, dict[str, Any]]:
     return _solid_at(solids, 1), source
 
 
+# Used only when the kernel builds the before side of a DFM diff in a scratch overlay.
+OMIT_IMPORT_EDITS = ContextVar("omit_import_edits", default=False)
+
+
 def imported_builder(part: MadePart, path: str | Path, *, caller_file: str | None = None,
                      modify: Callable[[Any], Any] | None = None, rebuild: Callable[[], Any] | None = None,
                      use: str = "rebuild", **options: Any):
@@ -144,6 +149,9 @@ def imported_builder(part: MadePart, path: str | Path, *, caller_file: str | Non
     from .rebuild import choose
 
     shape, source["geometry"] = choose(shape, rebuild, use, cache_dir=_cache_dir(file))
+    if OMIT_IMPORT_EDITS.get():
+        modify = None
+        options.pop("round_corners", None)
     if modify is not None:
         from build123d import Shape
 

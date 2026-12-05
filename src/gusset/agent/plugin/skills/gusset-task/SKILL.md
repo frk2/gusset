@@ -89,9 +89,10 @@ an allowed maker and a material for each solid from its geometry, the makers' st
 their relative pose and source geometry, and check DFM and the assembly.
 
 Then, unless the request says not to, rebuild each part from first principles (see Rebuild every STEP below)
-before you look at DFM fixes, so the checks run on Gusset's geometry. Use the original import as your baseline. Then stage the changes you recommend, without waiting for a click or
-separate permission to edit the geometry. Use `PART.imported(path, modify=fn)` to work from the original solid
-in STEP coordinates (return one build123d solid), or rebuild the part with its process builder when that is
+before you look at DFM fixes, so the checks run on Gusset's geometry. Then stage the changes you recommend,
+without waiting for a click or separate permission to edit the geometry. Use `PART.imported(path, modify=fn)`
+to work from the original solid or accepted rebuild in STEP coordinates (return one build123d solid),
+or rebuild the part with its process builder when that is
 better. Keep the original STEP unchanged either way. Before recommending a geometry repair, look for a fix
 that leaves the shape unchanged. Even after staging your recommendation, keep the part's option card with
 viable alternatives and the as-drawn choice if you offer a shape change. Show parts that need no change or

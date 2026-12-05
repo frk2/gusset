@@ -131,10 +131,10 @@ class KernelClient:
 
     def build(self, project_root: str | Path, parts: list[str] | None = None, components: bool | list[str] = True,
               assembly: bool = True, motion: bool = True, overrides: dict | None = None,
-              overlay: str | Path | None = None) -> dict:
+              overlay: str | Path | None = None, *, unmodified_import: bool = False) -> dict:
         return self.request("build", project=str(project_root), parts=parts, components=components,
                             assembly=assembly, motion=motion, overrides=overrides,
-                            overlay=str(overlay) if overlay else None)
+                            overlay=str(overlay) if overlay else None, unmodified_import=unmodified_import)
 
     def stiffness(self, **params: Any) -> dict:
         """Linear-elastic FE deflection of a part under a load (``gusset.bridge.stiffness``)."""

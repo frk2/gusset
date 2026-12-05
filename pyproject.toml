@@ -21,6 +21,8 @@ dependencies = [
     "cadquery-ocp-novtk==8.0.1.1.0+frk2.6289747; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "cadquery-ocp-novtk==8.0.1.1.0+frk2.6289747; sys_platform == 'win32' and platform_machine == 'AMD64'",
     "cadquery-ocp-novtk==8.0.1.1.0+frk2.6289747; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    # Every other platform (Apple silicon, Linux aarch64): PyPI's wheel. Named so uv's lock keeps it apart from the above.
+    "cadquery-ocp-novtk==8.0.1.1.0; (sys_platform != 'linux' or platform_machine != 'x86_64') and (sys_platform != 'win32' or platform_machine != 'AMD64') and (sys_platform != 'darwin' or platform_machine != 'x86_64')",
 ]
 
 [project.scripts]

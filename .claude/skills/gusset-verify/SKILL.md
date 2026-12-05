@@ -55,6 +55,9 @@ and one ready card for the other parts (each part's render and the materials its
 repair's View diff in the viewport, clicks Use on the other option and a material chip (shortcuts the mock CLI
 runs through MCP: `use_part_option`, `set_material`) and captures `ui-step-part-card.png`,
 `ui-step-ready-card.png` and `ui-step-option-diff.png`. The brief task card opens the conversation and scrolls with it.
+The consecutive-proposal probe captures three bordered part cards in `ui-consecutive-part-proposals.png`
+and checks that each close-up still fills at least half its thumbnail. Narrow and wide layouts keep multiple
+close-ups and saved before/after pairs within the chat.
 Catalog tests verify the repair as a card option, staging and undo without changing the imported STEP bytes.
 Task agents (`tests/unit/test_task_agents.py`, `tests/ui/test_tasks_ui.py`): the main agent starts T-1 with
 `start_task` and never changes files; T-1's agent gets the user's message and the brief; two tasks stay open at

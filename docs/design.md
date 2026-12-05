@@ -286,26 +286,22 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
 - **Interference** at the current pose: every pair of placed components whose boxes
   overlap is intersected with `BRepAlgoAPI_Common` (in OCCT's parallel mode, which gives the
   same result as the serial Boolean in about half the time) and adaptive volume integration.
-  More than 0.01 mm³ is an error with the faces of both. If the Boolean finds no
-  meaningful volume, Manifold cross-checks the overlapping solids' cached meshes.
-  Pairs made only of elementary surfaces use a looser angular deflection with
-  the same linear deflection and surface deflection checks enabled. Pairs with
-  non-elementary surfaces keep the tighter angular setting on both components.
-  A mesh volume above 0.01 mm³ counts only if a sampled point is more than 0.01 mm
-  inside both exact B-reps, measured to their boundary shells. This rejects mesh
-  slivers from flush faces or exact fits such as a shaft in a bore. A confirmed
-  cross-check reports the estimated volume and the witness depth, without Boolean
-  face references. The limits and mesh deflections live in `data/interference.toml`.
+  More than 0.01 mm³ is an error with the faces of both; flush faces and exact fits
+  (a shaft in a bore) have no volume. The limits live in `data/interference.toml`.
+  Gusset ships OCCT 8.0.1 with a Boolean fix (frk2/OCCT 4d097e1b85, the wheels on
+  that fork's releases, the diff in `packaging/source/`): PyPI's build drops a
+  section curve that ends on a face boundary within the edge's tolerance, so Common
+  of a ruled spline tube cope against a cylinder could come back empty. Linux x86_64
+  and Windows use it; macOS keeps PyPI's build until a patched wheel exists. One
+  known miss remains in both builds: a rebuilt cope whose bore edge lies exactly on
+  the cross tube's OD (`tests/geometry/test_rebuild_cope.py`, a strict xfail).
   **Over motion**:
   for each moving joint, its subtree is posed at samples over its limits (revolute 12 per
   full turn or 13 over a partial range, linear 9, cylindrical 5 × 8, ball 5 per axis) and
   checked the same way against the rest. Each colliding pair is one
   `assembly.motion_interference` finding with the joint values where it hits and the
-  worst pose. Unchanged source shapes can reuse a cross-check at the same exact
-  relative pose, and a pair's whole result (Boolean and cross-check) when both are at
-  the same exact placements again, as in a re-check after another part changed. The
-  solve's timing includes the mesh cross-check and breaks it out separately as
-  `mesh_cross_check`.
+  worst pose. Unchanged source shapes reuse a pair's whole result when both are at the
+  same exact placements again, as in a re-check after another part changed.
 - **fasten(screw, hole, seat=None, depth=0)**: a rigid joint from the hole's axis where it
   pierces the seat face (default: the planar face around the hole at its +z end) to the
   screw's `head` frame (underside of the head), so the screw's axis lies on the hole's and
@@ -611,8 +607,8 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   `data/rebuild.toml`): a STEP from another CAD program often holds spline faces where Gusset would make
   planes, cylinders and tori, which makes measurements, DFM and Booleans less exact. So the import task's agent
   rebuilds every made part from first principles. A rebuild does not make every Boolean reliable: a cope whose
-  bore edge lies exactly on the mating tube's OD can still defeat OCCT's Common, which is why the interference
-  check cross-checks it (`tests/geometry/test_rebuild_cope.py`). The agent works from `step_faces(part)`,
+  bore edge lies exactly on the mating tube's OD can still defeat OCCT's Common, and the interference check then
+  misses it (`tests/geometry/test_rebuild_cope.py`, a known OCCT miss). The agent works from `step_faces(part)`,
   which lists each face's exact surface, and `rebuild()` makes the same solid in the STEP's coordinates with analytic faces, edges from their intersections and a spline only where no standard
   surface fits (a tube cope cut square to the wall: a ruled face through exact points on both edges, extended
   past the wall). On every build the kernel compares the rebuild with the STEP: points from a surface mesh

@@ -30,7 +30,7 @@ from ..topology import edge_signature, face_signature
 from . import joins as joins_data
 from . import pose
 from .frames import FrameError, edge_frame, face_frame, find, make_frame, seat_frame
-from .interference import INTERFERENCE_MIN, VOLUME_PRECISION, MeshCrossCheck
+from .interference import INTERFERENCE_MIN, VOLUME_PRECISION, PairResults
 from .model import JOINT_TYPES, Assembly, Joint, Ref
 
 MAX_REFS = 8
@@ -195,42 +195,28 @@ def _exact_common(a, b) -> BRepAlgoAPI_Common:
     return op
 
 
-def overlap(a, b, mesh_check: MeshCrossCheck | None = None) -> dict[str, Any] | None:
-    """Interference of two located shapes, with exact face history when Common finds it.
+def overlap(a, b, pairs: PairResults | None = None) -> dict[str, Any] | None:
+    """Interference of two located shapes: OCCT's exact Common, its volume and face history.
 
-    With a solve's ``mesh_check``, the same two built shapes at the same two placements reuse the
+    With a solve's ``pairs``, the same two built shapes at the same two placements reuse the
     earlier result: the inputs are identical, so the check would give the same answer again."""
-    if mesh_check is None:
-        return _overlap(a, b, None)
-    return mesh_check.reuse(a, b, lambda: _overlap(a, b, mesh_check))
+    if pairs is None:
+        return _overlap(a, b)
+    return pairs.reuse(a, b, lambda: _overlap(a, b))
 
 
-def _overlap(a, b, mesh_check: MeshCrossCheck | None) -> dict[str, Any] | None:
+def _overlap(a, b) -> dict[str, Any] | None:
     op = _exact_common(a, b)
     common = op.Shape() if op.IsDone() else None
     vol = _volume(common, precision=VOLUME_PRECISION) if common is not None and not common.IsNull() else 0.0
     if vol <= INTERFERENCE_MIN:
-        # solve() already checks the boxes before each call, including at every motion pose.
-        if mesh_check is None:
-            if _bbox(a).IsOut(_bbox(b)):
-                return None
-            mesh_check = MeshCrossCheck()
-        mesh_hit = mesh_check.overlap(a, b)
-        if mesh_hit is None:
-            return None
-        volume, depth = mesh_hit
-        return {"volume": volume, "depth": depth, "faces_a": [], "faces_b": [], "shape": None}
+        return None
 
     def involved(shape) -> list[int]:
         m = indexed_map(shape, TopAbs_FACE)
         return [i for i in range(1, m.Extent() + 1) if not op.IsDeleted(m.FindKey(i))]
 
     return {"volume": vol, "faces_a": involved(a), "faces_b": involved(b), "shape": common}
-
-
-def _cross_check_note(depth: float) -> str:
-    return (f" The mesh cross-check confirmed a point {depth:.3f} mm inside both parts. "
-            "OCCT's Boolean did not report this overlap.")
 
 
 def _major_radius(provenance: dict[str, Any]) -> float | None:
@@ -615,7 +601,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
     interfering: set[tuple[str, str]] = set()
     engaged: dict[str, set[str]] = {}  # screw -> the components its thread engages
     t1 = time.perf_counter()
-    mesh_check = MeshCrossCheck(shapes.values())
+    pairs = PairResults(shapes.values())
     located = {n: _located(shapes[n], placements[n]) for n in placements if n in shapes}
     boxes = {n: _bbox(s) for n, s in located.items()}
     names = sorted(located)
@@ -639,9 +625,9 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         for nb in names[i + 1:]:
             if boxes[na].IsOut(boxes[nb]):
                 continue
-            hit = overlap(located[na], located[nb], mesh_check)
+            hit = overlap(located[na], located[nb], pairs)
             screw = na if na in screws else nb if nb in screws else None
-            if hit and hit["shape"] is not None and screw and thread_engagement(hit["shape"], *screws[screw]):
+            if hit and screw and thread_engagement(hit["shape"], *screws[screw]):
                 other = nb if screw == na else na
                 engaged.setdefault(screw, set()).add(other)
                 interfering.add((na, nb))  # not an interference, and not checked over motion either
@@ -652,15 +638,11 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                 continue
             if hit:
                 interfering.add((na, nb))
-                cross_check = {"depth": round(hit["depth"], 3)} if "depth" in hit else {}
-                note = "." + _cross_check_note(hit["depth"]) if cross_check else ""
-                volume = "approximately " if cross_check else ""
                 findings.append(_finding(
                     "assembly.interference", "error",
-                    f"{na} and {nb} overlap by {volume}{hit['volume']:.2f} mm³ at the current pose{note}",
+                    f"{na} and {nb} overlap by {hit['volume']:.2f} mm³ at the current pose",
                     measured=round(hit["volume"], 3), limit=0, unit="mm³", components=[na, nb],
-                    refs=_face_refs(na, shapes[na], hit["faces_a"]) + _face_refs(nb, shapes[nb], hit["faces_b"]),
-                    **cross_check))
+                    refs=_face_refs(na, shapes[na], hit["faces_a"]) + _face_refs(nb, shapes[nb], hit["faces_b"])))
     interference_seconds = time.perf_counter() - t1
     # a screw whose shank runs along a hole narrower than its thread (a tap drill) in another component
     for sname, (origin, z, radius) in screws.items():
@@ -713,37 +695,26 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                         pair = tuple(sorted((m, st)))
                         if st not in boxes or pair in interfering or mboxes[m].IsOut(boxes[st]):
                             continue
-                        hit = overlap(sh, located[st], mesh_check)
+                        hit = overlap(sh, located[st], pairs)
                         if hit:
                             rec = hits.setdefault(pair, {"values": [], "volume": 0.0, "moving": m, "static": st})
                             rec["values"].append(vals)
                             if hit["volume"] > rec["volume"]:
                                 rec.update(volume=hit["volume"], refs=_face_refs(m, shapes[m], hit["faces_a"])
-                                           + _face_refs(st, shapes[st], hit["faces_b"]), at=vals,
-                                           approximate="depth" in hit)
-                            if "depth" in hit and hit["volume"] > rec.get("cross_check", {}).get("volume", 0):
-                                rec["cross_check"] = {"volume": hit["volume"], "depth": hit["depth"], "value": vals}
+                                           + _face_refs(st, shapes[st], hit["faces_b"]), at=vals)
             motion_report.append({"joint": jd["name"], "type": jd["type"], "samples": len(tried),
                                   "moving": sorted(movers), "collisions": len(hits)})
             for rec in hits.values():
                 where = ", ".join(fmt_value(jd["type"], v) for v in rec["values"][:6])
                 more = f" (+{len(rec['values']) - 6} more)" if len(rec["values"]) > 6 else ""
                 lim = ", ".join(f"{k} {lo:g}..{hi:g}" for k, (lo, hi) in jd["limits"].items())
-                estimate = "approx. " if rec["approximate"] else ""
-                cross_check = rec.get("cross_check")
-                note = ""
-                if cross_check:
-                    at = fmt_value(jd["type"], cross_check["value"])
-                    note = (f". At {at}, the estimated overlap was {cross_check['volume']:.2f} mm³."
-                            + _cross_check_note(cross_check["depth"]))
                 findings.append(_finding(
                     "assembly.motion_interference", "error",
                     f"moving joint {jd['name']!r} ({lim}): {rec['moving']} hits {rec['static']} at {where}{more}; "
-                    f"worst {estimate}{rec['volume']:.2f} mm³ at {fmt_value(jd['type'], rec['at'])}{note}",
+                    f"worst {rec['volume']:.2f} mm³ at {fmt_value(jd['type'], rec['at'])}",
                     joint=jd["name"], measured=round(rec["volume"], 3), limit=0, unit="mm³",
                     components=[rec["moving"], rec["static"]], value=rec["at"],
-                    values=rec["values"], refs=rec["refs"],
-                    **({"cross_check": cross_check} if cross_check else {})))
+                    values=rec["values"], refs=rec["refs"]))
     severity_rank = {"error": 0, "warning": 1, "info": 2}
     findings.sort(key=lambda f: (severity_rank[f["severity"]], f["rule"]))
     summary = {s: sum(1 for f in findings if f["severity"] == s) for s in ("error", "warning", "info")}
@@ -761,7 +732,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         "summary": {"errors": summary["error"], "warnings": summary["warning"], "info": summary["info"]},
         "motion": motion_report,
         "seconds": {"total": round(time.perf_counter() - t0, 3), "interference": round(interference_seconds, 3),
-                    "motion": round(time.perf_counter() - t2, 3), "mesh_cross_check": round(mesh_check.seconds, 3)},
+                    "motion": round(time.perf_counter() - t2, 3)},
     }
 
 

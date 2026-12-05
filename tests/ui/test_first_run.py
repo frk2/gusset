@@ -1,4 +1,4 @@
-"""First run of an installed Gusset: Claude Code missing or signed out, Help ▸ About, File ▸ Open example,
+"""First run of an installed Gusset: dark by default, Claude Code missing or signed out, Help ▸ About, File ▸ Open example,
 OSH Cut's stock list, and links opened with the user's own environment."""
 
 from __future__ import annotations
@@ -26,6 +26,30 @@ def test_first_run_without_claude_shows_setup_before_opening_a_project(qtbot, mo
     assert window.agent.setup.help["state"] == "missing"
     assert "claude auth login" in window.agent.setup.text.text()
     assert window.windowTitle() == f"Gusset {__version__}" and __version__ in window.about_html()
+
+
+@pytest.mark.pr_ui
+def test_dark_mode_is_the_default_and_a_setting(qtbot, monkeypatch):
+    """A fresh start is dark; Settings ▸ Dark mode saves the choice for the next start and says so."""
+    from PySide6.QtCore import QSettings
+
+    from gusset.app import theme
+    from gusset.app.window import MainWindow
+
+    assert theme.choose(env={}).dark
+    saved: dict[str, object] = {}
+    monkeypatch.setattr(QSettings, "setValue", lambda self, key, value: saved.__setitem__(key, value))
+    monkeypatch.setenv("GUSSET_CLAUDE", "no-such-claude-binary")
+    window = MainWindow()
+    qtbot.addWidget(window)
+    action = window.act_dark
+    assert action.isCheckable() and action.isChecked() == theme.CURRENT.dark
+    assert action in window.menuBar().actions()[3].menu().actions()  # under Settings
+    action.setChecked(not theme.CURRENT.dark)
+    assert saved == {theme.SETTING_DARK: not theme.CURRENT.dark}
+    assert "from the next start" in window.statusBar().currentMessage()
+    action.setChecked(theme.CURRENT.dark)
+    assert saved == {theme.SETTING_DARK: theme.CURRENT.dark}
 
 
 def test_missing_cli_shows_how_to_install_and_sign_in(qtbot, demo_project, monkeypatch, evidence_dir):

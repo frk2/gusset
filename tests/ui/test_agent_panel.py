@@ -3,14 +3,14 @@ when it fits, a list when the panel is narrow (the M4 live run's variant table w
 per line). The prompt tells the agent the cards show the variants."""
 
 import pytest
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from gusset.agent.prompt import SYSTEM_PROMPT
 from gusset.agent.stream import AgentEvent
 from gusset.app.agent_panel import AgentPanel, split_tables, table_html
 from gusset.app.task_buttons import TaskReviewBrowser
-from tests.ui.helpers import review_buttons
+from tests.ui.helpers import open_window, review_buttons
 
 pytestmark = pytest.mark.gl
 
@@ -23,6 +23,97 @@ REPLY = """Three variants are ready:
 | **C** | Printed tower | PETG | 26 g | 4.7 µm | ✓ clean |
 
 I recommend **B**: it is the stiffest."""
+
+
+@pytest.mark.pr_ui
+def test_activity_moves_during_a_real_turn_and_clears_on_finish_or_stop(
+    qtbot, demo_project, fake_cli, evidence_dir, tmp_path, monkeypatch,
+):
+    from gusset.app.capture import capture_window
+
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+    monkeypatch.setenv("GUSSET_ANIMATIONS", "1")
+    gate = tmp_path / "allow-turn"
+    monkeypatch.setenv("FAKE_CLAUDE_TURN_GATE", str(gate))
+    w = open_window(qtbot, demo_project)
+    panel = w.agent
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    dots = panel.working.findChild(QWidget, "agentActivityDots")
+    assert panel.status.isVisible() and not panel.working.isVisible()
+
+    def send(prompt):
+        panel.input.setPlainText(prompt)
+        qtbot.mouseClick(panel.send_button, Qt.MouseButton.LeftButton)
+        qtbot.waitUntil(lambda: w.session.busy and panel.working.isVisible())
+        assert panel.send_button.text() == "Stop"
+
+    send("What is in this project?")
+    qtbot.waitUntil(lambda: "fake-claude" in panel.transcript.toPlainText())
+    assert panel.working.findChild(QLabel, "agentWorking").text() == "Working…"
+    frame = dots.grab().toImage()
+    capture_window(panel, None, evidence_dir / "ui-agent-working-1.png")
+    qtbot.waitUntil(lambda: dots.grab().toImage() != frame)
+    assert w.session.busy and not gate.exists()
+    capture_window(panel, None, evidence_dir / "ui-agent-working-2.png")
+
+    gate.touch()
+    qtbot.waitUntil(w.agents_idle, timeout=20000)
+    qtbot.waitUntil(lambda: "The project is loaded." in panel.transcript.toPlainText())
+    assert panel.status.isVisible() and not panel.working.isVisible()
+    assert panel.send_button.text() == "Send" and not dots.findChild(QTimer).isActive()
+    capture_window(panel, None, evidence_dir / "ui-agent-working-finished.png")
+
+    gate.unlink()
+    send("Check the project again.")
+    qtbot.mouseClick(panel.send_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(w.agents_idle)
+    assert panel.status.isVisible() and not panel.working.isVisible()
+    assert panel.send_button.text() == "Send" and not dots.findChild(QTimer).isActive()
+
+
+@pytest.mark.pr_ui
+def test_activity_tracks_only_the_current_conversation_and_pauses_when_hidden(qtbot, monkeypatch):
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+    monkeypatch.setenv("GUSSET_ANIMATIONS", "1")
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    timer = panel.working.findChild(QTimer)
+    panel.set_busy(True, "T-1")
+    assert panel.status.isVisible() and not timer.isActive()
+
+    panel.show_conversation("T-1")
+    assert panel.working.isVisible() and timer.isActive()
+    panel.hide()
+    assert not timer.isActive() and panel.is_busy()
+    panel.show()
+    assert timer.isActive()
+    panel.show_conversation("")
+    assert panel.status.isVisible() and not timer.isActive() and panel.is_busy("T-1")
+    panel.show_conversation("T-1")
+
+    panel.set_busy(True)
+    panel.set_status(True, "Claude Code ready")
+    assert panel.working.isVisible() and not panel.status.isVisible()
+    panel.show_conversation("")
+    panel.set_busy(False, "T-1")
+    assert panel.working.isVisible() and timer.isActive()
+    panel.set_busy(False)
+    assert panel.status.isVisible() and "Claude Code ready" in panel.status.text()
+    assert not timer.isActive()
+
+
+@pytest.mark.pr_ui
+@pytest.mark.parametrize(("reduced", "animations"), [("1", "1"), ("0", "0")])
+def test_activity_is_still_with_motion_disabled(qtbot, monkeypatch, reduced, animations):
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", reduced)
+    monkeypatch.setenv("GUSSET_ANIMATIONS", animations)
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.set_busy(True)
+    assert panel.working.isVisible() and not panel.working.findChild(QTimer).isActive()
+    assert panel.working.findChild(QLabel, "agentWorking").text() == "Working…"
 
 
 @pytest.mark.pr_ui

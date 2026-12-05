@@ -7,7 +7,7 @@ import json
 import math
 
 import pytest
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtWidgets import QDialogButtonBox, QFileDialog, QPushButton
 
 from gusset.app.capture import capture_window
@@ -45,6 +45,99 @@ def card_button(qtbot, w, text):
 
     qtbot.waitUntil(lambda: find() is not None, timeout=5000)
     return find()
+
+
+@pytest.mark.pr_ui
+def test_consecutive_part_proposals(qtbot, plate_project, fake_cli, tmp_path, evidence_dir):
+    """Three distinct part cards in the same real conversation, each with a localized geometry change."""
+    from build123d import Box
+
+    from tests.fixtures.step_fixtures import _write
+
+    w = open_window(qtbot, plate_project, count=1)
+    try:
+        w.resize(1600, 1850)
+        w.resizeDocks([w.agent_dock], [560], Qt.Orientation.Horizontal)
+        c, tasks = w.controller, w.controller.tasks
+        tid = tasks.start("Review the panel clearances", "Check the proposed changes for each panel")["id"]
+        qtbot.waitUntil(lambda: c.preview_id == tid, timeout=30000)
+
+        parts = [
+            ("front_cover", "Add cable clearance", -20, 10, 5),
+            ("rear_cover", "Add fastener clearance", 16, -7, 3),
+            ("side_panel", "Add connector clearance", -10, -12, 7),
+        ]
+        for name, label, x, y, radius in parts:
+            source = _write(Box(85, 60, 2.03), tmp_path / f"{name}.step")
+            c.call_tool("import_step_parts", {"path": str(source), "_agent": tid, "parts": [
+                {"solid": 1, "name": name, "process": "sheet_metal", "material": "5052-H32", "maker": "oshcut"},
+            ]})
+            code = tasks.sandbox(tid).read_part(name)["source"]
+            code = ("from build123d import Cylinder, Pos\n" + code).replace(
+                f'PART.imported("{name}.step")',
+                f'PART.imported("{name}.step", modify=lambda solid: solid - Pos({x}, {y}, 0) * Cylinder({radius}, 5))',
+            )
+            c.call_tool("show_part_options", {"part": name, "_agent": tid, "problem": "The mating assembly needs an opening.",
+                                             "options": [{"label": label, "why": "Clear the mating hardware.",
+                                                          "code": code}]})
+            option, = tasks.get(tid)["cards"]["parts"][name]["options"]
+            assert change_extent(tasks.task_dir(tid) / "cards" / option["images"]["zoom-1"]) >= 0.5
+
+        browser = w.agent.transcript
+        qtbot.waitUntil(lambda: all(label in chat_text(w) for _, label, *_ in parts), timeout=10000)
+        browser.verticalScrollBar().setValue(0)
+        doc = browser.document()
+        header, *cards = doc.rootFrame().childFrames()
+        assert len(cards) == len(parts)
+        rect = doc.documentLayout().frameBoundingRect
+        for card in cards:
+            assert rect(card).width() < rect(header).width() - 24
+            assert card.frameFormat().border() > 0 and card.frameFormat().bottomMargin() >= 8
+        height = min(browser.viewport().height(), math.ceil(doc.size().height()))
+        assert browser.viewport().grab(QRect(0, 0, browser.viewport().width(), height)).save(
+            str(evidence_dir / "ui-consecutive-part-proposals.png"))
+    finally:
+        w.close()
+
+
+@pytest.mark.pr_ui
+@pytest.mark.parametrize("width", [280, 560])
+def test_part_proposal_thumbnails_fit_the_chat(qtbot, tmp_path, width):
+    from PySide6.QtGui import QImage
+
+    from gusset.app.task_buttons import TaskReviewBrowser
+    from gusset.app.task_report import part_card_html
+
+    cards = tmp_path / "cards"
+    cards.mkdir()
+    photo = QImage(720, 420, QImage.Format.Format_RGB32)
+    photo.fill(Qt.GlobalColor.gray)
+    images = [{f"zoom-{i}": f"close-up-{i}.png" for i in range(1, 4)},
+              {"before": "before.png", "after": "after.png"}, {"after": "unchanged.png"}]
+    for pictures in images:
+        for filename in pictures.values():
+            assert photo.save(str(cards / filename))
+    browser = TaskReviewBrowser()
+    qtbot.addWidget(browser)
+    browser.resize(width, 740)
+    browser.show()
+    options = [{"label": label, "ok": True, "dfm": {}, "diff": {"after": True}, "images": pictures}
+               for label, pictures in zip(("Several changes", "Saved before and after", "Same shape"), images, strict=True)]
+    browser.set_report_html(part_card_html({"id": "T-1", "status": "open"}, {"part": "cover", "options": options},
+                                          tmp_path, browser.viewport().width() - 24, buttons=browser.review_buttons))
+    assert browser.document().size().width() <= browser.viewport().width()
+    anchors = []
+    block = browser.document().begin()
+    while block.isValid():
+        for fragment in block:
+            fmt = fragment.fragment().charFormat()
+            if fmt.isImageFormat() and fmt.isAnchor():
+                assert 95 <= fmt.toImageFormat().width() <= 160
+                anchors.append(fmt.anchorHref())
+        block = block.next()
+    assert anchors == ["task:optdiff:T-1/cover/0"] * 3 + ["task:optdiff:T-1/cover/1"] * 2 + ["task:optdiff:T-1/cover/2"]
+    assert "same shape as drawn" in browser.toPlainText()
+    browser.close()
 
 
 @pytest.mark.pr_ui

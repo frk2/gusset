@@ -37,7 +37,9 @@ STATUS_TEXT = {"open": "Staging…", "proposed": "Proposed", "blocked": "Blocked
 STATUS_COLOR = {"open": MUTE, "proposed": ACCENT, "blocked": ERROR, "changes": WARN, "applied": OK, "undone": MUTE, "reverted": MUTE,
                 "rejected": MUTE, "failed": ERROR}
 PICTURE = (480, 320)  # rendered size; shown at about half that in the chat
-ZOOM_PICTURE = (720, 420)  # an option card's zoomed change, shown about the card's width
+ZOOM_PICTURE = (720, 420)  # an option card's zoomed change, displayed as a thumbnail
+PART_CARD_WIDTH = 440
+OPTION_PREVIEW_WIDTH = 148
 
 
 class ReportRenderer:
@@ -460,19 +462,13 @@ def _option_state(o: dict[str, Any]) -> str:
     return f'<span style="color:{OK}">DFM clean</span>'
 
 
-def _option_pictures(o: dict[str, Any], d: Path, ref: str, width: int) -> str:
-    """An option's picture: the part with the material it adds green and removes red, zoomed so the change fills
-    it (one picture per change far from the others), or the whole part when the shape is the same. A click opens
-    the diff in the viewport. Cards saved before the zoom keep their before/after pair."""
+def _option_pictures(o: dict[str, Any], d: Path, ref: str, width: int) -> tuple[list[str], str]:
+    """Compact, clickable close-ups with a legend. When the shape is unchanged, show the whole part.
+    Cards saved before the zoom keep their before/after pair."""
     pics = o.get("images") or {}
     zoom = [pics[k] for k in sorted((k for k in pics if k.startswith("zoom-")), key=lambda k: int(k[5:]))]
-    full = max(160, width - 40)
-
-    def pic(fname: str, w: int) -> str:
-        return f'<a href="task:optdiff:{_esc(ref)}">{_img(d, fname, w)}</a>'
-
+    caption = ""
     if zoom:
-        w = full if len(zoom) == 1 else max(110, (full - 4 * len(zoom)) // len(zoom))
         kinds = {g.get("kind") for g in (o.get("diff") or {}).get("groups") or []}
         legend = []
         if kinds - {"removed"}:
@@ -484,15 +480,15 @@ def _option_pictures(o: dict[str, Any], d: Path, ref: str, width: int) -> str:
         if focus.get("more"):
             notes.append(f"{focus['more']} more change(s): View diff")
         caption = " · ".join(["zoomed onto the change", *legend, *notes])
-        return ("<br>" + " ".join(pic(f, w) for f in zoom)
-                + f'<br><span style="color:{MUTE}; font-size:11px">{caption}</span>')
-    if pics.get("after") and not pics.get("before"):
-        return (f"<br>{pic(pics['after'], min(full, 260))}"
-                f'<br><span style="color:{MUTE}; font-size:11px">same shape as drawn</span>')
-    if pics:
-        w = max(90, min(150, (width - 60) // 2))
-        return "<br>" + " ".join(pic(pics[s], w) for s in ("before", "after") if pics.get(s))
-    return ""
+    elif pics.get("after") and not pics.get("before"):
+        caption = "same shape as drawn"
+    names = zoom or [pics[s] for s in ("before", "after") if pics.get(s)]
+    if not names:
+        return [], ""
+    # Keep separate close-ups legible instead of shrinking three into a narrow dock. Qt wraps at the spaces.
+    columns = min(len(names), max(1, width // 110))
+    thumb = min(OPTION_PREVIEW_WIDTH, max(1, (width - 4 * columns) // columns))
+    return [f'<a href="task:optdiff:{_esc(ref)}">{_img(d, name, thumb)}</a>' for name in names], caption
 
 
 def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, width: int, *,
@@ -501,8 +497,10 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
     each option Gusset built and checked, with a picture zoomed onto its change and a View diff into the viewport."""
     d = task_dir / "cards"
     open_ = task["status"] in ("open", "proposed", "blocked", "changes")
-    out = [f'<table width="100%" cellspacing="0" cellpadding="6" style="margin-top:8px; border:1px solid {BORDER}; '
-           f'border-left:3px solid {WARN}"><tr><td><b>{_esc(card["part"])}</b> '
+    card_width = min(width, PART_CARD_WIDTH)
+    out = [f'<table width="{card_width}" cellspacing="0" cellpadding="8" style="margin-top:8px; '
+           f'margin-bottom:8px; border:1px solid {BORDER}; border-left:3px solid {WARN}"><tr><td>'
+           f'<b>{_esc(card["part"])}</b> '
            f'<span style="color:{MUTE}; font-size:11px">needs a change to be made</span>']
     if card.get("problem"):
         out.append(f"<br>{_esc(card['problem'])}")
@@ -515,7 +513,7 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
         border = ACCENT if staged else BORDER_SOFT
         bg = f"background:{ACCENT_TINT}; " if staged else ""
         tag = f' <span style="color:{ACCENT}">· staged</span>' if staged else ""
-        pictures = _option_pictures(o, d, ref, width)
+        pictures, caption = _option_pictures(o, d, ref, card_width - 32)  # both the card and option cell padding
         lines = [x for x in (o.get("what"), o.get("why")) if x]
         if o.get("changes"):
             lines.append("measured: " + "; ".join(o["changes"][:3]))
@@ -526,12 +524,25 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
             lines.append(o["error"])
         acts = [("option", f"Use {chr(65 + k)}")] if buttons and open_ and not busy and not staged and o.get("ok") \
             else []
-        actions = (buttons(ref, acts) + " ") if acts else ""
-        diff = link("optdiff", ref, "View diff") if (o.get("diff") or {}).get("after") else ""
-        out.append(f'<table width="100%" cellspacing="0" cellpadding="4" style="margin-top:6px; {bg}border:1px solid '
-                   f'{border}"><tr><td><b>{chr(65 + k)} · {_esc(o["label"])}</b> <span style="font-size:11px">'
-                   f'{_option_state(o)}{tag}</span><br><span style="color:{MUTE}; font-size:11px">'
-                   + "<br>".join(_esc(x) for x in lines) + f"</span>{pictures}<br>{actions}{diff}</td></tr></table>")
+        actions = [buttons(ref, acts)] if acts else []
+        if (o.get("diff") or {}).get("after"):
+            actions.append(link("optdiff", ref, "View diff"))
+        heading = (f'<b>{chr(65 + k)} · {_esc(o["label"])}</b> <span style="font-size:11px">'
+                   f'{_option_state(o)}{tag}</span>')
+        notes = [_esc(x) for x in lines]
+        if caption:
+            notes.append(caption)
+        details = [f'<span style="color:{MUTE}; font-size:11px">{"<br>".join(notes)}</span>'] if notes else []
+        controls = [" ".join(actions)] if actions else []
+        if len(pictures) == 1 and card_width >= 340:
+            # Use the space beside the close-up for details and controls in wider conversations.
+            cells = (f'<td valign="top" width="{OPTION_PREVIEW_WIDTH + 8}">{pictures[0]}</td>'
+                     f'<td valign="top">{"<br>".join([heading, *details, *controls])}</td>')
+        else:
+            preview = [" ".join(pictures)] if pictures else []
+            cells = f'<td>{"<br>".join([heading, *details, *preview, *controls])}</td>'
+        out.append(f'<table width="100%" cellspacing="0" cellpadding="5" style="margin-top:6px; {bg}'
+                   f'border:1px solid {border}"><tr>{cells}</tr></table>')
     out.append("</td></tr></table>")
     return "".join(out)
 

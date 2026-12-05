@@ -509,7 +509,7 @@ class MainWindow(QMainWindow):
                                           "(OSH Cut, RMFG, SendCutSend), from their public sources")
         settings_menu.addAction(self.act_refresh_stock)
         settings_menu.addSeparator()
-        self.act_dark = QAction("Dark mode", self, checkable=True)
+        self.act_dark = QAction(action_icon("dark"), "Dark mode", self, checkable=True)
         self.act_dark.setObjectName("darkMode")
         self.act_dark.setChecked(CURRENT.dark)
         self.act_dark.setToolTip("Dark or light panels and viewport (from the next start)")

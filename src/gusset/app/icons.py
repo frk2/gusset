@@ -24,6 +24,7 @@ _GLYPHS = {
     "manufacturers": "M3 21V10l6 3V9l6 4V4h4l2 17z M7 17h1 M11 17h1 M15 17h1",
     "stock": "M5 7v13h14V7 M3 3h18v4H3z M9 12h6",
     "terminal": "M3 5h18v14H3z M6 9l3 3-3 3 M12 15h5",
+    "dark": "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
     "about": "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M12 11v6 M12 7v.2",
 }
 

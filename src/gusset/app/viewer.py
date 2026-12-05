@@ -75,7 +75,7 @@ MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
 CLICK_SLOP = 4
 HIGHLIGHT = CURRENT.highlight
 BEND_LINE = (0.80, 0.20, 0.15)
-EDGE_LINE = (0.40, 0.40, 0.42)  # thin and soft: the shading carries the form, edges only trace it
+EDGE_LINE = CURRENT.edge  # thin and soft: the shading carries the form, edges only trace it
 BACKGROUND = (CURRENT.view_top, CURRENT.view_bottom)  # gradient, top to bottom (the theme's)
 GHOST_FASTENER = (0.42, 0.41, 0.38)
 GHOST_CHANGED = (0.95, 0.50, 0.08)  # new holes in a bridged part
@@ -289,7 +289,8 @@ class ViewerCore:
         self._materials: dict[str, Graphic3d_MaterialAspect] = {}
         self.scale = scale
         self.cube = AIS_ViewCube()
-        self.cube.SetBoxColor(_color((0.97, 0.97, 0.96)))
+        self.cube.SetBoxColor(_color(CURRENT.cube[0]))
+        self.cube.SetTextColor(_color(CURRENT.cube[1]))
         self._scale_cube(scale)
         self.context.Display(self.cube, 0, 0, False)
         self.items: dict[str, SceneItem] = {}

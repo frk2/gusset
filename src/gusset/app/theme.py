@@ -1,10 +1,12 @@
-"""The app's colours, picked once per platform.
+"""The app's colours, picked once at start: a family per platform, dark or light.
 
-Linux gets the Ubuntu theme (Yaru: orange accent, neutral greys, the Ubuntu Sans font when it
-is installed); other platforms keep the classic blue on warm grey. ``GUSSET_THEME=ubuntu`` or
-``GUSSET_THEME=classic`` overrides the choice. Widgets read colours from the module constants
-(``ACCENT``, ``MUTE``...) in HTML, and write style sheets with ``qss()``, whose ``$accent``-style
-placeholders name the tokens below, so no widget code holds a colour literal.
+Linux gets the Ubuntu family (Yaru: orange accent, neutral greys, the Ubuntu Sans font when it
+is installed); other platforms keep the classic blue on warm grey. Each family comes dark (the
+default) or light; Settings ▸ Dark mode saves the user's choice (``SETTING_DARK``), read at the next
+start. ``GUSSET_THEME`` overrides both: a family, a mode or both (``ubuntu``, ``light``,
+``classic-dark``). Widgets read colours from the module constants (``ACCENT``, ``MUTE``...) in HTML,
+and write style sheets with ``qss()``, whose ``$accent``-style placeholders name the tokens below,
+so no widget code holds a colour literal.
 """
 
 from __future__ import annotations
@@ -17,7 +19,9 @@ from string import Template
 
 @dataclass(frozen=True)
 class Theme:
-    name: str
+    name: str  # "<family>-<dark|light>"
+    family: str  # "ubuntu" or "classic"
+    dark: bool
     window: str  # main background
     chrome: str  # tool bar, dock titles, status bar, tabs
     surface: str  # panels and inputs
@@ -41,7 +45,7 @@ class Theme:
     agent_bg: str
     radius: int  # buttons and inputs, px
     font: tuple[str, ...]  # preferred families, first installed wins; empty keeps Qt's default
-    # viewport (0-1 RGB)
+    # viewport (0-1 RGB; the background is linear: the view draws into an sRGB buffer, so 0.025 shows as #2b2b2b)
     view_top: tuple[float, float, float]
     view_bottom: tuple[float, float, float]
     select: tuple[float, float, float]
@@ -49,6 +53,11 @@ class Theme:
     highlight: dict[str, tuple[float, float, float]]  # DFM / check severity -> colour
     diff: dict[str, tuple[float, float, float]]  # a diff: added and removed material, an unexplained pin, a
     # whole-task diff's outline around each part it touched
+    # The viewport's ground disc (GPU tier, app/look.py): base colour and emission, tuned so the open floor meets
+    # view_bottom where it fades out.
+    ground: tuple[tuple[float, float, float], float]
+    edge: tuple[float, float, float]  # the thin lines tracing a body's edges
+    cube: tuple[tuple[float, float, float], tuple[float, float, float]]  # the view cube: box and label colours
 
 
 # Material removed in a diff uses the same cool red in both themes, distinct from the orange
@@ -57,7 +66,9 @@ DIFF_REMOVED = (0.80, 0.10, 0.18)
 
 
 CLASSIC = Theme(
-    name="classic",
+    name="classic-light",
+    family="classic",
+    dark=False,
     window="#f6f5f2",
     chrome="#efede8",
     surface="#ffffff",
@@ -88,12 +99,17 @@ CLASSIC = Theme(
     highlight={"error": (0.86, 0.16, 0.12), "warning": (0.96, 0.55, 0.10), "info": (0.18, 0.44, 0.87)},
     diff={"added": (0.20, 0.66, 0.28), "removed": DIFF_REMOVED, "unexplained": (0.79, 0.44, 0.11),
           "outline": (0.30, 0.33, 0.40)},
+    ground=((0.55, 0.55, 0.55), 0.37),
+    edge=(0.40, 0.40, 0.42),
+    cube=((0.97, 0.97, 0.96), (0.0, 0.0, 0.0)),
 )
 
 # Yaru (Ubuntu's GTK theme): Ubuntu orange #E95420, aubergine #77216F, neutral greys. Warnings
 # are amber rather than orange so they never read as the accent.
 UBUNTU = Theme(
-    name="ubuntu",
+    name="ubuntu-light",
+    family="ubuntu",
+    dark=False,
     window="#f7f7f7",
     chrome="#ededed",
     surface="#ffffff",
@@ -124,21 +140,126 @@ UBUNTU = Theme(
     highlight={"error": (0.78, 0.09, 0.17), "warning": (0.90, 0.65, 0.04), "info": (0.47, 0.13, 0.44)},
     diff={"added": (0.06, 0.60, 0.20), "removed": DIFF_REMOVED, "unexplained": (0.61, 0.43, 0.01),
           "outline": (0.33, 0.31, 0.33)},
+    ground=((0.55, 0.55, 0.55), 0.37),
+    edge=(0.40, 0.40, 0.42),
+    cube=((0.97, 0.97, 0.96), (0.0, 0.0, 0.0)),
 )
 
-THEMES = {t.name: t for t in (CLASSIC, UBUNTU)}
+# The dark themes keep each family's accent and selection; panels are near-black greys (warm for classic, neutral
+# for Ubuntu as in Yaru dark), text is off-white, and status colours are lifted so they read on the dark. The
+# viewport is a charcoal gradient a little lighter than the panels, so dark parts (black oxide, a motor's can) still
+# stand out from it.
+CLASSIC_DARK = Theme(
+    name="classic-dark",
+    family="classic",
+    dark=True,
+    window="#252422",
+    chrome="#2d2c29",
+    surface="#33322f",
+    surface_alt="#2a2926",
+    border="#4a4843",
+    border_soft="#3b3a36",
+    text="#ecebe7",
+    mute="#a9a69e",
+    disabled="#6b6963",
+    accent="#4c8dff",
+    accent_hover="#6ba1ff",
+    on_accent="#ffffff",
+    accent_soft="#223a60",
+    accent_tint="#1d2b42",
+    brand="#ecebe7",
+    ok="#6cc068",
+    warn="#e3a15b",
+    error="#f06a62",
+    notice_bg="#3a3022",
+    notice_border="#8a673a",
+    agent_bg="#232220",
+    radius=5,
+    font=(),
+    view_top=(0.058, 0.057, 0.054),
+    view_bottom=(0.025, 0.024, 0.023),
+    select=(0.298, 0.553, 1.0),
+    hover=(0.52, 0.70, 1.0),
+    highlight={"error": (0.94, 0.27, 0.22), "warning": (0.98, 0.62, 0.18), "info": (0.35, 0.60, 1.0)},
+    diff={"added": (0.30, 0.78, 0.38), "removed": DIFF_REMOVED, "unexplained": (0.90, 0.56, 0.20),
+          "outline": (0.70, 0.73, 0.80)},
+    ground=((0.02, 0.02, 0.02), 0.008),
+    edge=(0.17, 0.17, 0.18),
+    cube=((0.30, 0.30, 0.30), (0.92, 0.92, 0.92)),
+)
+
+UBUNTU_DARK = Theme(
+    name="ubuntu-dark",
+    family="ubuntu",
+    dark=True,
+    window="#242424",
+    chrome="#2c2c2c",
+    surface="#323232",
+    surface_alt="#292929",
+    border="#474747",
+    border_soft="#383838",
+    text="#eeeeee",
+    mute="#a8a8a8",
+    disabled="#686868",
+    accent="#e95420",
+    accent_hover="#f0703f",
+    on_accent="#ffffff",
+    accent_soft="#5a2a18",
+    accent_tint="#3b2720",
+    brand="#d7a6d0",
+    ok="#4fbf62",
+    warn="#e5b64a",
+    error="#f0625f",
+    notice_bg="#3a3220",
+    notice_border="#8c6f2b",
+    agent_bg="#222222",
+    radius=6,
+    font=("Ubuntu Sans", "Ubuntu"),
+    view_top=(0.058, 0.058, 0.058),
+    view_bottom=(0.025, 0.024, 0.024),
+    select=(0.914, 0.329, 0.125),
+    hover=(0.98, 0.60, 0.42),
+    highlight={"error": (0.94, 0.20, 0.25), "warning": (0.95, 0.72, 0.15), "info": (0.75, 0.45, 0.72)},
+    diff={"added": (0.20, 0.76, 0.34), "removed": DIFF_REMOVED, "unexplained": (0.85, 0.62, 0.12),
+          "outline": (0.74, 0.72, 0.74)},
+    ground=((0.02, 0.02, 0.02), 0.008),
+    edge=(0.17, 0.17, 0.18),
+    cube=((0.30, 0.30, 0.30), (0.92, 0.92, 0.92)),
+)
+
+THEMES = {t.name: t for t in (CLASSIC_DARK, CLASSIC, UBUNTU_DARK, UBUNTU)}
+FAMILIES = ("ubuntu", "classic")
+SETTING_DARK = "appearance/dark"  # Settings ▸ Dark mode (QSettings, bool); read at start
 
 
-def choose(platform: str | None = None, env: dict[str, str] | None = None) -> Theme:
+def saved_dark() -> bool | None:
+    """The user's Settings ▸ Dark mode choice, or None when they never chose."""
+    try:
+        from PySide6.QtCore import QSettings
+
+        value = QSettings("Gusset", "Gusset").value(SETTING_DARK)
+    except Exception:  # noqa: BLE001 - no Qt settings: the default
+        return None
+    if value is None:
+        return None
+    return str(value).strip().lower() in ("true", "1", "yes")
+
+
+def choose(platform: str | None = None, env: dict[str, str] | None = None, dark: bool | None = None) -> Theme:
+    """The theme to use: ``GUSSET_THEME``'s family and mode (``ubuntu``, ``light``, ``classic-dark``...) over the
+    platform's family and ``dark`` (the user's saved choice; None: dark, the default)."""
     env = os.environ if env is None else env
-    name = env.get("GUSSET_THEME", "").strip().lower()
-    if name in THEMES:
-        return THEMES[name]
+    words = set(env.get("GUSSET_THEME", "").strip().lower().replace("_", "-").split("-"))
     platform = sys.platform if platform is None else platform
-    return UBUNTU if platform.startswith("linux") else CLASSIC
+    family = next((f for f in FAMILIES if f in words), "ubuntu" if platform.startswith("linux") else "classic")
+    if "light" in words:
+        dark = False
+    elif "dark" in words:
+        dark = True
+    return THEMES[f"{family}-{'light' if dark is False else 'dark'}"]
 
 
-CURRENT = choose()
+CURRENT = choose(dark=saved_dark())
 
 WINDOW = CURRENT.window
 CHROME = CURRENT.chrome
@@ -204,12 +325,14 @@ def apply(app, theme: Theme | None = None) -> None:
     from . import motion
 
     t = theme or CURRENT
+    # the window frame (Windows' title bar) and native dialogs follow the theme, not the desktop's own scheme
+    app.styleHints().setColorScheme(Qt.ColorScheme.Dark if t.dark else Qt.ColorScheme.Light)
     family = font_family(t)
     if family:
         font = app.font()
         font.setFamily(family)
         app.setFont(font)
-    if t.name != "classic":
+    if t.dark or t.family != "classic":  # classic light keeps Fusion's own palette
         pal = app.palette()
         role = QPalette.ColorRole
         for r, c in ((role.Window, t.window), (role.Base, t.surface), (role.AlternateBase, t.surface_alt),
@@ -218,6 +341,10 @@ def apply(app, theme: Theme | None = None) -> None:
                      (role.Highlight, t.accent), (role.HighlightedText, t.on_accent), (role.Link, t.accent),
                      (role.PlaceholderText, t.mute), (role.Accent, t.accent)):
             pal.setColor(r, QColor(c))
+        if t.dark:  # Fusion's bevels, frames and check box rims: from the dark greys, not its light defaults
+            for r, c in ((role.Light, t.border), (role.Midlight, t.border_soft), (role.Mid, t.border),
+                         (role.Dark, t.window), (role.Shadow, t.window), (role.BrightText, t.on_accent)):
+                pal.setColor(r, QColor(c))
         pal.setColor(QPalette.ColorGroup.Disabled, role.Text, QColor(t.disabled))
         pal.setColor(QPalette.ColorGroup.Disabled, role.ButtonText, QColor(t.disabled))
         app.setPalette(pal)

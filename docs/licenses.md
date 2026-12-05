@@ -27,7 +27,7 @@ Linux (the `.deb` depends on the distribution's packages: X11/xcb, Mesa/GL/EGL, 
 | 1 | **gmsh** 4.15.2 (`libgmsh`, the bridge's FE stiffness mesher) | **GPL-2.0-or-later** (with exceptions for linking Netgen, METIS, OCCT, ParaView only) | A build that bundles gmsh and the Gusset code that calls it is a combined work under the GPL, which would conflict with a closed binary. | **Decided (Faraz, 2026-11-29): option 1.** gmsh stays bundled; Gusset is GPL-3.0-or-later and releases are under the GPL. The installers ship gmsh's source tarball and license, and Gusset's source. |
 | 2 | **Qt 6.12, PySide6, shiboken6, Qt WebEngine** | LGPL-3.0 (or GPL-2.0/3.0) | LGPL-3.0 allows a closed app if Qt is dynamically linked and replaceable: the user may swap in their own Qt build, the license text and a notice ship, and Qt's source (or an offer) is available. The installed app loads Qt and PySide6 as separate shared libraries from `_internal/PySide6/` (unmodified wheels), so a user can replace them. See "Qt and PySide6 relinking notice". No Qt commercial-only modules are used. | OK with the notice; Qt source is at download.qt.io (`qt-everywhere-src-6.12.0`) and PySide6's at code.qt.io/pyside. |
 | 3 | **Chromium** (inside Qt WebEngine) | BSD-3-Clause plus many third-party licenses (MPL, LGPL, ...) | Chromium's notices must be reproduced. They are compiled into `qtwebengine_resources.pak` and shown at `chrome://credits` in Qt WebEngine. | OK: shipped inside the pak; `licenses.md` points to it. |
-| 4 | **Open CASCADE Technology 8.0** (in the OCP wheel, `cadquery_ocp_novtk.libs/libTK*`) | LGPL-2.1 with the OCCT exception | Dynamically linked shared libraries, unmodified: fine for a closed app with the license text and exception shipped. | OK |
+| 4 | **Open CASCADE Technology 8.0.1, modified** (in the OCP wheel `cadquery-ocp-novtk 8.0.1.1.0+frk2.4d097e1`, `cadquery_ocp_novtk.libs/libTK*`) | LGPL-2.1 with the OCCT exception | Dynamically linked shared libraries, built by Gusset from OCCT `V8_0_1` with one Boolean fix (frk2/OCCT 4d097e1b85, `BOPAlgo_PaveFiller_6.cxx`) and ocp-build-system's CMake order patch. LGPL-2.1 §2 and §6 ask that the changes are marked and the modified library's source is available. | OK: the complete diff ships as `_internal/licenses/source/occt-8.0.1-frk2.4d097e1.patch`, the base is OCCT's public `V8_0_1` tag, and the modified source is public at github.com/frk2/OCCT (the wheels' release notes there name the build). |
 | 5 | **FreeImage** 3.17 (OCCT's image I/O, in the OCP wheel) | GPL-2.0, GPL-3.0 **or** FreeImage Public License 1.0 | Used under the FIPL (an MPL-1.1-style license), which allows closed distribution of unmodified FreeImage. | OK under FIPL (text shipped) |
 | 6 | **libgomp, libgfortran, libquadmath** (OpenMP and Fortran runtimes in the NumPy/SciPy/scikit-learn/OCP wheels) | GPL-3.0 with the GCC Runtime Library Exception (libquadmath: LGPL-2.1) | The runtime exception allows closed distribution. | OK |
 | 7 | **libraw** (OCP wheel) | LGPL-2.1 or CDDL-1.0 | Dynamically linked, unmodified. | OK |
@@ -132,7 +132,7 @@ https://download.qt.io/official_releases/qt/6.12/ and PySide6's at https://code.
 | Qt (Core, Gui, Widgets, OpenGL, Network, DBus, Qml, Quick, WebChannel, Positioning, PrintSupport, Svg, XcbQpa, WebEngineCore, WebEngineWidgets) | 6.12.0 | LGPL-3.0 | `_internal/PySide6/Qt/lib` (Linux), `_internal/PySide6` (Windows) |
 | Qt WebEngine's Chromium | as in Qt 6.12.0 | BSD-3-Clause and third-party notices (`chrome://credits`) | `libQt6WebEngineCore`, `QtWebEngineProcess`, `resources/` |
 | ICU | 73 | Unicode-3.0 (ICU license) | `libicu*` (Linux) |
-| Open CASCADE Technology | 8.0.1 | LGPL-2.1 with OCCT exception | `_internal/cadquery_ocp_novtk.libs/libTK*`, `OCP/OCP*.so` (bindings: Apache-2.0) |
+| Open CASCADE Technology | 8.0.1 + Boolean fix (frk2.4d097e1) | LGPL-2.1 with OCCT exception | `_internal/cadquery_ocp_novtk.libs/libTK*`, `OCP/OCP*.so` (bindings: Apache-2.0) |
 | FreeImage | 3.17 | FIPL-1.0 (or GPL-2.0/3.0) | `cadquery_ocp_novtk.libs/libfreeimage*` |
 | OpenEXR / IlmBase | 2.2 | BSD-3-Clause | `cadquery_ocp_novtk.libs/libIlmImf*`, `libHalf*`, `libIex*`, `libImath*` |
 | FreeType, fontconfig | 2.x | FTL (or GPL-2.0), MIT | OCP and Pillow wheels |
@@ -189,7 +189,6 @@ IPython, are left out of the build where Gusset never imports them):
 | jsonschema-specifications | 2025.9.1 | MIT |
 | keyring | 25.7.0 | MIT |
 | lib3mf | 2.5.0 | BSD License |
-| manifold3d | 3.5.5 | Apache-2.0 |
 | marshmallow | 3.26.2 | MIT License |
 | matplotlib-inline | 0.2.2 | BSD-3-Clause |
 | mcp | 2.3.0 | MIT |

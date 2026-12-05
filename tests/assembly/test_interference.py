@@ -1,33 +1,21 @@
-"""Static and motion checks with an exact Boolean miss, independent of the OCCT build."""
+"""Interference is OCCT's exact Common: Gusset's OCCT build, exact fits and contacts, reused pair results."""
+
+import math
+import sys
+from importlib import metadata
 
 import pytest
-from OCP.BRep import BRep_Builder
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Pnt
-from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
-from OCP.TopoDS import TopoDS, TopoDS_Compound
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 
 from gusset.assembly import Assembly, origin
 from gusset.assembly import solve as solver
-from gusset.assembly.interference import _triangulate
 from gusset.geometry import indexed_map
-from tests.assembly.cases import coped_tube_pair, flush_contact_pair, rotated_exact_fit_pair
+from tests.assembly.cases import coped_tube_pair, flush_contact_pair, half_cope_and_cylinder, rotated_exact_fit_pair
 
-
-@pytest.fixture
-def empty_common(monkeypatch):
-    class EmptyCommon:
-        def __init__(self, a, b):
-            self.shape = TopoDS_Compound()
-            BRep_Builder().MakeCompound(self.shape)
-
-        def IsDone(self):
-            return True
-
-        def Shape(self):
-            return self.shape
-
-    monkeypatch.setattr(solver, "_exact_common", EmptyCommon)
+# Linux x86_64 and Windows get OCCT 8.0.1 with the Boolean fix (pyproject.toml); macOS keeps PyPI's build.
+PATCHED = not sys.platform.startswith("darwin")
 
 
 def _sources(a, b):
@@ -36,7 +24,7 @@ def _sources(a, b):
 
 
 def _assembly():
-    asm = Assembly("mesh cross-check")
+    asm = Assembly("interference")
     asm.add("a", ground=True)
     asm.add("b")
     return asm
@@ -47,123 +35,75 @@ def test_coped_tube_overlap():
     assert solver.overlap(*coped_tube_pair())["volume"] > 200
 
 
-def test_empty_common_reports_static_cross_check(empty_common, monkeypatch):
-    from gusset.assembly import interference
-
-    mesh_settings = []
-    triangulate = interference._triangulate
-
-    def record(solid, *, elementary):
-        mesh_settings.append(elementary)
-        return triangulate(solid, elementary=elementary)
-
-    monkeypatch.setattr(interference, "_triangulate", record)
-    asm = _assembly()
-    asm.rigid("seat", origin("a"), origin("b"))
-    report = solver.solve(asm, _sources(*coped_tube_pair()), motion=False)
-    hit, = [f for f in report["findings"] if f["rule"] == "assembly.interference"]
-    assert hit["severity"] == "error"
-    assert hit["components"] == ["a", "b"]
-    assert hit["measured"] == pytest.approx(338, abs=2)
-    assert hit["depth"] > 0.01
-    assert "OCCT's Boolean did not report" in hit["message"]
-    assert hit["refs"] == []  # no fabricated face history from a mesh
-    assert mesh_settings == [False, False]  # both operands keep fine meshing for a spline pair
-    assert 0 < report["seconds"]["mesh_cross_check"] <= report["seconds"]["interference"]
+@pytest.mark.skipif(not PATCHED, reason="no OCCT build with the Boolean fix for macOS yet")
+def test_gusset_occt_build_has_the_boolean_fix():
+    assert "+frk2." in metadata.version("cadquery-ocp-novtk")
 
 
-def test_flush_contact_is_not_overlap(empty_common):
+@pytest.mark.skipif(not PATCHED, reason="no OCCT build with the Boolean fix for macOS yet")
+def test_section_curve_ending_on_a_cope_boundary_is_kept():
+    """OCCT's GTest for the fix (BOPAlgo_PaveFillerTest.SectionCurveEndingOnBoundaryEdgeWithinTolerance): a ruled
+    spline tube cope against a cylinder. PyPI's OCCT 8.0.1 loses the crossing section curve (one section edge, the
+    cope face not split), which made Common miss a real cope overlap."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Section, BRepAlgoAPI_Splitter
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.collections import List_TopoDS_Shape
+
+    cope, cylinder = half_cope_and_cylinder()
+    assert BRepCheck_Analyzer(cope).IsValid()
+    section = BRepAlgoAPI_Section(cope, cylinder, False)
+    section.Approximation(True)
+    section.ComputePCurveOn1(True)
+    section.ComputePCurveOn2(True)
+    section.Build()
+    assert section.IsDone() and indexed_map(section.Shape(), TopAbs_EDGE).Extent() >= 2
+    arguments, tools = List_TopoDS_Shape(), List_TopoDS_Shape()
+    arguments.Append(cope)
+    tools.Append(cylinder)
+    splitter = BRepAlgoAPI_Splitter()
+    splitter.SetArguments(arguments)
+    splitter.SetTools(tools)
+    splitter.Build()
+    assert indexed_map(splitter.Shape(), TopAbs_FACE).Extent() == 2
+    assert BRepCheck_Analyzer(splitter.Shape()).IsValid()
+
+
+def test_flush_contact_is_not_overlap():
     assert solver.overlap(*flush_contact_pair()) is None
 
 
-def test_rotated_exact_fit_rejects_mesh_sliver(empty_common):
-    pin, bore = rotated_exact_fit_pair()
-    a, b = (_triangulate(TopoDS.Solid(indexed_map(s, TopAbs_SOLID).FindKey(1)), elementary=True)
-            for s in (pin, bore))
-    assert (a ^ b).volume() > solver.INTERFERENCE_MIN
-    assert solver.overlap(pin, bore) is None
+def test_rotated_exact_fit_is_not_overlap():
+    assert solver.overlap(*rotated_exact_fit_pair()) is None
 
 
-def test_elementary_mesh_keeps_a_shallow_real_overlap(empty_common):
-    # A 0.03 mm radial interference leaves a witness only 0.015 mm deep at most.
+def test_shallow_real_overlap_is_found_with_faces():
+    # a 0.03 mm radial interference of a pin in a bore
     hit = solver.overlap(*rotated_exact_fit_pair(bore_radius=4.97))
-    assert hit is not None and hit["depth"] > 0.01
+    expected = math.pi * (5.0**2 - 4.97**2) * 20  # the bore is 20 mm deep
+    assert hit["volume"] == pytest.approx(expected, rel=0.01)
+    assert hit["faces_a"] and hit["faces_b"] and hit["shape"] is not None
 
 
-def test_rejected_elementary_mesh_retries_fine_mesh(empty_common, monkeypatch):
-    from gusset.assembly import interference
-
-    triangulate = interference._triangulate
-
-    def reject_elementary(solid, *, elementary):
-        return None if elementary else triangulate(solid)
-
-    monkeypatch.setattr(interference, "_triangulate", reject_elementary)
-    a = BRepPrimAPI_MakeBox(4, 4, 4).Shape()
-    b = BRepPrimAPI_MakeBox(gp_Pnt(2, 0, 0), 4, 4, 4).Shape()
-    assert solver.overlap(a, b)["volume"] == pytest.approx(32)
-
-
-def test_empty_common_reports_motion_and_caches_meshes(empty_common, monkeypatch):
-    from gusset.assembly import interference
-
-    nmeshed, nchecked = 0, 0
-    triangulate = interference._triangulate
-    check_pose = interference._check_pose
-
-    def count_mesh(solid, *, elementary):
-        nonlocal nmeshed
-        nmeshed += 1
-        return triangulate(solid, elementary=elementary)
-
-    def count_pose(*args):
-        nonlocal nchecked
-        nchecked += 1
-        return check_pose(*args)
-
-    monkeypatch.setattr(interference, "_triangulate", count_mesh)
-    monkeypatch.setattr(interference, "_check_pose", count_pose)
-    asm = _assembly()
-    asm.linear("slide", origin("a"), origin("b"), limits=(0, 6))
-    a = BRepPrimAPI_MakeBox(4, 4, 4).Shape()
-    b = BRepPrimAPI_MakeBox(gp_Pnt(1, 1, -5), 2, 2, 2).Shape()
-    sources = _sources(a, b)
-    report = solver.solve(asm, sources)
-    rules = {f["rule"]: f for f in report["findings"]}
-    assert "assembly.interference" not in rules
-    hit = rules["assembly.motion_interference"]
-    assert hit["components"] == ["b", "a"]
-    assert hit["measured"] == pytest.approx(8)
-    assert hit["cross_check"]["depth"] > 0.01
-    assert "OCCT's Boolean did not report" in hit["message"]
-    assert len(hit["values"]) > 1
-    assert nchecked > 1
-    assert nmeshed == 2
-    checked = nchecked
-    assert solver.solve(asm, sources)["findings"] == report["findings"]
-    assert (nmeshed, nchecked) == (2, checked)
-    moved = solver.solve(asm, sources, motion=False, overrides={"slide": {"position": 5.9}})
-    assert [f["measured"] for f in moved["findings"] if f["rule"] == "assembly.interference"] == [8]
-    assert (nmeshed, nchecked) == (2, checked + 1)
-    narrower = BRepPrimAPI_MakeBox(gp_Pnt(1, 1, -5), 1, 2, 2).Shape()
-    rebuilt = solver.solve(asm, _sources(a, narrower), motion=False, overrides={"slide": {"position": 5.9}})
-    assert [f["measured"] for f in rebuilt["findings"] if f["rule"] == "assembly.interference"] == [4]
-    assert (nmeshed, nchecked) == (3, checked + 2)
-
-
-def test_exact_overlap_keeps_face_history_and_skips_mesh(monkeypatch):
-    from gusset.assembly.interference import MeshCrossCheck
-
-    def unexpected(*args):
-        pytest.fail("an exact overlap must not call the mesh cross-check")
-
-    monkeypatch.setattr(MeshCrossCheck, "overlap", unexpected)
+def test_exact_overlap_keeps_face_history():
     a = BRepPrimAPI_MakeBox(4, 4, 4).Shape()
     b = BRepPrimAPI_MakeBox(gp_Pnt(2, 0, 0), 4, 4, 4).Shape()
     hit = solver.overlap(a, b)
     assert hit["volume"] == pytest.approx(32)
     assert hit["shape"] is not None and hit["faces_a"] and hit["faces_b"]
-    assert "depth" not in hit
+
+
+def test_static_and_motion_findings_are_exact():
+    asm = _assembly()
+    asm.linear("slide", origin("a"), origin("b"), limits=(0, 6))
+    a = BRepPrimAPI_MakeBox(4, 4, 4).Shape()
+    b = BRepPrimAPI_MakeBox(gp_Pnt(1, 1, -5), 2, 2, 2).Shape()
+    report = solver.solve(asm, _sources(a, b))
+    rules = {f["rule"]: f for f in report["findings"]}
+    assert "assembly.interference" not in rules
+    hit = rules["assembly.motion_interference"]
+    assert hit["components"] == ["b", "a"] and hit["measured"] == pytest.approx(8) and hit["refs"]
+    assert "approx" not in hit["message"] and len(hit["values"]) > 1
+    assert set(report["seconds"]) == {"total", "interference", "motion"}
 
 
 def test_parallel_exact_common_matches_the_serial_boolean():
@@ -197,7 +137,7 @@ def test_resolve_reuses_exact_results_until_a_source_or_pose_changes(monkeypatch
     sources = _sources(a, b)
     report = solver.solve(asm, sources)
     hit, = [f for f in report["findings"] if f["rule"] == "assembly.motion_interference"]
-    assert hit["measured"] == pytest.approx(8) and "depth" not in hit  # the exact Boolean found it
+    assert hit["measured"] == pytest.approx(8)
     checked = calls
     assert checked > 1
     assert solver.solve(asm, sources)["findings"] == report["findings"]

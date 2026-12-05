@@ -13,6 +13,10 @@ is `docs/design.md`; read it before changing behaviour.
   bd_warehouse, the MCP SDK (2.x), gmsh and scikit-fem (bridge stiffness), PySide6-WebEngine (the in-app
   vendor browser), keyring and cryptography (vendor credentials). On Linux gmsh needs libGLU, libXcursor,
   libXft and libXinerama; Qt WebEngine needs libnss3 and the X11 libraries in `.github/workflows/ci.yml`.
+- OCCT is 8.0.1 with a Boolean fix on Linux x86_64 and Windows: `cadquery-ocp-novtk==8.0.1.1.0+frk2.4d097e1`,
+  wheels from the frk2/OCCT release in `[tool.uv.sources]` (macOS keeps PyPI's build). Keep the exact
+  `+frk2` version: a plain `==8.0.1.1.0` resolves to PyPI's unpatched wheel. The diff against OCCT `V8_0_1` is
+  `packaging/source/`, shipped in the installers (OCCT is LGPL-2.1). Interference is OCCT's Common alone.
 
 ## Run
 

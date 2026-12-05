@@ -485,6 +485,12 @@ class ModelTree(QTreeWidget):
             self.setCurrentItem(row)
             self.blockSignals(False)
 
+    def clear_pick(self) -> None:
+        """Deselect without activating anything, so clicking the same row again activates it again."""
+        self.blockSignals(True)
+        self.clearSelection()
+        self.blockSignals(False)
+
     def _on_selection(self) -> None:
         row = self.currentItem()
         name = row.data(0, Qt.ItemDataRole.UserRole) if row else None

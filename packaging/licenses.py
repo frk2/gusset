@@ -3,7 +3,8 @@
     licenses/LICENSE                      Gusset's own license (GPL-3.0-or-later)
     licenses/licenses.md                  docs/licenses.md (the inventory: component, license, notes)
     licenses/source/                      the corresponding source the GPL asks for: Gusset at this commit
-                                          (git archive) and gmsh's release tarball
+                                          (git archive) and gmsh's release tarball; the diff of the OCCT build
+                                          against OCCT V8_0_1 (packaging/source/, LGPL-2.1 §2)
     licenses/python-packages/<dist>/      every bundled Python distribution's own license files
     licenses/third-party/                 texts a wheel does not carry (Qt/PySide6 LGPL-3.0, OCCT LGPL-2.1 +
                                           exception, gmsh GPL-2.0+, FreeImage, GPL texts), from packaging/licenses
@@ -30,6 +31,7 @@ VENDORED = ROOT / "packaging" / "licenses"
 # Packages the frozen build leaves out (see gusset.spec's excludes) although a dependency names them.
 GMSH_SOURCE = ("https://gmsh.info/src/gmsh-4.15.2-source.tgz",
                "be3f66f225d27ba9fa014f07e83169285da8a051b0e8ab7103d88066b39bdd3e")
+OCCT_PATCH = ROOT / "packaging" / "source" / "occt-8.0.1-frk2.4d097e1.patch"
 EXCLUDED = {"jedi", "parso", "prompt-toolkit", "pexpect", "ptyprocess", "pyinstaller", "pyinstaller-hooks-contrib",
             "altgraph", "setuptools", "packaging"}
 
@@ -108,6 +110,14 @@ def _gmsh_source(cache: Path) -> Path:
     return path
 
 
+def _occt_patch() -> Path:
+    """The diff of the bundled OCCT against OCCT V8_0_1, named for the OCP wheel version it was built into."""
+    version = metadata.version("cadquery-ocp-novtk")
+    if not OCCT_PATCH.stem.endswith(version.split("+")[-1]):
+        raise SystemExit(f"licenses: cadquery-ocp-novtk is {version}; update OCCT_PATCH in packaging/licenses.py")
+    return OCCT_PATCH
+
+
 def _gusset_source(dest: Path) -> Path:
     """Gusset's own source at the commit being built (``git archive``)."""
     from gusset import __version__
@@ -128,11 +138,15 @@ def collect(dest: Path, sources: bool = True) -> dict:
         (dest / "source").mkdir()
         shutil.copy2(_gmsh_source(ROOT / "build" / "cache"), dest / "source")
         _gusset_source(dest / "source")
+        shutil.copy2(_occt_patch(), dest / "source")
         (dest / "source" / "README.txt").write_text(
             "Corresponding source for this build of Gusset (GPL-3.0-or-later; a combined work with gmsh, "
             "GPL-2.0-or-later):\n"
             "  gusset-<version>-source.tar.gz   Gusset at the commit this build was made from\n"
             "  gmsh-<version>-source.tgz        gmsh, as released at https://gmsh.info\n"
+            f"  {OCCT_PATCH.name}   the changes of this build's Open CASCADE (LGPL-2.1) to OCCT's\n"
+            "                                   V8_0_1 tag (github.com/Open-Cascade-SAS/OCCT); built source at\n"
+            "                                   github.com/frk2/OCCT, release ocp-8.0.1.1.0-frk2.4d097e1\n"
             "Qt, PySide6 and the other libraries are unmodified releases; licenses.md says where their source is.\n",
             encoding="utf-8")
     shutil.copytree(VENDORED, dest / "third-party")

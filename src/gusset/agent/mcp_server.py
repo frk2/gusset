@@ -212,8 +212,10 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def new_part(name: str, code: str) -> dict[str, Any]:
         """Create parts/<name>.py and build it. The code starts with its provenance header
         `PART = made(by=<maker>, process=...)`, builds with that process's builder (`b = PART.builder()`) and
-        assigns `result = b.part()`. Returns build status, errors, metrics and the DFM summary
-        (errors, warnings, info and each finding)."""
+        assigns `result = b.part()`. Name its functional datums (pivot and axle axes, bores, mounting planes) in
+        `DATUMS = {"pivot": Axis(...), "mount": Plane(...)}`: Gusset draws them in the viewport and they are joint
+        frames too. Returns build status, errors, metrics and the DFM summary (errors, warnings, info and each
+        finding)."""
         return call("new_part", name=name, code=code)
 
     @server.tool(structured_output=True)
@@ -368,14 +370,16 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     @server.tool(structured_output=True)
     def list_assembly() -> dict[str, Any]:
         """The assembly (assembly.py): component instances (source part/component, provenance tag,
-        grounded, floating, pose), joints (type, side a <-> b, values, limits, DOF, status), total
-        DOF and the assembly checks' findings. Also the file format."""
+        grounded, floating, pose), joints (type, side a <-> b, values, limits, DOF, status), each instance's
+        datums, the dimensions (measured) and constraints (held or how far off), total DOF and the assembly
+        checks' findings. Also the file format."""
         return call("list_assembly")
 
     @server.tool(structured_output=True)
     def joint_frames(component: str) -> dict[str, Any]:
         """Where joints can attach on a component instance (or a part/component): its named frames
-        (FRAMES in the part file; library parts get them automatically: a bearing's bore, outer, top,
+        (FRAMES and DATUMS in the part file, [frames] and [datums] of a bought one, each datum marked; library
+        parts get them automatically: a bearing's bore, outer, top,
         bottom; a screw's axis, head, tip) and its cylindrical, conical, spherical and largest planar
         faces, each with its ref ("inst/face/13") and the frame it gives (origin, z)."""
         return call("joint_frames", component=component)
@@ -459,6 +463,27 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         and degrees), interference at the current pose and sampled over each joint's range of motion
         (colliding components, faces and joint values)."""
         return call("check_assembly", motion=motion)
+
+    @server.tool(structured_output=True)
+    def add_dimension(name: str, a: Any, b: Any = None, kind: str | None = None, value: float | None = None,
+                      tol: float | None = None) -> dict[str, Any]:
+        """Add a dimension to assembly.py, drawn in the viewport at all times: the distance between two refs
+        (points, axes, planes: a swing arm's pivot to its axle), the angle between two axes or planes (kind
+        "angle", degrees), or the diameter or radius of one round face or edge (kind "diameter" or "radius").
+        Refs as for joints, best a datum: "inst/datum/<name>", "inst/frame/<name>", "inst/face/<n>", "inst/edge/<n>".
+        value makes it a design target held within tol (mm or degrees; default data/annotations.toml): when an edit
+        breaks it, the assembly.constraint check is an error. Without value it is a reference dimension. The same
+        name replaces it; remove(name) deletes it. Returns the measured value and its status."""
+        return call("add_dimension", name=name, a=a, b=b, kind=kind, value=value, tol=tol)
+
+    @server.tool(structured_output=True)
+    def add_constraint(name: str, kind: str, a: Any, b: Any, tol: float | None = None) -> dict[str, Any]:
+        """Add a constraint to assembly.py, drawn as a symbol between its two refs at all times: kind "parallel",
+        "perpendicular" (axes and planes), "coaxial" (two axes on one line) or "coincident" (a point on a point,
+        axis or plane; an axis in a plane; two planes in one). Every solve checks it at the current pose within
+        tol (mm and degrees); one that does not hold is an assembly.constraint error. Refs as for add_dimension.
+        The same name replaces it; remove(name) deletes it. Returns whether it holds and how far off."""
+        return call("add_constraint", name=name, kind=kind, a=a, b=b, tol=tol)
 
     @server.tool(structured_output=True)
     def export_bom(kind: str = "all") -> dict[str, Any]:
@@ -841,13 +866,17 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def component_frames(component: str, frames: dict[str, Any] | None = None, spec: dict[str, Any] | None = None,
-                         remove: list[str] | None = None, propose: bool = False) -> dict[str, Any]:
-        """Show or edit a bought component's joint frames and spec card, stored in its component.toml
-        ([frames], [spec]) so they survive rebuilds. frames: {"name": {"origin": [x, y, z], "z": [..], "kind":
-        "axis"|"plane"}} or {"name": "face/12"} (a face's frame, "@end"/"@mid" for an axis), in the component's
-        own coordinates; spec: {"bore": 8, "od": 22, ...} (null removes a key); remove: frame names;
-        propose: re-read a STEP component's geometry for Gusset's proposal."""
-        return call("component_frames", component=component, frames=frames, spec=spec, remove=remove, propose=propose)
+                         remove: list[str] | None = None, propose: bool = False,
+                         datums: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Show or edit a bought component's joint frames, datums and spec card, stored in its component.toml
+        ([frames], [datums], [spec]) so they survive rebuilds. frames and datums: {"name": {"origin": [x, y, z],
+        "z": [..], "kind": "axis"|"plane"|"point"}} or {"name": "face/12"} / "edge/4" (a face's or circular edge's
+        frame, "@end"/"@mid" for an axis), in the component's own coordinates. A datum is a named axis, plane or
+        point the viewport always draws (a hub's axle axis, a mounting face) and a joint frame too. spec: {"bore":
+        8, "od": 22, ...} (null removes a key); remove: frame or datum names; propose: re-read a STEP component's
+        geometry for Gusset's proposal."""
+        return call("component_frames", component=component, frames=frames, spec=spec, remove=remove, propose=propose,
+                    datums=datums)
 
     @server.tool(structured_output=True)
     def my_library(action: str = "list", component: str | None = None, name: str | None = None,

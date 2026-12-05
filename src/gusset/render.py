@@ -17,12 +17,13 @@ from .qtenv import prepare_qt_platform
 def render_project(root: str | Path, out: str | Path, view: str = "iso", width: int = 800, height: int = 600,
                    select: list[str] | None = None, joints: dict | None = None, glyphs: bool = True,
                    ghost: dict | None = None, loose: bool = False, task: str | None = None,
-                   mode: str = "overlay", cosmetics: bool = True) -> dict:
+                   mode: str = "overlay", cosmetics: bool = True, annotations: bool = True) -> dict:
     """Render ``root`` to ``out`` with the assembly posed at its joint values (``joints`` poses
     some at other values: {name: value}), optionally with a bridge variant's ``ghost``, or a whole
     ``task``'s diff ("T-3": its last revision, ``taskdiff.load_spec``) in ``mode`` (overlay, before
     or after) with the rest dimmed. Parts that are not in the assembly are left out unless ``loose``; weld beads
-    (cosmetics) are drawn unless ``cosmetics`` is False.
+    (cosmetics) are drawn unless ``cosmetics`` is False, and datums, dimensions and constraints unless
+    ``annotations`` is False.
     Must run where a QApplication exists or can be created."""
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
@@ -50,6 +51,9 @@ def render_project(root: str | Path, out: str | Path, view: str = "iso", width: 
     widget.show()
     app.processEvents()
     core = widget.ensure_core()
+    core.annotations.visible = annotations
+    if asm and asm.get("ok"):
+        core.annotations.data = asm.get("annotations") or {}
     widget.set_items(items_from_results(result["items"], asm, loose=loose or None))
     if asm and asm.get("ok") and glyphs:
         core.set_joints(asm["joints"])
@@ -108,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--joints", help="JSON object of joint name -> value")
     p.add_argument("--no-glyphs", action="store_true", help="do not draw joint axes")
     p.add_argument("--no-cosmetics", action="store_true", help="do not draw weld beads")
+    p.add_argument("--no-annotations", action="store_true", help="do not draw datums, dimensions and constraints")
     p.add_argument("--ghost", help="JSON file with a bridge variant's ghost (propose_bridge)")
     p.add_argument("--loose", action="store_true", help="also show parts that are not in the assembly")
     p.add_argument("--diff", help="JSON file with a part diff to render instead of the project (versions.version_spec)")
@@ -127,7 +132,8 @@ def main(argv: list[str] | None = None) -> int:
     prepare_qt_platform()
     ghost = json.loads(Path(args.ghost).read_text(encoding="utf-8")) if args.ghost else None
     info = render_project(args.project, args.out, args.view, args.width, args.height, args.select, joints or None,
-                          not args.no_glyphs, ghost, args.loose, args.task, args.mode, not args.no_cosmetics)
+                          not args.no_glyphs, ghost, args.loose, args.task, args.mode, not args.no_cosmetics,
+                          not args.no_annotations)
     print(json.dumps({k: v for k, v in info.items() if k != "gl"} | {"renderer": info["gl"].get("GLdevice")}))
     return 0
 

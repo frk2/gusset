@@ -98,7 +98,7 @@ recommendation, keep the part's option card with viable alternatives and the as-
 shape change. When the repair edits an accepted reconstruction, **Keep as drawn** keeps that reconstruction
 without the repair. Show parts that need no change or decision on one ready card. Call `preview_staged()`
 to show the current model, and propose with a note and a why per change. In chat use two or three lines
-pointing at the cards.
+pointing at the cards. Name each part's functional datums (see "Datums, dimensions and constraints").
 
 ## Rebuild every STEP
 
@@ -131,6 +131,37 @@ Gusset and let Gusset check it against the STEP:
 On the card, say "rebuilt" or "STEP" with the largest deviation and how many spline faces the rebuild kept. The
 user's **Use STEP** / **Use rebuild** click sends you `set_part_geometry(name, "step"|"rebuild")`: call it, nothing
 else.
+
+## Datums, dimensions and constraints
+
+Gusset draws these in the viewport at all times (the view bar's **Dimensions** toggle hides them), in render_view
+and in the model tree's DIMENSIONS section. They record the design intent: what the part is *for*, and the numbers
+that must hold.
+
+- **Datums** name a part's important elements: a swing arm's pivot axis and axle axis, a bore, a shaft's axis, a
+  mounting plane, a centre plane. A made part names them in its file, beside FRAMES:
+  `DATUMS = {"pivot": Axis((x, y, z), (dx, dy, dz)), "axle": Axis(...), "mount": Plane(...), "tip": Vector(...)}`
+  (build123d objects in the part's own coordinates). A bought component names them with
+  `component_frames(component, datums={"bore": "face/3", "base": "face/1@start"})`. A datum is also a joint
+  frame: use it as `datum("swingarm", "pivot")` in assembly.py or `"swingarm/datum/pivot"` in tools.
+- **Dimensions** measure between two datums, frames, faces or edges (`add_dimension(name, a, b)`: distance; with
+  one round face or edge: its diameter; `kind="angle"`). Give `value` and `tol` for a number the design must keep
+  (a wheelbase, a centre distance, an angle): the check `assembly.constraint` then fails when it drifts. Without
+  `value` it is a reference dimension, shown in brackets.
+- **Constraints** relate two of them: `add_constraint(name, "parallel"|"perpendicular"|"coaxial"|"coincident",
+  a, b)`. One that no longer holds is an error that blocks the task.
+
+When you **create a part**, name its functional datums in `DATUMS` as you write it: every axis something turns
+about or slides along, every bore, shaft or pin axis, every mounting or locating plane. When you **import a STEP**
+(made parts, a rebuild, a bought component you were asked to rebuild), find the same from its geometry
+(`step_faces`: cylinder axes, the planes holes and slots sit on) and add the datums without being asked, then add a
+dimension for each defining distance between them (a pivot-to-axle length, a bolt-circle diameter) as a reference,
+or with `value` when the user gave the number. Name them for their job ("pivot", "axle", "motor_mount"), never
+"axis_1". Don't add a datum to every face: the few the design depends on.
+
+Notes: a datum added in a part file is a change of that part ("part": the part, what: "Datums pivot and axle
+axes", no `where`); a dimension or constraint is an assembly change ("part": "assembly", naming it in `what`:
+"Dimension pivot_to_axle 420 ±0.5").
 
 ## 1. Plan
 

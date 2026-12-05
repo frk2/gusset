@@ -1,0 +1,502 @@
+"""Datums, dimensions and constraints drawn in the viewport. OCP only, no kernel code.
+
+* A **datum** (a part's ``DATUMS``, a component's ``[datums]``) is drawn on its component in the datum colour: an
+  axis as a chain line a little past the part, a plane as a dashed square with a faint fill, a point as a small
+  cross, each with its name on a tag. It moves with its component.
+* A **dimension** (``ASSEMBLY.dimension``, measured by the kernel's ``assembly/annotations.py``) is drawn as
+  extension lines, a dimension line with an arrow at each end and its value on a tag: a distance beside the
+  components it measures, a diameter across its circle, an angle as an arc. A target that holds shows its
+  tolerance; one that does not turns red and shows the target.
+* A **constraint** (``ASSEMBLY.constrain``) is a tag with its symbol (∥ ⊥ ◎ ≡) and name, with dotted leaders to
+  the two things it relates: green while it holds, red when it does not.
+
+Everything is drawn on the topmost layer (never hidden behind a part), is never pickable, and is redrawn from the
+components' current placements, so a joint slider carries it along. Arrowheads keep their size on screen.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from typing import Any
+
+from OCP.AIS import AIS_DisplayMode, AIS_InteractiveContext, AIS_Shape, AIS_TextLabel
+from OCP.Aspect import Aspect_TODT_SUBTITLE, Aspect_TOL_DASH, Aspect_TOL_DOT, Aspect_TOL_DOTDASH, Aspect_TOL_SOLID
+from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Builder
+from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakePolygon
+from OCP.Font import Font_FA_Bold
+from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf
+from OCP.Graphic3d import (
+    Graphic3d_TMF_ZoomPers,
+    Graphic3d_TransformPers,
+    Graphic3d_ZLayerId_Topmost,
+    Graphic3d_ZLayerId_TopOSD,
+)
+from OCP.Prs3d import Prs3d_LineAspect
+from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
+from OCP.TCollection import TCollection_ExtendedString
+from OCP.TopLoc import TopLoc_Location
+from OCP.TopoDS import TopoDS_Compound
+
+from .theme import CURRENT
+
+log = logging.getLogger(__name__)
+
+COLORS = CURRENT.annotation
+FONT = CURRENT.font[0] if CURRENT.font else "sans-serif"  # OCCT's alias for the system's sans font
+ARROW = (11.0, 3.6)  # arrowhead length and half width, in pixels (zoom-persistent)
+LINE_WIDTH = 1.5
+DATUM_WIDTH = 2.0
+
+
+def _color(value) -> Quantity_Color:
+    """A theme colour: sRGB hex (the theme's ``annotation`` table) or linear RGB."""
+    if isinstance(value, str):
+        out = Quantity_Color()
+        Quantity_Color.ColorFromHex_s(value, out)
+        return out
+    return Quantity_Color(value[0], value[1], value[2], Quantity_TOC_RGB)
+
+
+def _pnt(v) -> gp_Pnt:
+    return gp_Pnt(float(v[0]), float(v[1]), float(v[2]))
+
+
+def _vec(v) -> list[float]:
+    return [float(v[0]), float(v[1]), float(v[2])]
+
+
+def _sub(a, b):
+    return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+
+
+def _add(a, b):
+    return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+
+
+def _mul(a, k: float):
+    return [a[0] * k, a[1] * k, a[2] * k]
+
+
+def _dot(a, b) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def _len(a) -> float:
+    return math.sqrt(_dot(a, a))
+
+
+def _unit(a):
+    n = _len(a)
+    return _mul(a, 1.0 / n) if n > 1e-12 else [0.0, 0.0, 1.0]
+
+
+def _perp(d):
+    """A unit direction square to ``d``."""
+    return _unit(_cross(d, [0.0, 0.0, 1.0] if abs(d[2]) < 0.9 else [1.0, 0.0, 0.0]))
+
+
+def _compound(edges) -> TopoDS_Compound:
+    comp = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(comp)
+    for e in edges:
+        builder.Add(comp, e)
+    return comp
+
+
+def _segment(a, b):
+    return BRepBuilderAPI_MakeEdge(_pnt(a), _pnt(b)).Edge()
+
+
+def _world(trsf: gp_Trsf, p) -> list[float]:
+    q = _pnt(p).Transformed(trsf)
+    return [q.X(), q.Y(), q.Z()]
+
+
+def _world_dir(trsf: gp_Trsf, d) -> list[float]:
+    q = gp_Dir(*_unit(_vec(d))).Transformed(trsf)
+    return [q.X(), q.Y(), q.Z()]
+
+
+def _box(shape, trsf: gp_Trsf | None = None) -> Bnd_Box:
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape.Moved(TopLoc_Location(trsf)) if trsf is not None else shape, box)
+    return box
+
+
+def _corners(box: Bnd_Box) -> list[list[float]]:
+    if box.IsVoid():
+        return []
+    lo, hi = box.CornerMin(), box.CornerMax()
+    return [[x, y, z] for x in (lo.X(), hi.X()) for y in (lo.Y(), hi.Y()) for z in (lo.Z(), hi.Z())]
+
+
+def _diag(box: Bnd_Box) -> float:
+    return 1.0 if box.IsVoid() else box.CornerMin().Distance(box.CornerMax())
+
+
+def label(kind: str, d: dict[str, Any]) -> str:
+    """A dimension's or constraint's tag: the value (a reference dimension in brackets, a target's tolerance, a
+    missed target with what it should be) or a constraint's symbol and name."""
+    if kind == "constraint":
+        text = f"{d.get('symbol', '')} {d['name']}"
+        if d.get("status") == "off":
+            off = d.get("off") or {}
+            bits = ([f"{off['mm']:.3g} mm"] if "mm" in off else []) + ([f"{off['deg']:.3g}°"] if "deg" in off else [])
+            text += " off " + " ".join(bits)
+        return text
+    if d.get("status") == "error" or "text" not in d:
+        return f"{d['name']} ?"
+    text = d["text"]
+    if d.get("status") == "reference":
+        return f"({text})"
+    tol = d.get("tol")
+    unit = "°" if d.get("unit") == "deg" else ""
+    if d.get("status") == "off":
+        return f"{text} ≠ {d['target']:g}{unit} ±{tol:g}"
+    return f"{text} ±{tol:g}{unit}" if tol else text
+
+
+class Annotations:
+    """What one viewer draws for datums, dimensions and constraints. ``items`` are the viewer's scene items by
+    instance name (placement, shape, datums); ``data`` the assembly's ``annotations``."""
+
+    def __init__(self, context: AIS_InteractiveContext, scale: float = 1.0):
+        self.context = context
+        self.scale = scale
+        self.visible = True
+        self.items: dict[str, Any] = {}
+        self.data: dict[str, Any] = {}
+        self.datum_ais: list[tuple[str, Any]] = []  # (instance, presentation): moved with their instance
+        self.ais: list[Any] = []  # dimensions and constraints: rebuilt when a component moves
+        self.drawn: dict[str, list[str]] = {"datums": [], "dimensions": [], "constraints": []}  # for tests
+
+    # ------------------------------------------------------------------ state
+    def set_items(self, items: dict[str, Any]) -> None:
+        self.items = items
+        self.draw()
+
+    def set_data(self, data: dict[str, Any] | None) -> None:
+        self.data = data or {}
+        self.draw()
+
+    def set_visible(self, on: bool) -> None:
+        self.visible = on
+        self.draw()
+
+    def clear(self) -> None:
+        for _inst, ais in self.datum_ais:
+            self.context.Remove(ais, False)
+        for ais in self.ais:
+            self.context.Remove(ais, False)
+        self.datum_ais, self.ais = [], []
+        self.drawn = {"datums": [], "dimensions": [], "constraints": []}
+
+    def draw(self, hidden: bool = False) -> None:
+        """Draw everything again (``hidden``: a diff is showing, draw nothing)."""
+        self.clear()
+        if not self.visible or hidden:
+            return
+        size = self._scene_size()
+        for name, item in self.items.items():
+            for dname, fr in sorted((getattr(item, "datums", None) or {}).items()):
+                try:
+                    self._datum(name, item, dname, fr)
+                except Exception:  # noqa: BLE001 - a datum that cannot be drawn is left out, never an error
+                    log.warning("cannot draw datum %s/%s", name, dname, exc_info=True)
+                    continue
+                self.drawn["datums"].append(f"{name}/{dname}")
+        self.place_datums()
+        self._relations(size)
+
+    def moved(self) -> None:
+        """The components moved (a joint slider): draw everything again where they are now."""
+        self.draw()
+
+    def place_datums(self) -> None:
+        for name, ais in self.datum_ais:
+            item = self.items.get(name)
+            if item is not None:
+                self.context.SetLocation(ais, TopLoc_Location(item.trsf()))
+
+    # -------------------------------------------------------------- drawing
+    def _scene_size(self) -> float:
+        return max(_diag(self._boxes(self.items)), 1.0)
+
+    def _show(self, ais, *, wire: bool = True, instance: str | None = None) -> None:
+        # lines on the topmost layer (over the parts); tags above them on the OSD layer, so no line crosses a value
+        ais.SetZLayer(Graphic3d_ZLayerId_Topmost if wire else Graphic3d_ZLayerId_TopOSD)
+        self.context.Display(ais, AIS_DisplayMode.AIS_WireFrame.value if wire else 0, -1, False)  # text: mode 0
+        self.context.Deactivate(ais)
+        if instance is None:
+            self.ais.append(ais)
+        else:
+            self.datum_ais.append((instance, ais))
+
+    def _lines(self, edges, color, width: float = LINE_WIDTH, style=Aspect_TOL_SOLID, instance: str | None = None):
+        ais = AIS_Shape(_compound(edges))
+        c = _color(color)
+        ais.SetColor(c)
+        ais.SetWidth(width)
+        ais.Attributes().SetWireAspect(Prs3d_LineAspect(c, style, width))
+        self._show(ais, instance=instance)
+        return ais
+
+    def _tag(self, text: str, at, fg, bg, instance: str | None = None, bold: bool = True, centre: bool = False):
+        from OCP.Graphic3d import Graphic3d_HTA_CENTER, Graphic3d_VTA_CENTER
+
+        ais = AIS_TextLabel()
+        if centre:
+            ais.SetHJustification(Graphic3d_HTA_CENTER)
+            ais.SetVJustification(Graphic3d_VTA_CENTER)
+        ais.SetText(TCollection_ExtendedString(f" {text} ", True))
+        ais.SetPosition(_pnt(at))
+        ais.SetHeight(max(12.0, 13.5 * self.scale))
+        ais.SetFont(FONT)
+        ais.SetDisplayType(Aspect_TODT_SUBTITLE)
+        ais.SetColor(_color(fg))
+        ais.SetColorSubTitle(_color(bg))
+        if bold:
+            ais.SetFontAspect(Font_FA_Bold)
+        self._show(ais, wire=False, instance=instance)
+        return ais
+
+    def _arrow(self, tip, direction, color) -> None:
+        """A filled arrowhead (a slim cone, unlit) at ``tip`` pointing along ``direction``, the same size on screen at
+        any zoom."""
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone
+        from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit
+
+        d = _unit(direction)
+        length, half = ARROW[0] * self.scale, ARROW[1] * self.scale
+        base = _mul(d, -length)  # zoom-persistent: built about the anchor (the origin), the tip at the origin
+        cone = BRepPrimAPI_MakeCone(gp_Ax2(_pnt(base), gp_Dir(*d)), half, 0.0, length).Shape()
+        ais = AIS_Shape(cone)
+        c = _color(color)
+        ais.SetColor(c)
+        drawer = ais.Attributes()
+        drawer.SetFaceBoundaryDraw(False)
+        drawer.ShadingAspect().Aspect().SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)
+        drawer.ShadingAspect().SetColor(c)
+        ais.SetTransformPersistence(Graphic3d_TransformPers(Graphic3d_TMF_ZoomPers, _pnt(tip)))
+        ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
+        self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
+        self.context.Deactivate(ais)
+        self.ais.append(ais)
+
+    def _local_box(self, shape) -> Bnd_Box:
+        cache = self.__dict__.setdefault("_boxes_cache", {})
+        key = id(shape)
+        if key not in cache or cache[key][0] is not shape:
+            if len(cache) > 256:
+                cache.clear()
+            cache[key] = (shape, _box(shape))
+        return cache[key][1]
+
+    # ---------------------------------------------------------------- datums
+    def _datum(self, instance: str, item, name: str, fr: dict[str, Any]) -> None:
+        o, z = _vec(fr["origin"]), _unit(_vec(fr["z"]))
+        x = _unit(_vec(fr.get("x") or _perp(z)))
+        box = self._local_box(item.shape)
+        corners = _corners(box)
+        diag = _diag(box)
+        kind = fr.get("kind")
+        color, fg, bg = COLORS["datum"], COLORS["datum_text"], COLORS["datum_fill"]
+        text = name.replace("_", " ")
+        if kind == "axis":
+            s = [_dot(_sub(c, o), z) for c in corners] or [0.0]
+            lo, hi = min(s), max(s)
+            over = 0.12 * max(hi - lo, 1.0) + 0.03 * diag
+            a, b = _add(o, _mul(z, lo - over)), _add(o, _mul(z, hi + over))
+            self._lines([_segment(a, b)], color, DATUM_WIDTH, Aspect_TOL_DOTDASH, instance)
+            self._tag(text, _world(item.trsf(), b), fg, bg)
+        elif kind == "plane":
+            y = _unit(_cross(z, x))
+            h = 0.16 * diag
+            pts = [_add(o, _add(_mul(x, sx * h), _mul(y, sy * h))) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            poly = BRepBuilderAPI_MakePolygon()
+            for p in pts:
+                poly.Add(_pnt(p))
+            poly.Close()
+            self._lines([poly.Wire()], color, LINE_WIDTH, Aspect_TOL_DASH, instance)
+            self._tag(text, _world(item.trsf(), pts[2]), fg, bg)
+        else:  # a point
+            h = 0.03 * diag
+            y = _unit(_cross(z, x))
+            edges = [_segment(_add(o, _mul(d, -h)), _add(o, _mul(d, h))) for d in (x, y, z)]
+            self._lines(edges, color, DATUM_WIDTH, Aspect_TOL_SOLID, instance)
+            self._tag(text, _world(item.trsf(), _add(o, _mul(_unit(_add(x, y)), h))), fg, bg)
+
+    # ---------------------------------------------------- dimensions, constraints
+    def _anchor(self, anchor) -> list[float] | None:
+        inst, p = anchor
+        item = self.items.get(inst)
+        return _world(item.trsf(), p) if item is not None else None
+
+    def _local_dir(self, inst: str, d) -> list[float] | None:
+        item = self.items.get(inst)
+        return _world_dir(item.trsf(), d) if item is not None else None
+
+    def _boxes(self, instances) -> Bnd_Box:
+        box = Bnd_Box()
+        for inst in instances:
+            item = self.items.get(inst)
+            if item is not None:
+                local = self._local_box(item.shape)
+                if not local.IsVoid():
+                    box.Add(local.Transformed(item.trsf()))
+        return box
+
+    def _spot(self, p, step, size: float) -> list[float]:
+        """``p``, or moved along ``step`` until it is clear of the tags already placed (two constraints on the same
+        pair of things would otherwise share one spot)."""
+        spots = self.__dict__.setdefault("_spots", [])
+        for _ in range(12):
+            if all(_len(_sub(p, q)) > 0.035 * size for q in spots):
+                break
+            p = _add(p, _mul(_unit(step), 0.05 * size))
+        spots.append(p)
+        return p
+
+    def _relations(self, size: float) -> None:
+        self._spots = []
+        for d in self.data.get("dimensions") or []:
+            try:
+                if self._dimension(d, size):
+                    self.drawn["dimensions"].append(d["name"])
+            except Exception:  # noqa: BLE001 - drawn only
+                log.warning("cannot draw dimension %s", d.get("name"), exc_info=True)
+        for c in self.data.get("constraints") or []:
+            try:
+                if self._constraint(c, size):
+                    self.drawn["constraints"].append(c["name"])
+            except Exception:  # noqa: BLE001 - drawn only
+                log.warning("cannot draw constraint %s", c.get("name"), exc_info=True)
+
+    def _status_colors(self, status: str | None) -> tuple:
+        if status in ("off", "error"):
+            return COLORS["off"], COLORS["off_text"], COLORS["off_fill"]
+        return COLORS["dimension"], COLORS["dimension_text"], COLORS["dimension_fill"]
+
+    def _offset_dir(self, a, b, d: dict[str, Any], instances) -> list[float]:
+        """Which side of the line ``a``-``b`` the dimension line goes: along the measured axes when given, else the
+        world axis most square to the line, away from the middle of what it measures."""
+        line = _unit(_sub(b, a))
+        if d.get("along") and d.get("along_instance"):
+            u = self._local_dir(d["along_instance"], d["along"])
+            if u is not None:
+                u = _sub(u, _mul(line, _dot(u, line)))
+                if _len(u) > 1e-6:
+                    return _unit(u)
+        box = self._boxes(instances)
+        mid = _mul(_add(a, b), 0.5)
+        centre = mid
+        if not box.IsVoid():
+            lo, hi = box.CornerMin(), box.CornerMax()
+            centre = [(lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, (lo.Z() + hi.Z()) / 2]
+        best = None
+        for cand in ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]):
+            u = _sub(cand, _mul(line, _dot(cand, line)))
+            if _len(u) > 0.5:
+                best = _unit(u)
+                break
+        best = best or _perp(line)
+        away = _sub(mid, centre)
+        return best if _dot(away, best) >= 0 else _mul(best, -1.0)
+
+    def _dimension(self, d: dict[str, Any], size: float) -> bool:
+        anchors = [self._anchor(a) for a in d.get("anchors") or []]
+        if len(anchors) != 2 or any(p is None for p in anchors):
+            return False
+        color, fg, bg = self._status_colors(d.get("status"))
+        text = label("dimension", d)
+        gap = 0.08 * size
+        if d.get("kind") in ("diameter", "radius"):
+            a, b = anchors
+            span = _sub(b, a)
+            radial = _unit(span) if _len(span) > 1e-9 else _perp([0.0, 0.0, 1.0])
+            out = _add(b, _mul(radial, 1.5 * gap))
+            self._lines([_segment(a, b), _segment(b, out)], color)
+            self._arrow(b, radial, color)
+            if d["kind"] == "diameter":
+                self._arrow(a, _mul(radial, -1.0), color)
+            self._tag(text, out, fg, bg)
+            return True
+        if d.get("kind") == "angle" and d.get("vertex") and d.get("dirs"):
+            inst = d["vertex"][0]
+            v = self._anchor(d["vertex"])
+            da, db = (self._local_dir(inst, x) for x in d["dirs"])
+            if v is None or da is None or db is None:
+                return False
+            r = 0.18 * size
+            theta = math.acos(max(-1.0, min(1.0, _dot(_unit(da), _unit(db)))))
+            if theta < 1e-4:
+                self._tag(text, _add(v, _mul(_unit(da), r)), fg, bg)
+                return True
+            n = _unit(_cross(da, db))
+            circ = gp_Circ(gp_Ax2(_pnt(v), gp_Dir(*n), gp_Dir(*_unit(da))), r)
+            arc = BRepBuilderAPI_MakeEdge(circ, 0.0, theta).Edge()
+            ends = [_add(v, _mul(_unit(da), r)), _add(v, _mul(_unit(db), r))]
+            self._lines([arc, _segment(v, ends[0]), _segment(v, ends[1])], color)
+            tangent_b = _unit(_cross(n, _unit(db)))
+            self._arrow(ends[1], tangent_b, color)
+            self._arrow(ends[0], _mul(_unit(_cross(n, _unit(da))), -1.0), color)
+            mid = _unit(_add(_unit(da), _unit(db)))
+            self._tag(text, _add(v, _mul(mid, r * 1.1)), fg, bg)
+            return True
+        a, b = anchors
+        length = _len(_sub(b, a))
+        insts = {x[0] for x in d.get("anchors") or []}
+        if length < 1e-9:
+            self._tag(text, a, fg, bg)
+            return True
+        u = self._offset_dir(a, b, d, insts)
+        box = self._boxes(insts)
+        corners = _corners(box)
+        reach = max([_dot(_sub(c, a), u) for c in corners] + [0.0])
+        off = reach + gap
+        spots = self.__dict__.setdefault("_spots", [])
+        for _ in range(12):  # a second dimension between the same things goes further out, as on a drawing
+            centre = _mul(_add(_add(a, _mul(u, off)), _add(b, _mul(u, off))), 0.5)
+            if all(_len(_sub(centre, q)) > 0.08 * size for q in spots):
+                break
+            off += 1.6 * gap
+        spots.append(centre)
+        a2, b2 = _add(a, _mul(u, off)), _add(b, _mul(u, off))
+        ext = _mul(u, 0.35 * gap)
+        line = _unit(_sub(b, a))
+        # extension lines start a little outside the components (as on a drawing), not at the measured points
+        start = max(0.0, reach - 0.25 * gap)
+        self._lines([_segment(_add(a, _mul(u, start)), _add(a2, ext)), _segment(_add(b, _mul(u, start)), _add(b2, ext)),
+                     _segment(a2, b2)], color)
+        self._arrow(a2, _mul(line, -1.0), color)
+        self._arrow(b2, line, color)
+        self._tag(f"{text}\n{d['name'].replace('_', ' ')}", _mul(_add(a2, b2), 0.5), fg, bg, centre=True)
+        return True
+
+    def _constraint(self, c: dict[str, Any], size: float) -> bool:
+        anchors = [self._anchor(a) for a in c.get("anchors") or []]
+        if len(anchors) != 2 or any(p is None for p in anchors):
+            return False
+        a, b = anchors
+        held = c.get("status") == "ok"
+        color = COLORS["ok"] if held else COLORS["off"]
+        fg = COLORS["ok_text"] if held else COLORS["off_text"]
+        bg = COLORS["dimension_fill"] if held else COLORS["off_fill"]
+        mid = _mul(_add(a, b), 0.5)
+        insts = {x[0] for x in c.get("anchors") or []}
+        span = _sub(b, a)
+        u = self._offset_dir(a, b, {}, insts) if _len(span) > 1e-6 else [0.0, 0.0, 1.0]
+        badge = self._spot(_add(mid, _mul(u, 0.12 * size)), u, size)
+        edges = [_segment(badge, p) for p in (a, b) if _len(_sub(badge, p)) > 1e-6]
+        if edges:
+            self._lines(edges, color, 1.0, Aspect_TOL_DOT)
+        self._tag(label("constraint", c), badge, fg, bg, centre=True)
+        return True

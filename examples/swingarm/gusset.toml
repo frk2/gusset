@@ -1,0 +1,8 @@
+[project]
+name = "Swingarm"
+units = "mm"
+
+# Who makes each process unless a part says otherwise (made(by=...) is required in every part).
+[makers]
+ship_to = "US"
+default = { sheet_metal = "oshcut", tube = "oshcut", machined = "jlccnc", turned = "homegrown", printed = "homegrown" }

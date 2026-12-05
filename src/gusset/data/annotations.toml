@@ -1,0 +1,14 @@
+# Dimensions and constraints in assembly.py (ASSEMBLY.dimension, ASSEMBLY.constrain): how closely the solve
+# holds them (assembly/annotations.py, the check assembly.constraint). Datums, dimensions and constraints are
+# drawn in the viewport (app/annotations.py); they never change a part's geometry, DFM, mass, BOM or STEP.
+
+[tolerance]
+# A dimension with a target (value=) and no tol of its own holds within these.
+distance = 0.01        # mm
+angle = 0.01           # degrees
+# A constraint with no tol of its own: parallel and perpendicular within `angle`; coaxial and coincident within
+# `distance` and `angle`.
+constraint_distance = 0.01   # mm
+constraint_angle = 0.01      # degrees
+# Two axes or planes closer to parallel than this measure a distance between them (else their nearest approach).
+parallel = 0.001       # degrees

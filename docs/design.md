@@ -27,6 +27,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Scratchpads | Every agent conversation has at most one **scratchpad**: a 3D model in the viewport with points of interest, which the agent explains in its own conversation with links that glide the camera there (an HTML page beside the model was tried and dropped as clutter). For research, proposals and comparisons that fit nowhere else. A proposal is the agent's own tool calls run on a scratch copy, held to Gusset's rules (process, maker, material, joined). Decided with Faraz on 2026-12-04; see "Scratchpads". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
+| Datums, dimensions, constraints | Design intent is drawn in the viewport at all times: **datums** (a part's `DATUMS`, a component's `[datums]`: a swing arm's pivot and axle axes) as cyan chain lines, dashed planes and crosses with name tags; **dimensions** and **constraints** (`ASSEMBLY.dimension`, `ASSEMBLY.constrain` in assembly.py) as drawing-style dimension lines and ∥ ⊥ ◎ ≡ badges, measured by the kernel on every solve. A target or constraint that no longer holds is an error (`assembly.constraint`) that blocks a task. The agent adds them (`add_dimension`, `add_constraint`, `component_frames(datums=)`) and names datums when it creates or imports a part. Drawn by OCCT in the scene (not a Qt overlay), so render_view and report pictures match the screen. Decided with Faraz on 2026-12-05; see "Datums, dimensions and constraints". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
 | License | GPL-3.0-or-later (decided 2026-11-29 with the gmsh question): releases bundle gmsh (GPL-2.0-or-later) and carry their source. See `docs/licenses.md`. |
 
@@ -393,6 +394,46 @@ back as they were. Each edit is
 a history step (M4), and an edit that makes `assembly.py` fail to run is rolled back. `examples/demo_bracket` is an assembly (1 DOF, no interference over the full
 turn), `examples/joints_zoo` uses all five joints (7 DOF) and `examples/assembly_problems`
 fires every check.
+
+## Datums, dimensions and constraints
+
+A design's important elements and numbers are part of the model, not notes beside it, and the viewport shows them
+at all times (the view bar's **Dimensions** toggle, Ctrl+Shift+D, hides them; remembered).
+
+- **Datums** are named elements of a part or component: an axis (`Axis`), a plane (`Plane`) or a point
+  (`Vector`/`Location`), in its own coordinates. A made part names them beside its frames,
+  `DATUMS = {"pivot": Axis((0, 0, 450), (1, 0, 0)), "axle": Axis(...), "centre_plane": Plane(...)}`; a bought
+  component in `[datums.<name>]` tables of its component.toml (written by `component_frames(datums=...)`, which
+  takes `"face/<n>[@start|mid|end]"` or `"edge/<n>"`). A datum is also a joint frame: `datum("swingarm", "pivot")`
+  in assembly.py, `"swingarm/datum/pivot"` in tools. A name may not be both a frame and a datum.
+- **Dimensions** live in assembly.py, under `# dimensions and constraints`:
+  `ASSEMBLY.dimension(name, a, b=None, kind=None, value=None, tol=None)`. Two refs give a distance (point, axis or
+  plane to any of them; two parallel axes or planes their spacing), one round face or edge its diameter (or
+  radius), `kind="angle"` the angle between two directions. With `value` it is a target held to `tol` (default
+  from `data/annotations.toml`); without, a reference dimension, drawn in brackets.
+- **Constraints**: `ASSEMBLY.constrain(name, "parallel"|"perpendicular"|"coaxial"|"coincident", a, b, tol=None)`.
+- The kernel measures both on every solve (`assembly/annotations.py`) at the solved pose and returns
+  `annotations` = {datums, dimensions, constraints} with each value, status (reference, ok, off, error) and anchor
+  points in the components' own coordinates, so the viewer carries them along with a joint slider. A missed target,
+  a broken constraint or a ref that is gone is an error, `assembly.constraint`, that blocks a task; the info line
+  says how many hold.
+- The viewer (`app/annotations.py`) draws them with OCCT on the topmost layer, never pickable: datums in the datum
+  colour with their name on a tag; a distance as extension lines, a dimension line with filled zoom-persistent
+  arrowheads and its value and name on a tag that breaks the line; a diameter across its circle; an angle as an
+  arc; a constraint as a badge with dotted leaders, green while it holds and red when not. A second dimension or
+  badge on the same things moves out so tags never stack. Colours come from the theme's `annotation` table. A diff
+  hides them; `render_view` and `gusset.render` draw them (`--no-annotations` leaves them out). The model tree's
+  DIMENSIONS section lists datums, dimensions with their values and constraints with whether they hold.
+- Agent tools: `add_dimension`, `add_constraint` (the same name replaces; one that cannot be measured is refused
+  and undone), `remove` (removing an instance removes what references it), `component_frames(datums=...)`;
+  `list_assembly` and `check_assembly` list them. The whole-task diff lists each dimension or constraint added,
+  removed or given a new target, matched to the agent's notes like any assembly change.
+- The agent names functional datums when it creates a part and, without being asked, when it imports or rebuilds a
+  STEP, with reference dimensions between them (the gusset-task skill's "Datums, dimensions and constraints").
+
+`examples/swingarm` is a bent-tube swing arm with pivot, axle and centre-plane datums, a 420 ±0.5 mm
+pivot-to-axle dimension and the axle held parallel and coaxial; `examples/assembly_problems` fires
+`assembly.constraint`.
 
 ## Bridge
 

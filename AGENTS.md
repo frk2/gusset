@@ -94,7 +94,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   vendors/          vendor addons: the Vendor interface (base.py), registry (built-ins + entry points),
                     settings (keyring), McMaster-Carr (mcmaster.py, API client mcmaster_api.py), tools.py
   assembly/         assembly.py model (model.py), joint frames (frames.py, library.py), pose math (pose.py),
-                    solver and checks (solve.py, kernel only), how a rigid joint is held (joins.py, data/joins.toml),
+                    solver and checks (solve.py, kernel only), datums, dimensions and constraints measured
+                    (annotations.py, kernel only, data/annotations.toml), how a rigid joint is held (joins.py, data/joins.toml),
                     weld beads, a cosmetic mesh per welded joint (welds.py, kernel only, data/welds.toml),
                     file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
@@ -109,7 +110,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
                     mode for a part or a whole task (diff_view.py), markup (markup.py), cosmetics the viewer draws
-                    that are not parts, such as weld beads (cosmetics.py; the view bar's Cosmetics toggle), in-app vendor browser
+                    that are not parts, such as weld beads (cosmetics.py; the view bar's Cosmetics toggle), datums,
+                    dimensions and constraints (annotations.py; the view bar's Dimensions toggle), in-app vendor browser
                     (Qt WebEngine), the scratchpad's bar (scratchpad_view.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,
@@ -129,6 +131,7 @@ examples/assembly_problems/ every assembly check fires
 examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a swinging lever: bridge it
 examples/catalog_demo/   a NEMA 17 on a sheet bracket, coupling, shaft in two 608s, 2020 rail, an imported STEP
 examples/mock_demo/      a mock gear pump (vendor not chosen) on the rail, driven through the coupler: two attach points
+examples/swingarm/       a bent-tube swing arm: pivot and axle datums, a 420 mm pivot-to-axle dimension, constraints
 tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, test shop, mock OSH Cut and RMFG
                     APIs), stock (downloaders against the local stand-in of the makers' sources), assembly,
                     bridge, catalog, vendors (mock McMaster API, fake addon), gl (render), ui (pytest-qt), agent

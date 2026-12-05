@@ -55,21 +55,40 @@ def convert(name: str, value: Any) -> dict[str, Any]:
     return out
 
 
-def part_frames(namespace: dict[str, Any], where: str) -> dict[str, dict[str, Any]]:
-    frames = namespace.get("FRAMES")
-    if frames is None:
+def _named(namespace: dict[str, Any], var: str, where: str) -> dict[str, dict[str, Any]]:
+    table = namespace.get(var)
+    if table is None:
         return {}
-    if not isinstance(frames, dict):
-        raise FramesError(f"{where}: FRAMES must be a dict of name -> Location/Axis/Plane/Face/Edge")
+    if not isinstance(table, dict):
+        raise FramesError(f"{where}: {var} must be a dict of name -> Location/Axis/Plane/Face/Edge")
     out = {}
-    for name, value in frames.items():
+    for name, value in table.items():
         if not isinstance(name, str) or not name:
-            raise FramesError(f"{where}: FRAMES keys must be names (strings)")
+            raise FramesError(f"{where}: {var} keys must be names (strings)")
         try:
             out[name] = convert(name, value)
         except FramesError as exc:
-            raise FramesError(f"{where}: {exc}") from exc
+            raise FramesError(f"{where}: {str(exc).replace('FRAMES[', var + '[')}") from exc
+        out[name]["source"] = var
     return out
+
+
+def part_frames(namespace: dict[str, Any], where: str) -> dict[str, dict[str, Any]]:
+    """A part file's named frames: ``FRAMES`` (joint frames) and ``DATUMS`` (its important axes, planes and points,
+    such as a swing arm's pivot and axle axes: drawn in the viewport with their names, and joint frames too). A
+    datum's frame carries ``"datum": True``. A name in both is an error."""
+    frames = _named(namespace, "FRAMES", where)
+    datums = _named(namespace, "DATUMS", where)
+    both = sorted(set(frames) & set(datums))
+    if both:
+        raise FramesError(f"{where}: {', '.join(both)} is named in both FRAMES and DATUMS; a datum is a joint frame "
+                          "too, so name it once (in DATUMS)")
+    return {**frames, **{k: {**v, "datum": True} for k, v in datums.items()}}
+
+
+def datums_of(frames: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
+    """The datums among a source's frames."""
+    return {k: v for k, v in (frames or {}).items() if v.get("datum")}
 
 
 AXIAL = ("nut", "washer", "insert", "o_ring", "retaining_ring", "set_screw", "thread", "shaft_key", "pem")

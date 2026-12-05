@@ -204,6 +204,7 @@ _SECTION_ICON_SIZE = 24
 _SECTION_GLYPHS = {
     "JOINTS": "M10 10l4 4 M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
     "PARTS": "M12 4l7 4v8l-7 4-7-4V8z M5 8l7 4 7-4 M12 12v8",
+    "DIMENSIONS": "M4 7v10 M20 7v10 M4 12h16 M7 9.5L4 12l3 2.5 M17 9.5l3 2.5-3 2.5",
 }
 
 
@@ -239,11 +240,12 @@ class ModelTree(QTreeWidget):
         self.setObjectName("modelTree")
         self.parts_root = QTreeWidgetItem(["PARTS"])
         self.joints_root = QTreeWidgetItem(["JOINTS"])
+        self.dims_root = QTreeWidgetItem(["DIMENSIONS"])  # datums, dimensions and constraints
         heading = QFont(self.font())
         heading.setPixelSize(12)
         heading.setBold(True)
         heading.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.7)
-        for root in (self.parts_root, self.joints_root):
+        for root in (self.parts_root, self.joints_root, self.dims_root):
             root.setFlags(Qt.ItemFlag.ItemIsEnabled)
             root.setFont(0, heading)
             root.setIcon(0, _section_icon(_SECTION_GLYPHS[root.text(0)]))
@@ -251,12 +253,14 @@ class ModelTree(QTreeWidget):
             self.addTopLevelItem(root)
             root.setExpanded(True)
         self.joints_root.setHidden(True)
+        self.dims_root.setHidden(True)
         self.rows: dict[str, QTreeWidgetItem] = {}
         self.labels: dict[str, QLabel] = {}
         self.instance_rows: dict[str, QTreeWidgetItem] = {}
         self.instance_labels: dict[str, QLabel] = {}
         self.joint_rows: dict[str, QTreeWidgetItem] = {}
         self.joint_labels: dict[str, QLabel] = {}
+        self.dim_labels: dict[str, QLabel] = {}  # "datum:<instance>/<name>", "dimension:<name>", "constraint:<name>"
         self.itemSelectionChanged.connect(self._on_selection)
 
     def drawRow(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
@@ -291,8 +295,9 @@ class ModelTree(QTreeWidget):
 
     def set_model(self, items: list[dict[str, Any]], asm: dict[str, Any] | None) -> None:
         """Show each placed instance, then any sources not used by those instances."""
-        for root in (self.parts_root, self.joints_root):
+        for root in (self.parts_root, self.joints_root, self.dims_root):
             root.takeChildren()
+        self.dim_labels.clear()
         self.rows.clear()
         self.labels.clear()
         self.instance_rows.clear()
@@ -327,6 +332,54 @@ class ModelTree(QTreeWidget):
             summary.append("assembly error")
         self.parts_root.setText(0, f"PARTS  ({' · '.join(summary)})")
         self._set_joints(asm["joints"] if solved else [])
+        self._set_dimensions(asm.get("annotations") if solved else None, items)
+
+    def _set_dimensions(self, ann: dict[str, Any] | None, items: list[dict[str, Any]]) -> None:
+        """Datums (each instance's, or each part's without an assembly), dimensions with their measured value, and
+        constraints, held or not."""
+        ann = ann or {}
+        datums = [(d["instance"], d["name"], d.get("kind")) for d in ann.get("datums") or []]
+        if not ann:
+            datums = [(i["name"], k, v.get("kind")) for i in items for k, v in sorted((i.get("frames") or {}).items())
+                      if isinstance(v, dict) and v.get("datum")]
+        for inst, name, kind in datums:
+            head = (f'<b>{html.escape(name)}</b>&nbsp;&nbsp;<span style="color:{MUTE}; font-size:10px; '
+                    f'font-weight:700; letter-spacing:1px">DATUM · {html.escape(str(kind or "").upper())}</span>')
+            self._dim_row(f"datum:{inst}/{name}", f'{head}<br><span style="color:{MUTE}">{html.escape(inst)}</span>',
+                          f"{inst}'s datum {name} ({kind})")
+        for d in ann.get("dimensions") or []:
+            status = d.get("status")
+            color = ERROR_COLOR if status in ("off", "error") else OK if status == "ok" else MUTE
+            value = d.get("text") or "?"
+            if status == "off":
+                unit = "°" if d.get("unit") == "deg" else ""
+                value += f" ≠ {d['target']:g}{unit}"
+            elif status == "ok":
+                value += f" ✓ {d['target']:g} ±{d['tol']:g}"
+            head = (f'<b>{html.escape(d["name"])}</b>&nbsp;&nbsp;<span style="color:{color}; font-weight:700">'
+                    f'{html.escape(value)}</span>')
+            tail = d.get("error") or " → ".join(d.get("refs") or [])
+            self._dim_row(f"dimension:{d['name']}", f'{head}<br><span style="color:{MUTE}">{html.escape(tail[:90])}'
+                          '</span>', d.get("error") or f"{d['kind']}: " + " to ".join(d.get("refs") or []))
+        for c in ann.get("constraints") or []:
+            held = c.get("status") == "ok"
+            mark = "✓ holds" if held else "✗ " + ("error" if c.get("status") == "error" else "off")
+            head = (f'<b>{html.escape(c.get("symbol", ""))} {html.escape(c["name"])}</b>&nbsp;&nbsp;'
+                    f'<span style="color:{OK if held else ERROR_COLOR}; font-weight:700">{c["kind"]} {mark}</span>')
+            tail = c.get("error") or " ↔ ".join(c.get("refs") or [])
+            self._dim_row(f"constraint:{c['name']}", f'{head}<br><span style="color:{MUTE}">{html.escape(tail[:90])}'
+                          '</span>', c.get("error") or f"{c['kind']}: " + " and ".join(c.get("refs") or []))
+        count = len(ann.get("dimensions") or []) + len(ann.get("constraints") or [])
+        self.dims_root.setHidden(not (count or datums))
+        self.dims_root.setText(0, f"DIMENSIONS  ({count}" + (f" · {len(datums)} datums)" if datums else ")"))
+
+    def _dim_row(self, key: str, text: str, tip: str) -> None:
+        row = self._add_row(self.dims_root, key, "annotation", text, tip)
+        self.dim_labels[key] = self.itemWidget(row, 0)
+
+    def dimension_text(self, key: str) -> str:
+        label = self.dim_labels.get(key)
+        return label.text() if label else ""
 
     def _add_instance(self, inst: dict[str, Any], item: dict[str, Any]) -> None:
         name, source = inst["name"], inst["source"]
@@ -437,6 +490,8 @@ class ModelTree(QTreeWidget):
         name = row.data(0, Qt.ItemDataRole.UserRole) if row else None
         kind = row.data(0, Qt.ItemDataRole.UserRole + 1) if row else None
         if not name:
+            return
+        if kind == "annotation":
             return
         if kind == "instance":
             self.instanceActivated.emit(name)

@@ -16,7 +16,9 @@ Steps (each one a pytest group or a direct check):
               frames from faces/edges and re-finding them, DOF counts, a passing and a firing
               fixture for every assembly check, the example assemblies, assembly tools, the BOM; mock parts
               (examples/mock_demo solves with its two attach points, no maker, DFM or quote, new_mock as one
-              step that rolls back on failure, lock_mock to a bought component and to a made part, undo)
+              step that rolls back on failure, lock_mock to a bought component and to a made part, undo);
+              datums, dimensions and constraints (examples/swingarm measured, add_dimension / add_constraint,
+              a refused measurement undone, the task diff's changes)
   bridge      bridge context for examples/bridge_demo; every template builds in staging and is DFM
               clean; the FE stiffness estimate against hand-computed cantilevers (within 10 %); apply
               then undo restores every file byte-for-byte; apply leaves nothing floating and no
@@ -51,7 +53,8 @@ Steps (each one a pytest group or a direct check):
               client-certificate TLS (login, token reuse, subscriptions reused and released, lookup,
               price, CAD into the project as one step, backoff after a rate limit, one re-login after a
               401, refusal without credentials)
-  render      offscreen OCCT render snapshots (GL; --gpu adds the hardware-GPU check)
+  render      offscreen OCCT render snapshots, the swingarm's datums and dimensions drawn (GL; --gpu adds the
+              hardware-GPU check)
   ui          pytest-qt smoke tests of the main window, depth-tested body/face/edge hover, selection and chips,
               the Components panel and the in-app vendor browser on a local stand-in site (GL, Qt WebEngine);
               agent tasks: a request

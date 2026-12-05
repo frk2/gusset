@@ -643,76 +643,94 @@ class CatalogToolsMixin:
 
     # ------------------------------------------------------------------ frames
     def component_frames(self, component: str, frames: dict[str, Any] | None = None, spec: dict[str, Any] | None = None,
-                         remove: list[str] | None = None, propose: bool = False) -> dict[str, Any]:
-        """Show, propose or edit a bought component's joint frames and spec card ([frames] and
-        [spec] in its component.toml, which survive rebuilds). ``frames`` maps a name to a frame
-        ({origin, z, x?, kind}) or to one of the component's faces ("face/12", "face/12@end").
-        ``propose`` re-reads a STEP component's geometry for the proposal."""
-        from ..assembly.frames import face_frame
+                         remove: list[str] | None = None, propose: bool = False,
+                         datums: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Show, propose or edit a bought component's joint frames, datums and spec card ([frames], [datums] and
+        [spec] in its component.toml, which survive rebuilds). ``frames`` and ``datums`` map a name to a frame
+        ({origin, z, x?, kind}) or to one of the component's faces or edges ("face/12", "face/12@end", "edge/4").
+        A datum is a frame the viewport always draws with its name (a hub's axle axis). ``remove`` drops frames and
+        datums by name. ``propose`` re-reads a STEP component's geometry for the proposal."""
         from ..project import load_project
-        from ..provenance import parse_frames, parse_spec
+        from ..provenance import ProvenanceError, parse_datums, parse_frames, parse_spec
 
         project = load_project(self.root)
         comp = next((c for c in project.components if c.name == component), None)
         if comp is None:
             parts = {p.name for p in project.parts}
-            hint = " (a made part names its frames with FRAMES = {...} in its file)" if component in parts else ""
+            hint = (" (a made part names its frames with FRAMES = {...} and its datums with DATUMS = {...} in its "
+                    "file)") if component in parts else ""
             raise self._error(f"no bought component {component!r}{hint}")
         path = comp.path / "component.toml"
         doc = component_file.load(path.read_text(encoding="utf-8"))
-        if not (frames or spec or remove or propose):
+        if not (frames or spec or remove or propose or datums):
             item = self.results.get(component) or {}
-            return {"component": component, "frames": doc.get("frames", {}), "spec": doc.get("spec", {}),
-                    "all_frames": item.get("frames") or {}, "provenance": doc.get("source")}
+            return {"component": component, "frames": doc.get("frames", {}), "datums": doc.get("datums", {}),
+                    "spec": doc.get("spec", {}), "all_frames": item.get("frames") or {},
+                    "provenance": doc.get("source")}
         new_frames = dict(doc.get("frames") or {})
+        new_datums = dict(doc.get("datums") or {})
         notes = []
         if propose:
             if comp.source and comp.source.library is not None:
                 raise self._error(f"{component} is a catalog component: its generator gives its frames")
             found = self.kernel.inspect_step(comp.model_path, self.root / ".gusset" / "cache")
-            new_frames = dict(found["frames"])
+            new_frames = {k: v for k, v in found["frames"].items() if k not in new_datums}
             doc["spec"] = {**found["spec"], **{k: v for k, v in (doc.get("spec") or {}).items()
                                                if k not in found["spec"]}}
             notes += found.get("notes", [])
-        for fname, value in (frames or {}).items():
-            if isinstance(value, str):
-                m = re.fullmatch(r"(?:[a-z0-9_]+/)?face/(\d+)(?:@(start|mid|end))?", value.strip())
-                if not m:
-                    raise self._error(f"frames[{fname!r}]: give a frame {{origin, z, kind}} or \"face/<n>\"")
-                from OCP.TopAbs import TopAbs_FACE
-
-                from ..geometry import indexed_map
-
-                shape = self._source_shape(component)
-                fm = indexed_map(shape, TopAbs_FACE)
-                idx = int(m.group(1))
-                if not 1 <= idx <= fm.Extent():
-                    raise self._error(f"{component} has no face {idx}")
-                fr = face_frame(fm.FindKey(idx), at=m.group(2))
-                value = {"kind": fr["kind"], "origin": fr["origin"], "z": fr["z"], "x": fr["x"],
-                         "source": f"face {idx}{'@' + m.group(2) if m.group(2) else ''}"}
-            new_frames[fname] = value
+        for table, given, what in ((new_frames, frames, "frames"), (new_datums, datums, "datums")):
+            for fname, value in (given or {}).items():
+                table[fname] = self._frame_value(component, value, f"{what}[{fname!r}]")
+        for fname in datums or {}:
+            new_frames.pop(fname, None)  # a frame named again as a datum becomes the datum
         for fname in remove or []:
             new_frames.pop(fname, None)
+            new_datums.pop(fname, None)
         new_spec = dict(doc.get("spec") or {})
         for k, v in (spec or {}).items():
             if v is None:
                 new_spec.pop(k, None)
             else:
                 new_spec[k] = v
+        where = f"components/{component}/component.toml"
         try:
-            new_frames = parse_frames(new_frames, f"components/{component}/component.toml")
-            new_spec = parse_spec(new_spec, f"components/{component}/component.toml")
-        except Exception as exc:
+            new_frames = parse_frames(new_frames, where)
+            new_datums = parse_datums(new_datums, new_frames, where)
+            new_spec = parse_spec(new_spec, where)
+        except ProvenanceError as exc:
             raise self._error(str(exc)) from exc
-        doc["frames"], doc["spec"] = new_frames, new_spec
+        doc["frames"], doc["datums"], doc["spec"] = new_frames, new_datums, new_spec
         text = component_file.render(doc)
         with self._lock:
             with self.history.transaction(f"frames of {component}", kind="component") as tx:
                 tx.write(f"components/{component}/component.toml", text)
             self.regen([], components=[component])
-        return {"component": component, "frames": new_frames, "spec": new_spec, "notes": notes,
+        return {"component": component, "frames": new_frames, "datums": new_datums, "spec": new_spec, "notes": notes,
                 "all_frames": sorted((self.results.get(component) or {}).get("frames") or {})}
+
+    def _frame_value(self, component: str, value: Any, what: str) -> Any:
+        """A [frames] or [datums] entry from a frame table or a face or edge of the component ("face/12@end")."""
+        if not isinstance(value, str):
+            return value
+        m = re.fullmatch(r"(?:[a-z0-9_]+/)?(face|edge)/(\d+)(?:@(start|mid|end))?", value.strip())
+        if not m:
+            raise self._error(f"{what}: give a frame {{origin, z, kind}}, \"face/<n>\" or \"edge/<n>\"")
+        from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+
+        from ..assembly.frames import FrameError, edge_frame, face_frame
+        from ..geometry import indexed_map
+
+        topo, idx, at = m.group(1), int(m.group(2)), m.group(3)
+        shape = self._source_shape(component)
+        fm = indexed_map(shape, TopAbs_FACE if topo == "face" else TopAbs_EDGE)
+        if not 1 <= idx <= fm.Extent():
+            raise self._error(f"{component} has no {topo} {idx}")
+        try:
+            fr = (face_frame if topo == "face" else edge_frame)(fm.FindKey(idx), at=at)
+        except FrameError as exc:
+            raise self._error(f"{what}: {exc}") from exc
+        return {"kind": fr["kind"], "origin": fr["origin"], "z": fr["z"], "x": fr["x"],
+                "source": f"{topo} {idx}{'@' + at if at else ''}"}
 
     # ------------------------------------------------------------------ My library
     def my_library(self, action: str = "list", component: str | None = None, name: str | None = None,

@@ -1212,7 +1212,7 @@ class ViewerCore:
 
     def hover(self, x: int, y: int) -> None:
         if self.dimension_mode and self.diff_spec is None:
-            self.snapper.set_hover(self.snapper.snap(x, y))
+            self.snapper.set_hover(self.snapper.snap(x, y), (x, y))
             self.redraw()
             return
         self.context.MoveTo(x, y, self.view, True)
@@ -1621,7 +1621,9 @@ class OCCViewerWidget(QWidget):
             if core.click(x, y, False):
                 self._glide_from(start)
             return
-        target = core.snapper.snap(x, y)
+        # what the hover shows is what the click picks (on Windows a second detection at the same pixel could find
+        # the face's edge though the face was outlined); else what the cursor snaps to here
+        target = core.snapper.hover_near(x, y, CLICK_SLOP * core.scale) or core.snapper.snap(x, y)
         if target is None:
             return
         core.snapper.pick(target)

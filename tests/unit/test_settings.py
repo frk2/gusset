@@ -2,13 +2,14 @@
 Gusset (a test once left the user's Dimensions display off)."""
 
 import os
+from pathlib import Path
 
 from gusset.app.settings import app_settings
 
 
 def test_tests_never_use_the_users_settings():
     assert os.environ.get("GUSSET_SETTINGS")  # tests/conftest.py
-    assert app_settings().fileName() == os.environ["GUSSET_SETTINGS"]
+    assert Path(app_settings().fileName()) == Path(os.environ["GUSSET_SETTINGS"])
 
 
 def test_settings_file(tmp_path, monkeypatch):

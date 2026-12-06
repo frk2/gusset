@@ -224,6 +224,7 @@ class Snapper:
         self._core = weakref.ref(core)
         self.layer = SnapLayer(core.context, core.scale)
         self.hover: dict[str, Any] | None = None
+        self.hover_at: tuple[int, int] | None = None  # where the hover was found (physical pixels)
         self.picks: list[dict[str, Any]] = []
         self.preview: dict[str, Any] | None = None  # {"points": [pa, pb], "text"}
         self._maps: dict[int, tuple[Any, dict[str, Any]]] = {}  # id(shape) -> (shape, its maps): hover is per move
@@ -346,9 +347,16 @@ class Snapper:
                 "element": {"kind": w["kind"], "p": w["origin"], "d": w["z"]}}
 
     # ------------------------------------------------------------------- state
-    def set_hover(self, target: dict[str, Any] | None) -> None:
-        self.hover = target
+    def set_hover(self, target: dict[str, Any] | None, at: tuple[int, int] | None = None) -> None:
+        self.hover, self.hover_at = target, at
         self.draw()
+
+    def hover_near(self, x: int, y: int, slop: float) -> dict[str, Any] | None:
+        """The hover target, when it was found within ``slop`` pixels of (x, y): a click there picks what the user
+        sees outlined."""
+        if self.hover is None or self.hover_at is None:
+            return None
+        return self.hover if math.dist(self.hover_at, (x, y)) <= slop else None
 
     def pick(self, target: dict[str, Any]) -> list[dict[str, Any]]:
         """Add a pick: a third pick starts over with it."""
@@ -360,7 +368,7 @@ class Snapper:
         return list(self.picks)
 
     def clear(self) -> None:
-        self.hover, self.picks, self.preview = None, [], None
+        self.hover, self.hover_at, self.picks, self.preview = None, None, [], None
         self.draw()
 
     def draw(self) -> None:

@@ -285,8 +285,30 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
     pt, top = _mouse_to(qtbot, w, "base_plate", _plane_faces(w, "base_plate", (0, 0, 1)))
     assert core.snapper.layer.drawn[:2] == ["hover-outline", "hover:face"]
     capture_window(w, w.viewer, evidence_dir / "flow-2-hover-face.png")
+    hover = core.snapper.hover
     _click(qtbot, w, pt)
     assert [p["topology"] for p in core.snapper.picks] == ["face"] and "pick a second" in w.dimension_bar.label.text()
+    assert core.snapper.picks[0]["index"] == hover["index"]
+
+    # a click picks what the hover outlines, even where a second detection at that pixel finds another thing (on
+    # Windows it found the face's edge)
+    w._escape()
+    x, y = w.viewer._px(pt)
+    core.snapper.set_hover(hover, (x, y))
+    edge = {**hover, "topology": "edge", "marker": "edge", "index": 1}
+    real_snap = core.snapper.snap
+    core.snapper.snap = lambda *_: edge
+    try:
+        w.viewer._dimension_click(x + 1, y)
+        assert core.snapper.picks == [hover]
+        w._escape()
+        core.snapper.set_hover(hover, (x, y))
+        w.viewer._dimension_click(x + 40, y)  # far from where the hover was found: what is under the cursor there
+        assert core.snapper.picks == [edge]
+    finally:
+        core.snapper.snap = real_snap
+    w._escape()
+    _click(qtbot, w, _mouse_to(qtbot, w, "base_plate", [top])[0])
     assert w.viewer.height() == height
 
     # the knob's top circle: its centre; the distance to the plate's top is 46 mm

@@ -33,7 +33,7 @@ from OCP.Graphic3d import (
 )
 from OCP.Quantity import Quantity_ColorRGBA
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QToolButton, QWidget
 
 from .diff_callouts import FONT, _ink
 from .theme import ACCENT, ACCENT_TINT, HIGHLIGHTER, HIGHLIGHTER_ALPHA, HIGHLIGHTER_TEXT, MUTE, ON_ACCENT
@@ -260,7 +260,7 @@ class MarkupBar(QFrame):
         layout.addWidget(self.hint)
         self.note = QLineEdit(objectName="markupNote")
         self.note.setPlaceholderText("What should change? (A, B… name the marks)")
-        self.note.setMinimumWidth(180)
+        self.note.setMinimumWidth(140)
         self.note.returnPressed.connect(self.sendRequested.emit)
         layout.addWidget(self.note, 1)
         self.undo = QToolButton(text="Undo", objectName="markupUndo")
@@ -275,16 +275,19 @@ class MarkupBar(QFrame):
         cancel.setToolTip("Leave Mark up without sending (Esc)")
         cancel.clicked.connect(self.cancelled.emit)
         layout.addWidget(cancel)
-        self.send = QPushButton("Ask the agent", objectName="markupSend")
+        self.send = QPushButton("Send to agent", objectName="markupSend")
         self.send.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; "
                                 "border-radius:5px; padding:3px 14px; font-weight:600; }")
         self.send.clicked.connect(self.sendRequested.emit)
         layout.addWidget(self.send)
+        for b in (self.undo, self.clear, cancel, self.send):
+            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)  # the note gives way, not the buttons
         self.set_count(0)
 
     def start(self, task_id: str | None) -> None:
         self.title.setText(f"Changes to {task_id}" if task_id else "Mark up")
-        self.send.setText("Send changes to agent" if task_id else "Ask the agent")
+        self.send.setToolTip(f"Send the marks and the note to {task_id}'s agent: it revises the task" if task_id
+                             else "Send the marks and the note to the agent as a new request")
         self.note.clear()
         self.set_count(0)
         self.show()

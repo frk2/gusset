@@ -18,7 +18,7 @@ from ..scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key
 from ..service import ProjectService, ServiceError
 from ..taskdiff import TASK_ID
 from ..tasks import DISPATCH_TOOLS, PROJECT_TOOLS, TASK_TOOLS, TaskError, TaskManager, is_mutating
-from .scene import items_from_results
+from .scene import items_from_results, prepare_scene
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
                "define_material", "list_assembly", "joint_frames", "add_component", "add_joint", "edit_joint",
@@ -399,6 +399,7 @@ class AppController(QObject):
         except Exception as exc:
             self.errorRaised.emit(f"could not load shapes: {exc}")
             return
+        prepare_scene(event["scene"], event.get("assembly"))
         self._last_event[source] = event
         if source == self.shown_source:
             self.resultsReady.emit(event)

@@ -8,6 +8,10 @@ button hides live and diff welds alike.
 
 A thread (``gusset/threads.py``'s descriptor, in its part's coordinates) becomes one mesh of helical ridges at its
 pitch, standing on the surface's free side (out of a screw, into a hole) in the part's finish, with darker roots.
+
+Building a weld's triangle meshes takes a while (a call per point), so they are kept (``MESH_CACHE``, keyed by the
+mesh file's content name and the colours) and built ahead on the thread that reads a build's shapes (``prepare``):
+the UI thread only wraps them in presentations.
 """
 
 from __future__ import annotations
@@ -15,6 +19,8 @@ from __future__ import annotations
 import functools
 import json
 import math
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -64,11 +70,9 @@ def triangulation(V: np.ndarray, N: np.ndarray, closed: bool):
     return tri
 
 
-def colored(V: np.ndarray, N: np.ndarray, rgb: np.ndarray, closed: bool, finish: dict[str, Any], layer: int):
-    """An AIS_Triangulation of the grid with a colour per point and a white material of ``finish``'s
-    metallic and roughness (the colours are the vertex colours)."""
-    from OCP.AIS import AIS_Triangulation
-    from OCP.Aspect import Aspect_POM_Fill
+def mesh(V: np.ndarray, N: np.ndarray, rgb: np.ndarray, closed: bool, finish: dict[str, Any]) -> tuple:
+    """One coloured triangle mesh of a grid: (its Poly_Triangulation, its colours, ``finish``). OCP objects nothing
+    displays, so any thread may build them and several presentations may share them."""
     from OCP.collections import HArray1_int
 
     tri = triangulation(V, N, closed)
@@ -76,6 +80,21 @@ def colored(V: np.ndarray, N: np.ndarray, rgb: np.ndarray, closed: bool, finish:
     cols = HArray1_int(1, len(packed))
     for k, v in enumerate(packed, start=1):
         cols.SetValue(k, int(v))
+    return tri, cols, finish
+
+
+def colored(V: np.ndarray, N: np.ndarray, rgb: np.ndarray, closed: bool, finish: dict[str, Any], layer: int):
+    """An AIS_Triangulation of the grid with a colour per point and a white material of ``finish``'s
+    metallic and roughness (the colours are the vertex colours)."""
+    return presentation(mesh(V, N, rgb, closed, finish), layer)
+
+
+def presentation(built: tuple, layer: int):
+    """A presentation of a ``mesh``: quick, on the thread that displays it."""
+    from OCP.AIS import AIS_Triangulation
+    from OCP.Aspect import Aspect_POM_Fill
+
+    tri, cols, finish = built
     ais = AIS_Triangulation(tri)
     ais.SetColors(cols)
     ais.SetMaterial(look.material({"color": [1.0, 1.0, 1.0], "metallic": float(finish.get("metallic", 1.0)),
@@ -85,34 +104,74 @@ def colored(V: np.ndarray, N: np.ndarray, rgb: np.ndarray, closed: bool, finish:
     return ais
 
 
+MESH_CACHE = 128  # welds' built meshes kept (a weld's colours with its mesh file's content name)
+_built: OrderedDict[tuple, list[tuple]] = OrderedDict()
+_built_lock = threading.Lock()
+
+
 def weld_presentations(spec: dict[str, Any], prov_a: dict[str, Any], prov_b: dict[str, Any], *,
                        zones: bool = True, ghost_color: tuple[float, float, float] | None = None) -> list:
     """The bead and both heat-affected zones of a weld (``assembly.welds.build``'s entry): AIS objects in the
     weld edge component's coordinates. ``prov_a`` is that component's provenance, ``prov_b`` the other's.
     Diffs omit the zones so their red and green faces remain readable. A removed weld in an overlay
     is colored like other removals."""
+    layer = int(spec.get("layer", 0))
+    return [presentation(b, layer) for b in weld_meshes(spec, prov_a, prov_b, zones=zones, ghost_color=ghost_color)]
+
+
+def weld_meshes(spec: dict[str, Any], prov_a: dict[str, Any], prov_b: dict[str, Any], *,
+                zones: bool = True, ghost_color: tuple[float, float, float] | None = None) -> list[tuple]:
+    """A weld's built meshes (``mesh``), from the cache when they were built before. Any thread."""
+    key = (Path(spec["mesh"]).name, spec.get("tint"), spec.get("process"), spec.get("roughness"),
+           look.finish_name(prov_a), look.finish_name(prov_b), zones, None if ghost_color is None else tuple(ghost_color))
+    with _built_lock:
+        hit = _built.get(key)
+        if hit is not None:
+            _built.move_to_end(key)
+            return hit
+    out = _build(spec, prov_a, prov_b, zones=zones, ghost_color=ghost_color)
+    with _built_lock:
+        _built[key] = out
+        while len(_built) > MESH_CACHE:
+            _built.popitem(last=False)
+    return out
+
+
+def prepare(cosmetics: list[dict[str, Any]] | None, provenance: dict[str, dict[str, Any]]) -> None:
+    """Build the meshes of an assembly's welds ahead (``provenance``: each instance's), off the UI thread. A weld
+    that cannot be built is left for the viewer, which skips it."""
+    for spec in welds(cosmetics):
+        a, b = provenance.get(spec["instance"]), provenance.get(spec.get("other", ""))
+        if a is None or b is None:
+            continue
+        try:
+            weld_meshes(spec, a, b)
+        except Exception:  # noqa: BLE001 - a mesh file gone or unreadable: the viewer skips it too
+            continue
+
+
+def _build(spec: dict[str, Any], prov_a: dict[str, Any], prov_b: dict[str, Any], *,
+           zones: bool = True, ghost_color: tuple[float, float, float] | None = None) -> list[tuple]:
     with np.load(Path(spec["mesh"])) as d:
         V, N, w = d["V"].astype(float), d["N"].astype(float), d["w"].astype(float)
         closed, K, ring = bool(d["closed"]), int(d["K"]), int(d["ring"])
         toe_b, toe_a = d["toe_n_b"].astype(float), d["toe_n_a"].astype(float)
     bead = slice(K, K + ring)
-    layer = int(spec.get("layer", 0))
     if ghost_color is not None:
         rgb = np.broadcast_to(ghost_color, V[:, bead].shape)
-        return [colored(V[:, bead], N[:, bead], rgb, closed, {"metallic": 0.0, "roughness": 0.4}, layer)]
+        return [mesh(V[:, bead], N[:, bead], rgb, closed, {"metallic": 0.0, "roughness": 0.4})]
     cfg = data.load("welds")
     finish_a, finish_b = look.finish(prov_a), look.finish(prov_b)
     stops = cfg["tint"].get(spec.get("tint") or "", cfg["tint"][spec.get("process", "mig")])["stops"]
     rgb = ramp(w, stops, finish_b["color"], finish_a["color"])[None, :, :].repeat(len(V), 0)
-    out = [colored(V[:, bead], N[:, bead], rgb[:, bead], closed,
-                   {"metallic": 1.0, "roughness": spec.get("roughness", 0.4)}, layer)]
+    out = [mesh(V[:, bead], N[:, bead], rgb[:, bead], closed, {"metallic": 1.0, "roughness": spec.get("roughness", 0.4)})]
     if not zones or not K:
         return out
     # each zone runs from the bead's toe, where it takes the part's normal, out onto the part
     nb = np.concatenate([N[:, :K], toe_b[:, None, :]], axis=1)
     na = np.concatenate([toe_a[:, None, :], N[:, K + ring:]], axis=1)
-    out.append(colored(V[:, :K + 1], nb, rgb[:, :K + 1], closed, finish_b, layer))
-    out.append(colored(V[:, K + ring - 1:], na, rgb[:, K + ring - 1:], closed, finish_a, layer))
+    out.append(mesh(V[:, :K + 1], nb, rgb[:, :K + 1], closed, finish_b))
+    out.append(mesh(V[:, K + ring - 1:], na, rgb[:, K + ring - 1:], closed, finish_a))
     return out
 
 
@@ -197,6 +256,12 @@ def _thread_arrays(spec_json: str, finish_json: str):
     return triangulation(V, N, False), cols
 
 
+def thread_arrays(spec: dict[str, Any], provenance: dict[str, Any]):
+    """A thread's triangulation and vertex colours in its part's finish (kept: ``_thread_arrays``). Any thread: the
+    thread that reads a build's shapes builds them ahead (``scene.prepare_scene``)."""
+    return _thread_arrays(json.dumps(spec, sort_keys=True), json.dumps(look.finish(provenance), sort_keys=True))
+
+
 def thread_presentation(spec: dict[str, Any], provenance: dict[str, Any]):
     """A thread's ridges (``thread_mesh``) as an AIS object in its part's finish, roots shaded darker. Never
     pickable: display it without a selection mode."""
@@ -204,7 +269,7 @@ def thread_presentation(spec: dict[str, Any], provenance: dict[str, Any]):
     from OCP.Aspect import Aspect_POM_Fill
 
     finish = look.finish(provenance)
-    tri, cols = _thread_arrays(json.dumps(spec, sort_keys=True), json.dumps(finish, sort_keys=True))
+    tri, cols = thread_arrays(spec, provenance)
     ais = AIS_Triangulation(tri)
     ais.SetColors(cols)
     ais.SetMaterial(look.material({"color": [1.0, 1.0, 1.0], "metallic": float(finish.get("metallic", 1.0)),

@@ -421,6 +421,23 @@ class MachinedBuilder(ProcessBuilder):
             "tools": self.tools(),
         }
 
+    def cosmetic_threads(self) -> list[dict[str, Any]]:
+        """Each tapped hole's thread, on its tap drill's bore: from where the bore starts, for the thread depth."""
+        from .. import threads as th
+
+        shape = self.part()
+        out: list[dict[str, Any]] = []
+        for op in self.ops:
+            spec = data.thread(op.thread or "") if op.kind == "tap" else None
+            if spec is None or not op.drill_diameter:
+                continue
+            into = tuple(-c for c in op.setup.axis)
+            for x, y in op.points:
+                at = op.setup.plane.from_local_coords((x, y, 0))
+                out += th.along(shape, spec["name"], (at.X, at.Y, at.Z), into, op.drill_diameter / 2, spec["pitch"],
+                                True, length=op.depth)
+        return out
+
     def tools(self) -> list[str]:
         out: list[str] = []
         for op in self.ops:

@@ -389,6 +389,26 @@ toggle is off when the app opens. Turn it on to draw each joint's axis or frame 
   that option's geometry. Saved comparisons from before weld snapshots were recorded have no historical
   welds to draw.
 
+  The second cosmetic is the thread (`threads.py` in the kernel, `app/cosmetics.py` in the viewer, `[thread]` in
+  `data/appearance.toml`). A thread is data, not geometry: a machined `tap()` drills the tap drill, a turned
+  `thread()` records its spec on a plain diameter, and a catalog screw or nut is built plain (bd_warehouse's
+  simple fasteners: the screw's threaded length at its minor diameter, the nut's bore at its major). The kernel
+  finds each thread's cylinder in the B-rep and lists it in the part's or component's build result as
+  `threads` (spec, start on the axis, axis, length, the surface's radius, pitch, internal or external, hand):
+  - A tapped hole's thread runs from where its tap-drill bore starts, for the tap's depth.
+  - A turned thread runs from `z0` to `z1` on its diameter.
+  - A bd_warehouse screw's thread is its minor-diameter cylinder (the threaded length), a nut's its bore. A Gusset
+    generator names its threads (PEM nuts, studs and standoffs; a stepper's tapped mounting holes). The library
+    cache keeps them with the component.
+
+  The viewer draws each as one mesh of helical ridges at the thread's pitch and hand, with ISO 68-1 depth,
+  flat crests and roots, and ends that run out. The mesh is in the part's own finish, with darker roots. It
+  stands on the surface's free side, out of a screw and into a hole, so the part never hides it. A screw in a
+  tapped hole hides the parts of both meshes that overlap. Threads follow their body, are never pickable, and
+  are hidden in a flat pattern, in a diff and while **Cosmetics** is off. Identical threads share one
+  triangulation. A long thread gets fewer rows per turn (`max_vertices`). A STEP import's threads, modelled
+  or not, are not found: only what Gusset's builders and generators record is drawn.
+
 Agent tools: `list_assembly`, `joint_frames(component)`, `add_component`, `add_joint`,
 `edit_joint`, `set_joint_value`, `remove`, `fasten`, `check_assembly` and `export_bom`;
 `render_view` renders the assembly as posed and takes `joints={name: value}`. It renders offscreen: the

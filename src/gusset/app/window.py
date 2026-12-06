@@ -205,7 +205,7 @@ def style_sheet(theme: Theme | None = None) -> str:
 
 
 STYLE = style_sheet()
-SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld beads)
+SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld beads, threads)
 SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (datums, dimensions, constraints)
 
 
@@ -619,8 +619,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.glyph_button)
         self.cosmetics_button = QToolButton(text="Cosmetics", checkable=True)
         self.cosmetics_button.setObjectName("cosmetics_toggle")
-        self.cosmetics_button.setToolTip("Draw cosmetics: weld beads on welded joints (only drawn: never part of a "
-                                         "part, its checks or its STEP) (Ctrl+Shift+W)")
+        self.cosmetics_button.setToolTip("Draw cosmetics: weld beads on welded joints and threads on tapped holes, "
+                                         "screws and nuts (only drawn: never part of a part, its checks or its "
+                                         "STEP) (Ctrl+Shift+W)")
         self.cosmetics_button.setShortcut(QKeySequence("Ctrl+Shift+W"))
         self.cosmetics_button.setChecked(app_settings().value(SETTING_COSMETICS, True, type=bool))
         self.cosmetics_button.toggled.connect(self.set_cosmetics_visible)
@@ -638,7 +639,7 @@ class MainWindow(QMainWindow):
         return bar
 
     def set_cosmetics_visible(self, on: bool) -> None:
-        """Show or hide every cosmetic (weld beads); remembered across sessions."""
+        """Show or hide every cosmetic (weld beads, threads); remembered across sessions."""
         app_settings().setValue(SETTING_COSMETICS, bool(on))
         if self.viewer.core is not None:
             self.viewer.core.set_cosmetics_visible(on)

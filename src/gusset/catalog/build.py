@@ -3,8 +3,8 @@
 ``[library] generator`` names a bd_warehouse class or a Gusset generator
 (``gusset.catalog.generators``); the catalog family says how to call it (``call`` in
 ``data/catalog.toml``). The built BREP and its frames are cached per project under
-``.gusset/cache/library/`` by generator, size and params, so a project rebuilds its library
-components without running the generators again.
+``.gusset/cache/library/`` by generator, size and params, with its threads for the viewer
+(``gusset/threads.py``), so a project rebuilds its library components without running the generators again.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from typing import Any
 from ..provenance import LibrarySpec, ProvenanceError
 from .index import families, family_for_generator
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: the cache's JSON holds the component's threads
 
 
 def _family(lib: LibrarySpec) -> dict[str, Any] | None:
@@ -82,8 +82,16 @@ def cache_key(lib: LibrarySpec) -> str:
 
 def generate(lib: LibrarySpec, cache_dir: Path | None = None) -> tuple[Any, dict[str, dict[str, Any]], bool]:
     """(TopoDS shape, frames, from_cache) of a library component."""
+    built = build(lib, cache_dir)
+    return built["shape"], built["frames"], built["cached"]
+
+
+def build(lib: LibrarySpec, cache_dir: Path | None = None) -> dict[str, Any]:
+    """A library component: ``shape`` (TopoDS), ``frames``, ``threads`` (``gusset/threads.py`` descriptors) and
+    ``cached`` (read from the project's cache)."""
     from ..geometry import read_brep, write_brep
     from ..kernel.runner import _to_topods
+    from ..threads import of_library
 
     path = meta = None
     if cache_dir is not None:
@@ -92,14 +100,20 @@ def generate(lib: LibrarySpec, cache_dir: Path | None = None) -> tuple[Any, dict
         meta = cache_dir / "library" / f"{key}.json"
         if path.is_file() and meta.is_file():
             try:
-                return read_brep(path), json.loads(meta.read_text(encoding="utf-8"))["frames"], True
+                info = json.loads(meta.read_text(encoding="utf-8"))
+                return {"shape": read_brep(path), "frames": info["frames"], "threads": info.get("threads", []),
+                        "cached": True}
             except Exception:  # noqa: BLE001 - a broken cache entry is rebuilt
                 pass
     obj = call_generator(lib)
     shape = _to_topods(obj, f"[library] {lib.generator}")
     frames = frames_of(obj, lib)
+    try:
+        threads = of_library(obj, shape)
+    except Exception:  # noqa: BLE001 - a thread is only drawn: one that cannot be found is left out
+        threads = []
     if path is not None and meta is not None:
         write_brep(shape, path)
         meta.write_text(json.dumps({"generator": lib.generator, "size": lib.size, "params": lib.params,
-                                    "frames": frames}, default=str), encoding="utf-8")
-    return shape, frames, False
+                                    "frames": frames, "threads": threads}, default=str), encoding="utf-8")
+    return {"shape": shape, "frames": frames, "threads": threads, "cached": False}

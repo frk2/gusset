@@ -1372,16 +1372,20 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   and removes the sandbox. A successful Approve closes the task conversation and returns to Tasks. A failed
   Approve leaves it open. Undo and redo of that step mark the task Undone and Applied again
   (`sync_history`). **Reject** removes the sandbox, and the project is unchanged.
-- **Markup** (`app/markup.py`). Mark up is a highlighter in the viewport itself: no dialog and no frozen copy of
-  the view. The main toolbar's **Mark up** (M) turns it on, and Change on a task previews the task and turns it on
-  for that task. A left drag then draws a see-through yellow stroke over the live view. OCCT draws the strokes in
-  its 2D overlay layer, as it draws the diff's callouts, since Qt cannot paint over the OCCT window. Each stroke is a
-  mark, lettered A, B, … at its start, and nothing lights up under the cursor. Once there is a stroke the view holds
-  still (drags, the wheel, Fit and the agent's camera moves wait), so the strokes stay over what they mark. The
-  Markup bar above the viewport takes one note and offers Undo (the last stroke), Clear (every stroke, and the view
-  can move again), Cancel (or Esc) and Send. Send picks what lies under each stroke in that same view
-  (`ViewerCore.pick_refs`): faces as selection references, with a world point. It also renders the view with the
-  strokes for the picture, then leaves Mark up. The marks, the note and the PNG are kept on the revision and sent
+- **Markup** (`app/markup.py`). Mark up is a pen in the viewport itself: no dialog and no frozen copy of the view.
+  The main toolbar's **Mark up** (M) turns it on, and Change on a task previews the task and turns it on for that
+  task. A left drag then draws freehand over the live view: a thin line of solid magenta ink with round ends and
+  joins, like a pen on paper (the user asked for a pen instead of the first version's see-through yellow
+  highlighter, 2026-12-05). OCCT draws the lines in its 2D overlay layer, as it draws the diff's callouts, since Qt
+  cannot paint over the OCCT window. Each line is a mark, lettered A, B, … at its start, and nothing lights up under
+  the cursor. A line is kind `pen`; one that closes on itself around an area (it ends near where it started, or
+  crosses back over its start) is a `loop`, drawn around what it marks. Once there is a mark the view holds still
+  (drags, the wheel, Fit and the agent's camera moves wait), so the marks stay over what they mark. The Markup bar
+  above the viewport takes one note and offers Undo (the last mark), Clear (every mark, and the view can move
+  again), Cancel (or Esc) and Send. Send picks what lies under each line in that same view
+  (`ViewerCore.pick_refs`): faces as selection references, with a world point; for a loop, what lies inside it
+  comes first, nearest its middle first. It also renders the view with the marks for the picture, then leaves
+  Mark up. The marks, the note and the PNG are kept on the revision and sent
   to the agent as `<gusset-markup>`; `view_markup` returns the picture and `get_task` returns the record. The agent
   revises the same task, and `mark` on each note links a change to the mark it answers. Mark up with no open task
   sends the marks with a new request. The Dimension tool and Mark up take turns with the viewport's clicks.

@@ -2458,9 +2458,9 @@ class MainWindow(QMainWindow):
             bar.addSeparator()
         from .markup import MarkupBar
 
-        self.markup_bar = MarkupBar()  # Mark up's note, Undo, Clear, Cancel and Send, while the highlighter is on
+        self.markup_bar = MarkupBar()  # Mark up's note, Undo, Clear, Cancel and Send, while the pen is on
         self.markup_bar.hide()
-        self.markup_task: str | None = None  # the task Mark up's strokes go to (None: a new request)
+        self.markup_task: str | None = None  # the task Mark up's marks go to (None: a new request)
         viewport = self.viewer.parentWidget().layout()
         viewport.insertWidget(viewport.indexOf(self.viewer), self.markup_bar)  # just above the viewport
         self.act_markup = QAction(action_icon("markup"), "Mark up", self, checkable=True, shortcut=QKeySequence("M"))
@@ -2490,9 +2490,9 @@ class MainWindow(QMainWindow):
         return self.viewer.core is not None and self.viewer.core.markup_mode
 
     def mark_up(self, task_id: str | None = None) -> bool:
-        """Mark up: the highlighter in the viewport. Strokes are drawn over the live view; Send (the Markup bar) sends
+        """Mark up: the pen in the viewport. Marks are drawn over the live view; Send (the Markup bar) sends
         them with the note to the agent: as changes to ``task_id`` (or the open task), or as a new request. Returns
-        whether the highlighter is on."""
+        whether the pen is on."""
         task_id = task_id or self.shortcut_task()
         if self.viewer.core is None or (self.task_session(task_id) if task_id else self.session).busy:
             self._check_markup(False)
@@ -2519,7 +2519,7 @@ class MainWindow(QMainWindow):
         self.markup_bar.set_count(len(core.markup.marks) if core is not None and core.markup_mode else 0)
 
     def cancel_markup(self) -> None:
-        """Leave Mark up: the strokes go, the view can move again."""
+        """Leave Mark up: the marks go, the view can move again."""
         self._check_markup(False)
         self.markup_bar.hide()
         self.markup_task = None
@@ -2527,7 +2527,7 @@ class MainWindow(QMainWindow):
             self.viewer.set_markup_mode(False)
 
     def send_markup(self) -> dict[str, Any] | None:
-        """Send: find what lies under each stroke in this view, render the view with the strokes for the agent's
+        """Send: find what lies under each line (and inside each loop) in this view, render the view with the marks for the agent's
         picture, leave Mark up, and send the note and the marks. Returns the feedback sent (None when nothing was)."""
         from .markup import sample_points
 
@@ -2538,7 +2538,7 @@ class MainWindow(QMainWindow):
         marks = [dict(m) for m in core.markup.marks]
         note = self.markup_bar.note.text().strip()
         if not marks and not note:
-            self.markup_bar.set_count(0, "Highlight the model or write a note")
+            self.markup_bar.set_count(0, "Draw on the model or write a note")
             return None
         if (self.task_session(task_id) if task_id else self.session).busy:
             self.statusBar().showMessage("The agent is working; send your marks when its turn ends", 6000)
@@ -2746,7 +2746,7 @@ class MainWindow(QMainWindow):
 
     def exit_diff(self) -> None:
         if self.markup_active():
-            self.cancel_markup()  # the strokes marked the diff's view
+            self.cancel_markup()  # the marks marked the diff's view
         core = self.viewer.core
         self.diff = None
         self.diff_bar.hide()

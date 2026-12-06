@@ -695,7 +695,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     @server.tool(structured_output=False)
     def view_markup(task: str | None = None) -> Image:
         """The picture the user marked up for a task (default: the open one, or the marks sent with a new request):
-        the view as they saw it with their circles, arrows, strokes and pins, each labelled with its letter."""
+        the view as they saw it with their pen lines and loops, each labelled with its letter."""
         result = call("view_markup", task=task)
         return Image(data=base64.b64decode(result["png_base64"]), format="png")
 

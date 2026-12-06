@@ -74,7 +74,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     capture_window(w, w.viewer, evidence_dir / "task-tab.png")
     w.agent_dock.raise_()
 
-    # 2. request changes: highlight the cable hole right in the viewport and say what to change
+    # 2. request changes: draw on the cable hole right in the viewport and say what to change
     core = w.viewer.core
     qtbot.mouseClick(review_buttons(w.agent.transcript)["changes"], Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: w.markup_bar.isVisible() and core.markup_mode, timeout=10000)
@@ -100,7 +100,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     fb = t["revisions"][0]["feedback"]
     assert fb["note"] == "The gland's nut needs more room." and fb["image"] == "r1-markup.png"
     (mark,) = fb["marks"]
-    assert mark["label"] == "A" and mark["kind"] == "highlight"
+    assert mark["label"] == "A" and mark["kind"] == "pen"
     assert any(ref["component"] == "bracket" for ref in mark["refs"]), mark["refs"]
     log = read_log(fake_cli)[-1]
     assert log["prompt"].startswith("Changes requested on task T-1 (rev 1).") and "<gusset-markup" in log["prompt"]

@@ -148,6 +148,10 @@ def describe(target: dict[str, Any]) -> str:
     """A pick in words: ``axle · centre of edge 3``, ``swingarm · pivot (datum)``, ``axle · axis of face 1``."""
     comp = target["component"]
     marker = target.get("marker")
+    if target["topology"] == "reference":
+        from ..assembly.references import PRIMARY, label
+
+        return label(target["name"]) + ("" if target["name"] in PRIMARY else " (reference)")
     if target["topology"] == "datum":
         return f"{comp} · {target['name']} (datum)"
     if marker == "axis":
@@ -157,6 +161,8 @@ def describe(target: dict[str, Any]) -> str:
 
 def ref_of(target: dict[str, Any]) -> dict[str, Any]:
     """The reference ``add_dimension`` and ``add_constraint`` take for a pick."""
+    if target["topology"] == "reference":
+        return {"reference": target["name"]}
     if target["topology"] == "datum":
         return {"component": target["component"], "frame": target["name"]}
     out = {"component": target["component"], "topology": target["topology"], "index": target["index"]}
@@ -246,11 +252,19 @@ class Snapper:
                 index, _local = topology.local_subshape(item.shape, sub, TOPABS[topo], item.trsf())
                 if index:
                     hit = self._on(name, item, topo, index, x, y, radius)
-        datum = self._datum_near(x, y, radius)
-        # a datum near the cursor before a plain face or edge; a point, or a round face's axis (its diameter too), first
-        if datum is not None and (hit is None or hit.get("marker") in ("face", "edge")):
+        from .reference_tool import plane_under, reference_near
+
+        near = [t for t in (self._datum_near(x, y, radius, True), reference_near(core, x, y, radius, self._px, True))
+                if t]
+        datum = min(near, key=lambda t: t[0])[1] if near else None  # the nearer of a part's datum and a reference
+        # a datum near the cursor before a plain face or edge; a point, or a round face's axis (its diameter too), first,
+        # except that a datum or reference point drawn under the cursor wins over a round face's axis
+        point = datum is not None and datum["element"]["kind"] == "point"
+        if datum is not None and (hit is None or hit.get("marker") in ("face", "edge") or
+                                  (point and hit.get("marker") == "axis")):
             return datum
-        return hit
+        # a reference or primary plane where the cursor is on no part
+        return hit if hit is not None else plane_under(core, x, y)
 
     def _on(self, name: str, item, topo: str, index: int, x: int, y: int, radius: float) -> dict[str, Any] | None:
         trsf = item.trsf()
@@ -294,8 +308,8 @@ class Snapper:
         pad = 0.15 * (hi - lo) + 5.0
         return [[o[k] + (lo - pad) * d[k] for k in range(3)], [o[k] + (hi + pad) * d[k] for k in range(3)]]
 
-    def _datum_near(self, x: int, y: int, radius: float) -> dict[str, Any] | None:
-        """An axis or point datum drawn near (x, y)."""
+    def _datum_near(self, x: int, y: int, radius: float, distance: bool = False):
+        """An axis or point datum drawn near (x, y); with ``distance``, (its distance in pixels, it)."""
         best = None
         for name, item in self.core.items.items():
             if not item.instance:
@@ -314,9 +328,10 @@ class Snapper:
                     best = (d, name, dname, kind, w)
         if best is None:
             return None
-        _d, name, dname, kind, w = best
-        return {"component": name, "topology": "datum", "name": dname, "marker": "datum", "world": w["origin"],
-                "element": {"kind": kind, "p": w["origin"], "d": w["z"]}}
+        d, name, dname, kind, w = best
+        target = {"component": name, "topology": "datum", "name": dname, "marker": "datum", "world": w["origin"],
+                  "element": {"kind": kind, "p": w["origin"], "d": w["z"]}}
+        return (d, target) if distance else target
 
     def datum_target(self, instance: str, dname: str) -> dict[str, Any] | None:
         """A datum picked from the model tree (any kind, planes too)."""

@@ -55,7 +55,7 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
     assert [label.text() for label in labels if label.text()] == ["GUSSET"]
     assert any(label.pixmap() and not label.pixmap().isNull() for label in labels)
     assert [a.iconText() for a in bar.actions() if not a.isSeparator() and a.text()] == [
-        "Open", "New project", "Regenerate", "Undo", "Redo", "Mark up", "Versions",
+        "Open", "New project", "Regenerate", "Undo", "Redo", "Point", "Axis", "Plane", "Mark up", "Versions",
     ]
     assert not any(w.tree.topLevelItem(i).text(0).startswith("HISTORY") for i in range(w.tree.topLevelItemCount()))
     assert not w.controller.tasks.tasks()

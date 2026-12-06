@@ -66,6 +66,7 @@ class AppController(QObject):
     bridgeProposed = Signal(object)  # the proposal (variants with their ghosts)
     bridgeApplied = Signal(object)  # the apply report
     bridgeState = Signal(object)  # {proposal id: applied letter or None} after undo or redo
+    historyChanged = Signal()  # the project's history has a new step (Undo offers it now)
     busyChanged = Signal(bool, str)
     errorRaised = Signal(str)
     selectionChanged = Signal(list)
@@ -134,6 +135,9 @@ class AppController(QObject):
         service = ProjectService(root, self.kernel)
         service.listeners.append(lambda ev: self._on_results(ev, "project"))
         service.bridge_listeners.append(self._on_bridge)
+        # a step is recorded after its build's results went out (a change rebuilds, then commits): Undo is offered
+        # when the step is there, not when the results show
+        service.history.listeners.append(lambda _step: self._report(self.historyChanged))
         service.selection_provider = lambda: list(self.selection)
         self.project_service = service
         self.preview_id = None

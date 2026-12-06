@@ -401,6 +401,7 @@ class MainWindow(QMainWindow):
         c.bridgeProposed.connect(self._on_bridge_proposed)
         c.bridgeApplied.connect(self._on_bridge_applied)
         c.bridgeState.connect(self._on_bridge_state)
+        c.historyChanged.connect(self._refresh_history)
         self.components.dropInRequested.connect(self.drop_in)
         self.components.placeRequested.connect(lambda name: self.drop_in(name, {}))
         self.components.importRequested.connect(self.import_step_file)

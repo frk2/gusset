@@ -211,15 +211,38 @@ def _mouse_to(qtbot, w, name, faces):
     view); returns the point and the face."""
     for index in faces:
         for pt in _face_points(w, name, index):
-            qtbot.mouseMove(w.viewer, pt)
+            _move(qtbot, w, pt)
             h = w.viewer.core.snapper.hover
             if h and h["component"] == name and h["topology"] == "face" and h["index"] == index:
                 return pt, index
     raise AssertionError(f"no point of {name} faces {faces} snaps to them")
 
 
-def _click(qtbot, w, pt):
+def _move(qtbot, w, pt):
+    """The mouse onto ``pt``. With the Dimension tool on, the move is checked: the hover was found at ``pt``. On
+    Windows QTest's synthetic moves can stop reaching the native OCCT viewport once the window's layout changes; the
+    real cursor then moves there, as the user's does."""
     qtbot.mouseMove(w.viewer, pt)
+    core = w.viewer.core
+    if not core.dimension_mode:
+        return
+    want = w.viewer._px(pt)
+    if core.snapper.hover_at == want:
+        return
+    # Qt drops a move to where the cursor already is: one pixel off and back
+    qtbot.mouseMove(w.viewer, pt + QPoint(1, 0))
+    qtbot.mouseMove(w.viewer, pt)
+    if core.snapper.hover_at == want:
+        return
+    from PySide6.QtGui import QCursor
+
+    QCursor.setPos(w.viewer.mapToGlobal(pt + QPoint(1, 0)))
+    QCursor.setPos(w.viewer.mapToGlobal(pt))
+    qtbot.waitUntil(lambda: core.snapper.hover_at == want, timeout=3000)
+
+
+def _click(qtbot, w, pt):
+    _move(qtbot, w, pt)
     qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=pt)
 
 
@@ -291,7 +314,7 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
     assert core.snapper.layer.drawn[:2] == ["hover-outline", "hover:face"]
     capture_window(w, w.viewer, evidence_dir / "flow-2-hover-face.png")
     hover = core.snapper.hover
-    qtbot.mouseMove(w.viewer, pt)
+    _move(qtbot, w, pt)
     assert core.snapper.hover == hover  # the same pixel snaps to the same thing
     _click(qtbot, w, pt)
     assert [p["topology"] for p in core.snapper.picks] == ["face"] and "pick a second" in w.dimension_bar.label.text()
@@ -320,7 +343,7 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
 
     # the knob's top circle: its centre; the distance to the plate's top is 46 mm
     centre = w.viewer.point_to_widget("knob", (0, 0, 12))
-    qtbot.mouseMove(w.viewer, centre)
+    _move(qtbot, w, centre)
     assert core.snapper.hover and core.snapper.hover["marker"] == "center"
     _click(qtbot, w, centre)
     assert "Distance" in w.dimension_bar.label.text() and "46 mm" in w.dimension_bar.label.text()

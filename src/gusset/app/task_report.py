@@ -368,7 +368,7 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
         out.append(f'<p style="color:{WARN}; font-size:11px">{_pin("!", WARN)} Some changes have no note from the '
                    "agent: Diff shows them.</p>")
     if checks.get("marks_open"):
-        out.append(f'<p style="color:{WARN}; font-size:11px">Your marks not addressed: '
+        out.append(f'<p style="color:{WARN}; font-size:11px">Your markup regions not addressed: '
                    f'{_esc(", ".join(checks["marks_open"]))}</p>')
     if rev.get("render_error"):
         out.append(f'<p style="color:{WARN}; font-size:11px">No pictures: {_esc(rev["render_error"])}</p>')

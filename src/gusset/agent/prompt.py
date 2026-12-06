@@ -594,8 +594,8 @@ def _ref_brief(ref: dict[str, Any]) -> dict[str, Any]:
 
 
 def compose_feedback(feedback: dict[str, Any], task: dict[str, Any] | None) -> str:
-    """The user's Request changes (or Mark up) as the agent's next message: their note, each mark with
-    its note and what lies under it, and where to see the picture."""
+    """The user's Request changes (or Mark up) as the agent's next message: their message, each region (mark) with
+    what lies under it, and where to see the picture."""
     note = feedback.get("note") or ""
     marks = feedback.get("marks") or []
     if task:
@@ -608,13 +608,14 @@ def compose_feedback(feedback: dict[str, Any], task: dict[str, Any] | None) -> s
         tid = task["id"] if task else None
         lines.append(f'\n<gusset-markup{f" task={json.dumps(tid)}" if tid else ""}>')
         lines.append("I drew on the view; view_markup" + (f'(task="{tid}")' if tid else "()") +
-                     " shows the picture. Each mark, its note and what lies under it (faces in the component's "
-                     "own coordinates, point in world coordinates):")
+                     " shows the picture. My message names the regions by number. Each region, its kind and what "
+                     "lies under it (faces in the component's own coordinates, point in world coordinates):")
         for m in marks:
             under = [_ref_brief(r) for r in m.get("refs", [])]
-            lines.append(f"{m['label']} ({m['kind']}): {json.dumps(m.get('note') or '')} -> "
+            name = f"Region {m['label']}" if str(m["label"]).isdigit() else m["label"]  # older tasks: lettered marks
+            lines.append(f"{name} ({m['kind']})" + (f": {json.dumps(m['note'])}" if m.get("note") else "") + " -> "
                          + (json.dumps(under) if under else "nothing of the model under it"))
         lines.append("</gusset-markup>")
         if task:
-            lines.append("In propose_task, give the mark's letter (mark) on the change that answers it.")
+            lines.append("In propose_task, give the region's number (mark) on the change that answers it.")
     return "\n".join(lines) + (task_note(task) if task else "")

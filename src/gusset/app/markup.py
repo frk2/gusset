@@ -1,17 +1,17 @@
 """Mark up: a pen that draws freehand in the live viewport.
 
-Mark up (the main toolbar, a task's Change, the diff bar) turns the viewport's left drag into a pen: a thin line of
+Mark up (the main toolbar, the diff bar) turns the viewport's left drag into a pen: a thin line of
 solid ink with round ends. OCCT draws each line itself in its 2D overlay layer, over the model as it is shown (Qt
-cannot paint over the OCCT window; the diff's callouts are drawn the same way). Each line is a mark, lettered A, B, …
-A line that closes on itself is a loop, drawn around what it marks. The view holds still once there is a mark, so the
-marks stay over what they mark. Send picks what lies under each line, and inside each loop, in that same view
-(``ViewerCore.pick_refs``), renders the view with the marks for the agent's picture, and clears them.
+cannot paint over the OCCT window; the diff's callouts are drawn the same way). Each line is a region, numbered 1, 2, …
+in drawing order. A line that closes on itself is a loop, drawn around what it marks. The view holds still once there
+is a region, so the regions stay over what they mark. A pill in the agent chat names the regions; the chat's Send
+picks what lies under each line, and inside each loop, in that same view (``ViewerCore.pick_refs``), renders the view
+with the regions for the agent's picture, and clears them.
 """
 
 from __future__ import annotations
 
 import math
-import string
 from itertools import pairwise
 from typing import Any
 
@@ -32,11 +32,11 @@ from OCP.Graphic3d import (
     Graphic3d_ZLayerId_TopOSD,
 )
 from OCP.Quantity import Quantity_ColorRGBA
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QToolButton, QWidget
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QWidget
 
 from .diff_callouts import FONT, _ink
-from .theme import ACCENT, ACCENT_TINT, MUTE, ON_ACCENT, PEN, PEN_TEXT
+from .theme import ACCENT, ACCENT_TINT, MUTE, PEN, PEN_TEXT
 
 WIDTH = 3.0  # the pen's line in logical pixels
 MIN_STEP = 2.0  # a line keeps a point once the cursor moved this far (logical pixels)
@@ -188,8 +188,12 @@ class MarkupOverlay:
         self.structure = None
 
     def next_label(self) -> str:
+        """The next region's number, in drawing order: 1, 2, …"""
         used = {m["label"] for m in self.marks}
-        return next(c for c in string.ascii_uppercase + string.ascii_lowercase if c not in used)
+        return next(str(n) for n in range(1, len(self.marks) + 2) if str(n) not in used)
+
+    def labels(self) -> list[str]:
+        return [m["label"] for m in self.marks]
 
     # ---------------------------------------------------------------- strokes
     def begin(self, x: float, y: float) -> None:
@@ -247,7 +251,7 @@ class MarkupOverlay:
         _add_triangles(ink, [t for points in strokes for t in stroke_triangles(smooth(points), half)])
         if self.marks:
             r = 9 * self.scale
-            badges = ink
+            badges = ink  # a disc behind each region's number, in the pen's ink
             for m in self.marks:
                 cx, cy = self._badge_at(m, half + r)
                 ring = [(cx + r * math.cos(a * math.pi / 8), cy + r * math.sin(a * math.pi / 8)) for a in range(16)]
@@ -269,7 +273,7 @@ class MarkupOverlay:
 
     @staticmethod
     def _badge_at(mark: dict[str, Any], off: float) -> tuple[float, float]:
-        """The letter's spot: just before the stroke's start, away from where it heads."""
+        """The number's spot: just before the stroke's start, away from where it heads."""
         pts = mark["points"]
         x0, y0 = pts[0]
         far = next((p for p in pts if math.hypot(p[0] - x0, p[1] - y0) > off), pts[-1])
@@ -287,9 +291,9 @@ class MarkupOverlay:
 
 
 class MarkupBar(QFrame):
-    """Shown while Mark up is on: what to do, the note, Undo and Clear for the marks, Cancel and Send."""
+    """Shown while Mark up is on: what to do, and Undo, Clear and Cancel for the regions. What to change is written in
+    the agent chat, where a pill names the regions; its Send sends them."""
 
-    sendRequested = Signal()
     cancelled = Signal()
     undoRequested = Signal()
     clearRequested = Signal()
@@ -307,50 +311,44 @@ class MarkupBar(QFrame):
         layout.addWidget(self.title)
         self.hint = QLabel(objectName="markupHint")
         self.hint.setStyleSheet(f"color:{MUTE}")
-        layout.addWidget(self.hint)
-        self.note = QLineEdit(objectName="markupNote")
-        self.note.setPlaceholderText("What should change? (A, B… name the marks)")
-        self.note.setMinimumWidth(140)
-        self.note.returnPressed.connect(self.sendRequested.emit)
-        layout.addWidget(self.note, 1)
+        # the hint never widens the bar (a longer text would squeeze the docks and move the viewport mid-drag)
+        self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.hint.setMinimumWidth(0)
+        layout.addWidget(self.hint, 1)
         self.undo = QToolButton(text="Undo", objectName="markupUndo")
-        self.undo.setToolTip("Remove the last mark")
+        self.undo.setToolTip("Remove the last region")
         self.undo.clicked.connect(self.undoRequested.emit)
         layout.addWidget(self.undo)
         self.clear = QToolButton(text="Clear", objectName="markupClear")
-        self.clear.setToolTip("Remove every mark; the view can move again")
+        self.clear.setToolTip("Remove every region; the view can move again")
         self.clear.clicked.connect(self.clearRequested.emit)
         layout.addWidget(self.clear)
         cancel = QToolButton(text="Cancel", objectName="markupCancel")
         cancel.setToolTip("Leave Mark up without sending (Esc)")
         cancel.clicked.connect(self.cancelled.emit)
         layout.addWidget(cancel)
-        self.send = QPushButton("Send to agent", objectName="markupSend")
-        self.send.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; "
-                                "border-radius:5px; padding:3px 14px; font-weight:600; }")
-        self.send.clicked.connect(self.sendRequested.emit)
-        layout.addWidget(self.send)
-        for b in (self.undo, self.clear, cancel, self.send):
-            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)  # the note gives way, not the buttons
+        for b in (self.undo, self.clear, cancel):
+            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.set_target(None)
         self.set_count(0)
 
     def start(self, task_id: str | None) -> None:
-        self.title.setText(f"Changes to {task_id}" if task_id else "Mark up")
-        self.send.setToolTip(f"Send the marks and the note to {task_id}'s agent: it revises the task" if task_id
-                             else "Send the marks and the note to the agent as a new request")
-        self.note.clear()
+        self.set_target(task_id)
         self.set_count(0)
         self.show()
-        self.note.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def set_target(self, task_id: str | None) -> None:
+        """Who the regions go to: the shown task's agent, or the main agent as a new request."""
+        self.title.setText(f"Changes to {task_id}" if task_id else "Mark up")
 
     def set_count(self, n: int, problem: str = "") -> None:
         if problem:
             self.hint.setText(problem)
         elif n:
-            self.hint.setText(f"{n} mark{'s' if n > 1 else ''} · view held")
+            self.hint.setText(f"{n} region{'s' if n > 1 else ''} · view held · say what to change in the chat")
         else:
-            self.hint.setText("Drag on the model to draw")
-        self.hint.setToolTip("While there are marks the view holds still, so they stay over what they mark; Clear "
+            self.hint.setText("Drag on the model to draw, then say what to change in the chat")
+        self.hint.setToolTip("While there are regions the view holds still, so they stay over what they mark; Clear "
                              "lets it move again" if n else "Draw a line along what you mean, or a loop around it")
         self.undo.setEnabled(n > 0)
         self.clear.setEnabled(n > 0)

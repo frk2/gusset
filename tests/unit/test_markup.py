@@ -94,3 +94,31 @@ def test_a_loop_picks_inside_it_first_from_its_middle():
     assert len(inside_points(_circle(500, 500, 400), step=10)) <= 200
     # a pen line picks only along itself
     assert sample_points({"kind": "pen", "points": mark["points"]}, step=10)[0] == (250, 150)
+
+
+def test_regions_are_numbered_in_drawing_order():
+    from gusset.app.markup import MarkupOverlay
+
+    overlay = MarkupOverlay(manager=None)
+    assert overlay.next_label() == "1"
+    overlay.marks = [{"label": "1"}, {"label": "2"}]
+    assert overlay.next_label() == "3" and overlay.labels() == ["1", "2"]
+    overlay.marks.pop()  # Undo: the next region takes the number again
+    assert overlay.next_label() == "2"
+
+
+def test_the_agent_reads_regions_by_number():
+    from gusset.agent.prompt import compose_feedback
+    from gusset.app.agent_panel import markup_label
+
+    assert markup_label(["1"]) == "Markup region 1" and markup_label(["1", "2"]) == "Markup regions 1, 2"
+    ref = {"component": "bracket", "topology": "face", "index": 8, "point": [0.0, 1.0, 2.0]}
+    msg = compose_feedback({"note": "Make 2 bigger", "marks": [
+        {"label": "1", "kind": "pen", "refs": [ref], "note": ""},
+        {"label": "2", "kind": "loop", "refs": []},
+    ]}, None)
+    assert msg.startswith("Look at what I marked on the view. Make 2 bigger")
+    assert 'Region 1 (pen) -> [{"component": "bracket"' in msg
+    assert "Region 2 (loop) -> nothing of the model under it" in msg
+    old = compose_feedback({"note": "", "marks": [{"label": "A", "kind": "circle", "note": "here", "refs": []}]}, None)
+    assert 'A (circle): "here" -> nothing' in old  # an older task's lettered mark with its own note

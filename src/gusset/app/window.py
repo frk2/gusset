@@ -2495,6 +2495,8 @@ class MainWindow(QMainWindow):
         task_id = task_id or self.shortcut_task()
         if self.viewer.core is None or (self.task_session(task_id) if task_id else self.session).busy:
             self._check_markup(False)
+            if self.viewer.core is not None:
+                self.statusBar().showMessage("The agent is working; mark up when its turn ends", 6000)
             return False
         if self.viewer.core.dimension_mode:
             self.dimension_button.click()  # off: Mark up takes the viewport's clicks

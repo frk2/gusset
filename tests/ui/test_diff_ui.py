@@ -209,7 +209,7 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     w.task_action("markup", "T-1/bracket")
     assert w.diff is not None and w.diff["task"] == "T-1"
     qtbot.waitUntil(lambda: w.markup_bar.isVisible() and core.markup_mode, timeout=10000)
-    x, y = w.viewer.point_to_widget("bracket", (0, 0, 18))
+    x, y = w.viewer.point_to_widget("bracket", (0, 0, 18)).toTuple()
     w.viewer.stroke_at([(x - 25 + 5 * i, y + 3 * (i % 2)) for i in range(11)])
     w.markup_bar.note.setText("Room for the nut.")
     capture_window(w, w.viewer, evidence_dir / "diff-markup.png")

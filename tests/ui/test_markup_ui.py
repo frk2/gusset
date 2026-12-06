@@ -19,6 +19,13 @@ def _eye(core):
     return round(e.X(), 6), round(e.Y(), 6), round(e.Z(), 6)
 
 
+def _screen(w, path):
+    """What the X server shows of the window: the viewport as OCCT drew it on screen, not a render of it."""
+    QApplication.processEvents()
+    geo = w.frameGeometry()
+    w.screen().grabWindow(0, geo.x(), geo.y(), geo.width(), geo.height()).save(str(path))
+
+
 def _drag(qtbot, viewer, points):
     """A real left drag across the viewport (logical pixels)."""
     qtbot.mousePress(viewer, Qt.MouseButton.LeftButton, pos=QPoint(*points[0]))
@@ -44,6 +51,8 @@ def test_markup_highlights_in_the_viewport(qtbot, demo_project, fake_cli, eviden
     assert w.markup_button not in w.view_bar.findChildren(type(w.markup_button))
     w.viewer.select_body("bracket")
     qtbot.waitUntil(w.act_versions.isEnabled, timeout=5000)
+    w.resize(1480, 900)
+    capture_window(w, w.viewer, evidence_dir / "markup-1-toolbar.png")
 
     # M turns the highlighter on in the viewport itself: no dialog opens
     w.activateWindow()
@@ -54,6 +63,7 @@ def test_markup_highlights_in_the_viewport(qtbot, demo_project, fake_cli, eviden
     assert w.viewer.cursor().shape() == Qt.CursorShape.CrossCursor
     assert not [d for d in QApplication.topLevelWidgets() if isinstance(d, QDialog) and d.isVisible()]
     assert "Drag on the model to highlight" in w.markup_bar.hint.text() and not w.markup_bar.undo.isEnabled()
+    capture_window(w, w.viewer, evidence_dir / "markup-2-on.png")
 
     # a real drag draws a highlighter stroke, lettered A, in the 2D overlay over the model
     eye = _eye(core)
@@ -75,7 +85,9 @@ def test_markup_highlights_in_the_viewport(qtbot, demo_project, fake_cli, eviden
     qtbot.mouseMove(w.viewer, QPoint(x + 80, y + 40))
     qtbot.mouseRelease(w.viewer, Qt.MouseButton.RightButton, pos=QPoint(x + 80, y + 40))
     assert _eye(core) == eye
+    w.markup_bar.note.setText("A: make this hole bigger; B: round this edge")
     capture_window(w, w.viewer, evidence_dir / "markup-in-viewport.png")
+    _screen(w, evidence_dir / "markup-in-viewport-screen.png")
     # the strokes are in the picture the agent gets
     png, _ratio = w.viewer.frame_png()
     frame = QImage.fromData(png, "PNG")
@@ -114,10 +126,12 @@ def test_markup_highlights_in_the_viewport(qtbot, demo_project, fake_cli, eviden
     x, y = w.viewer.point_to_widget("bracket", (0, 0, 18)).toTuple()
     w.viewer.stroke_at([(x - 30 + 5 * i, y + (i % 2)) for i in range(13)])
     w.markup_bar.note.setText("Make this hole bigger")
+    capture_window(w, w.viewer, evidence_dir / "markup-3-before-send.png")
     qtbot.keyClick(w.markup_bar.note, Qt.Key.Key_Return)
     assert not core.markup_mode and not w.markup_bar.isVisible() and not w.act_markup.isChecked()
     wait_agents(qtbot, w, 120000)
     prompt = read_log(fake_cli)[-1]["prompt"]
     assert prompt.startswith("Look at what I marked on the view. Make this hole bigger") and "<gusset-markup>" in prompt
     assert 'A (highlight): "" -> [' in prompt and "bracket" in prompt.split("A (highlight)")[1]
+    capture_window(w, w.viewer, evidence_dir / "markup-4-sent.png")
     w.close()

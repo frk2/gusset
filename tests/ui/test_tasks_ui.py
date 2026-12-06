@@ -79,7 +79,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     qtbot.mouseClick(review_buttons(w.agent.transcript)["changes"], Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: w.markup_bar.isVisible() and core.markup_mode, timeout=10000)
     assert "T-1" in w.markup_bar.title.text() and w.act_markup.isChecked()
-    x, y = w.viewer.point_to_widget("bracket", (0, 0, 18))  # the hole's centre on the wall (wall-local y = 18)
+    x, y = w.viewer.point_to_widget("bracket", (0, 0, 18)).toTuple()  # the hole's centre on the wall (wall-local y = 18)
     w.viewer.stroke_at([(x - 30 + 4 * i, y + 8 - (i % 5)) for i in range(16)])
     assert [m["label"] for m in core.markup.marks] == ["A"] and "1 mark" in w.markup_bar.hint.text()
     w.markup_bar.note.setText("The gland's nut needs more room.")

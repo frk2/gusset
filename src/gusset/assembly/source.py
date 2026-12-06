@@ -18,7 +18,7 @@ from .model import CONSTRAINT_KINDS, DIMENSION_KINDS, JOINT_TYPES
 VAR = "ASSEMBLY"
 JOINT_METHODS = (*JOINT_TYPES, "fasten")
 ANNOTATION_METHODS = ("dimension", "constrain")
-REF_FUNCS = ("face", "edge", "frame", "origin", "datum")
+REF_FUNCS = ("face", "edge", "frame", "origin", "datum", "vertex")
 JOIN_FUNCS = ("fastened", "clamped", "welded", "pressed")
 
 TEMPLATE = '''"""{title} assembly: component instances and the joints between them."""
@@ -253,6 +253,18 @@ def set_kwargs(source: str, name: str, values: dict[str, str | None]) -> str:
     return source
 
 
+def rename(source: str, name: str, new_name: str) -> str:
+    """Give a dimension or constraint statement a new name (its first argument)."""
+    s = find(source, name)
+    if s is None or s.kind != "annotation":
+        raise SourceError(f"assembly.py has no dimension or constraint named {name!r}")
+    arg = s.call.args[0]
+    starts = _offsets(source)
+    a = _abs(starts, arg.lineno, arg.col_offset, source)
+    b = _abs(starts, arg.end_lineno, arg.end_col_offset, source)
+    return source[:a] + q(new_name) + source[b:]
+
+
 # ---------------------------------------------------------------------------- formatting
 
 
@@ -296,6 +308,13 @@ def ref_code(ref: dict[str, Any]) -> str:
         return f"{'datum' if ref.get('datum') else 'frame'}({inst}, {q(ref['name'])})"
     parts = [inst, str(int(ref["index"]))]
     sig = ref.get("signature") or {}
+    if kind == "vertex":
+        if "center" in sig:
+            parts.append(f"center={py(sig['center'])}")
+        return f"vertex({', '.join(parts)})"
+    if ref.get("point"):
+        bare = {k: v for k, v in ref.items() if k not in ("point", "at")}
+        return f"point({ref_code(bare)}, {q(ref.get('at') or 'mid')})"
     order = ("type", "radius", "center", "normal", "axis") if kind == "face" else ("type", "radius", "center", "axis")
     for key in order:
         if key in sig:

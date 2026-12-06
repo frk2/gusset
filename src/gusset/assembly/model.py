@@ -53,7 +53,9 @@ __all__ = [
     "fastened",
     "frame",
     "origin",
+    "point",
     "pressed",
+    "vertex",
     "welded",
 ]
 
@@ -109,8 +111,9 @@ class Ref:
     ``kind`` is ``origin`` (the component's own origin), ``frame`` (a named frame from the
     part file's ``FRAMES`` or a library component's automatic frames), ``face`` or ``edge``
     (index in the component's own shape plus its geometric signature, the same reference the
-    viewer's selection gives). ``at`` picks the origin on an axis (``start``, ``mid``,
-    ``end``) or a point to project onto the face's plane or axis.
+    viewer's selection gives) or ``vertex`` (a corner: a point). ``at`` picks the origin on an axis (``start``,
+    ``mid``, ``end``) or a point to project onto the face's plane or axis. ``point`` makes an edge a point on it
+    (``point(edge(...), "mid")``: its ``start``, ``mid``, ``end`` or a circle's ``center``).
     """
 
     instance: str
@@ -119,6 +122,7 @@ class Ref:
     name: str | None = None
     signature: dict[str, Any] = field(default_factory=dict)
     at: str | tuple[float, float, float] | None = None
+    point: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"instance": self.instance, "kind": self.kind}
@@ -130,6 +134,8 @@ class Ref:
             out["signature"] = dict(self.signature)
         if self.at is not None:
             out["at"] = self.at if isinstance(self.at, str) else list(self.at)
+        if self.point:
+            out["point"] = True
         return out
 
     @property
@@ -138,6 +144,8 @@ class Ref:
             return self.instance
         if self.kind == "frame":
             return f"{self.instance}/frame/{self.name}"
+        if self.point:
+            return f"{self.instance}/{self.kind}/{self.index}/{self.at or 'mid'}"
         return f"{self.instance}/{self.kind}/{self.index}"
 
     def label(self) -> str:
@@ -145,7 +153,12 @@ class Ref:
             return f"{self.instance} (origin)"
         if self.kind == "frame":
             return f"{self.instance} · {self.name}"
+        if self.kind == "vertex":
+            return f"{self.instance} · vertex {self.index}"
         kind = self.signature.get("type", "")
+        if self.point:
+            where = {"mid": "midpoint", "center": "centre", "start": "start", "end": "end"}.get(self.at or "mid", "point")
+            return f"{self.instance} · {where} of edge {self.index}"
         return f"{self.instance} · {self.kind} {self.index}" + (f" ({kind})" if kind else "")
 
 
@@ -201,6 +214,26 @@ def edge(component: Any, index: int, *, type: str | None = None, center=None, ra
     axis along it."""
     return _sub("edge", component, index, at, {"type": type, "center": center, "radius": radius,
                                                 "axis": axis, "length": length})
+
+
+def vertex(component: Any, index: int, *, center=None) -> Ref:
+    """A vertex (corner) of a component instance: a point. ``center`` (where it is) re-finds it when a rebuild
+    renumbers the vertices."""
+    ref = _sub("vertex", component, index, None, {"center": center})
+    return Ref(ref.instance, "vertex", index=ref.index, signature={"type": "vertex", **ref.signature})
+
+
+POINT_AT = ("start", "mid", "end", "center")
+
+
+def point(ref: Any, at: str = "mid") -> Ref:
+    """A point on an edge, for dimensions and constraints: ``point(edge("arm", 5, ...), "mid")`` is the edge's
+    midpoint, ``"start"`` and ``"end"`` its ends, ``"center"`` a circle's or arc's centre."""
+    if not (isinstance(ref, Ref) and ref.kind == "edge"):
+        raise AssemblyError(f"point(): the first argument must be edge(component, index, ...), got {_describe(ref)}")
+    if at not in POINT_AT:
+        raise AssemblyError(f"point(): at must be one of {', '.join(POINT_AT)}, got {at!r}")
+    return Ref(ref.instance, "edge", index=ref.index, signature=dict(ref.signature), at=at, point=True)
 
 
 def frame(component: Any, name: str | None = None) -> Ref:
@@ -635,5 +668,6 @@ def _refs_error(where: str, refs: tuple[Any, ...]) -> str | None:
     for i, ref in enumerate(refs):
         if not isinstance(ref, Ref):
             return (f"{where}: ref {i + 1} is {_describe(ref)}; use datum(component, name), frame(component, name), "
-                    "face(component, index, ...), edge(component, index, ...) or origin(component)")
+                    "face(component, index, ...), edge(component, index, ...), vertex(component, index, ...), "
+                    "point(edge(...), \"mid\") or origin(component)")
     return None

@@ -25,70 +25,19 @@ from OCP.TopAbs import TopAbs_FACE
 from OCP.TopoDS import TopoDS
 
 from . import pose
-from .frames import FrameError, edge_frame, face_frame, find
+from .frames import FrameError, find, ref_frame
+from .measure import MeasureError as _Fail
+from .measure import _add, _cross, _dot, _line_angle, _mul, _unit, angle, distance, relation
 from .model import Assembly, Constraint, Dimension, Ref
 
 RULE = "assembly.constraint"
 SYMBOLS = {"parallel": "∥", "perpendicular": "⊥", "coaxial": "◎", "coincident": "≡"}
 
 
-class _Fail(ValueError):
-    pass
-
-
 def tolerances() -> dict[str, float]:
     from ..processes import data
 
     return {k: float(v) for k, v in data.load("annotations")["tolerance"].items()}
-
-
-# ------------------------------------------------------------------------------------------ vectors
-def _sub(a, b) -> list[float]:
-    return [x - y for x, y in zip(a, b, strict=True)]
-
-
-def _add(a, b) -> list[float]:
-    return [x + y for x, y in zip(a, b, strict=True)]
-
-
-def _mul(a, k: float) -> list[float]:
-    return [x * k for x in a]
-
-
-def _dot(a, b) -> float:
-    return sum(x * y for x, y in zip(a, b, strict=True))
-
-
-def _cross(a, b) -> list[float]:
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-
-
-def _len(a) -> float:
-    return math.sqrt(_dot(a, a))
-
-
-def _unit(a) -> list[float]:
-    n = _len(a)
-    return _mul(a, 1.0 / n) if n > 1e-15 else [0.0, 0.0, 1.0]
-
-
-def _angle(a, b) -> float:
-    """Degrees between two directions, 0..180."""
-    return math.degrees(math.acos(max(-1.0, min(1.0, _dot(_unit(a), _unit(b))))))
-
-
-def _line_angle(a, b) -> float:
-    """Degrees between two lines (unsigned directions), 0..90."""
-    t = _angle(a, b)
-    return min(t, 180.0 - t)
-
-
-def _foot_on_line(p, o, d) -> list[float]:
-    return _add(o, _mul(d, _dot(_sub(p, o), d)))
-
-
-def _foot_on_plane(p, o, n) -> list[float]:
-    return _sub(p, _mul(n, _dot(_sub(p, o), n)))
 
 
 # ----------------------------------------------------------------------------------------- elements
@@ -166,10 +115,10 @@ def element(ref: Ref, sources: dict[str, Any], asm: Assembly, placements: dict[s
             notes.append({"ref": ref.id, "to": found["index"], "distance": found.get("distance")})
         try:
             at = ref.at if ref.at is not None else "mid"
-            fr = (face_frame if ref.kind == "face" else edge_frame)(found["shape"], at)
+            fr = ref_frame(found["shape"], ref.kind, at, ref.point)
         except FrameError as exc:
             raise _Fail(f"{ref.instance} {ref.kind} {ref.index}: {exc}") from exc
-        radius = _radius(found["shape"])
+        radius = None if ref.kind == "vertex" or ref.point else _radius(found["shape"])
     world = pose.trsf_frame(pose.mul(trsf, pose.frame_trsf(fr)), fr.get("kind", "frame"))
     kind = fr.get("kind", "frame")
     kind = "point" if kind == "frame" else kind
@@ -177,56 +126,6 @@ def element(ref: Ref, sources: dict[str, Any], asm: Assembly, placements: dict[s
 
 
 # ------------------------------------------------------------------------------------- measurement
-def distance(a: Element, b: Element, parallel_deg: float) -> tuple[float, list[float], list[float], str | None]:
-    """The distance between two elements and the two points it runs between (on a and on b). The last value is a
-    note when the distance is a nearest approach (axes that are not parallel)."""
-    kinds = (a.kind, b.kind)
-    if kinds == ("point", "point"):
-        return _len(_sub(b.p, a.p)), a.p, b.p, None
-    if "point" in kinds:
-        pt, other, flip = (a, b, False) if a.kind == "point" else (b, a, True)
-        foot = _foot_on_line(pt.p, other.p, other.d) if other.kind == "axis" else _foot_on_plane(pt.p, other.p, other.d)
-        pa, pb = (foot, pt.p) if flip else (pt.p, foot)
-        return _len(_sub(pb, pa)), pa, pb, None
-    if kinds == ("axis", "axis"):
-        if _line_angle(a.d, b.d) <= parallel_deg:
-            foot = _foot_on_line(a.p, b.p, b.d)
-            return _len(_sub(foot, a.p)), a.p, foot, None
-        n = _cross(a.d, b.d)
-        w = _sub(a.p, b.p)
-        # nearest points of two skew lines
-        aa, bb, ab = _dot(a.d, a.d), _dot(b.d, b.d), _dot(a.d, b.d)
-        da, db = _dot(a.d, w), _dot(b.d, w)
-        den = aa * bb - ab * ab
-        s = (ab * db - bb * da) / den
-        t = (aa * db - ab * da) / den
-        pa, pb = _add(a.p, _mul(a.d, s)), _add(b.p, _mul(b.d, t))
-        return abs(_dot(w, _unit(n))), pa, pb, "nearest approach: the axes are not parallel"
-    if kinds in (("axis", "plane"), ("plane", "axis")):
-        ax, pl = (a, b) if a.kind == "axis" else (b, a)
-        if abs(90.0 - _line_angle(ax.d, pl.d)) > parallel_deg:
-            raise _Fail(f"{ax.label} crosses {pl.label} (not parallel to it): there is no distance between them")
-        foot = _foot_on_plane(ax.p, pl.p, pl.d)
-        pa, pb = (ax.p, foot) if a is ax else (foot, ax.p)
-        return _len(_sub(foot, ax.p)), pa, pb, None
-    if _line_angle(a.d, b.d) > parallel_deg:
-        raise _Fail(f"{a.label} and {b.label} are not parallel planes: there is no distance between them")
-    foot = _foot_on_plane(a.p, b.p, b.d)
-    return _len(_sub(foot, a.p)), a.p, foot, None
-
-
-def angle(a: Element, b: Element) -> float:
-    """Degrees between two axes (0..90), two planes (between their normals, 0..180) or an axis and a plane
-    (0..90)."""
-    if "point" in (a.kind, b.kind):
-        raise _Fail("an angle is between two axes or planes, not a point")
-    if a.kind == "plane" and b.kind == "plane":
-        return _angle(a.d, b.d)
-    if a.kind == "axis" and b.kind == "axis":
-        return _line_angle(a.d, b.d)
-    return 90.0 - _line_angle(a.d, b.d)
-
-
 def _fmt(v: float, unit: str) -> str:
     text = f"{v:.2f}".rstrip("0").rstrip(".") if abs(v - round(v, 1)) > 1e-9 else f"{v:.1f}"
     return f"{text}°" if unit == "deg" else text
@@ -316,38 +215,9 @@ def check_constraint(con: Constraint, sources, asm, placements, tol: dict[str, f
         a = element(con.a, sources, asm, placements)
         b = element(con.b, sources, asm, placements)
         out["anchors"] = [a.anchor(a.p), b.anchor(b.p)]
-        deg = mm = None
-        kinds = {a.kind, b.kind}
-        if con.kind in ("parallel", "perpendicular"):
-            if "point" in kinds:
-                raise _Fail(f"{con.kind} relates axes and planes, not a point")
-            lines = _line_angle(a.d, b.d)
-            mixed = a.kind != b.kind  # an axis and a plane: parallel when the axis is square to the normal
-            want_parallel = (con.kind == "parallel") != mixed
-            deg = lines if want_parallel else 90.0 - lines
-        elif con.kind == "coaxial":
-            if a.kind != "axis" or b.kind not in ("axis", "point"):
-                raise _Fail("coaxial needs two axes (or an axis and a point, such as a sphere's centre)")
-            if b.kind == "axis":
-                deg = _line_angle(a.d, b.d)
-            mm = max(_len(_sub(b.p, _foot_on_line(b.p, a.p, a.d))),
-                     _len(_sub(a.p, _foot_on_line(a.p, b.p, b.d))) if b.kind == "axis" else 0.0)
-            out["anchors"] = [a.anchor(a.p), b.anchor(_foot_on_line(a.p, b.p, b.d) if b.kind == "axis" else b.p)]
-        else:  # coincident
-            if a.kind == "point" or b.kind == "point":
-                mm, pa, pb, _ = distance(a, b, tol["parallel"]) if kinds != {"point"} else (
-                    _len(_sub(b.p, a.p)), a.p, b.p, None)
-                out["anchors"] = [a.anchor(pa), b.anchor(pb)]
-            elif kinds == {"axis"}:
-                deg = _line_angle(a.d, b.d)
-                mm = _len(_sub(b.p, _foot_on_line(b.p, a.p, a.d)))
-            elif kinds == {"plane"}:
-                deg = _line_angle(a.d, b.d)
-                mm = abs(_dot(_sub(b.p, a.p), a.d))
-            else:  # an axis in a plane
-                ax, pl = (a, b) if a.kind == "axis" else (b, a)
-                deg = 90.0 - _line_angle(ax.d, pl.d)
-                mm = abs(_dot(_sub(ax.p, pl.p), pl.d))
+        deg, mm, anchors = relation(con.kind, a, b, tol["parallel"])
+        if anchors is not None:
+            out["anchors"] = [a.anchor(anchors[0]), b.anchor(anchors[1])]
     except _Fail as exc:
         out.update(status="error", error=f"constraint {con.name!r}: {exc}")
         return out

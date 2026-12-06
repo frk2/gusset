@@ -24,11 +24,11 @@ workspace Scratchpad "Gusset — design & mockups".
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
 | Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP, Fabworks, Digital Metal or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
-| No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". |
+| No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". Dimensions and constraints the user adds with the Dimension tool are direct too (they never change geometry); only a driving dimension's new value goes to the agent (decided with Faraz on 2026-12-05, "Dimensions by hand"). |
 | Scratchpads | Every agent conversation has at most one **scratchpad**: a 3D model in the viewport with points of interest, which the agent explains in its own conversation with links that glide the camera there (an HTML page beside the model was tried and dropped as clutter). For research, proposals and comparisons that fit nowhere else. A proposal is the agent's own tool calls run on a scratch copy, held to Gusset's rules (process, maker, material, joined). Decided with Faraz on 2026-12-04; see "Scratchpads". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
-| Datums, dimensions, constraints | Design intent is drawn in the viewport at all times: **datums** (a part's `DATUMS`, a component's `[datums]`: a swing arm's pivot and axle axes) as cyan chain lines, dashed planes and crosses with name tags; **dimensions** and **constraints** (`ASSEMBLY.dimension`, `ASSEMBLY.constrain` in assembly.py) as drawing-style dimension lines and ∥ ⊥ ◎ ≡ badges, measured by the kernel on every solve. A target or constraint that no longer holds is an error (`assembly.constraint`) that blocks a task. The agent adds them (`add_dimension`, `add_constraint`, `component_frames(datums=)`) when it creates or imports a part, named for the part's intent once the user confirms it (three guesses), generic (axis_1) until then. Drawn by OCCT in the scene (not a Qt overlay), so render_view and report pictures match the screen. Decided with Faraz on 2026-12-05; see "Datums, dimensions and constraints". |
+| Datums, dimensions, constraints | Design intent is drawn in the viewport at all times: **datums** (a part's `DATUMS`, a component's `[datums]`: a swing arm's pivot and axle axes) as cyan chain lines, dashed planes and crosses with name tags; **dimensions** and **constraints** (`ASSEMBLY.dimension`, `ASSEMBLY.constrain` in assembly.py) as drawing-style dimension lines and ∥ ⊥ ◎ ≡ badges, measured by the kernel on every solve. A target or constraint that no longer holds is an error (`assembly.constraint`) that blocks a task. The agent adds them (`add_dimension`, `add_constraint`, `component_frames(datums=)`) when it creates or imports a part, named for the part's intent once the user confirms it (three guesses), generic (axis_1) until then. Drawn by OCCT in the scene (not a Qt overlay), so render_view and report pictures match the screen. The user adds them too, with the **Dimension** tool: hover snaps to vertices, midpoints, centres and axes; a dimension is **driving** (a target every model change must keep) or **variable** (display only). Decided with Faraz on 2026-12-05; see "Datums, dimensions and constraints" and "Dimensions by hand". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
 | License | GPL-3.0-or-later (decided 2026-11-29 with the gmsh question): releases bundle gmsh (GPL-2.0-or-later) and carry their source. See `docs/licenses.md`. |
 
@@ -435,6 +435,46 @@ at all times (the view bar's **Dimensions** toggle, Ctrl+Shift+D, hides them; re
   plane_1, distance_1) and asks what the part is for with three guesses of its own, each with the names it
   implies; the user's answer renames the datums and everything that uses them, and without one the generic names
   stay. Decided with Faraz on 2026-12-05.
+
+### Dimensions by hand
+
+The user adds dimensions and constraints in the viewport (`app/dimension_tool.py`). Decided with Faraz on
+2026-12-05 (Scratchpad mockup "Manual dimensions and constraints"): adding, removing, renaming and Driving ↔
+Variable act directly, and only a driving dimension's new value goes to the agent; "maintained by model changes"
+means a driving dimension is a locked target (not a solver that moves components).
+
+- **The tool.** The view bar's **⟷ Dimension** (D) turns it on: faces and edges are pickable and the cursor
+  snaps, with a yellow marker, to what it is near on the face or edge under it: a **vertex** (a square), an edge's
+  **midpoint** (a triangle), a circle's or arc's **centre** (a circle with a cross), a cylinder's or circle's
+  **axis** (a chain line along it), else the face or edge itself; an axis or point **datum** near the cursor wins
+  over a plain face or edge, and a row of the model tree's DIMENSIONS section picks any datum (planes too). Markers
+  keep their size on screen and sit on the topmost layer, never pickable.
+- **Picks.** The first pick stays in the accent colour. One round face or edge offers its **diameter**; two picks
+  offer a **distance** (point, axis or plane to any; parallel axes and planes their spacing) or, for axes and
+  planes that are not parallel, an **angle** (`assembly/measure.py`, the kernel's own math, so the bar's value is the
+  one the kernel will measure), drawn as a dashed preview line with its value. The **Dimension bar** shows the
+  picks, the value, **Driving / Variable** (Driving by default, its value the measured one), the tolerance (blank:
+  `data/annotations.toml`), the name (`distance_1`, `angle_1`, `diameter_1`) and **Add**, and a chip for each
+  constraint that holds between the two picks now (∥ ⊥ ◎ ≡). A third pick starts over.
+- **Refs.** A vertex is `vertex("arm", 7, center=(...))` (`"arm/vertex/7"`), a point on an edge
+  `point(edge("arm", 5, ...), "mid")` (`"arm/edge/5/mid"`: `start`, `mid`, `end` or `center`), both points;
+  a face or edge as before. Each carries its signature, so a rebuild that renumbers the shape re-finds it; when
+  the face or edge moved (the change the dimension asked for) or a cut shifted its centre, it is the one alike in
+  type and size, or the nearest of several by a wide margin (`frames.NEAREST_RATIO`: a tube's straights share one
+  bore), else it is lost and the dimension is an error.
+- **Direct.** Add calls `add_dimension` or `add_constraint` in the user's project, one undoable step, no agent.
+  A right-click on a dimension's tag in the viewport, or on its row in the model tree, opens its menu: **Make
+  driving (hold <measured>)**, **Make variable (display only)** (`set_dimension`), **Rename…**
+  (`rename_annotation`), **Remove** (`remove`); on a constraint Rename and Remove. A variable dimension is drawn
+  in brackets and listed as "variable". Esc in the viewport clears the picks (it leaves a diff or the scratchpad
+  first).
+- **Edit value…** of a driving dimension is a UI shortcut (`set_dimension(name, value)`): the new value is an
+  `assembly.constraint` error until the model holds it, so the agent changes the parts or joints that set it in
+  the same task, which the user reviews.
+- **Maintained.** A driving dimension is a target: it re-attaches to its faces, edges, vertices and points as parts
+  rebuild, every solve measures it, and a change that breaks it blocks its task (`assembly.constraint`). The
+  gusset-task skill tells the agent to keep every driving dimension when it changes the model, and never to make one
+  variable or change its value unless asked.
 
 `examples/swingarm` is a bent-tube swing arm with pivot, axle and centre-plane datums, a 420 ±0.5 mm
 pivot-to-axle dimension and the axle held parallel and coaxial; `examples/assembly_problems` fires
@@ -1248,6 +1288,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 | Use <maker> (Manufacturers tab) | "Make bracket with RMFG" | `set_maker(part, maker)` |
 | Use on a part card's option | "Use option A for frame: Round the sharp corners" | `use_part_option(part, option)` |
 | A material chip on the ready card | "Make cut_plate from 6061-T6" | `set_material(part, material)` |
+| Edit value… on a driving dimension (model tree) | "Set pivot_to_axle to 430 mm: change the model so it holds" | `set_dimension(name, value)`, then the model change that holds it |
 
 - **The message** (`compose_shortcut` in `agent/prompt.py`): the first line says what the user chose and
   titles the task; a `<gusset-shortcut>` block gives the exact call, `{"shortcut", "tool", "args"}`; then the

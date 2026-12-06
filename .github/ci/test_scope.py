@@ -156,8 +156,8 @@ class GitEventTest(unittest.TestCase):
         self.commit("src/gusset/app/viewer.py")
         self.assertEqual(self.pr(), PR_SHARED)
         self.assertEqual(self.ui_targets, dict.fromkeys(
-            VERIFY_RUNNERS, "test_diff_ui.py,test_gl_contexts.py,test_hover.py,test_render_view_screen.py,"
-            "test_view_glide.py,test_window.py"))
+            VERIFY_RUNNERS, "test_annotations_ui.py,test_diff_ui.py,test_dimension_tool_ui.py,test_gl_contexts.py,"
+            "test_hover.py,test_render_view_screen.py,test_view_glide.py,test_window.py"))
         self.assertEqual(self.push(), ALL)
         self.assertEqual(self.select("push", {"ref": "refs/tags/v0.6.0"}), ALL)
 

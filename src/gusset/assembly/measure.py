@@ -1,0 +1,193 @@
+"""Measuring between points, axes and planes: pure math, no OCP, shared by the kernel (``annotations``) and the
+viewer's Dimension tool (its live value before the kernel measures the added dimension).
+
+An element is anything with ``kind`` (``point``, ``axis`` or ``plane``), ``p`` (a point on it), ``d`` (a unit
+direction: an axis' direction, a plane's normal) and ``label``, in one coordinate system.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+
+class MeasureError(ValueError):
+    """There is no such measurement between these two elements (a distance between planes that cross)."""
+
+
+# ------------------------------------------------------------------------------------------ vectors
+def _sub(a, b) -> list[float]:
+    return [x - y for x, y in zip(a, b, strict=True)]
+
+
+def _add(a, b) -> list[float]:
+    return [x + y for x, y in zip(a, b, strict=True)]
+
+
+def _mul(a, k: float) -> list[float]:
+    return [x * k for x in a]
+
+
+def _dot(a, b) -> float:
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def _cross(a, b) -> list[float]:
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def _len(a) -> float:
+    return math.sqrt(_dot(a, a))
+
+
+def _unit(a) -> list[float]:
+    n = _len(a)
+    return _mul(a, 1.0 / n) if n > 1e-15 else [0.0, 0.0, 1.0]
+
+
+def _angle(a, b) -> float:
+    """Degrees between two directions, 0..180."""
+    return math.degrees(math.acos(max(-1.0, min(1.0, _dot(_unit(a), _unit(b))))))
+
+
+def _line_angle(a, b) -> float:
+    """Degrees between two lines (unsigned directions), 0..90."""
+    t = _angle(a, b)
+    return min(t, 180.0 - t)
+
+
+def _foot_on_line(p, o, d) -> list[float]:
+    return _add(o, _mul(d, _dot(_sub(p, o), d)))
+
+
+def _foot_on_plane(p, o, n) -> list[float]:
+    return _sub(p, _mul(n, _dot(_sub(p, o), n)))
+
+
+@dataclass
+class Simple:
+    """A plain element (the viewer's picks)."""
+
+    kind: str
+    p: list[float]
+    d: list[float]
+    label: str = ""
+
+
+# ------------------------------------------------------------------------------------- measurement
+def distance(a, b, parallel_deg: float) -> tuple[float, list[float], list[float], str | None]:
+    """The distance between two elements and the two points it runs between (on a and on b). The last value is a
+    note when the distance is a nearest approach (axes that are not parallel)."""
+    kinds = (a.kind, b.kind)
+    if kinds == ("point", "point"):
+        return _len(_sub(b.p, a.p)), a.p, b.p, None
+    if "point" in kinds:
+        pt, other, flip = (a, b, False) if a.kind == "point" else (b, a, True)
+        foot = _foot_on_line(pt.p, other.p, other.d) if other.kind == "axis" else _foot_on_plane(pt.p, other.p, other.d)
+        pa, pb = (foot, pt.p) if flip else (pt.p, foot)
+        return _len(_sub(pb, pa)), pa, pb, None
+    if kinds == ("axis", "axis"):
+        if _line_angle(a.d, b.d) <= parallel_deg:
+            foot = _foot_on_line(a.p, b.p, b.d)
+            return _len(_sub(foot, a.p)), a.p, foot, None
+        n = _cross(a.d, b.d)
+        w = _sub(a.p, b.p)
+        # nearest points of two skew lines
+        aa, bb, ab = _dot(a.d, a.d), _dot(b.d, b.d), _dot(a.d, b.d)
+        da, db = _dot(a.d, w), _dot(b.d, w)
+        den = aa * bb - ab * ab
+        s = (ab * db - bb * da) / den
+        t = (aa * db - ab * da) / den
+        pa, pb = _add(a.p, _mul(a.d, s)), _add(b.p, _mul(b.d, t))
+        return abs(_dot(w, _unit(n))), pa, pb, "nearest approach: the axes are not parallel"
+    if kinds in (("axis", "plane"), ("plane", "axis")):
+        ax, pl = (a, b) if a.kind == "axis" else (b, a)
+        if abs(90.0 - _line_angle(ax.d, pl.d)) > parallel_deg:
+            raise MeasureError(f"{ax.label} crosses {pl.label} (not parallel to it): there is no distance between them")
+        foot = _foot_on_plane(ax.p, pl.p, pl.d)
+        pa, pb = (ax.p, foot) if a is ax else (foot, ax.p)
+        return _len(_sub(foot, ax.p)), pa, pb, None
+    if _line_angle(a.d, b.d) > parallel_deg:
+        raise MeasureError(f"{a.label} and {b.label} are not parallel planes: there is no distance between them")
+    foot = _foot_on_plane(a.p, b.p, b.d)
+    return _len(_sub(foot, a.p)), a.p, foot, None
+
+
+def angle(a, b) -> float:
+    """Degrees between two axes (0..90), two planes (between their normals, 0..180) or an axis and a plane
+    (0..90)."""
+    if "point" in (a.kind, b.kind):
+        raise MeasureError("an angle is between two axes or planes, not a point")
+    if a.kind == "plane" and b.kind == "plane":
+        return _angle(a.d, b.d)
+    if a.kind == "axis" and b.kind == "axis":
+        return _line_angle(a.d, b.d)
+    return 90.0 - _line_angle(a.d, b.d)
+
+
+def relation(kind: str, a, b, parallel_deg: float) -> tuple[float | None, float | None, tuple | None]:
+    """How far ``a`` and ``b`` are from the constraint ``kind`` (parallel, perpendicular, coaxial, coincident):
+    (degrees off or None, mm off or None, the two points to draw it between or None for the elements' own)."""
+    deg = mm = anchors = None
+    kinds = {a.kind, b.kind}
+    if kind in ("parallel", "perpendicular"):
+        if "point" in kinds:
+            raise MeasureError(f"{kind} relates axes and planes, not a point")
+        lines = _line_angle(a.d, b.d)
+        mixed = a.kind != b.kind  # an axis and a plane: parallel when the axis is square to the normal
+        want_parallel = (kind == "parallel") != mixed
+        deg = lines if want_parallel else 90.0 - lines
+    elif kind == "coaxial":
+        if a.kind != "axis" or b.kind not in ("axis", "point"):
+            raise MeasureError("coaxial needs two axes (or an axis and a point, such as a sphere's centre)")
+        if b.kind == "axis":
+            deg = _line_angle(a.d, b.d)
+        mm = max(_len(_sub(b.p, _foot_on_line(b.p, a.p, a.d))),
+                 _len(_sub(a.p, _foot_on_line(a.p, b.p, b.d))) if b.kind == "axis" else 0.0)
+        anchors = (a.p, _foot_on_line(a.p, b.p, b.d) if b.kind == "axis" else b.p)
+    else:  # coincident
+        if a.kind == "point" or b.kind == "point":
+            mm, pa, pb, _ = distance(a, b, parallel_deg) if kinds != {"point"} else (
+                _len(_sub(b.p, a.p)), a.p, b.p, None)
+            anchors = (pa, pb)
+        elif kinds == {"axis"}:
+            deg = _line_angle(a.d, b.d)
+            mm = _len(_sub(b.p, _foot_on_line(b.p, a.p, a.d)))
+        elif kinds == {"plane"}:
+            deg = _line_angle(a.d, b.d)
+            mm = abs(_dot(_sub(b.p, a.p), a.d))
+        else:  # an axis in a plane
+            ax, pl = (a, b) if a.kind == "axis" else (b, a)
+            deg = 90.0 - _line_angle(ax.d, pl.d)
+            mm = abs(_dot(_sub(ax.p, pl.p), pl.d))
+    return deg, mm, anchors
+
+
+def what_fits(a, b, parallel_deg: float, tol_mm: float, tol_deg: float) -> dict:
+    """What the Dimension tool offers for two picks: ``dimension`` (distance or angle) with its value, and the
+    constraints that hold between them now."""
+    out: dict = {}
+    try:
+        if "point" not in (a.kind, b.kind) and _line_angle(a.d, b.d) > parallel_deg and not (
+                {a.kind, b.kind} == {"axis", "plane"} and abs(90.0 - _line_angle(a.d, b.d)) <= parallel_deg):
+            out["dimension"] = {"kind": "angle", "value": angle(a, b), "unit": "deg"}
+        else:
+            value, pa, pb, note = distance(a, b, parallel_deg)
+            out["dimension"] = {"kind": "distance", "value": value, "unit": "mm", "points": [pa, pb],
+                                **({"note": note} if note else {})}
+    except (MeasureError, ZeroDivisionError) as exc:
+        out["error"] = str(exc)
+    held = []
+    for kind in ("parallel", "perpendicular", "coaxial", "coincident"):
+        try:
+            deg, mm, _ = relation(kind, a, b, parallel_deg)
+        except MeasureError:
+            continue
+        if (deg is None or deg <= tol_deg + 1e-9) and (mm is None or mm <= tol_mm + 1e-9):
+            held.append(kind)
+    if "coaxial" in held or "coincident" in held:
+        held = [k for k in held if k != "parallel"]  # coaxial or coincident says it already
+    if "coincident" in held and "coaxial" in held:
+        held.remove("coaxial")
+    out["constraints"] = held
+    return out

@@ -229,6 +229,8 @@ class ModelTree(QTreeWidget):
     itemActivated_ = Signal(str)  # part or component name
     instanceActivated = Signal(str)  # instance name
     jointActivated = Signal(str)  # joint name
+    annotationActivated = Signal(str)  # "datum:<instance>/<name>", "dimension:<name>" or "constraint:<name>"
+    annotationMenuRequested = Signal(str, object)  # the same key and the global position of a right-click
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -356,6 +358,8 @@ class ModelTree(QTreeWidget):
                 value += f" ≠ {d['target']:g}{unit}"
             elif status == "ok":
                 value += f" ✓ {d['target']:g} ±{d['tol']:g}"
+            elif status == "reference":
+                value = f"({value})  variable"
             head = (f'<b>{html.escape(d["name"])}</b>&nbsp;&nbsp;<span style="color:{color}; font-weight:700">'
                     f'{html.escape(value)}</span>')
             tail = d.get("error") or " → ".join(d.get("refs") or [])
@@ -376,6 +380,14 @@ class ModelTree(QTreeWidget):
     def _dim_row(self, key: str, text: str, tip: str) -> None:
         row = self._add_row(self.dims_root, key, "annotation", text, tip)
         self.dim_labels[key] = self.itemWidget(row, 0)
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt API
+        row = self.itemAt(event.pos())
+        key = row.data(0, Qt.ItemDataRole.UserRole) if row else None
+        if key and row.data(0, Qt.ItemDataRole.UserRole + 1) == "annotation":
+            self.annotationMenuRequested.emit(key, event.globalPos())
+            return
+        super().contextMenuEvent(event)
 
     def dimension_text(self, key: str) -> str:
         label = self.dim_labels.get(key)
@@ -498,6 +510,7 @@ class ModelTree(QTreeWidget):
         if not name:
             return
         if kind == "annotation":
+            self.annotationActivated.emit(name)
             return
         if kind == "instance":
             self.instanceActivated.emit(name)

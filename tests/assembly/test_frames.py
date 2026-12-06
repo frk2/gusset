@@ -73,6 +73,24 @@ def test_find_by_signature(block):
     assert find(block, "face", 999, {})["status"] == "lost"
 
 
+def test_find_takes_the_nearest_of_several_alike():
+    """Two bores of one size: a reference to one that moved (or whose centre a new cut shifted) finds it when it is by
+    far the nearest; halfway between them it is lost."""
+    from build123d import Box, Cylinder, Pos
+
+    shape = (Box(100, 20, 10) - Pos(-30, 0, 0) * Cylinder(3, 10) - Pos(30, 0, 0) * Cylinder(3, 10)).wrapped
+    holes = _faces(shape, "cylinder")
+    assert len(holes) == 2
+    (i, a), (j, b) = sorted(holes, key=lambda h: signature(h[1], "face")["center"][0])
+    sig = signature(a, "face")
+    near = dict(sig, center=[sig["center"][0] - 10, sig["center"][1], sig["center"][2]])
+    got = find(shape, "face", 999, near)
+    assert got["status"] == "moved" and got["index"] == i and got["distance"] == pytest.approx(10)
+    half = dict(sig, center=[0.0, sig["center"][1], sig["center"][2]])
+    got = find(shape, "face", 999, half)
+    assert got["status"] == "lost" and {c["index"] for c in got["candidates"]} == {i, j}
+
+
 def test_seat_frame_sits_on_the_hole_end(block):
     (_i, hole), = _faces(block, "cylinder")
     fr, seat = seat_frame(block, hole, "face")

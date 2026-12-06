@@ -14,7 +14,7 @@ Joints: ``rigid``, ``revolute``, ``linear``, ``cylindrical``, ``ball`` (build123
 ``fasten`` (a screw into a hole). They connect components only. A rigid joint says how it is
 held: ``join=fastened(screws...)``, ``clamped(parts...)``, ``welded(edge(...))`` or ``pressed()``.
 ``ASSEMBLY.dimension`` and ``ASSEMBLY.constrain`` declare dimensions and constraints between the
-components' datums, faces and edges; the viewport draws them and the solve checks them
+components' datums, faces, edges, vertices and points on edges (``vertex``, ``point``); the viewport draws them and the solve checks them
 (``annotations``). See ``model`` for the API, ``pose`` for the math, ``solve`` for the checks
 (kernel worker), ``source`` for editing the file and ``bom`` for the bill of materials.
 """
@@ -32,11 +32,13 @@ from .model import (
     fastened,
     frame,
     origin,
+    point,
     pressed,
+    vertex,
     welded,
 )
 
 ASSEMBLY_FILE = "assembly.py"
 
 __all__ = ["Assembly", "AssemblyError", "Instance", "JOINT_TYPES", "Ref", "clamped", "datum", "edge", "face",
-           "fastened", "frame", "origin", "pressed", "welded"]
+           "fastened", "frame", "origin", "point", "pressed", "vertex", "welded"]

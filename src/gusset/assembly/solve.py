@@ -22,14 +22,14 @@ from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepGProp import BRepGProp
 from OCP.collections import List_TopoDS_Shape
 from OCP.GProp import GProp_GProps
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+from OCP.TopAbs import TopAbs_FACE
 from OCP.TopLoc import TopLoc_Location
 
 from ..geometry import indexed_map
 from ..topology import edge_signature, face_signature
 from . import joins as joins_data
 from . import pose
-from .frames import FrameError, edge_frame, face_frame, find, make_frame, seat_frame
+from .frames import TOPABS, FrameError, find, make_frame, ref_frame, seat_frame, signature
 from .interference import INTERFERENCE_MIN, VOLUME_PRECISION, PairResults
 from .model import JOINT_TYPES, Assembly, Joint, Ref
 
@@ -67,7 +67,8 @@ def _finding(rule: str, severity: str, message: str, **extra: Any) -> dict[str, 
 
 
 def _ref_dict(instance: str, topology: str, index: int, shape) -> dict[str, Any]:
-    sig = face_signature(shape) if topology == "face" else edge_signature(shape)
+    sig = signature(shape, topology) if topology == "vertex" else (
+        face_signature(shape) if topology == "face" else edge_signature(shape))
     return {"component": instance, "kind": "instance", "topology": topology, "index": int(index),
             "id": f"{instance}/{topology}/{index}", "geometry": sig}
 
@@ -113,8 +114,8 @@ def _side_frame(ref: Ref, src: _Src, joint: Joint, findings: list, side: str) ->
                                  f"{where}: {ref.instance} {what} cannot be found (gone after a rebuild?){hint}. "
                                  "Select the face again and update the joint.", joint=joint.name,
                                  refs=[_ref_dict(ref.instance, ref.kind, c["index"],
-                                                 indexed_map(src.shape, TopAbs_FACE if ref.kind == "face"
-                                                             else TopAbs_EDGE).FindKey(c["index"])) for c in cands]))
+                                                 indexed_map(src.shape, TOPABS[ref.kind]).FindKey(c["index"]))
+                                       for c in cands]))
         return None
     if found["status"] in ("renumbered", "moved"):
         how = (f"is now {ref.kind} {found['index']}" if found["status"] == "renumbered"
@@ -124,9 +125,8 @@ def _side_frame(ref: Ref, src: _Src, joint: Joint, findings: list, side: str) ->
                                  refound={"from": ref.index, "to": found["index"]},
                                  refs=[_ref_dict(ref.instance, ref.kind, found["index"], found["shape"])]))
     try:
-        if ref.kind == "face":
-            return face_frame(found["shape"], ref.at, source=f"face {found['index']}") | {"index": found["index"]}
-        return edge_frame(found["shape"], ref.at, source=f"edge {found['index']}") | {"index": found["index"]}
+        return ref_frame(found["shape"], ref.kind, ref.at, ref.point,
+                         source=f"{ref.kind} {found['index']}") | {"index": found["index"]}
     except FrameError as exc:
         findings.append(_finding("assembly.frame_lost", "error", f"{where}: {exc}", joint=joint.name))
         return None

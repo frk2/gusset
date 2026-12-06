@@ -204,6 +204,8 @@ class Annotations:
         self.datum_ais: list[tuple[str, Any]] = []  # (instance, presentation): moved with their instance
         self.ais: list[Any] = []  # dimensions and constraints: rebuilt when a component moves
         self.drawn: dict[str, list[str]] = {"datums": [], "dimensions": [], "constraints": []}  # for tests
+        self.tags: list[dict[str, Any]] = []  # each dimension's and constraint's tag: right-click opens its menu
+        self._key: str | None = None  # the dimension or constraint being drawn
 
     # ------------------------------------------------------------------ state
     def set_items(self, items: dict[str, Any]) -> None:
@@ -225,6 +227,7 @@ class Annotations:
             self.context.Remove(ais, False)
         self.datum_ais, self.ais = [], []
         self.drawn = {"datums": [], "dimensions": [], "constraints": []}
+        self.tags = []
 
     def draw(self, hidden: bool = False) -> None:
         """Draw everything again (``hidden``: a diff is showing, draw nothing)."""
@@ -294,7 +297,26 @@ class Annotations:
         if bold:
             ais.SetFontAspect(Font_FA_Bold)
         self._show(ais, wire=False, instance=instance)
+        if self._key and instance is None:
+            self.tags.append({"key": self._key, "at": list(at), "text": f" {text} ", "centre": centre,
+                              "height": max(12.0, 13.5 * self.scale)})
         return ais
+
+    def tag_at(self, view, x: float, y: float, pad: float = 4.0) -> str | None:
+        """The dimension or constraint whose tag is under (x, y), physical pixels: ``dimension:<name>`` or
+        ``constraint:<name>``. A tag's box is estimated from its text (the label is drawn by OCCT)."""
+        best = None
+        for t in self.tags:
+            px, py = view.Convert(*t["at"])
+            lines = t["text"].split("\n")
+            h = t["height"] * len(lines) * 1.25
+            w = max(len(line) for line in lines) * t["height"] * 0.62
+            x0, y0 = (px - w / 2, py - h / 2) if t["centre"] else (px, py - h)
+            if x0 - pad <= x <= x0 + w + pad and y0 - pad <= y <= y0 + h + pad:
+                d = abs(x - (x0 + w / 2)) + abs(y - (y0 + h / 2))
+                if best is None or d < best[0]:
+                    best = (d, t["key"])
+        return best[1] if best else None
 
     def _arrow(self, tip, direction, color) -> None:
         """A filled arrowhead (a slim cone, unlit) at ``tip`` pointing along ``direction``, the same size on screen at
@@ -401,17 +423,20 @@ class Annotations:
 
     def _relations(self, size: float) -> None:
         for d in self.data.get("dimensions") or []:
+            self._key = f"dimension:{d.get('name')}"
             try:
                 if self._dimension(d, size):
                     self.drawn["dimensions"].append(d["name"])
             except Exception:  # noqa: BLE001 - drawn only
                 log.warning("cannot draw dimension %s", d.get("name"), exc_info=True)
         for c in self.data.get("constraints") or []:
+            self._key = f"constraint:{c.get('name')}"
             try:
                 if self._constraint(c, size):
                     self.drawn["constraints"].append(c["name"])
             except Exception:  # noqa: BLE001 - drawn only
                 log.warning("cannot draw constraint %s", c.get("name"), exc_info=True)
+        self._key = None
 
     def _status_colors(self, status: str | None) -> tuple:
         if status in ("off", "error"):

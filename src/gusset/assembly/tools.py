@@ -8,6 +8,7 @@ the kernel. A change that makes the file fail to run is rolled back and reported
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -99,10 +100,9 @@ class AssemblyToolsMixin:
 
     def _ref(self, ref: Any, *, what: str = "joint side") -> dict[str, Any]:
         """A joint side from a selection reference (dict) or an id string."""
-        from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
-
         from ..geometry import indexed_map
-        from .frames import signature
+        from .frames import TOPABS, signature
+        from .model import POINT_AT
 
         at = None
         if isinstance(ref, str):
@@ -112,13 +112,16 @@ class AssemblyToolsMixin:
             ref = {"component": bits[0]}
             if len(bits) == 3 and bits[1] in ("frame", "datum"):
                 ref["frame"] = bits[2]
-            elif len(bits) == 3 and bits[1] in ("face", "edge"):
+            elif len(bits) == 3 and bits[1] in ("face", "edge", "vertex") and bits[2].isdigit():
                 ref.update(topology=bits[1], index=int(bits[2]))
+            elif len(bits) == 4 and bits[1] == "edge" and bits[2].isdigit() and bits[3] in POINT_AT:
+                ref.update(topology="edge", index=int(bits[2]), point=bits[3])
             elif len(bits) == 2 and bits[1] == "body" or len(bits) == 1:
                 ref["topology"] = "body"
             else:
                 raise self._error(f"{what}: {text!r} is not a reference; use \"inst\", \"inst/frame/<name>\", "
-                                  "\"inst/datum/<name>\", \"inst/face/<n>\" or \"inst/edge/<n>\"")
+                                  "\"inst/datum/<name>\", \"inst/face/<n>\", \"inst/edge/<n>\", \"inst/vertex/<n>\" or "
+                                  "\"inst/edge/<n>/mid\" (a point on an edge: start, mid, end or center)")
         if not isinstance(ref, dict):
             raise self._error(f"{what} must be a component reference, got {type(ref).__name__}. Joints connect "
                               "components only.")
@@ -129,7 +132,7 @@ class AssemblyToolsMixin:
         at = ref.get("at", at)
         if at is not None and not (at in ("start", "mid", "end", "center") or isinstance(at, (list, tuple))):
             raise self._error(f"{what}: at must be start, mid, end or a point")
-        if ref.get("frame") or ref.get("kind") == "frame":
+        if ref.get("frame") or ref.get("kind") == "frame" or ref.get("topology") == "datum":
             fname = ref.get("frame") or ref.get("name")
             frames = self.results.get(inst["source"], {}).get("frames") or {}
             if fname not in frames:
@@ -142,14 +145,26 @@ class AssemblyToolsMixin:
         topo = ref.get("topology") or ref.get("kind")
         if topo in (None, "body", "origin"):
             return {"instance": name, "kind": "origin"}
-        if topo not in ("face", "edge"):
-            raise self._error(f"{what}: topology must be face, edge or body")
+        if topo not in ("face", "edge", "vertex"):
+            raise self._error(f"{what}: topology must be face, edge, vertex or body")
         index = int(ref.get("index") or 0)
         shape = self._source_shape(inst["source"])
-        m = indexed_map(shape, TopAbs_FACE if topo == "face" else TopAbs_EDGE)
+        m = indexed_map(shape, TOPABS[topo])
         if not 1 <= index <= m.Extent():
             raise self._error(f"{what}: {name} has no {topo} {index} (it has {m.Extent()})")
         sig = signature(m.FindKey(index), topo)
+        if topo == "vertex":
+            return {"instance": name, "kind": "vertex", "index": index,
+                    "signature": {"center": [round(v, 4) for v in sig["center"]]}}
+        point = ref.get("point")
+        if point is True:  # a ref as the model writes it: point=True, at says where
+            point = at or "mid"
+        if point:
+            if topo != "edge" or point not in POINT_AT:
+                raise self._error(f"{what}: a point is on an edge, at {', '.join(POINT_AT)}; got {topo} at {point!r}")
+            if point == "center" and sig.get("type") != "circle":
+                raise self._error(f"{what}: {name} edge {index} is a {sig.get('type')}, not a circle: it has no centre")
+            at = None
         keep = {"type": sig["type"]}
         for key in ("radius", "center", "normal", "axis"):
             if key in sig and not (key == "axis" and sig["type"] in ("plane",)):
@@ -157,7 +172,9 @@ class AssemblyToolsMixin:
         if keep["type"] == "plane":
             keep.pop("axis", None)
         out = {"instance": name, "kind": topo, "index": index, "signature": keep}
-        if at is not None:
+        if point:
+            out.update(at=point, point=True)
+        elif at is not None:
             out["at"] = at
         return out
 
@@ -695,6 +712,60 @@ class AssemblyToolsMixin:
             text = self._annotation_text(name, line)
             self._write(text, f"constraint {name}", check=lambda asm: _refused(asm, name, "constraints"))
             return self._annotation_result(name, line, "constraints")
+
+    def set_dimension(self, name: str, value: float | None = None, tol: float | None = None,
+                      variable: bool = False) -> dict[str, Any]:
+        """Make a dimension driving or variable, or give it a new target. Driving (the default): ``value`` (or, without
+        one, what it measures now) is a target the design must hold within ``tol`` (``assembly.constraint`` fails
+        when a change breaks it). ``variable=True`` drops the target: a variable dimension only measures, for
+        display."""
+        with self._lock:
+            if not self.has_assembly():
+                raise self._error("the project has no assembly.py")
+            text = self._source_text()
+            stmt = src.find(text, name)
+            if stmt is None or stmt.method != "dimension":
+                raise self._error(f"assembly.py has no dimension named {name!r}")
+            if value is not None and not (isinstance(value, (int, float)) and math.isfinite(value)):
+                raise self._error(f"value must be a number, got {value!r}")
+            if tol is not None and not (isinstance(tol, (int, float)) and tol >= 0):
+                raise self._error(f"tol must be a number >= 0, got {tol!r}")
+            if variable:
+                kw: dict[str, str | None] = {"value": None, "tol": None}
+            else:
+                if value is None:
+                    found = next((d for d in ((self.assembly or {}).get("annotations") or {}).get("dimensions", [])
+                                  if d["name"] == name), None)
+                    if not found or found.get("value") is None:
+                        raise self._error(f"dimension {name!r} has no measured value to hold: give value")
+                    value = round(found["value"], 4)
+                kw = {"value": src.num(value)}
+                if tol is not None:
+                    kw["tol"] = src.num(tol)
+            new = src.set_kwargs(text, name, kw)
+            what = "variable" if variable else f"driving {value:g}"
+            self._write(new, f"dimension {name} {what}", check=lambda asm: _refused(asm, name, "dimensions"))
+            line = src.find(self._source_text(), name)
+            return self._annotation_result(name, self._source_text()[line.start:line.end] if line else "", "dimensions")
+
+    def rename_annotation(self, name: str, new_name: str) -> dict[str, Any]:
+        """Rename a dimension or constraint in assembly.py."""
+        with self._lock:
+            if not NAME_RE.match(new_name or ""):
+                raise self._error(f"invalid name {new_name!r}: lowercase letters, digits and _, starting with a letter")
+            if not self.has_assembly():
+                raise self._error("the project has no assembly.py")
+            text = self._source_text()
+            if new_name != name and src.find(text, new_name) is not None:
+                raise self._error(f"the name {new_name!r} is already used in assembly.py")
+            try:
+                new = src.rename(text, name, new_name)
+            except src.SourceError as exc:
+                raise self._error(str(exc)) from exc
+            self._write(new, f"rename {name} to {new_name}")
+            table = "dimensions" if src.find(new, new_name).method == "dimension" else "constraints"
+            stmt = src.find(self._source_text(), new_name)
+            return self._annotation_result(new_name, self._source_text()[stmt.start:stmt.end], table)
 
     def _annotation_text(self, name: str, line: str) -> str:
         if not NAME_RE.match(name or ""):

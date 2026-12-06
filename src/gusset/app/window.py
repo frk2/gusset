@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QSplitter,
     QTabWidget,
@@ -238,6 +239,10 @@ class MainWindow(QMainWindow):
         self.controller.viewer = self.viewer
         self.view_bar = self._build_view_bar()
         self.mate_bar = MateBar()
+        from .dimension_tool import DimensionBar
+
+        self.dimension_bar = DimensionBar()
+        self.dimension_bar.hide()
         self.selection_bar = SelectionBar()
         sel_row = QWidget()
         sel_row.setObjectName("selectionRow")
@@ -250,6 +255,7 @@ class MainWindow(QMainWindow):
         sel_row.hide()
         motion.fade_on_show(sel_row)
         motion.fade_on_show(self.mate_bar)
+        motion.fade_on_show(self.dimension_bar)
         viewport = QWidget()
         vlayout = QVBoxLayout(viewport)
         vlayout.setContentsMargins(0, 0, 0, 0)
@@ -269,6 +275,7 @@ class MainWindow(QMainWindow):
         vlayout.addWidget(self.diff_bar)
         vlayout.addWidget(sel_row)
         vlayout.addWidget(self.mate_bar)
+        vlayout.addWidget(self.dimension_bar)
         vlayout.addWidget(self.viewer, 1)
         self.diff: dict[str, Any] | None = None  # the diff shown in the viewer: part, task or versions, mode
         self._build_diff_wiring(viewport)
@@ -345,6 +352,14 @@ class MainWindow(QMainWindow):
         self.joints_panel.resetRequested.connect(self.reset_pose)
         self.joints_panel.animateToggled.connect(self.animate_joint)
         self.mate_bar.mateRequested.connect(self.mate)
+        self.dimension_bar.addDimension.connect(self.add_dimension)
+        self.dimension_bar.addConstraint.connect(self.add_constraint)
+        self.dimension_bar.dismissed.connect(self.clear_dimension_picks)
+        self.viewer.dimensionPicked.connect(self._on_dimension_pick)
+        self.viewer.dimensionCancelled.connect(lambda: self.dimension_bar.hide())
+        self.tree.annotationMenuRequested.connect(self.annotation_menu)
+        self.viewer.annotationMenuRequested.connect(self.annotation_menu)
+        self.tree.annotationActivated.connect(self._on_annotation_activated)
         self.selection_bar.bridgeRequested.connect(self.request_bridge)
         self.selection_bar.mockRequested.connect(self.request_mock)
         self.process_panel.mockLockRequested.connect(self.show_lock_down)
@@ -584,6 +599,14 @@ class MainWindow(QMainWindow):
         self.annotations_button.setChecked(QSettings("Gusset", "Gusset").value(SETTING_ANNOTATIONS, True, type=bool))
         self.annotations_button.toggled.connect(self.set_annotations_visible)
         layout.addWidget(self.annotations_button)
+        self.dimension_button = QToolButton(text="⟷ Dimension", checkable=True)
+        self.dimension_button.setObjectName("dimension_tool")
+        self.dimension_button.setToolTip("Add a dimension or constraint: hover snaps to vertices, midpoints, centres "
+                                         "and axes; pick two (or one round face or edge for its diameter) (D, Esc "
+                                         "clears)")
+        self.dimension_button.setShortcut(QKeySequence("D"))
+        self.dimension_button.toggled.connect(self.set_dimension_tool)
+        layout.addWidget(self.dimension_button)
         layout.addSpacing(10)
         self.markup_button = QToolButton(text="✎ Mark up")
         self.markup_button.setObjectName("markupButton")
@@ -611,6 +634,167 @@ class MainWindow(QMainWindow):
         QSettings("Gusset", "Gusset").setValue(SETTING_ANNOTATIONS, bool(on))
         if self.viewer.core is not None:
             self.viewer.core.set_annotations_visible(on)
+
+    # ------------------------------------------------------- dimensions by hand
+    def set_dimension_tool(self, on: bool) -> None:
+        """The Dimension tool: the user picks what to dimension or constrain. Adding one is direct, one undoable
+        step (a dimension never changes geometry); only a driving dimension's new value goes to the agent."""
+        if on and not (self.assembly and self.assembly.get("ok")):
+            self.dimension_button.blockSignals(True)
+            self.dimension_button.setChecked(False)
+            self.dimension_button.blockSignals(False)
+            self.statusBar().showMessage("Dimensions are between components of the assembly: add a part to it first",
+                                         8000)
+            return
+        if on:
+            self.mate_bar.hide()
+            self.selection_row.hide()
+            self.statusBar().showMessage("Dimension: hover to snap to a vertex, midpoint, centre, axis, face or datum; "
+                                         "pick two (Esc clears)", 8000)
+        self.dimension_bar.hide()
+        self.viewer.set_dimension_mode(on)
+
+    def clear_dimension_picks(self) -> None:
+        self.dimension_bar.hide()
+        if self.viewer.core is not None:
+            self.viewer.core.snapper.clear()
+            self.viewer.core.redraw()
+
+    def _annotation_names(self) -> set[str]:
+        asm = self.assembly or {}
+        ann = asm.get("annotations") or {}
+        return ({i["name"] for i in asm.get("instances", [])} | {j["name"] for j in asm.get("joints", [])}
+                | {d["name"] for d in ann.get("dimensions") or []} | {c["name"] for c in ann.get("constraints") or []})
+
+    def _on_dimension_pick(self, target: dict[str, Any]) -> None:
+        from .dimension_tool import fmt, offer, tolerances
+
+        core = self.viewer.core
+        if core is None:
+            return
+        if not self._instance_info(target["component"]):
+            core.snapper.clear()
+            core.redraw()
+            self.dimension_bar.hide()
+            self.statusBar().showMessage(f"{target['component']} is not in the assembly: dimensions are between its "
+                                         "components", 8000)
+            return
+        picks = list(core.snapper.picks)
+        tol = tolerances()
+        what = offer(picks, tol)
+        dim = what.get("dimension") or {}
+        core.snapper.preview = ({"points": dim["points"], "text": fmt(dim["value"], dim["unit"])}
+                                if dim.get("points") else None)
+        core.snapper.draw()
+        core.redraw()
+        self.dimension_bar.show_for(picks, what, self._annotation_names(), tol)
+
+    def _on_annotation_activated(self, key: str) -> None:
+        """A row of the model tree's DIMENSIONS section: with the Dimension tool on, a datum is a pick."""
+        core = self.viewer.core
+        if core is None or not core.dimension_mode or not key.startswith("datum:"):
+            return
+        inst, _, name = key.split(":", 1)[1].partition("/")
+        target = core.snapper.datum_target(inst, name)
+        if target is not None:
+            core.snapper.pick(target)
+            core.snapper.draw()
+            core.redraw()
+            self._on_dimension_pick(target)
+
+    def add_dimension(self, spec: dict[str, Any]) -> None:
+        """The Dimension bar's Add: the dimension into assembly.py, one undoable step (no agent: no geometry
+        changes)."""
+        service = self.controller.service
+        if service is None:
+            return
+        kind = spec["kind"]
+        kind = None if kind == ("distance" if spec.get("b") else "diameter") else kind
+        what = "driving" if spec.get("value") is not None else "variable"
+
+        def done(out: dict[str, Any]) -> None:
+            d = out.get("dimension") or {}
+            self.statusBar().showMessage(f"Added {what} dimension {spec['name']}: {d.get('text', '?')}", 8000)
+            self.clear_dimension_picks()
+
+        self.controller.run_async(service.add_dimension, spec["name"], spec["a"], spec.get("b"), kind=kind,
+                                  value=spec.get("value"), tol=spec.get("tol"), busy="Adding the dimension…",
+                                  on_done=done)
+
+    def add_constraint(self, kind: str, name: str) -> None:
+        service = self.controller.service
+        core = self.viewer.core
+        if service is None or core is None or len(core.snapper.picks) != 2:
+            return
+        from .dimension_tool import ref_of
+
+        a, b = (ref_of(p) for p in core.snapper.picks)
+
+        def done(out: dict[str, Any]) -> None:
+            self.statusBar().showMessage(f"Added constraint {name}: {kind}", 8000)
+            self.clear_dimension_picks()
+
+        self.controller.run_async(service.add_constraint, name, kind, a, b, busy="Adding the constraint…",
+                                  on_done=done)
+
+    def _annotation(self, table: str, name: str) -> dict[str, Any] | None:
+        ann = (self.assembly or {}).get("annotations") or {}
+        return next((x for x in ann.get(table) or [] if x["name"] == name), None)
+
+    def annotation_menu(self, key: str, pos) -> QMenu | None:
+        """Right-click on a dimension or constraint (its tag in the viewport, its row in the model tree): make it
+        driving or variable, edit its value (a shortcut: the agent changes the model to hold it), rename or remove
+        it."""
+        kind, _, name = key.partition(":")
+        service = self.controller.service
+        if service is None or kind not in ("dimension", "constraint"):
+            return None
+        menu = QMenu(self)
+        menu.setObjectName("annotationMenu")
+        if kind == "dimension":
+            d = self._annotation("dimensions", name) or {}
+            unit = "°" if d.get("unit") == "deg" else " mm"
+            if d.get("status") == "reference" or "target" not in d:
+                if d.get("value") is not None:
+                    menu.addAction(f"Make driving (hold {d['value']:g}{unit})",
+                                   lambda: self.controller.run_async(service.set_dimension, name,
+                                                                     busy="Making it driving…"))
+            else:
+                menu.addAction("Edit value…", lambda: self.edit_dimension_value(name))
+                menu.addAction("Make variable (display only)",
+                               lambda: self.controller.run_async(service.set_dimension, name, variable=True,
+                                                                 busy="Making it variable…"))
+        menu.addAction("Rename…", lambda: self.rename_annotation(name))
+        menu.addAction("Remove", lambda: self.controller.run_async(service.remove, name, busy=f"Removing {name}…"))
+        if pos is not None:
+            menu.popup(pos)
+        return menu
+
+    def edit_dimension_value(self, name: str, value: float | None = None) -> bool:
+        """A driving dimension's new value is a shortcut: the agent sets it and changes the model so it holds, in a
+        task the user reviews."""
+        d = self._annotation("dimensions", name)
+        if d is None:
+            return False
+        unit = "°" if d.get("unit") == "deg" else " mm"
+        if value is None:
+            value, ok = QInputDialog.getDouble(self, f"Edit {name}", f"{name} ({unit.strip()}): the agent changes the "
+                                               "model so it holds", float(d.get("target", d.get("value", 0.0))),
+                                               -1e6, 1e6, 4)
+            if not ok:
+                return False
+        return self.send_shortcut(f"Set {name} to {value:g}{unit}: change the model so it holds", "set_dimension",
+                                  {"name": name, "value": value}, "dimension")
+
+    def rename_annotation(self, name: str, new_name: str | None = None) -> None:
+        service = self.controller.service
+        if service is None:
+            return
+        if new_name is None:
+            new_name, ok = QInputDialog.getText(self, f"Rename {name}", "New name:", text=name)
+            if not ok or not new_name.strip() or new_name.strip() == name:
+                return
+        self.controller.run_async(service.rename_annotation, name, new_name.strip(), busy="Renaming…")
 
     # ---------------------------------------------------------------- project
     def open_project(self, root: str | Path) -> None:
@@ -2339,8 +2523,19 @@ class MainWindow(QMainWindow):
         flip = QShortcut(QKeySequence(Qt.Key.Key_Space), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         flip.activated.connect(self.flip_diff)
         leave = QShortcut(QKeySequence(Qt.Key.Key_Escape), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        leave.activated.connect(lambda: self.hide_scratchpad() if self.scratch is not None
-                                else self.diff and self.exit_diff())
+        leave.activated.connect(self._escape)
+
+    def _escape(self) -> None:
+        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave the scratchpad or the
+        diff, else clear the Dimension tool's picks, else the selection."""
+        if self.scratch is not None:
+            self.hide_scratchpad()
+        elif self.diff:
+            self.exit_diff()
+        elif self.viewer.core is not None and self.viewer.core.dimension_mode:
+            self.clear_dimension_picks()
+        else:
+            self.viewer.clear_selection()
 
     def show_versions(self, name: str | None = None) -> None:
         """⇄ Versions: the shown part's last change, with the version pickers in the diff bar."""

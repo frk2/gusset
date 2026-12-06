@@ -9,6 +9,8 @@ own coordinates:
   so it points +Z (else +Y, else +X); origin on the axis at the face's ``start`` (lowest along
   z, the default), ``mid`` or ``end``, or ``at`` projected onto the axis
 * spherical face -> ``point``: origin at the centre, the component's own orientation
+* a vertex, or a point on an edge (``point_frame``: its ``start``, ``mid`` or ``end`` along the curve, or a circle's
+  ``center``) -> ``point``
 
 x is the default x of a plane with that z (build123d ``Plane(z_dir=z)``), so the frames match
 build123d's joints.
@@ -37,12 +39,12 @@ from OCP.GeomAbs import (
     GeomAbs_Torus,
 )
 from OCP.GProp import GProp_GProps
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED, TopAbs_VERTEX
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS
 
 from ..geometry import indexed_map
-from ..topology import edge_signature, face_signature
+from ..topology import edge_signature, face_signature, vertex_signature
 from .pose import default_x
 
 CENTER_TOL = 0.01  # mm: same face
@@ -170,6 +172,32 @@ def edge_frame(shape, at=None, source: str = "") -> dict[str, Any]:
     return make_frame(_v(p), canonical(_v(v)), "axis", source=(source + " (approximate: free-form edge)").strip())
 
 
+def point_frame(shape, at: str = "mid", source: str = "") -> dict[str, Any]:
+    """A point frame on an edge: its ``start``, ``mid`` (half way along the curve) or ``end``, or a circle's or
+    arc's ``center``; or a vertex (``at`` ignored). The component's own orientation."""
+    if shape.ShapeType() == TopAbs_VERTEX:
+        return make_frame(_v(BRep_Tool.Pnt_s(TopoDS.Vertex(shape))), (0, 0, 1), "point", x=(1, 0, 0), source=source)
+    c = BRepAdaptor_Curve(TopoDS.Edge(shape))
+    if at == "center":
+        if c.GetType() != GeomAbs_Circle:
+            raise FrameError("only a circle or an arc has a centre")
+        p = _v(c.Circle().Location())
+    else:
+        a, b = c.FirstParameter(), c.LastParameter()
+        p = _v(c.Value({"start": a, "end": b}.get(at or "mid", (a + b) / 2)))
+    return make_frame(p, (0, 0, 1), "point", x=(1, 0, 0), source=source)
+
+
+def ref_frame(shape, kind: str, at=None, point: bool = False, source: str = "") -> dict[str, Any]:
+    """The frame a face, edge or vertex reference gives (``point``: a point on the edge, ``at`` says where)."""
+    if kind == "vertex" or point:
+        return point_frame(shape, at or "mid", source=source)
+    return (face_frame if kind == "face" else edge_frame)(shape, at, source=source)
+
+
+TOPABS = {"face": TopAbs_FACE, "edge": TopAbs_EDGE, "vertex": TopAbs_VERTEX}
+
+
 # --------------------------------------------------------------------------- re-finding
 
 
@@ -179,6 +207,9 @@ def _close(a, b, tol) -> bool:
 
 def _parallel(a, b) -> bool:
     return abs(abs(_dot(_norm(a), _norm(b))) - 1.0) <= DIR_TOL
+
+
+NEAREST_RATIO = 4.0  # of several alike faces or edges, the nearest is the one meant when the next is this much farther
 
 
 def matches(sig: dict[str, Any], actual: dict[str, Any], *, center: bool = True) -> bool:
@@ -199,6 +230,8 @@ def matches(sig: dict[str, Any], actual: dict[str, Any], *, center: bool = True)
 
 
 def signature(shape, topology: str) -> dict[str, Any]:
+    if topology == "vertex":
+        return vertex_signature(shape)
     sig = face_signature(shape) if topology == "face" else edge_signature(shape)
     if topology == "edge" and sig.get("type") == "line" and "start" in sig:
         sig["axis"] = canonical([b - a for a, b in zip(sig["start"], sig["end"], strict=True)])
@@ -208,14 +241,13 @@ def signature(shape, topology: str) -> dict[str, Any]:
 
 
 def find(root_shape, topology: str, index: int, sig: dict[str, Any]) -> dict[str, Any]:
-    """Find the face/edge a reference means after a rebuild.
+    """Find the face/edge/vertex a reference means after a rebuild.
 
     Returns ``{"index", "shape", "status", "signature"}``: status ``ok`` (the index still matches
     its signature, or there is no signature), ``renumbered`` (the same geometry under another
     index), ``moved`` (the only face of that type and size, but somewhere else) or ``lost``
     (with ``candidates``)."""
-    kind = TopAbs_FACE if topology == "face" else TopAbs_EDGE
-    m = indexed_map(root_shape, kind)
+    m = indexed_map(root_shape, TOPABS[topology])
     n = m.Extent()
 
     def sig_of(i: int) -> dict[str, Any]:
@@ -234,11 +266,16 @@ def find(root_shape, topology: str, index: int, sig: dict[str, Any]) -> dict[str
         i = same[0]
         return {"index": i, "shape": m.FindKey(i), "status": "renumbered", "signature": sigs[i]}
     alike = [i for i, s in sigs.items() if matches(sig, s, center=False)]
-    if len(alike) == 1 and "center" in sig:
-        i = alike[0]
-        d = math.dist(sig["center"], sigs[i]["center"])
-        return {"index": i, "shape": m.FindKey(i), "status": "moved", "signature": sigs[i], "distance": round(d, 4)}
-    cands = sorted(alike, key=lambda i: math.dist(sig.get("center", [0, 0, 0]), sigs[i]["center"]))[:3]
+    cands = sorted(alike, key=lambda i: math.dist(sig.get("center", [0, 0, 0]), sigs[i]["center"]))
+    if cands and "center" in sig:
+        # the only one of its type and size, or by far the nearest of several (a tube's straights have one bore
+        # size: the one that moved 10 mm, or whose centre a new hole shifted, is still the same face)
+        d = [math.dist(sig["center"], sigs[i]["center"]) for i in cands[:2]]
+        if len(cands) == 1 or d[0] * NEAREST_RATIO <= d[1]:
+            i = cands[0]
+            return {"index": i, "shape": m.FindKey(i), "status": "moved", "signature": sigs[i],
+                    "distance": round(d[0], 4)}
+    cands = cands[:3]
     return {"index": index, "shape": None, "status": "lost", "candidates": [{"index": i, **sigs[i]} for i in cands]}
 
 

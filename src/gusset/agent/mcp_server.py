@@ -471,10 +471,12 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         """Add a dimension to assembly.py, drawn in the viewport at all times: the distance between two refs
         (points, axes, planes: a swing arm's pivot to its axle), the angle between two axes or planes (kind
         "angle", degrees), or the diameter or radius of one round face or edge (kind "diameter" or "radius").
-        Refs as for joints, best a datum: "inst/datum/<name>", "inst/frame/<name>", "inst/face/<n>", "inst/edge/<n>".
-        value makes it a design target held within tol (mm or degrees; default data/annotations.toml): when an edit
-        breaks it, the assembly.constraint check is an error. Without value it is a reference dimension. The same
-        name replaces it; remove(name) deletes it. Returns the measured value and its status."""
+        Refs as for joints, best a datum: "inst/datum/<name>", "inst/frame/<name>", "inst/face/<n>", "inst/edge/<n>",
+        a corner "inst/vertex/<n>" or a point on an edge "inst/edge/<n>/mid" (start, mid, end, center).
+        value makes it a driving dimension, a design target held within tol (mm or degrees; default
+        data/annotations.toml): when an edit breaks it, the assembly.constraint check is an error. Without value it
+        is a variable (reference) dimension, display only. The same name replaces it; remove(name) deletes it.
+        Returns the measured value and its status."""
         return call("add_dimension", name=name, a=a, b=b, kind=kind, value=value, tol=tol)
 
     @server.tool(structured_output=True)
@@ -485,6 +487,19 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         tol (mm and degrees); one that does not hold is an assembly.constraint error. Refs as for add_dimension.
         The same name replaces it; remove(name) deletes it. Returns whether it holds and how far off."""
         return call("add_constraint", name=name, kind=kind, a=a, b=b, tol=tol)
+
+    @server.tool(structured_output=True)
+    def set_dimension(name: str, value: float | None = None, tol: float | None = None,
+                      variable: bool = False) -> dict[str, Any]:
+        """Make a dimension driving (value, or without one what it measures now, held within tol) or variable
+        (variable=True: display only), or give a driving dimension a new value. A new value the model does not
+        meet yet is an assembly.constraint error until you change the model so it holds."""
+        return call("set_dimension", name=name, value=value, tol=tol, variable=variable)
+
+    @server.tool(structured_output=True)
+    def rename_annotation(name: str, new_name: str) -> dict[str, Any]:
+        """Rename a dimension or constraint in assembly.py."""
+        return call("rename_annotation", name=name, new_name=new_name)
 
     @server.tool(structured_output=True)
     def export_bom(kind: str = "all") -> dict[str, Any]:

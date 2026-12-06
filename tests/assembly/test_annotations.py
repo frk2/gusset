@@ -1,6 +1,7 @@
 """Datums, dimensions and constraints: the model, assembly.py edits, the kernel's measurements, the tools, a bought
 component's [datums], the task diff and the viewport's tags."""
 
+import json
 import shutil
 
 import pytest
@@ -190,3 +191,105 @@ def test_tag_font_has_the_symbols():
         assert has_glyphs(label_font()), label_font()
     else:
         assert has_glyphs("sans-serif") or has_glyphs("DejaVu Sans")
+
+
+# ------------------------------------------------------------- picked by hand
+def test_vertex_and_point_refs():
+    v = model.vertex("axle", 2, center=(6, 0, 0))
+    assert v.kind == "vertex" and v.signature == {"type": "vertex", "center": [6.0, 0.0, 0.0]}
+    assert v.label() == "axle · vertex 2" and v.id == "axle/vertex/2"
+    p = model.point(model.edge("axle", 3, type="circle", radius=6), "center")
+    assert p.point and p.at == "center" and p.label() == "axle · centre of edge 3" and p.id == "axle/edge/3/center"
+    assert p.to_dict()["point"] is True
+    with pytest.raises(model.AssemblyError):
+        model.point(model.face("axle", 1), "mid")  # a point is on an edge
+    with pytest.raises(model.AssemblyError):
+        model.point(model.edge("axle", 1), "corner")
+    vd, pd = v.to_dict(), p.to_dict()
+    assert dimension_code("ends", [vd, pd]) == (
+        'ASSEMBLY.dimension("ends", vertex("axle", 2, center=(6, 0, 0)), '
+        'point(edge("axle", 3, type="circle", radius=6), "center"))')
+
+
+def test_rename_in_source():
+    from gusset.assembly.source import SourceError, rename
+
+    text = 'ASSEMBLY.add("a")\nASSEMBLY.dimension("gap", datum("a", "p"), datum("a", "q"), value=3)\n'
+    assert rename(text, "gap", "spacing") == text.replace('"gap"', '"spacing"')
+    with pytest.raises(SourceError):
+        rename(text, "a", "b")  # an instance is not renamed this way
+
+
+def test_tools_vertex_point_driving_variable_rename(service, swingarm):
+    out = service.add_dimension("ends", "axle/edge/1/center", "axle/edge/3/center")
+    assert out["dimension"]["value"] == pytest.approx(400) and out["dimension"]["status"] == "reference"
+    assert 'point(edge("axle", 1, type="circle"' in out["code"][0]
+    out = service.add_dimension("corner", "axle/vertex/1", {"component": "swingarm", "topology": "datum",
+                                                            "name": "pivot"})
+    assert out["dimension"]["refs"] == ["axle · vertex 1", "swingarm · pivot"]
+    with pytest.raises(Exception, match="not a circle"):
+        service.add_dimension("bad", "axle/edge/2/center", "axle/vertex/1")
+    # driving: holds what it measures now; variable: display only again
+    out = service.set_dimension("ends")
+    assert out["dimension"]["status"] == "ok" and out["dimension"]["target"] == pytest.approx(400)
+    out = service.set_dimension("ends", value=410, tol=0.1)
+    assert out["dimension"]["status"] == "off"  # a target the model does not meet yet: an error until it does
+    assert any(f["rule"] == "assembly.constraint" and f["severity"] == "error" and "'ends'" in f["message"]
+               for f in service.assembly["findings"])
+    out = service.set_dimension("ends", variable=True)
+    assert out["dimension"]["status"] == "reference" and "value=" not in out["code"][0] and "tol=" not in out["code"][0]
+    out = service.rename_annotation("ends", "axle_length")
+    assert out["dimension"]["name"] == "axle_length"
+    text = (swingarm / "assembly.py").read_text(encoding="utf-8")
+    assert '"axle_length"' in text and '"ends"' not in text
+    with pytest.raises(Exception, match="already used"):
+        service.rename_annotation("axle_length", "corner")
+    with pytest.raises(Exception, match="no dimension"):
+        service.set_dimension("axle_parallel")  # a constraint has no value
+
+
+def test_point_refs_survive_renumbering(service, swingarm):
+    """A dimension follows its points when a rebuild renumbers the edges and vertices (their signature re-finds
+    them), and a driving one that the change breaks is an error."""
+    service.add_dimension("ends", "axle/edge/1/center", "axle/edge/3/center", value=400)
+    path = swingarm / "assembly.py"
+    text = path.read_text(encoding="utf-8")
+    # the indices as another build might number them: the signatures say which is which
+    text = text.replace('point(edge("axle", 1, type="circle"', 'point(edge("axle", 3, type="circle"', 1).replace(
+        'point(edge("axle", 3, type="circle", radius=6, center=(0, 0, 0))',
+        'point(edge("axle", 1, type="circle", radius=6, center=(0, 0, 0))', 1)
+    assert 'point(edge("axle", 3, type="circle", radius=6, center=(0, 0, 400))' in text
+    assert 'point(edge("axle", 1, type="circle", radius=6, center=(0, 0, 0))' in text
+    text += 'ASSEMBLY.dimension("corner", vertex("axle", 2, center=(6, 0, 400)), datum("swingarm", "pivot"))\n'
+    path.write_text(text, encoding="utf-8")
+    service.solve()
+    dims = {d["name"]: d for d in service.assembly["annotations"]["dimensions"]}
+    assert dims["ends"]["status"] == "ok" and dims["ends"]["value"] == pytest.approx(400)
+    assert dims["corner"]["status"] == "reference" and dims["corner"]["value"] == pytest.approx(414)
+
+
+def test_driving_dimension_reattaches_when_the_part_changes(service, swingarm):
+    """The live run's case: the arms' bores (one size, three straights) dimensioned; the agent widens the U (one bore
+    moves 10 mm) and then cuts a drain hole in each arm (the faces renumber, their centres shift). Each time the
+    dimension finds its faces again, with no edit to its references."""
+    service.add_dimension("arm_width", "swingarm/face/6", "swingarm/face/16", value=352.4)
+    path = swingarm / "assembly.py"
+    refs = path.read_text(encoding="utf-8").split('ASSEMBLY.dimension("arm_width"')[1]
+    part = swingarm / "parts" / "swingarm.py"
+    code = part.read_text(encoding="utf-8")
+
+    part.write_text(code.replace("ARM, SPAN, AXLE_FROM_END = 373.8, 200, 30", "ARM, SPAN, AXLE_FROM_END = 373.8, 210, 30"),
+                    encoding="utf-8")
+    service.regen()
+    d = {d["name"]: d for d in service.assembly["annotations"]["dimensions"]}["arm_width"]
+    assert d["status"] == "off" and d["value"] == pytest.approx(362.4), json.dumps(d, default=str)  # found: off 352.4
+
+    service.set_dimension("arm_width", value=362.4)
+    code = part.read_text(encoding="utf-8").replace(
+        "result = tb.part()", "tb.hole(8, at=[100, tb.length - 100], angle=90)\n\nresult = tb.part()")
+    part.write_text(code, encoding="utf-8")
+    service.regen()
+    d = {d["name"]: d for d in service.assembly["annotations"]["dimensions"]}["arm_width"]
+    assert d["status"] == "ok" and d["value"] == pytest.approx(362.4), d
+    assert path.read_text(encoding="utf-8").split('ASSEMBLY.dimension("arm_width"')[1].split(", value=")[0] == \
+        refs.split(", value=")[0]  # the references were not rewritten

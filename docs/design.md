@@ -1591,6 +1591,15 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   Gusset is not responding: a 4.75 s freeze each time a task agent started on a welded swing arm, 2026-12-06).
   `GUSSET_STALL_LOG=<file>` logs each time the UI thread stalls longer than `GUSSET_STALL_MS` (500 ms), with
   its stack (`app/stall.py`), for a report of the app not responding.
+- **A build shows in one pass.** The viewport shows a build with one call (`set_scene`): its bodies, joint glyphs,
+  cosmetics and annotations are each drawn once and the view redrawn once (one call each redrew the swing arm four
+  times, 0.8 s, and its first view took 1.5 s). The thread that reads a build's shapes also loads their finishes and
+  builds its threads' and weld beads' triangle meshes (`scene.prepare_scene`, kept by content in `app/cosmetics.py`),
+  so the UI thread only wraps them. A BREP file's shape is read once per content (`scene.read_shape`, keyed by its
+  bytes), and a body whose shape is the one shown keeps its presentation: a rebuild that leaves a part as it was, or
+  a task's sandbox copy of it, costs the UI thread nothing for that part. Only short OCP calls go to threads in the
+  app's process: OCP holds the GIL, so a long one (meshing a whole part) stalls the UI thread as much as running it
+  there.
 
 ## Milestones
 

@@ -41,6 +41,14 @@ def _cons(w):
     return {c["name"]: c for c in (w.assembly or {}).get("annotations", {}).get("constraints", [])}
 
 
+def _gone(w, root, name, kind="dimensions"):
+    """The name is out of assembly.py and out of a built assembly's annotations. ``w.assembly`` is None between results
+    events (one without an assembly), so an empty ``_dims`` alone does not say the delete was saved and rebuilt."""
+    annotations = (w.assembly or {}).get("annotations")
+    return (name not in _assembly_text(root) and annotations is not None
+            and name not in {a["name"] for a in annotations.get(kind, [])})
+
+
 def _hint(w):
     """The Dimension bar is up and says what to pick (the tool is on, nothing picked)."""
     bar = w.dimension_bar
@@ -153,8 +161,7 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     assert "Distance" in w.dimension_bar.label.text() and "420 mm" in w.dimension_bar.label.text()
     capture_window(w, w.viewer, evidence_dir / "dimension-datum-and-axis.png")
     w.dimension_bar.chip_buttons["parallel"].click()
-    qtbot.waitUntil(lambda: any(c["name"] == "parallel_1" for c in w.assembly["annotations"]["constraints"]),
-                    timeout=60000)
+    qtbot.waitUntil(lambda: "parallel_1" in _cons(w), timeout=60000)
     assert 'ASSEMBLY.constrain("parallel_1", "parallel", datum("swingarm", "pivot"), face("axle", ' in \
         _assembly_text(root)
 
@@ -166,8 +173,7 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
 
     # each addition is one undoable step
     w.undo()
-    qtbot.waitUntil(lambda: not any(c["name"] == "parallel_1" for c in w.assembly["annotations"]["constraints"]),
-                    timeout=60000)
+    qtbot.waitUntil(lambda: _gone(w, root, "parallel_1", "constraints"), timeout=60000)
 
     # Esc clears the picks; the tool off restores the selection filters
     _pick(w, "axle", (0, 0, 0))
@@ -382,9 +388,10 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
     assert w.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == "dimension:distance_1"
     capture_window(w, w.viewer, evidence_dir / "flow-5-selected.png")
     qtbot.keyClick(w.viewer, Qt.Key.Key_Delete)
-    qtbot.waitUntil(lambda: "distance_1" not in _dims(w), timeout=60000)
-    assert "distance_1" not in _assembly_text(root) and core.annotations.selected is None
+    qtbot.waitUntil(lambda: _gone(w, root, "distance_1"), timeout=60000)
+    # the delete's own callback drops the selection and says so; the rebuilt assembly can arrive before it
     qtbot.waitUntil(lambda: "Deleted dimension distance_1" in w.statusBar().currentMessage(), timeout=10000)
+    assert core.annotations.selected is None
     capture_window(w, w.viewer, evidence_dir / "flow-6-deleted.png")
     w.undo()
     qtbot.waitUntil(lambda: "distance_1" in _dims(w), timeout=60000)
@@ -398,11 +405,11 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
     # the tree's Delete key, and the menu's Delete
     w.select_annotation("dimension:angle_1")
     qtbot.keyClick(w.tree, Qt.Key.Key_Delete)
-    qtbot.waitUntil(lambda: "angle_1" not in _dims(w), timeout=60000)
+    qtbot.waitUntil(lambda: _gone(w, root, "angle_1"), timeout=60000)
     menu = w.annotation_menu("constraint:perpendicular_1", None)
     assert [a.text() for a in menu.actions()] == ["Rename…", "Delete"]
     next(a for a in menu.actions() if a.text() == "Delete").trigger()
-    qtbot.waitUntil(lambda: "perpendicular_1" not in _cons(w), timeout=60000)
+    qtbot.waitUntil(lambda: _gone(w, root, "perpendicular_1", "constraints"), timeout=60000)
     assert "perpendicular_1" not in _assembly_text(root)
     w.close()
 
@@ -423,11 +430,11 @@ def test_delete_the_agents_dimensions(qtbot, tmp_path, evidence_dir):
     assert core.annotations.selected == "dimension:pivot_to_axle"
     capture_window(w, w.viewer, evidence_dir / "agent-dimension-selected.png")
     qtbot.keyClick(w.viewer, Qt.Key.Key_Backspace)
-    qtbot.waitUntil(lambda: "pivot_to_axle" not in _dims(w), timeout=60000)
+    qtbot.waitUntil(lambda: _gone(w, root, "pivot_to_axle"), timeout=60000)
     assert "pivot_to_axle" not in _assembly_text(root)
     menu = w.annotation_menu("constraint:axle_parallel", None)
     next(a for a in menu.actions() if a.text() == "Delete").trigger()
-    qtbot.waitUntil(lambda: "axle_parallel" not in _cons(w), timeout=60000)
+    qtbot.waitUntil(lambda: _gone(w, root, "axle_parallel", "constraints"), timeout=60000)
     capture_window(w, w.viewer, evidence_dir / "agent-dimension-deleted.png")
     w.undo()
     qtbot.waitUntil(lambda: "axle_parallel" in _cons(w), timeout=60000)

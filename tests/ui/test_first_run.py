@@ -52,6 +52,29 @@ def test_dark_mode_is_the_default_and_a_setting(qtbot, monkeypatch):
     assert saved == {theme.SETTING_DARK: theme.CURRENT.dark}
 
 
+@pytest.mark.pr_ui
+def test_settings_menu_shows_which_settings_are_on(qtbot, monkeypatch, evidence_dir):
+    """Settings ▸ Dark mode, Quick main agent and Keep agents ready show a check mark when on: Fusion draws an icon in
+    place of a menu item's check box, so a checkable item there carries no icon."""
+    from PySide6.QtCore import QPoint
+
+    from gusset.app.window import MainWindow
+
+    monkeypatch.setenv("GUSSET_CLAUDE", "no-such-claude-binary")
+    window = MainWindow()
+    qtbot.addWidget(window)
+    menu = window.menuBar().actions()[3].menu()
+    checkable = [a.text() for a in menu.actions() if a.isCheckable()]
+    assert checkable == ["Dark mode", "Quick main agent", "Keep agents ready"]
+    assert all(a.icon().isNull() for a in menu.actions() if a.isCheckable())
+    window.act_agents_ready.setChecked(False)  # one off, to show both states
+    menu.popup(QPoint(40, 40))
+    qtbot.waitUntil(menu.isVisible, timeout=5000)
+    qtbot.wait(200)
+    menu.grab().save(str(evidence_dir / "ui-settings-menu-checks.png"))
+    menu.hide()
+
+
 def test_missing_cli_shows_how_to_install_and_sign_in(qtbot, demo_project, monkeypatch, evidence_dir):
     monkeypatch.setenv("GUSSET_CLAUDE", "no-such-claude-binary")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-never-shown")

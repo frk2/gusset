@@ -1,5 +1,9 @@
 """Datums, dimensions and constraints: measured at the solved pose. Runs in the kernel worker.
 
+A **reference** is the assembly's own point, axis or plane (``ASSEMBLY.point/axis/plane``, placed from a primary
+plane: ``references.py``); ``reference("top")`` names a primary plane. Its anchors are in world coordinates
+(instance ``""``).
+
 A **datum** is a named axis, plane or point of a component (``DATUMS`` in a part file, ``[datums]`` in a
 component.toml): a swing arm's pivot axis, a hub's axle axis, a mounting face. It is a joint frame too.
 
@@ -89,6 +93,8 @@ def _radius(shape) -> float | None:
 def element(ref: Ref, sources: dict[str, Any], asm: Assembly, placements: dict[str, Any],
             notes: list[dict[str, Any]] | None = None) -> Element:
     """The ref at the solved pose; raises _Fail with the reason when it cannot be found."""
+    if ref.kind == "reference":
+        return _reference_element(ref, asm)
     inst = asm.instances.get(ref.instance)
     if inst is None:
         raise _Fail(f"{ref.instance!r} is not a component of the assembly")
@@ -123,6 +129,33 @@ def element(ref: Ref, sources: dict[str, Any], asm: Assembly, placements: dict[s
     kind = fr.get("kind", "frame")
     kind = "point" if kind == "frame" else kind
     return Element(ref, kind, world["origin"], world["z"], trsf, radius)
+
+
+def _reference_element(ref: Ref, asm: Assembly) -> Element:
+    """The assembly's own point, axis or plane, or a primary plane: in world coordinates (its anchors carry the
+    instance ``""``, the world)."""
+    from OCP.gp import gp_Trsf
+
+    from .references import PRIMARY, primary_frame
+
+    found = asm.references.get(ref.name or "")
+    if found is not None:
+        fr = found.frame()
+    elif ref.name in PRIMARY:
+        fr = primary_frame(ref.name)
+    else:
+        names = ", ".join([*PRIMARY, *sorted(asm.references)])
+        raise _Fail(f"the assembly has no reference {ref.name!r} (its references: {names})")
+    return Element(ref, fr["kind"], fr["origin"], fr["z"], gp_Trsf())
+
+
+def references(asm: Assembly) -> list[dict[str, Any]]:
+    """The assembly's reference points, axes and planes in world coordinates, as the viewer draws them."""
+    out = []
+    for r in asm.references.values():
+        fr = r.frame()
+        out.append({**r.to_dict(), "origin": fr["origin"], "z": fr["z"], "x": fr["x"]})
+    return out
 
 
 # ------------------------------------------------------------------------------------- measurement
@@ -257,7 +290,8 @@ def measure(asm: Assembly, sources: dict[str, Any],
     cons = [check_constraint(c, sources, asm, placements, tol) for c in asm.constraints.values()]
     findings: list[dict[str, Any]] = []
     for d in dims:
-        comps = sorted({a[0] for a in d.get("anchors", [])} or {r.split(" ")[0] for r in d["refs"]})
+        comps = sorted({a[0] for a in d.get("anchors", []) if a[0]}
+                       or {r.split(" ")[0] for r in d["refs"] if " · " in r or r.endswith("(origin)")})
         if d["status"] == "error":
             findings.append(_finding("error", d["error"], dimension=d["name"], components=comps))
         elif d["status"] == "off":
@@ -267,7 +301,7 @@ def measure(asm: Assembly, sources: dict[str, Any],
                 f"{d['target']:g}{unit} ±{d['tol']:g}", dimension=d["name"], measured=d["value"], limit=d["target"],
                 unit=d["unit"], components=comps))
     for c in cons:
-        comps = sorted({a[0] for a in c.get("anchors", [])})
+        comps = sorted({a[0] for a in c.get("anchors", []) if a[0]})
         if c["status"] == "error":
             findings.append(_finding("error", c["error"], constraint=c["name"], components=comps))
         elif c["status"] == "off":
@@ -275,11 +309,13 @@ def measure(asm: Assembly, sources: dict[str, Any],
                 "error", f"constraint {c['name']!r}: {c['refs'][0]} and {c['refs'][1]} are not {c['kind']} "
                 f"(off by {_off_text(c['off'])}; holds within {c['tol']['mm']:g} mm and {c['tol']['deg']:g}°)",
                 constraint=c["name"], components=comps, measured=c["off"]))
+    refs = references(asm)
     held = sum(1 for x in dims + cons if x["status"] in ("ok", "reference"))
     if dims or cons:
         findings.append(_finding("info", f"{held} of {len(dims) + len(cons)} dimensions and constraints hold"
-                                 + (f"; {len(datums)} datums" if datums else ""), measured=held))
-    return {"datums": datums, "dimensions": dims, "constraints": cons}, findings
+                                 + (f"; {len(datums)} datums" if datums else "")
+                                 + (f"; {len(refs)} references" if refs else ""), measured=held))
+    return {"datums": datums, "references": refs, "dimensions": dims, "constraints": cons}, findings
 
 
 def _finding(severity: str, message: str, **extra: Any) -> dict[str, Any]:

@@ -15,7 +15,8 @@ Joints: ``rigid``, ``revolute``, ``linear``, ``cylindrical``, ``ball`` (build123
 held: ``join=fastened(screws...)``, ``clamped(parts...)``, ``welded(edge(...))`` or ``pressed()``.
 ``ASSEMBLY.dimension`` and ``ASSEMBLY.constrain`` declare dimensions and constraints between the
 components' datums, faces, edges, vertices and points on edges (``vertex``, ``point``); the viewport draws them and the solve checks them
-(``annotations``). See ``model`` for the API, ``pose`` for the math, ``solve`` for the checks
+(``annotations``), and to the assembly's own reference geometry: ``ASSEMBLY.point``, ``axis`` and ``plane``, each
+placed from a primary plane (``reference("top")``, ``"front"``, ``"right"``; see ``references``). See ``model`` for the API, ``pose`` for the math, ``solve`` for the checks
 (kernel worker), ``source`` for editing the file and ``bom`` for the bill of materials.
 """
 
@@ -34,6 +35,7 @@ from .model import (
     origin,
     point,
     pressed,
+    reference,
     vertex,
     welded,
 )
@@ -41,4 +43,4 @@ from .model import (
 ASSEMBLY_FILE = "assembly.py"
 
 __all__ = ["Assembly", "AssemblyError", "Instance", "JOINT_TYPES", "Ref", "clamped", "datum", "edge", "face",
-           "fastened", "frame", "origin", "point", "pressed", "vertex", "welded"]
+           "fastened", "frame", "origin", "point", "pressed", "reference", "vertex", "welded"]

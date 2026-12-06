@@ -129,7 +129,9 @@ def _subject(name: str | None, ai: dict[str, Any], bi: dict[str, Any]) -> dict[s
 
 
 def _annotation_key(kind: str, d: dict[str, Any]) -> tuple:
-    """What the user set on a dimension or constraint (not what it measures now)."""
+    """What the user set on a dimension, constraint or reference (not what it measures now)."""
+    if kind == "reference":
+        return tuple(str(d.get(k)) for k in ("kind", "on", "at", "offset", "along", "tilt", "about"))
     if kind == "dimension":
         return d.get("kind"), tuple(d.get("refs") or ()), d.get("target"), d.get("tol")
     return d.get("kind"), tuple(d.get("refs") or ()), d.get("tol")
@@ -137,6 +139,8 @@ def _annotation_key(kind: str, d: dict[str, Any]) -> tuple:
 
 def _annotation_text(kind: str, change: str, d: dict[str, Any], old: dict[str, Any] | None) -> str:
     sign = {"added": "+ ", "removed": "− ", "changed": ""}[change]
+    if kind == "reference":
+        return f"{sign}reference {d.get('kind')} {d['name']} on the {d.get('on')} plane"
     if kind == "constraint":
         text = f"{sign}{d.get('kind')} {d['name']}: " + " ↔ ".join(d.get("refs") or [])
     else:
@@ -151,10 +155,10 @@ def _annotation_text(kind: str, change: str, d: dict[str, Any], old: dict[str, A
 
 def _annotation_changes(before: dict[str, Any], after: dict[str, Any], ai: dict[str, Any],
                         bi: dict[str, Any]) -> list[dict[str, Any]]:
-    """Dimensions and constraints the task added, removed or changed (a new target, tolerance or reference); a
-    value that changed only because a part did is that part's change, not a new one."""
+    """Reference geometry, dimensions and constraints the task added, removed or changed (a new target, tolerance,
+    reference or placement); a value that changed only because a part did is that part's change, not a new one."""
     out: list[dict[str, Any]] = []
-    for kind, table in (("dimension", "dimensions"), ("constraint", "constraints")):
+    for kind, table in (("reference", "references"), ("dimension", "dimensions"), ("constraint", "constraints")):
         bd = {d["name"]: d for d in before.get(table) or []}
         ad = {d["name"]: d for d in after.get(table) or []}
         for name in [n for n in ad if n not in bd] + [n for n in ad if n in bd] + [n for n in bd if n not in ad]:
@@ -167,9 +171,11 @@ def _annotation_changes(before: dict[str, Any], after: dict[str, Any], ai: dict[
                 change = "added" if d is not None else "removed"
             cur = d if d is not None else old
             insts = ai if d is not None else bi
-            points = [apply(insts[a[0]].get("placement"), a[1]) for a in cur.get("anchors") or [] if a[0] in insts]
+            anchors = cur.get("anchors") or ([["", cur["origin"]]] if cur.get("origin") else [])
+            points = [list(a[1]) if a[0] == "" else apply(insts[a[0]].get("placement"), a[1]) for a in anchors
+                      if a[0] == "" or a[0] in insts]  # "": a world point (the assembly's reference geometry)
             point = [round(sum(p[k] for p in points) / len(points), 3) for k in range(3)] if points else None
-            names = list(dict.fromkeys(a[0] for a in cur.get("anchors") or []))
+            names = list(dict.fromkeys(a[0] for a in anchors if a[0]))
             out.append({"kind": kind, "change": change, "name": name, "text": _annotation_text(kind, change, cur, old),
                         "point": point, "instances": names, "bodies": []})
     return out
@@ -186,7 +192,7 @@ def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None
     ``centers``: each part or component's bounding-box centre in its own coordinates (the pins sit there);
     ``touched``: the parts and components whose files changed ({name: added | modified | deleted}), whose own entry
     in the report already covers an instance added with a new part. Each change: ``id`` (A1, A2, …), ``kind``
-    (joint, fastener, component, moved, dimension, constraint), ``change`` (added, removed, changed, moved), ``name``, ``text``, ``point``
+    (joint, fastener, component, moved, reference, dimension, constraint), ``change`` (added, removed, changed, moved), ``name``, ``text``, ``point``
     (world, where its pin goes), ``instances`` it involves and ``bodies`` the whole-task diff draws for it."""
     if not (before and before.get("ok")) or not (after and after.get("ok")):
         return []

@@ -152,6 +152,11 @@ that must hold.
   Without `value` it is a **variable** (reference) dimension, display only, shown in brackets.
 - **Constraints** relate two of them: `add_constraint(name, "parallel"|"perpendicular"|"coaxial"|"coincident",
   a, b)`. One that no longer holds is an error that blocks the task.
+- **Reference geometry** is the assembly's own point, axis or plane, placed from a primary plane (top XY, front
+  XZ, right YZ): `add_reference("plane_1", "plane", "front", offset=45)`, `add_reference("axis_1", "axis", "top",
+  at=[40, 10])`. The user adds them with the toolbar's Point, Axis and Plane. Dimensions and constraints measure to
+  them as `"ref:plane_1"` (`"ref:top"` is a primary plane). Use one for a target that belongs to no part (a floor
+  height, a centre line); a part's own elements stay its datums.
 
 When you **create a part**, add its functional datums to `DATUMS` as you write it: every axis something turns
 about or slides along, every bore, shaft or pin axis, every mounting or locating plane. When you **import a STEP**

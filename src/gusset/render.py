@@ -52,6 +52,7 @@ def render_project(root: str | Path, out: str | Path, view: str = "iso", width: 
     app.processEvents()
     core = widget.ensure_core()
     core.annotations.visible = annotations
+    core.annotations.references_visible = annotations  # datums and reference geometry; never the primary planes
     if asm and asm.get("ok"):
         core.annotations.data = asm.get("annotations") or {}
     core.show_cosmetics = cosmetics  # before the items: their threads are drawn with them
@@ -112,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--joints", help="JSON object of joint name -> value")
     p.add_argument("--no-glyphs", action="store_true", help="do not draw joint axes")
     p.add_argument("--no-cosmetics", action="store_true", help="do not draw weld beads or threads")
-    p.add_argument("--no-annotations", action="store_true", help="do not draw datums, dimensions and constraints")
+    p.add_argument("--no-annotations", action="store_true", help="do not draw datums, reference geometry, dimensions and constraints")
     p.add_argument("--ghost", help="JSON file with a bridge variant's ghost (propose_bridge)")
     p.add_argument("--loose", action="store_true", help="also show parts that are not in the assembly")
     p.add_argument("--diff", help="JSON file with a part diff to render instead of the project (versions.version_spec)")

@@ -498,8 +498,20 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def rename_annotation(name: str, new_name: str) -> dict[str, Any]:
-        """Rename a dimension or constraint in assembly.py."""
+        """Rename a dimension, constraint or reference point, axis or plane in assembly.py."""
         return call("rename_annotation", name=name, new_name=new_name)
+
+    @server.tool(structured_output=True)
+    def add_reference(name: str, kind: str, on: str, at: list[float] | None = None, offset: float = 0.0,
+                      along: str | None = None, tilt: float = 0.0, about: str | None = None) -> dict[str, Any]:
+        """Add a reference point, axis or plane of the assembly (kind), placed from a primary plane (on: "top" XY,
+        "front" XZ, "right" YZ). A plane: offset mm along the primary plane's normal, tilted tilt degrees about one
+        of its own axes (about). An axis: through at = [u, v] on it (Top: x, y; Front: x, z; Right: y, z), along its
+        normal (along "normal") or one of its axes. A point: at [u, v], offset mm off it. It never changes a part;
+        add_dimension and add_constraint measure to it as "ref:<name>" ("ref:top" a primary plane). The same name
+        replaces it; remove(name) deletes it and what measures to it."""
+        return call("add_reference", name=name, kind=kind, on=on, at=at, offset=offset, along=along, tilt=tilt,
+                    about=about)
 
     @server.tool(structured_output=True)
     def export_bom(kind: str = "all") -> dict[str, Any]:

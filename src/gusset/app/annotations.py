@@ -3,6 +3,11 @@
 * A **datum** (a part's ``DATUMS``, a component's ``[datums]``) is drawn on its component in the datum colour: an
   axis as a chain line a little past the part, a plane as a dashed square with a faint fill, a point as a small
   cross, each with its name on a tag. It moves with its component.
+* A **reference** point, axis or plane of the assembly (``ASSEMBLY.point/axis/plane``) is drawn like a datum, in
+  world coordinates, with its name on a tag (a right-click opens its menu). The three **primary planes** (Top, Front,
+  Right) are drawn at the origin small and dimmed, behind the parts, for the Point, Axis and Plane tools to pick
+  (the app's viewport only: ``render_view`` leaves them out). The view bar's **Reference** toggle shows or hides
+  datums, references and the primary planes; **Dimensions** shows or hides dimensions and constraints.
 * A **dimension** (``ASSEMBLY.dimension``, measured by the kernel's ``assembly/annotations.py``) is drawn as
   extension lines, a dimension line with an arrow at each end and a tag with its value over its name: a distance
   beside the components it measures, a diameter across its circle, an angle as an arc. A target that holds shows
@@ -205,15 +210,19 @@ class Annotations:
     def __init__(self, context: AIS_InteractiveContext, scale: float = 1.0):
         self.context = context
         self.scale = scale
-        self.visible = True
+        self.visible = True  # dimensions and constraints (the view bar's Dimensions)
+        self.references_visible = True  # datums, reference geometry and the primary planes (the view bar's Reference)
+        self.primary_planes = False  # the primary planes: the app's viewport draws them, render_view does not
+        self.primary_half = 0.0  # a primary plane's half size as drawn (the tools pick within the same squares)
         self.items: dict[str, Any] = {}
         self.data: dict[str, Any] = {}
         self.datum_ais: list[tuple[str, Any]] = []  # (instance, presentation): moved with their instance
         self.ais: list[Any] = []  # dimensions and constraints: rebuilt when a component moves
-        self.drawn: dict[str, list[str]] = {"datums": [], "dimensions": [], "constraints": []}  # for tests
+        self.drawn: dict[str, list[str]] = {"datums": [], "references": [], "primary": [], "dimensions": [],
+                                            "constraints": []}  # for tests
         self.tags: list[dict[str, Any]] = []  # each dimension's and constraint's tag: right-click opens its menu
         self._key: str | None = None  # the dimension or constraint being drawn
-        self.selected: str | None = None  # "dimension:<name>" or "constraint:<name>": drawn in the pick colour
+        self.selected: str | None = None  # "dimension:<name>", "constraint:<name>" or "reference:<name>": pick colour
 
     # ------------------------------------------------------------------ state
     def set_items(self, items: dict[str, Any]) -> None:
@@ -240,26 +249,29 @@ class Annotations:
         for ais in self.ais:
             self.context.Remove(ais, False)
         self.datum_ais, self.ais = [], []
-        self.drawn = {"datums": [], "dimensions": [], "constraints": []}
+        self.drawn = {"datums": [], "references": [], "primary": [], "dimensions": [], "constraints": []}
         self.tags = []
 
     def draw(self, hidden: bool = False) -> None:
         """Draw everything again (``hidden``: a diff is showing, draw nothing)."""
         self.clear()
-        if not self.visible or hidden:
+        if hidden:
             return
         size = self._scene_size()
         self._spots = []  # where tags are: a dimension or badge placed later keeps clear of them
-        for name, item in self.items.items():
-            for dname, fr in sorted((getattr(item, "datums", None) or {}).items()):
-                try:
-                    self._datum(name, item, dname, fr)
-                except Exception:  # noqa: BLE001 - a datum that cannot be drawn is left out, never an error
-                    log.warning("cannot draw datum %s/%s", name, dname, exc_info=True)
-                    continue
-                self.drawn["datums"].append(f"{name}/{dname}")
-        self.place_datums()
-        self._relations(size)
+        if self.references_visible:
+            for name, item in self.items.items():
+                for dname, fr in sorted((getattr(item, "datums", None) or {}).items()):
+                    try:
+                        self._datum(name, item, dname, fr)
+                    except Exception:  # noqa: BLE001 - a datum that cannot be drawn is left out, never an error
+                        log.warning("cannot draw datum %s/%s", name, dname, exc_info=True)
+                        continue
+                    self.drawn["datums"].append(f"{name}/{dname}")
+            self.place_datums()
+            self._references(size)
+        if self.visible:
+            self._relations(size)
 
     def moved(self) -> None:
         """The components moved (a joint slider): draw everything again where they are now."""
@@ -407,10 +419,14 @@ class Annotations:
     # ---------------------------------------------------- dimensions, constraints
     def _anchor(self, anchor) -> list[float] | None:
         inst, p = anchor
+        if inst == "":  # the assembly's reference geometry: world coordinates
+            return _vec(p)
         item = self.items.get(inst)
         return _world(item.trsf(), p) if item is not None else None
 
     def _local_dir(self, inst: str, d) -> list[float] | None:
+        if inst == "":
+            return _unit(_vec(d))
         item = self.items.get(inst)
         return _world_dir(item.trsf(), d) if item is not None else None
 
@@ -576,3 +592,96 @@ class Annotations:
             self._lines(edges, color, 1.0, Aspect_TOL_DOT)
         self._tag(label("constraint", c), badge, fg, bg, centre=True)
         return True
+
+    # ------------------------------------------------- reference geometry
+    def primary_size(self, size: float | None = None) -> float:
+        """A primary plane's half size: small beside the model (an eighth of its size), never under 10 mm."""
+        return max(0.125 * (self._scene_size() if size is None else size), 10.0)
+
+    def _references(self, size: float) -> None:
+        """The assembly's own points, axes and planes (world coordinates), and the primary planes."""
+        for r in self.data.get("references") or []:
+            self._key = f"reference:{r.get('name')}"
+            try:
+                self._reference(r, size)
+            except Exception:  # noqa: BLE001 - drawn only
+                log.warning("cannot draw reference %s", r.get("name"), exc_info=True)
+                continue
+            finally:
+                self._key = None
+            self.drawn["references"].append(r["name"])
+        self.primary_half = self.primary_size(size)
+        if self.primary_planes:
+            self._primary(self.primary_half)
+
+    def reference_edges(self, fr: dict[str, Any], size: float) -> tuple[list[Any], Any, list[float]]:
+        """How a reference is drawn: its edges, their line style and where its tag goes (world). An axis runs across
+        the model's extent along it, a plane is a square the size of a primary plane, a point a small cross."""
+        o, z = _vec(fr["origin"]), _unit(_vec(fr["z"]))
+        x = _unit(_vec(fr.get("x") or _perp(z)))
+        y = _unit(_cross(z, x))
+        kind = fr.get("kind")
+        if kind == "axis":
+            corners = _corners(self._boxes(self.items)) or [o]
+            reach = self.primary_size(size)  # at least across a primary plane: a model flat across it still shows it
+            s = [_dot(_sub(c, o), z) for c in corners] + [-reach, reach]
+            lo, hi = min(s), max(s)
+            over = 0.12 * max(hi - lo, 1.0) + 0.03 * size
+            a, b = _add(o, _mul(z, lo - over)), _add(o, _mul(z, hi + over))
+            return [_segment(a, b)], Aspect_TOL_DOTDASH, b
+        if kind == "plane":
+            h = self.primary_size(size)
+            pts = [_add(o, _add(_mul(x, sx * h), _mul(y, sy * h))) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            poly = BRepBuilderAPI_MakePolygon()
+            for p in pts:
+                poly.Add(_pnt(p))
+            poly.Close()
+            return [poly.Wire()], Aspect_TOL_DASH, pts[2]
+        h = 0.03 * size
+        edges = [_segment(_add(o, _mul(d, -h)), _add(o, _mul(d, h))) for d in (x, y, z)]
+        return edges, Aspect_TOL_SOLID, _add(o, _mul(_unit(_add(x, y)), h))
+
+    def _reference(self, r: dict[str, Any], size: float) -> None:
+        edges, style, at = self.reference_edges(r, size)
+        width = LINE_WIDTH if r.get("kind") == "plane" else DATUM_WIDTH
+        picked = self._key is not None and self._key == self.selected  # selected: Delete deletes it
+        self._lines(edges, COLORS["pick" if picked else "datum"], width, style)
+        self._tag(r["name"].replace("_", " "), at, COLORS["pick" if picked else "datum_text"],
+                  COLORS["pick_fill" if picked else "datum_fill"])
+
+    def _primary(self, h: float) -> None:
+        """The primary planes at the origin: a faint square each, behind the parts (depth-tested, not on top), with
+        a small dim name."""
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+        from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit
+
+        from ..assembly.references import AXES, PRIMARY
+
+        color = _color(COLORS["primary"])
+        for on, p in PRIMARY.items():
+            u, v = AXES[p["u"]], AXES[p["v"]]
+            pts = [_add(_mul(u, su * h), _mul(v, sv * h)) for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            poly = BRepBuilderAPI_MakePolygon()
+            for q in pts:
+                poly.Add(_pnt(q))
+            poly.Close()
+            face = AIS_Shape(BRepBuilderAPI_MakeFace(poly.Wire(), True).Face())
+            face.SetColor(color)  # makes the shading aspect
+            drawer = face.Attributes()
+            drawer.SetFaceBoundaryDraw(True)
+            drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, 1.0))
+            drawer.ShadingAspect().Aspect().SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)
+            face.SetTransparency(0.82)
+            self.context.Display(face, AIS_DisplayMode.AIS_Shaded.value, -1, False)
+            self.context.Deactivate(face)
+            self.ais.append(face)
+            name = AIS_TextLabel()
+            name.SetText(TCollection_ExtendedString(p["label"], True))
+            name.SetPosition(_pnt(_add(pts[2], _mul(_unit(_add(u, v)), 0.04 * h))))
+            name.SetHeight(max(10.0, 11.0 * self.scale))
+            name.SetFont(label_font())
+            name.SetColor(_color(COLORS["primary_text"]))
+            self.context.Display(name, 0, -1, False)
+            self.context.Deactivate(name)
+            self.ais.append(name)
+            self.drawn["primary"].append(on)

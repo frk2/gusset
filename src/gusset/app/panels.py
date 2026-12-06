@@ -229,7 +229,8 @@ class ModelTree(QTreeWidget):
     itemActivated_ = Signal(str)  # part or component name
     instanceActivated = Signal(str)  # instance name
     jointActivated = Signal(str)  # joint name
-    annotationActivated = Signal(str)  # "datum:<instance>/<name>", "dimension:<name>" or "constraint:<name>"
+    annotationActivated = Signal(str)  # "datum:<instance>/<name>", "reference:<name>", "dimension:<name>" or
+    # "constraint:<name>"
     annotationMenuRequested = Signal(str, object)  # the same key and the global position of a right-click
     annotationDeleteRequested = Signal(str)  # Delete (or Backspace) on a dimension's or constraint's row: its key
 
@@ -350,6 +351,23 @@ class ModelTree(QTreeWidget):
                     f'font-weight:700; letter-spacing:1px">DATUM · {html.escape(str(kind or "").upper())}</span>')
             self._dim_row(f"datum:{inst}/{name}", f'{head}<br><span style="color:{MUTE}">{html.escape(inst)}</span>',
                           f"{inst}'s datum {name} ({kind})")
+        refs = ann.get("references") or []
+        for r in refs:
+            on = {"top": "Top", "front": "Front", "right": "Right"}.get(r.get("on"), r.get("on"))
+            where = [f"on {on}"]
+            if r.get("kind") != "plane" or any(r.get("at") or []):
+                where.append("at (" + ", ".join(f"{v:g}" for v in r.get("at") or []) + ")")
+            if r.get("offset"):
+                where.append(f"offset {r['offset']:g} mm")
+            if r.get("kind") == "axis" and r.get("along") not in (None, "normal"):
+                where.append(f"along {str(r['along']).upper()}")
+            if r.get("tilt"):
+                where.append(f"tilted {r['tilt']:g}° about {str(r.get('about')).upper()}")
+            head = (f'<b>{html.escape(r["name"])}</b>&nbsp;&nbsp;<span style="color:{MUTE}; font-size:10px; '
+                    f'font-weight:700; letter-spacing:1px">REFERENCE · {html.escape(str(r.get("kind")).upper())}</span>')
+            self._dim_row(f"reference:{r['name']}", f'{head}<br><span style="color:{MUTE}">'
+                          f'{html.escape(" · ".join(where))}</span>', f"the assembly's reference {r.get('kind')} "
+                          f"{r['name']}: " + ", ".join(where))
         for d in ann.get("dimensions") or []:
             status = d.get("status")
             color = ERROR_COLOR if status in ("off", "error") else OK if status == "ok" else MUTE
@@ -375,8 +393,9 @@ class ModelTree(QTreeWidget):
             self._dim_row(f"constraint:{c['name']}", f'{head}<br><span style="color:{MUTE}">{html.escape(tail[:90])}'
                           '</span>', c.get("error") or f"{c['kind']}: " + " and ".join(c.get("refs") or []))
         count = len(ann.get("dimensions") or []) + len(ann.get("constraints") or [])
-        self.dims_root.setHidden(not (count or datums))
-        self.dims_root.setText(0, f"DIMENSIONS  ({count}" + (f" · {len(datums)} datums)" if datums else ")"))
+        self.dims_root.setHidden(not (count or datums or refs))
+        self.dims_root.setText(0, f"DIMENSIONS  ({count}" + (f" · {len(datums)} datums" if datums else "")
+                               + (f" · {len(refs)} references" if refs else "") + ")")
 
     def _dim_row(self, key: str, text: str, tip: str) -> None:
         row = self._add_row(self.dims_root, key, "annotation", text, tip)

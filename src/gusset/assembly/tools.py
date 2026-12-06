@@ -32,7 +32,11 @@ ASSEMBLY_HINT = (
     "Dimensions and constraints (drawn in the viewport, checked on every solve) follow the joints:\n"
     "  ASSEMBLY.dimension(\"pivot_to_axle\", datum(\"arm\", \"pivot\"), datum(\"arm\", \"axle\"), value=420, tol=0.5)\n"
     "  ASSEMBLY.constrain(\"axle_parallel\", \"parallel\", datum(\"arm\", \"axle\"), datum(\"arm\", \"pivot\"))\n"
-    "A datum is a part's DATUMS entry (a component's [datums]): a named axis, plane or point, also a joint frame."
+    "A datum is a part's DATUMS entry (a component's [datums]): a named axis, plane or point, also a joint frame.\n"
+    "Reference geometry is the assembly's own, placed from a primary plane (top XY, front XZ, right YZ):\n"
+    "  ASSEMBLY.plane(\"plane_1\", \"front\", offset=45)    ASSEMBLY.axis(\"axis_1\", \"top\", at=(40, 10))\n"
+    "Dimensions and constraints measure to it with reference(\"plane_1\") (\"ref:plane_1\" in tools; "
+    "\"ref:top\" a primary plane)."
 )
 
 
@@ -105,6 +109,10 @@ class AssemblyToolsMixin:
         from .model import POINT_AT
 
         at = None
+        if isinstance(ref, str) and ref.startswith("ref:"):
+            ref = {"reference": ref[4:]}
+        if isinstance(ref, dict) and (ref.get("reference") or ref.get("kind") == "reference"):
+            return self._reference_ref(ref.get("reference") or ref.get("name"), what)
         if isinstance(ref, str):
             text, _, at = ref.partition("@")
             at = at or None
@@ -120,8 +128,10 @@ class AssemblyToolsMixin:
                 ref["topology"] = "body"
             else:
                 raise self._error(f"{what}: {text!r} is not a reference; use \"inst\", \"inst/frame/<name>\", "
-                                  "\"inst/datum/<name>\", \"inst/face/<n>\", \"inst/edge/<n>\", \"inst/vertex/<n>\" or "
-                                  "\"inst/edge/<n>/mid\" (a point on an edge: start, mid, end or center)")
+                                  "\"inst/datum/<name>\", \"inst/face/<n>\", \"inst/edge/<n>\", \"inst/vertex/<n>\", "
+                                  "\"inst/edge/<n>/mid\" (a point on an edge: start, mid, end or center) or "
+                                  "\"ref:<name>\" (the assembly's reference point, axis or plane; ref:top, ref:front, "
+                                  "ref:right the primary planes)")
         if not isinstance(ref, dict):
             raise self._error(f"{what} must be a component reference, got {type(ref).__name__}. Joints connect "
                               "components only.")
@@ -177,6 +187,20 @@ class AssemblyToolsMixin:
         elif at is not None:
             out["at"] = at
         return out
+
+    def _reference_ref(self, name: Any, what: str) -> dict[str, Any]:
+        """A ref to the assembly's own reference point, axis or plane, or a primary plane: for dimensions and
+        constraints only (joints connect components)."""
+        from .references import PRIMARY
+
+        if not what.startswith("ref"):
+            raise self._error(f"{what}: {name!r} is a reference point, axis or plane of the assembly; joints connect "
+                              "components only")
+        known = {r["name"] for r in ((self._solved().get("annotations") or {}).get("references") or [])}
+        if name not in PRIMARY and name not in known:
+            names = ", ".join(f"ref:{n}" for n in [*PRIMARY, *sorted(known)])
+            raise self._error(f"{what}: the assembly has no reference {name!r}; its references: {names}")
+        return {"instance": "", "kind": "reference", "name": name}
 
     # ------------------------------------------------------------------ edits
     def _write(self, new: str, title: str = "edit assembly", tx=None, check=None) -> dict[str, Any]:
@@ -591,15 +615,17 @@ class AssemblyToolsMixin:
                                angles=[values[k] for k in ("rx", "ry", "rz")] if t == "ball" else None)
 
     def remove(self, name: str) -> dict[str, Any]:
-        """Remove an instance (and the joints, dimensions and constraints that reference it), a joint, a dimension or
-        a constraint from assembly.py."""
+        """Remove an instance (and the joints, dimensions and constraints that reference it), a joint, a reference
+        point, axis or plane (and the dimensions and constraints to it), a dimension or a constraint from
+        assembly.py."""
         with self._lock:
             text = self._source_text()
             stmt = src.find(text, name)
             if stmt is None:
-                raise self._error(f"assembly.py has no instance, joint, dimension or constraint named {name!r}")
+                raise self._error(f"assembly.py has no instance, joint, reference, dimension or constraint named "
+                                  f"{name!r}")
             removed = [name]
-            if stmt.kind == "add":
+            if stmt.kind in ("add", "reference"):
                 for s in src.statements(text):
                     if s.kind in ("joint", "annotation") and src.references(s, name):
                         removed.append(s.name)
@@ -749,7 +775,8 @@ class AssemblyToolsMixin:
             return self._annotation_result(name, self._source_text()[line.start:line.end] if line else "", "dimensions")
 
     def rename_annotation(self, name: str, new_name: str) -> dict[str, Any]:
-        """Rename a dimension or constraint in assembly.py."""
+        """Rename a dimension, constraint or reference point, axis or plane in assembly.py (a reference's dimensions
+        and constraints follow it)."""
         with self._lock:
             if not NAME_RE.match(new_name or ""):
                 raise self._error(f"invalid name {new_name!r}: lowercase letters, digits and _, starting with a letter")
@@ -762,10 +789,46 @@ class AssemblyToolsMixin:
                 new = src.rename(text, name, new_name)
             except src.SourceError as exc:
                 raise self._error(str(exc)) from exc
+            from .references import PRIMARY
+
+            if new_name in PRIMARY and src.find(text, name).kind == "reference":
+                raise self._error(f"{new_name!r} is a primary plane's name; choose another")
             self._write(new, f"rename {name} to {new_name}")
-            table = "dimensions" if src.find(new, new_name).method == "dimension" else "constraints"
+            stmt = src.find(new, new_name)
+            table = ("references" if stmt.kind == "reference" else "dimensions" if stmt.method == "dimension"
+                     else "constraints")
             stmt = src.find(self._source_text(), new_name)
             return self._annotation_result(new_name, self._source_text()[stmt.start:stmt.end], table)
+
+    def add_reference(self, name: str, kind: str, on: str, at: Any = None, offset: float = 0.0,
+                      along: str | None = None, tilt: float = 0.0, about: str | None = None) -> dict[str, Any]:
+        """Add (or, under the name of an existing one, replace) a reference point, axis or plane of the assembly,
+        placed from the primary plane ``on`` (top XY, front XZ, right YZ): a plane ``offset`` mm along its normal,
+        tilted ``tilt``° about one of its own axes; an axis through ``at`` = (u, v) on it, along its normal or one of
+        its axes; a point at ``at``, ``offset`` off it. It never changes a part; dimensions and constraints measure to
+        it as ``ref:<name>``."""
+        from .references import PRIMARY
+
+        with self._lock:
+            if name in PRIMARY:
+                raise self._error(f"{name!r} is a primary plane's name; choose another")
+            try:
+                line = src.reference_code(name, kind, on, at, offset, along, tilt, about)
+            except src.SourceError as exc:
+                raise self._error(str(exc)) from exc
+            if not NAME_RE.match(name or ""):
+                raise self._error(f"invalid name {name!r}: lowercase letters, digits and _, starting with a letter")
+            if not self.has_assembly():
+                raise self._error("the project has no assembly.py yet: add_component(part) adds the part first")
+            text = self._source_text()
+            stmt = src.find(text, name)
+            if stmt is not None and stmt.kind != "reference":
+                raise self._error(f"the name {name!r} is already used in assembly.py by {stmt.method}")
+            text = src.replace(text, name, line) if stmt is not None else src.insert(text, line, "reference")
+            self._write(text, f"{kind} {name}")
+            asm = self.assembly or {}
+            found = next((x for x in (asm.get("annotations") or {}).get("references", []) if x["name"] == name), None)
+            return {"changed": [name], "code": [line], "reference": found, "summary": asm.get("summary")}
 
     def _annotation_text(self, name: str, line: str) -> str:
         if not NAME_RE.match(name or ""):
@@ -821,5 +884,6 @@ def annotation_summary(asm: dict[str, Any]) -> dict[str, Any]:
     datums: dict[str, list[str]] = {}
     for d in ann.get("datums") or []:
         datums.setdefault(d["instance"], []).append(f"{d['name']} ({d.get('kind')})")
-    return {"datums": datums, "dimensions": [_brief(d) for d in ann.get("dimensions") or []],
+    refs = {r["name"]: f"{r['kind']} on {r['on']}" for r in ann.get("references") or []}
+    return {"datums": datums, "references": refs, "dimensions": [_brief(d) for d in ann.get("dimensions") or []],
             "constraints": [_brief(c) for c in ann.get("constraints") or []]}

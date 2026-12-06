@@ -519,10 +519,10 @@ class MainWindow(QMainWindow):
         self.dimension_button = bar.widgetForAction(self.act_dimension)
         self.dimension_button.setObjectName("dimension_tool")
         # the Measure tool: the same picks, the value only; nothing is saved
-        self.act_measure = QAction(action_icon("measure"), "Measure", self, checkable=True, shortcut=QKeySequence("M"))
+        self.act_measure = QAction(action_icon("measure"), "Measure", self, checkable=True, shortcut=QKeySequence("R"))
         self.act_measure.setObjectName("measureTool")
         self.act_measure.setToolTip("Measure a distance, angle or diameter: pick as with Dimension; nothing is saved "
-                                    "(M; Esc clears the picks)")
+                                    "(R, a ruler; Esc clears the picks)")
         self.act_measure.toggled.connect(self.set_measure_tool)
         bar.addAction(self.act_measure)
         self.measure_button = bar.widgetForAction(self.act_measure)
@@ -574,6 +574,7 @@ class MainWindow(QMainWindow):
         help_menu.addAction(self.act_claude_setup)
         help_menu.addSeparator()
         help_menu.addAction(self.act_about)
+        self._build_markup_actions(bar)
 
     def _save_dark_mode(self, on: bool) -> None:
         """Settings ▸ Dark mode: saved for the next start (the theme's colours are fixed while Gusset runs)."""
@@ -633,18 +634,6 @@ class MainWindow(QMainWindow):
         self.annotations_button.toggled.connect(self.set_annotations_visible)
         layout.addWidget(self.annotations_button)
         layout.addSpacing(10)
-        self.markup_button = QToolButton(text="✎ Mark up")
-        self.markup_button.setObjectName("markupButton")
-        self.markup_button.setToolTip("Freeze the view, circle or point at what you mean and ask the agent (on an open "
-                                      "task: request changes)")
-        self.markup_button.clicked.connect(lambda: self.mark_up())
-        layout.addWidget(self.markup_button)
-        self.versions_button = QToolButton(text="⇄ Versions")
-        self.versions_button.setObjectName("versionsButton")
-        self.versions_button.setToolTip("The selected part's versions: what each change did to its shape, in green and red")
-        self.versions_button.setEnabled(False)
-        self.versions_button.clicked.connect(lambda: self.show_versions())
-        layout.addWidget(self.versions_button)
         layout.addStretch(1)
         return bar
 
@@ -1453,7 +1442,7 @@ class MainWindow(QMainWindow):
         item = self.items.get(name)
         self.process_panel.show_item(item)
         self.makers_panel.show_part(name, item)
-        self.versions_button.setEnabled(bool(item and item.get("kind") == "part"))
+        self.act_versions.setEnabled(bool(item and item.get("kind") == "part"))
         has_flat = bool(item and item.get("ok") and item.get("flat"))
         self.flat_button.blockSignals(True)
         self.flat_button.setEnabled(has_flat)
@@ -2234,7 +2223,7 @@ class MainWindow(QMainWindow):
     def _on_any_busy(self) -> None:
         busy = self.agents_busy()
         self.tasks_panel.set_busy(busy)
-        self.markup_button.setEnabled(not self.session_for_current().busy)
+        self.act_markup.setEnabled(not self.session_for_current().busy)
         self._sync_open_tasks()
         self._update_task_banner()
         self._update_shortcuts()
@@ -2261,7 +2250,7 @@ class MainWindow(QMainWindow):
             self._ensure_chat(conv_id)
             if tasks.is_open(conv_id) and self.controller.preview_id != conv_id:
                 self.controller.set_preview(conv_id)
-        self.markup_button.setEnabled(not self.session_for_current().busy)
+        self.act_markup.setEnabled(not self.session_for_current().busy)
         self._update_task_banner()
         self._update_shortcuts()
 
@@ -2588,52 +2577,126 @@ class MainWindow(QMainWindow):
             return
         self.mark_up(task_id)
 
-    def mark_up(self, task_id: str | None = None) -> dict[str, Any] | None:
-        """Freeze the view, let the user draw on it and say what should change, find what lies under each
-        mark, then send it all to the agent: as changes to ``task_id`` (or the open task), or as a new
-        request. Returns the feedback sent (None when cancelled)."""
-        from PySide6.QtWidgets import QDialog
+    def _build_markup_actions(self, bar: QToolBar) -> None:
+        """Mark up and Versions on the main toolbar, after Undo and Redo (with the Dimension tool's action, when it is
+        on the toolbar, in the same group)."""
+        if not getattr(self, "act_dimension", None):
+            bar.addSeparator()
+        from .markup import MarkupBar
 
-        from .markup import MarkupDialog, sample_points
+        self.markup_bar = MarkupBar()  # Mark up's note, Undo, Clear, Cancel and Send, while the highlighter is on
+        self.markup_bar.hide()
+        self.markup_task: str | None = None  # the task Mark up's strokes go to (None: a new request)
+        viewport = self.viewer.parentWidget().layout()
+        viewport.insertWidget(viewport.indexOf(self.viewer), self.markup_bar)  # just above the viewport
+        self.act_markup = QAction(action_icon("markup"), "Mark up", self, checkable=True, shortcut=QKeySequence("M"))
+        self.act_markup.setObjectName("markup")
+        self.act_markup.setToolTip("Highlight what you mean on the model, right in the view, and ask the agent (on an "
+                                   "open task: request changes) (M; Esc leaves)")
+        self.act_markup.toggled.connect(lambda on: self.mark_up() if on else self.cancel_markup())
+        bar.addAction(self.act_markup)
+        self.markup_button = bar.widgetForAction(self.act_markup)
+        self.markup_button.setObjectName("markupButton")
+        self.act_versions = QAction(action_icon("versions"), "Versions", self, triggered=lambda: self.show_versions())
+        self.act_versions.setObjectName("versions")
+        self.act_versions.setToolTip("The selected part's versions: what each change did to its shape, in green and red")
+        self.act_versions.setEnabled(False)
+        bar.addAction(self.act_versions)
+        self.versions_button = bar.widgetForAction(self.act_versions)
+        self.versions_button.setObjectName("versionsButton")
+        self.markup_bar.sendRequested.connect(self.send_markup)
+        self.markup_bar.cancelled.connect(self.cancel_markup)
+        self.markup_bar.undoRequested.connect(self.viewer.markup_undo)
+        self.markup_bar.clearRequested.connect(self.viewer.markup_clear)
+        self.viewer.markupChanged.connect(self._on_markup_changed)
+        # the Dimension and Measure tools and Mark up all take the viewport's clicks: one at a time
+        for act in (self.act_dimension, self.act_measure):
+            act.toggled.connect(lambda on: on and self.markup_active() and self.cancel_markup())
 
-        tasks = self.controller.tasks
+    def markup_active(self) -> bool:
+        return self.viewer.core is not None and self.viewer.core.markup_mode
+
+    def mark_up(self, task_id: str | None = None) -> bool:
+        """Mark up: the highlighter in the viewport. Strokes are drawn over the live view; Send (the Markup bar) sends
+        them with the note to the agent: as changes to ``task_id`` (or the open task), or as a new request. Returns
+        whether the highlighter is on."""
         task_id = task_id or self.shortcut_task()
         if self.viewer.core is None or (self.task_session(task_id) if task_id else self.session).busy:
+            self._check_markup(False)
+            if self.viewer.core is not None:
+                self.statusBar().showMessage("The agent is working; mark up when its turn ends", 6000)
+            return False
+        for act in (self.act_dimension, self.act_measure):  # off: Mark up takes the viewport's clicks
+            if act.isChecked():
+                act.setChecked(False)
+        if self.markup_active():
+            self.viewer.markup_clear()  # marking for another target (a report picture, a task's Change)
+        self.markup_task = task_id
+        self._check_markup(True)
+        self.viewer.set_markup_mode(True)
+        self.markup_bar.start(task_id)
+        return True
+
+    def _check_markup(self, on: bool) -> None:
+        self.act_markup.blockSignals(True)
+        self.act_markup.setChecked(on)
+        self.act_markup.blockSignals(False)
+
+    def _on_markup_changed(self) -> None:
+        core = self.viewer.core
+        self.markup_bar.set_count(len(core.markup.marks) if core is not None and core.markup_mode else 0)
+
+    def cancel_markup(self) -> None:
+        """Leave Mark up: the strokes go, the view can move again."""
+        self._check_markup(False)
+        self.markup_bar.hide()
+        self.markup_task = None
+        if self.markup_active():
+            self.viewer.set_markup_mode(False)
+
+    def send_markup(self) -> dict[str, Any] | None:
+        """Send: find what lies under each stroke in this view, render the view with the strokes for the agent's
+        picture, leave Mark up, and send the note and the marks. Returns the feedback sent (None when nothing was)."""
+        from .markup import sample_points
+
+        core = self.viewer.core
+        if not self.markup_active():
             return None
+        task_id = self.markup_task
+        marks = [dict(m) for m in core.markup.marks]
+        note = self.markup_bar.note.text().strip()
+        if not marks and not note:
+            self.markup_bar.set_count(0, "Highlight the model or write a note")
+            return None
+        if (self.task_session(task_id) if task_id else self.session).busy:
+            self.statusBar().showMessage("The agent is working; send your marks when its turn ends", 6000)
+            return None
+        for m in marks:
+            m["refs"] = core.pick_refs(sample_points(m))
         png, _ratio = self.viewer.frame_png()
-        if task_id:
-            title, intro, send = (f"Request changes on {task_id}", "Circle, point or draw on the staged part; give each "
-                                  "mark a note.", "Send changes to agent")
-        else:
-            title, intro, send = "Mark up the view", "Circle, point or draw on the model; give each mark a note.", "Ask the agent"
-        dialog = MarkupDialog(png, title, intro, self, send_text=send)
-        self.markup_dialog = dialog
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return None
-        data = dialog.result_data()
-        for m in data["marks"]:
-            m["refs"] = self.viewer.core.pick_refs(sample_points(m))
+        self.cancel_markup()
+        tasks = self.controller.tasks
         try:
-            feedback = tasks.request_changes(task_id, data["note"], data["marks"], data["image"]) if tasks else None
+            feedback = tasks.request_changes(task_id, note, marks, png) if tasks else None
         except Exception as exc:  # noqa: BLE001 - the task closed meanwhile
             self.statusBar().showMessage(str(exc), 8000)
             return None
+        data = {"note": note, "marks": marks, "image": png}
         task = self._task(task_id) if task_id else None
         message = compose_feedback(feedback or data, task)
-        shown = (f"Changes requested on {task_id}" if task_id else "Marked up the view") + (
-            f": {data['note']}" if data["note"] else "")
-        marks = ", ".join(f"{m['label']} {m.get('note') or m['kind']}" for m in data["marks"])
-        entry = shown + (f"\n[marks] {marks}" if marks else "")
+        shown = (f"Changes requested on {task_id}" if task_id else "Marked up the view") + (f": {note}" if note else "")
+        letters = ", ".join(m["label"] for m in marks)
+        entry = shown + (f"\n[marks] {letters}" if letters else "")
         if task is not None:
             self.open_conversation(task["id"])
             self.agent.add_entry("user", entry, conv=task["id"])
             self._refresh_tasks(select=task["id"])
-            self._send_task(task["id"], message, data["note"] or shown)
+            self._send_task(task["id"], message, note or shown)
         else:
             self.agent.show_conversation("")
             self.agent.add_entry("user", entry, conv="")
             self._dispatch_message, self._dispatch_shown = message, (entry, [])
-            self._send(message, data["note"] or shown)
+            self._send(message, note or shown)
         return feedback
 
     # ------------------------------------------------------------------ diff
@@ -2652,9 +2715,11 @@ class MainWindow(QMainWindow):
         leave.activated.connect(self._escape)
 
     def _escape(self) -> None:
-        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave the scratchpad or the
-        diff, else clear the Dimension tool's picks, else the selection."""
-        if self.scratch is not None:
+        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave Mark up, the scratchpad or
+        the diff, else clear the Dimension tool's picks, else the selection."""
+        if self.markup_active():
+            self.cancel_markup()
+        elif self.scratch is not None:
             self.hide_scratchpad()
         elif self.diff:
             self.exit_diff()
@@ -2808,6 +2873,8 @@ class MainWindow(QMainWindow):
             self.exit_diff()
 
     def exit_diff(self) -> None:
+        if self.markup_active():
+            self.cancel_markup()  # the strokes marked the diff's view
         core = self.viewer.core
         self.diff = None
         self.diff_bar.hide()

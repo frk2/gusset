@@ -3,12 +3,12 @@ Tasks tab; the user marks up the view to request changes, the agent revises the 
 as one undoable step. Runs against the mock CLI (tests/fake_claude.py)."""
 
 import pytest
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import chat_text, open_window, review_buttons, wait_agents
+from tests.ui.helpers import chat_text, open_window, os_click, os_drag, review_buttons, wait_agents
 
 pytestmark = pytest.mark.gl
 
@@ -74,31 +74,33 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     capture_window(w, w.viewer, evidence_dir / "task-tab.png")
     w.agent_dock.raise_()
 
-    # 2. request changes: circle the cable hole on the frozen view and say what to change
+    # 2. request changes: highlight the cable hole right in the viewport and say what to change
     core = w.viewer.core
-    x, y = core.project("bracket", (0, 0, 18))  # the hole's centre on the wall (wall-local y = 18)
-    r = w.viewer.devicePixelRatioF()
-
-    def draw() -> None:
-        dlg = w.markup_dialog
-        dlg.canvas.add_mark("circle", [(x - 30 * r, y - 30 * r), (x + 30 * r, y + 30 * r)], "bigger still, for the nut")
-        dlg.note.setPlainText("The gland's nut needs more room.")
-        dlg.grab().save(str(evidence_dir / "task-markup-dialog.png"))
-        dlg.send.click()
-
-    def open_markup() -> None:
-        QTimer.singleShot(400, draw)
-        qtbot.mouseClick(review_buttons(w.agent.transcript)["changes"], Qt.MouseButton.LeftButton)
-
+    qtbot.mouseClick(review_buttons(w.agent.transcript)["changes"], Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.markup_bar.isVisible() and core.markup_mode, timeout=10000)
+    assert "T-1" in w.markup_bar.title.text() and w.act_markup.isChecked()
+    x, y = w.viewer.point_to_widget("bracket", (0, 0, 18)).toTuple()  # the hole's centre on the wall (wall-local y = 18)
+    w.raise_()
+    w.activateWindow()
+    qtbot.waitUntil(w.isActiveWindow)
+    stroke = [(x - 30 + 4 * i, y + 8 - (i % 5)) for i in range(16)]
+    if os_drag(qtbot, w.viewer, stroke) is None:  # the OS's mouse where there is one (SendInput, XTest)
+        w.viewer.stroke_at(stroke)
+    assert [m["label"] for m in core.markup.marks] == ["A"] and "1 mark" in w.markup_bar.hint.text()
+    w.markup_bar.note.setText("The gland's nut needs more room.")
+    capture_window(w, w.viewer, evidence_dir / "task-markup.png")
     w.agent.input.clear()
-    open_markup()
+    if os_click(qtbot, w.markup_bar.send) is None:
+        qtbot.mouseClick(w.markup_bar.send, Qt.MouseButton.LeftButton)
+    assert not w.markup_bar.isVisible() and not core.markup_mode and not core.markup.marks
+    assert not w.act_markup.isChecked()
     wait_agents(qtbot, w, 120000)
     qtbot.waitUntil(lambda: task(w)["status"] == "proposed" and len(task(w)["revisions"]) == 2, timeout=60000)
     t = task(w)
     fb = t["revisions"][0]["feedback"]
     assert fb["note"] == "The gland's nut needs more room." and fb["image"] == "r1-markup.png"
     (mark,) = fb["marks"]
-    assert mark["label"] == "A" and mark["note"] == "bigger still, for the nut"
+    assert mark["label"] == "A" and mark["kind"] == "highlight"
     assert any(ref["component"] == "bracket" for ref in mark["refs"]), mark["refs"]
     log = read_log(fake_cli)[-1]
     assert log["prompt"].startswith("Changes requested on task T-1 (rev 1).") and "<gusset-markup" in log["prompt"]

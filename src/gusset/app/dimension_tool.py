@@ -9,7 +9,7 @@ distance, or an angle), the constraints that hold between them, a Driving / Vari
 name. One round face or edge gives its diameter. The bar stays while the tool is on (it says what to pick), so the
 viewport keeps its size between picks.
 
-The Measure tool (the main toolbar's **Measure**, M) picks the same way and only shows what the picks measure (the
+The Measure tool (the main toolbar's **Measure**, R) picks the same way and only shows what the picks measure (the
 Measure bar, and a dashed line with the value in the viewport): it saves nothing.
 
 Add writes the dimension or constraint straight into assembly.py as one undoable step (``add_dimension``,
@@ -660,7 +660,7 @@ class MeasureBar(QFrame):
         layout.addWidget(self.copy)
         close = QToolButton(text="✕")
         close.setObjectName("measureClose")
-        close.setToolTip("Close the Measure tool (M); Esc clears the picks")
+        close.setToolTip("Close the Measure tool (R); Esc clears the picks")
         close.clicked.connect(self.dismissed.emit)
         layout.addWidget(close)
         self.value: float | None = None  # what Copy copies
@@ -672,7 +672,7 @@ class MeasureBar(QFrame):
         self.copy.setVisible(False)
         self.label.setText("<b>Measure:</b> pick two of a vertex, midpoint, centre, axis, face or datum, or one round "
                            f'face for its diameter <span style="color:{MUTE}">(nothing is saved; Esc clears the picks; '
-                           "M or ✕ ends)</span>")
+                           "R or ✕ ends)</span>")
         self.show()
 
     def show_for(self, picks: list[dict[str, Any]], offer: dict[str, Any]) -> None:

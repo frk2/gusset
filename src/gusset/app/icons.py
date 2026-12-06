@@ -17,6 +17,8 @@ _GLYPHS = {
     "quit": "M10 4H4v16h6 M9 12h12 M17 8l4 4-4 4",
     "undo": "M8 6l-5 5 5 5 M3 11h12a5 5 0 0 1 0 10",
     "redo": "M16 6l5 5-5 5 M21 11H9a5 5 0 0 0 0 10",
+    "markup": "M14 4l6 6-8 8-6-6z M6 12l-3 6 3 3 6-3 M15 21h6",
+    "versions": "M4 8h14 M14 4l4 4-4 4 M20 16H6 M10 12l-4 4 4 4",
     "components": "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
     "import": "M13 3H6v6 M6 16v5h12V8l-5-5v5h5 M2 13h11 M10 10l3 3-3 3",
     "search": "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0z M14.5 14.5L21 21",

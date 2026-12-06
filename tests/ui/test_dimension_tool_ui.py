@@ -468,7 +468,7 @@ def _project_files(root):
 def test_measure_as_the_user_does_it(qtbot, tmp_path, evidence_dir):
     """The toolbar's Measure, as a user: the same picks as Dimension; the Measure bar and a dashed line show the
     distance (with its X, Y and Z parts), an angle or a diameter; Copy copies the number; Esc clears; Dimension and
-    Measure take turns; nothing is saved."""
+    Measure (and Mark up) take turns; nothing is saved."""
     root = tmp_path / "demo"
     shutil.copytree(REPO / "examples" / "demo_bracket", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
     app_settings().setValue("view/annotations", False)
@@ -481,7 +481,7 @@ def test_measure_as_the_user_does_it(qtbot, tmp_path, evidence_dir):
     before = _project_files(root)
     undo_before = (w.act_undo.isEnabled(), w.act_undo.text())
 
-    # on the main toolbar, after Dimension, and in Insert, with M
+    # on the main toolbar, after Dimension, and in Insert, with R (M is Mark up's)
     from PySide6.QtWidgets import QToolBar
 
     bar = w.findChild(QToolBar, "mainToolbar")
@@ -489,7 +489,7 @@ def test_measure_as_the_user_does_it(qtbot, tmp_path, evidence_dir):
     assert actions.index(w.act_measure) == actions.index(w.act_dimension) + 1
     assert w.measure_button.parent() is bar
     assert w.act_measure in w.menuBar().actions()[2].menu().actions()  # Insert
-    assert w.act_measure.shortcut().toString() == "M"
+    assert w.act_measure.shortcut().toString() == "R"
 
     qtbot.mouseClick(w.measure_button, Qt.MouseButton.LeftButton)
     assert w.act_measure.isChecked() and core.dimension_mode and w.measuring
@@ -543,6 +543,14 @@ def test_measure_as_the_user_does_it(qtbot, tmp_path, evidence_dir):
     qtbot.mouseClick(w.measure_button, Qt.MouseButton.LeftButton)
     assert w.act_measure.isChecked() and not w.act_dimension.isChecked() and w.measuring
     assert w.measure_bar.isVisible() and not w.dimension_bar.isVisible() and core.dimension_mode
+
+    # Mark up takes turns with it too: Mark up on ends Measure (and does not start Dimension); Measure on ends Mark up
+    qtbot.mouseClick(w.markup_button, Qt.MouseButton.LeftButton)
+    assert w.act_markup.isChecked() and core.markup_mode
+    assert not w.act_measure.isChecked() and not w.act_dimension.isChecked() and not core.dimension_mode
+    assert not w.measure_bar.isVisible() and not w.dimension_bar.isVisible()
+    qtbot.mouseClick(w.measure_button, Qt.MouseButton.LeftButton)
+    assert w.act_measure.isChecked() and core.dimension_mode and not core.markup_mode and not w.act_markup.isChecked()
 
     # ✕ ends it
     from PySide6.QtWidgets import QToolButton

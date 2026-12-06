@@ -1608,8 +1608,9 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   getting its own cost 10-25 ms each as the window mapped. The Components panel reads the OS keyring and the
   Manufacturers refresh reads the makers' stock ages on threads, the studio and ground textures are kept in Gusset's
   cache folder (made once, with numpy), and the viewer imports numpy only for a weld bead or thread to draw. On the
-  user's GPU with the swing arm (2026-12-06) the longest stall while the window opened fell from 0.95 s to 0.4 s, most
-  of it building the window before it is on screen, and none after it shows is longer than about 0.17 s.
+  user's GPU with the swing arm (2026-12-06) the longest stall while the window opened fell from 0.87-0.94 s to
+  0.26-0.34 s (Qt mapping and painting the window), the view's three steps take about a tenth of a second each, and
+  the first view fell from 0.40-0.42 s to 0.35-0.36 s.
 
 ## Milestones
 

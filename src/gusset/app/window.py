@@ -334,6 +334,7 @@ class MainWindow(QMainWindow):
         c.selectionChanged.connect(self._on_selection_changed)
         c.toolCalled.connect(lambda tool: self.statusBar().showMessage(f"agent: {tool}", 4000))
         self.viewer.selectionChanged.connect(c.set_selection)
+        self.viewer.sceneClicked.connect(self._on_scene_clicked)
         self.viewer.ready.connect(self._on_viewer_ready)
         self.tree.itemActivated_.connect(self._on_tree_activated)
         self.tree.instanceActivated.connect(self._on_instance_activated)
@@ -1075,6 +1076,7 @@ class MainWindow(QMainWindow):
         self.gl_info = info
 
     def _on_tree_activated(self, name: str) -> None:
+        self.viewer.clear_highlight()  # picking another row ends a joint's highlight
         if name in self.loose and name not in self.loose_shown:
             self.loose_shown = {name}  # open it beside the assembly
             self._display()
@@ -1083,6 +1085,10 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{name} is not in the assembly; shown beside it", 6000)
         self._show_item(name)
         self.viewer.select_body(name)
+
+    def _on_scene_clicked(self) -> None:
+        if not self.viewer.selection():  # empty space: the tree's row goes too (a pick selects its own row)
+            self.tree.clear_pick()
 
     def _on_selection_changed(self, refs: list[dict[str, Any]]) -> None:
         n = len(refs)
@@ -1121,6 +1127,7 @@ class MainWindow(QMainWindow):
         self.selection_row.show()
 
     def _on_instance_activated(self, name: str) -> None:
+        self.viewer.clear_highlight()
         instance = self._instance_info(name)
         if instance is not None:
             self._show_item(instance["source"])

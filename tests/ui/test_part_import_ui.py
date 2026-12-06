@@ -297,7 +297,8 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     assert (tasks.sandbox_root(task["id"]) / "parts" / "pivot_pin.step").is_file()
     names = {"cut_plate", "pivot_pin"}
     # the import went straight to a task agent (no main agent turn), whose conversation shows
-    assert w.agent.current == task["id"] and read_log(fake_cli)[-1]["agent"] == task["id"]
+    agent = read_log(fake_cli)[-1]["agent"]  # a spare task agent took the task: its calls go to the task
+    assert w.agent.current == task["id"] and w.controller.agent_alias.get(agent, agent) == task["id"]
     qtbot.waitUntil(lambda: names <= w.tree.instance_rows.keys() and "Suggested 6061-T6" in chat_text(w)
                     and "approve" in review_buttons(w.agent.transcript), timeout=30000)
     rev = task["revisions"][-1]

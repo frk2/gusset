@@ -37,7 +37,9 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     # the main agent handed the request to T-1's agent, which got the user's message and the brief
     assert dispatcher["agent"] == "dispatcher" and [c["tool"] for c in dispatcher["tool_calls"]] == ["start_task"]
     assert "edit_part" not in dispatcher["tools"] and "start_task" in dispatcher["tools"]
-    assert log["agent"] == "T-1" and log["prompt"].startswith("make the bracket's cable hole bigger")
+    # a task agent started ahead of the task (Keep agents ready) took it: Gusset routes its calls to T-1
+    assert w.controller.agent_alias.get(log["agent"], log["agent"]) == "T-1"
+    assert log["prompt"].startswith("make the bracket's cable hole bigger")
     assert "<gusset-brief>" in log["prompt"] and "start_task" not in log["tools"]
     assert [c["tool"] for c in log["tool_calls"]] == ["read_part", "edit_part", "dfm", "part_diff", "propose_task"]
     assert not any(c["is_error"] for c in log["tool_calls"])

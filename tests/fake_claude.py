@@ -10,6 +10,9 @@ Env:
   FAKE_CLAUDE_NO_MODELS=1    reject model discovery like an older CLI
   FAKE_CLAUDE_LOG=<path>     append one JSON record per run (argv, prompt, env checks, tool calls)
   FAKE_CLAUDE_TURN_GATE=<path> pause a turn after init until this file exists
+
+Gusset's agent processes read their messages as stream-json lines (``--input-format stream-json``); each is a turn
+with its own log record, and the process lives until its input closes, as the real CLI's does.
 """
 
 from __future__ import annotations
@@ -703,7 +706,7 @@ def main() -> int:
     if "-p" not in argv:
         print("fake claude: only -p and auth status are supported", file=sys.stderr)
         return 2
-    if arg_value(argv, "--input-format") == "stream-json":
+    if arg_value(argv, "--input-format") == "stream-json" and "--safe-mode" in argv:  # model discovery
         if os.environ.get("FAKE_CLAUDE_NO_MODELS") == "1":
             return 2
         assert "--safe-mode" in argv and "--no-session-persistence" in argv
@@ -720,14 +723,32 @@ def main() -> int:
                   {"value": "haiku", "displayName": "Haiku", "supportsEffort": False},
               ]}}})
         return 0
-    prompt = sys.stdin.read()
     session = arg_value(argv, "--resume") or str(uuid.uuid4())
+    if arg_value(argv, "--input-format") != "stream-json":
+        return one_turn(argv, sys.stdin.read(), session, resumed="--resume" in argv)
+    # Gusset's agent processes: one user message per line, each a turn; the process may start before the first and
+    # stays until its input closes
+    code, turns = 0, 0
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        message = json.loads(line)
+        assert message["type"] == "user" and message["message"]["role"] == "user", message
+        content = message["message"]["content"]
+        prompt = content if isinstance(content, str) else "".join(b.get("text", "") for b in content)
+        code = one_turn(argv, prompt, session, resumed="--resume" in argv or turns > 0)
+        turns += 1
+    return code
+
+
+def one_turn(argv: list[str], prompt: str, session: str, resumed: bool) -> int:
     record = {
         "argv": argv,
         "prompt": prompt,
         "anthropic_api_key_in_env": "ANTHROPIC_API_KEY" in os.environ,
-        "resumed": "--resume" in argv,
+        "resumed": resumed,
         "session_id": session,
+        "pid": os.getpid(),
     }
     emit({"type": "system", "subtype": "init", "session_id": session, "model": arg_value(argv, "--model") or "fake-claude",
           "mcp_servers": [{"name": "gusset", "status": "connected"}],

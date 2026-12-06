@@ -1226,13 +1226,28 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   what each agent is doing; a click opens one.
 - **A task agent** is a Claude session of its own (`AgentSession(agent="T-n")`, its MCP config passes
   `GUSSET_AGENT=T-n`, and the app routes each of its calls to its task's sandbox). Its first message is the
-  user's message with their selection and the main agent's brief (`<gusset-brief>`); it starts when the main
-  agent's turn ends. It can stage anything at any time, also while its task is in review: geometry, material,
+  user's message with their selection and the main agent's brief (`<gusset-brief>`); it starts as soon as
+  `start_task` (or `message_task`) returns, while the main agent finishes its turn. It can stage anything at any time, also while its task is in review: geometry, material,
   maker, process or assembly, even with new errors. `preview_staged()` switches the viewport from the project,
   another task or a diff to this task's staged model without proposing or applying it. Its conversation
   (`tasks/T-n/chat.json`) and Claude session
   (`session_id` in the task's record) survive a restart; a closed (applied or rejected) task takes no more
   changes.
+- **Starting fast.** Measured on 2026-12-06 (Linux, Opus 5.5): a new request took ~10 s before its task agent
+  began designing, a follow-up in a task ~1.8 s. The difference is the main agent's routing (~4.3 s) and two CLI
+  starts (~1.2 s each: the CLI and Gusset's MCP server; Gusset's MCP server alone takes 1.0–2.3 s on Windows). Decided
+  with Faraz the same day:
+  - Each agent's `claude -p` reads its messages as stream-json lines, so it can start before its first message. A
+    turn ends at the CLI's `result` event.
+  - **Keep agents ready** (Settings, on by default; `agent/ready`): the main agent's process starts when the project
+    opens and stays between turns, and one spare task agent is started ahead of the next new task (about 300 MB each).
+    A new task takes the spare (its MCP server is named `spare-n`; the app routes its calls to the task:
+    `AppController.agent_alias`) and another spare starts. A task agent's process exits after its turn; its next turn
+    resumes its Claude session. Old tasks are not kept warm. A model or effort change, a new chat or another project
+    restarts the idle processes.
+  - **Quick main agent** (Settings, on by default; `agent/quick_dispatch`): the main agent runs at low effort on the
+    user's model (when the CLI reports that the model takes it); task agents keep the user's model and effort. A
+    smaller model was not faster: its brief is as long.
 - **Several tasks at once.** Each open task has its own sandbox and agent, and their turns may run together.
   The viewport previews one of them. Apply refuses a task when a file it touches changed in the project since it
   opened (another task applied first): the user rejects it and asks again.
@@ -1498,7 +1513,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   After sign-in the CLI's stream-json initialization reports the available models
   and each model's effort levels, without sending a prompt. Default leaves the
   corresponding CLI setting alone. Changing a choice applies on the next turn
-  without clearing the chat. An effort that the new model does not support resets
+  without clearing the chat (the main agent routes at low effort while Quick main agent is on). An effort that the new model does not support resets
   to Default. If the CLI does not report choices, the agent still runs with its defaults.
 
 ## Milestones

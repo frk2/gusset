@@ -148,3 +148,20 @@ def test_turn_command_fits_a_windows_command_line():
     length = len(subprocess.list2cmdline([exe, *args]))
     assert length < 32767, (f"the claude command line is {length} characters; Windows allows 32,767. Shorten the "
                             "system prompt (agent/prompt.py): put details in the MCP tools' descriptions or skills")
+
+
+def test_agent_processes_read_stream_json_messages(tmp_path):
+    args = cli.turn_args(tmp_path / "mcp.json", None)
+    assert args[args.index("--input-format") + 1] == "stream-json"
+    line = cli.user_message("make a plate ⌀5")
+    assert line.endswith(b"\n") and line.count(b"\n") == 1
+    assert json.loads(line) == {"type": "user", "message": {"role": "user", "content": "make a plate ⌀5"}}
+
+
+def test_quick_effort_is_low_where_the_model_takes_it():
+    models = (cli.ModelOption("default", "Default", ("low", "high")), cli.ModelOption("haiku", "Haiku"),
+              cli.ModelOption("opus", "Opus", ("low", "max")))
+    assert cli.quick_effort(models, "") == "low" and cli.quick_effort(models, None) == "low"
+    assert cli.quick_effort(models, "opus") == "low"
+    assert cli.quick_effort(models, "haiku") is None  # no effort levels: the user's own setting applies
+    assert cli.quick_effort((), "opus") is None  # the CLI reported no models

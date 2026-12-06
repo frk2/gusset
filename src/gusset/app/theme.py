@@ -79,6 +79,11 @@ ANNOTATION_LIGHT = {"snap": "#b8860b", "pick": "#d9481a", "pick_fill": "#fde8de"
 # accent, warning highlights and unexplained pins even when the removed material is translucent.
 DIFF_REMOVED = (0.80, 0.10, 0.18)
 
+# Mark up's highlighter (app/markup.py): a see-through yellow over the model in both modes, and its letter badges.
+HIGHLIGHTER = "#ffd60a"
+HIGHLIGHTER_ALPHA = 0.5
+HIGHLIGHTER_TEXT = "#1d1d1d"
+
 
 CLASSIC = Theme(
     name="classic-light",

@@ -7,7 +7,7 @@ import base64
 import json
 
 import pytest
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget
 
@@ -205,19 +205,15 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     assert core.diff_spec is None and not w.diff_bar.isVisible()
     assert all(core.context.IsDisplayed(a) for a in core.ais.values())
 
-    # 3. clicking a report picture opens the diff straight into markup; marks pick the staged part's faces
-    def draw() -> None:
-        dlg = w.markup_dialog
-        x, y = core.project("bracket", (0, 0, 18))
-        r = w.viewer.devicePixelRatioF()
-        dlg.canvas.add_mark("circle", [(x - 25 * r, y - 25 * r), (x + 25 * r, y + 25 * r)], "bigger still")
-        dlg.note.setPlainText("Room for the nut.")
-        dlg.grab().save(str(evidence_dir / "diff-markup-dialog.png"))
-        dlg.send.click()
-
-    QTimer.singleShot(900, draw)
+    # 3. clicking a report picture opens the diff straight into Mark up; strokes pick the staged part's faces
     w.task_action("markup", "T-1/bracket")
     assert w.diff is not None and w.diff["task"] == "T-1"
+    qtbot.waitUntil(lambda: w.markup_bar.isVisible() and core.markup_mode, timeout=10000)
+    x, y = w.viewer.point_to_widget("bracket", (0, 0, 18)).toTuple()
+    w.viewer.stroke_at([(x - 25 + 5 * i, y + 3 * (i % 2)) for i in range(11)])
+    w.markup_bar.note.setText("Room for the nut.")
+    capture_window(w, w.viewer, evidence_dir / "diff-markup.png")
+    w.markup_bar.send.click()
     wait_agents(qtbot, w, 120000)
     qtbot.waitUntil(lambda: task(w)["status"] == "proposed" and len(task(w)["revisions"]) == 2, timeout=60000)
     (mark,) = task(w)["revisions"][0]["feedback"]["marks"]

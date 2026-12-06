@@ -1,310 +1,306 @@
-"""Mark up a frozen frame of the viewport: circle, arrow, pen and pin marks, each with a note.
+"""Mark up: a highlighter that draws freehand in the live viewport.
 
-The OCCT viewport is a native window that Qt cannot paint over, so markup draws on a picture of
-the view as it is. The camera stays put while the dialog is open (it is modal), so each mark's pixels
-are picked in the live view afterwards: the faces under a circle, along a pen stroke, at an arrow's
-tip or under a pin (``ViewerCore.pick_refs``).
+Mark up (the main toolbar, a task's Change, the diff bar) turns the viewport's left drag into a highlighter. OCCT
+draws each stroke itself in its 2D overlay layer, over the model as it is shown (Qt cannot paint over the OCCT
+window; the diff's callouts are drawn the same way). Each stroke is a mark, lettered A, B, … The view holds still
+once there is a stroke, so the strokes stay over what they mark. Send picks what lies under each stroke in that same
+view (``ViewerCore.pick_refs``), renders the view with the strokes for the agent's picture, and clears them.
 """
 
 from __future__ import annotations
 
 import math
 import string
+from itertools import pairwise
 from typing import Any
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (
-    QButtonGroup,
-    QDialog,
-    QFormLayout,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPlainTextEdit,
-    QPushButton,
-    QSizePolicy,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
+from OCP.Aspect import Aspect_IS_SOLID, Aspect_TOTP_LEFT_UPPER
+from OCP.gp import gp_Pnt
+from OCP.Graphic3d import (
+    Graphic3d_AlphaMode_Blend,
+    Graphic3d_ArrayOfTriangles,
+    Graphic3d_AspectFillArea3d,
+    Graphic3d_AspectText3d,
+    Graphic3d_Group,
+    Graphic3d_HTA_CENTER,
+    Graphic3d_Structure,
+    Graphic3d_Text,
+    Graphic3d_TMF_2d,
+    Graphic3d_TransformPers,
+    Graphic3d_TypeOfShadingModel_Unlit,
+    Graphic3d_VTA_CENTER,
+    Graphic3d_ZLayerId_TopOSD,
 )
+from OCP.Quantity import Quantity_ColorRGBA
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QToolButton, QWidget
 
-from .theme import ACCENT, MUTE, ON_ACCENT, SURFACE
+from .diff_callouts import FONT, _ink
+from .theme import ACCENT, ACCENT_TINT, HIGHLIGHTER, HIGHLIGHTER_ALPHA, HIGHLIGHTER_TEXT, MUTE, ON_ACCENT
 
-TOOLS = (("circle", "◯ Circle", "Drag to circle an area"), ("arrow", "↗ Arrow", "Drag from the note to the spot"),
-         ("pen", "✎ Pen", "Draw freehand"), ("pin", "● Pin", "Click to pin a spot"))
-KIND_WORDS = {"circle": "circle", "arrow": "arrow", "pen": "stroke", "pin": "pin"}
+WIDTH = 16.0  # the highlighter's width in logical pixels
+MIN_STEP = 2.0  # a stroke keeps a point once the cursor moved this far (logical pixels)
+MIN_LENGTH = 6.0  # a shorter drag is a slip, not a mark (logical pixels)
 
 
 def sample_points(mark: dict[str, Any], step: float = 10.0) -> list[tuple[int, int]]:
-    """Pixels to pick for a mark (image pixels): inside a circle, along a pen stroke, near an arrow's
-    tip, at a pin. The first point is the mark's own spot (a circle's centre, an arrow's tip)."""
-    pts = mark["points"]
-    if mark["kind"] == "circle":
-        (x0, y0), (x1, y1) = pts[0], pts[-1]
-        cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, abs(x1 - x0) / 2, abs(y1 - y0) / 2
-        out = [(cx, cy)]
-        n = 7
-        for i in range(n):
-            for j in range(n):
-                u, v = -1 + 2 * (i + 0.5) / n, -1 + 2 * (j + 0.5) / n
-                if u * u + v * v <= 0.9:
-                    out.append((cx + u * rx, cy + v * ry))
-        return [(round(x), round(y)) for x, y in out]
-    if mark["kind"] == "arrow":
-        (x0, y0), (x1, y1) = pts[0], pts[-1]
-        length = math.hypot(x1 - x0, y1 - y0) or 1.0
-        ux, uy = (x1 - x0) / length, (y1 - y0) / length
-        return [(round(x1 - ux * d), round(y1 - uy * d)) for d in (2, 6, 12)]
-    if mark["kind"] == "pen":
-        out, last = [], None
-        for x, y in pts:
-            if last is None or math.hypot(x - last[0], y - last[1]) >= step:
-                out.append((round(x), round(y)))
-                last = (x, y)
-        return out
-    return [(round(pts[0][0]), round(pts[0][1]))]
+    """Pixels to pick for a mark (physical pixels of the view): along its stroke, every ``step`` pixels, starting
+    where it starts."""
+    out: list[tuple[int, int]] = []
+    last = None
+    for x, y in mark["points"]:
+        if last is None or math.hypot(x - last[0], y - last[1]) >= step:
+            out.append((round(x), round(y)))
+            last = (x, y)
+    end = mark["points"][-1]
+    if out and math.hypot(end[0] - out[-1][0], end[1] - out[-1][1]) >= step / 2:
+        out.append((round(end[0]), round(end[1])))
+    return out
 
 
-class MarkupCanvas(QWidget):
-    """A picture of the view with the user's marks; marks are kept in the picture's pixels."""
+def smooth(points: list[tuple[float, float]], passes: int = 2) -> list[tuple[float, float]]:
+    """Chaikin's corner cutting: the hand's jitter rounded off, the stroke's ends kept."""
+    for _ in range(passes):
+        if len(points) < 3:
+            return points
+        out = [points[0]]
+        for (x0, y0), (x1, y1) in pairwise(points):
+            out.append((0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1))
+            out.append((0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1))
+        out.append(points[-1])
+        points = out
+    return points
 
-    marksChanged = Signal()
 
-    def __init__(self, image: QImage, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.image = image
+def stroke_triangles(points: list[tuple[float, float]], half: float) -> list[tuple[tuple[float, float], ...]]:
+    """A stroke of width ``2 * half`` along ``points`` as triangles, one band with mitred joins: neighbouring
+    quads share their edge, so the see-through ink is laid once (no darker beads at the joins)."""
+    pts = [points[0]]
+    for p in points[1:]:
+        if math.hypot(p[0] - pts[-1][0], p[1] - pts[-1][1]) > 0.5:
+            pts.append(p)
+    if len(pts) == 1:  # a dot: a square of the highlighter's width
+        x, y = pts[0]
+        a, b, c, d = (x - half, y - half), (x + half, y - half), (x + half, y + half), (x - half, y + half)
+        return [(a, b, c), (a, c, d)]
+    dirs = []
+    for (x0, y0), (x1, y1) in pairwise(pts):
+        length = math.hypot(x1 - x0, y1 - y0)
+        dirs.append(((x1 - x0) / length, (y1 - y0) / length))
+    sides = []
+    for i, (x, y) in enumerate(pts):
+        d0 = dirs[max(i - 1, 0)]
+        d1 = dirs[min(i, len(dirs) - 1)]
+        tx, ty = d0[0] + d1[0], d0[1] + d1[1]
+        tl = math.hypot(tx, ty)
+        tx, ty = (tx / tl, ty / tl) if tl > 1e-6 else d1
+        nx, ny = -ty, tx
+        cos = nx * -d1[1] + ny * d1[0]  # the mitre's length grows as the join turns, up to twice the width
+        k = half / max(cos, 0.5)
+        sides.append(((x + nx * k, y + ny * k), (x - nx * k, y - ny * k)))
+    tris = []
+    for (a0, b0), (a1, b1) in pairwise(sides):
+        tris.append((a0, b0, b1))
+        tris.append((a0, b1, a1))
+    return tris
+
+
+def _add_triangles(group, tris) -> None:
+    verts = Graphic3d_ArrayOfTriangles(3 * len(tris))
+    for tri in tris:
+        for x, y in tri:
+            verts.AddVertex(x, -y, 0.0)  # the 2D layer's y points up from the top left corner
+    Graphic3d_Group.AddPrimitiveArray(group, verts)
+
+
+def _fill_group(structure, alpha: float):
+    group = structure.NewGroup()
+    style = Graphic3d_AspectFillArea3d()
+    style.SetInteriorStyle(Aspect_IS_SOLID)
+    style.SetInteriorColor(Quantity_ColorRGBA(_ink(HIGHLIGHTER), alpha))
+    style.SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)
+    if alpha < 1.0:
+        style.SetAlphaMode(Graphic3d_AlphaMode_Blend)
+    group.SetPrimitivesAspect(style)
+    return group
+
+
+class MarkupOverlay:
+    """The highlighter's strokes in the viewport, in physical pixels: one non-pickable 2D structure in OCCT's
+    overlay layer. ``marks`` are the finished strokes (label, kind ``"highlight"``, points); ``current`` the one
+    being drawn."""
+
+    def __init__(self, manager, scale: float = 1.0):
+        self.manager = manager
+        self.scale = scale
         self.marks: list[dict[str, Any]] = []
-        self.tool = "circle"
-        self._drag: dict[str, Any] | None = None
-        self.setMouseTracking(False)
-        self.setCursor(Qt.CursorShape.CrossCursor)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.setMinimumSize(320, 220)
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        w, h = self.image.width() / max(self.devicePixelRatioF(), 1.0), self.image.height() / max(self.devicePixelRatioF(), 1.0)
-        s = min(1.0, 1100 / max(w, 1), 640 / max(h, 1))
-        return QSize(int(w * s), int(h * s))
-
-    # ------------------------------------------------------------- geometry
-    def _fit(self) -> tuple[float, float, float]:
-        iw, ih = self.image.width(), self.image.height()
-        s = min(self.width() / max(iw, 1), self.height() / max(ih, 1))
-        return s, (self.width() - iw * s) / 2, (self.height() - ih * s) / 2
-
-    def to_image(self, pos: QPointF) -> tuple[float, float]:
-        s, ox, oy = self._fit()
-        x = min(max((pos.x() - ox) / s, 0), self.image.width() - 1)
-        y = min(max((pos.y() - oy) / s, 0), self.image.height() - 1)
-        return x, y
+        self.current: list[tuple[float, float]] | None = None
+        self.structure = None
 
     def next_label(self) -> str:
         used = {m["label"] for m in self.marks}
         return next(c for c in string.ascii_uppercase + string.ascii_lowercase if c not in used)
 
-    # ---------------------------------------------------------------- marks
-    def add_mark(self, kind: str, points: list[tuple[float, float]], note: str = "") -> dict[str, Any]:
-        mark = {"label": self.next_label(), "kind": kind, "points": [[round(x, 1), round(y, 1)] for x, y in points],
-                "note": note}
-        self.marks.append(mark)
-        self.update()
-        self.marksChanged.emit()
+    # ---------------------------------------------------------------- strokes
+    def begin(self, x: float, y: float) -> None:
+        self.current = [(x, y)]
+        self.draw()
+
+    def extend(self, x: float, y: float) -> None:
+        if self.current is None:
+            return
+        lx, ly = self.current[-1]
+        if math.hypot(x - lx, y - ly) >= MIN_STEP * self.scale:
+            self.current.append((x, y))
+            self.draw()
+
+    def end(self) -> dict[str, Any] | None:
+        """Finish the stroke being drawn: a mark, or None for a slip of the hand."""
+        points, self.current = self.current, None
+        mark = None
+        if points:
+            span = max(math.hypot(x - points[0][0], y - points[0][1]) for x, y in points)
+            if span >= MIN_LENGTH * self.scale:
+                mark = {"label": self.next_label(), "kind": "highlight",
+                        "points": [[round(x, 1), round(y, 1)] for x, y in points], "note": ""}
+                self.marks.append(mark)
+        self.draw()
         return mark
 
     def undo(self) -> None:
         if self.marks:
             self.marks.pop()
-            self.update()
-            self.marksChanged.emit()
+            self.draw()
 
-    def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() != Qt.MouseButton.LeftButton:
+    def clear(self) -> None:
+        self.marks.clear()
+        self.current = None
+        self.draw()
+
+    # ---------------------------------------------------------------- drawing
+    def draw(self) -> None:
+        """Build the structure again from the strokes (the caller redraws the view)."""
+        strokes = [[tuple(p) for p in m["points"]] for m in self.marks] + ([self.current] if self.current else [])
+        if self.structure is not None:
+            self.structure.Clear()
+        if not strokes:
+            if self.structure is not None:
+                self.structure.Erase()
             return
-        p = self.to_image(event.position())
-        if self.tool == "pin":
-            self.add_mark("pin", [p])
-            return
-        self._drag = {"kind": self.tool, "points": [p, p]}
-        self.update()
+        if self.structure is None:
+            self.structure = Graphic3d_Structure(self.manager)
+            self.structure.SetMutable(True)
+            self.structure.SetZLayer(Graphic3d_ZLayerId_TopOSD)
+            self.structure.SetTransformPersistence(Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_UPPER))
+        half = WIDTH * self.scale / 2
+        for points in strokes:  # one group a stroke: a stroke over another lays its ink again, like a highlighter
+            _add_triangles(_fill_group(self.structure, HIGHLIGHTER_ALPHA), stroke_triangles(smooth(points), half))
+        if self.marks:
+            r = 9 * self.scale
+            badges = _fill_group(self.structure, 1.0)
+            for m in self.marks:
+                cx, cy = self._badge_at(m, half + r)
+                ring = [(cx + r * math.cos(a * math.pi / 8), cy + r * math.sin(a * math.pi / 8)) for a in range(16)]
+                _add_triangles(badges, [((cx, cy), p, q) for p, q in pairwise([*ring, ring[0]])])
+            group = self.structure.NewGroup()
+            style = Graphic3d_AspectText3d()
+            style.SetFont(FONT)
+            style.SetColor(_ink(HIGHLIGHTER_TEXT))
+            group.SetPrimitivesAspect(style)
+            for m in self.marks:
+                cx, cy = self._badge_at(m, half + r)
+                text = Graphic3d_Text(max(10.0, 12.0 * self.scale))
+                text.SetPosition(gp_Pnt(cx, -cy, 0))
+                text.SetText(m["label"])
+                text.SetHorizontalAlignment(Graphic3d_HTA_CENTER)
+                text.SetVerticalAlignment(Graphic3d_VTA_CENTER)
+                group.AddText(text, False)
+        self.structure.Display()
 
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        if self._drag is None:
-            return
-        p = self.to_image(event.position())
-        if self._drag["kind"] == "pen":
-            self._drag["points"].append(p)
-        else:
-            self._drag["points"][-1] = p
-        self.update()
+    @staticmethod
+    def _badge_at(mark: dict[str, Any], off: float) -> tuple[float, float]:
+        """The letter's spot: just before the stroke's start, away from where it heads."""
+        pts = mark["points"]
+        x0, y0 = pts[0]
+        far = next((p for p in pts if math.hypot(p[0] - x0, p[1] - y0) > off), pts[-1])
+        dx, dy = far[0] - x0, far[1] - y0
+        length = math.hypot(dx, dy) or 1.0
+        return x0 - dx / length * off, y0 - dy / length * off
 
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        drag, self._drag = self._drag, None
-        if drag is None:
-            return
-        (x0, y0), (x1, y1) = drag["points"][0], drag["points"][-1]
-        span = max(abs(x1 - x0), abs(y1 - y0), *(abs(x - x0) + abs(y - y0) for x, y in drag["points"]))
-        if span < 6:  # a click with a drag tool: a pin
-            self.add_mark("pin", [drag["points"][0]])
-        else:
-            self.add_mark(drag["kind"], drag["points"])
-
-    # -------------------------------------------------------------- drawing
-    def paintEvent(self, event) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor(SURFACE))
-        s, ox, oy = self._fit()
-        painter.drawImage(QRectF(ox, oy, self.image.width() * s, self.image.height() * s), self.image)
-        painter.translate(ox, oy)
-        painter.scale(s, s)
-        for mark in self.marks + ([dict(self._drag, label="")] if self._drag else []):
-            draw_mark(painter, mark, 1.0 / s)
-        painter.end()
-
-    def composite(self) -> bytes:
-        """The picture with the marks drawn on it, as PNG bytes."""
-        image = self.image.convertToFormat(QImage.Format.Format_ARGB32)
-        painter = QPainter(image)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        scale = max(1.0, image.width() / 900)
-        for mark in self.marks:
-            draw_mark(painter, mark, scale)
-        painter.end()
-        data = QByteArray()
-        buf = QBuffer(data)
-        buf.open(QIODevice.OpenModeFlag.WriteOnly)
-        image.save(buf, "PNG")
-        return bytes(data)
+    def close(self) -> None:
+        self.marks.clear()
+        self.current = None
+        if self.structure is not None:
+            self.structure.Clear()
+            self.structure.Erase()
+            self.structure = None
 
 
-def draw_mark(painter: QPainter, mark: dict[str, Any], unit: float) -> None:
-    """Draw one mark; ``unit`` is one screen pixel in image pixels (so strokes look the same at any zoom)."""
-    color = QColor(ACCENT)
-    pen = QPen(color, 3 * unit, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    painter.setPen(pen)
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    pts = [QPointF(x, y) for x, y in mark["points"]]
-    kind = mark["kind"]
-    badge = pts[0]
-    if kind == "circle":
-        rect = QRectF(pts[0], pts[-1]).normalized()
-        painter.drawEllipse(rect)
-        badge = QPointF(rect.right(), rect.top())
-    elif kind == "arrow":
-        a, b = pts[0], pts[-1]
-        painter.drawLine(a, b)
-        ang = math.atan2(b.y() - a.y(), b.x() - a.x())
-        head = 12 * unit
-        for d in (2.6, -2.6):
-            painter.drawLine(b, QPointF(b.x() + head * math.cos(ang + d), b.y() + head * math.sin(ang + d)))
-        badge = a
-    elif kind == "pen":
-        path = QPainterPath(pts[0])
-        for p in pts[1:]:
-            path.lineTo(p)
-        painter.drawPath(path)
-        badge = pts[0]
-    else:
-        painter.setBrush(QBrush(color))
-        painter.drawEllipse(pts[0], 4 * unit, 4 * unit)
-        badge = QPointF(pts[0].x() + 10 * unit, pts[0].y() - 10 * unit)
-    if mark.get("label"):
-        r = 10 * unit
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(color))
-        painter.drawEllipse(badge, r, r)
-        font = QFont(painter.font())
-        font.setBold(True)
-        font.setPixelSize(max(6, int(13 * unit)))
-        painter.setFont(font)
-        painter.setPen(QColor(ON_ACCENT))
-        painter.drawText(QRectF(badge.x() - r, badge.y() - r, 2 * r, 2 * r), Qt.AlignmentFlag.AlignCenter, mark["label"])
+class MarkupBar(QFrame):
+    """Shown while Mark up is on: what to do, the note, Undo and Clear for the strokes, Cancel and Send."""
 
+    sendRequested = Signal()
+    cancelled = Signal()
+    undoRequested = Signal()
+    clearRequested = Signal()
 
-class MarkupDialog(QDialog):
-    """Draw on a frozen frame of the view and say what should change; ``result_data()`` after accept."""
-
-    def __init__(self, png: bytes, title: str, intro: str, parent: QWidget | None = None, send_text: str = "Send to agent"):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setWindowTitle(title)
-        self.setObjectName("markupDialog")
-        image = QImage.fromData(png, "PNG")
-        self.canvas = MarkupCanvas(image)
-        self.canvas.marksChanged.connect(self._rebuild_notes)
+        self.setObjectName("markupBar")
+        self.setStyleSheet(f"QFrame#markupBar {{ background:{ACCENT_TINT}; border-bottom:1px solid {ACCENT}; }}"
+                           " QLabel { background:transparent; }")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setSpacing(6)
+        self.title = QLabel(objectName="markupTitle")
+        self.title.setStyleSheet("font-weight:600")
+        layout.addWidget(self.title)
+        self.hint = QLabel(objectName="markupHint")
+        self.hint.setStyleSheet(f"color:{MUTE}")
+        layout.addWidget(self.hint)
+        self.note = QLineEdit(objectName="markupNote")
+        self.note.setPlaceholderText("What should change? (A, B… name the marks)")
+        self.note.setMinimumWidth(140)
+        self.note.returnPressed.connect(self.sendRequested.emit)
+        layout.addWidget(self.note, 1)
+        self.undo = QToolButton(text="Undo", objectName="markupUndo")
+        self.undo.setToolTip("Remove the last stroke")
+        self.undo.clicked.connect(self.undoRequested.emit)
+        layout.addWidget(self.undo)
+        self.clear = QToolButton(text="Clear", objectName="markupClear")
+        self.clear.setToolTip("Remove every stroke; the view can move again")
+        self.clear.clicked.connect(self.clearRequested.emit)
+        layout.addWidget(self.clear)
+        cancel = QToolButton(text="Cancel", objectName="markupCancel")
+        cancel.setToolTip("Leave Mark up without sending (Esc)")
+        cancel.clicked.connect(self.cancelled.emit)
+        layout.addWidget(cancel)
+        self.send = QPushButton("Send to agent", objectName="markupSend")
+        self.send.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; "
+                                "border-radius:5px; padding:3px 14px; font-weight:600; }")
+        self.send.clicked.connect(self.sendRequested.emit)
+        layout.addWidget(self.send)
+        for b in (self.undo, self.clear, cancel, self.send):
+            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)  # the note gives way, not the buttons
+        self.set_count(0)
 
-        tools = QHBoxLayout()
-        self.tool_buttons = QButtonGroup(self)
-        self.tool_buttons.setExclusive(True)
-        for key, label, tip in TOOLS:
-            b = QToolButton(text=label, objectName=f"markup_{key}", checkable=True)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, k=key: setattr(self.canvas, "tool", k))
-            self.tool_buttons.addButton(b)
-            tools.addWidget(b)
-            if key == "circle":
-                b.setChecked(True)
-        undo = QToolButton(text="Undo mark", objectName="markupUndo")
-        undo.clicked.connect(self.canvas.undo)
-        tools.addWidget(undo)
-        hint = QLabel(intro)
-        hint.setWordWrap(True)
-        hint.setStyleSheet(f"color:{MUTE}")
-        tools.addWidget(hint, 1)
+    def start(self, task_id: str | None) -> None:
+        self.title.setText(f"Changes to {task_id}" if task_id else "Mark up")
+        self.send.setToolTip(f"Send the marks and the note to {task_id}'s agent: it revises the task" if task_id
+                             else "Send the marks and the note to the agent as a new request")
+        self.note.clear()
+        self.set_count(0)
+        self.show()
+        self.note.setFocus(Qt.FocusReason.OtherFocusReason)
 
-        self.notes_box = QWidget()
-        self.notes_form = QFormLayout(self.notes_box)
-        self.notes_form.setContentsMargins(0, 0, 0, 0)
-        self.note_edits: dict[str, QLineEdit] = {}
-        self.note = QPlainTextEdit(objectName="markupNote")
-        self.note.setPlaceholderText("What should change? (Each mark can have its own note above.)")
-        self.note.setFixedHeight(64)
-
-        self.send = QPushButton(send_text, objectName="markupSend")
-        self.send.setDefault(True)
-        self.send.clicked.connect(self._on_send)
-        cancel = QPushButton("Cancel")
-        cancel.clicked.connect(self.reject)
-        buttons = QHBoxLayout()
-        self.problem = QLabel("")
-        self.problem.setStyleSheet(f"color:{MUTE}")
-        buttons.addWidget(self.problem, 1)
-        buttons.addWidget(cancel)
-        buttons.addWidget(self.send)
-
-        layout = QVBoxLayout(self)
-        layout.addLayout(tools)
-        layout.addWidget(self.canvas, 1)
-        layout.addWidget(self.notes_box)
-        layout.addWidget(self.note)
-        layout.addLayout(buttons)
-        self._rebuild_notes()
-
-    def _rebuild_notes(self) -> None:
-        for label, edit in self.note_edits.items():
-            for m in self.canvas.marks:
-                if m["label"] == label:
-                    m["note"] = edit.text()
-        while self.notes_form.rowCount():
-            self.notes_form.removeRow(0)
-        self.note_edits = {}
-        for m in self.canvas.marks:
-            edit = QLineEdit(m.get("note", ""), objectName=f"markupNote_{m['label']}")
-            edit.setPlaceholderText(f"What about this {KIND_WORDS[m['kind']]}?")
-            edit.textChanged.connect(lambda text, mm=m: mm.__setitem__("note", text))
-            self.notes_form.addRow(f"{m['label']}", edit)
-            self.note_edits[m["label"]] = edit
-        self.notes_box.setVisible(bool(self.canvas.marks))
-        if self.canvas.marks:
-            self.note_edits[self.canvas.marks[-1]["label"]].setFocus()
-
-    def _on_send(self) -> None:
-        if not self.canvas.marks and not self.note.toPlainText().strip():
-            self.problem.setText("Mark the view or write what should change.")
-            return
-        self.accept()
-
-    def result_data(self) -> dict[str, Any]:
-        return {"note": self.note.toPlainText().strip(),
-                "marks": [dict(m, note=m.get("note", "").strip()) for m in self.canvas.marks],
-                "image": self.canvas.composite()}
+    def set_count(self, n: int, problem: str = "") -> None:
+        if problem:
+            self.hint.setText(problem)
+        elif n:
+            self.hint.setText(f"{n} mark{'s' if n > 1 else ''} · view held")
+        else:
+            self.hint.setText("Drag on the model to highlight")
+        self.hint.setToolTip("While there are strokes the view holds still, so they stay over what they mark; Clear "
+                             "lets it move again" if n else "")
+        self.undo.setEnabled(n > 0)
+        self.clear.setEnabled(n > 0)

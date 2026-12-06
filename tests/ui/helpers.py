@@ -112,3 +112,73 @@ def send_text(qtbot, window, text: str, timeout: int = 120000) -> None:
     """Type ``text`` in the Agent panel and send it (to the shown conversation's agent), then wait for every agent."""
     window.agent.input.setPlainText(text)
     run_agent(qtbot, window, window.agent._on_send, timeout)
+
+
+def _os_mouse():
+    """The operating system's own mouse input, (move(x, y), button(down)) in physical screen pixels, or None where
+    there is none (Wayland, offscreen): SendInput's mouse_event on Windows, XTest on X11."""
+    import ctypes
+    import ctypes.util
+    import sys
+
+    from PySide6.QtGui import QGuiApplication
+
+    if sys.platform == "win32":
+        user32 = ctypes.windll.user32
+        return (lambda x, y: user32.SetCursorPos(int(x), int(y)),
+                lambda down: user32.mouse_event(0x0002 if down else 0x0004, 0, 0, 0, 0))
+    if QGuiApplication.platformName() != "xcb":
+        return None
+    xlib, xtst = ctypes.util.find_library("X11"), ctypes.util.find_library("Xtst")
+    if not (xlib and xtst):
+        return None
+    x11, xt = ctypes.cdll.LoadLibrary(xlib), ctypes.cdll.LoadLibrary(xtst)
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    dpy = ctypes.c_void_p(x11.XOpenDisplay(None))
+    if not dpy:
+        return None
+
+    def move(x, y):
+        xt.XTestFakeMotionEvent(dpy, -1, int(x), int(y), 0)
+        x11.XFlush(dpy)
+
+    def button(down):
+        xt.XTestFakeButtonEvent(dpy, 1, bool(down), 0)
+        x11.XFlush(dpy)
+
+    return move, button
+
+
+def os_drag(qtbot, widget, points) -> str | None:
+    """A left drag through ``points`` (the widget's logical pixels) made with the OS's mouse, the way a hand makes it:
+    it reaches the widget only if the widget is really there on screen. Returns the input used, or None where the OS
+    has no injectable mouse (then the caller falls back to Qt's synthetic events)."""
+    import sys
+
+    from PySide6.QtCore import QPoint
+
+    mouse = _os_mouse()
+    if mouse is None:
+        return None
+    move, button = mouse
+    r = widget.devicePixelRatioF() if sys.platform == "win32" else 1.0
+
+    def at(p):
+        g = widget.mapToGlobal(QPoint(int(p[0]), int(p[1])))
+        move(g.x() * r, g.y() * r)
+        qtbot.wait(15)
+
+    at(points[0])
+    button(True)
+    qtbot.wait(15)
+    for p in points[1:]:
+        at(p)
+    button(False)
+    qtbot.wait(60)
+    return "SendInput" if sys.platform == "win32" else "XTest"
+
+
+def os_click(qtbot, widget) -> str | None:
+    """A left click in the middle of ``widget`` with the OS's mouse (see ``os_drag``)."""
+    c = widget.rect().center()
+    return os_drag(qtbot, widget, [(c.x(), c.y())])

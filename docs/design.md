@@ -1372,15 +1372,19 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   and removes the sandbox. A successful Approve closes the task conversation and returns to Tasks. A failed
   Approve leaves it open. Undo and redo of that step mark the task Undone and Applied again
   (`sync_history`). **Reject** removes the sandbox, and the project is unchanged.
-- **Markup** (`app/markup.py`). Change previews the task, freezes the view (an offscreen
-  render at the window's pixels, since Qt cannot paint over the OCCT window) and opens the markup
-  dialog. The user draws circles, arrows, pen strokes and pins, labels A, B, … each with a note, and
-  adds an overall note. Gusset picks what lies under each mark in the live view at the same camera
-  (`ViewerCore.pick_refs`): faces as selection references, with a world point. The marks, the note
-  and the marked-up PNG are kept on the revision and sent to the agent as `<gusset-markup>`;
-  `view_markup` returns the picture and `get_task` returns the record. The agent revises the same task,
-  and `mark` on each note links a change to the mark it answers. Mark up on the view bar works without a
-  task: the marks go with a new request.
+- **Markup** (`app/markup.py`). Mark up is a highlighter in the viewport itself: no dialog and no frozen copy of
+  the view. The main toolbar's **Mark up** (M) turns it on, and Change on a task previews the task and turns it on
+  for that task. A left drag then draws a see-through yellow stroke over the live view. OCCT draws the strokes in
+  its 2D overlay layer, as it draws the diff's callouts, since Qt cannot paint over the OCCT window. Each stroke is a
+  mark, lettered A, B, … at its start, and nothing lights up under the cursor. Once there is a stroke the view holds
+  still (drags, the wheel, Fit and the agent's camera moves wait), so the strokes stay over what they mark. The
+  Markup bar above the viewport takes one note and offers Undo (the last stroke), Clear (every stroke, and the view
+  can move again), Cancel (or Esc) and Send. Send picks what lies under each stroke in that same view
+  (`ViewerCore.pick_refs`): faces as selection references, with a world point. It also renders the view with the
+  strokes for the picture, then leaves Mark up. The marks, the note and the PNG are kept on the revision and sent
+  to the agent as `<gusset-markup>`; `view_markup` returns the picture and `get_task` returns the record. The agent
+  revises the same task, and `mark` on each note links a change to the mark it answers. Mark up with no open task
+  sends the marks with a new request. The Dimension tool and Mark up take turns with the viewport's clicks.
 - **Tasks tab.** It sits next to Agent and is the project's history: every task, newest first, one row each
   at the Model tree's text size. A row shows the task's number and title (wrapped to the panel), its status
   (Staging, Proposed, Blocked, Changes requested, Applied, Undone, Reverted, Rejected or Failed), when it started
@@ -1429,7 +1433,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   Gusset's measurement under it. `part_diff(part)` in a task shows the agent the same diff before it proposes,
   and `render_view(diff=part)` draws it.
 - **Diff mode in the viewer** (`app/diff_view.py`, `ViewerCore.set_diff`). From a report's View diff, a Tasks
-  tab version link, or ⇄ Versions on the view bar (the selected part): the part where the assembly puts it,
+  tab version link, or **Versions** on the main toolbar (the selected part): the part where the assembly puts it,
   the rest of the assembly one see-through grey and not pickable (the Assembly slider, 15 % by default), and
   the change balloons. Overlay (after, added green, removed red and see-through), Side by side, Before
   and After (Space flips them; Esc exits). In Versions, pick any two versions in the top bar. Versions

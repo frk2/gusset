@@ -158,6 +158,22 @@ def test_agent_processes_read_stream_json_messages(tmp_path):
     assert json.loads(line) == {"type": "user", "message": {"role": "user", "content": "make a plate ⌀5"}}
 
 
+def test_the_mock_cli_reads_messages_as_utf8_like_the_real_one(tmp_path):
+    """Gusset writes UTF-8 (the real CLI reads UTF-8 on every system); the mock read the locale's code page, so on
+    Windows (cp1252) a Keep pose title's "°" arrived as "Â°". PYTHONIOENCODING stands in for that code page here."""
+    import os
+    import subprocess
+
+    log = tmp_path / "log.jsonl"
+    text = "Keep pose: shaft_spin at angle 90° ⌀5"
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "FAKE_CLAUDE_LOG": str(log)}
+    # no MCP config: the turn fails at once, after the mock has logged the message it read
+    subprocess.run([sys.executable, str(FAKE_CLAUDE), "-p", "--input-format", "stream-json", "--mcp-config",
+                    str(tmp_path / "missing.json")], input=cli.user_message(text), env=env, capture_output=True,
+                   timeout=60)
+    assert json.loads(log.read_text(encoding="utf-8"))["prompt"] == text
+
+
 def test_quick_effort_is_low_where_the_model_takes_it():
     models = (cli.ModelOption("default", "Default", ("low", "high")), cli.ModelOption("haiku", "Haiku"),
               cli.ModelOption("opus", "Opus", ("low", "max")))

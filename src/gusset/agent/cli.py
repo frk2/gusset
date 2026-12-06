@@ -142,7 +142,8 @@ def check_cli(timeout: float = 30.0) -> CliStatus:
         proc = subprocess.run(
             [*cmd, "auth", "status", "--json"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",  # the CLI writes UTF-8; text=True would read the locale's code page (cp1252 on Windows)
+            errors="replace",
             timeout=timeout,
             env=cli_env(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

@@ -46,8 +46,9 @@ def _placements(core) -> dict[str, tuple]:
             for n, i in core.items.items() if i.placement is not None}
 
 
-def _watch(viewer, monkeypatch) -> list[tuple[str, str]]:
-    """The screen after each step of a render, and on entering and leaving ``render_png``."""
+def _watch(viewer) -> list[tuple[str, str]]:
+    """The screen after each step of a render, and on entering and leaving ``render_png``. The wrappers stay on the
+    core until its window closes, which frees all the core holds (``ViewerCore.close``)."""
     seen: list[tuple[str, str]] = []
     core = viewer.core
 
@@ -61,7 +62,7 @@ def _watch(viewer, monkeypatch) -> list[tuple[str, str]]:
             seen.append((name, _on_screen(viewer)))
             return out
 
-        monkeypatch.setattr(core, name, wrapper)
+        setattr(core, name, wrapper)
 
     for name in (*STEPS, "render_png"):
         wrap(name)
@@ -105,7 +106,7 @@ def test_render_view_leaves_the_viewport_unchanged(qtbot, demo_window, monkeypat
         spec = {"part": {"brep": _box_brep(tmp_path / "ghost.brep", (-60, -40, 5), (40, 30, 20)),
                          "tag": "SHEET", "placement": IDENTITY}}
         monkeypatch.setattr(controller.project_service, "ghost", lambda variant: spec)
-    seen = _watch(viewer, monkeypatch)
+    seen = _watch(viewer)
     if case == "task diff":
         after = _box_brep(tmp_path / "after.brep", (-20, -20, 0), (40, 40, 30))
         added = _box_brep(tmp_path / "added.brep", (-20, -20, 20), (40, 40, 10))

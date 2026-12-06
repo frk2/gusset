@@ -60,7 +60,7 @@ Steps (each one a pytest group or a direct check):
               (a joint's highlight clears on the next click), selection and chips,
               the Components panel and the in-app vendor browser on a local stand-in site (GL, Qt WebEngine);
               agent tasks: a request
-              staged as a task with its report card and Tasks tab row, markup of the frozen view with the
+              staged as a task with its report card and Tasks tab row, highlighter markup in the live view with the
               faces under a mark, the agent's revision, Approve as one step, undo, Reject; scratchpads: an agent's
               model in the viewport, links in its reply that glide the camera and switch to a proposal, release
               on Approve, Reject and New chat; the Dimension tool: hover snaps to a vertex, midpoint, centre and

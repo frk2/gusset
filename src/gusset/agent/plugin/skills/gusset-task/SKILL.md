@@ -286,7 +286,8 @@ applies one.
 ## When the user asks for changes
 
 Their message starts with "Changes requested on task T-n" and lists their marks: a letter, the kind
-(circle, arrow, stroke, pin), their note, and the faces under it with a 3D point.
+(`highlight`, a freehand highlighter stroke; older tasks also have circle, arrow, stroke, pin), a note
+when the mark has one, and the faces under it with a 3D point. Their overall note names marks by letter.
 
 1. Call `view_markup(task)` to see the picture they drew on, and `get_task(task)` for the last
    revision if you need it.

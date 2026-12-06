@@ -317,6 +317,10 @@ class ViewerCore:
         self.ghost_spec: dict[str, Any] | None = None
         self._ghost_shapes: dict[str, Any] = {}
         self.diff_callouts = DiffCallouts(self.viewer.StructureManager())
+        from .markup import MarkupOverlay
+
+        self.markup = MarkupOverlay(self.viewer.StructureManager(), scale)  # Mark up's highlighter strokes
+        self.markup_mode = False  # Mark up: a left drag draws a stroke; the view holds still once there is one
         self.diff_ais: list[Any] = []  # a part diff's presentations
         self.diff_bodies: list[tuple[Any, Any, Any, str, str, str]] = []  # (ais, shape, placement, side, part,
         # kind): marks pick these
@@ -1225,6 +1229,14 @@ class ViewerCore:
         self.apply_filters()
         self.redraw()
 
+    def set_markup_mode(self, on: bool) -> None:
+        """Mark up on or off: on, nothing under the cursor lights up; off, the strokes go."""
+        self.markup_mode = bool(on)
+        self.context.MoveTo(-10000, -10000, self.view, False)
+        if not on:
+            self.markup.clear()
+        self.redraw()
+
     def click(self, x: int, y: int, toggle: bool) -> bool:
         """Select what is under (x, y); returns True if the view cube was clicked (the camera then
         holds the cube's view, not yet redrawn: the widget glides to it)."""
@@ -1375,6 +1387,7 @@ class ViewerCore:
     def close(self) -> None:
         """Release the view before its native window goes away."""
         self.diff_callouts.clear()
+        self.markup.close()
         self.context.RemoveAll(False)
         self.view.Remove()
 
@@ -1411,6 +1424,7 @@ class OCCViewerWidget(QWidget):
     dimensionPicked = Signal(dict)  # the Dimension tool's pick (app/dimension_tool.py)
     dimensionCancelled = Signal()  # Esc with the Dimension tool on
     annotationMenuRequested = Signal(str, object)  # right-click on a dimension's or constraint's tag: key, global pos
+    markupChanged = Signal()  # Mark up: a stroke was drawn, undone or cleared
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1426,6 +1440,7 @@ class OCCViewerWidget(QWidget):
         self._button = Qt.MouseButton.NoButton
         self._dragging = False
         self._glide: QVariantAnimation | None = None
+        self._marking = False  # a highlighter stroke is being drawn (Mark up)
 
     # --------------------------------------------------------------- lifecycle
     def paintEngine(self):  # noqa: N802 - Qt API; OCCT paints this window itself
@@ -1480,6 +1495,8 @@ class OCCViewerWidget(QWidget):
         """Apply a camera change as an eased glide: ``change(core)`` moves the camera without
         redrawing (``core.set_view(name, redraw=False)``, ``core.fit_to(names, redraw=False)``)."""
         core = self.ensure_core()
+        if self.markup_held():
+            return  # the strokes mark this view
         self.stop_glide()
         start = core.camera()
         change(core)
@@ -1604,6 +1621,53 @@ class OCCViewerWidget(QWidget):
             data = core.render_png(Path(tmp) / "frame.png", int(w), int(h)).read_bytes()
         return data, self.devicePixelRatioF()
 
+    # ----------------------------------------------------------------- markup
+    def set_markup_mode(self, on: bool) -> None:
+        self._marking = False
+        self.ensure_core().set_markup_mode(on)
+        self.setCursor(Qt.CursorShape.CrossCursor if on else Qt.CursorShape.ArrowCursor)
+        self.markupChanged.emit()
+
+    def markup_held(self) -> bool:
+        """Mark up has strokes: the camera holds still, so they stay over what they mark."""
+        return self.core is not None and self.core.markup_mode and bool(self.core.markup.marks)
+
+    def markup_undo(self) -> None:
+        if self.core is not None:
+            self.core.markup.undo()
+            self.core.redraw()
+            self.markupChanged.emit()
+
+    def markup_clear(self) -> None:
+        if self.core is not None:
+            self.core.markup.clear()
+            self.core.redraw()
+            self.markupChanged.emit()
+
+    def _stroke(self, step: str, x: int, y: int) -> None:
+        """A highlighter stroke's ``begin``, ``extend`` or ``end`` at (x, y) in physical pixels."""
+        markup = self.core.markup
+        if step == "begin":
+            self.stop_glide()
+            markup.begin(x, y)
+        elif step == "extend":
+            markup.extend(x, y)
+        else:
+            markup.extend(x, y)
+            markup.end()
+        self.core.redraw()
+        if step == "end":
+            self.markupChanged.emit()
+
+    def stroke_at(self, points: list[tuple[float, float]]) -> None:
+        """Draw a highlighter stroke through logical pixels, as a drag would (tests and scripted evidence)."""
+        r = self.devicePixelRatioF()
+        px = [(int(x * r), int(y * r)) for x, y in points]
+        self._stroke("begin", *px[0])
+        for p in px[1:-1]:
+            self._stroke("extend", *p)
+        self._stroke("end", *px[-1])
+
     def set_dimension_mode(self, on: bool) -> None:
         self.ensure_core().set_dimension_mode(on)
         self.selectionChanged.emit([])
@@ -1682,6 +1746,12 @@ class OCCViewerWidget(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self.core is None:
             return
+        if self.core.markup_mode and event.button() == Qt.MouseButton.LeftButton:
+            self._marking = True
+            self._stroke("begin", *self._px(event.position()))
+            return
+        if self.markup_held():
+            return
         self.stop_glide()  # the user takes the camera
         self._press = event.position().toPoint()
         self._button = event.button()
@@ -1690,6 +1760,11 @@ class OCCViewerWidget(QWidget):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self.core is None:
             return
+        if self._marking:
+            self._stroke("extend", *self._px(event.position()))
+            return
+        if self.core.markup_mode and self._press is None:
+            return  # nothing lights up under the highlighter
         pos = event.position().toPoint()
         x, y = self._px(pos)
         if self._press is None:
@@ -1712,6 +1787,10 @@ class OCCViewerWidget(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self.core is None:
             return
+        if self._marking:
+            self._marking = False
+            self._stroke("end", *self._px(event.position()))
+            return
         if not self._dragging and self._button == Qt.MouseButton.LeftButton and self._press is not None:
             toggle = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
             x, y = self._px(self._press)
@@ -1732,7 +1811,7 @@ class OCCViewerWidget(QWidget):
         self._button = Qt.MouseButton.NoButton
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
-        if self.core is None:
+        if self.core is None or self.markup_held():
             return
         self.stop_glide()
         x, y = self._px(event.position())

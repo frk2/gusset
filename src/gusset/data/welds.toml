@@ -89,5 +89,6 @@ max_sections = 3000   # a longer weld gets a coarser step
 ring = 24             # points across the bead
 haz_rings = 8         # points across each heat-affected zone
 lift = 0.03           # mm the heat-affected zone sits off the part (0 at its outer edge, so no gap shows)
-reach = 1.5           # x leg: how far from the other part an edge may stray and still carry the weld
+reach = 1.5           # x leg (at least 1 mm): how far from the other part an edge may stray and still carry the weld,
+                      # the widest gap a bead bridges (a slip fit's clearance)
 smooth = 35           # degrees: the weld follows edges that turn by less than this where they meet

@@ -358,13 +358,16 @@ toggle is off when the app opens. Turn it on to draw each joint's axis or frame 
   rather than reported as an error. The first cosmetic is the weld bead. Each rigid joint held by
   `welded(edge(...))` that holds at the solved pose gets a fillet-weld mesh, built in the kernel after
   the solve. So does a weldment not yet joined to the grounded component (a welded joint between two floating
-  components, which the solver leaves unsolved) when its parts already sit where the weld joins them; parts
-  that sit apart get no bead, and the result's cosmetic entry says why:
+  components, which the solver leaves unsolved) when its parts already sit where the weld joins them: where the
+  joint's frames meet, or where the weld edge meets the other part across a gap the weld bridges (its `reach`
+  in `welds.toml`). A slip-fit boss turned in its hole, or off the hole's axis within its clearance, gets its
+  bead. Parts that sit apart get no bead, and the result's cosmetic entry says why:
   - The bead follows the smooth run of the weld edge's component edges along the other component (both
     halves of a cope). When that edge is a bore's (a tube coped to the other's inside), the weld moves to
     the outer loop of the same cut faces.
   - It sweeps a convex section from a toe on each part, with crescent ripples and a heat-affected zone
-    (temper colours) that lies on each part and fades into the part's finish.
+    (temper colours) that lies on each part and fades into the part's finish. Across a gap between the parts
+    (a slip fit's clearance) the bead bridges it, from a toe up one part to a toe out on the other.
   - The process and its tint come from the join or from the materials: TIG for aluminium, stainless and
     4130, otherwise MIG. The leg comes from the thinner part's tube wall or sheet thickness.
   - The mesh is in its component's coordinates. It is cached in the project's cache folder, keyed by the

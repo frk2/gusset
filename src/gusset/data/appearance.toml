@@ -149,6 +149,20 @@ hex_bolt = "zinc"
 pan_head = "zinc"
 heat_set = "brass"
 
+# Cosmetic threads (gusset/threads.py finds them, app/cosmetics.py draws them): ridges on a tapped hole's, a
+# screw's, a nut's or a turned thread's surface, in the part's own finish with darker roots. Only drawn.
+[thread]
+depth = 0.5413           # ridge height, in pitches (ISO 68-1: 5/8 of the fundamental triangle's height)
+crest = 0.125            # flat at the crest, in pitches
+root = 0.25              # flat at the root, in pitches
+rows_per_pitch = 12      # mesh rows across each turn of the profile
+segment = 0.35           # mm round the circumference per mesh column
+min_columns = 24
+max_columns = 96
+taper = 0.75             # pitches over which the ridges run out at each end of the thread
+root_shade = 0.45        # roots this much darker than crests (0 = no shading)
+max_vertices = 60000     # a longer thread gets fewer rows per pitch (at least 4), then fewer columns
+
 # The part diff (partdiff.py): boolean precision, grouping, and matching changes to the agent's notes.
 [diff]
 fuzzy = 1e-5             # mm: the boolean cuts' fuzzy tolerance (coincident faces of the two builds)

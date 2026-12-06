@@ -19,12 +19,15 @@ from ..assembly.frames import make_frame
 from .index import CatalogError, catalog_data
 
 
-def _part(shape, frames: dict[str, dict[str, Any]], label: str):
+def _part(shape, frames: dict[str, dict[str, Any]], label: str, threads: list[dict[str, Any]] | None = None):
+    """The generator's Part with its frames and, for the viewer, its threads (``gusset/threads.py``'s hints:
+    spec, origin, axis, the surface's radius, internal and optionally length)."""
     from build123d import Part
 
     part = shape if isinstance(shape, Part) else Part(shape.wrapped if hasattr(shape, "wrapped") else shape)
     part.label = label
     part.frames = frames
+    part.threads = list(threads or [])
     return part
 
 
@@ -64,6 +67,8 @@ def NemaStepper(size: str, **_: Any):  # noqa: N802 - named like the generator c
     depth = data.get("hole_depth") if data["holes"] == "tapped" else data.get("flange_thickness", 5.0)
     for x, y in centers:
         shape -= Pos(x, y, 0) * Cylinder(data["hole"] / 2, depth, align=(Align.CENTER, Align.CENTER, Align.MAX))
+    threads = [{"spec": data["hole_thread"], "origin": (x, y, 0), "axis": (0, 0, -1), "radius": data["hole"] / 2,
+                "internal": True} for x, y in centers] if data["holes"] == "tapped" and data.get("hole_thread") else []
     src = f"NEMA {frame}"
     frames = {
         "face": make_frame((0, 0, 0), (0, 0, 1), "plane", x=(1, 0, 0), source=f"{src} mounting face, z along the shaft"),
@@ -76,7 +81,7 @@ def NemaStepper(size: str, **_: Any):  # noqa: N802 - named like the generator c
     for i, (x, y) in enumerate(centers, 1):
         frames[f"hole_{i}"] = make_frame((x, y, 0), (0, 0, 1), "axis", x=(1, 0, 0),
                                          source=f"{src} mounting hole {i} ({data['hole_thread']})")
-    return _part(shape, frames, f"NEMA {frame} x {L:g}")
+    return _part(shape, frames, f"NEMA {frame} x {L:g}", threads)
 
 
 # --------------------------------------------------------------------------- bearings
@@ -236,6 +241,7 @@ def PemHardware(size: str, length: float | None = None, **_: Any):  # noqa: N802
         shape -= Pos(0, 0, -sheet) * Cylinder(tap / 2, sheet + geo["height"], align=(Align.CENTER, Align.CENTER, Align.MIN))
         top = geo["height"]
         seat = make_frame((0, 0, 0), (0, 0, -1), "plane", source="collar underside (on the sheet)")
+        threads = [{"spec": thread, "origin": (0, 0, -sheet), "axis": (0, 0, 1), "radius": tap / 2, "internal": True}]
     else:
         L = float(length or geo["length"])
         if kind == "stud":
@@ -243,19 +249,22 @@ def PemHardware(size: str, length: float | None = None, **_: Any):  # noqa: N802
             shank = Cylinder(major / 2, L, align=(Align.CENTER, Align.CENTER, Align.MIN))
             shape = head + shank
             seat = make_frame((0, 0, 0), (0, 0, -1), "plane", source="stud head face (flush in the sheet)")
+            threads = [{"spec": thread, "origin": (0, 0, 0), "axis": (0, 0, 1), "radius": major / 2, "internal": False}]
         else:
             head = Cylinder(geo["head"] / 2, geo["height"], align=(Align.CENTER, Align.CENTER, Align.MAX))
             body = Cylinder(geo["body"] / 2, L, align=(Align.CENTER, Align.CENTER, Align.MIN))
             shape = head + body
             shape -= Pos(0, 0, -geo["height"]) * Cylinder(tap / 2, L + geo["height"], align=(Align.CENTER, Align.CENTER, Align.MIN))
             seat = make_frame((0, 0, 0), (0, 0, -1), "plane", source="standoff shoulder (on the sheet)")
+            threads = [{"spec": thread, "origin": (0, 0, -geo["height"]), "axis": (0, 0, 1), "radius": tap / 2,
+                        "internal": True}]
         top = L
     frames = {
         "axis": make_frame((0, 0, 0), (0, 0, 1), "axis", x=(1, 0, 0), source=f"{pn} axis, origin on the sheet face"),
         "seat": seat,
         "top": make_frame((0, 0, top), (0, 0, 1), "plane", source="top face"),
     }
-    return _part(shape, frames, str(size))
+    return _part(shape, frames, str(size), threads)
 
 
 # --------------------------------------------------------------------------- T-slot

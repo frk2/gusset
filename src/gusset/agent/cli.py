@@ -224,10 +224,13 @@ def turn_args(
     mcp_config_path: Path, session_id: str | None, model: str | None = None, effort: str | None = None,
     dispatcher: bool = False,
 ) -> list[str]:
-    """Arguments for one headless turn; the prompt goes to stdin. The dispatcher gets its own system prompt and no
-    WebSearch (a task agent researches)."""
+    """Arguments for an agent's headless CLI process. Its messages go to stdin as stream-json lines
+    (``user_message``), so the process can be started before the first one and can take several turns. The dispatcher
+    gets its own system prompt and no WebSearch (a task agent researches)."""
     args = [
         "-p",
+        "--input-format",
+        "stream-json",
         "--output-format",
         "stream-json",
         "--verbose",
@@ -256,3 +259,20 @@ def turn_args(
     if session_id:
         args += ["--resume", session_id]
     return args
+
+
+def user_message(text: str) -> bytes:
+    """One user message for a process started with ``turn_args`` (stream-json input)."""
+    line = {"type": "user", "message": {"role": "user", "content": text}}
+    return (json.dumps(line, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+QUICK_EFFORT = "low"
+
+
+def quick_effort(models: tuple[ModelOption, ...], model: str | None) -> str | None:
+    """The main agent's effort when it routes quickly: low on the user's model, when the CLI reports that the model
+    takes it (None otherwise: the user's own effort then applies). Measured on 2026-12-06: Opus at low effort reached
+    start_task in ~3.3 s against ~5.4 s at its default effort; a smaller model was no faster (its brief is as long)."""
+    option = next((m for m in models if m.value == (model or "default")), None)
+    return QUICK_EFFORT if option is not None and QUICK_EFFORT in option.effort_levels else None

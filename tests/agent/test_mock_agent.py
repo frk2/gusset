@@ -68,6 +68,7 @@ def test_second_turn_resumes_session(qtbot, demo_project, fake_cli):
 
 def test_model_and_effort_apply_to_resumed_turns(qtbot, demo_project, fake_cli, evidence_dir, tmp_path, monkeypatch):
     monkeypatch.setenv("GUSSET_SETTINGS", str(tmp_path / "settings.ini"))
+    app_settings().setValue("agent/quick_dispatch", False)  # the main agent takes the user's effort too
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: w.agent.model_choice.isEnabled(), timeout=20000)
     model, effort = w.agent.model_choice, w.agent.effort_choice
@@ -239,3 +240,56 @@ def test_part_not_in_the_catalog_goes_to_the_user(qtbot, plate_project, my_libra
     browser = w.vendor_browsers["mcmaster"]
     qtbot.waitUntil(lambda: "6215" in browser.current_url(), timeout=30000)
     assert browser.current_url() == "https://www.mcmaster.com/6215-2RS%20bearing/"
+
+
+def test_main_agent_and_a_spare_task_agent_start_before_the_request(qtbot, demo_project, fake_cli, tmp_path,
+                                                                   monkeypatch):
+    """Keep agents ready (on by default): the main agent's CLI runs before the first message and stays between
+    turns; a new task takes the task agent started ahead of it, whose calls Gusset routes to that task; another
+    spare starts. The main agent routes at low effort (Quick main agent); the task agent keeps the user's effort."""
+    monkeypatch.setenv("GUSSET_SETTINGS", str(tmp_path / "settings.ini"))
+    app_settings().setValue("agent/effort", "high")
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.ready and w._spare is not None and w._spare.ready, timeout=20000)
+    assert w.act_agents_ready.isChecked() and w.act_quick_dispatch.isChecked()
+    spare, name = w._spare, w._spare.agent
+    assert (w.session.model, w.session.effort) == ("", "low") and (spare.model, spare.effort) == ("", "high")
+
+    run_turn(qtbot, w, "make the bracket's cable hole bigger for an M8 gland")
+    qtbot.waitUntil(lambda: w.controller.tasks.get("T-1")["status"] == "proposed", timeout=60000)
+    log = read_log(fake_cli)
+    dispatcher = next(r for r in log if r["agent"] == "dispatcher")
+    task = next(r for r in log if r["agent"] != "dispatcher")
+    assert dispatcher["argv"][-2:] == ["--effort", "low"] and "--input-format" in dispatcher["argv"]
+    assert task["agent"] == name and w.controller.agent_alias[name] == "T-1"
+    assert task["argv"][-2:] == ["--effort", "high"] and not task["resumed"]
+    assert [c["tool"] for c in task["tool_calls"]][-1] == "propose_task" and not any(
+        c["is_error"] for c in task["tool_calls"])
+    assert w.task_sessions["T-1"] is spare and spare.agent == "T-1"
+    assert w.controller.tasks.get("T-1")["session_id"] == task["session_id"]
+    qtbot.waitUntil(lambda: w._spare is not None and w._spare is not spare and w._spare.ready, timeout=20000)
+
+    w.agent.show_conversation("")  # ‹ Main agent
+    run_turn(qtbot, w, "what is in this project?")
+    again = read_log(fake_cli)[-1]
+    assert again["agent"] == "dispatcher" and again["prompt"].startswith("what is in this project?")
+    assert again["pid"] == dispatcher["pid"] and again["resumed"]
+    assert again["session_id"] == dispatcher["session_id"]
+    w.close()
+
+
+def test_without_keep_agents_ready_each_turn_starts_the_cli(qtbot, demo_project, fake_cli, tmp_path, monkeypatch):
+    monkeypatch.setenv("GUSSET_SETTINGS", str(tmp_path / "settings.ini"))
+    app_settings().setValue("agent/ready", False)
+    app_settings().setValue("agent/quick_dispatch", False)
+    app_settings().setValue("agent/effort", "high")
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    qtbot.wait(300)
+    assert not w.act_agents_ready.isChecked() and w._spare is None and not w.session.started
+    run_turn(qtbot, w, "hello")
+    run_turn(qtbot, w, "hello again")
+    first, second = read_log(fake_cli)[-2:]
+    assert first["pid"] != second["pid"] and second["resumed"] and second["session_id"] == first["session_id"]
+    assert second["argv"][-4:] == ["--effort", "high", "--resume", first["session_id"]]  # the user's effort
+    w.close()

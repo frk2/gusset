@@ -220,6 +220,7 @@ class MainWindow(QMainWindow):
         self.task_sessions: dict[str, AgentSession] = {}  # each task's agent, by task id
         self._task_queue: dict[str, list[tuple[str, str]]] = {}  # turns waiting for a task's agent: message, request
         self._wrapping: set[str] = set()  # task agents whose ended turn Gusset is still proposing
+        self._preparing: set[str] = set()  # marks being saved before they go to a task (or "": the main agent)
         self._dispatch_message = ""  # the user's message of the dispatcher's turn (a task it starts gets it)
         self._dispatch_shown: tuple[str, list[dict[str, Any]]] = ("", [])
         self.items: dict[str, dict[str, Any]] = {}
@@ -417,7 +418,9 @@ class MainWindow(QMainWindow):
         self.agent.sendRequested.connect(self.send_message)
         self.agent.stopRequested.connect(self.stop_agent)
         self.agent.newChatRequested.connect(self.session.reset)
-        self.agent.newChatRequested.connect(lambda: c.scratchpads is not None and c.scratchpads.release(SCRATCH_MAIN))
+        # on the pool: an agent writing its scratchpad holds the scratchpads' lock while it builds the proposals
+        self.agent.newChatRequested.connect(lambda: c.scratchpads is not None and c.run_async(
+            c.scratchpads.release, SCRATCH_MAIN, busy="Clearing the main agent's scratchpad…"))
         self.agent.turnOptionsChanged.connect(self._save_agent_options)
         self.agent.chipRemoved.connect(c.remove_from_selection)
         self.agent.conversationChanged.connect(self._on_conversation)
@@ -2194,7 +2197,7 @@ class MainWindow(QMainWindow):
     def agents_idle(self) -> bool:
         """No agent is working or waiting to start, and every task agent's turn has been wrapped up."""
         tasks = self.controller.tasks
-        return not self.agents_busy() and not self._task_queue and not self._wrapping \
+        return not self.agents_busy() and not self._task_queue and not self._wrapping and not self._preparing \
             and not (tasks is not None and tasks.turn_active)
 
     def _on_agent_busy(self, busy: bool) -> None:
@@ -2209,11 +2212,11 @@ class MainWindow(QMainWindow):
             tasks = self.controller.tasks
             sess = self.task_sessions.get(tid)
             if tasks is not None and tasks.task_dir(tid).is_dir():
-                if sess is not None and sess.session_id:
-                    tasks.set_session(tid, sess.session_id)
                 tasks.save_chat(tid, self.agent.saved_entries(tid))
             self._wrapping.add(tid)
-            self.controller.end_turn(tid, on_done=lambda _r, t=tid: self._wrapped(t))
+            # the session is recorded on the pool: another task's work can hold the task manager for many seconds
+            self.controller.end_turn(tid, on_done=lambda _r, t=tid: self._wrapped(t),
+                                     session_id=sess.session_id if sess is not None else None)
         self._on_any_busy()
 
     def _wrapped(self, tid: str) -> None:
@@ -2656,7 +2659,8 @@ class MainWindow(QMainWindow):
 
     def send_markup(self) -> dict[str, Any] | None:
         """Send: find what lies under each stroke in this view, render the view with the strokes for the agent's
-        picture, leave Mark up, and send the note and the marks. Returns the feedback sent (None when nothing was)."""
+        picture, leave Mark up, and send the note and the marks (once saved, on the pool). Returns the note, marks and
+        picture being sent (None when nothing was)."""
         from .markup import sample_points
 
         core = self.viewer.core
@@ -2675,13 +2679,35 @@ class MainWindow(QMainWindow):
             m["refs"] = core.pick_refs(sample_points(m))
         png, _ratio = self.viewer.frame_png()
         self.cancel_markup()
-        tasks = self.controller.tasks
-        try:
-            feedback = tasks.request_changes(task_id, note, marks, png) if tasks else None
-        except Exception as exc:  # noqa: BLE001 - the task closed meanwhile
-            self.statusBar().showMessage(str(exc), 8000)
-            return None
         data = {"note": note, "marks": marks, "image": png}
+        tasks = self.controller.tasks
+        if tasks is None:
+            self._send_feedback(task_id, note, marks, data, None)
+            return data
+        # saved on the pool: the task manager's lock can be held for many seconds by a task's work (a proposal, a
+        # sandbox being built), and the UI thread never waits for it; the message goes when it is saved
+        key = task_id or ""
+        self._preparing.add(key)
+
+        def save() -> Any:
+            try:
+                return tasks.request_changes(task_id, note, marks, png)
+            except Exception as exc:  # noqa: BLE001 - the task closed meanwhile: said in the status bar
+                return exc
+
+        def saved(feedback: Any) -> None:
+            self._preparing.discard(key)
+            if isinstance(feedback, Exception):
+                self.statusBar().showMessage(str(feedback), 8000)
+                return
+            self._send_feedback(task_id, note, marks, data, feedback)
+
+        self.controller.run_async(save, busy="Saving your marks…", on_done=saved)
+        return data
+
+    def _send_feedback(self, task_id: str | None, note: str, marks: list[dict[str, Any]], data: dict[str, Any],
+                       feedback: dict[str, Any] | None) -> None:
+        """The marks are saved (``request_changes``): send them to the task's agent, or to the main agent."""
         task = self._task(task_id) if task_id else None
         message = compose_feedback(feedback or data, task)
         shown = (f"Changes requested on {task_id}" if task_id else "Marked up the view") + (f": {note}" if note else "")
@@ -2697,7 +2723,6 @@ class MainWindow(QMainWindow):
             self.agent.add_entry("user", entry, conv="")
             self._dispatch_message, self._dispatch_shown = message, (entry, [])
             self._send(message, note or shown)
-        return feedback
 
     # ------------------------------------------------------------------ diff
     def _build_diff_wiring(self, viewport: QWidget) -> None:

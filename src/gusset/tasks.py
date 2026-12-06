@@ -1469,7 +1469,7 @@ class TaskManager:
                 raise TaskError(f"{task_id} has no changes to apply")
             if blocking(task):
                 raise TaskError(f"{task_id} cannot be applied: it adds errors ({errors_text(blocking(task))}). "
-                                "Ask the agent to fix them (Change), or reject it")
+                                "Ask its agent to fix them (reply, or Mark up), or reject it")
             base = task.get("base", {})
             conflicts = []
             for f in files:

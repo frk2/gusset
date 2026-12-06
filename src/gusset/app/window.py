@@ -109,6 +109,8 @@ QPushButton#taskReviewButton[primary="true"] { border-color: $accent; color: $on
                                               font-weight: 600; }
 QPushButton#taskReviewButton[primary="true"]:hover, QPushButton#taskReviewButton[primary="true"]:focus,
 QPushButton#taskReviewButton[primary="true"]:pressed { border-color: $text; background: $accent_hover; }
+QFrame#taskReviewBar { background: $surface_alt; border: 1px solid $border_soft; border-radius: ${radius}px; }
+QFrame#taskReviewBar QLabel { background: transparent; font-size: 11px; }
 QWidget#viewBar { background: $surface_alt; border-bottom: 1px solid $border; }
 QWidget#viewBar QToolButton { font-size: 11px; padding: 1px 7px; border: 1px solid $border; background: $surface; }
 QWidget#viewBar QToolButton:checked { border-color: $accent; color: $accent; }
@@ -2439,8 +2441,6 @@ class MainWindow(QMainWindow):
             self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…", on_done=self._on_task_approved)
         elif action == "reject":
             self.controller.run_async(tasks.reject, task_id, busy=f"Rejecting {task_id}…")
-        elif action == "changes":
-            self.request_changes(task_id)
         elif action == "preview":
             self.controller.set_preview(task_id)
             self.open_conversation(task_id)
@@ -2565,18 +2565,6 @@ class MainWindow(QMainWindow):
         box.exec()
         return box.clickedButton() is revert
 
-    def request_changes(self, task_id: str) -> None:
-        """Request changes on a proposed task: preview it, then mark up the view and send the marks and
-        the note to the agent, which revises the task."""
-        if self.task_session(task_id).busy:
-            self.statusBar().showMessage(f"{task_id}'s agent is working; request changes when its turn ends", 6000)
-            return
-        if self.controller.preview_id != task_id:
-            self.controller.set_preview(task_id)
-            QTimer.singleShot(250, lambda: self.mark_up(task_id))
-            return
-        self.mark_up(task_id)
-
     def _build_markup_actions(self, bar: QToolBar) -> None:
         """Mark up and Versions on the main toolbar, after Undo and Redo (with the Dimension tool's action, when it is
         on the toolbar, in the same group)."""
@@ -2630,7 +2618,7 @@ class MainWindow(QMainWindow):
             if act.isChecked():
                 act.setChecked(False)
         if self.markup_active():
-            self.viewer.markup_clear()  # marking for another target (a report picture, a task's Change)
+            self.viewer.markup_clear()  # marking for another target (a report picture, another task)
         self.markup_task = task_id
         self._check_markup(True)
         self.viewer.set_markup_mode(True)

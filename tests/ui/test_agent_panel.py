@@ -206,13 +206,13 @@ def test_tool_calls_share_a_live_count_and_one_disclosure(qtbot, tmp_path, evide
     assert "✗ joint_frames(component='<unknown>')" in transcript()
     assert "No instance named <unknown>." in transcript()
     assert "I’ll check the mounting frames next." in transcript()
-    assert set(review_buttons(panel.transcript)) == {"preview"}
+    assert set(review_buttons(panel)) == {"preview"}
     assert transcript().lstrip().startswith("T-1 · Check mounting clearance")  # the card opens the conversation
 
     panel.on_event(AgentEvent("tool_result", "No DFM findings.", {"id": "a"}), "T-1")
     panel.on_event(AgentEvent("text_delta", "The bracket is ready."), "T-1")
     panel.set_busy(False, "T-1")
-    qtbot.waitUntil(lambda: "The bracket is ready." in transcript() and "approve" in review_buttons(panel.transcript))
+    qtbot.waitUntil(lambda: "The bracket is ready." in transcript() and "approve" in review_buttons(panel))
     assert "✓ dfm(part='bracket')" in transcript()
     assert "No DFM findings." in transcript()
 
@@ -230,7 +230,7 @@ def test_tool_calls_share_a_live_count_and_one_disclosure(qtbot, tmp_path, evide
         panel.taskAction.connect(lambda action, tid: panel.show_conversation(tid) if action == "chat" else None)
         panel._on_link(QUrl("task:chat:T-1"))
     with qtbot.waitSignal(panel.taskAction, check_params_cb=lambda action, tid: (action, tid) == ("approve", "T-1")):
-        qtbot.mouseClick(review_buttons(panel.transcript)["approve"], Qt.MouseButton.LeftButton)
+        qtbot.mouseClick(review_buttons(panel)["approve"], Qt.MouseButton.LeftButton)
 
 
 @pytest.mark.pr_ui
@@ -398,7 +398,7 @@ def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
     browser.resize(240, 180)
     browser.show()
     qtbot.waitExposed(browser)
-    actions = [("approve", "Approve"), ("changes", "Change"), ("reject", "Reject"),
+    actions = [("approve", "Approve"), ("reject", "Reject"),
                ("taskdiff", "Diff"), ("preview", "Preview")]
     browser.set_report_html("<p>Earlier chat</p>" * 20 + "<p>" + browser.review_buttons("T-1", actions) + "</p>")
     bar = browser.verticalScrollBar()
@@ -416,5 +416,5 @@ def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
         buttons["taskdiff"].setFocus()
         qtbot.keyClick(buttons["taskdiff"], Qt.Key.Key_Space)
     assert browser.viewport().rect().contains(buttons["taskdiff"].geometry())
-    browser.set_report_html(browser.review_buttons("T-1", actions[3:]))
+    browser.set_report_html(browser.review_buttons("T-1", actions[2:]))
     assert list(review_buttons(browser)) == ["taskdiff", "preview"]

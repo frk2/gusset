@@ -1,6 +1,6 @@
 """Mark up: a highlighter that draws freehand in the live viewport.
 
-Mark up (the main toolbar, a task's Change, the diff bar) turns the viewport's left drag into a highlighter. OCCT
+Mark up (the main toolbar, the diff bar) turns the viewport's left drag into a highlighter. OCCT
 draws each stroke itself in its 2D overlay layer, over the model as it is shown (Qt cannot paint over the OCCT
 window; the diff's callouts are drawn the same way). Each stroke is a mark, lettered A, B, … The view holds still
 once there is a stroke, so the strokes stay over what they mark. Send picks what lies under each stroke in that same

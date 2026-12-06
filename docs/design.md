@@ -1258,9 +1258,9 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   opened (another task applied first): the user rejects it and asks again.
 - **Shortcuts go straight to a task agent**: the shown conversation's open task, else the previewed one, else a
   new task titled after the shortcut. So do Send to agent for a made STEP import, Bridge, Mock…, Lock down… and
-  + Add manufacturer…; Change (markup) goes to the task's agent.
+  + Add manufacturer…; Mark up on a task's conversation goes to the task's agent.
 - **The conversation.** A task's conversation opens with its brief task card, which scrolls with it (not pinned,
-  so the conversation keeps the panel's height), then the agent's messages, part cards and ready card. The main
+  so the conversation keeps the panel's height; only the review bar with Approve and Diff is pinned), then the agent's messages, part cards and ready card. The main
   agent's conversation opens with the list of open tasks. The message box is one line (it grows as you type, up
   to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, its card's
   Preview, the banner's Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back.
@@ -1334,7 +1334,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   the call needs. When the check shows an error the call caused (a DFM error under the new maker's limits, an
   interference), the agent can stage a fix in the same task with a note of its own, including a geometry fix
   on an imported part. It checks again and proposes the staged result, blocked if new errors remain.
-- **Review.** A shortcut task is reviewed like any task: Approve, Change or Reject, or the auto-apply switch.
+- **Review.** A shortcut task is reviewed like any task: Approve or Reject, or the auto-apply switch.
   With the shown or previewed task open, the shortcut joins it and its agent proposes it again.
 - **No agent.** Without a signed-in `claude` CLI, or while the target task's agent is in a turn, the shortcut buttons (and
   Bridge, Mock… and Send to agent for Made STEP imports) are off, with the reason shown. Nothing falls back
@@ -1380,7 +1380,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   build did not have (counted per rule), an assembly that stops building, or an assembly check error it did not
   have. Errors the project already had before the task do not count. A proposal with new errors produces a
   **Blocked** revision with the agent's title, summary and notes, and lists each new error on the affected
-  part or the assembly. It has Change and Reject but no Approve, auto-apply skips it, and `apply` refuses it.
+  part or the assembly. It has Reject but no Approve, auto-apply skips it, and `apply` refuses it.
   The agent may fix authorized changes or offer options and wait for the user's choice. A blocked card does
   not require a second, empty proposal at the end of the turn.
 - **No part without an explanation** (`unexplained_parts` in `tasks.py`). Every part and component a task adds,
@@ -1394,8 +1394,11 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **The task card** is brief and at the top of the task's conversation: per part a picture, its process,
   material and maker and the one-line why from its note; how the task's parts are joined (`joins_of`: each joint
   and how a rigid one is held, or "not joined yet"); one line when Approve is blocked (the first error) or a
-  change has no note; and the buttons **Approve**, **Change**, **Reject**, **Diff** and **Preview**. Approve,
-  Change and Reject wait until the task agent's turn ends. The DFM fixes, their options and material choices are
+  change has no note; and the buttons **Reject** and **Preview**. **Approve** and **Diff** are on the review bar
+  pinned under the conversation's header, beside the task's status, so they stay in reach however far the
+  conversation scrolls (the user asked for this, 2026-12-05). Approve and Reject wait until the task agent's turn
+  ends. There is no Change button (removed at the user's request, 2026-12-05): to ask for changes the user replies
+  to the task's agent or uses the toolbar's Mark up, which goes to the shown task. The DFM fixes, their options and material choices are
   not on it: they are the agent's part cards and ready card in the conversation. The Tasks tab shows the card's
   contents with the request and earlier revisions, leaving the title and status to the task row.
 - **Preview.** While a task is open, the viewport shows the previewed task's sandbox builds. A banner says
@@ -1409,8 +1412,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   Approve leaves it open. Undo and redo of that step mark the task Undone and Applied again
   (`sync_history`). **Reject** removes the sandbox, and the project is unchanged.
 - **Markup** (`app/markup.py`). Mark up is a highlighter in the viewport itself: no dialog and no frozen copy of
-  the view. The main toolbar's **Mark up** (M) turns it on, and Change on a task previews the task and turns it on
-  for that task. A left drag then draws a see-through yellow stroke over the live view. OCCT draws the strokes in
+  the view. The main toolbar's **Mark up** (M) turns it on; on a task's conversation (which previews the task) it
+  marks up for that task. A left drag then draws a see-through yellow stroke over the live view. OCCT draws the strokes in
   its 2D overlay layer, as it draws the diff's callouts, since Qt cannot paint over the OCCT window. Each stroke is a
   mark, lettered A, B, … at its start, and nothing lights up under the cursor. Once there is a stroke the view holds
   still (drags, the wheel, Fit and the agent's camera moves wait), so the strokes stay over what they mark. The
@@ -1520,6 +1523,14 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   corresponding CLI setting alone. Changing a choice applies on the next turn
   without clearing the chat. An effort that the new model does not support resets
   to Default. If the CLI does not report choices, the agent still runs with its defaults.
+- **The UI thread never waits for an agent's work.** Agent tool calls run on the control server's threads and
+  slow task work (building a task's sandbox, proposing, wrapping up a turn, applying) on the thread pool, holding the
+  task manager's lock for seconds on a big project. The UI thread takes no lock that work holds: a turn's start and a
+  built sandbox take none, a new task waits only while the project's files change, and recording a turn's session
+  and saving marked-up feedback go to the pool. Otherwise the window stops answering (Linux desktops then say
+  Gusset is not responding: a 4.75 s freeze each time a task agent started on a welded swing arm, 2026-12-06).
+  `GUSSET_STALL_LOG=<file>` logs each time the UI thread stalls longer than `GUSSET_STALL_MS` (500 ms), with
+  its stack (`app/stall.py`), for a report of the app not responding.
 
 ## Milestones
 

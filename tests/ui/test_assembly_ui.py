@@ -3,6 +3,7 @@ joint glyphs, and DOF / interference results that highlight when clicked. Mate a
 shortcuts: the mock CLI makes the change in a task, which the test approves."""
 
 import shutil
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
@@ -407,6 +408,28 @@ def test_cosmetics_toggle_hides_weld_beads(qtbot, tmp_path, fake_cli, evidence_d
     core.set_diff({"part": "stop_block", "after": w.items["stop_block"]["brep"], "mode": "after"})
     assert not core.cosmetic_ais
     core.set_diff(None)
+    assert len(core.cosmetic_ais) == 3
+    # a task's sandbox has its own copy of each bead's mesh file (the same content key): switching the viewport
+    # between the project and the task draws the beads it already has instead of building them again
+    specs, drawn = list(core.cosmetic_specs), [ais for _n, ais in core.cosmetic_ais]
+    sandbox = tmp_path / "sandbox-cache"
+    sandbox.mkdir()
+    copies = []
+    for spec in specs:
+        shutil.copy2(spec["mesh"], sandbox / Path(spec["mesh"]).name)
+        copies.append(dict(spec, mesh=str(sandbox / Path(spec["mesh"]).name)))
+    core.set_cosmetics(copies)
+    assert [ais for _n, ais in core.cosmetic_ais] == drawn
+    # two instances with the same weld (the same mesh) each have their own bead, at their own placement
+    other = next(n for n, i in core.items.items() if n not in ("stop_block", specs[0].get("other"))
+                 and i.placement is not None and not i.flat)
+    core.set_cosmetics(specs + [dict(specs[0], instance=other)])
+    assert len(core.cosmetic_ais) == 6 and len({id(ais) for _n, ais in core.cosmetic_ais}) == 6
+    core.set_placements({"stop_block": moved})
+    a, b = (next(ais for n, ais in core.cosmetic_ais if n == name).LocalTransformation().TranslationPart()
+            for name in ("stop_block", other))
+    assert (a.X(), a.Y(), a.Z()) != (b.X(), b.Y(), b.Z())
+    core.set_cosmetics(specs)
     assert len(core.cosmetic_ais) == 3
     # the toggle hides them all and is remembered
     w.cosmetics_button.click()

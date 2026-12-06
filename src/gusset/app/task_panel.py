@@ -281,6 +281,7 @@ class TasksPanel(QWidget):
         self.setObjectName("tasksPanel")
         self.tasks: list[dict[str, Any]] = []
         self.entries: list[dict[str, Any]] = []  # the rows: tasks and reverts, newest first
+        self._shown: tuple | None = None  # what the rows were last drawn from
         self.history: list[dict[str, Any]] = []
         self.task_dir: Path | None = None
         self.busy = False
@@ -319,8 +320,14 @@ class TasksPanel(QWidget):
         self.tasks, self.task_dir = list(tasks), task_dir
         if history is not None:
             self.history = list(history)
-        self.entries = sorted(self.tasks + revert_entries(self.history), key=_sort_key, reverse=True)
-        self._fill(keep_expanded=same_project)
+        entries = sorted(self.tasks + revert_entries(self.history), key=_sort_key, reverse=True)
+        # the window refreshes this list after every build and preview switch: rebuilding its rows when nothing
+        # changed costs the UI thread a tenth of a second or more on a project with many tasks
+        shown = (task_dir, entries, self.history, self.busy)
+        self.entries = entries
+        if shown != self._shown:
+            self._shown = shown
+            self._fill(keep_expanded=same_project)
         ids = [e["id"] for e in self.entries]
         self.list.blockSignals(True)
         self.list.setCurrentRow(ids.index(current) if current in ids else (0 if ids else -1))

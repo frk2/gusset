@@ -73,6 +73,7 @@ MODE_BODY = 0
 MODE_FACE = AIS_Shape.SelectionMode_s(TopAbs_FACE)
 MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
 CLICK_SLOP = 4
+COSMETIC_CACHE = 64  # weld presentations kept for models not shown now (the project, open tasks)
 HIGHLIGHT = CURRENT.highlight
 BEND_LINE = (0.80, 0.20, 0.15)
 BACKGROUND = (CURRENT.view_top, CURRENT.view_bottom)  # gradient, top to bottom (the theme's)
@@ -311,7 +312,10 @@ class ViewerCore:
         self.cosmetic_ais: list[tuple[str, Any]] = []  # (instance, presentation), never pickable
         self.diff_welds: list[tuple[dict, Any, bool]] = []  # (weld, placement, removed ghost)
         self.diff_weld_ais: list[Any] = []
-        self._cosmetic_cache: dict[tuple, list[Any]] = {}  # (mesh file, finishes) -> presentations
+        # (mesh file's name, finishes) -> each instance's presentations, the most recently drawn last. The names are content keys
+        # (assembly/welds.py), the same in the project and a task's sandbox, so switching between them reuses
+        # the beads instead of building them again on the UI thread (most of a second on a welded frame)
+        self._cosmetic_cache: dict[tuple, list[list[Any]]] = {}
         self.thread_ais: list[tuple[str, Any]] = []  # (item, a thread's ridges): never pickable
         self._thread_cache: dict[tuple, Any] = {}  # (item, thread, finish) -> presentation
         self.show_cosmetics = True
@@ -965,25 +969,32 @@ class ViewerCore:
         self._draw_threads()
         if not self.show_cosmetics or self.diff_spec is not None:
             return
-        keep: dict[tuple, list[Any]] = {}
+        keep: dict[tuple, list[list[Any]]] = {}  # each instance of a weld has its own presentations (placement)
         for spec in self.cosmetic_specs:
             a, b = self.items.get(spec["instance"]), self.items.get(spec.get("other", ""))
             if a is None or b is None or a.placement is None or a.flat or b.flat:
                 continue
-            key = (spec["mesh"], spec.get("tint"), spec.get("roughness"), look.finish_name(a.provenance),
+            key = (Path(spec["mesh"]).name, spec.get("tint"), spec.get("roughness"), look.finish_name(a.provenance),
                    look.finish_name(b.provenance))
-            shown = self._cosmetic_cache.get(key)
+            drawn = keep.setdefault(key, [])
+            cached = self._cosmetic_cache.get(key) or []
+            shown = cached[len(drawn)] if len(drawn) < len(cached) else None
             if shown is None:
                 try:
                     shown = weld_presentations(spec, a.provenance, b.provenance)
                 except Exception:  # noqa: BLE001 - a mesh file gone or unreadable: draw the rest
                     continue
-            keep[key] = shown
+            drawn.append(shown)
             for ais in shown:
                 self.context.Display(ais, 0, -1, False)  # display mode 0, no selection mode: never picked
                 self.context.Deactivate(ais)
                 self.cosmetic_ais.append((spec["instance"], ais))
-        self._cosmetic_cache = keep
+        cache = self._cosmetic_cache
+        for key, drawn in keep.items():
+            if drawn:
+                cache[key] = drawn + (cache.pop(key, None) or [])[len(drawn):]
+        while len(cache) > max(COSMETIC_CACHE, len(keep)):
+            cache.pop(next(iter(cache)))
         self._place_cosmetics()
 
     def _draw_threads(self) -> None:

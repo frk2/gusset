@@ -105,9 +105,16 @@ def test_a_build_shows_in_one_pass_with_its_welds_meshed_off_the_ui_thread(qtbot
     cosmetics._built.clear()
     core._cosmetic_cache.clear()
     shown = []
-    w.controller.resultsReady.connect(lambda _e: shown.append(len(core.cosmetic_ais)))
+
+    def count_welds(_event):
+        shown.append(len(core.cosmetic_ais))
+    w.controller.resultsReady.connect(count_welds)
     w.controller.regen_async()
     qtbot.waitUntil(lambda: bool(shown), timeout=60000)
+    # disconnected: a slot left on the closed window's controller would keep the view's core until Qt deletes that
+    # window, and freeing it then, with another window's OpenGL context current (the driver is shared), crashed that
+    # window's next redraw on Windows
+    w.controller.resultsReady.disconnect(count_welds)
     assert shown[0] == 3 and meshed and threading.main_thread().name not in meshed, (shown, meshed)
     # the rebuild left every part as it was (the same BREP bytes): the same shapes, so the same presentations
     assert all(core.ais[n] is a for n, a in bodies.items())

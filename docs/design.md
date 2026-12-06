@@ -298,6 +298,15 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   rebuilt cope whose bore edge lies exactly on the cross tube's OD
   (`tests/geometry/test_rebuild_cope.py`). Linux x86_64, Windows and Intel macOS
   use it; Apple silicon keeps PyPI's build until an arm64 wheel exists.
+  Each pair's result is kept for the same two built shapes at the same two placements: in memory while the
+  kernel holds the builds, and on disk in `.gusset/cache/interference/` (`assembly/interference.py`
+  `PairStore`), keyed by both BREP files' content hashes, both placements, the OCCT build and the limits, so an
+  open of an unchanged project does not intersect every pair again (17 s of a 30 s open on a swing arm with a
+  motor). Each build records its BREP's content hash (`brep_hash`); a shape's metrics (volume, area, box,
+  validity: seconds for a big STEP component) are kept per hash in `.gusset/cache/metrics/`
+  (`kernel/diskcache.py`). Both are only caches: a missing or broken file is computed again, and the least
+  recently used files go past a limit. A library or STEP component's first build uses the shape read back from
+  its cache BREP, as later builds do, so its hash is the same on every build.
   **Over motion**:
   for each moving joint, its subtree is posed at samples over its limits (revolute 12 per
   full turn or 13 over a partial range, linear 9, cylindrical 5 × 8, ball 5 per axis) and

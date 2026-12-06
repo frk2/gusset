@@ -117,3 +117,55 @@ def test_view_meshing_leaves_the_kernels_shape_alone():
         assert BRep_Tool.Triangulation_s(TopoDS.Face(before.FindKey(i)), TopLoc_Location()) is None
         assert BRep_Tool.Triangulation_s(TopoDS.Face(after.FindKey(i)), TopLoc_Location()) is not None
     assert view_meshed(meshed) is meshed  # meshed already: written as it is
+
+
+def test_a_rebuild_writes_the_same_brep_and_reuses_its_metrics(demo_project):
+    """Each build records its BREP's content hash, the key of the kernel's disk caches: a fresh worker that builds
+    the same project writes the same bytes, and takes each shape's metrics from the cache."""
+    first = _built(demo_project)
+    assert all(len(i["brep_hash"]) == 32 for i in first.values())
+    assert {p.stem for p in (demo_project / ".gusset" / "cache" / "metrics").glob("*.json")} == {
+        i["brep_hash"] for i in first.values()}
+    with KernelClient() as fresh:
+        second = {i["name"]: i for i in fresh.build(demo_project)["items"]}
+    assert {n: i["brep_hash"] for n, i in second.items()} == {n: i["brep_hash"] for n, i in first.items()}
+    assert {n: i["metrics"] for n, i in second.items()} == {n: i["metrics"] for n, i in first.items()}
+
+
+def _built(project):
+    with KernelClient() as kernel:
+        return {i["name"]: i for i in kernel.build(project)["items"]}
+
+
+def test_cached_metrics_are_computed_once_per_content(tmp_path, monkeypatch):
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    from gusset import geometry
+    from gusset.kernel import diskcache
+
+    calls = []
+    real = geometry.metrics
+    monkeypatch.setattr(geometry, "metrics", lambda s: calls.append(1) or real(s))
+    box = BRepPrimAPI_MakeBox(1, 2, 3).Shape()
+    first = diskcache.cached_metrics(box, "f" * 32, tmp_path)
+    assert diskcache.cached_metrics(box, "f" * 32, tmp_path) == first and len(calls) == 1
+    assert first["volume"] == pytest.approx(6)
+    diskcache.cached_metrics(box, "e" * 32, tmp_path)
+    diskcache.cached_metrics(box, None, tmp_path)  # no hash: not kept
+    assert len(calls) == 3
+    (tmp_path / "metrics" / f"{'f' * 32}.json").write_text("{broken")
+    assert diskcache.cached_metrics(box, "f" * 32, tmp_path) == first and len(calls) == 4
+
+
+def test_prune_keeps_the_newest_groups(tmp_path):
+    import os
+
+    from gusset.kernel.diskcache import prune
+
+    for n, name in enumerate(["a-1", "a-2", "b-1", "c-1"]):
+        (tmp_path / name).write_text("x")
+        os.utime(tmp_path / name, ns=(1_000_000_000 * (n + 1),) * 2)
+    prune(tmp_path, 2, group=lambda name: name[0])
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["b-1", "c-1"]
+    prune(tmp_path, 5)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["b-1", "c-1"]

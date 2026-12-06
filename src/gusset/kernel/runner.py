@@ -10,9 +10,10 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from ..geometry import metrics, view_meshed, write_brep
+from ..geometry import view_meshed, write_brep
 from ..project import ComponentDir, PartFile, Project, check_part_source, load_project
 from ..provenance import MadePart, MockPart, ProvenanceError
+from .diskcache import cached_metrics, content_hash
 
 LOG_LIMIT = 8000
 REBUILD_FILE = "rebuild.py"  # a STEP component's rebuild, next to its model.step
@@ -45,6 +46,17 @@ def _to_topods(value: Any, where: str):
     if not isinstance(value, TopoDS_Shape) or value.IsNull():
         raise ProvenanceError(f"{where}: `result` must be a build123d shape, got {type(value).__name__}")
     return value
+
+
+def _write_view(project: Project, shape, stem: str, out: dict[str, Any]) -> dict[str, Any]:
+    """Write a built shape's BREP for the viewer (with its mesh) and record it in ``out``: the file, its content
+    hash (what the kernel's disk caches key on: ``diskcache``) and the shape's metrics, which are kept per hash
+    (seconds for a big STEP component, the same on every open). ``out`` is ok from here on."""
+    brep = write_brep(view_meshed(shape), project.cache_dir / f"{stem}.brep")
+    brep_hash = content_hash(brep)
+    m = cached_metrics(shape, brep_hash, project.cache_dir)
+    out.update(ok=True, brep=str(brep), brep_hash=brep_hash, metrics=m)
+    return m
 
 
 def _short_traceback(exc: BaseException, path: Path) -> str:
@@ -124,9 +136,7 @@ def _build_mock(project: Project, part: PartFile, prov: MockPart, namespace: dic
         raise MockError(f"{where}: a mock part needs at least one attach point: name it in FRAMES = "
                         "{\"mount\": Location(...), ...} (where it meets the rest of the assembly)")
     out["frames"] = frames
-    m = metrics(shape)
-    brep = write_brep(view_meshed(shape), project.cache_dir / f"part-{part.name}.brep")
-    out.update(ok=True, brep=str(brep), metrics=m)
+    m = _write_view(project, shape, f"part-{part.name}", out)
     if not m["valid"]:
         out["warnings"] = ["shape is not a valid solid (BRepCheck failed)"]
     becomes = {"either": "a bought component or a made part", "bought": "a bought component"}.get(
@@ -184,9 +194,7 @@ def build_part(project: Project, part: PartFile, *, unmodified_import: bool = Fa
 
         frames = part_frames(namespace, where)
         out["frames"] = frames
-        m = metrics(shape)
-        brep = write_brep(view_meshed(shape), project.cache_dir / f"part-{part.name}.brep")
-        out.update(ok=True, brep=str(brep), metrics=m)
+        m = _write_view(project, shape, f"part-{part.name}", out)
         if not m["valid"]:
             out["warnings"] = ["shape is not a valid solid (BRepCheck failed)"]
         t1 = time.perf_counter()
@@ -329,9 +337,8 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
             if geometry is not None:
                 out["geometry"] = geometry
                 out["provenance"]["geometry"] = geometry["source"]
-        m = metrics(shape)
-        brep = write_brep(view_meshed(shape), project.cache_dir / f"component-{comp.name}.brep")
-        out.update(ok=True, brep=str(brep), metrics=m, frames=frames)
+        _write_view(project, shape, f"component-{comp.name}", out)
+        out["frames"] = frames
     except _MissingModel:
         pass
     except ProvenanceError as exc:
@@ -431,7 +438,7 @@ def build_assembly(project: Project, *, motion: bool = True,
                 build_component(project, comps[inst.source])
         known = set(parts) | set(comps)
         sources = sources_from({k: v for k, v in cache.items() if k in known})
-        out = solve(asm, sources, motion=motion, overrides=overrides)
+        out = solve(asm, sources, motion=motion, overrides=overrides, cache_dir=project.cache_dir)
         out["path"] = str(path)
         out["cosmetics"] = _cosmetics(out, asm, sources, project) if out.get("ok") else []
     except Exception as exc:  # the file can raise anything; report it like a part error

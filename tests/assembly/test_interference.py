@@ -1,6 +1,7 @@
 """Interference is OCCT's exact Common: Gusset's OCCT build, exact fits and contacts, reused pair results."""
 
 import math
+import os
 import platform
 import sys
 from importlib import metadata
@@ -154,3 +155,108 @@ def test_resolve_reuses_exact_results_until_a_source_or_pose_changes(monkeypatch
         pytest.approx(4)]
     assert calls == checked + 2
 
+
+
+def _hashed_sources(a, b, ha="a" * 32, hb="b" * 32):
+    return solver.sources_from({name: ({"ok": True, "kind": "part", "brep_hash": h}, s, {})
+                                for name, s, h in (("a", a, ha), ("b", b, hb))})
+
+
+def _counting(monkeypatch):
+    calls = []
+    exact = solver._exact_common
+
+    def count(a, b):
+        calls.append(1)
+        return exact(a, b)
+
+    monkeypatch.setattr(solver, "_exact_common", count)
+    return calls
+
+
+def _interference(report):
+    return sorted((f["rule"], f["measured"], tuple(f["components"]), len(f.get("refs") or []))
+                  for f in report["findings"] if "interference" in f["rule"])
+
+
+def test_results_on_disk_serve_the_same_shapes_in_a_new_session(monkeypatch, tmp_path):
+    """A pair's results are kept in the project's cache by both BREPs' content hashes and placements: a later
+    session (new shape objects with the same hashes) reuses them, with the overlap's faces and common shape."""
+    calls = _counting(monkeypatch)
+    asm = _assembly()
+    asm.linear("slide", origin("a"), origin("b"), limits=(0, 6))
+
+    def shapes():
+        return BRepPrimAPI_MakeBox(4, 4, 4).Shape(), BRepPrimAPI_MakeBox(gp_Pnt(1, 1, -5), 2, 2, 2).Shape()
+
+    first = solver.solve(asm, _hashed_sources(*shapes()), cache_dir=tmp_path)
+    computed = len(calls)
+    assert computed > 1 and _interference(first)
+    assert any(p.suffix == ".brep" for p in (tmp_path / "interference").iterdir())  # an overlap's common shape
+
+    again = solver.solve(asm, _hashed_sources(*shapes()), cache_dir=tmp_path)
+    assert len(calls) == computed  # nothing computed again
+    assert _interference(again) == _interference(first)
+
+    hit = solver.solve(asm, _hashed_sources(*shapes()), motion=False, overrides={"slide": {"position": 5.9}},
+                       cache_dir=tmp_path)
+    assert len(calls) == computed + 1  # a new placement
+    assert [f["measured"] for f in hit["findings"] if f["rule"] == "assembly.interference"] == [pytest.approx(8)]
+    hit_again = solver.solve(asm, _hashed_sources(*shapes()), motion=False, overrides={"slide": {"position": 5.9}},
+                             cache_dir=tmp_path)
+    assert len(calls) == computed + 1
+    assert hit_again["findings"] == hit["findings"]
+
+    before = len(calls)
+    changed = solver.solve(asm, _hashed_sources(*shapes(), hb="c" * 32), motion=False,
+                           overrides={"slide": {"position": 5.9}}, cache_dir=tmp_path)
+    assert len(calls) == before + 1  # another build of b (here the same box): its own results
+    assert changed["findings"] == hit["findings"]
+
+
+def test_stored_overlap_keeps_its_common_shape(tmp_path):
+    from gusset.assembly.interference import PairResults, PairStore
+
+    a = BRepPrimAPI_MakeBox(4, 4, 4).Shape()
+    b = BRepPrimAPI_MakeBox(gp_Pnt(2, 0, 0), 4, 4, 4).Shape()
+    pairs = PairResults([(a, "a" * 32), (b, "b" * 32)], store=PairStore(tmp_path))
+    computed = solver.overlap(a, b, pairs)
+    pairs.save()
+    fresh_a, fresh_b = BRepPrimAPI_MakeBox(4, 4, 4).Shape(), BRepPrimAPI_MakeBox(gp_Pnt(2, 0, 0), 4, 4, 4).Shape()
+    stored = PairResults([(fresh_a, "a" * 32), (fresh_b, "b" * 32)], store=PairStore(tmp_path)).reuse(
+        fresh_a, fresh_b, lambda: pytest.fail("computed again"))
+    assert stored["volume"] == pytest.approx(computed["volume"])
+    assert (stored["faces_a"], stored["faces_b"]) == (computed["faces_a"], computed["faces_b"])
+    assert solver._volume(stored["shape"]) == pytest.approx(32)
+
+
+def test_stored_results_from_another_occt_build_or_broken_are_computed_again(monkeypatch, tmp_path):
+    from gusset.assembly import interference
+
+    asm = _assembly()
+    a, b = BRepPrimAPI_MakeBox(4, 4, 4).Shape(), BRepPrimAPI_MakeBox(gp_Pnt(2, 0, 0), 4, 4, 4).Shape()
+    first = solver.solve(asm, _hashed_sources(a, b), motion=False, cache_dir=tmp_path)
+    calls = _counting(monkeypatch)
+    monkeypatch.setattr(interference, "_salt", lambda: "another OCCT build")
+    fresh = lambda: _hashed_sources(BRepPrimAPI_MakeBox(4, 4, 4).Shape(),  # noqa: E731
+                                    BRepPrimAPI_MakeBox(gp_Pnt(2, 0, 0), 4, 4, 4).Shape())
+    assert _interference(solver.solve(asm, fresh(), motion=False, cache_dir=tmp_path)) == _interference(first)
+    assert len(calls) == 1
+    for brep in (tmp_path / "interference").glob("*.brep"):
+        brep.write_text("not a BREP")
+    assert _interference(solver.solve(asm, fresh(), motion=False, cache_dir=tmp_path)) == _interference(first)
+    assert len(calls) == 2
+
+
+def test_store_keeps_the_most_recently_used_pairs(monkeypatch, tmp_path):
+    from gusset.assembly import interference
+
+    monkeypatch.setattr(interference, "STORE_LIMIT", 2)
+    asm = _assembly()
+    for n in range(4):
+        a, b = BRepPrimAPI_MakeBox(4, 4, 4).Shape(), BRepPrimAPI_MakeBox(gp_Pnt(2, 0, 0), 4, 4, 4).Shape()
+        solver.solve(asm, _hashed_sources(a, b, hb=f"{n}" * 32), motion=False, cache_dir=tmp_path)
+        for p in (tmp_path / "interference").glob(f"*-{n}*"):  # used in this order, whatever the clock's grain
+            os.utime(p, ns=(1_000_000_000 * (n + 1),) * 2)
+    stems = {p.name[:65] for p in (tmp_path / "interference").iterdir()}
+    assert stems == {f"{'a' * 32}-{'2' * 32}", f"{'a' * 32}-{'3' * 32}"}

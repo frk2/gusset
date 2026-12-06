@@ -389,8 +389,9 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
     capture_window(w, w.viewer, evidence_dir / "flow-5-selected.png")
     qtbot.keyClick(w.viewer, Qt.Key.Key_Delete)
     qtbot.waitUntil(lambda: _gone(w, root, "distance_1"), timeout=60000)
-    assert "distance_1" not in _assembly_text(root) and core.annotations.selected is None
+    # the delete's own callback drops the selection and says so; the rebuilt assembly can arrive before it
     qtbot.waitUntil(lambda: "Deleted dimension distance_1" in w.statusBar().currentMessage(), timeout=10000)
+    assert core.annotations.selected is None
     capture_window(w, w.viewer, evidence_dir / "flow-6-deleted.png")
     w.undo()
     qtbot.waitUntil(lambda: "distance_1" in _dims(w), timeout=60000)

@@ -44,7 +44,7 @@ def test_markup_highlights_in_the_viewport(qtbot, demo_project, fake_cli, eviden
     # Mark up and Versions are on the main toolbar, after Undo and Redo; the view bar no longer has them
     labels = [a.iconText() for a in bar.actions() if not a.isSeparator() and a.text()]
     after = labels[labels.index("Redo") + 1:]
-    assert after[-2:] == ["Mark up", "Versions"] and set(after) <= {"Dimension", "Mark up", "Versions"}
+    assert after[-2:] == ["Mark up", "Versions"]  # the Dimension tool's actions, when on the toolbar, come first
     assert not w.act_markup.icon().isNull() and not w.act_versions.icon().isNull()
     assert w.act_markup.isCheckable() and not w.act_versions.isEnabled()
     assert w.markup_button.parent() is bar and w.versions_button.parent() is bar

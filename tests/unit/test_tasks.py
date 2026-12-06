@@ -550,3 +550,34 @@ def test_a_change_that_breaks_the_build_is_blocked(setup):
     report = tasks.propose(title="Break it")
     assert report["status"] == "blocked"
     assert any(e["part"] == "bracket" and e["rule"] == "build" for e in report["errors"])
+
+
+def test_the_ui_threads_calls_do_not_wait_for_a_tasks_work(setup):
+    """Another thread holds the lock through a task's long work (its sandbox, a proposal): a turn's start, a built
+    sandbox and a new task (a UI shortcut's) do not wait for it."""
+    import threading
+    import time
+
+    _service, tasks = setup
+    t1 = tasks.start("first", "first")["id"]
+    sandbox = tasks.sandbox(t1)
+    holding, release = threading.Event(), threading.Event()
+
+    def work() -> None:
+        with tasks._lock:
+            holding.set()
+            release.wait(30)
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    try:
+        assert holding.wait(10)
+        t0 = time.monotonic()
+        tasks.begin_turn(t1, "a follow-up")
+        assert tasks.sandbox(t1) is sandbox and tasks.current(t1) is sandbox
+        t2 = tasks.start("second", "second")["id"]
+        assert time.monotonic() - t0 < 1.0
+        assert tasks.in_turn(t1) and tasks.request == "a follow-up" and tasks.is_open(t2)
+    finally:
+        release.set()
+        worker.join()

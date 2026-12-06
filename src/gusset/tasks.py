@@ -431,6 +431,11 @@ class TaskManager:
     ``listeners`` get ``(kind, task)`` with kind opened, proposed, applied, rejected, changed, discarded or card
     (a part card or the ready card changed). Several tasks can be open at once, each with its own sandbox; a call
     names its task (``task_id``), and without one the newest open task is meant (the standalone tools' view).
+
+    Two locks: ``_lock`` is held through a task's long work (building its sandbox, proposing, wrapping up a turn,
+    applying), ``_project_lock`` while the project's files change or a task copies them (start, apply, revert). The
+    app's UI thread waits for neither: ``begin_turn`` and a built ``sandbox`` take no lock, and ``start`` waits only
+    for ``_project_lock``. The app runs every other locking call on its thread pool.
     """
 
     def __init__(self, service, auto_apply: bool = False):
@@ -447,6 +452,7 @@ class TaskManager:
         self.active: set[str] = set()  # tasks whose agent's turn is running
         self.pending_markup: dict[str, Any] | None = None  # marks sent before any task opened
         self._lock = threading.RLock()
+        self._project_lock = threading.RLock()  # taken after _lock, never before it
         self._sandboxes: dict[str, Any] = {}
         self._open: list[str] = []  # open tasks, oldest first
         for t in sorted(self.tasks(), key=lambda t: int(t.get("n", 0))):
@@ -554,7 +560,12 @@ class TaskManager:
     # ---------------------------------------------------------------- sandbox
     def sandbox(self, task_id: str | None = None):
         """An open task's service (created, seeded from the project's builds, on first use); the newest open
-        task's without ``task_id``."""
+        task's without ``task_id``. A built one is returned at once, without the lock: the UI thread reads it
+        while another thread proposes, wraps up a turn or builds a sandbox."""
+        tid = task_id or self.open_id
+        built = self._sandboxes.get(tid) if tid in self._open else None
+        if built is not None:
+            return built
         with self._lock:
             tid = task_id or self.open_id
             if tid is None or tid not in self._open:
@@ -597,8 +608,10 @@ class TaskManager:
         return self.sandbox(task_id) or self.service
 
     def start(self, title: str = "", request: str = "", *, markup: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Open a new task for a task agent: its record, a copy of the project as its sandbox and its base."""
-        with self._lock:
+        """Open a new task for a task agent: its record, a copy of the project as its sandbox and its base. It waits
+        only while the project's files change (``_project_lock``), not for another task's work: the UI thread calls it
+        for a shortcut."""
+        with self._project_lock:
             n = max((int(t.get("n", 0)) for t in self.tasks()), default=0) + 1
             task_id = f"T-{n}"
             root = self.sandbox_root(task_id)
@@ -1064,11 +1077,11 @@ class TaskManager:
                         f"{task['id']} is {task['status']}"}
 
     def begin_turn(self, task_id: str | None, request: str = "") -> None:
-        """A task agent's turn starts (``task_id`` None: an agent whose first change opens a task)."""
-        with self._lock:
-            self.request = request
-            if task_id:
-                self.active.add(task_id)
+        """A task agent's turn starts (``task_id`` None: an agent whose first change opens a task). No lock: the UI
+        thread calls it when a turn starts, also while another thread holds the lock through a task's long work."""
+        self.request = request
+        if task_id:
+            self.active.add(task_id)
 
     def end_turn(self, task_id: str | None = None, *, keep_empty: bool = False) -> dict[str, Any] | None:
         """A task agent's turn ended: propose what it staged but did not propose (or changed after
@@ -1092,8 +1105,9 @@ class TaskManager:
             if not files and not makers and not task["revisions"]:
                 if keep_empty:
                     return task
-                self._drop_sandbox(tid)
-                shutil.rmtree(self.task_dir(tid), ignore_errors=True)
+                with self._project_lock:  # a new task may not take this number while its folders go
+                    self._drop_sandbox(tid)
+                    shutil.rmtree(self.task_dir(tid), ignore_errors=True)
                 self._emit("discarded", task)
                 return None
             status = "blocked" if blocking(task) else "proposed"
@@ -1461,7 +1475,7 @@ class TaskManager:
         back if anything that built in the sandbox fails to build here. Only the user's click (or
         auto-apply, which the user turned on) calls this."""
         main = self.service
-        with self._lock:
+        with self._lock, self._project_lock:
             task = self._require_open(task_id)
             files = self.changed_files(task_id)
             makers = self.staged_makers(task_id)
@@ -1650,7 +1664,7 @@ class TaskManager:
         """Put the project back as it was right after ``task_id`` was applied, as one undoable step. Later tasks
         stay recorded, marked reverted (undoing the revert brings them back). Only the user's click calls this;
         no task may be open."""
-        with self._lock:
+        with self._lock, self._project_lock:
             if self._open:
                 raise TaskError(f"{', '.join(self.open_ids)} {'is' if len(self._open) == 1 else 'are'} open: "
                                 "approve or reject it before reverting")

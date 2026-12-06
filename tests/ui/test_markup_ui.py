@@ -117,13 +117,18 @@ def test_markup_draws_with_a_pen_in_the_viewport(qtbot, demo_project, fake_cli, 
     w.agent.input.setPlainText("1: make this hole bigger; 2: round off this corner")
     capture_window(w, w.viewer, evidence_dir / "markup-in-viewport.png")
     _screen(w, evidence_dir / "markup-in-viewport-screen.png")
-    # the marks are in the picture the agent gets, in the pen's solid ink
+    # the marks are in the picture the agent gets, in the pen's solid ink: the line is drawn smoothed and 3 px wide, so
+    # its full ink lies within a couple of pixels of a point the hand passed through (the edges are antialiased)
     png, _ratio = w.viewer.frame_png()
     frame = QImage.fromData(png, "PNG")
+
+    def inked(px):
+        return px.red() > 200 and px.red() > px.green() + 120 and px.blue() > px.green() + 60
+
     for mark in core.markup.marks:
         px_x, px_y = mark["points"][len(mark["points"]) // 2]
-        px = frame.pixelColor(round(px_x), round(px_y))
-        assert px.red() > 200 and px.red() > px.green() + 120 and px.blue() > px.green() + 60, px.name()
+        near = [frame.pixelColor(round(px_x) + dx, round(px_y) + dy) for dx in range(-2, 3) for dy in range(-2, 3)]
+        assert any(inked(px) for px in near), [px.name() for px in near]
 
     # Undo stroke, then Clear: the view can move again
     w.markup_bar.undo.click()

@@ -333,8 +333,8 @@ class ViewerCore:
         self.diff_callouts = DiffCallouts(self.viewer.StructureManager())
         from .markup import MarkupOverlay
 
-        self.markup = MarkupOverlay(self.viewer.StructureManager(), scale)  # Mark up's highlighter strokes
-        self.markup_mode = False  # Mark up: a left drag draws a stroke; the view holds still once there is one
+        self.markup = MarkupOverlay(self.viewer.StructureManager(), scale)  # Mark up's pen lines
+        self.markup_mode = False  # Mark up: a left drag draws with the pen; the view holds still once there is one
         self.diff_ais: list[Any] = []  # a part diff's presentations
         self.diff_bodies: list[tuple[Any, Any, Any, str, str, str]] = []  # (ais, shape, placement, side, part,
         # kind): marks pick these
@@ -1339,7 +1339,7 @@ class ViewerCore:
         self.redraw()
 
     def set_markup_mode(self, on: bool) -> None:
-        """Mark up on or off: on, nothing under the cursor lights up; off, the strokes go."""
+        """Mark up on or off: on, nothing under the cursor lights up; off, the marks go."""
         self.markup_mode = bool(on)
         self.context.MoveTo(-10000, -10000, self.view, False)
         if not on:
@@ -1531,7 +1531,7 @@ class OCCViewerWidget(QWidget):
 
     selectionChanged = Signal(list)
     sceneClicked = Signal()  # the user clicked the scene (not the view cube), after selectionChanged
-    markupChanged = Signal()  # Mark up: a stroke was drawn, undone or cleared
+    markupChanged = Signal()  # Mark up: a mark was drawn, undone or cleared
     ready = Signal()
     dimensionPicked = Signal(dict)  # the Dimension tool's pick (app/dimension_tool.py)
     dimensionCancelled = Signal()  # Esc with the Dimension tool on
@@ -1551,7 +1551,7 @@ class OCCViewerWidget(QWidget):
         self.setMinimumSize(320, 240)
         self.core: ViewerCore | None = None
         self._pending: dict[str, Any] | None = None  # the scene to show once the view exists (set_scene's arguments)
-        self._marking = False  # a highlighter stroke is being drawn (Mark up)
+        self._marking = False  # a pen line is being drawn (Mark up)
         self._press: QPoint | None = None
         self._button = Qt.MouseButton.NoButton
         self._dragging = False
@@ -1602,7 +1602,7 @@ class OCCViewerWidget(QWidget):
         redrawing (``core.set_view(name, redraw=False)``, ``core.fit_to(names, redraw=False)``)."""
         core = self.ensure_core()
         if self.markup_held():
-            return  # the strokes mark this view
+            return  # the marks mark this view
         self.stop_glide()
         start = core.camera()
         change(core)
@@ -1729,7 +1729,7 @@ class OCCViewerWidget(QWidget):
         self.markupChanged.emit()
 
     def markup_held(self) -> bool:
-        """Mark up has strokes: the camera holds still, so they stay over what they mark."""
+        """Mark up has marks: the camera holds still, so they stay over what they mark."""
         return self.core is not None and self.core.markup_mode and bool(self.core.markup.marks)
 
     def markup_undo(self) -> None:
@@ -1745,7 +1745,7 @@ class OCCViewerWidget(QWidget):
             self.markupChanged.emit()
 
     def _stroke(self, step: str, x: int, y: int) -> None:
-        """A highlighter stroke's ``begin``, ``extend`` or ``end`` at (x, y) in physical pixels."""
+        """A pen line's ``begin``, ``extend`` or ``end`` at (x, y) in physical pixels."""
         markup = self.core.markup
         if step == "begin":
             self.stop_glide()
@@ -1760,7 +1760,7 @@ class OCCViewerWidget(QWidget):
             self.markupChanged.emit()
 
     def stroke_at(self, points: list[tuple[float, float]]) -> None:
-        """Draw a highlighter stroke through logical pixels, as a drag would (tests and scripted evidence)."""
+        """Draw a pen line through logical pixels, as a drag would (tests and scripted evidence)."""
         r = self.devicePixelRatioF()
         px = [(int(x * r), int(y * r)) for x, y in points]
         self._stroke("begin", *px[0])
@@ -1901,7 +1901,7 @@ class OCCViewerWidget(QWidget):
             self._stroke("extend", *self._px(event.position()))
             return
         if self.core.markup_mode and self._press is None:
-            return  # nothing lights up under the highlighter
+            return  # nothing lights up under the pen
         pos = event.position().toPoint()
         x, y = self._px(pos)
         if self._press is None:

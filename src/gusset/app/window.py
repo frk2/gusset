@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import runtime, vendors
-from ..agent.cli import setup_help
+from ..agent.cli import quick_effort, setup_help
 from ..agent.prompt import (
     ADD_MAKER_PREFIX,
     compose_add_maker,
@@ -63,7 +63,7 @@ from .diff_view import DiffBar
 from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
-from .settings import app_settings
+from .settings import SETTING_QUICK, SETTING_READY, app_settings
 from .task_panel import TasksPanel, task_parts
 from .theme import CURRENT, MUTE, SETTING_DARK, Theme, qss
 from .viewer import OCCViewerWidget
@@ -99,6 +99,8 @@ QToolButton#agentModelButton:hover, QToolButton#agentModelButton:checked { color
 QFrame#inputBox QComboBox:disabled { color: $disabled; }
 QToolButton#chip { border: 1px solid $accent; color: $accent; background: $accent_tint; border-radius: 9px;
                    padding: 1px 8px; font-size: 11px; }
+QToolButton#markupPill { border: 1px solid $accent; color: $on_accent; background: $accent; border-radius: 9px;
+                         padding: 1px 8px; font-size: 11px; font-weight: 600; }
 QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: $surface; border-radius: 6px;
                          padding: 3px 14px; font-weight: 600; }
 QPushButton#taskReviewButton { border: 1px solid $border; border-radius: ${radius}px; padding: 3px 7px;
@@ -219,13 +221,17 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(STYLE)
         self.resize(1480, 900)
         self.controller = controller or AppController(self)
-        self.session = AgentSession(self)  # the main agent: the dispatcher
+        # the main agent (the dispatcher): its process stays between turns while agents are kept ready
+        self.session = AgentSession(self, keep_alive=app_settings().value(SETTING_READY, True, type=bool))
+        self._spare: AgentSession | None = None  # a task agent started ahead of the next new task
+        self._spares = 0
         self.task_sessions: dict[str, AgentSession] = {}  # each task's agent, by task id
         self._task_queue: dict[str, list[tuple[str, str]]] = {}  # turns waiting for a task's agent: message, request
         self._wrapping: set[str] = set()  # task agents whose ended turn Gusset is still proposing
-        self._preparing: set[str] = set()  # marks being saved before they go to a task (or "": the main agent)
+        self._preparing: set[str] = set()  # Mark up regions being saved before they go to a task (or "": the main agent)
         self._dispatch_message = ""  # the user's message of the dispatcher's turn (a task it starts gets it)
         self._dispatch_shown: tuple[str, list[dict[str, Any]]] = ("", [])
+        self._dispatch_markup: list[str] = []  # the Mark up regions sent with it, by number
         self.items: dict[str, dict[str, Any]] = {}
         self.scene_items: list = []
         self.flat_view: set[str] = set()
@@ -431,6 +437,7 @@ class MainWindow(QMainWindow):
         self.agent.sendRequested.connect(self.send_message)
         self.agent.stopRequested.connect(self.stop_agent)
         self.agent.newChatRequested.connect(self.session.reset)
+        self.agent.newChatRequested.connect(lambda: QTimer.singleShot(0, self._prewarm_agents))
         # on the pool: an agent writing its scratchpad holds the scratchpads' lock while it builds the proposals
         self.agent.newChatRequested.connect(lambda: c.scratchpads is not None and c.run_async(
             c.scratchpads.release, SCRATCH_MAIN, busy="Clearing the main agent's scratchpad…"))
@@ -582,6 +589,23 @@ class MainWindow(QMainWindow):
         self.act_dark.setToolTip("Dark or light panels and viewport (from the next start)")
         self.act_dark.toggled.connect(self._save_dark_mode)
         settings_menu.addAction(self.act_dark)
+        settings_menu.addSeparator()
+        self.act_quick_dispatch = QAction(action_icon("quick"), "Quick main agent", self, checkable=True)
+        self.act_quick_dispatch.setObjectName("quickDispatch")
+        self.act_quick_dispatch.setChecked(app_settings().value(SETTING_QUICK, True, type=bool))
+        self.act_quick_dispatch.setToolTip("The main agent hands your requests to task agents at low effort on your "
+                                           "model, so a new task starts sooner; task agents keep your model and "
+                                           "effort")
+        self.act_quick_dispatch.toggled.connect(self._save_quick_dispatch)
+        settings_menu.addAction(self.act_quick_dispatch)
+        self.act_agents_ready = QAction(action_icon("terminal"), "Keep agents ready", self, checkable=True)
+        self.act_agents_ready.setObjectName("agentsReady")
+        self.act_agents_ready.setChecked(app_settings().value(SETTING_READY, True, type=bool))
+        self.act_agents_ready.setToolTip("Keep the main agent's Claude Code running and one task agent started ahead "
+                                         "of the next task (about 300 MB of memory each), so a request starts "
+                                         "about 2 seconds sooner")
+        self.act_agents_ready.toggled.connect(self._save_agents_ready)
+        settings_menu.addAction(self.act_agents_ready)
         # first start (no stock yet) or stock older than the setting: in the background, never blocking the window
         QTimer.singleShot(0, self.stock.start_due)
         help_menu = self.menuBar().addMenu("&Help")
@@ -1088,17 +1112,92 @@ class MainWindow(QMainWindow):
         settings = app_settings()
         self.agent.set_turn_options(status.models, settings.value("agent/model", "", type=str),
                                     settings.value("agent/effort", "", type=str))
-        self.session.model, self.session.effort = self.agent.turn_options()
         for sess in self.task_sessions.values():
-            sess.status, sess.model, sess.effort = status, self.session.model, self.session.effort
+            sess.status = status
+        if self._spare is not None:
+            self._spare.status = status
+        self._apply_turn_options()
         self._update_shortcuts()
 
     def _save_agent_options(self, model: str, effort: str) -> None:
-        for sess in (self.session, *self.task_sessions.values()):
-            sess.model, sess.effort = model, effort
         settings = app_settings()
         settings.setValue("agent/model", model)
         settings.setValue("agent/effort", effort)
+        self._apply_turn_options()
+
+    def _apply_turn_options(self) -> None:
+        """The model and effort of each agent's next turn: the user's choice, but the main agent routes at low effort
+        when Quick main agent is on. A spare task agent started with other options starts again."""
+        model, effort = self.agent.turn_options()
+        status = self.session.status
+        quick = quick_effort(status.models if status else (), model) if self.act_quick_dispatch.isChecked() else None
+        self.session.model, self.session.effort = model, quick or effort
+        for sess in self.task_sessions.values():
+            sess.model, sess.effort = model, effort
+        spare = self._spare
+        if spare is not None and (spare.model, spare.effort) != (model, effort):
+            self._drop_spare()
+        if not self.session.busy and self.session.started and not self.session.ready:
+            self.session.shutdown()  # an idle main agent started with the old options
+        QTimer.singleShot(0, self._prewarm_agents)
+
+    def _save_quick_dispatch(self, on: bool) -> None:
+        app_settings().setValue(SETTING_QUICK, bool(on))
+        self._apply_turn_options()
+
+    def _save_agents_ready(self, on: bool) -> None:
+        app_settings().setValue(SETTING_READY, bool(on))
+        self.session.keep_alive = bool(on)
+        if not on:
+            self._drop_spare()
+            if not self.session.busy:
+                self.session.shutdown()
+        QTimer.singleShot(0, self._prewarm_agents)
+
+    def _prewarm_agents(self) -> None:
+        """With Keep agents ready on: the main agent's process started before the user's next message, and one task
+        agent started for the next new task (``_turn_session`` gives it to that task). Each needs the CLI signed in
+        and a project open; a process that exits waits for the next message."""
+        if not self.act_agents_ready.isChecked() or self.controller.service is None:
+            return
+        self.session.prestart()
+        if self._spare is not None and not self._spare.started:
+            self._drop_spare()  # its process ended while it waited
+        if self._spare is not None:
+            return
+        self._spares += 1
+        spare = AgentSession(self, agent=f"spare-{self._spares}")
+        spare.status, spare.project_root, spare.control_env = self.session.status, self.session.project_root, \
+            self.session.control_env
+        spare.model, spare.effort = self.agent.turn_options()
+        if spare.prestart():
+            self._spare = spare
+        else:
+            spare.deleteLater()
+
+    def _drop_spare(self) -> None:
+        spare, self._spare = self._spare, None
+        if spare is not None:
+            spare.shutdown()
+            spare.deleteLater()
+
+    def _turn_session(self, tid: str) -> AgentSession:
+        """The session that runs a task agent's turn: a new task takes the spare task agent, already started (the
+        app routes the spare's calls to the task: ``AppController.agent_alias``); another spare starts."""
+        sess = self.task_session(tid)
+        spare = self._spare
+        if (spare is None or sess.session_id or sess.busy or sess.started
+                or not spare.ready or (spare.model, spare.effort) != (sess.model, sess.effort)):
+            return sess
+        self._spare = None
+        self.controller.agent_alias[spare.agent] = tid
+        spare.agent = tid
+        spare.setParent(self)
+        self._wire_task_session(spare, tid)
+        self.task_sessions[tid] = spare
+        sess.deleteLater()
+        QTimer.singleShot(0, self._prewarm_agents)
+        return spare
 
     def show_claude_setup(self) -> None:
         """Help ▸ Set up Claude Code: the agent panel's setup card, checked again now."""
@@ -1190,8 +1289,11 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name} · {service.root}")
         self.session.project_root = service.root
         self.session.reset()
+        self.session.shutdown()  # its process ran in the old project
+        self._drop_spare()
+        self.controller.agent_alias.clear()
         for sess in self.task_sessions.values():
-            sess.stop()
+            sess.shutdown()
             sess.deleteLater()
         self.task_sessions.clear()
         self._task_queue.clear()
@@ -1228,6 +1330,7 @@ class MainWindow(QMainWindow):
         self.agent.show_conversation("")
         self._update_task_banner()
         self._update_shortcuts()
+        QTimer.singleShot(0, self._prewarm_agents)  # once the CLI is known to be signed in (else at its status)
 
     def _on_results(self, event: dict[str, Any]) -> None:
         old = set(self.items)
@@ -2220,7 +2323,11 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ agent
     def send_message(self, text: str) -> None:
         """The message box: to the shown task's agent, or to the main agent (the dispatcher), which answers or
-        hands the request to a task agent."""
+        hands the request to a task agent. While Mark up has regions, Send sends them with the message."""
+        if self.markup_active() and self.viewer.core.markup.marks:
+            self.send_markup(text)
+            return
+        self._dispatch_markup = []
         refs = list(self.controller.selection)
         tasks = self.controller.tasks
         tid = self.agent.current
@@ -2273,13 +2380,16 @@ class MainWindow(QMainWindow):
         sess.status = self.session.status
         sess.project_root = self.session.project_root
         sess.control_env = self.session.control_env
-        sess.model, sess.effort = self.session.model, self.session.effort
+        sess.model, sess.effort = self.agent.turn_options()
         task = self._task(tid)
         sess.session_id = (task or {}).get("session_id")
-        sess.event.connect(lambda ev, t=tid: self.agent.on_event(ev, t))
-        sess.busyChanged.connect(lambda busy, t=tid: self._on_task_busy(t, busy))
+        self._wire_task_session(sess, tid)
         self.task_sessions[tid] = sess
         return sess
+
+    def _wire_task_session(self, sess: AgentSession, tid: str) -> None:
+        sess.event.connect(lambda ev, t=tid: self.agent.on_event(ev, t))
+        sess.busyChanged.connect(lambda busy, t=tid: self._on_task_busy(t, busy))
 
     def _send_task(self, tid: str, message: str, request: str) -> bool:
         """Start a turn of a task's agent, or queue it behind the turn it is in (or the dispatcher's)."""
@@ -2288,14 +2398,15 @@ class MainWindow(QMainWindow):
             self._task_queue.setdefault(tid, []).append((message, request))
             return True
         self.controller.begin_turn(request, tid)
-        ok = sess.send(message)
+        ok = self._turn_session(tid).send(message)
         if not ok and self.controller.tasks is not None:
             self.controller.tasks.active.discard(tid)
         return ok
 
     def _on_task_message(self, tid: str, text: str, kind: str) -> None:
         """The dispatcher started a task (``kind`` "start") or passed the user's message on to an open one: the
-        task's agent gets it when the dispatcher's turn ends."""
+        task's agent gets it at once, while the dispatcher finishes its turn (queued behind the task agent's own
+        turn)."""
         task = self._task(tid)
         if task is None:
             return
@@ -2303,13 +2414,13 @@ class MainWindow(QMainWindow):
         message = (compose_task_start if kind == "start" else compose_task_message)(self._dispatch_message, text, task)
         self.agent.show_task(task)
         self.controller.turn_selection[tid] = list(refs)
-        self.agent.add_entry("user", shown, conv=tid, refs=refs, **{"from": "You, via the main agent"})
+        self.agent.add_entry("user", shown, conv=tid, refs=refs, markup=self._dispatch_markup,
+                             **{"from": "You, via the main agent"})
         if text:
             self.agent.add_entry("info", f"Main agent: {text}", conv=tid)
         self._task_queue.setdefault(tid, []).append((message, shown or task["title"]))
         self._sync_open_tasks()
-        if not self.session.busy:
-            self._flush_task_queue()
+        self._flush_task_queue(tid)
 
     def _flush_task_queue(self, only: str | None = None) -> None:
         for tid in list(self._task_queue if only is None else [only]):
@@ -2324,7 +2435,7 @@ class MainWindow(QMainWindow):
                 self._task_queue.pop(tid, None)
                 continue
             self.controller.begin_turn(request, tid)
-            if not self.task_session(tid).send(message):
+            if not self._turn_session(tid).send(message):
                 tasks.active.discard(tid)
 
     def agents_busy(self) -> bool:
@@ -2337,7 +2448,8 @@ class MainWindow(QMainWindow):
             and not (tasks is not None and tasks.turn_active)
 
     def _on_agent_busy(self, busy: bool) -> None:
-        """The dispatcher's turn started or ended: the tasks it started (or messaged) begin when it ends."""
+        """The dispatcher's turn started or ended (a task it started or messaged began already; anything still
+        queued goes now)."""
         if not busy:
             self._flush_task_queue()
         self._on_any_busy()
@@ -2709,15 +2821,14 @@ class MainWindow(QMainWindow):
             bar.addSeparator()
         from .markup import MarkupBar
 
-        self.markup_bar = MarkupBar()  # Mark up's note, Undo, Clear, Cancel and Send, while the highlighter is on
+        self.markup_bar = MarkupBar()  # Mark up's hint, Undo, Clear and Cancel, while the pen is on
         self.markup_bar.hide()
-        self.markup_task: str | None = None  # the task Mark up's strokes go to (None: a new request)
         viewport = self.viewer.parentWidget().layout()
         viewport.insertWidget(viewport.indexOf(self.viewer), self.markup_bar)  # just above the viewport
         self.act_markup = QAction(action_icon("markup"), "Mark up", self, checkable=True, shortcut=QKeySequence("M"))
         self.act_markup.setObjectName("markup")
-        self.act_markup.setToolTip("Highlight what you mean on the model, right in the view, and ask the agent (on an "
-                                   "open task: request changes) (M; Esc leaves)")
+        self.act_markup.setToolTip("Draw on the model, right in the view, then say what to change in the agent chat "
+                                   "(on an open task's conversation: request changes) (M; Esc leaves)")
         self.act_markup.toggled.connect(lambda on: self.mark_up() if on else self.cancel_markup())
         bar.addAction(self.act_markup)
         self.markup_button = bar.widgetForAction(self.act_markup)
@@ -2729,8 +2840,10 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_versions)
         self.versions_button = bar.widgetForAction(self.act_versions)
         self.versions_button.setObjectName("versionsButton")
-        self.markup_bar.sendRequested.connect(self.send_markup)
         self.markup_bar.cancelled.connect(self.cancel_markup)
+        self.agent.markupRemoved.connect(self.cancel_markup)
+        self.agent.conversationChanged.connect(lambda _c: self.markup_active() and self.markup_bar.set_target(
+            self.markup_target()))
         self.markup_bar.undoRequested.connect(self.viewer.markup_undo)
         self.markup_bar.clearRequested.connect(self.viewer.markup_clear)
         self.viewer.markupChanged.connect(self._on_markup_changed)
@@ -2742,10 +2855,17 @@ class MainWindow(QMainWindow):
     def markup_active(self) -> bool:
         return self.viewer.core is not None and self.viewer.core.markup_mode
 
+    def markup_target(self) -> str | None:
+        """The task Mark up's regions go to: the open task whose conversation the chat shows (None: the main agent, as
+        a new request)."""
+        tasks = self.controller.tasks
+        tid = self.agent.current
+        return tid if tid and tasks is not None and tasks.is_open(tid) else None
+
     def mark_up(self, task_id: str | None = None) -> bool:
-        """Mark up: the highlighter in the viewport. Strokes are drawn over the live view; Send (the Markup bar) sends
-        them with the note to the agent: as changes to ``task_id`` (or the open task), or as a new request. Returns
-        whether the highlighter is on."""
+        """Mark up: the pen in the viewport. Regions are drawn over the live view and named by a pill in the agent
+        chat; its Send sends them with the message: to ``task_id`` (or the open task), whose conversation it shows, or
+        to the main agent as a new request. Returns whether the pen is on."""
         task_id = task_id or self.shortcut_task()
         if self.viewer.core is None or (self.task_session(task_id) if task_id else self.session).busy:
             self._check_markup(False)
@@ -2757,10 +2877,13 @@ class MainWindow(QMainWindow):
                 act.setChecked(False)
         if self.markup_active():
             self.viewer.markup_clear()  # marking for another target (a report picture, another task)
-        self.markup_task = task_id
+        if task_id and self.agent.current != task_id:
+            self.open_conversation(task_id)  # the chat that sends the regions is the task's
         self._check_markup(True)
         self.viewer.set_markup_mode(True)
-        self.markup_bar.start(task_id)
+        self.markup_bar.start(self.markup_target())
+        self.agent.set_markup([])
+        self.agent.input.setFocus(Qt.FocusReason.OtherFocusReason)
         return True
 
     def _check_markup(self, on: bool) -> None:
@@ -2770,34 +2893,34 @@ class MainWindow(QMainWindow):
 
     def _on_markup_changed(self) -> None:
         core = self.viewer.core
-        self.markup_bar.set_count(len(core.markup.marks) if core is not None and core.markup_mode else 0)
+        on = core is not None and core.markup_mode
+        self.markup_bar.set_count(len(core.markup.marks) if on else 0)
+        self.agent.set_markup(core.markup.labels() if on else [])
 
     def cancel_markup(self) -> None:
-        """Leave Mark up: the strokes go, the view can move again."""
+        """Leave Mark up: the regions and the chat's pill go, the view can move again."""
         self._check_markup(False)
         self.markup_bar.hide()
-        self.markup_task = None
+        self.agent.set_markup([])
         if self.markup_active():
             self.viewer.set_markup_mode(False)
 
-    def send_markup(self) -> dict[str, Any] | None:
-        """Send: find what lies under each stroke in this view, render the view with the strokes for the agent's
-        picture, leave Mark up, and send the note and the marks (once saved, on the pool). Returns the note, marks and
-        picture being sent (None when nothing was)."""
+    def send_markup(self, note: str = "") -> dict[str, Any] | None:
+        """The chat's Send while Mark up has regions: find what lies under each line (and inside each loop) in this
+        view, render the view with the regions for the agent's picture, leave Mark up, and send the message and the
+        regions (once saved, on the pool) to the task whose conversation is shown, or to the main agent as a new
+        request. Returns the message, regions and picture being sent (None when nothing was)."""
         from .markup import sample_points
 
         core = self.viewer.core
-        if not self.markup_active():
+        if not self.markup_active() or not core.markup.marks:
             return None
-        task_id = self.markup_task
-        marks = [dict(m) for m in core.markup.marks]
-        note = self.markup_bar.note.text().strip()
-        if not marks and not note:
-            self.markup_bar.set_count(0, "Highlight the model or write a note")
-            return None
+        task_id = self.markup_target()
         if (self.task_session(task_id) if task_id else self.session).busy:
-            self.statusBar().showMessage("The agent is working; send your marks when its turn ends", 6000)
+            self.agent.input.setPlainText(note)  # kept for when the turn ends
+            self.statusBar().showMessage("The agent is working; send your regions when its turn ends", 6000)
             return None
+        marks = [dict(m) for m in core.markup.marks]
         for m in marks:
             m["refs"] = core.pick_refs(sample_points(m))
         png, _ratio = self.viewer.frame_png()
@@ -2825,26 +2948,26 @@ class MainWindow(QMainWindow):
                 return
             self._send_feedback(task_id, note, marks, data, feedback)
 
-        self.controller.run_async(save, busy="Saving your marks…", on_done=saved)
+        self.controller.run_async(save, busy="Saving your regions…", on_done=saved)
         return data
 
     def _send_feedback(self, task_id: str | None, note: str, marks: list[dict[str, Any]], data: dict[str, Any],
                        feedback: dict[str, Any] | None) -> None:
-        """The marks are saved (``request_changes``): send them to the task's agent, or to the main agent."""
+        """The regions are saved (``request_changes``): send them to the task's agent, or to the main agent."""
+        from .agent_panel import markup_label
+
         task = self._task(task_id) if task_id else None
         message = compose_feedback(feedback or data, task)
-        shown = (f"Changes requested on {task_id}" if task_id else "Marked up the view") + (f": {note}" if note else "")
-        letters = ", ".join(m["label"] for m in marks)
-        entry = shown + (f"\n[marks] {letters}" if letters else "")
+        regions = [m["label"] for m in marks]
+        shown = note or (f"Changes requested on {task_id}" if task_id else "Look at the regions I marked")
         if task is not None:
-            self.open_conversation(task["id"])
-            self.agent.add_entry("user", entry, conv=task["id"])
+            self.agent.add_entry("user", shown, conv=task["id"], markup=regions)
             self._refresh_tasks(select=task["id"])
-            self._send_task(task["id"], message, note or shown)
+            self._send_task(task["id"], message, note or f"{shown}: {markup_label(regions)}")
         else:
             self.agent.show_conversation("")
-            self.agent.add_entry("user", entry, conv="")
-            self._dispatch_message, self._dispatch_shown = message, (entry, [])
+            self.agent.add_entry("user", shown, conv="", markup=regions)
+            self._dispatch_message, self._dispatch_shown, self._dispatch_markup = message, (shown, []), regions
             self._send(message, note or shown)
 
     # ------------------------------------------------------------------ diff
@@ -3024,7 +3147,7 @@ class MainWindow(QMainWindow):
 
     def exit_diff(self) -> None:
         if self.markup_active():
-            self.cancel_markup()  # the strokes marked the diff's view
+            self.cancel_markup()  # the marks marked the diff's view
         core = self.viewer.core
         self.diff = None
         self.diff_bar.hide()
@@ -3182,10 +3305,11 @@ class MainWindow(QMainWindow):
         for browser in self.vendor_browsers.values():
             browser.shutdown()
         self.animator.stop()
-        self.session.stop()
+        self.session.shutdown()
+        self._drop_spare()
         tasks = self.controller.tasks
         for tid, sess in self.task_sessions.items():
-            sess.stop()
+            sess.shutdown()
             if tasks is not None and tasks.task_dir(tid).is_dir():
                 tasks.save_chat(tid, self.agent.saved_entries(tid))
         self.viewer.release()

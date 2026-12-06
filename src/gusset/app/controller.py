@@ -93,6 +93,8 @@ class AppController(QObject):
         # the selection each task agent's request came with: the viewport's selection is gone by the time a task
         # agent starts (the preview switches to its task), so get_selection falls back to it
         self.turn_selection: dict[str, list[dict[str, Any]]] = {}
+        # a spare task agent (started ahead of a new task, its MCP server named "spare-n") -> the task that took it
+        self.agent_alias: dict[str, str] = {}
         self.auto_apply = False
         self._last_event: dict[str, dict[str, Any]] = {}  # "project" / "task" -> the last results event
         self.report_renderer = None  # task_report.ReportRenderer, made on first use
@@ -456,6 +458,7 @@ class AppController(QObject):
         there were task agents)."""
         args = dict(args)
         agent = args.pop("_agent", None) or None
+        agent = self.agent_alias.get(agent, agent) if agent else None  # a spare task agent: the task that took it
         self.toolCalled.emit(tool)
         service = self.project_service
         if service is None:

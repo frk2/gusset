@@ -361,6 +361,11 @@ class _ActivityDots(QWidget):
                 painter.drawEllipse(QPointF(3.5 + 8 * i, self.height() / 2), 2.5, 2.5)
 
 
+def markup_label(regions: list[str]) -> str:
+    """The pill's words for Mark up's regions: "Markup region 1", "Markup regions 1, 2"."""
+    return f"Markup region{'s' if len(regions) > 1 else ''} {', '.join(regions)}"
+
+
 class AgentPanel(QWidget):
     """The Agent dock: the dispatcher's conversation (the main agent, with the open tasks listed above it) or a task
     agent's (its brief task card at the top, its part cards in it). ``current`` is the one shown."""
@@ -369,6 +374,7 @@ class AgentPanel(QWidget):
     stopRequested = Signal()
     newChatRequested = Signal()
     chipRemoved = Signal(str)  # reference id
+    markupRemoved = Signal()  # the Mark up pill's ✕: leave Mark up
     turnOptionsChanged = Signal(str, str)  # model, effort (empty means Claude's default)
     taskAction = Signal(str, str)  # a task card's action and task id
     conversationChanged = Signal(str)  # the conversation shown: "" (the dispatcher) or a task id
@@ -385,6 +391,8 @@ class AgentPanel(QWidget):
         self.open_tasks: list[dict[str, Any]] = []  # the dispatcher's list
         self._tool_links = count()
         self.chip_refs: list[dict[str, Any]] = []
+        self.markup_regions: list[str] = []  # Mark up's regions, by number, named by the pill in the message box
+        self.markup_pill: QToolButton | None = None
         self._models: dict[str, ModelOption] = {}
 
         self.status = QLabel("Checking Claude Code…")
@@ -735,21 +743,42 @@ class AgentPanel(QWidget):
         self.turnOptionsChanged.emit(*self.turn_options())
 
     # ---------------------------------------------------------------- chips
+    def set_markup(self, regions: list[str]) -> None:
+        """Mark up's pill: its regions by number, in drawing order (none: no pill). Send sends them with the
+        message."""
+        self.markup_regions = list(regions)
+        self.set_chips(self.chip_refs)
+
     def set_chips(self, refs: list[dict[str, Any]]) -> None:
         self.chip_refs = list(refs)
         while self.chip_layout.count():
             item = self.chip_layout.takeAt(0)
             if item.widget():
+                item.widget().hide()  # out of the layout now: until it is deleted it would still paint where it was
                 item.widget().deleteLater()
+        self.markup_pill = None
+        if self.markup_regions:
+            self.markup_pill = pill = QToolButton()
+            pill.setObjectName("markupPill")
+            pill.setText(f"✎ {markup_label(self.markup_regions)}  ✕")
+            pill.setToolTip("The regions you drew on the model, numbered in drawing order: Send sends them with your "
+                            "message. ✕ leaves Mark up.")
+            pill.clicked.connect(lambda _=False: self.markupRemoved.emit())
+            pill.setParent(self.chips)
+            pill.ensurePolished()  # its style's bold font sizes it before the layout measures it
+            self.chip_layout.addWidget(pill)
+            pill.show()
         for ref in refs:
             chip = QToolButton()
             chip.setObjectName("chip")
             chip.setText(f"{topology.label(ref)}  ✕")
             chip.setToolTip(json.dumps(ref, indent=1))
             chip.clicked.connect(lambda _=False, rid=ref.get("id"): self.chipRemoved.emit(rid))
+            chip.setParent(self.chips)
+            chip.ensurePolished()
             self.chip_layout.addWidget(chip)
             chip.show()  # a hidden widget has no size hint, and refit() below needs it
-        self.chips.setVisible(bool(refs))
+        self.chips.setVisible(bool(refs) or bool(self.markup_regions))
         self.chips.refit()
 
     # ----------------------------------------------------------- transcript
@@ -816,7 +845,7 @@ class AgentPanel(QWidget):
             self.stopRequested.emit()
             return
         text = self.input.toPlainText().strip()
-        if not text:
+        if not text and not self.markup_regions:
             return
         self.input.clear()
         self.sendRequested.emit(text)
@@ -899,7 +928,9 @@ class AgentPanel(QWidget):
             role, text = e["role"], e["text"]
             if role == "user":
                 chips = "".join(
-                    f'<span style="color:{ACCENT}">[{html.escape(topology.label(r))}]</span> ' for r in e.get("refs", [])
+                    f'<span style="color:{ACCENT}">[{html.escape(label)}]</span> '
+                    for label in ([markup_label(e["markup"])] if e.get("markup") else [])
+                    + [topology.label(r) for r in e.get("refs", [])]
                 )
                 who = (f'<span style="color:{MUTE}; font-size:11px">{html.escape(e["from"])}</span><br>'
                        if e.get("from") else "")

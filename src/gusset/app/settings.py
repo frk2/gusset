@@ -7,6 +7,9 @@ import os
 
 from PySide6.QtCore import QSettings
 
+SETTING_QUICK = "agent/quick_dispatch"  # Settings ▸ Quick main agent: the dispatcher routes at low effort
+SETTING_READY = "agent/ready"  # Settings ▸ Keep agents ready: the dispatcher kept running and a spare task agent
+
 
 def app_settings() -> QSettings:
     path = os.environ.get("GUSSET_SETTINGS")

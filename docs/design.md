@@ -1283,13 +1283,28 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   what each agent is doing; a click opens one.
 - **A task agent** is a Claude session of its own (`AgentSession(agent="T-n")`, its MCP config passes
   `GUSSET_AGENT=T-n`, and the app routes each of its calls to its task's sandbox). Its first message is the
-  user's message with their selection and the main agent's brief (`<gusset-brief>`); it starts when the main
-  agent's turn ends. It can stage anything at any time, also while its task is in review: geometry, material,
+  user's message with their selection and the main agent's brief (`<gusset-brief>`); it starts as soon as
+  `start_task` (or `message_task`) returns, while the main agent finishes its turn. It can stage anything at any time, also while its task is in review: geometry, material,
   maker, process or assembly, even with new errors. `preview_staged()` switches the viewport from the project,
   another task or a diff to this task's staged model without proposing or applying it. Its conversation
   (`tasks/T-n/chat.json`) and Claude session
   (`session_id` in the task's record) survive a restart; a closed (applied or rejected) task takes no more
   changes.
+- **Starting fast.** Measured on 2026-12-06 (Linux, Opus 5.5): a new request took ~10 s before its task agent
+  began designing, a follow-up in a task ~1.8 s. The difference is the main agent's routing (~4.3 s) and two CLI
+  starts (~1.2 s each: the CLI and Gusset's MCP server; Gusset's MCP server alone takes 1.0–2.3 s on Windows). Decided
+  with Faraz the same day:
+  - Each agent's `claude -p` reads its messages as stream-json lines, so it can start before its first message. A
+    turn ends at the CLI's `result` event.
+  - **Keep agents ready** (Settings, on by default; `agent/ready`): the main agent's process starts when the project
+    opens and stays between turns, and one spare task agent is started ahead of the next new task (about 300 MB each).
+    A new task takes the spare (its MCP server is named `spare-n`; the app routes its calls to the task:
+    `AppController.agent_alias`) and another spare starts. A task agent's process exits after its turn; its next turn
+    resumes its Claude session. Old tasks are not kept warm. A model or effort change, a new chat or another project
+    restarts the idle processes.
+  - **Quick main agent** (Settings, on by default; `agent/quick_dispatch`): the main agent runs at low effort on the
+    user's model (when the CLI reports that the model takes it); task agents keep the user's model and effort. A
+    smaller model was not faster: its brief is as long.
 - **Several tasks at once.** Each open task has its own sandbox and agent, and their turns may run together.
   The viewport previews one of them. Apply refuses a task when a file it touches changed in the project since it
   opened (another task applied first): the user rejects it and asks again.
@@ -1448,19 +1463,27 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   and removes the sandbox. A successful Approve closes the task conversation and returns to Tasks. A failed
   Approve leaves it open. Undo and redo of that step mark the task Undone and Applied again
   (`sync_history`). **Reject** removes the sandbox, and the project is unchanged.
-- **Markup** (`app/markup.py`). Mark up is a highlighter in the viewport itself: no dialog and no frozen copy of
-  the view. The main toolbar's **Mark up** (M) turns it on; on a task's conversation (which previews the task) it
-  marks up for that task. A left drag then draws a see-through yellow stroke over the live view. OCCT draws the strokes in
-  its 2D overlay layer, as it draws the diff's callouts, since Qt cannot paint over the OCCT window. Each stroke is a
-  mark, lettered A, B, … at its start, and nothing lights up under the cursor. Once there is a stroke the view holds
-  still (drags, the wheel, Fit and the agent's camera moves wait), so the strokes stay over what they mark. The
-  Markup bar above the viewport takes one note and offers Undo (the last stroke), Clear (every stroke, and the view
-  can move again), Cancel (or Esc) and Send. Send picks what lies under each stroke in that same view
-  (`ViewerCore.pick_refs`): faces as selection references, with a world point. It also renders the view with the
-  strokes for the picture, then leaves Mark up. The marks, the note and the PNG are kept on the revision and sent
-  to the agent as `<gusset-markup>`; `view_markup` returns the picture and `get_task` returns the record. The agent
-  revises the same task, and `mark` on each note links a change to the mark it answers. Mark up with no open task
-  sends the marks with a new request. The Dimension tool and Mark up take turns with the viewport's clicks.
+- **Markup** (`app/markup.py`). Mark up is a pen in the viewport itself: no dialog and no frozen copy of the view.
+  The main toolbar's **Mark up** (M) turns it on; on a task's conversation (which previews the task) it marks up
+  for that task, and a report picture or a task's diff turns it on for that task and shows its conversation. A left drag then draws freehand over the live view: a thin line of solid magenta
+  ink with round ends and joins, like a pen on paper (the user asked for a pen instead of the first version's
+  see-through yellow highlighter, 2026-12-05). OCCT draws the lines in its 2D overlay layer, as it draws the diff's
+  callouts, since Qt cannot paint over the OCCT window. Each line is a region, numbered 1, 2, … in drawing order at
+  its start, and nothing lights up under the cursor. A line is kind `pen`; one that closes on itself around an area
+  (it ends near where it started, or crosses back over its start) is a `loop`, drawn around what it marks. Once
+  there is a region the view holds still (drags, the wheel, Fit and the agent's camera moves wait), so the regions
+  stay over what they mark. The Markup bar above the viewport says what to do and offers Undo (the last region),
+  Clear (every region, and the view can move again) and Cancel (or Esc); it has no note field. What to change is
+  written in the agent chat: while there are regions, a pill in its message box names them ("Markup regions 1, 2";
+  its ✕ leaves Mark up), and the message names them by number (the user asked for the pill instead of a note field
+  on the bar, 2026-12-06). The chat's Send then picks what lies under each line in that same view
+  (`ViewerCore.pick_refs`): faces as selection references, with a world point; for a loop, what lies inside it
+  comes first, nearest its middle first. It also renders the view with the regions for the picture, then leaves
+  Mark up. The regions go where the chat goes: an open task's conversation revises that task, and the main agent's
+  starts a new request. The regions, the message and the PNG are kept on the revision and sent to the agent as
+  `<gusset-markup>` ("Region 1 (loop) -> faces"); the transcript shows the message with the pill. `view_markup`
+  returns the picture and `get_task` returns the record. The agent revises the same task, and `mark` on each note
+  links a change to the region it answers. The Dimension tool and Mark up take turns with the viewport's clicks.
 - **Tasks tab.** It sits next to Agent and is the project's history: every task, newest first, one row each
   at the Model tree's text size. A row shows the task's number and title (wrapped to the panel), its status
   (Staging, Proposed, Blocked, Changes requested, Applied, Undone, Reverted, Rejected or Failed), when it started
@@ -1558,7 +1581,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   After sign-in the CLI's stream-json initialization reports the available models
   and each model's effort levels, without sending a prompt. Default leaves the
   corresponding CLI setting alone. Changing a choice applies on the next turn
-  without clearing the chat. An effort that the new model does not support resets
+  without clearing the chat (the main agent routes at low effort while Quick main agent is on). An effort that the new model does not support resets
   to Default. If the CLI does not report choices, the agent still runs with its defaults.
 - **The UI thread never waits for an agent's work.** Agent tool calls run on the control server's threads and
   slow task work (building a task's sandbox, proposing, wrapping up a turn, applying) on the thread pool, holding the

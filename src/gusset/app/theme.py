@@ -81,10 +81,10 @@ ANNOTATION_LIGHT = {"snap": "#b8860b", "pick": "#d9481a", "pick_fill": "#fde8de"
 # accent, warning highlights and unexplained pins even when the removed material is translucent.
 DIFF_REMOVED = (0.80, 0.10, 0.18)
 
-# Mark up's highlighter (app/markup.py): a see-through yellow over the model in both modes, and its letter badges.
-HIGHLIGHTER = "#ffd60a"
-HIGHLIGHTER_ALPHA = 0.5
-HIGHLIGHTER_TEXT = "#1d1d1d"
+# Mark up's pen (app/markup.py): solid magenta ink over the model in both modes, apart from the accent, the diff's
+# red and green and the annotations' colours, and the letter on its badges.
+PEN = "#ff2d95"
+PEN_TEXT = "#ffffff"
 
 
 CLASSIC = Theme(

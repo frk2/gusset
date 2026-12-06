@@ -247,7 +247,7 @@ Call `propose_task(title, summary, changes)` when the staged state is what you w
 - `summary`: one or two sentences on what changed and why it satisfies the request, including any
   accepted DFM warning.
 - `changes`: one entry per distinct change the user should see:
-  `{"part": "<part or component name, or 'assembly'>", "what": "<from -> to, with numbers>", "why": "<short reason>", "mark": "<letter of the user's mark it answers, if any>", "where": <optional location>}`.
+  `{"part": "<part or component name, or 'assembly'>", "what": "<from -> to, with numbers>", "why": "<short reason>", "mark": "<number of the user's markup region it answers, if any>", "where": <optional location>}`.
   - Write `what` as a concrete before -> after: "Base flange 80 -> 100 mm", "4 holes Ø3.4 -> Ø5.1 on a
     47.14 mm square", "New rigid joint bracket <-> plate". Avoid "updated the geometry".
   - List every change, including small ones such as a chamfer removed, a hole moved or a material
@@ -264,8 +264,8 @@ Call `propose_task(title, summary, changes)` when the staged state is what you w
     part), else by the sizes in `what` (write both sizes: "Ø8.5 -> Ø10.5"). A change no note matches is
     shown as **Unexplained**, and a note with a `where` but no change there is flagged. Give `where`
     whenever two changes in one part could be confused.
-  - When the user marked the view, give each change the letter of the mark it answers. A mark with
-    no change is flagged as not addressed.
+  - When the user marked the view, give each change the number of the region it answers. A region
+    with no change is flagged as not addressed.
   - Assembly changes (a joint added, removed or changed, a fastener, a component added, removed or
     moved) get notes with `"part": "assembly"`. Name the joint or the component in `what` ("Turned
     shaft_spin 0 -> 90°", "Removed screw_2 and its fastener"): Gusset finds each assembly change, pins it
@@ -290,18 +290,20 @@ applies one.
 
 ## When the user asks for changes
 
-Their message starts with "Changes requested on task T-n" and lists their marks: a letter, the kind
-(`highlight`, a freehand highlighter stroke; older tasks also have circle, arrow, stroke, pin), a note
-when the mark has one, and the faces under it with a 3D point. Their overall note names marks by letter.
+Their message starts with "Changes requested on task T-n" and lists their markup regions: "Region 1",
+"Region 2", … in the order they drew them, the kind (`pen`, a freehand pen line: the faces under the line;
+`loop`, a pen line drawn around something: the faces inside it first, then those under the line), and the
+faces with a 3D point. Their message names regions by number ("make 1 bigger"). Older tasks have lettered
+marks (A, B) of other kinds (highlight, circle, arrow, stroke, pin), some with a note each.
 
 1. Call `view_markup(task)` to see the picture they drew on, and `get_task(task)` for the last
    revision if you need it.
-2. Treat each mark as a precise pointer. The faces listed under it are what they mean by "this" or
+2. Treat each region as a precise pointer. The faces listed under it are what they mean by "this" or
    "here". Use those references with `joint_frames`, `dfm` findings or the part code to find the
    feature.
 3. Edit the same task (it is still open; do not start over), check again, and call `propose_task`
-   again. Give each change the letter of the mark it answers, and mention any mark you chose not to
-   follow and why.
+   again. Give each change the number of the region it answers (`mark`), and mention any region you
+   chose not to follow and why.
 
 ## When the user marks the view without a task
 

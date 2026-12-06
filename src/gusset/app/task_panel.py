@@ -289,11 +289,18 @@ class TasksPanel(QWidget):
                             "change as a task for you to review here and in the chat.")
         self.empty.setWordWrap(True)
         self.empty.setStyleSheet(f"color:{MUTE}; padding:8px")
-        self.list = TaskList()
-        self.list.itemClicked.connect(self._schedule_toggle)
-        self.list.itemDoubleClicked.connect(self._open_conversation)
-        self.list.toggleRequested.connect(self._toggle)
-        self.list.currentItemChanged.connect(self._keyboard_pick)
+        # the rows are built when they are first shown or read (``list``): the panel is often hidden behind the
+        # Agent tab, and building a project's rows took a twentieth of a second as it opened
+        self._pending_keep: bool | None = None  # a fill is due: whether it keeps the expanded row
+        self._pending_current: str | None = None  # the row it selects
+        # whether the panel's dock tab is the one showing (``set_on_screen``); None: follow ``isVisible`` (Qt keeps a
+        # dock behind another tab "visible", only moved off screen, so the window says)
+        self.on_screen: bool | None = None
+        self._list = TaskList()
+        self._list.itemClicked.connect(self._schedule_toggle)
+        self._list.itemDoubleClicked.connect(self._open_conversation)
+        self._list.toggleRequested.connect(self._toggle)
+        self._list.currentItemChanged.connect(self._keyboard_pick)
         self._click_timer = QTimer(self, singleShot=True, timerType=Qt.TimerType.PreciseTimer)
         self._click_timer.timeout.connect(self._toggle_clicked)
         self._clicked_id: str | None = None
@@ -305,7 +312,7 @@ class TasksPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.addWidget(self.empty)
-        layout.addWidget(self.list, 1)
+        layout.addWidget(self._list, 1)
         layout.addWidget(self.auto_apply)
         self.set_tasks([], None)
 
@@ -327,11 +334,44 @@ class TasksPanel(QWidget):
         self.entries = entries
         if shown != self._shown:
             self._shown = shown
-            self._fill(keep_expanded=same_project)
+            pending = self._pending_keep
+            self._pending_keep = same_project if pending is None else pending and same_project
+        if self._pending_keep is not None:
+            self._pending_current = current
+            if self.isVisible() and self.on_screen is not False:
+                self._sync()
+            return
+        self._select_row(current)
+
+    def set_on_screen(self, on: bool) -> None:
+        """The window's word whether the panel's dock tab shows (``QDockWidget.visibilityChanged``)."""
+        self.on_screen = on
+        if on:
+            self._sync()
+
+    @property
+    def list(self) -> TaskList:
+        """The rows, built now if they are due."""
+        self._sync()
+        return self._list
+
+    def _sync(self) -> None:
+        if self._pending_keep is None:
+            return
+        keep, self._pending_keep = self._pending_keep, None
+        self._fill(keep_expanded=keep)
+        self._select_row(self._pending_current)
+
+    def _select_row(self, current: str | None) -> None:
         ids = [e["id"] for e in self.entries]
-        self.list.blockSignals(True)
-        self.list.setCurrentRow(ids.index(current) if current in ids else (0 if ids else -1))
-        self.list.blockSignals(False)
+        self._list.blockSignals(True)
+        self._list.setCurrentRow(ids.index(current) if current in ids else (0 if ids else -1))
+        self._list.blockSignals(False)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self.on_screen is not False:
+            self._sync()
 
     def _revert_state(self, task: dict[str, Any]) -> str | None:
         """None: no Revert to on this task; "": enabled; else why it is disabled."""
@@ -385,7 +425,9 @@ class TasksPanel(QWidget):
         return row.text if row else ""
 
     def current_id(self) -> str | None:
-        item = self.list.currentItem()
+        if self._pending_keep is not None:
+            return self._pending_current
+        item = self._list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
     def select(self, task_id: str) -> None:
@@ -399,8 +441,8 @@ class TasksPanel(QWidget):
 
     def set_busy(self, busy: bool) -> None:
         self.busy = busy
-        if self.detail is not None:
-            self.detail.refresh()
+        if self.expanded is not None and self.expanded.detail is not None:  # rows not built yet: nothing to refresh
+            self.expanded.detail.refresh()
 
     def entry(self, entry_id: str | None) -> dict[str, Any] | None:
         return next((e for e in self.entries if e["id"] == entry_id), None)
@@ -477,6 +519,7 @@ class TasksPanel(QWidget):
 
     @property
     def detail(self) -> InlineTaskDetail | None:
+        self._sync()
         return self.expanded.detail if self.expanded is not None else None
 
     def detail_text(self) -> str:

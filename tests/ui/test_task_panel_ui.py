@@ -240,3 +240,18 @@ def test_revert_to_in_the_app(qtbot, demo_project, evidence_dir):
     QTimer.singleShot(300, answer)
     _record_buttons(panel.row(1))["revert"].click()
     assert tasks.get(t2)["status"] == "applied"  # cancelled: nothing changed
+
+
+@pytest.mark.pr_ui
+def test_rows_wait_until_the_tab_shows(qtbot, panel, tmp_path: Path):
+    """Behind the Agent tab the rows are not built (a project's took a twentieth of a second as it opened); they are
+    when the tab shows, or at once when something reads them."""
+    panel.set_on_screen(False)  # what the window's dock says while another tab is in front
+    panel.set_tasks([_task(2, "proposed", title="Widen cable hole"), _task(1, "applied")], tmp_path, select="T-1")
+    assert panel._list.count() == 0 and panel.current_id() == "T-1"
+    panel.set_on_screen(True)
+    assert panel._list.count() == 2 and panel.current_id() == "T-1" and "Widen cable hole" in panel.row_text(0)
+    panel.set_on_screen(False)
+    panel.set_tasks([_task(3, "proposed", title="Thicker web"), *panel.tasks], tmp_path)
+    assert panel._list.count() == 2
+    assert "Thicker web" in panel.row_text(0) and panel.list.count() == 3  # read: built now

@@ -10,7 +10,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from ..geometry import metrics, write_brep
+from ..geometry import metrics, view_meshed, write_brep
 from ..project import ComponentDir, PartFile, Project, check_part_source, load_project
 from ..provenance import MadePart, MockPart, ProvenanceError
 
@@ -125,7 +125,7 @@ def _build_mock(project: Project, part: PartFile, prov: MockPart, namespace: dic
                         "{\"mount\": Location(...), ...} (where it meets the rest of the assembly)")
     out["frames"] = frames
     m = metrics(shape)
-    brep = write_brep(shape, project.cache_dir / f"part-{part.name}.brep")
+    brep = write_brep(view_meshed(shape), project.cache_dir / f"part-{part.name}.brep")
     out.update(ok=True, brep=str(brep), metrics=m)
     if not m["valid"]:
         out["warnings"] = ["shape is not a valid solid (BRepCheck failed)"]
@@ -185,7 +185,7 @@ def build_part(project: Project, part: PartFile, *, unmodified_import: bool = Fa
         frames = part_frames(namespace, where)
         out["frames"] = frames
         m = metrics(shape)
-        brep = write_brep(shape, project.cache_dir / f"part-{part.name}.brep")
+        brep = write_brep(view_meshed(shape), project.cache_dir / f"part-{part.name}.brep")
         out.update(ok=True, brep=str(brep), metrics=m)
         if not m["valid"]:
             out["warnings"] = ["shape is not a valid solid (BRepCheck failed)"]
@@ -330,7 +330,7 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
                 out["geometry"] = geometry
                 out["provenance"]["geometry"] = geometry["source"]
         m = metrics(shape)
-        brep = write_brep(shape, project.cache_dir / f"component-{comp.name}.brep")
+        brep = write_brep(view_meshed(shape), project.cache_dir / f"component-{comp.name}.brep")
         out.update(ok=True, brep=str(brep), metrics=m, frames=frames)
     except _MissingModel:
         pass

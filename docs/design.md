@@ -1599,18 +1599,33 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   bytes), and a body whose shape is the one shown keeps its presentation: a rebuild that leaves a part as it was, or
   a task's sandbox copy of it, costs the UI thread nothing for that part. Only short OCP calls go to threads in the
   app's process: OCP holds the GIL, so a long one (meshing a whole part) stalls the UI thread as much as running it
-  there. The model tree's rows and text come with the build; their labels go into the tree in the next turns of the
-  event loop, 20 ms at a time (65 rows took 50 ms in the first view's turn).
+  there. So the kernel meshes: it writes each part's and component's BREP with the viewer's triangles
+  (`geometry.view_meshed`, to the finest tier's deviation in `VIEW_DEVIATION`; BREP files keep a triangulation), and the
+  viewer, finding a mesh no coarser than its own, only presents it. The kernel meshes a copy of the shape's topology,
+  so the shape its DFM rules measure carries no triangles (build123d's bounding box would read them). The bodies'
+  finishes are worked out once per build on the reading thread (`look.forget_finishes`; each asked the maker data
+  files on disk again), and their selection (what hover and picks find: a sensitive copy of every face's triangles)
+  is made in the next turn of the event loop, or at once when something hovers or picks (reading what is selected
+  does not need it). The model tree's rows and text come
+  with the build; their labels go into the tree in the next turns of the event loop, 20 ms at a time (65 rows took
+  50 ms in the first view's turn).
 - **The window opens in steps.** It goes on screen first and opens the project in the event loop's first turn. The
   viewport's view starts at its first paint, one step per turn: the shared OpenGL driver, the view, its first frame
   (`app/turns.py`: a 1 ms timer, since Qt 6 runs a zero-delay single shot as a posted event ahead of input and paints).
   Only the viewport and its ancestors get native windows (`AA_DontCreateNativeWidgetSiblings`): every other widget
   getting its own cost 10-25 ms each as the window mapped. The Components panel reads the OS keyring and the
-  Manufacturers refresh reads the makers' stock ages on threads, the studio and ground textures are kept in Gusset's
-  cache folder (made once, with numpy), and the viewer imports numpy only for a weld bead or thread to draw. On the
+  Manufacturers refresh reads the makers' stock ages on threads, started once the window is open (the view's first
+  frame, or 3 s): started as the window was made, they held the GIL and Python's import lock beside its build and the
+  project's opening (the keyring's first use imports its backends, which run ldconfig and gcc to find libraries). A
+  panel in a dock behind another tab (Tasks, Components) does its work when its tab shows: Qt keeps such a dock
+  "visible", only moved off screen, so the window passes on its dock's `visibilityChanged`. The Tasks tab builds its
+  rows then, or when something reads them (17 tasks' rows took 55 ms of opening the project). The studio and ground
+  textures are kept in Gusset's cache folder (made once, with numpy), and the viewer imports numpy only for a weld bead
+  or thread to draw. On the
   user's GPU with the swing arm (2026-12-06) the longest stall while the window opened fell from 0.87-0.94 s to
   0.26-0.34 s (Qt mapping and painting the window), the view's three steps take about a tenth of a second each, and
-  the first view fell from 0.40-0.42 s to 0.35-0.36 s.
+  the first view fell from 0.40-0.42 s to 0.35-0.36 s; with the kernel's meshing, the finishes once per build and the
+  selection a turn later it fell again, from 0.36-0.37 s to 0.23 s.
 
 ## Milestones
 

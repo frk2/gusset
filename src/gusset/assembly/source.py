@@ -18,7 +18,8 @@ from .model import CONSTRAINT_KINDS, DIMENSION_KINDS, JOINT_TYPES
 VAR = "ASSEMBLY"
 JOINT_METHODS = (*JOINT_TYPES, "fasten")
 ANNOTATION_METHODS = ("dimension", "constrain")
-REF_FUNCS = ("face", "edge", "frame", "origin", "datum", "vertex")
+REFERENCE_METHODS = ("point", "axis", "plane")  # the assembly's reference geometry (references.py)
+REF_FUNCS = ("face", "edge", "frame", "origin", "datum", "vertex", "reference")
 JOIN_FUNCS = ("fastened", "clamped", "welded", "pressed")
 
 TEMPLATE = '''"""{title} assembly: component instances and the joints between them."""
@@ -32,6 +33,7 @@ ASSEMBLY = Assembly({name})
 # joints: side a (nearer the ground) <-> side b
 '''
 ANNOTATIONS_MARKER = "# dimensions and constraints"
+REFERENCES_MARKER = "# reference geometry: points, axes and planes placed from the primary planes"
 
 
 class SourceError(ValueError):
@@ -44,7 +46,7 @@ def new_file(project_name: str) -> str:
 
 @dataclass
 class Statement:
-    kind: str  # "add", "joint" or "annotation" (a dimension or constraint)
+    kind: str  # "add", "joint", "reference" (a point, axis or plane) or "annotation" (a dimension or constraint)
     method: str
     name: str
     start: int  # character offsets of the whole statement
@@ -108,6 +110,9 @@ def statements(source: str) -> list[Statement]:
         elif method in ANNOTATION_METHODS:
             kind = "annotation"
             name = _const(call.args[0]) if call.args else None
+        elif method in REFERENCE_METHODS:
+            kind = "reference"
+            name = _const(call.args[0]) if call.args else None
         else:
             continue
         if not isinstance(name, str):
@@ -130,13 +135,29 @@ def _line_bounds(source: str, start: int, end: int) -> tuple[int, int]:
 
 
 def insert(source: str, code: str, kind: str) -> str:
-    """Add a statement after the last one of its kind (instances, then joints, then dimensions and constraints)."""
+    """Add a statement after the last one of its kind (instances, then joints, then reference geometry, then
+    dimensions and constraints)."""
     stmts = statements(source)
     same = [s for s in stmts if s.kind == kind]
     code = code.rstrip("\n") + "\n"
     if same:
         _ls, le = _line_bounds(source, same[-1].start, same[-1].end)
         return source[:le] + code + source[le:]
+    if kind == "reference":
+        idx = source.find(REFERENCES_MARKER)
+        if idx >= 0:
+            _ls, le = _line_bounds(source, idx, idx)
+            return source[:le] + code + source[le:]
+        block = REFERENCES_MARKER + "\n" + code
+        anns = [s for s in stmts if s.kind == "annotation"]
+        idx = source.find(ANNOTATIONS_MARKER)
+        first = min([s.start for s in anns] + ([idx] if idx >= 0 else []), default=None)
+        if first is not None:  # before the dimensions, which may measure to it
+            ls, _le = _line_bounds(source, first, first)
+            return source[:ls] + block + "\n" + source[ls:]
+        if not source.endswith("\n"):
+            source += "\n"
+        return source + ("\n" if source.strip() else "") + block
     if kind == "annotation":
         idx = source.find(ANNOTATIONS_MARKER)
         if idx >= 0:
@@ -151,7 +172,7 @@ def insert(source: str, code: str, kind: str) -> str:
         _ls, le = _line_bounds(source, idx, idx)
         return source[:le] + code + source[le:]
     later = [s for s in stmts if s.kind == "joint"] if kind == "add" else []
-    later += [s for s in stmts if s.kind == "annotation"]
+    later += [s for s in stmts if s.kind in ("reference", "annotation")]
     if later:
         first = min(later, key=lambda s: s.start)
         ls, _le = _line_bounds(source, first.start, first.end)
@@ -254,15 +275,22 @@ def set_kwargs(source: str, name: str, values: dict[str, str | None]) -> str:
 
 
 def rename(source: str, name: str, new_name: str) -> str:
-    """Give a dimension or constraint statement a new name (its first argument)."""
+    """Give a dimension, constraint or reference statement a new name (its first argument); a reference's new name
+    follows it into every ``reference(name)`` that measures to it."""
     s = find(source, name)
-    if s is None or s.kind != "annotation":
-        raise SourceError(f"assembly.py has no dimension or constraint named {name!r}")
-    arg = s.call.args[0]
+    if s is None or s.kind not in ("annotation", "reference"):
+        raise SourceError(f"assembly.py has no dimension, constraint or reference point, axis or plane named {name!r}")
     starts = _offsets(source)
-    a = _abs(starts, arg.lineno, arg.col_offset, source)
-    b = _abs(starts, arg.end_lineno, arg.end_col_offset, source)
-    return source[:a] + q(new_name) + source[b:]
+    args = [s.call.args[0]]
+    if s.kind == "reference":
+        args += [node.args[0] for t in statements(source) if t.kind == "annotation" for node in ast.walk(t.call)
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "reference"
+                 and node.args and _const(node.args[0]) == name]
+    spans = [(_abs(starts, a.lineno, a.col_offset, source), _abs(starts, a.end_lineno, a.end_col_offset, source))
+             for a in args]
+    for a, b in sorted(spans, reverse=True):
+        source = source[:a] + q(new_name) + source[b:]
+    return source
 
 
 # ---------------------------------------------------------------------------- formatting
@@ -300,8 +328,10 @@ def py(v: Any) -> str:
 
 
 def ref_code(ref: dict[str, Any]) -> str:
-    inst = q(ref["instance"])
     kind = ref.get("kind", "origin")
+    if kind == "reference":
+        return f"reference({q(ref['name'])})"
+    inst = q(ref["instance"])
     if kind == "origin":
         return f"origin({inst})"
     if kind == "frame":
@@ -436,3 +466,27 @@ def constraint_code(name: str, kind: str, a: dict[str, Any], b: dict[str, Any], 
     if tol is not None:
         args.append(f"tol={num(tol)}")
     return f"{VAR}.constrain({', '.join(args)})"
+
+
+def reference_code(name: str, kind: str, on: str, at=None, offset: float = 0.0, along: str | None = None,
+                   tilt: float = 0.0, about: str | None = None) -> str:
+    """``ASSEMBLY.plane("plane_1", "front", offset=45)``, ``ASSEMBLY.axis("axis_1", "top", at=(40, 10))``,
+    ``ASSEMBLY.point("point_1", "top", at=(40, 10))``: only what differs from the defaults."""
+    from .references import GeometryError, check, in_plane
+
+    try:
+        a = check(kind, on, at, offset, along, tilt, about)
+    except GeometryError as exc:
+        raise SourceError(str(exc)) from exc
+    args = [q(name), q(a["on"])]
+    if kind != "plane" or any(a["at"]):  # a plane needs no point on its primary plane unless it is tilted
+        args.append(f"at={vec(a['at'])}")
+    if kind == "axis" and a["along"] != "normal":
+        args.append(f"along={q(a['along'])}")
+    if a["offset"]:
+        args.append(f"offset={num(a['offset'])}")
+    if kind == "plane" and a["tilt"]:
+        args.append(f"tilt={num(a['tilt'])}")
+        if a["about"] != in_plane(a["on"])[0]:
+            args.append(f"about={q(a['about'])}")
+    return f"{VAR}.{kind}({', '.join(args)})"

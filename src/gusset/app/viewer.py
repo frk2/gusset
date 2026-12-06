@@ -313,6 +313,9 @@ class ViewerCore:
         from .dimension_tool import Snapper
 
         self.snapper = Snapper(self)
+        from .reference_tool import ReferenceTool
+
+        self.reftool = ReferenceTool(self)  # the Point, Axis and Plane tools (app/reference_tool.py)
         self.cosmetic_specs: list[dict[str, Any]] = []  # the assembly's cosmetics (weld beads; app/cosmetics.py)
         self.cosmetic_ais: list[tuple[str, Any]] = []  # (instance, presentation), never pickable
         self.diff_welds: list[tuple[dict, Any, bool]] = []  # (weld, placement, removed ghost)
@@ -321,6 +324,8 @@ class ViewerCore:
         # (assembly/welds.py), the same in the project and a task's sandbox, so switching between them reuses
         # the beads instead of building them again on the UI thread (most of a second on a welded frame)
         self._cosmetic_cache: dict[tuple, list[list[Any]]] = {}
+        self.thread_ais: list[tuple[str, Any]] = []  # (item, a thread's ridges): never pickable
+        self._thread_cache: dict[tuple, Any] = {}  # (item, thread, finish) -> presentation
         self.show_cosmetics = True
         self.ghosts: list[AIS_Shape] = []  # a bridge variant's preview (not pickable)
         self.ghost_spec: dict[str, Any] | None = None
@@ -416,6 +421,7 @@ class ViewerCore:
         self.annotations.items = dict(self.items)
         self._draw_annotations()
         self.snapper.clear()  # picks were on the shapes shown before
+        self.reftool.draw()  # the primary planes' size follows the model
         if self.diff_spec is not None:
             self.set_diff(self.diff_spec, redraw=False)
         if isinstance(fit, list):
@@ -909,6 +915,12 @@ class ViewerCore:
         self._draw_annotations()
         self.redraw()
 
+    def set_references_visible(self, on: bool) -> None:
+        """Datums, the assembly's reference geometry and the primary planes (the view bar's Reference)."""
+        self.annotations.references_visible = bool(on)
+        self._draw_annotations()
+        self.redraw()
+
     def _draw_annotations(self) -> None:
         self.annotations.draw(hidden=self.diff_spec is not None)
 
@@ -985,6 +997,7 @@ class ViewerCore:
         for _name, ais in self.cosmetic_ais:
             self.context.Remove(ais, False)
         self.cosmetic_ais = []
+        self._draw_threads()
         if not self.show_cosmetics or self.diff_spec is not None:
             return
         keep: dict[tuple, list[list[Any]]] = {}  # each instance of a weld has its own presentations (placement)
@@ -1015,10 +1028,40 @@ class ViewerCore:
             cache.pop(next(iter(cache)))
         self._place_cosmetics()
 
+    def _draw_threads(self) -> None:
+        """Every shown body's threads (its ``threads``: tapped holes, screws, nuts, turned threads) as ridges in
+        its finish, while ``show_cosmetics`` and not in a diff; never on a flat pattern."""
+        import json
+
+        from .cosmetics import thread_presentation
+
+        for _name, ais in self.thread_ais:
+            self.context.Remove(ais, False)
+        self.thread_ais = []
+        if not self.show_cosmetics or self.diff_spec is not None:
+            return
+        keep: dict[tuple, Any] = {}
+        for name, item in self.items.items():
+            if item.flat:
+                continue
+            for spec in item.threads:
+                key = (name, json.dumps(spec, sort_keys=True), look.finish_name(item.provenance))
+                ais = self._thread_cache.get(key)
+                if ais is None:
+                    try:
+                        ais = thread_presentation(spec, item.provenance)
+                    except Exception:  # noqa: BLE001 - a thread is only drawn: draw the rest
+                        continue
+                keep[key] = ais
+                self.context.Display(ais, 0, -1, False)  # display mode 0, no selection mode: never picked
+                self.context.Deactivate(ais)
+                self.thread_ais.append((name, ais))
+        self._thread_cache = keep
+
     def _place_cosmetics(self) -> None:
         from OCP.TopLoc import TopLoc_Location
 
-        for name, ais in self.cosmetic_ais:
+        for name, ais in self.cosmetic_ais + self.thread_ais:
             item = self.items.get(name)
             if item is not None:
                 self.context.SetLocation(ais, TopLoc_Location(item.trsf()))
@@ -1247,6 +1290,10 @@ class ViewerCore:
         self.context.UpdateCurrentViewer()
 
     def hover(self, x: int, y: int) -> None:
+        if self.reftool.kind and self.diff_spec is None:
+            self.reftool.move(x, y)
+            self.redraw()
+            return
         if self.dimension_mode and self.diff_spec is None:
             self.snapper.set_hover(self.snapper.snap(x, y), (x, y))
             self.redraw()
@@ -1259,6 +1306,13 @@ class ViewerCore:
         self.context.ClearSelected(False)
         self.snapper.clear()
         self.apply_filters()
+        self.redraw()
+
+    def set_reference_mode(self, kind: str | None) -> None:
+        """The Point, Axis or Plane tool on (``kind``) or off: hover lights a primary plane, a click picks it."""
+        self.context.ClearSelected(False)
+        self.context.MoveTo(-10000, -10000, self.view, False)
+        self.reftool.set_kind(kind)
         self.redraw()
 
     def set_markup_mode(self, on: bool) -> None:
@@ -1424,11 +1478,13 @@ class ViewerCore:
         self.view.Remove()
 
     def project(self, name: str, xyz) -> tuple[int, int]:
-        """Pixel position (physical pixels) of a point given in a component's own coordinates."""
+        """Pixel position (physical pixels) of a point given in a component's own coordinates (``name`` empty: in
+        world coordinates)."""
         from OCP.gp import gp_Pnt
 
-        item = self.items_for(name)[0]
-        p = gp_Pnt(*xyz).Transformed(item.trsf())
+        p = gp_Pnt(*xyz)
+        if name:
+            p = p.Transformed(self.items_for(name)[0].trsf())
         return self.view.Convert(p.X(), p.Y(), p.Z())
 
     def gl_info(self) -> dict[str, str]:
@@ -1456,6 +1512,8 @@ class OCCViewerWidget(QWidget):
     ready = Signal()
     dimensionPicked = Signal(dict)  # the Dimension tool's pick (app/dimension_tool.py)
     dimensionCancelled = Signal()  # Esc with the Dimension tool on
+    referencePicked = Signal(dict)  # Point, Axis or Plane: a primary plane picked (or a new position on it)
+    referenceCancelled = Signal()  # Esc with Point, Axis or Plane on
     annotationMenuRequested = Signal(str, object)  # right-click on a dimension's or constraint's tag: key, global pos
     annotationClicked = Signal(object)  # a click on a dimension's or constraint's tag (its key), or elsewhere (None)
     annotationDeleteRequested = Signal(str)  # Delete with a dimension or constraint selected: its key
@@ -1624,7 +1682,7 @@ class OCCViewerWidget(QWidget):
             self.selectionChanged.emit(self.core.selection())
 
     def point_to_widget(self, name: str, xyz) -> QPoint:
-        """Logical widget position of a point given in a component's own coordinates."""
+        """Logical widget position of a point given in a component's own coordinates (``name`` empty: world)."""
         x, y = self.ensure_core().project(name, xyz)
         r = self.devicePixelRatioF()
         return QPoint(round(x / r), round(y / r))
@@ -1691,6 +1749,26 @@ class OCCViewerWidget(QWidget):
         self.ensure_core().set_dimension_mode(on)
         self.selectionChanged.emit([])
 
+    def set_reference_mode(self, kind: str | None) -> None:
+        self.ensure_core().set_reference_mode(kind)
+        self.selectionChanged.emit([])
+
+    def _reference_click(self, x: int, y: int) -> None:
+        """A click with Point, Axis or Plane on (physical pixels): the view cube turns the view, else pick a primary
+        plane or a new position on the picked one."""
+        core = self.ensure_core()
+        core.context.MoveTo(x, y, core.view, False)
+        if core.context.HasDetected() and core.context.DetectedInteractive() is not None and (
+                core.context.DetectedInteractive().This() == core.cube.This()):
+            start = core.camera()
+            if core.click(x, y, False):
+                self._glide_from(start)
+            return
+        spec = core.reftool.click(x, y)
+        core.redraw()
+        if spec is not None:
+            self.referencePicked.emit(spec)
+
     def _dimension_click(self, x: int, y: int) -> None:
         """A click with the Dimension tool on: pick what the cursor snaps to (physical pixels)."""
         core = self.ensure_core()
@@ -1750,6 +1828,10 @@ class OCCViewerWidget(QWidget):
         """Programmatic click in logical pixels (used by tests and scripted evidence)."""
         core = self.ensure_core()
         r = self.devicePixelRatioF()
+        if core.reftool.kind and core.diff_spec is None:
+            core.hover(int(x * r), int(y * r))
+            self._reference_click(int(x * r), int(y * r))
+            return
         if core.dimension_mode and core.diff_spec is None:
             core.hover(int(x * r), int(y * r))
             self._dimension_click(int(x * r), int(y * r))
@@ -1826,6 +1908,11 @@ class OCCViewerWidget(QWidget):
         if not self._dragging and self._button == Qt.MouseButton.LeftButton and self._press is not None:
             toggle = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
             x, y = self._px(self._press)
+            if self.core.reftool.kind and self.core.diff_spec is None:
+                self._reference_click(x, y)
+                self._press = None
+                self._button = Qt.MouseButton.NoButton
+                return
             if self.core.dimension_mode and self.core.diff_spec is None:
                 self._dimension_click(x, y)
                 self._press = None
@@ -1858,6 +1945,8 @@ class OCCViewerWidget(QWidget):
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_F and self.core:
             self.fit()
+        elif event.key() == Qt.Key.Key_Escape and self.core and self.core.reftool.kind:
+            self.referenceCancelled.emit()
         elif event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.selected_annotation:
             self.annotationDeleteRequested.emit(self.selected_annotation)
         elif event.key() == Qt.Key.Key_Escape and self.core and self.core.dimension_mode:

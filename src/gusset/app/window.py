@@ -207,8 +207,9 @@ def style_sheet(theme: Theme | None = None) -> str:
 
 
 STYLE = style_sheet()
-SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld beads)
-SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (datums, dimensions, constraints)
+SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld beads, threads)
+SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (dimensions, constraints)
+SETTING_REFERENCES = "view/references"  # the view bar's Reference toggle (datums, reference geometry, primary planes)
 
 
 class MainWindow(QMainWindow):
@@ -247,6 +248,10 @@ class MainWindow(QMainWindow):
 
         self.dimension_bar = DimensionBar()
         self.dimension_bar.hide()
+        from .reference_tool import ReferenceBar
+
+        self.reference_bar = ReferenceBar()  # Point, Axis and Plane (app/reference_tool.py)
+        self.reference_bar.hide()
         self.measure_bar = MeasureBar()
         self.measure_bar.hide()
         self.measuring = False  # the Dimension tool's picking runs for the Measure tool
@@ -285,6 +290,7 @@ class MainWindow(QMainWindow):
         vlayout.addWidget(self.mate_bar)
         vlayout.addWidget(self.dimension_bar)
         vlayout.addWidget(self.measure_bar)
+        vlayout.addWidget(self.reference_bar)
         vlayout.addWidget(self.viewer, 1)
         self.diff: dict[str, Any] | None = None  # the diff shown in the viewer: part, task or versions, mode
         self._build_diff_wiring(viewport)
@@ -373,6 +379,11 @@ class MainWindow(QMainWindow):
         self.viewer.annotationDeleteRequested.connect(self.delete_annotation)
         self.viewer.annotationClicked.connect(self.select_annotation)
         self.tree.annotationActivated.connect(self._on_annotation_activated)
+        self.reference_bar.changed.connect(self._on_reference_edited)
+        self.reference_bar.addRequested.connect(self.add_reference)
+        self.reference_bar.dismissed.connect(lambda: self.set_reference_tool(None))
+        self.viewer.referencePicked.connect(self._on_reference_pick)
+        self.viewer.referenceCancelled.connect(lambda: self.set_reference_tool(None))
         self.selection_bar.bridgeRequested.connect(self.request_bridge)
         self.selection_bar.mockRequested.connect(self.request_mock)
         self.process_panel.mockLockRequested.connect(self.show_lock_down)
@@ -545,6 +556,7 @@ class MainWindow(QMainWindow):
         self.act_mcmaster = QAction(action_icon("search"), "Search McMaster-Carr in Gusset", self,
                                     triggered=lambda: self.open_vendor_browser("mcmaster"))
         insert_menu.addAction(self.act_mcmaster)
+        self._build_reference_actions(bar, insert_menu)
         settings_menu = self.menuBar().addMenu("&Settings")
         self.act_vendor_settings = QAction(action_icon("vendors"), "Vendors…", self,
                                            triggered=lambda: self.show_vendor_settings(None))
@@ -624,29 +636,45 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.glyph_button)
         self.cosmetics_button = QToolButton(text="Cosmetics", checkable=True)
         self.cosmetics_button.setObjectName("cosmetics_toggle")
-        self.cosmetics_button.setToolTip("Draw cosmetics: weld beads on welded joints (only drawn: never part of a "
-                                         "part, its checks or its STEP) (Ctrl+Shift+W)")
+        self.cosmetics_button.setToolTip("Draw cosmetics: weld beads on welded joints and threads on tapped holes, "
+                                         "screws and nuts (only drawn: never part of a part, its checks or its "
+                                         "STEP) (Ctrl+Shift+W)")
         self.cosmetics_button.setShortcut(QKeySequence("Ctrl+Shift+W"))
         self.cosmetics_button.setChecked(app_settings().value(SETTING_COSMETICS, True, type=bool))
         self.cosmetics_button.toggled.connect(self.set_cosmetics_visible)
         layout.addWidget(self.cosmetics_button)
         self.annotations_button = QToolButton(text="Dimensions", checkable=True)
         self.annotations_button.setObjectName("annotations_toggle")
-        self.annotations_button.setToolTip("Draw datums, dimensions and constraints (the agent adds them; a target or "
-                                           "constraint that no longer holds turns red) (Ctrl+Shift+D)")
+        self.annotations_button.setToolTip("Draw dimensions and constraints (a target or constraint that no longer "
+                                           "holds turns red) (Ctrl+Shift+D)")
         self.annotations_button.setShortcut(QKeySequence("Ctrl+Shift+D"))
         self.annotations_button.setChecked(app_settings().value(SETTING_ANNOTATIONS, True, type=bool))
         self.annotations_button.toggled.connect(self.set_annotations_visible)
         layout.addWidget(self.annotations_button)
+        self.references_button = QToolButton(text="Reference", checkable=True)
+        self.references_button.setObjectName("references_toggle")
+        self.references_button.setToolTip("Draw reference geometry: points, axes and planes (yours and the parts' "
+                                          "datums) and the primary planes at the origin (Ctrl+Shift+R)")
+        self.references_button.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        self.references_button.setChecked(app_settings().value(SETTING_REFERENCES, True, type=bool))
+        self.references_button.toggled.connect(self.set_references_visible)
+        layout.addWidget(self.references_button)
         layout.addSpacing(10)
         layout.addStretch(1)
         return bar
 
     def set_cosmetics_visible(self, on: bool) -> None:
-        """Show or hide every cosmetic (weld beads); remembered across sessions."""
+        """Show or hide every cosmetic (weld beads, threads); remembered across sessions."""
         app_settings().setValue(SETTING_COSMETICS, bool(on))
         if self.viewer.core is not None:
             self.viewer.core.set_cosmetics_visible(on)
+
+    def set_references_visible(self, on: bool) -> None:
+        """Show or hide reference geometry: datums, the assembly's points, axes and planes and the primary planes;
+        remembered across sessions."""
+        app_settings().setValue(SETTING_REFERENCES, bool(on))
+        if self.viewer.core is not None:
+            self.viewer.core.set_references_visible(on)
 
     def set_annotations_visible(self, on: bool) -> None:
         """Show or hide datums, dimensions and constraints; remembered across sessions."""
@@ -666,6 +694,7 @@ class MainWindow(QMainWindow):
                                          8000)
             return
         if on:
+            self.set_reference_tool(None)
             if self.act_measure.isChecked():
                 self.act_measure.setChecked(False)
             self.mate_bar.hide()
@@ -688,6 +717,7 @@ class MainWindow(QMainWindow):
         if on:
             if self.act_dimension.isChecked():
                 self.act_dimension.setChecked(False)
+            self.set_reference_tool(None)
             self.mate_bar.hide()
             self.selection_row.hide()
             self.measure_bar.show_hint()
@@ -723,7 +753,8 @@ class MainWindow(QMainWindow):
         asm = self.assembly or {}
         ann = asm.get("annotations") or {}
         return ({i["name"] for i in asm.get("instances", [])} | {j["name"] for j in asm.get("joints", [])}
-                | {d["name"] for d in ann.get("dimensions") or []} | {c["name"] for c in ann.get("constraints") or []})
+                | {d["name"] for d in ann.get("dimensions") or []} | {c["name"] for c in ann.get("constraints") or []}
+                | {r["name"] for r in ann.get("references") or []} | {"top", "front", "right"})
 
     def _on_dimension_pick(self, target: dict[str, Any]) -> None:
         from .dimension_tool import fmt, offer, tolerances
@@ -734,7 +765,7 @@ class MainWindow(QMainWindow):
         if self.measuring:
             self._on_measure_pick()
             return
-        if not self._instance_info(target["component"]):
+        if target["component"] and not self._instance_info(target["component"]):
             core.snapper.clear()
             core.redraw()
             self.dimension_bar.show_hint()
@@ -766,18 +797,24 @@ class MainWindow(QMainWindow):
         self.measure_bar.show_for(picks, what)
 
     def _on_annotation_activated(self, key: str) -> None:
-        """A row of the model tree's DIMENSIONS section: a dimension or constraint is selected (drawn in the pick
-        colour; Delete deletes it); with the Dimension tool on, a datum is a pick."""
+        """A row of the model tree's DIMENSIONS section: a dimension, constraint or reference is selected (drawn in the
+        pick colour; Delete deletes it); with the Dimension tool on, a datum or reference is a pick."""
         core = self.viewer.core
         if core is None:
             return
-        if key.startswith(("dimension:", "constraint:")):
+        if key.startswith(("dimension:", "constraint:")) or (key.startswith("reference:") and not core.dimension_mode):
             self.select_annotation(key)
             return
-        if not core.dimension_mode or not key.startswith("datum:"):
+        if not core.dimension_mode or not key.startswith(("datum:", "reference:")):
             return
-        inst, _, name = key.split(":", 1)[1].partition("/")
-        target = core.snapper.datum_target(inst, name)
+        if key.startswith("reference:"):
+            from .reference_tool import reference_target, shown_references
+
+            found = dict(shown_references(core)).get(key.split(":", 1)[1])
+            target = reference_target(key.split(":", 1)[1], found) if found else None
+        else:
+            inst, _, name = key.split(":", 1)[1].partition("/")
+            target = core.snapper.datum_target(inst, name)
         if target is not None:
             core.snapper.pick(target)
             core.snapper.draw()
@@ -832,7 +869,7 @@ class MainWindow(QMainWindow):
         it."""
         kind, _, name = key.partition(":")
         service = self.controller.service
-        if service is None or kind not in ("dimension", "constraint"):
+        if service is None or kind not in ("dimension", "constraint", "reference"):
             return None
         menu = QMenu(self)
         menu.setObjectName("annotationMenu")
@@ -871,13 +908,14 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{kind.capitalize()} {name}: Delete deletes it; right-click for more", 8000)
 
     def delete_annotation(self, key: str) -> None:
-        """Delete a dimension or constraint, the user's or the agent's: one undoable step (Undo brings it back). A
-        datum belongs to its part's code, so the agent changes that."""
+        """Delete a dimension, constraint or reference point, axis or plane (with what measures to it), the user's or the
+        agent's: one undoable step (Undo brings it back). A datum belongs to its part's code, so the agent changes
+        that."""
         kind, _, name = key.partition(":")
         service = self.controller.service
         if service is None:
             return
-        if kind not in ("dimension", "constraint"):
+        if kind not in ("dimension", "constraint", "reference"):
             inst, _, datum = name.partition("/")
             self.statusBar().showMessage(f"{datum} is a datum of {inst}, in its part's code: ask the agent to remove "
                                          "it", 8000)
@@ -915,6 +953,99 @@ class MainWindow(QMainWindow):
             if not ok or not new_name.strip() or new_name.strip() == name:
                 return
         self.controller.run_async(service.rename_annotation, name, new_name.strip(), busy="Renaming…")
+
+    # ------------------------------------------------------- reference geometry
+    def _build_reference_actions(self, bar: QToolBar, insert_menu: QMenu) -> None:
+        """Point, Axis and Plane on the main toolbar (and in Insert): the assembly's reference geometry, each placed
+        from a primary plane (app/reference_tool.py)."""
+        bar.addSeparator()
+        self.reference_actions: dict[str, QAction] = {}
+        tips = {"point": "Add a reference point: pick a primary plane where it goes, then its position and offset",
+                "axis": "Add a reference axis: pick a primary plane where it passes, then its direction",
+                "plane": "Add a reference plane: pick a primary plane, then its offset and tilt"}
+        for kind in ("point", "axis", "plane"):
+            act = QAction(action_icon(kind), kind.capitalize(), self, checkable=True)
+            act.setObjectName(f"reference_{kind}")
+            act.setToolTip(tips[kind] + " (Esc ends)")
+            act.toggled.connect(lambda on, k=kind: self.set_reference_tool(k if on else None, toggled=k))
+            bar.addAction(act)
+            bar.widgetForAction(act).setObjectName(f"reference_{kind}_button")
+            insert_menu.addAction(act)
+            self.reference_actions[kind] = act
+        self.reference_kind: str | None = None
+
+    def set_reference_tool(self, kind: str | None, toggled: str | None = None) -> None:
+        """Point, Axis or Plane on (``kind``) or off. On, the primary planes show (the view bar's Reference) and are
+        the first pick; adding a reference is direct, one undoable step, and never changes a part."""
+        actions = getattr(self, "reference_actions", {})
+        if kind is None and toggled is not None and toggled != self.reference_kind:
+            return  # another tool's action unchecked as this one turned on
+        if kind is not None and not (self.assembly and self.assembly.get("ok")):
+            self.statusBar().showMessage("Reference geometry belongs to the assembly: add a part to it first", 8000)
+            kind = None
+        was, self.reference_kind = getattr(self, "reference_kind", None), kind
+        for k, act in actions.items():
+            if act.isChecked() != (k == kind):
+                act.blockSignals(True)
+                act.setChecked(k == kind)
+                act.blockSignals(False)
+        if kind is not None:
+            for act in (self.act_dimension, self.act_measure):  # one tool at a time
+                if act.isChecked():
+                    act.setChecked(False)
+            if self.markup_active():
+                self.cancel_markup()
+            self.mate_bar.hide()
+            self.selection_row.hide()
+            if not self.references_button.isChecked():
+                self.references_button.setChecked(True)  # the primary planes are the first pick
+            self.reference_bar.show_hint(kind, self._annotation_names())
+        else:
+            self.reference_bar.hide()
+        if kind != was and (self.viewer.core is not None or kind is not None):  # off when off keeps the selection
+            self.viewer.set_reference_mode(kind)
+
+    def _on_reference_pick(self, spec: dict[str, Any]) -> None:
+        """A primary plane picked (or a new position on it): the bar shows its values; the viewport previews it."""
+        self.reference_bar.show_for(spec, self._annotation_names())
+        self._on_reference_edited(self.reference_bar.values() or spec, self.reference_bar.name.text().strip())
+        if spec["kind"] == "plane":
+            self.reference_bar.offset.setFocus()
+            self.reference_bar.offset.selectAll()
+
+    def _on_reference_edited(self, spec: dict[str, Any], name: str) -> None:
+        core = self.viewer.core
+        if core is not None and core.reftool.kind:
+            core.reftool.set_spec(spec, name)
+            core.redraw()
+
+    def add_reference(self, spec: dict[str, Any]) -> None:
+        """The Reference bar's Add: the point, axis or plane into assembly.py, one undoable step (no agent: it never
+        changes a part). The tool stays on for the next one."""
+        service = self.controller.service
+        if service is None:
+            return
+        name, kind = spec["name"], spec["kind"]
+        if name in self._annotation_names():
+            self.statusBar().showMessage(f"The name {name!r} is already used in the assembly: choose another", 8000)
+            return
+
+        def done(out: dict[str, Any]) -> None:
+            self.statusBar().showMessage(f"Added {kind} {name} on the {spec['on']} plane", 8000)
+            if self.reference_kind:
+                core = self.viewer.core
+                if core is not None:
+                    core.reftool.clear()
+                    core.redraw()
+                self.reference_bar.show_hint(self.reference_kind, self._annotation_names() | {name})
+                focus = self.focusWidget()
+                if focus is None or not focus.isVisible() or self.reference_bar.isAncestorOf(focus):
+                    self.viewer.setFocus()  # Add is hidden again: Esc and the next pick go to the viewport
+
+        self.controller.run_async(service.add_reference, name, kind, spec["on"], at=spec.get("at"),
+                                  offset=spec.get("offset", 0.0), along=spec.get("along"),
+                                  tilt=spec.get("tilt", 0.0), about=spec.get("about"),
+                                  busy=f"Adding {kind} {name}…", on_done=done)
 
     # ---------------------------------------------------------------- project
     def open_project(self, root: str | Path) -> None:
@@ -1192,6 +1323,8 @@ class MainWindow(QMainWindow):
             core.set_glyphs_visible(self.glyph_button.isChecked())
             core.set_cosmetics_visible(self.cosmetics_button.isChecked())
             core.set_annotations_visible(self.annotations_button.isChecked())
+            core.annotations.primary_planes = True  # the app's viewport draws them, for Point, Axis and Plane
+            core.set_references_visible(self.references_button.isChecked())
         info = core.gl_info() if core else {}
         self.gl_label.setText(f"  {info.get('GLdevice', 'OpenGL')} · GL {info.get('GLversion', '?').split(' ')[0]}  ")
         self.gl_info = info
@@ -2604,6 +2737,7 @@ class MainWindow(QMainWindow):
         # the Dimension and Measure tools and Mark up all take the viewport's clicks: one at a time
         for act in (self.act_dimension, self.act_measure):
             act.toggled.connect(lambda on: on and self.markup_active() and self.cancel_markup())
+        self.act_markup.toggled.connect(lambda on: on and self.set_reference_tool(None))
 
     def markup_active(self) -> bool:
         return self.viewer.core is not None and self.viewer.core.markup_mode
@@ -2730,13 +2864,15 @@ class MainWindow(QMainWindow):
 
     def _escape(self) -> None:
         """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave Mark up, the scratchpad or
-        the diff, else clear the Dimension tool's picks, else the selection."""
+        the diff, else end Point, Axis or Plane, else clear the Dimension tool's picks, else the selection."""
         if self.markup_active():
             self.cancel_markup()
         elif self.scratch is not None:
             self.hide_scratchpad()
         elif self.diff:
             self.exit_diff()
+        elif self.reference_kind:
+            self.set_reference_tool(None)
         elif self.viewer.core is not None and self.viewer.core.dimension_mode:
             self.clear_dimension_picks()
         else:

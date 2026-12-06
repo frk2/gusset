@@ -28,7 +28,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Scratchpads | Every agent conversation has at most one **scratchpad**: a 3D model in the viewport with points of interest, which the agent explains in its own conversation with links that glide the camera there (an HTML page beside the model was tried and dropped as clutter). For research, proposals and comparisons that fit nowhere else. A proposal is the agent's own tool calls run on a scratch copy, held to Gusset's rules (process, maker, material, joined). Decided with Faraz on 2026-12-04; see "Scratchpads". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
-| Datums, dimensions, constraints | Design intent is drawn in the viewport at all times: **datums** (a part's `DATUMS`, a component's `[datums]`: a swing arm's pivot and axle axes) as cyan chain lines, dashed planes and crosses with name tags; **dimensions** and **constraints** (`ASSEMBLY.dimension`, `ASSEMBLY.constrain` in assembly.py) as drawing-style dimension lines and ∥ ⊥ ◎ ≡ badges, measured by the kernel on every solve. A target or constraint that no longer holds is an error (`assembly.constraint`) that blocks a task. The agent adds them (`add_dimension`, `add_constraint`, `component_frames(datums=)`) when it creates or imports a part, named for the part's intent once the user confirms it (three guesses), generic (axis_1) until then. Drawn by OCCT in the scene (not a Qt overlay), so render_view and report pictures match the screen. The user adds them too, with the **Dimension** tool: hover snaps to vertices, midpoints, centres and axes; a dimension is **driving** (a target every model change must keep) or **variable** (display only). Decided with Faraz on 2026-12-05; see "Datums, dimensions and constraints" and "Dimensions by hand". |
+| Datums, dimensions, constraints | Design intent is drawn in the viewport at all times: **datums** (a part's `DATUMS`, a component's `[datums]`: a swing arm's pivot and axle axes) as cyan chain lines, dashed planes and crosses with name tags; **dimensions** and **constraints** (`ASSEMBLY.dimension`, `ASSEMBLY.constrain` in assembly.py) as drawing-style dimension lines and ∥ ⊥ ◎ ≡ badges, measured by the kernel on every solve. A target or constraint that no longer holds is an error (`assembly.constraint`) that blocks a task. The agent adds them (`add_dimension`, `add_constraint`, `component_frames(datums=)`) when it creates or imports a part, named for the part's intent once the user confirms it (three guesses), generic (axis_1) until then. Drawn by OCCT in the scene (not a Qt overlay), so render_view and report pictures match the screen. The user adds reference points, axes and planes with the toolbar's **Point**, **Axis** and **Plane**, each placed from a primary plane (Top, Front, Right, drawn small and dimmed at the origin); the view bar's **Reference** toggle shows or hides all reference geometry. The user adds dimensions too, with the **Dimension** tool: hover snaps to vertices, midpoints, centres and axes; a dimension is **driving** (a target every model change must keep) or **variable** (display only). Decided with Faraz on 2026-12-05 and 2026-12-06; see "Datums, dimensions and constraints", "Dimensions by hand" and "Reference geometry". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
 | License | GPL-3.0-or-later (decided 2026-11-29 with the gmsh question): releases bundle gmsh (GPL-2.0-or-later) and carry their source. See `docs/licenses.md`. |
 
@@ -389,6 +389,26 @@ toggle is off when the app opens. Turn it on to draw each joint's axis or frame 
   that option's geometry. Saved comparisons from before weld snapshots were recorded have no historical
   welds to draw.
 
+  The second cosmetic is the thread (`threads.py` in the kernel, `app/cosmetics.py` in the viewer, `[thread]` in
+  `data/appearance.toml`). A thread is data, not geometry: a machined `tap()` drills the tap drill, a turned
+  `thread()` records its spec on a plain diameter, and a catalog screw or nut is built plain (bd_warehouse's
+  simple fasteners: the screw's threaded length at its minor diameter, the nut's bore at its major). The kernel
+  finds each thread's cylinder in the B-rep and lists it in the part's or component's build result as
+  `threads` (spec, start on the axis, axis, length, the surface's radius, pitch, internal or external, hand):
+  - A tapped hole's thread runs from where its tap-drill bore starts, for the tap's depth.
+  - A turned thread runs from `z0` to `z1` on its diameter.
+  - A bd_warehouse screw's thread is its minor-diameter cylinder (the threaded length), a nut's its bore. A Gusset
+    generator names its threads (PEM nuts, studs and standoffs; a stepper's tapped mounting holes). The library
+    cache keeps them with the component.
+
+  The viewer draws each as one mesh of helical ridges at the thread's pitch and hand, with ISO 68-1 depth,
+  flat crests and roots, and ends that run out. The mesh is in the part's own finish, with darker roots. It
+  stands on the surface's free side, out of a screw and into a hole, so the part never hides it. A screw in a
+  tapped hole hides the parts of both meshes that overlap. Threads follow their body, are never pickable, and
+  are hidden in a flat pattern, in a diff and while **Cosmetics** is off. Identical threads share one
+  triangulation. A long thread gets fewer rows per turn (`max_vertices`). A STEP import's threads, modelled
+  or not, are not found: only what Gusset's builders and generators record is drawn.
+
 Agent tools: `list_assembly`, `joint_frames(component)`, `add_component`, `add_joint`,
 `edit_joint`, `set_joint_value`, `remove`, `fasten`, `check_assembly` and `export_bom`;
 `render_view` renders the assembly as posed and takes `joints={name: value}`. It renders offscreen: the
@@ -401,7 +421,8 @@ fires every check.
 ## Datums, dimensions and constraints
 
 A design's important elements and numbers are part of the model, not notes beside it, and the viewport shows them
-at all times (the view bar's **Dimensions** toggle, Ctrl+Shift+D, hides them; remembered).
+at all times (the view bar's **Dimensions** toggle, Ctrl+Shift+D, hides dimensions and constraints; **Reference**,
+Ctrl+Shift+R, hides datums and all reference geometry; both remembered).
 
 - **Datums** are named elements of a part or component: an axis (`Axis`), a plane (`Plane`) or a point
   (`Vector`/`Location`), in its own coordinates. A made part names them beside its frames,
@@ -491,6 +512,42 @@ means a driving dimension is a locked target (not a solver that moves components
   radius, with **Copy** (the number alone); a distance is also drawn as the dashed line with its value. It writes
   no file and adds no undo step, leaves the Dimensions display as it was, and needs no assembly: it measures
   whatever the viewport shows. Dimension, Measure and Mark up take turns: turning one on turns the others off.
+
+### Reference geometry
+
+The user adds the assembly's own **reference points, axes and planes** with the main toolbar's **Point**, **Axis**
+and **Plane** (also in Insert; `app/reference_tool.py`). Decided with Faraz on 2026-12-06 (Scratchpad mockup
+"Reference points, axes and planes"): reference geometry is the assembly's, in world coordinates, added directly
+(one undoable step, no agent, like a dimension), and always placed from a primary plane.
+
+- **Primary planes.** Top (XY, normal +Z), Front (XZ, normal −Y: the front view looks along +Y) and Right (YZ,
+  normal +X) are drawn at the origin, small (an eighth of the model's size, at least 10 mm half size) and dimmed,
+  behind the parts, each with its name (`assembly/references.py`). The app's viewport draws them; `render_view` and
+  `gusset.render` do not. `reference("top")` (`"ref:top"` in tools) names one in a dimension or constraint.
+- **The tools.** Each starts with a primary plane: hovering one lights it (the snap colour), a click picks it (the
+  pick colour). Where the click meets it is the new point's or axis's position on it, `at = (u, v)` in the plane's
+  own axes (Top: X, Y; Front: X, Z; Right: Y, Z), in whole millimetres; another click on that plane moves it. The
+  **Reference bar** shows the plane and the values: a **point** its position and offset off the plane; an **axis**
+  its position, offset and direction (Normal, or Along one of the plane's axes); a **plane** its offset along the
+  normal and a tilt about one of the plane's axes. The viewport previews the result (dashed, in the datum colour)
+  from the same math the kernel uses. **Add** (or Enter) writes it; the tool stays on for the next one, and Esc or
+  the bar's ✕ ends it. One tool at a time with Dimension, Measure and Mark up.
+- **assembly.py.** Under `# reference geometry: points, axes and planes placed from the primary planes`, before
+  the dimensions: `ASSEMBLY.plane("plane_1", "front", offset=45)`, `ASSEMBLY.axis("axis_1", "top", at=(40, 10))`,
+  `ASSEMBLY.point("point_1", "right", at=(60, 32), offset=10)` (`along=`, `tilt=`, `about=` where not the default).
+  Names `point_1`, `axis_1`, `plane_1`; `top`, `front` and `right` are the primary planes'. A joint never uses one:
+  joints connect components only.
+- **Use.** Drawn like a datum, in world coordinates, with its name on a tag, and listed in the model tree's
+  DIMENSIONS section (REFERENCE · PLANE, where it is placed). The Dimension tool picks a reference axis or point
+  near the cursor and a reference or primary plane where the cursor is on no part (or any of them from the tree);
+  dimensions and constraints measure to them (`reference("plane_1")`). A right-click on its tag or row: **Rename…**
+  (its dimensions and constraints follow) and **Delete** (with what measures to it); a click on its tag or row
+  selects it (the pick colour) and the Delete key deletes it, as for a dimension. The agent has
+  `add_reference(name, kind, on, at, offset, along, tilt, about)`; the whole-task diff lists references added,
+  removed or moved.
+- **Reference** (the view bar, Ctrl+Shift+R, remembered) shows or hides all reference geometry: the parts' datums,
+  the assembly's points, axes and planes and the primary planes. **Dimensions** shows or hides dimensions and
+  constraints. Turning on Point, Axis or Plane turns Reference on.
 
 `examples/swingarm` is a bent-tube swing arm with pivot, axle and centre-plane datums, a 420 ±0.5 mm
 pivot-to-axle dimension and the axle held parallel and coaxial; `examples/assembly_problems` fires
@@ -1514,8 +1571,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **A build shows in one pass.** The viewport shows a build with one call (`set_scene`): its bodies, joint glyphs,
   cosmetics and annotations are each drawn once and the view redrawn once (one call each redrew the swing arm four
   times, 0.8 s, and its first view took 1.5 s). The thread that reads a build's shapes also loads their finishes and
-  builds its weld beads' triangle meshes (`scene.prepare_scene`, kept by content in `app/cosmetics.py`), so the UI
-  thread only wraps them. Only short OCP calls go to threads in the app's process: OCP holds the GIL, so a long one
+  builds its threads' and weld beads' triangle meshes (`scene.prepare_scene`, kept by content in `app/cosmetics.py`),
+  so the UI thread only wraps them. Only short OCP calls go to threads in the app's process: OCP holds the GIL, so a long one
   (meshing a whole part) stalls the UI thread as much as running it there.
 
 ## Milestones

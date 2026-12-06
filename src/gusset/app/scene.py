@@ -58,6 +58,7 @@ class SceneItem:
     source: str = ""  # the part or component it is an instance of
     placement: gp_Trsf | None = None  # assembly placement; None = laid out by ``arrange``
     datums: dict[str, dict[str, Any]] = field(default_factory=dict)  # the source's datums (own coordinates)
+    threads: list[dict[str, Any]] = field(default_factory=list)  # cosmetic threads (gusset/threads.py; own coordinates)
 
     def __post_init__(self) -> None:
         self.source = self.source or self.name
@@ -133,7 +134,8 @@ def items_from_results(results: list[dict[str, Any]], assembly: dict[str, Any] |
             prov = by_name[src].get("provenance") or {}
             out.append(SceneItem(name=inst["name"], kind=by_name[src]["kind"], tag=prov.get("tag", "BOUGHT"),
                                  shape=shape(src), provenance=prov, source=src,
-                                 placement=from_list(inst["placement"]), datums=_datums(by_name[src])))
+                                 placement=from_list(inst["placement"]), datums=_datums(by_name[src]),
+                                 threads=list(by_name[src].get("threads") or [])))
     has_assembly = bool(assembly and assembly.get("ok"))
     for r in results:
         if r["name"] not in by_name or r["name"] in instanced:
@@ -142,20 +144,22 @@ def items_from_results(results: list[dict[str, Any]], assembly: dict[str, Any] |
             continue  # not in the assembly: listed in the tree, hidden from the assembly view
         prov = r.get("provenance") or {}
         out.append(SceneItem(name=r["name"], kind=r["kind"], tag=prov.get("tag", "BOUGHT"), shape=shape(r["name"]),
-                             provenance=prov, datums=_datums(r)))
+                             provenance=prov, datums=_datums(r), threads=list(r.get("threads") or [])))
     return out
 
 
 def prepare_scene(items: list[SceneItem], assembly: dict[str, Any] | None = None) -> None:
     """Do ahead, on the thread that read the shapes, what the viewer would otherwise do on the UI thread: load the
-    items' finishes and build the assembly's weld meshes (``cosmetics.prepare``). Short calls only: OCP holds the GIL,
-    so one long call here would stall the UI thread all the same."""
+    items' finishes and build their threads' and the assembly's weld beads' triangle meshes (``cosmetics``). Short
+    calls only: OCP holds the GIL, so one long call here would stall the UI thread all the same."""
     from . import cosmetics, look
 
     for item in items:
         try:
             look.finish(item.provenance)
-        except Exception:  # noqa: BLE001 - the viewer meets the same error and says so
+            for spec in item.threads:
+                cosmetics.thread_arrays(spec, item.provenance)
+        except Exception:  # noqa: BLE001 - only drawn: the viewer meets the same error and skips it
             continue
     if assembly and assembly.get("ok"):
         cosmetics.prepare(assembly.get("cosmetics"), {i.name: i.provenance for i in items})

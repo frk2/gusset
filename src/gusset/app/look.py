@@ -189,18 +189,60 @@ def studio(face: int = ENV_FACE):
 
 @functools.cache
 def environment_path() -> Path:
-    """The studio (``studio``) as an sRGB PNG in the work folder: what the view bakes its image-based lighting from."""
-    import numpy as np
-    from PySide6.QtGui import QImage
+    """The studio (``studio``) as an sRGB PNG: what the view bakes its image-based lighting from."""
 
-    lin = studio()
-    out = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
-    rgb = np.ascontiguousarray((out * 255 + 0.5).astype(np.uint8))
-    h, w = rgb.shape[:2]
-    path = _workdir() / "studio.png"
-    if not QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy().save(str(path)):
-        raise OSError(f"cannot write {path}")
+    def make(path: Path) -> None:
+        import numpy as np
+        from PySide6.QtGui import QImage
+
+        lin = studio()
+        out = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
+        rgb = np.ascontiguousarray((out * 255 + 0.5).astype(np.uint8))
+        h, w = rgb.shape[:2]
+        if not QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy().save(str(path), "PNG"):
+            raise OSError(f"cannot write {path}")
+
+    return _texture("studio", (make, studio, ENV_FLOOR, ENV_SKY, ENV_SIDE, ENV_FACE), make)
+
+
+def _texture(name: str, recipe: tuple, make) -> Path:
+    """A PNG that ``make(path)`` writes, kept in Gusset's cache folder under what it is made from (``recipe``: the
+    functions and numbers): a later start finds it and costs the UI thread nothing (making one imports numpy and
+    encodes a PNG: a sixth of a second as the window opened). Without a writable cache folder, the work folder."""
+    import hashlib
+
+    from ..catalog.images import cache_dir
+
+    digest = hashlib.sha256(repr(_recipe_key(recipe)).encode()).hexdigest()[:16]
+    folder = cache_dir() / "look"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        folder = _workdir()
+    path = folder / f"{name}-{digest}.png"
+    if path.is_file():
+        return path
+    tmp = path.with_name(f"{path.stem}-{os.getpid()}.part")
+    try:
+        make(tmp)
+        os.replace(tmp, path)  # whole or not at all: another Gusset may be reading it
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        path = _workdir() / f"{name}.png"
+        make(path)
     return path
+
+
+def _recipe_key(value: Any) -> Any:
+    """``value`` with each function replaced by its bytecode and constants: a change to how a texture is made is a
+    new texture."""
+    if callable(value) and hasattr(value, "__code__"):
+        value = value.__code__
+    if hasattr(value, "co_code"):
+        return (value.co_code, tuple(_recipe_key(c) for c in value.co_consts))
+    if isinstance(value, tuple):
+        return tuple(_recipe_key(v) for v in value)
+    return value
 
 
 @functools.cache
@@ -319,23 +361,26 @@ GROUND_GAP = 0.002  # below the lowest point, in multiples of the scene's diagon
 
 @functools.cache
 def ground_texture() -> Path:
-    """A radial alpha ramp (opaque centre, transparent rim) for the ground disc, as a PNG in the work folder."""
-    import numpy as np
-    from PySide6.QtGui import QImage
+    """A radial alpha ramp (opaque centre, transparent rim) for the ground disc, as a PNG."""
 
-    n = GROUND_TEXTURE
-    s = (np.arange(n) + 0.5) / n * 2 - 1
-    x, y = np.meshgrid(s, s)
-    r = np.sqrt(x * x + y * y)
-    t = np.clip((1.0 - r) / GROUND_RAMP, 0.0, 1.0)
-    alpha = t * t * (3 - 2 * t)  # smoothstep: no visible rim
-    rgba = np.empty((n, n, 4), dtype=np.uint8)
-    rgba[..., :3] = 255
-    rgba[..., 3] = (alpha * 255 + 0.5).astype(np.uint8)
-    path = _workdir() / "ground.png"
-    if not QImage(np.ascontiguousarray(rgba).data, n, n, 4 * n, QImage.Format.Format_RGBA8888).copy().save(str(path)):
-        raise OSError(f"cannot write {path}")
-    return path
+    def make(path: Path) -> None:
+        import numpy as np
+        from PySide6.QtGui import QImage
+
+        n = GROUND_TEXTURE
+        s = (np.arange(n) + 0.5) / n * 2 - 1
+        x, y = np.meshgrid(s, s)
+        r = np.sqrt(x * x + y * y)
+        t = np.clip((1.0 - r) / GROUND_RAMP, 0.0, 1.0)
+        alpha = t * t * (3 - 2 * t)  # smoothstep: no visible rim
+        rgba = np.empty((n, n, 4), dtype=np.uint8)
+        rgba[..., :3] = 255
+        rgba[..., 3] = (alpha * 255 + 0.5).astype(np.uint8)
+        image = QImage(np.ascontiguousarray(rgba).data, n, n, 4 * n, QImage.Format.Format_RGBA8888).copy()
+        if not image.save(str(path), "PNG"):
+            raise OSError(f"cannot write {path}")
+
+    return _texture("ground", (make, GROUND_TEXTURE, GROUND_RAMP), make)
 
 
 class Ground:

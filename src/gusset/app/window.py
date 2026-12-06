@@ -1425,11 +1425,12 @@ class MainWindow(QMainWindow):
     def _on_viewer_ready(self) -> None:
         core = self.viewer.core
         if core is not None:
-            core.set_glyphs_visible(self.glyph_button.isChecked())
-            core.set_cosmetics_visible(self.cosmetics_button.isChecked())
-            core.set_annotations_visible(self.annotations_button.isChecked())
+            core.set_glyphs_visible(self.glyph_button.isChecked(), redraw=False)
+            core.set_cosmetics_visible(self.cosmetics_button.isChecked(), redraw=False)
+            core.set_annotations_visible(self.annotations_button.isChecked(), redraw=False)
             core.annotations.primary_planes = True  # the app's viewport draws them, for Point, Axis and Plane
-            core.set_references_visible(self.references_button.isChecked())
+            core.set_references_visible(self.references_button.isChecked(), redraw=False)
+            self.viewer.update()  # one redraw for the four, at the next paint (each redrew the view as it opened)
         info = core.gl_info() if core else {}
         self.gl_label.setText(f"  {info.get('GLdevice', 'OpenGL')} · GL {info.get('GLversion', '?').split(' ')[0]}  ")
         self.gl_info = info

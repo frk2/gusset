@@ -49,7 +49,7 @@ from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_AsciiString
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCP.V3d import V3d_TypeOfOrientation, V3d_View, V3d_Viewer
-from PySide6.QtCore import QEasingCurve, QPoint, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QCoreApplication, QEasingCurve, QPoint, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QMouseEvent, QOpenGLContext, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
@@ -59,6 +59,7 @@ from . import look, motion
 from .diff_callouts import DiffCallouts
 from .scene import ACCENT, BODY_COLORS, HOVER, SceneItem, arrange, tag_group
 from .theme import CURRENT
+from .turns import next_turn
 
 VIEWS = {
     "iso": V3d_TypeOfOrientation.V3d_XposYnegZpos,
@@ -240,10 +241,15 @@ class ViewerCore:
         release_qt_gl()
         return self._context
 
-    def __init__(self, window_handle: int, scale: float = 1.0, show: bool = True):
+    @staticmethod
+    def make_driver() -> None:
+        """The OpenGL driver every view shares (loads OpenGL and connects to the display: most of a tenth of a second)."""
         if ViewerCore._driver is None:
             ViewerCore._display = Aspect_DisplayConnection()
             ViewerCore._driver = OpenGl_GraphicDriver(ViewerCore._display, True)
+
+    def __init__(self, window_handle: int, scale: float = 1.0, show: bool = True):
+        ViewerCore.make_driver()
         self._viewer = V3d_Viewer(ViewerCore._driver)
         self._view: V3d_View = self.viewer.CreateView()
         if sys.platform == "win32":
@@ -803,6 +809,9 @@ class ViewerCore:
         screws, and the bridged parts' new features (holes) on top in orange. None clears it."""
         from ..assembly.pose import from_list
 
+        if not spec and not self.ghosts:  # nothing shown, nothing to show (a project opening): no redraw
+            self.ghost_spec = spec
+            return
         for ais in self.ghosts:
             self.context.Remove(ais, False)
         self.ghosts = []
@@ -933,24 +942,27 @@ class ViewerCore:
         if redraw:
             self.redraw()
 
-    def set_annotations_visible(self, on: bool) -> None:
+    def set_annotations_visible(self, on: bool, redraw: bool = True) -> None:
         self.annotations.visible = bool(on)
         self._draw_annotations()
-        self.redraw()
+        if redraw:
+            self.redraw()
 
-    def set_references_visible(self, on: bool) -> None:
+    def set_references_visible(self, on: bool, redraw: bool = True) -> None:
         """Datums, the assembly's reference geometry and the primary planes (the view bar's Reference)."""
         self.annotations.references_visible = bool(on)
         self._draw_annotations()
-        self.redraw()
+        if redraw:
+            self.redraw()
 
     def _draw_annotations(self) -> None:
         self.annotations.draw(hidden=self.diff_spec is not None)
 
-    def set_glyphs_visible(self, on: bool) -> None:
+    def set_glyphs_visible(self, on: bool, redraw: bool = True) -> None:
         self.show_glyphs = on
         self._draw_glyphs()
-        self.redraw()
+        if redraw:
+            self.redraw()
 
     # -------------------------------------------------------------- cosmetics
     def set_cosmetics(self, specs: list[dict[str, Any]] | None, redraw: bool = True) -> None:
@@ -963,11 +975,12 @@ class ViewerCore:
         if redraw:
             self.redraw()
 
-    def set_cosmetics_visible(self, on: bool) -> None:
+    def set_cosmetics_visible(self, on: bool, redraw: bool = True) -> None:
         self.show_cosmetics = on
         self._draw_cosmetics()
         self._draw_diff_welds()
-        self.redraw()
+        if redraw:
+            self.redraw()
 
     def _diff_weld_placements(self, spec: dict, mode: str, before_trsf=None, after_trsf=None) -> None:
         """Use assembly placements for a task, or re-anchor to the drawn copy of one part."""
@@ -991,13 +1004,13 @@ class ViewerCore:
                 self.diff_welds.append((w, where, ghost))
 
     def _draw_diff_welds(self, box=None) -> None:
-        from .cosmetics import weld_presentations
-
         for ais in self.diff_weld_ais:
             self.context.Remove(ais, False)
         self.diff_weld_ais = []
-        if not self.show_cosmetics:
+        if not self.show_cosmetics or not self.diff_welds:
             return
+        from .cosmetics import weld_presentations  # numpy: only for something to draw
+
         for spec, where, ghost in self.diff_welds:
             try:
                 shown = weld_presentations(spec, spec["provenance"], spec["other_provenance"], zones=False,
@@ -1015,8 +1028,6 @@ class ViewerCore:
                 self.diff_weld_ais.append(ais)
 
     def _draw_cosmetics(self) -> None:
-        from .cosmetics import weld_presentations
-
         for _name, ais in self.cosmetic_ais:
             self.context.Remove(ais, False)
         self.cosmetic_ais = []
@@ -1034,6 +1045,10 @@ class ViewerCore:
             cached = self._cosmetic_cache.get(key) or []
             shown = cached[len(drawn)] if len(drawn) < len(cached) else None
             if shown is None:
+                # imported only for something to draw: it imports numpy (a tenth of a second on the UI thread as the
+                # window opened); a build's scene imported it on its own thread first (``scene.prepare_scene``)
+                from .cosmetics import weld_presentations
+
                 try:
                     shown = weld_presentations(spec, a.provenance, b.provenance)
                 except Exception:  # noqa: BLE001 - a mesh file gone or unreadable: draw the rest
@@ -1056,8 +1071,6 @@ class ViewerCore:
         its finish, while ``show_cosmetics`` and not in a diff; never on a flat pattern."""
         import json
 
-        from .cosmetics import thread_presentation
-
         for _name, ais in self.thread_ais:
             self.context.Remove(ais, False)
         self.thread_ais = []
@@ -1071,6 +1084,8 @@ class ViewerCore:
                 key = (name, json.dumps(spec, sort_keys=True), look.finish_name(item.provenance))
                 ais = self._thread_cache.get(key)
                 if ais is None:
+                    from .cosmetics import thread_presentation  # numpy: only for something to draw
+
                     try:
                         ais = thread_presentation(spec, item.provenance)
                     except Exception:  # noqa: BLE001 - a thread is only drawn: draw the rest
@@ -1526,6 +1541,9 @@ class ViewerCore:
         return out
 
 
+START_AFTER = 500  # ms after the viewport shows that its view starts if no paint started it first
+
+
 class OCCViewerWidget(QWidget):
     """Qt widget hosting a ``ViewerCore``. Emits ``selectionChanged`` with references."""
 
@@ -1543,6 +1561,11 @@ class OCCViewerWidget(QWidget):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
+        # OCCT draws into a native window of its own. Only its ancestors need one too: by default Qt also gave every
+        # sibling of the viewport and of each ancestor its own (the docks, toolbar, menu and status bars, the bars over
+        # the viewport), and as the window opened each one's resize and expose took 10-25 ms, a third of a second in
+        # all. Nothing overlaps the viewport, so they paint as ordinary widgets.
+        QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
         self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         self.setAttribute(Qt.WidgetAttribute.WA_PaintOnScreen)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
@@ -1550,6 +1573,8 @@ class OCCViewerWidget(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumSize(320, 240)
         self.core: ViewerCore | None = None
+        self._started = False  # the core showed its pending scene and the widget emitted ready
+        self._start_queued = False  # a step of starting the view waits for its turn (_start_core)
         self._pending: dict[str, Any] | None = None  # the scene to show once the view exists (set_scene's arguments)
         self._marking = False  # a pen line is being drawn (Mark up)
         self._press: QPoint | None = None
@@ -1563,18 +1588,53 @@ class OCCViewerWidget(QWidget):
         return None
 
     def ensure_core(self) -> ViewerCore:
+        """The view, made now if it is not there yet, with the scene it was given meanwhile shown."""
         if self.core is None:
-            self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF(),
-                                   show=not self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen))
+            self._make_core()
+        if not self._started:
+            self._started = True
             if self._pending is not None:
                 pending, self._pending = self._pending, None
                 self.core.set_scene(**pending)
             self.ready.emit()
         return self.core
 
+    def _make_core(self) -> None:
+        self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF(),
+                               show=not self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen))
+        self._started = False
+
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        self.ensure_core()
+        if self.core is None:
+            # The window goes on screen and paints first (the view starts at its first paint, or after START_AFTER
+            # without one). The OpenGL driver, the view (its OpenGL context) and its first frame (which bakes the
+            # studio's lighting) then each take a turn of the event loop of their own: all at once, with the panels,
+            # the window did not answer for most of a second as it opened. A call that needs the view makes it at once
+            # (``ensure_core``).
+            QTimer.singleShot(START_AFTER, self._queue_start)
+
+    def _queue_start(self) -> None:
+        if self.core is None and not self._start_queued:
+            self._start_queued = True
+            next_turn(self._start_core)
+
+    def _start_core(self) -> None:
+        """One step of starting the view per turn: the shared OpenGL driver, then the view, then its first frame."""
+        self._start_queued = False
+        if self.core is not None or not self.isVisible():
+            return
+        if ViewerCore._driver is None:
+            ViewerCore.make_driver()
+            self._queue_start()
+            return
+        self._make_core()
+        next_turn(self._first_frame)
+
+    def _first_frame(self) -> None:
+        if self.core is not None and not self._started:
+            self.core.redraw()
+            self.ensure_core()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.release()
@@ -1585,16 +1645,20 @@ class OCCViewerWidget(QWidget):
         if self.core is not None:
             self.core.close()
             self.core = None
+            self._started = False
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        if self.core is not None:
+        if self.core is None:
+            self._queue_start()  # the window is on screen: start the view
+        elif self._started:  # (the first frame draws in a turn of its own: _first_frame)
             self.core.redraw()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if self.core is not None:
             self.core.view.MustBeResized()
-            self.core.redraw()
+            if self._started:
+                self.core.redraw()
 
     # ----------------------------------------------------------------- camera
     def glide(self, change) -> None:

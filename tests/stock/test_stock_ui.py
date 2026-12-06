@@ -114,7 +114,8 @@ def test_window_refreshes_stale_stock_on_start_and_rebuilds(qtbot, maker_dir, se
     project = runtime.copy_example("catalog_demo", tmp_path)
     monkeypatch.setenv(http.ORIGIN_ENV, closed_port())  # held back until the project is open
     w = open_window(qtbot, project, count=6)
-    qtbot.waitUntil(lambda: not w.stock.running, timeout=30000)  # the start's attempt failed: offline
+    # the start's attempt (the makers due found on a thread) failed: offline
+    qtbot.waitUntil(lambda: bool(w.stock.last) and not w.stock.running, timeout=30000)
     assert w.stock.last["stock"]["oshcut"]["offline"]  # the status bar said so; the build's line followed it
     w.tree.setCurrentItem(w.tree.instance_rows["motor_bracket"])
     head = w.process_panel.header.text()
@@ -135,7 +136,7 @@ def test_window_refreshes_stale_stock_on_start_and_rebuilds(qtbot, maker_dir, se
     server.files["stock_oshcut"] = text.replace('{ t = 2.032, label = "0.08\\"",', '{ t = 2.0, label = "0.08\\"",')
     assert "oshcut" in w.stock.due()
     with qtbot.waitSignal(w.stock.finished, timeout=120000):
-        assert w.stock.start_due()
+        w.stock.start_due()  # oshcut is due: found on a thread, then refreshed in the background
         assert w.isEnabled()  # never blocks the window
     qtbot.waitUntil(lambda: "motor_bracket" in w.process_panel.stock_notes, timeout=60000)
     assert "is now 2 mm (was 2.032 mm)" in w.statusBar().currentMessage()

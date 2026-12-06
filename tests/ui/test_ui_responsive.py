@@ -119,3 +119,61 @@ def test_a_build_shows_in_one_pass_with_its_welds_meshed_off_the_ui_thread(qtbot
     # the rebuild left every part as it was (the same BREP bytes): the same shapes, so the same presentations
     assert all(core.ais[n] is a for n, a in bodies.items())
     w.close()
+
+
+def test_the_window_opens_in_steps(qtbot, demo_project, vendor_sandbox, monkeypatch):
+    """Opening the window froze it for most of a second on the user's GPU (0.95 s with the swing arm, 2026-12-06):
+    the Components panel read the OS keyring, the studio's lighting was made with numpy, the maker stock's age was
+    read, the OpenGL driver, view and first frame were made in one go, and every widget beside the viewport got a
+    native window of its own, each resized as the window mapped. Now the keyring and the stock are read on threads,
+    the view starts once the window shows, a step at a time, and only the viewport and its ancestors are native."""
+    from PySide6.QtWidgets import QApplication
+
+    from gusset.app import stock as app_stock
+    from gusset.app.window import MainWindow
+
+    threads: dict[str, set[str]] = {"keyring": set(), "stock": set()}
+    get = vendor_sandbox.get_password
+
+    def keyring_read(service, username):
+        threads["keyring"].add(threading.current_thread().name)
+        return get(service, username)
+
+    def due():
+        threads["stock"].add(threading.current_thread().name)
+        return []
+    monkeypatch.setattr(vendor_sandbox, "get_password", keyring_read)
+    monkeypatch.setattr(app_stock.StockRefresher, "due", staticmethod(due))
+    ready: list[bool] = []
+    w = MainWindow()
+    qtbot.addWidget(w)
+    w.viewer.ready.connect(lambda: ready.append(True))
+    w.show()
+    assert w.viewer.core is None  # the view starts after the window shows
+    qtbot.waitUntil(lambda: bool(ready), timeout=30000)
+    qtbot.waitUntil(lambda: bool(threads["keyring"]) and bool(threads["stock"]), timeout=30000)
+    main = threading.main_thread().name
+    assert main not in threads["keyring"] and main not in threads["stock"], threads
+    # McMaster's section shows what the keyring said once the read is back
+    sec = w.components.vendor_sections["mcmaster"]
+    qtbot.waitUntil(lambda: "API: not configured" in sec.api_status.text(), timeout=30000)
+    # native: the viewport and the widgets that hold it, nothing beside them
+    holders, widget = set(), w.viewer
+    while widget is not None:
+        holders.add(widget)
+        widget = widget.parentWidget()
+    assert w.viewer.internalWinId()
+    native = [x for x in QApplication.allWidgets() if x.window() is w and x.internalWinId() and x not in holders]
+    assert not native, [type(x).__name__ + ":" + x.objectName() for x in native]
+    # the model tree: rows and their text at once, the labels in the tree a moment later (after the first view)
+    w.open_project(demo_project)
+    qtbot.waitUntil(lambda: bool(w.tree.instance_rows) and bool(w.viewer.core.ais), timeout=60000)
+    row = w.tree.instance_rows["bracket"]
+    assert "bracket" in w.tree.instance_text("bracket")
+    qtbot.waitUntil(lambda: w.tree.itemWidget(row, 0) is w.tree.instance_labels["bracket"], timeout=10000)
+    w.tree.set_model(list(w.items.values()), w.assembly)
+    row = w.tree.instance_rows["bracket"]
+    assert w.tree.itemWidget(row, 0) is None and "bracket" in w.tree.instance_text("bracket")
+    qtbot.waitUntil(lambda: w.tree.itemWidget(row, 0) is w.tree.instance_labels["bracket"], timeout=10000)
+    assert row.sizeHint(0).height() > 20
+    w.close()

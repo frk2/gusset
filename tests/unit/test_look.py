@@ -150,3 +150,30 @@ def test_ground_texture_fades_out():
 def test_material_emission():
     m = look.material({"color": [0.5, 0.5, 0.5], "metallic": 0.0, "roughness": 0.9, "emission": 0.4})
     assert m.PBRMaterial().Emission().x() == pytest.approx(0.4)
+
+
+def test_textures_are_kept_in_the_cache_folder(tmp_path, monkeypatch):
+    """The studio and the ground's ramp are made once (numpy and a PNG: a sixth of a second on the UI thread as the
+    window opened) and kept in Gusset's cache folder under what they are made from: a later start reads the file."""
+    from PySide6.QtGui import QImage
+
+    monkeypatch.setenv("GUSSET_CACHE", str(tmp_path))
+    look.environment_path.cache_clear()
+    look.ground_texture.cache_clear()
+    try:
+        studio, ground = look.environment_path(), look.ground_texture()
+        assert studio.parent == ground.parent == tmp_path / "look"
+        assert not QImage(str(studio)).isNull() and not QImage(str(ground)).isNull()
+        made = {p: p.stat().st_mtime_ns for p in (studio, ground)}
+        look.environment_path.cache_clear()
+        look.ground_texture.cache_clear()
+        assert look.environment_path() == studio and look.ground_texture() == ground  # as a later start finds them
+        assert {p: p.stat().st_mtime_ns for p in (studio, ground)} == made  # read, not written again
+        assert sorted(p.name for p in (tmp_path / "look").iterdir()) == sorted([studio.name, ground.name])
+        # another studio (one of its numbers changed) is another file
+        monkeypatch.setattr(look, "ENV_SIDE", look.ENV_SIDE + 0.01)
+        look.environment_path.cache_clear()
+        assert look.environment_path() not in (studio, ground)
+    finally:
+        look.environment_path.cache_clear()
+        look.ground_texture.cache_clear()

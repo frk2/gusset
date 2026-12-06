@@ -374,6 +374,12 @@ class ViewerCore:
             return [self.items[name]]
         return [i for i in self.items.values() if i.source == name]
 
+    def _look_key(self, item: SceneItem) -> tuple:
+        """What a body's presentation shows besides its shape: a body keeps its presentation while this holds."""
+        spec = look.finish(item.provenance)
+        return (look.finish_name(item.provenance), float(spec.get("transparency") or 0.0), look.edge_color(spec),
+                item.flat, self.quality)
+
     def set_scene(self, items: list[SceneItem], joints: list[dict[str, Any]] | None = None,
                   cosmetics: list[dict[str, Any]] | None = None, annotations: dict[str, Any] | None = None,
                   fit: bool | list[str] = False) -> None:
@@ -390,20 +396,37 @@ class ViewerCore:
         """Show ``items`` with the scene's joint glyphs, cosmetics and annotations, and redraw once. ``fit``: fit the
         view to everything (True) or to the named items."""
         self.clear_highlight(redraw=False)
-        for ais in list(self.ais.values()) + self.overlays + list(self.glyphs.values()):
+        # a body whose shape is the one shown (``scene.read_shape``: same bytes) keeps its presentation as it is:
+        # building it again (meshing, presenting) is most of what showing a big model costs on the UI thread
+        kept: dict[str, AIS_Shape] = {}
+        if self.diff_spec is None:  # a diff restyles the bodies it shows: build them afresh
+            for item in items:
+                prev, ais = self.items.get(item.name), self.ais.get(item.name)
+                if (prev is not None and ais is not None and prev.shape is item.shape
+                        and self._look_key(prev) == self._look_key(item)):
+                    kept[item.name] = ais
+        self.context.ClearDetected(False)  # as when the bodies were removed: a new build starts unselected
+        self.context.ClearSelected(False)
+        for ais in [a for n, a in self.ais.items() if kept.get(n) is not a] + self.overlays + list(self.glyphs.values()):
             self.context.Remove(ais, False)
         self.items, self.ais, self.overlays, self.glyphs = {}, {}, [], {}
         arrange(items)
         for item in items:
-            ais = AIS_Shape(item.shape)
-            ais.SetLocalTransformation(item.trsf())
-            ais.SetMaterial(self._material(item.provenance))
-            spec = look.finish(item.provenance)
-            see_through = float(spec.get("transparency") or 0.0)
-            if see_through:
-                ais.SetTransparency(see_through)  # a mock part: not the real thing yet
-            look.body_edges(ais.Attributes(), spec, self.quality)
-            self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
+            ais = kept.get(item.name)
+            if ais is not None:
+                ais.SetLocalTransformation(item.trsf())
+                if not self.context.IsDisplayed(ais):
+                    self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
+            else:
+                ais = AIS_Shape(item.shape)
+                ais.SetLocalTransformation(item.trsf())
+                ais.SetMaterial(self._material(item.provenance))
+                spec = look.finish(item.provenance)
+                see_through = float(spec.get("transparency") or 0.0)
+                if see_through:
+                    ais.SetTransparency(see_through)  # a mock part: not the real thing yet
+                look.body_edges(ais.Attributes(), spec, self.quality)
+                self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
             self.items[item.name] = item
             self.ais[item.name] = ais
             if item.overlay is not None:

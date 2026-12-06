@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from OCP.gp import gp_Trsf, gp_Vec
@@ -36,6 +41,7 @@ BODY_COLORS = {
 ACCENT = CURRENT.select  # selected bodies, faces and edges
 HOVER = CURRENT.hover
 LAYOUT_GAP = 15.0
+SHAPE_CACHE_BYTES = 192 * 2**20  # BREP files' bytes whose shapes ``read_shape`` keeps (the newest always)
 
 
 def tag_group(tag: str) -> str:
@@ -73,6 +79,39 @@ class SceneItem:
         t = gp_Trsf()
         t.SetTranslation(gp_Vec(*self.offset))
         return t
+
+
+_shapes: OrderedDict[str, tuple[TopoDS_Shape, int]] = OrderedDict()  # content hash -> (shape, file size)
+_shapes_lock = threading.Lock()
+
+
+def read_shape(path: str | Path) -> TopoDS_Shape:
+    """A BREP file's shape: the same object for the same bytes. A rebuild that leaves a part as it was, or a task's
+    sandbox copy of it, then gives the viewer the shape it shows already, which it keeps showing as it is
+    (``ViewerCore.set_items``) instead of reading, meshing and presenting it again: a big component took a quarter
+    of a second to read, with the GIL held. Any thread."""
+    from ..geometry import read_brep
+
+    path = Path(path)
+    before = os.stat(path)
+    data = path.read_bytes()
+    key = hashlib.blake2b(data, digest_size=20).hexdigest()
+    with _shapes_lock:
+        hit = _shapes.get(key)
+        if hit is not None:
+            _shapes.move_to_end(key)
+            return hit[0]
+    shape = read_brep(path)
+    after = os.stat(path)
+    if (before.st_ino, before.st_mtime_ns, before.st_size) != (after.st_ino, after.st_mtime_ns, after.st_size):
+        return shape  # replaced while it was read: not known to be those bytes
+    with _shapes_lock:
+        _shapes[key] = (shape, len(data))
+        total = sum(size for _shape, size in _shapes.values())
+        while total > SHAPE_CACHE_BYTES and len(_shapes) > 1:
+            _key, (_shape, size) = _shapes.popitem(last=False)
+            total -= size
+    return shape
 
 
 def arrange(items: list[SceneItem]) -> None:
@@ -113,14 +152,13 @@ def items_from_results(results: list[dict[str, Any]], assembly: dict[str, Any] |
     their source's shape). With a solved assembly, ``loose`` says which of those to show: all
     (True), none (None/False) or the named ones; without one, every part is shown."""
     from ..assembly.pose import from_list
-    from ..geometry import read_brep
 
     by_name = {r["name"]: r for r in results if r.get("ok") and r.get("brep")}
     shapes: dict[str, TopoDS_Shape] = {}
 
     def shape(name: str) -> TopoDS_Shape:
         if name not in shapes:
-            shapes[name] = read_brep(by_name[name]["brep"])
+            shapes[name] = read_shape(by_name[name]["brep"])
         return shapes[name]
 
     out = []
@@ -171,12 +209,10 @@ def _datums(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def flat_variant(item: SceneItem, result: dict[str, Any]) -> SceneItem:
     """The flat-pattern view of a sheet metal part (its blank and bend lines), or the item itself."""
-    from ..geometry import read_brep
-
     flat = result.get("flat") or {}
     if not flat.get("brep"):
         return item
-    overlay = read_brep(flat["bend_lines"]) if flat.get("bend_lines") else None
-    return SceneItem(name=item.name, kind=item.kind, tag=item.tag, shape=read_brep(flat["brep"]),
+    overlay = read_shape(flat["bend_lines"]) if flat.get("bend_lines") else None
+    return SceneItem(name=item.name, kind=item.kind, tag=item.tag, shape=read_shape(flat["brep"]),
                      provenance=item.provenance, flat=True, overlay=overlay, source=item.source,
                      placement=item.placement)

@@ -94,10 +94,12 @@ def test_a_build_shows_in_one_pass_with_its_welds_meshed_off_the_ui_thread(qtbot
     assert meshed and threading.main_thread().name not in meshed, meshed  # built ahead, on the thread that read the shapes
     # the build again (a task's sandbox or the project rebuilt): one pass, one redraw
     core.set_glyphs_visible(True)
+    bodies = dict(core.ais)
     calls.clear()
     w.controller.resultsReady.emit(w.controller._last_event[w.controller.shown_source])
     assert calls == {"redraw": 1, "_draw_glyphs": 1, "_draw_cosmetics": 1, "_draw_annotations": 1}, calls
     assert len(core.cosmetic_ais) == 3 and core.glyphs
+    assert all(core.ais[n] is a for n, a in bodies.items()), "a body that did not change keeps its presentation"
     # a fresh build with nothing kept: its weld beads are meshed off the UI thread before the view shows them
     meshed.clear()
     cosmetics._built.clear()
@@ -107,4 +109,6 @@ def test_a_build_shows_in_one_pass_with_its_welds_meshed_off_the_ui_thread(qtbot
     w.controller.regen_async()
     qtbot.waitUntil(lambda: bool(shown), timeout=60000)
     assert shown[0] == 3 and meshed and threading.main_thread().name not in meshed, (shown, meshed)
+    # the rebuild left every part as it was (the same BREP bytes): the same shapes, so the same presentations
+    assert all(core.ais[n] is a for n, a in bodies.items())
     w.close()

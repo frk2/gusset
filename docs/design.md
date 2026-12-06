@@ -1511,6 +1511,14 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   corresponding CLI setting alone. Changing a choice applies on the next turn
   without clearing the chat. An effort that the new model does not support resets
   to Default. If the CLI does not report choices, the agent still runs with its defaults.
+- **The UI thread never waits for an agent's work.** Agent tool calls run on the control server's threads and
+  slow task work (building a task's sandbox, proposing, wrapping up a turn, applying) on the thread pool, holding the
+  task manager's lock for seconds on a big project. The UI thread takes no lock that work holds: a turn's start and a
+  built sandbox take none, a new task waits only while the project's files change, and recording a turn's session
+  and saving marked-up feedback go to the pool. Otherwise the window stops answering (Linux desktops then say
+  Gusset is not responding: a 4.75 s freeze each time a task agent started on a welded swing arm, 2026-12-06).
+  `GUSSET_STALL_LOG=<file>` logs each time the UI thread stalls longer than `GUSSET_STALL_MS` (500 ms), with
+  its stack (`app/stall.py`), for a report of the app not responding.
 
 ## Milestones
 

@@ -1460,7 +1460,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   first checks that no file the task touches changed in the project since it opened. It then writes the
   staged files as one history step (`kind="task"`, titled `T-n: <title>`), rebuilds, and rolls back if
   something that built in the sandbox fails in the project. It copies the task's exports to `exports/`
-  and removes the sandbox. A successful Approve closes the task conversation and returns to Tasks. A failed
+  and removes the sandbox. A successful Approve closes the task conversation and returns to the main agent's
+  conversation (the user asked for this, 2026-12-06; it returned to Tasks before). A failed
   Approve leaves it open. Undo and redo of that step mark the task Undone and Applied again
   (`sync_history`). **Reject** removes the sandbox, and the project is unchanged.
 - **Markup** (`app/markup.py`). Mark up is a pen in the viewport itself: no dialog and no frozen copy of the view.

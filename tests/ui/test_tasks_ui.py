@@ -120,12 +120,12 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     assert w.agent.current == "T-1" and not w.agent_dock.visibleRegion().isEmpty()
     capture_window(w, w.viewer, evidence_dir / "task-rev2.png")
 
-    # 3. approve: one history step, the preview and task conversation close, Tasks opens on the Applied task
+    # 3. approve: one history step, the preview and task conversation close, the Agent tab shows the main agent
     qtbot.mouseClick(review_buttons(w.agent)["approve"], Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: task(w)["status"] == "applied", timeout=60000)
     qtbot.waitUntil(lambda: not w.controller.previewing and not w.task_banner.isVisible(), timeout=10000)
-    qtbot.waitUntil(lambda: w.agent.current == "" and not w.tasks_dock.visibleRegion().isEmpty(), timeout=5000)
-    assert w.tasks_dock.windowTitle() == "Tasks" and w.agent_dock.visibleRegion().isEmpty()
+    qtbot.waitUntil(lambda: w.agent.current == "" and not w.agent_dock.visibleRegion().isEmpty(), timeout=5000)
+    assert w.tasks_dock.visibleRegion().isEmpty() and not w.agent.review_bar.isVisible()
     assert "sm.hole(12.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text()
     steps = w.controller.service.history.steps()
     assert steps[-1]["title"] == "T-1: Bigger cable hole in the bracket" and steps[-1]["kind"] == "task"

@@ -2697,10 +2697,11 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(msg, 8000)
 
     def _on_task_approved(self, result: dict[str, Any]) -> None:
+        """A successful Approve closes the task's conversation: the Agent tab shows the main agent's again."""
         if self.agent.current == result["task"]:
             self.agent.show_conversation("")
-            self.tasks_dock.show()
-            self.tasks_dock.raise_()
+            self.agent_dock.show()
+            self.agent_dock.raise_()
 
     def task_action(self, action: str, task_id: str) -> None:
         """Handle an action from the chat card or Tasks (taskdiff, revert and the review actions)."""

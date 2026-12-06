@@ -6,7 +6,7 @@ renames or removes it, and Edit value is a shortcut to the agent."""
 import shutil
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QMenu
 
 from gusset.app.capture import capture_window
@@ -278,6 +278,11 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
     assert w.act_dimension.isChecked() and core.dimension_mode
     assert w.annotations_button.isChecked() and core.annotations.visible
     assert _hint(w)
+    # the bar took room: wait until the viewport has its new size (on Windows its native window resizes a beat later;
+    # a hover before that is measured against the old view)
+    qtbot.waitUntil(lambda: tuple(core.window.Size()) == w.viewer._px(QPoint(w.viewer.width(), w.viewer.height())),
+                    timeout=5000)
+    qtbot.wait(200)
     height = w.viewer.height()
     capture_window(w, w.viewer, evidence_dir / "flow-1-tool-on.png")
 
@@ -286,6 +291,8 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
     assert core.snapper.layer.drawn[:2] == ["hover-outline", "hover:face"]
     capture_window(w, w.viewer, evidence_dir / "flow-2-hover-face.png")
     hover = core.snapper.hover
+    qtbot.mouseMove(w.viewer, pt)
+    assert core.snapper.hover == hover  # the same pixel snaps to the same thing
     _click(qtbot, w, pt)
     assert [p["topology"] for p in core.snapper.picks] == ["face"] and "pick a second" in w.dimension_bar.label.text()
     assert core.snapper.picks[0]["index"] == hover["index"]

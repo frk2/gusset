@@ -55,8 +55,9 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
     assert [label.text() for label in labels if label.text()] == ["GUSSET"]
     assert any(label.pixmap() and not label.pixmap().isNull() for label in labels)
     assert [a.iconText() for a in bar.actions() if not a.isSeparator() and a.text()] == [
-        "Open", "New project", "Regenerate", "Undo", "Redo",
+        "Open", "New project", "Regenerate", "Undo", "Redo", "Dimension",
     ]
+    assert w.act_dimension.isCheckable() and w.act_dimension in w.menuBar().actions()[2].menu().actions()
     assert not any(w.tree.topLevelItem(i).text(0).startswith("HISTORY") for i in range(w.tree.topLevelItemCount()))
     assert not w.controller.tasks.tasks()
 
@@ -89,6 +90,14 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
     redo.click()
     qtbot.waitUntil(undo.isEnabled, timeout=30000)
     assert part.read_bytes() == after and not redo.isEnabled()
+
+    # D turns the Dimension tool on and off (the window active, the viewport focused, as on a desktop)
+    qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
+    w.viewer.setFocus()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_D)
+    assert w.act_dimension.isChecked() and w.viewer.core.dimension_mode and w.dimension_bar.isVisible()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_D)
+    assert not w.act_dimension.isChecked() and not w.viewer.core.dimension_mode and not w.dimension_bar.isVisible()
 
 
 def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli, evidence_dir):

@@ -99,6 +99,8 @@ QToolButton#agentModelButton:hover, QToolButton#agentModelButton:checked { color
 QFrame#inputBox QComboBox:disabled { color: $disabled; }
 QToolButton#chip { border: 1px solid $accent; color: $accent; background: $accent_tint; border-radius: 9px;
                    padding: 1px 8px; font-size: 11px; }
+QToolButton#markupPill { border: 1px solid $accent; color: $on_accent; background: $accent; border-radius: 9px;
+                         padding: 1px 8px; font-size: 11px; font-weight: 600; }
 QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: $surface; border-radius: 6px;
                          padding: 3px 14px; font-weight: 600; }
 QPushButton#taskReviewButton { border: 1px solid $border; border-radius: ${radius}px; padding: 3px 7px;
@@ -226,9 +228,10 @@ class MainWindow(QMainWindow):
         self.task_sessions: dict[str, AgentSession] = {}  # each task's agent, by task id
         self._task_queue: dict[str, list[tuple[str, str]]] = {}  # turns waiting for a task's agent: message, request
         self._wrapping: set[str] = set()  # task agents whose ended turn Gusset is still proposing
-        self._preparing: set[str] = set()  # marks being saved before they go to a task (or "": the main agent)
+        self._preparing: set[str] = set()  # Mark up regions being saved before they go to a task (or "": the main agent)
         self._dispatch_message = ""  # the user's message of the dispatcher's turn (a task it starts gets it)
         self._dispatch_shown: tuple[str, list[dict[str, Any]]] = ("", [])
+        self._dispatch_markup: list[str] = []  # the Mark up regions sent with it, by number
         self.items: dict[str, dict[str, Any]] = {}
         self.scene_items: list = []
         self.flat_view: set[str] = set()
@@ -2319,7 +2322,11 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ agent
     def send_message(self, text: str) -> None:
         """The message box: to the shown task's agent, or to the main agent (the dispatcher), which answers or
-        hands the request to a task agent."""
+        hands the request to a task agent. While Mark up has regions, Send sends them with the message."""
+        if self.markup_active() and self.viewer.core.markup.marks:
+            self.send_markup(text)
+            return
+        self._dispatch_markup = []
         refs = list(self.controller.selection)
         tasks = self.controller.tasks
         tid = self.agent.current
@@ -2406,7 +2413,8 @@ class MainWindow(QMainWindow):
         message = (compose_task_start if kind == "start" else compose_task_message)(self._dispatch_message, text, task)
         self.agent.show_task(task)
         self.controller.turn_selection[tid] = list(refs)
-        self.agent.add_entry("user", shown, conv=tid, refs=refs, **{"from": "You, via the main agent"})
+        self.agent.add_entry("user", shown, conv=tid, refs=refs, markup=self._dispatch_markup,
+                             **{"from": "You, via the main agent"})
         if text:
             self.agent.add_entry("info", f"Main agent: {text}", conv=tid)
         self._task_queue.setdefault(tid, []).append((message, shown or task["title"]))
@@ -2812,15 +2820,14 @@ class MainWindow(QMainWindow):
             bar.addSeparator()
         from .markup import MarkupBar
 
-        self.markup_bar = MarkupBar()  # Mark up's note, Undo, Clear, Cancel and Send, while the highlighter is on
+        self.markup_bar = MarkupBar()  # Mark up's hint, Undo, Clear and Cancel, while the pen is on
         self.markup_bar.hide()
-        self.markup_task: str | None = None  # the task Mark up's strokes go to (None: a new request)
         viewport = self.viewer.parentWidget().layout()
         viewport.insertWidget(viewport.indexOf(self.viewer), self.markup_bar)  # just above the viewport
         self.act_markup = QAction(action_icon("markup"), "Mark up", self, checkable=True, shortcut=QKeySequence("M"))
         self.act_markup.setObjectName("markup")
-        self.act_markup.setToolTip("Highlight what you mean on the model, right in the view, and ask the agent (on an "
-                                   "open task: request changes) (M; Esc leaves)")
+        self.act_markup.setToolTip("Draw on the model, right in the view, then say what to change in the agent chat "
+                                   "(on an open task's conversation: request changes) (M; Esc leaves)")
         self.act_markup.toggled.connect(lambda on: self.mark_up() if on else self.cancel_markup())
         bar.addAction(self.act_markup)
         self.markup_button = bar.widgetForAction(self.act_markup)
@@ -2832,8 +2839,10 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_versions)
         self.versions_button = bar.widgetForAction(self.act_versions)
         self.versions_button.setObjectName("versionsButton")
-        self.markup_bar.sendRequested.connect(self.send_markup)
         self.markup_bar.cancelled.connect(self.cancel_markup)
+        self.agent.markupRemoved.connect(self.cancel_markup)
+        self.agent.conversationChanged.connect(lambda _c: self.markup_active() and self.markup_bar.set_target(
+            self.markup_target()))
         self.markup_bar.undoRequested.connect(self.viewer.markup_undo)
         self.markup_bar.clearRequested.connect(self.viewer.markup_clear)
         self.viewer.markupChanged.connect(self._on_markup_changed)
@@ -2845,10 +2854,17 @@ class MainWindow(QMainWindow):
     def markup_active(self) -> bool:
         return self.viewer.core is not None and self.viewer.core.markup_mode
 
+    def markup_target(self) -> str | None:
+        """The task Mark up's regions go to: the open task whose conversation the chat shows (None: the main agent, as
+        a new request)."""
+        tasks = self.controller.tasks
+        tid = self.agent.current
+        return tid if tid and tasks is not None and tasks.is_open(tid) else None
+
     def mark_up(self, task_id: str | None = None) -> bool:
-        """Mark up: the highlighter in the viewport. Strokes are drawn over the live view; Send (the Markup bar) sends
-        them with the note to the agent: as changes to ``task_id`` (or the open task), or as a new request. Returns
-        whether the highlighter is on."""
+        """Mark up: the pen in the viewport. Regions are drawn over the live view and named by a pill in the agent
+        chat; its Send sends them with the message: to ``task_id`` (or the open task), whose conversation it shows, or
+        to the main agent as a new request. Returns whether the pen is on."""
         task_id = task_id or self.shortcut_task()
         if self.viewer.core is None or (self.task_session(task_id) if task_id else self.session).busy:
             self._check_markup(False)
@@ -2860,10 +2876,13 @@ class MainWindow(QMainWindow):
                 act.setChecked(False)
         if self.markup_active():
             self.viewer.markup_clear()  # marking for another target (a report picture, another task)
-        self.markup_task = task_id
+        if task_id and self.agent.current != task_id:
+            self.open_conversation(task_id)  # the chat that sends the regions is the task's
         self._check_markup(True)
         self.viewer.set_markup_mode(True)
-        self.markup_bar.start(task_id)
+        self.markup_bar.start(self.markup_target())
+        self.agent.set_markup([])
+        self.agent.input.setFocus(Qt.FocusReason.OtherFocusReason)
         return True
 
     def _check_markup(self, on: bool) -> None:
@@ -2873,34 +2892,34 @@ class MainWindow(QMainWindow):
 
     def _on_markup_changed(self) -> None:
         core = self.viewer.core
-        self.markup_bar.set_count(len(core.markup.marks) if core is not None and core.markup_mode else 0)
+        on = core is not None and core.markup_mode
+        self.markup_bar.set_count(len(core.markup.marks) if on else 0)
+        self.agent.set_markup(core.markup.labels() if on else [])
 
     def cancel_markup(self) -> None:
-        """Leave Mark up: the strokes go, the view can move again."""
+        """Leave Mark up: the regions and the chat's pill go, the view can move again."""
         self._check_markup(False)
         self.markup_bar.hide()
-        self.markup_task = None
+        self.agent.set_markup([])
         if self.markup_active():
             self.viewer.set_markup_mode(False)
 
-    def send_markup(self) -> dict[str, Any] | None:
-        """Send: find what lies under each stroke in this view, render the view with the strokes for the agent's
-        picture, leave Mark up, and send the note and the marks (once saved, on the pool). Returns the note, marks and
-        picture being sent (None when nothing was)."""
+    def send_markup(self, note: str = "") -> dict[str, Any] | None:
+        """The chat's Send while Mark up has regions: find what lies under each line (and inside each loop) in this
+        view, render the view with the regions for the agent's picture, leave Mark up, and send the message and the
+        regions (once saved, on the pool) to the task whose conversation is shown, or to the main agent as a new
+        request. Returns the message, regions and picture being sent (None when nothing was)."""
         from .markup import sample_points
 
         core = self.viewer.core
-        if not self.markup_active():
+        if not self.markup_active() or not core.markup.marks:
             return None
-        task_id = self.markup_task
-        marks = [dict(m) for m in core.markup.marks]
-        note = self.markup_bar.note.text().strip()
-        if not marks and not note:
-            self.markup_bar.set_count(0, "Highlight the model or write a note")
-            return None
+        task_id = self.markup_target()
         if (self.task_session(task_id) if task_id else self.session).busy:
-            self.statusBar().showMessage("The agent is working; send your marks when its turn ends", 6000)
+            self.agent.input.setPlainText(note)  # kept for when the turn ends
+            self.statusBar().showMessage("The agent is working; send your regions when its turn ends", 6000)
             return None
+        marks = [dict(m) for m in core.markup.marks]
         for m in marks:
             m["refs"] = core.pick_refs(sample_points(m))
         png, _ratio = self.viewer.frame_png()
@@ -2928,26 +2947,26 @@ class MainWindow(QMainWindow):
                 return
             self._send_feedback(task_id, note, marks, data, feedback)
 
-        self.controller.run_async(save, busy="Saving your marks…", on_done=saved)
+        self.controller.run_async(save, busy="Saving your regions…", on_done=saved)
         return data
 
     def _send_feedback(self, task_id: str | None, note: str, marks: list[dict[str, Any]], data: dict[str, Any],
                        feedback: dict[str, Any] | None) -> None:
-        """The marks are saved (``request_changes``): send them to the task's agent, or to the main agent."""
+        """The regions are saved (``request_changes``): send them to the task's agent, or to the main agent."""
+        from .agent_panel import markup_label
+
         task = self._task(task_id) if task_id else None
         message = compose_feedback(feedback or data, task)
-        shown = (f"Changes requested on {task_id}" if task_id else "Marked up the view") + (f": {note}" if note else "")
-        letters = ", ".join(m["label"] for m in marks)
-        entry = shown + (f"\n[marks] {letters}" if letters else "")
+        regions = [m["label"] for m in marks]
+        shown = note or (f"Changes requested on {task_id}" if task_id else "Look at the regions I marked")
         if task is not None:
-            self.open_conversation(task["id"])
-            self.agent.add_entry("user", entry, conv=task["id"])
+            self.agent.add_entry("user", shown, conv=task["id"], markup=regions)
             self._refresh_tasks(select=task["id"])
-            self._send_task(task["id"], message, note or shown)
+            self._send_task(task["id"], message, note or f"{shown}: {markup_label(regions)}")
         else:
             self.agent.show_conversation("")
-            self.agent.add_entry("user", entry, conv="")
-            self._dispatch_message, self._dispatch_shown = message, (entry, [])
+            self.agent.add_entry("user", shown, conv="", markup=regions)
+            self._dispatch_message, self._dispatch_shown, self._dispatch_markup = message, (shown, []), regions
             self._send(message, note or shown)
 
     # ------------------------------------------------------------------ diff
@@ -3127,7 +3146,7 @@ class MainWindow(QMainWindow):
 
     def exit_diff(self) -> None:
         if self.markup_active():
-            self.cancel_markup()  # the strokes marked the diff's view
+            self.cancel_markup()  # the marks marked the diff's view
         core = self.viewer.core
         self.diff = None
         self.diff_bar.hide()

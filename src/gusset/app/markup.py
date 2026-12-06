@@ -1,23 +1,23 @@
-"""Mark up: a highlighter that draws freehand in the live viewport.
+"""Mark up: a pen that draws freehand in the live viewport.
 
-Mark up (the main toolbar, the diff bar) turns the viewport's left drag into a highlighter. OCCT
-draws each stroke itself in its 2D overlay layer, over the model as it is shown (Qt cannot paint over the OCCT
-window; the diff's callouts are drawn the same way). Each stroke is a mark, lettered A, B, … The view holds still
-once there is a stroke, so the strokes stay over what they mark. Send picks what lies under each stroke in that same
-view (``ViewerCore.pick_refs``), renders the view with the strokes for the agent's picture, and clears them.
+Mark up (the main toolbar, the diff bar) turns the viewport's left drag into a pen: a thin line of
+solid ink with round ends. OCCT draws each line itself in its 2D overlay layer, over the model as it is shown (Qt
+cannot paint over the OCCT window; the diff's callouts are drawn the same way). Each line is a region, numbered 1, 2, …
+in drawing order. A line that closes on itself is a loop, drawn around what it marks. The view holds still once there
+is a region, so the regions stay over what they mark. A pill in the agent chat names the regions; the chat's Send
+picks what lies under each line, and inside each loop, in that same view (``ViewerCore.pick_refs``), renders the view
+with the regions for the agent's picture, and clears them.
 """
 
 from __future__ import annotations
 
 import math
-import string
 from itertools import pairwise
 from typing import Any
 
 from OCP.Aspect import Aspect_IS_SOLID, Aspect_TOTP_LEFT_UPPER
 from OCP.gp import gp_Pnt
 from OCP.Graphic3d import (
-    Graphic3d_AlphaMode_Blend,
     Graphic3d_ArrayOfTriangles,
     Graphic3d_AspectFillArea3d,
     Graphic3d_AspectText3d,
@@ -32,20 +32,78 @@ from OCP.Graphic3d import (
     Graphic3d_ZLayerId_TopOSD,
 )
 from OCP.Quantity import Quantity_ColorRGBA
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QToolButton, QWidget
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QWidget
 
 from .diff_callouts import FONT, _ink
-from .theme import ACCENT, ACCENT_TINT, HIGHLIGHTER, HIGHLIGHTER_ALPHA, HIGHLIGHTER_TEXT, MUTE, ON_ACCENT
+from .theme import ACCENT, ACCENT_TINT, MUTE, PEN, PEN_TEXT
 
-WIDTH = 16.0  # the highlighter's width in logical pixels
-MIN_STEP = 2.0  # a stroke keeps a point once the cursor moved this far (logical pixels)
+WIDTH = 3.0  # the pen's line in logical pixels
+MIN_STEP = 2.0  # a line keeps a point once the cursor moved this far (logical pixels)
 MIN_LENGTH = 6.0  # a shorter drag is a slip, not a mark (logical pixels)
+LOOP_SIZE = 20.0  # a loop is at least this big across (logical pixels)
+LOOP_GAP = 16.0  # a line that ends this near an early point of itself is closed (logical pixels), or within a fifth
+#                  of its size, whichever is more
+INSIDE_PICKS = 150  # at most about this many pixels picked inside a loop
+
+
+def _bounds(points) -> tuple[float, float, float, float]:
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _area(points) -> float:
+    """The shoelace area of the polygon through ``points`` (closed back to the first)."""
+    return abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in pairwise([*points, points[0]]))) / 2
+
+
+def is_loop(points, scale: float = 1.0) -> bool:
+    """A line drawn around something: it is big enough both ways, ends near where it started (or crosses back over its
+    first fifth), and encloses an area rather than going there and back."""
+    if len(points) < 4:
+        return False
+    x0, y0, x1, y1 = _bounds(points)
+    size = math.hypot(x1 - x0, y1 - y0)
+    if size < LOOP_SIZE * scale or min(x1 - x0, y1 - y0) < LOOP_SIZE * scale / 2:  # too small, or a line
+        return False
+    ex, ey = points[-1]
+    head = points[:max(2, len(points) // 5)]
+    gap = min(math.hypot(ex - x, ey - y) for x, y in head)
+    if gap > max(LOOP_GAP * scale, size / 5):
+        return False
+    return _area(points) >= 0.2 * (x1 - x0) * (y1 - y0)
+
+
+def _inside(x: float, y: float, poly) -> bool:
+    """Even-odd: (x, y) is inside the polygon ``poly`` (closed back to the first point)."""
+    hit = False
+    for (x0, y0), (x1, y1) in pairwise([*poly, poly[0]]):
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            hit = not hit
+    return hit
+
+
+def inside_points(points, step: float = 10.0) -> list[tuple[int, int]]:
+    """Pixels inside a loop (physical pixels of the view), nearest its middle first: what it is drawn around. At most
+    about ``INSIDE_PICKS`` of them, on a grid at least ``step`` apart."""
+    x0, y0, x1, y1 = _bounds(points)
+    step = max(step, math.sqrt(max(_area(points), 1.0) / INSIDE_PICKS))
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    grid = []
+    nx, ny = int((x1 - x0) / 2 / step), int((y1 - y0) / 2 / step)
+    for i in range(-nx, nx + 1):
+        for j in range(-ny, ny + 1):
+            x, y = cx + i * step, cy + j * step
+            if _inside(x, y, points):
+                grid.append((round(x), round(y)))
+    grid.sort(key=lambda p: math.hypot(p[0] - cx, p[1] - cy))
+    return grid
 
 
 def sample_points(mark: dict[str, Any], step: float = 10.0) -> list[tuple[int, int]]:
-    """Pixels to pick for a mark (physical pixels of the view): along its stroke, every ``step`` pixels, starting
-    where it starts."""
+    """Pixels to pick for a mark (physical pixels of the view): inside it first when it is a loop, then along its
+    line, every ``step`` pixels, starting where it starts."""
     out: list[tuple[int, int]] = []
     last = None
     for x, y in mark["points"]:
@@ -55,11 +113,13 @@ def sample_points(mark: dict[str, Any], step: float = 10.0) -> list[tuple[int, i
     end = mark["points"][-1]
     if out and math.hypot(end[0] - out[-1][0], end[1] - out[-1][1]) >= step / 2:
         out.append((round(end[0]), round(end[1])))
+    if mark.get("kind") == "loop":
+        out = inside_points([tuple(p) for p in mark["points"]], step) + out
     return out
 
 
 def smooth(points: list[tuple[float, float]], passes: int = 2) -> list[tuple[float, float]]:
-    """Chaikin's corner cutting: the hand's jitter rounded off, the stroke's ends kept."""
+    """Chaikin's corner cutting: the hand's jitter rounded off, the line's ends kept."""
     for _ in range(passes):
         if len(points) < 3:
             return points
@@ -72,36 +132,28 @@ def smooth(points: list[tuple[float, float]], passes: int = 2) -> list[tuple[flo
     return points
 
 
+def _disc(x: float, y: float, r: float, n: int) -> list[tuple[tuple[float, float], ...]]:
+    ring = [(x + r * math.cos(2 * math.pi * a / n), y + r * math.sin(2 * math.pi * a / n)) for a in range(n)]
+    return [((x, y), p, q) for p, q in pairwise([*ring, ring[0]])]
+
+
 def stroke_triangles(points: list[tuple[float, float]], half: float) -> list[tuple[tuple[float, float], ...]]:
-    """A stroke of width ``2 * half`` along ``points`` as triangles, one band with mitred joins: neighbouring
-    quads share their edge, so the see-through ink is laid once (no darker beads at the joins)."""
+    """A pen line of width ``2 * half`` along ``points`` as triangles: a band per segment and a disc at every point,
+    so the ends are round and a turn keeps the line's width however sharp (the ink is solid, so where they overlap
+    does not show)."""
     pts = [points[0]]
     for p in points[1:]:
         if math.hypot(p[0] - pts[-1][0], p[1] - pts[-1][1]) > 0.5:
             pts.append(p)
-    if len(pts) == 1:  # a dot: a square of the highlighter's width
-        x, y = pts[0]
-        a, b, c, d = (x - half, y - half), (x + half, y - half), (x + half, y + half), (x - half, y + half)
-        return [(a, b, c), (a, c, d)]
-    dirs = []
+    n = max(8, min(24, round(2 * math.pi * half / 1.5)))  # the disc's sides: smooth at the pen's size
+    tris = []
     for (x0, y0), (x1, y1) in pairwise(pts):
         length = math.hypot(x1 - x0, y1 - y0)
-        dirs.append(((x1 - x0) / length, (y1 - y0) / length))
-    sides = []
-    for i, (x, y) in enumerate(pts):
-        d0 = dirs[max(i - 1, 0)]
-        d1 = dirs[min(i, len(dirs) - 1)]
-        tx, ty = d0[0] + d1[0], d0[1] + d1[1]
-        tl = math.hypot(tx, ty)
-        tx, ty = (tx / tl, ty / tl) if tl > 1e-6 else d1
-        nx, ny = -ty, tx
-        cos = nx * -d1[1] + ny * d1[0]  # the mitre's length grows as the join turns, up to twice the width
-        k = half / max(cos, 0.5)
-        sides.append(((x + nx * k, y + ny * k), (x - nx * k, y - ny * k)))
-    tris = []
-    for (a0, b0), (a1, b1) in pairwise(sides):
-        tris.append((a0, b0, b1))
-        tris.append((a0, b1, a1))
+        nx, ny = -(y1 - y0) / length * half, (x1 - x0) / length * half
+        a, b, c, d = (x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)
+        tris += [(a, b, c), (a, c, d)]
+    for x, y in pts:
+        tris += _disc(x, y, half, n)
     return tris
 
 
@@ -113,22 +165,20 @@ def _add_triangles(group, tris) -> None:
     Graphic3d_Group.AddPrimitiveArray(group, verts)
 
 
-def _fill_group(structure, alpha: float):
+def _fill_group(structure):
     group = structure.NewGroup()
     style = Graphic3d_AspectFillArea3d()
     style.SetInteriorStyle(Aspect_IS_SOLID)
-    style.SetInteriorColor(Quantity_ColorRGBA(_ink(HIGHLIGHTER), alpha))
+    style.SetInteriorColor(Quantity_ColorRGBA(_ink(PEN), 1.0))
     style.SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)
-    if alpha < 1.0:
-        style.SetAlphaMode(Graphic3d_AlphaMode_Blend)
     group.SetPrimitivesAspect(style)
     return group
 
 
 class MarkupOverlay:
-    """The highlighter's strokes in the viewport, in physical pixels: one non-pickable 2D structure in OCCT's
-    overlay layer. ``marks`` are the finished strokes (label, kind ``"highlight"``, points); ``current`` the one
-    being drawn."""
+    """The pen's lines in the viewport, in physical pixels: one non-pickable 2D structure in OCCT's overlay layer.
+    ``marks`` are the finished lines (label, kind ``"pen"`` or ``"loop"``, points); ``current`` the one being
+    drawn."""
 
     def __init__(self, manager, scale: float = 1.0):
         self.manager = manager
@@ -138,8 +188,12 @@ class MarkupOverlay:
         self.structure = None
 
     def next_label(self) -> str:
+        """The next region's number, in drawing order: 1, 2, …"""
         used = {m["label"] for m in self.marks}
-        return next(c for c in string.ascii_uppercase + string.ascii_lowercase if c not in used)
+        return next(str(n) for n in range(1, len(self.marks) + 2) if str(n) not in used)
+
+    def labels(self) -> list[str]:
+        return [m["label"] for m in self.marks]
 
     # ---------------------------------------------------------------- strokes
     def begin(self, x: float, y: float) -> None:
@@ -161,7 +215,7 @@ class MarkupOverlay:
         if points:
             span = max(math.hypot(x - points[0][0], y - points[0][1]) for x, y in points)
             if span >= MIN_LENGTH * self.scale:
-                mark = {"label": self.next_label(), "kind": "highlight",
+                mark = {"label": self.next_label(), "kind": "loop" if is_loop(points, self.scale) else "pen",
                         "points": [[round(x, 1), round(y, 1)] for x, y in points], "note": ""}
                 self.marks.append(mark)
         self.draw()
@@ -193,11 +247,11 @@ class MarkupOverlay:
             self.structure.SetZLayer(Graphic3d_ZLayerId_TopOSD)
             self.structure.SetTransformPersistence(Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_UPPER))
         half = WIDTH * self.scale / 2
-        for points in strokes:  # one group a stroke: a stroke over another lays its ink again, like a highlighter
-            _add_triangles(_fill_group(self.structure, HIGHLIGHTER_ALPHA), stroke_triangles(smooth(points), half))
+        ink = _fill_group(self.structure)
+        _add_triangles(ink, [t for points in strokes for t in stroke_triangles(smooth(points), half)])
         if self.marks:
             r = 9 * self.scale
-            badges = _fill_group(self.structure, 1.0)
+            badges = ink  # a disc behind each region's number, in the pen's ink
             for m in self.marks:
                 cx, cy = self._badge_at(m, half + r)
                 ring = [(cx + r * math.cos(a * math.pi / 8), cy + r * math.sin(a * math.pi / 8)) for a in range(16)]
@@ -205,7 +259,7 @@ class MarkupOverlay:
             group = self.structure.NewGroup()
             style = Graphic3d_AspectText3d()
             style.SetFont(FONT)
-            style.SetColor(_ink(HIGHLIGHTER_TEXT))
+            style.SetColor(_ink(PEN_TEXT))
             group.SetPrimitivesAspect(style)
             for m in self.marks:
                 cx, cy = self._badge_at(m, half + r)
@@ -219,7 +273,7 @@ class MarkupOverlay:
 
     @staticmethod
     def _badge_at(mark: dict[str, Any], off: float) -> tuple[float, float]:
-        """The letter's spot: just before the stroke's start, away from where it heads."""
+        """The number's spot: just before the stroke's start, away from where it heads."""
         pts = mark["points"]
         x0, y0 = pts[0]
         far = next((p for p in pts if math.hypot(p[0] - x0, p[1] - y0) > off), pts[-1])
@@ -237,9 +291,9 @@ class MarkupOverlay:
 
 
 class MarkupBar(QFrame):
-    """Shown while Mark up is on: what to do, the note, Undo and Clear for the strokes, Cancel and Send."""
+    """Shown while Mark up is on: what to do, and Undo, Clear and Cancel for the regions. What to change is written in
+    the agent chat, where a pill names the regions; its Send sends them."""
 
-    sendRequested = Signal()
     cancelled = Signal()
     undoRequested = Signal()
     clearRequested = Signal()
@@ -257,50 +311,44 @@ class MarkupBar(QFrame):
         layout.addWidget(self.title)
         self.hint = QLabel(objectName="markupHint")
         self.hint.setStyleSheet(f"color:{MUTE}")
-        layout.addWidget(self.hint)
-        self.note = QLineEdit(objectName="markupNote")
-        self.note.setPlaceholderText("What should change? (A, B… name the marks)")
-        self.note.setMinimumWidth(140)
-        self.note.returnPressed.connect(self.sendRequested.emit)
-        layout.addWidget(self.note, 1)
+        # the hint never widens the bar (a longer text would squeeze the docks and move the viewport mid-drag)
+        self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.hint.setMinimumWidth(0)
+        layout.addWidget(self.hint, 1)
         self.undo = QToolButton(text="Undo", objectName="markupUndo")
-        self.undo.setToolTip("Remove the last stroke")
+        self.undo.setToolTip("Remove the last region")
         self.undo.clicked.connect(self.undoRequested.emit)
         layout.addWidget(self.undo)
         self.clear = QToolButton(text="Clear", objectName="markupClear")
-        self.clear.setToolTip("Remove every stroke; the view can move again")
+        self.clear.setToolTip("Remove every region; the view can move again")
         self.clear.clicked.connect(self.clearRequested.emit)
         layout.addWidget(self.clear)
         cancel = QToolButton(text="Cancel", objectName="markupCancel")
         cancel.setToolTip("Leave Mark up without sending (Esc)")
         cancel.clicked.connect(self.cancelled.emit)
         layout.addWidget(cancel)
-        self.send = QPushButton("Send to agent", objectName="markupSend")
-        self.send.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; "
-                                "border-radius:5px; padding:3px 14px; font-weight:600; }")
-        self.send.clicked.connect(self.sendRequested.emit)
-        layout.addWidget(self.send)
-        for b in (self.undo, self.clear, cancel, self.send):
-            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)  # the note gives way, not the buttons
+        for b in (self.undo, self.clear, cancel):
+            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.set_target(None)
         self.set_count(0)
 
     def start(self, task_id: str | None) -> None:
-        self.title.setText(f"Changes to {task_id}" if task_id else "Mark up")
-        self.send.setToolTip(f"Send the marks and the note to {task_id}'s agent: it revises the task" if task_id
-                             else "Send the marks and the note to the agent as a new request")
-        self.note.clear()
+        self.set_target(task_id)
         self.set_count(0)
         self.show()
-        self.note.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def set_target(self, task_id: str | None) -> None:
+        """Who the regions go to: the shown task's agent, or the main agent as a new request."""
+        self.title.setText(f"Changes to {task_id}" if task_id else "Mark up")
 
     def set_count(self, n: int, problem: str = "") -> None:
         if problem:
             self.hint.setText(problem)
         elif n:
-            self.hint.setText(f"{n} mark{'s' if n > 1 else ''} · view held")
+            self.hint.setText(f"{n} region{'s' if n > 1 else ''} · view held · say what to change in the chat")
         else:
-            self.hint.setText("Drag on the model to highlight")
-        self.hint.setToolTip("While there are strokes the view holds still, so they stay over what they mark; Clear "
-                             "lets it move again" if n else "")
+            self.hint.setText("Drag on the model to draw, then say what to change in the chat")
+        self.hint.setToolTip("While there are regions the view holds still, so they stay over what they mark; Clear "
+                             "lets it move again" if n else "Draw a line along what you mean, or a loop around it")
         self.undo.setEnabled(n > 0)
         self.clear.setEnabled(n > 0)

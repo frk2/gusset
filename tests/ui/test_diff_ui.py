@@ -211,9 +211,10 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     qtbot.waitUntil(lambda: w.markup_bar.isVisible() and core.markup_mode, timeout=10000)
     x, y = w.viewer.point_to_widget("bracket", (0, 0, 18)).toTuple()
     w.viewer.stroke_at([(x - 25 + 5 * i, y + 3 * (i % 2)) for i in range(11)])
-    w.markup_bar.note.setText("Room for the nut.")
+    assert w.agent.current == "T-1" and w.agent.markup_pill is not None  # the task's chat sends the region
+    w.agent.input.setPlainText("Room for the nut at 1.")
     capture_window(w, w.viewer, evidence_dir / "diff-markup.png")
-    w.markup_bar.send.click()
+    w.agent.send_button.click()
     wait_agents(qtbot, w, 120000)
     qtbot.waitUntil(lambda: task(w)["status"] == "proposed" and len(task(w)["revisions"]) == 2, timeout=60000)
     (mark,) = task(w)["revisions"][0]["feedback"]["marks"]

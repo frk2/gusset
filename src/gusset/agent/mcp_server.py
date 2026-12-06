@@ -575,7 +575,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         title: short and imperative. summary: one or two sentences.
         changes: one entry per change the user should see: {"part": <part or component, or "assembly" for a joint,
         fastener or component added, removed or moved: name it in "what">, "what":
-        "<from -> to, with numbers>", "why": "<short reason>", "mark": "<the letter of the user's mark it answers>",
+        "<from -> to, with numbers>", "why": "<short reason>", "mark": "<the number of the user's markup region it answers>",
         "where": <optional: [x, y, z] in the part's own coordinates, or "face/<n>" of the staged part>}. Gusset diffs
         each part's geometry and pins every change on the task's diff with your note's number, and lists any change
         no note explains as Unexplained. Every part or component you add, remove or change needs a note, and one
@@ -707,7 +707,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     @server.tool(structured_output=False)
     def view_markup(task: str | None = None) -> Image:
         """The picture the user marked up for a task (default: the open one, or the marks sent with a new request):
-        the view as they saw it with their circles, arrows, strokes and pins, each labelled with its letter."""
+        the view as they saw it with their pen lines and loops, each numbered in drawing order."""
         result = call("view_markup", task=task)
         return Image(data=base64.b64decode(result["png_base64"]), format="png")
 

@@ -21,9 +21,10 @@ def click_point(window, name: str, xyz, toggle: bool = False) -> None:
     window.viewer.click_at(pt.x(), pt.y(), toggle=toggle)
 
 
-def review_buttons(browser) -> dict[str, QPushButton]:
-    return {b.property("action"): b for b in browser.findChildren(QPushButton, "taskReviewButton")
-            if not b.isHidden()}
+def review_buttons(widget) -> dict[str, QPushButton]:
+    """The review buttons ``widget`` shows (a card's, and in the Agent panel its pinned review bar's), by action."""
+    return {b.property("action"): b for b in widget.findChildren(QPushButton, "taskReviewButton")
+            if b.isVisibleTo(widget)}
 
 
 def assert_panel_reflows(panel) -> list[str]:

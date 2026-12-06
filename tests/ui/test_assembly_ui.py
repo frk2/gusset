@@ -378,14 +378,10 @@ def test_cosmetics_toggle_hides_weld_beads(qtbot, tmp_path, fake_cli, evidence_d
     """A welded joint's bead is drawn on its component, never picked, hidden in a diff, and the view bar's
     Cosmetics button hides every cosmetic, remembered for the next window."""
     from OCP.collections import List_int
-    from PySide6.QtCore import QSettings
 
-    from gusset.app import window as window_mod
+    from gusset.app.settings import app_settings
 
-    def settings(*_):
-        return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-
-    monkeypatch.setattr(window_mod, "QSettings", settings)
+    monkeypatch.setenv("GUSSET_SETTINGS", str(tmp_path / "settings.ini"))
     zoo = tmp_path / "zoo"
     shutil.copytree(REPO / "examples" / "joints_zoo", zoo, ignore=shutil.ignore_patterns(".gusset", "exports"))
     w = open_window(qtbot, zoo, count=6)
@@ -415,7 +411,7 @@ def test_cosmetics_toggle_hides_weld_beads(qtbot, tmp_path, fake_cli, evidence_d
     # the toggle hides them all and is remembered
     w.cosmetics_button.click()
     assert not w.cosmetics_button.isChecked() and not core.cosmetic_ais and not core.show_cosmetics
-    assert settings().value("view/cosmetics", True, type=bool) is False
+    assert app_settings().value("view/cosmetics", True, type=bool) is False
     capture_window(w, w.viewer, evidence_dir / "ui-weld-cosmetics-off.png")
     w.close()
     w2 = open_window(qtbot, zoo, count=6)

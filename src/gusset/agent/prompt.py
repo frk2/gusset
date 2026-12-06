@@ -594,8 +594,8 @@ def _ref_brief(ref: dict[str, Any]) -> dict[str, Any]:
 
 
 def compose_feedback(feedback: dict[str, Any], task: dict[str, Any] | None) -> str:
-    """The user's Request changes (or Mark up) as the agent's next message: their message, each region (mark) with
-    what lies under it, and where to see the picture."""
+    """The user's Mark up (on a task: changes requested) as the agent's next message: their message, each region
+    (mark) with what lies under it, and where to see the picture."""
     note = feedback.get("note") or ""
     marks = feedback.get("marks") or []
     if task:

@@ -378,21 +378,52 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
     return "".join(out)
 
 
+PINNED_ACTIONS = ("approve", "taskdiff")  # on the task conversation's pinned review bar, not in its card
+
+
+def review_actions(task: dict[str, Any], busy: bool = False, rev_index: int = -1) -> list[tuple[str, str]]:
+    """A task's review actions, in order, as (action, label): Approve (proposed, no errors, its agent idle),
+    Reject, Diff (or View additions) and Preview. There is no Change: Mark up (M) on the task's conversation, or a
+    reply to its agent, asks for changes."""
+    status = task["status"]
+    revs = task.get("revisions") or []
+    rev = revs[rev_index] if revs else None
+    actions = []
+    if not busy and status in ("proposed", "blocked", "open", "changes"):
+        if status in ("proposed", "blocked") and not (rev or {}).get("errors"):
+            actions.append(("approve", "Approve"))
+        actions.append(("reject", "Reject"))
+    if rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
+        actions.append(("taskdiff", "View additions" if additions_only(rev) else "Diff"))
+    if status in ("open", "proposed", "blocked", "changes"):
+        actions.append(("preview", "Preview"))
+    return actions
+
+
+def status_label(task: dict[str, Any], rev_index: int = -1) -> str:
+    """The task's status as its card heads it: "Proposed · rev 2"."""
+    status = task["status"]
+    revs = task.get("revisions") or []
+    label = STATUS_TEXT.get(status, status)
+    if revs and status in ("proposed", "blocked", "changes"):
+        label += f" · rev {revs[rev_index]['rev']}"
+    return label
+
+
 def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy: bool = False,
                    rev_index: int = -1, history: bool = False, *,
-                   buttons: Callable[[str, list[tuple[str, str]]], str]) -> str:
+                   buttons: Callable[[str, list[tuple[str, str]]], str], pinned: tuple[str, ...] = ()) -> str:
     """The task's card, at the top of its conversation: its latest revision (or ``rev_index``), brief, with
-    the review buttons while it waits for the user. In the Tasks tab, ``history`` adds the request and earlier
-    revisions and leaves the title and status to the surrounding row."""
+    the review buttons while it waits for the user (but those in ``pinned``: the conversation's review bar has
+    them). In the Tasks tab, ``history`` adds the request and earlier revisions and leaves the title and status
+    to the surrounding row."""
     status = task["status"]
     revs = task.get("revisions") or []
     rev = revs[rev_index] if revs else None
     color = STATUS_COLOR.get(status, MUTE)
     head = f'<table width="100%" cellspacing="0" cellpadding="6" style="border:1px solid {color}">'
     if not history:
-        label = STATUS_TEXT.get(status, status)
-        if rev and status in ("proposed", "blocked", "changes"):
-            label += f" · rev {rev['rev']}"
+        label = status_label(task, rev_index)
         head += (f'<tr><td style="background:{ACCENT_TINT}"><b>{_esc(task["id"])} · {_esc(task["title"])}</b>'
                  f' &nbsp;<span style="color:{color}; font-weight:bold">{_esc(label)}</span></td></tr>')
     head += "<tr><td>"
@@ -418,22 +449,11 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
         body.append(f'<p style="font-size:11px"><b>Versions</b>: {vers}</p>')
     if task.get("error"):
         body.append(f'<p style="color:{ERROR}">{_esc(task["error"])}</p>')
-    actions = []
     footer = ""
     tid = task["id"]
-    if status in ("proposed", "blocked"):
-        if busy:
-            footer = f'<p style="color:{MUTE}">The agent is working; review when it is done.</p>'
-        else:
-            if not (rev or {}).get("errors"):
-                actions.append(("approve", "Approve"))
-            actions += [("changes", "Change"), ("reject", "Reject")]
-    elif status in ("open", "changes") and not busy:
-        actions.append(("reject", "Reject"))
-    if rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
-        actions.append(("taskdiff", "View additions" if additions_only(rev) else "Diff"))
-    if status in ("open", "proposed", "blocked", "changes"):
-        actions.append(("preview", "Preview"))
+    if status in ("proposed", "blocked") and busy:
+        footer = f'<p style="color:{MUTE}">The agent is working; review when it is done.</p>'
+    actions = [a for a in review_actions(task, busy, rev_index) if a[0] not in pinned]
     if history:
         actions.append(("chat", "Conversation"))
     if status == "applied":

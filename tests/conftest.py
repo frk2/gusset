@@ -48,6 +48,10 @@ os.environ.setdefault("GUSSET_NO_NETWORK", "1")
 # Gusset's cache folder (built-in catalog renders): a scratch folder, never the user's
 os.environ.setdefault("GUSSET_CACHE", tempfile.mkdtemp(prefix="gusset-test-cache-"))
 os.environ.setdefault("GUSSET_STOCK_AUTO", "0")
+# the app's settings (view toggles, last project, the agent's model; app/settings.py): a scratch file, never the
+# user's. A test that turns the Dimensions display off must not turn it off in the user's own Gusset (it did: a
+# dimension the user then added was saved but never drawn).
+os.environ.setdefault("GUSSET_SETTINGS", str(Path(tempfile.mkdtemp(prefix="gusset-test-settings-")) / "settings.ini"))
 EXAMPLE = REPO / "examples" / "demo_bracket"
 VIOLATIONS = REPO / "examples" / "dfm_violations"
 BRIDGE_DEMO = REPO / "examples" / "bridge_demo"

@@ -1,11 +1,16 @@
 """The Dimension tool: the user adds dimensions and constraints by picking in the viewport. OCP and Qt only.
 
-With the tool on (the view bar's **Dimension** button, D), the cursor snaps to what it is near on the face or edge
+With the tool on (the main toolbar's **Dimension**, D), the cursor snaps to what it is near on the face or edge
 under it: a **vertex**, an edge's **midpoint**, a circle's **centre**, or a cylinder's or circle's **axis**, besides
 the face or edge itself and the components' datums (an axis or point datum near the cursor; any datum from the model
-tree's DIMENSIONS section). The snap shows as a yellow marker. The first pick stays (in the accent colour); with
-the second, the Dimension bar shows what the two measure now (a distance, or an angle), the constraints that hold
-between them, a Driving / Variable switch, the value, tolerance and name. One round face or edge gives its diameter.
+tree's DIMENSIONS section). The snap shows as a yellow marker, and the face or edge it is on as a yellow outline. The
+first pick stays (in the accent colour); with the second, the Dimension bar shows what the two measure now (a
+distance, or an angle), the constraints that hold between them, a Driving / Variable switch, the value, tolerance and
+name. One round face or edge gives its diameter. The bar stays while the tool is on (it says what to pick), so the
+viewport keeps its size between picks.
+
+The Measure tool (the main toolbar's **Measure**, R) picks the same way and only shows what the picks measure (the
+Measure bar, and a dashed line with the value in the viewport): it saves nothing.
 
 Add writes the dimension or constraint straight into assembly.py as one undoable step (``add_dimension``,
 ``add_constraint``): a dimension never changes geometry (design.md, "Datums, dimensions and constraints"). A
@@ -35,8 +40,10 @@ from OCP.Prs3d import Prs3d_LineAspect
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
 from OCP.TopExp import TopExp
+from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -139,6 +146,17 @@ def seg_distance(x: float, y: float, a: tuple[float, float], b: tuple[float, flo
     return math.hypot(x - (ax + t * dx), y - (ay + t * dy))
 
 
+def outline_edges(sub, topo: str, trsf: gp_Trsf) -> list[Any]:
+    """The edges that outline a face (its boundary) or an edge (itself), placed where the component is: what the
+    snap and the picks draw so the user sees which face or edge they are on."""
+    loc = TopLoc_Location(trsf)
+    if topo == "edge":
+        return [sub.Moved(loc)]
+    emap = indexed_map(sub, TopAbs_EDGE)
+    return [emap.FindKey(i).Moved(loc) for i in range(1, emap.Extent() + 1)
+            if not BRep_Tool.Degenerated_s(TopoDS.Edge(emap.FindKey(i)))]
+
+
 def world_frame(trsf: gp_Trsf, fr: dict[str, Any]) -> dict[str, Any]:
     kind = fr.get("kind", "frame")
     return pose.trsf_frame(pose.mul(trsf, pose.frame_trsf(fr)), "point" if kind == "frame" else kind)
@@ -210,6 +228,7 @@ class Snapper:
         self._core = weakref.ref(core)
         self.layer = SnapLayer(core.context, core.scale)
         self.hover: dict[str, Any] | None = None
+        self.hover_at: tuple[int, int] | None = None  # where the hover was found (physical pixels)
         self.picks: list[dict[str, Any]] = []
         self.preview: dict[str, Any] | None = None  # {"points": [pa, pb], "text"}
         self._maps: dict[int, tuple[Any, dict[str, Any]]] = {}  # id(shape) -> (shape, its maps): hover is per move
@@ -266,9 +285,11 @@ class Snapper:
         if i is not None:
             c = cands[i]
             return {"component": name, "topology": c["topology"], "index": c["index"], "point": c["point"],
-                    "marker": c["marker"], "world": c["world"],
+                    "marker": c["marker"], "world": c["world"], "outline": outline_edges(maps[topo].FindKey(index), topo,
+                                                                                         trsf),
                     "element": {"kind": "point", "p": c["world"], "d": [0.0, 0.0, 1.0]}}
         sub = maps[topo].FindKey(index)
+        outline = outline_edges(sub, topo, trsf)
         try:
             fr = ref_frame(sub, topo)
         except FrameError:
@@ -277,7 +298,8 @@ class Snapper:
         sig = (topology.face_signature(sub) if topo == "face" else topology.edge_signature(sub))
         out = {"component": name, "topology": topo, "index": index, "point": None,
                "marker": "axis" if fr["kind"] == "axis" and sig.get("type") != "line" else topo,
-               "world": world["origin"], "element": {"kind": world["kind"], "p": world["origin"], "d": world["z"]}}
+               "world": world["origin"], "element": {"kind": world["kind"], "p": world["origin"], "d": world["z"]},
+               "outline": outline}
         if sig.get("radius") and sig.get("type") in ("cylinder", "circle"):
             out["radius"] = sig["radius"]
         if out["marker"] == "axis":
@@ -329,9 +351,16 @@ class Snapper:
                 "element": {"kind": w["kind"], "p": w["origin"], "d": w["z"]}}
 
     # ------------------------------------------------------------------- state
-    def set_hover(self, target: dict[str, Any] | None) -> None:
-        self.hover = target
+    def set_hover(self, target: dict[str, Any] | None, at: tuple[int, int] | None = None) -> None:
+        self.hover, self.hover_at = target, at
         self.draw()
+
+    def hover_near(self, x: int, y: int, slop: float) -> dict[str, Any] | None:
+        """The hover target, when it was found within ``slop`` pixels of (x, y): a click there picks what the user
+        sees outlined."""
+        if self.hover is None or self.hover_at is None:
+            return None
+        return self.hover if math.dist(self.hover_at, (x, y)) <= slop else None
 
     def pick(self, target: dict[str, Any]) -> list[dict[str, Any]]:
         """Add a pick: a third pick starts over with it."""
@@ -343,7 +372,7 @@ class Snapper:
         return list(self.picks)
 
     def clear(self) -> None:
-        self.hover, self.picks, self.preview = None, [], None
+        self.hover, self.hover_at, self.picks, self.preview = None, None, [], None
         self.draw()
 
     def draw(self) -> None:
@@ -386,6 +415,9 @@ class SnapLayer:
 
     def _target(self, t: dict[str, Any], color: str, role: str) -> None:
         marker = t.get("marker")
+        if t.get("outline"):  # the face or edge the snap is on
+            self._lines(t["outline"], color, 3.0 if marker == "edge" else 2.0)
+            self.drawn.append(f"{role}-outline")
         if marker == "axis" and t.get("axis"):
             a, b = t["axis"]
             self._lines([BRepBuilderAPI_MakeEdge(_pnt(a), _pnt(b)).Edge()], color, 2.5, Aspect_TOL_DOTDASH)
@@ -448,6 +480,12 @@ class SnapLayer:
 
 
 # ----------------------------------------------------------------------------------------- the bar
+def bar_height(label: QLabel) -> int:
+    """The Dimension and Measure bars' one height, whatever they show: two lines of text, or a row of fields."""
+    return max(2 * label.fontMetrics().lineSpacing(), QPushButton("Add").sizeHint().height(),
+               QLineEdit().sizeHint().height()) + 12
+
+
 class DimensionBar(QFrame):
     """Shown while the Dimension tool has picks: what they measure, Driving / Variable, value, tolerance and name,
     Add, and the constraints that hold between the two picks."""
@@ -483,17 +521,18 @@ class DimensionBar(QFrame):
             layout.addWidget(b)
         self.driving.setChecked(True)
         self.driving.toggled.connect(self._sync)
-        layout.addWidget(QLabel("value"))
+        self.field_labels = [QLabel("value"), QLabel("±"), QLabel("name")]
+        layout.addWidget(self.field_labels[0])
         self.value = QLineEdit()
         self.value.setObjectName("dimensionValue")
         self.value.setFixedWidth(80)
         layout.addWidget(self.value)
-        layout.addWidget(QLabel("±"))
+        layout.addWidget(self.field_labels[1])
         self.tol = QLineEdit()
         self.tol.setObjectName("dimensionTol")
         self.tol.setFixedWidth(52)
         layout.addWidget(self.tol)
-        layout.addWidget(QLabel("name"))
+        layout.addWidget(self.field_labels[2])
         self.name = QLineEdit()
         self.name.setObjectName("dimensionName")
         self.name.setFixedWidth(120)
@@ -510,7 +549,8 @@ class DimensionBar(QFrame):
         self.chips.setSpacing(4)
         layout.addWidget(self.chips_box)
         close = QToolButton(text="✕")
-        close.setToolTip("Clear the picks (Esc)")
+        close.setObjectName("dimensionClose")
+        close.setToolTip("Close the Dimension tool (D); Esc clears the picks")
         close.clicked.connect(self.dismissed.emit)
         layout.addWidget(close)
         self.picks: list[dict[str, Any]] = []
@@ -518,6 +558,22 @@ class DimensionBar(QFrame):
         self.used: set[str] = set()
         self.default_tol: dict[str, float] = {}
         self.chip_buttons: dict[str, QToolButton] = {}
+        # one height whatever it shows (the hint, a pick, the fields), so the viewport below never jumps between picks
+        self.setFixedHeight(bar_height(self.label))
+
+    def show_hint(self) -> None:
+        """The tool is on and nothing is picked: say what to pick."""
+        self.picks, self.offer = [], {}
+        for b in self.chip_buttons.values():
+            b.deleteLater()
+        self.chip_buttons = {}
+        for w in (self.driving, self.variable, self.value, self.tol, self.name, self.add, self.chips_box):
+            w.setVisible(False)
+        for w in self.field_labels:
+            w.setVisible(False)
+        self.label.setText("<b>Dimension:</b> pick two of a vertex, midpoint, centre, axis, face or datum, or one round "
+                           f'face for its diameter <span style="color:{MUTE}">(Esc clears the picks; D or ✕ ends)</span>')
+        self.show()
 
     def show_for(self, picks: list[dict[str, Any]], offer: dict[str, Any], used: set[str],
                  default_tol: dict[str, float]) -> None:
@@ -527,7 +583,7 @@ class DimensionBar(QFrame):
         for b in self.chip_buttons.values():
             b.deleteLater()
         self.chip_buttons = {}
-        for w in (self.driving, self.variable, self.value, self.tol, self.name, self.add):
+        for w in (self.driving, self.variable, self.value, self.tol, self.name, self.add, *self.field_labels):
             w.setVisible(dim is not None)
         if dim is not None:
             kind = dim["kind"]
@@ -575,3 +631,78 @@ class DimensionBar(QFrame):
         refs = [ref_of(p) for p in self.picks]
         self.addDimension.emit({"name": self.name.text().strip(), "kind": dim["kind"], "a": refs[0],
                                 "b": refs[1] if len(refs) > 1 else None, "value": value, "tol": tol})
+
+
+class MeasureBar(QFrame):
+    """The Measure tool's bar: what the picks measure (a distance with its X, Y and Z parts, an angle, a round face's
+    diameter) and Copy; nothing is saved."""
+
+    dismissed = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("measureBar")
+        self.setStyleSheet(f"QFrame#measureBar {{ background:{ACCENT_TINT}; border-bottom:1px solid {ACCENT}; }}"
+                           " QLabel { background:transparent; }")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setSpacing(6)
+        self.label = QLabel()
+        self.label.setObjectName("measureWhat")
+        self.label.setTextFormat(Qt.TextFormat.RichText)
+        self.label.setWordWrap(True)
+        self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.label, 1)
+        self.copy = QToolButton(text="Copy")
+        self.copy.setObjectName("measureCopy")
+        self.copy.setToolTip("Copy the value (the number alone)")
+        self.copy.clicked.connect(self._copy)
+        layout.addWidget(self.copy)
+        close = QToolButton(text="✕")
+        close.setObjectName("measureClose")
+        close.setToolTip("Close the Measure tool (R); Esc clears the picks")
+        close.clicked.connect(self.dismissed.emit)
+        layout.addWidget(close)
+        self.value: float | None = None  # what Copy copies
+        self.text = ""  # the result, plain (tests)
+        self.setFixedHeight(bar_height(self.label))  # the Dimension bar's: the viewport is the same with either tool
+
+    def show_hint(self) -> None:
+        self.value, self.text = None, ""
+        self.copy.setVisible(False)
+        self.label.setText("<b>Measure:</b> pick two of a vertex, midpoint, centre, axis, face or datum, or one round "
+                           f'face for its diameter <span style="color:{MUTE}">(nothing is saved; Esc clears the picks; '
+                           "R or ✕ ends)</span>")
+        self.show()
+
+    def show_for(self, picks: list[dict[str, Any]], offer: dict[str, Any]) -> None:
+        what = " ↔ ".join(f"<b>{describe(p)}</b>" for p in picks)
+        dim = offer.get("dimension")
+        self.value, self.text = None, ""
+        if dim is not None:
+            kind, value, unit = dim["kind"], dim["value"], dim["unit"]
+            self.value = value
+            text = ("⌀" if kind == "diameter" else "") + fmt(value, unit)
+            extra = []
+            if kind == "diameter":
+                extra.append(f"radius {fmt(value / 2, unit)}")
+            if kind == "distance" and dim.get("points"):
+                (ax, ay, az), (bx, by, bz) = dim["points"]
+                extra.append(" · ".join(f"Δ{axis} {fmt(abs(d), unit).removesuffix(' mm')}"
+                                        for axis, d in (("X", bx - ax), ("Y", by - ay), ("Z", bz - az))))
+            if dim.get("note"):
+                extra.append(dim["note"])
+            self.text = f"{kind.capitalize()} = {text}" + "".join(f"  ({e})" for e in extra)
+            more = "".join(f' <span style="color:{MUTE}">({e})</span>' for e in extra)
+            self.label.setText(f"{kind.capitalize()} {what} = <b>{text}</b>{more}")
+        elif len(picks) == 1:
+            self.label.setText(f"{what}: pick a second vertex, point, edge, face, axis or datum "
+                               f'<span style="color:{MUTE}">(Esc clears)</span>')
+        else:
+            self.label.setText(f"{what}: {offer.get('error') or 'nothing to measure between these'}")
+        self.copy.setVisible(self.value is not None)
+        self.show()
+
+    def _copy(self) -> None:
+        if self.value is not None:
+            QGuiApplication.clipboard().setText(f"{self.value:.4f}".rstrip("0").rstrip("."))

@@ -263,9 +263,9 @@ SETTING_DARK = "appearance/dark"  # Settings ▸ Dark mode (QSettings, bool); re
 def saved_dark() -> bool | None:
     """The user's Settings ▸ Dark mode choice, or None when they never chose."""
     try:
-        from PySide6.QtCore import QSettings
+        from .settings import app_settings
 
-        value = QSettings("Gusset", "Gusset").value(SETTING_DARK)
+        value = app_settings().value(SETTING_DARK)
     except Exception:  # noqa: BLE001 - no Qt settings: the default
         return None
     if value is None:

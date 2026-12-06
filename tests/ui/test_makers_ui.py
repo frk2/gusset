@@ -375,8 +375,8 @@ def test_a_maker_switch_with_dfm_errors_cannot_be_approved(qtbot, demo_project, 
     task = tasks.get(tasks.open_id)
     (err,) = task["revisions"][-1]["errors"]
     assert err["part"] == "base_plate" and err["rule"] == "maker.size"
-    qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.transcript), timeout=10000)
-    assert "approve" not in review_buttons(w.agent.transcript)
+    qtbot.waitUntil(lambda: "Cannot be approved yet" in chat_text(w) and "reject" in review_buttons(w.agent), timeout=10000)
+    assert "approve" not in review_buttons(w.agent)
     chat = chat_text(w)
     assert "Cannot be approved yet: base_plate:" in chat and "SendCutSend's smallest part" in chat
     assert "I did not propose it" in chat

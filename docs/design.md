@@ -358,13 +358,16 @@ toggle is off when the app opens. Turn it on to draw each joint's axis or frame 
   rather than reported as an error. The first cosmetic is the weld bead. Each rigid joint held by
   `welded(edge(...))` that holds at the solved pose gets a fillet-weld mesh, built in the kernel after
   the solve. So does a weldment not yet joined to the grounded component (a welded joint between two floating
-  components, which the solver leaves unsolved) when its parts already sit where the weld joins them; parts
-  that sit apart get no bead, and the result's cosmetic entry says why:
+  components, which the solver leaves unsolved) when its parts already sit where the weld joins them: where the
+  joint's frames meet, or where the weld edge meets the other part across a gap the weld bridges (its `reach`
+  in `welds.toml`). A slip-fit boss turned in its hole, or off the hole's axis within its clearance, gets its
+  bead. Parts that sit apart get no bead, and the result's cosmetic entry says why:
   - The bead follows the smooth run of the weld edge's component edges along the other component (both
     halves of a cope). When that edge is a bore's (a tube coped to the other's inside), the weld moves to
     the outer loop of the same cut faces.
   - It sweeps a convex section from a toe on each part, with crescent ripples and a heat-affected zone
-    (temper colours) that lies on each part and fades into the part's finish.
+    (temper colours) that lies on each part and fades into the part's finish. Across a gap between the parts
+    (a slip fit's clearance) the bead bridges it, from a toe up one part to a toe out on the other.
   - The process and its tint come from the join or from the materials: TIG for aluminium, stainless and
     4130, otherwise MIG. The leg comes from the thinner part's tube wall or sheet thickness.
   - The mesh is in its component's coordinates. It is cached in the project's cache folder, keyed by the
@@ -419,8 +422,8 @@ at all times (the view bar's **Dimensions** toggle, Ctrl+Shift+D, hides them; re
   says how many hold.
 - The viewer (`app/annotations.py`) draws them with OCCT on the topmost layer, never pickable: datums in the datum
   colour with their name on a tag; a distance as extension lines, a dimension line with filled zoom-persistent
-  arrowheads and its value and name on a tag that breaks the line; a diameter across its circle; an angle as an
-  arc; a constraint as a badge with dotted leaders, green while it holds and red when not. A second dimension or
+  arrowheads and a tag that breaks the line with its value over its name (every dimension's tag names it); a
+  diameter across its circle; an angle as an arc; a constraint as a badge with dotted leaders, green while it holds and red when not. A second dimension or
   badge on the same things moves out so tags never stack. Colours come from the theme's `annotation` table. A diff
   hides them; `render_view` and `gusset.render` draw them (`--no-annotations` leaves them out). The model tree's
   DIMENSIONS section lists datums, dimensions with their values and constraints with whether they hold.
@@ -443,13 +446,17 @@ The user adds dimensions and constraints in the viewport (`app/dimension_tool.py
 Variable act directly, and only a driving dimension's new value goes to the agent; "maintained by model changes"
 means a driving dimension is a locked target (not a solver that moves components).
 
-- **The tool.** The view bar's **⟷ Dimension** (D) turns it on: faces and edges are pickable and the cursor
-  snaps, with a yellow marker, to what it is near on the face or edge under it: a **vertex** (a square), an edge's
+- **The tool.** The main toolbar's **Dimension** (D; also Insert ▸ Dimension) turns it on: a tool that adds to
+  the model sits with the toolbar's actions, not in the view bar, which only changes what is shown. Turning it on
+  shows the Dimensions display if it was off (a dimension added with it off would be saved but never drawn) and
+  the Dimension bar, which says what to pick and stays while the tool is on, so the viewport keeps its size between
+  picks; its ✕ (or D) ends the tool. Faces and edges are pickable and the cursor snaps, with a yellow marker and
+  the face or edge it is on outlined, to what it is near on the face or edge under it: a **vertex** (a square), an edge's
   **midpoint** (a triangle), a circle's or arc's **centre** (a circle with a cross), a cylinder's or circle's
   **axis** (a chain line along it), else the face or edge itself; an axis or point **datum** near the cursor wins
   over a plain face or edge, and a row of the model tree's DIMENSIONS section picks any datum (planes too). Markers
   keep their size on screen and sit on the topmost layer, never pickable.
-- **Picks.** The first pick stays in the accent colour. One round face or edge offers its **diameter**; two picks
+- **Picks.** The first pick stays in the accent colour, its face or edge outlined. One round face or edge offers its **diameter**; two picks
   offer a **distance** (point, axis or plane to any; parallel axes and planes their spacing) or, for axes and
   planes that are not parallel, an **angle** (`assembly/measure.py`, the kernel's own math, so the bar's value is the
   one the kernel will measure), drawn as a dashed preview line with its value. The **Dimension bar** shows the
@@ -465,9 +472,11 @@ means a driving dimension is a locked target (not a solver that moves components
 - **Direct.** Add calls `add_dimension` or `add_constraint` in the user's project, one undoable step, no agent.
   A right-click on a dimension's tag in the viewport, or on its row in the model tree, opens its menu: **Make
   driving (hold <measured>)**, **Make variable (display only)** (`set_dimension`), **Rename…**
-  (`rename_annotation`), **Remove** (`remove`); on a constraint Rename and Remove. A variable dimension is drawn
-  in brackets and listed as "variable". Esc in the viewport clears the picks (it leaves a diff or the scratchpad
-  first).
+  (`rename_annotation`), **Delete** (`remove`); on a constraint Rename and Delete. A click on a dimension's or
+  constraint's tag, or its tree row, selects it (drawn in the pick colour), and **Delete** (or Backspace) deletes
+  it: the user's and the agent's alike, one undoable step. A datum is its part's code, so the agent removes it. A
+  variable dimension is drawn in brackets and listed as "variable". Esc in the viewport clears the picks (it leaves
+  a diff or the scratchpad first).
 - **Edit value…** of a driving dimension is a UI shortcut (`set_dimension(name, value)`): the new value is an
   `assembly.constraint` error until the model holds it, so the agent changes the parts or joints that set it in
   the same task, which the user reviews.
@@ -475,6 +484,13 @@ means a driving dimension is a locked target (not a solver that moves components
   rebuild, every solve measures it, and a change that breaks it blocks its task (`assembly.constraint`). The
   gusset-task skill tells the agent to keep every driving dimension when it changes the model, and never to make one
   variable or change its value unless asked.
+- **Measure.** The main toolbar's **Measure** (R, a ruler; M is Mark up's; also Insert ▸ Measure), beside Dimension, measures without
+  saving anything (requested by Faraz on 2026-12-05). It picks exactly as the Dimension tool does (the same snaps,
+  outlines, a third pick starting over, Esc clearing the picks) and shows the result in the **Measure bar**, at the
+  Dimension bar's height: a distance with its ΔX, ΔY and ΔZ, an angle, or one round face's or edge's diameter and
+  radius, with **Copy** (the number alone); a distance is also drawn as the dashed line with its value. It writes
+  no file and adds no undo step, leaves the Dimensions display as it was, and needs no assembly: it measures
+  whatever the viewport shows. Dimension, Measure and Mark up take turns: turning one on turns the others off.
 
 `examples/swingarm` is a bent-tube swing arm with pivot, axle and centre-plane datums, a 420 ±0.5 mm
 pivot-to-axle dimension and the axle held parallel and coaxial; `examples/assembly_problems` fires
@@ -1222,9 +1238,9 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   opened (another task applied first): the user rejects it and asks again.
 - **Shortcuts go straight to a task agent**: the shown conversation's open task, else the previewed one, else a
   new task titled after the shortcut. So do Send to agent for a made STEP import, Bridge, Mock…, Lock down… and
-  + Add manufacturer…; Change (markup) goes to the task's agent.
+  + Add manufacturer…; Mark up on a task's conversation goes to the task's agent.
 - **The conversation.** A task's conversation opens with its brief task card, which scrolls with it (not pinned,
-  so the conversation keeps the panel's height), then the agent's messages, part cards and ready card. The main
+  so the conversation keeps the panel's height; only the review bar with Approve and Diff is pinned), then the agent's messages, part cards and ready card. The main
   agent's conversation opens with the list of open tasks. The message box is one line (it grows as you type, up
   to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, its card's
   Preview, the banner's Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back.
@@ -1298,7 +1314,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   the call needs. When the check shows an error the call caused (a DFM error under the new maker's limits, an
   interference), the agent can stage a fix in the same task with a note of its own, including a geometry fix
   on an imported part. It checks again and proposes the staged result, blocked if new errors remain.
-- **Review.** A shortcut task is reviewed like any task: Approve, Change or Reject, or the auto-apply switch.
+- **Review.** A shortcut task is reviewed like any task: Approve or Reject, or the auto-apply switch.
   With the shown or previewed task open, the shortcut joins it and its agent proposes it again.
 - **No agent.** Without a signed-in `claude` CLI, or while the target task's agent is in a turn, the shortcut buttons (and
   Bridge, Mock… and Send to agent for Made STEP imports) are off, with the reason shown. Nothing falls back
@@ -1344,7 +1360,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   build did not have (counted per rule), an assembly that stops building, or an assembly check error it did not
   have. Errors the project already had before the task do not count. A proposal with new errors produces a
   **Blocked** revision with the agent's title, summary and notes, and lists each new error on the affected
-  part or the assembly. It has Change and Reject but no Approve, auto-apply skips it, and `apply` refuses it.
+  part or the assembly. It has Reject but no Approve, auto-apply skips it, and `apply` refuses it.
   The agent may fix authorized changes or offer options and wait for the user's choice. A blocked card does
   not require a second, empty proposal at the end of the turn.
 - **No part without an explanation** (`unexplained_parts` in `tasks.py`). Every part and component a task adds,
@@ -1358,8 +1374,11 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **The task card** is brief and at the top of the task's conversation: per part a picture, its process,
   material and maker and the one-line why from its note; how the task's parts are joined (`joins_of`: each joint
   and how a rigid one is held, or "not joined yet"); one line when Approve is blocked (the first error) or a
-  change has no note; and the buttons **Approve**, **Change**, **Reject**, **Diff** and **Preview**. Approve,
-  Change and Reject wait until the task agent's turn ends. The DFM fixes, their options and material choices are
+  change has no note; and the buttons **Reject** and **Preview**. **Approve** and **Diff** are on the review bar
+  pinned under the conversation's header, beside the task's status, so they stay in reach however far the
+  conversation scrolls (the user asked for this, 2026-12-05). Approve and Reject wait until the task agent's turn
+  ends. There is no Change button (removed at the user's request, 2026-12-05): to ask for changes the user replies
+  to the task's agent or uses the toolbar's Mark up, which goes to the shown task. The DFM fixes, their options and material choices are
   not on it: they are the agent's part cards and ready card in the conversation. The Tasks tab shows the card's
   contents with the request and earlier revisions, leaving the title and status to the task row.
 - **Preview.** While a task is open, the viewport shows the previewed task's sandbox builds. A banner says
@@ -1373,8 +1392,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   Approve leaves it open. Undo and redo of that step mark the task Undone and Applied again
   (`sync_history`). **Reject** removes the sandbox, and the project is unchanged.
 - **Markup** (`app/markup.py`). Mark up is a pen in the viewport itself: no dialog and no frozen copy of the view.
-  The main toolbar's **Mark up** (M) turns it on; a report picture or a task's diff turns it on for that task, and
-  shows that task's conversation. A left drag then draws freehand over the live view: a thin line of solid magenta
+  The main toolbar's **Mark up** (M) turns it on; on a task's conversation (which previews the task) it marks up
+  for that task, and a report picture or a task's diff turns it on for that task and shows its conversation. A left drag then draws freehand over the live view: a thin line of solid magenta
   ink with round ends and joins, like a pen on paper (the user asked for a pen instead of the first version's
   see-through yellow highlighter, 2026-12-05). OCCT draws the lines in its 2D overlay layer, as it draws the diff's
   callouts, since Qt cannot paint over the OCCT window. Each line is a region, numbered 1, 2, … in drawing order at

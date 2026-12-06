@@ -431,6 +431,27 @@ class AgentPanel(QWidget):
         crumb.addWidget(self.crumb, 1)
         crumb.addWidget(self.scratch_button)
 
+        # A task conversation's review bar: Approve and Diff stay in reach however far the conversation scrolls
+        self.review_bar = QFrame(objectName="taskReviewBar")
+        bar = QHBoxLayout(self.review_bar)
+        bar.setContentsMargins(6, 4, 6, 4)
+        bar.setSpacing(6)
+        self.review_bar_buttons: dict[str, QPushButton] = {}
+        for action, label in (("approve", "Approve"), ("taskdiff", "Diff")):
+            button = QPushButton(label, objectName="taskReviewButton")
+            button.setProperty("primary", action == "approve")
+            button.setProperty("action", action)
+            button.setToolTip("Apply the task to the project as one undoable step" if action == "approve"
+                              else "Show every change the task makes, in the viewport")
+            button.clicked.connect(lambda _=False, a=action: self.current and self.taskAction.emit(a, self.current))
+            bar.addWidget(button)
+            self.review_bar_buttons[action] = button
+        self.review_status = QLabel("", objectName="taskReviewStatus")
+        self.review_status.setTextFormat(Qt.TextFormat.RichText)
+        bar.addStretch(1)
+        bar.addWidget(self.review_status)
+        self.review_bar.hide()
+
         self.transcript = TaskReviewBrowser(objectName="transcript")
         self.transcript.setOpenLinks(False)  # tool and task links are handled here; others open outside
         self.transcript.anchorClicked.connect(self._on_link)
@@ -497,6 +518,7 @@ class AgentPanel(QWidget):
         layout.addLayout(header)
         layout.addWidget(self.setup)
         layout.addLayout(crumb)
+        layout.addWidget(self.review_bar)
         layout.addWidget(self.transcript, 1)
         layout.addWidget(self.variants)
         layout.addWidget(box)
@@ -596,14 +618,14 @@ class AgentPanel(QWidget):
     def _top_html(self, width: int) -> str:
         """What opens the shown conversation: a task's brief card, or the dispatcher's list of open tasks. It
         scrolls with the conversation, so the conversation keeps the panel's height."""
-        from .task_report import STATUS_COLOR, STATUS_TEXT, task_card_html
+        from .task_report import PINNED_ACTIONS, STATUS_COLOR, STATUS_TEXT, task_card_html
 
         if self.current:
             task = self.tasks.get(self.current)
             if task is None or self.task_root is None:
                 return ""
             return task_card_html(task, self.task_root / task["id"], width, busy=self.convs[self.current].busy,
-                                  buttons=self.transcript.review_buttons)
+                                  buttons=self.transcript.review_buttons, pinned=PINNED_ACTIONS)
         rows = []
         for t in self.open_tasks:
             conv = self.convs.get(t["id"])
@@ -619,6 +641,24 @@ class AgentPanel(QWidget):
             return ""
         return (f'<table width="100%" cellspacing="0" cellpadding="4" style="border:1px solid {BORDER}; '
                 f'margin-bottom:6px">' + "".join(rows) + "</table>")
+
+    def _update_review_bar(self) -> None:
+        """The pinned review bar shows the task card's Approve and Diff (when the card would offer them) and the
+        task's status; the dispatcher's conversation, and a task with neither, has no bar."""
+        from .task_report import STATUS_COLOR, review_actions, status_label
+
+        task = self.tasks.get(self.current) if self.current else None
+        busy = self.convs[self.current].busy if task else False
+        actions = dict(review_actions(task, busy)) if task else {}
+        for action, button in self.review_bar_buttons.items():
+            if action in actions:
+                button.setText(actions[action])
+            button.setVisible(action in actions)
+        if task:
+            state, color = ("agent working", OK) if busy else (status_label(task),
+                                                               STATUS_COLOR.get(task["status"], MUTE))
+            self.review_status.setText(f'<span style="color:{color}">{html.escape(state)}</span>')
+        self.review_bar.setVisible(any(a in actions for a in self.review_bar_buttons))
 
     # --------------------------------------------------------------- status
     def set_status(self, ok: bool, message: str, help_: dict[str, Any] | None = None) -> None:
@@ -878,6 +918,7 @@ class AgentPanel(QWidget):
     def _render(self, *, follow_tail: bool = True, force_tail: bool = False) -> None:
         from PySide6.QtGui import QFontMetrics
 
+        self._update_review_bar()
         fm = QFontMetrics(self.transcript.font())
         width = self.transcript.viewport().width() - 24
         top = self._top_html(width)

@@ -1420,11 +1420,11 @@ class OCCViewerWidget(QWidget):
 
     selectionChanged = Signal(list)
     sceneClicked = Signal()  # the user clicked the scene (not the view cube), after selectionChanged
+    markupChanged = Signal()  # Mark up: a stroke was drawn, undone or cleared
     ready = Signal()
     dimensionPicked = Signal(dict)  # the Dimension tool's pick (app/dimension_tool.py)
     dimensionCancelled = Signal()  # Esc with the Dimension tool on
     annotationMenuRequested = Signal(str, object)  # right-click on a dimension's or constraint's tag: key, global pos
-    markupChanged = Signal()  # Mark up: a stroke was drawn, undone or cleared
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1436,11 +1436,11 @@ class OCCViewerWidget(QWidget):
         self.setMinimumSize(320, 240)
         self.core: ViewerCore | None = None
         self._pending: tuple[list[SceneItem], bool] | None = None
+        self._marking = False  # a highlighter stroke is being drawn (Mark up)
         self._press: QPoint | None = None
         self._button = Qt.MouseButton.NoButton
         self._dragging = False
         self._glide: QVariantAnimation | None = None
-        self._marking = False  # a highlighter stroke is being drawn (Mark up)
 
     # --------------------------------------------------------------- lifecycle
     def paintEngine(self):  # noqa: N802 - Qt API; OCCT paints this window itself

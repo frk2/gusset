@@ -204,6 +204,10 @@ def build_part(project: Project, part: PartFile, *, unmodified_import: bool = Fa
             out.update(builder.extras(project.cache_dir, part.name))
         except Exception as exc:
             out.setdefault("warnings", []).append(f"process summary failed: {type(exc).__name__}: {exc}")
+        try:
+            out["threads"] = builder.cosmetic_threads()
+        except Exception:  # noqa: BLE001 - a thread is only drawn: one that cannot be found is left out
+            out["threads"] = []
     except BuilderError as exc:
         out["error"] = str(exc) if str(exc).startswith("parts/") else f"{where}: {exc}"
         out["error_kind"] = "builder"
@@ -308,10 +312,12 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
             raise ProvenanceError(comp.error or f"{where}: missing provenance")
         out["provenance"] = comp.source.to_dict()
         if comp.source.library is not None:
-            from ..catalog.build import generate
+            from ..catalog.build import build
 
-            shape, frames, cached = generate(comp.source.library, project.cache_dir)
-            out["cached"] = cached
+            built = build(comp.source.library, project.cache_dir)
+            shape, frames = built["shape"], built["frames"]
+            out["cached"] = built["cached"]
+            out["threads"] = built["threads"]
             frames = {**frames, **_toml_frames(comp.source)}
         else:
             from ..catalog.stepfile import load_step

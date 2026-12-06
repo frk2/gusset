@@ -268,6 +268,10 @@ class ProcessBuilder:
         """Extra shapes for the viewer (for example the flat pattern); written as BREP."""
         return {}
 
+    def cosmetic_threads(self) -> list[dict[str, Any]]:
+        """The part's threads for the viewer to draw (``gusset/threads.py`` descriptors, own coordinates)."""
+        return []
+
     def export(self, kind: str, out_dir: Path, name: str) -> list[Path]:
         """Write the export files of ``kind`` (see ``export_kinds``) and return their paths."""
         kinds = (*self.export_kinds, "all")

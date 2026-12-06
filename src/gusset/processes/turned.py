@@ -287,6 +287,18 @@ class TurnedBuilder(ProcessBuilder):
             "flats": [f.__dict__ for f in self.flats],
         }
 
+    def cosmetic_threads(self) -> list[dict[str, Any]]:
+        """Each recorded thread on its diameter about Z, from z0 to z1 (an unknown spec is left out)."""
+        from .. import threads as th
+
+        out = []
+        for t in self.threads:
+            spec = data.thread(t.spec)
+            if spec is not None and t.z1 - t.z0 > 0:
+                out.append(th.descriptor(spec["name"], (0, 0, t.z0), (0, 0, 1), t.z1 - t.z0, t.diameter / 2,
+                                         spec["pitch"], t.internal))
+        return out
+
     def diameters(self) -> list[dict[str, float]]:
         """The outer cylindrical steps: diameter and z range, from the section's vertical edges."""
         out = []

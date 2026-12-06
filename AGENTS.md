@@ -105,6 +105,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
   topology.py       selection references (component, topology, index, geometry)
+  threads.py        cosmetic threads: each tapped hole's, turned thread's, screw's and nut's thread found in the
+                    B-rep for the viewer to draw (kernel only)
   kernel/           worker process (runner.py, worker.py) and its client
   service.py        project operations shared by the app and the MCP tools
   part_import.py    made STEP inspection and atomic multi-solid import (parts/<name>.py + .step)
@@ -115,7 +117,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
                     mode for a part or a whole task (diff_view.py), markup (markup.py), cosmetics the viewer draws
-                    that are not parts, such as weld beads (cosmetics.py; the view bar's Cosmetics toggle), datums,
+                    that are not parts, such as weld beads and threads (cosmetics.py; the view bar's Cosmetics toggle), datums,
                     dimensions and constraints (annotations.py; the view bar's Dimensions toggle), the Dimension tool
                     (dimension_tool.py: on the main toolbar; hover snaps, picks, the Dimension bar; the Measure tool and its bar,
                     which save nothing), in-app vendor browser
@@ -212,9 +214,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   (`PART.imported(path, rebuild=fn)`, `components/<name>/rebuild.py`). The kernel uses it only when its comparison
   with the STEP passes the limits in `data/rebuild.toml`, else the STEP, and records why; the STEP file never
   changes. Use STEP / Use rebuild are shortcuts (`set_part_geometry`). Its tests use synthetic geometry only.
-- A cosmetic (a weld bead) is only drawn: built in the kernel (`assembly/welds.py`, its numbers in
-  `data/welds.toml`), never part of a part's B-rep, DFM, mass, BOM or STEP, never an error, never pickable,
-  and hidden by the view bar's Cosmetics toggle.
+- A cosmetic (a weld bead, a thread) is only drawn: built or found in the kernel (`assembly/welds.py`, its
+  numbers in `data/welds.toml`; `threads.py`, its look in `data/appearance.toml`), never part of a part's B-rep,
+  DFM, mass, BOM or STEP, never an error, never pickable, and hidden by the view bar's Cosmetics toggle.
 - Every change to a project's files goes through `ProjectService.history` (a transaction is one
   undoable step); never write project files directly from a tool.
 - In the app, an agent change is a task (`tasks.py`): the agent's tools work on the open task's sandbox,

@@ -316,6 +316,8 @@ class ViewerCore:
         # (assembly/welds.py), the same in the project and a task's sandbox, so switching between them reuses
         # the beads instead of building them again on the UI thread (most of a second on a welded frame)
         self._cosmetic_cache: dict[tuple, list[list[Any]]] = {}
+        self.thread_ais: list[tuple[str, Any]] = []  # (item, a thread's ridges): never pickable
+        self._thread_cache: dict[tuple, Any] = {}  # (item, thread, finish) -> presentation
         self.show_cosmetics = True
         self.ghosts: list[AIS_Shape] = []  # a bridge variant's preview (not pickable)
         self.ghost_spec: dict[str, Any] | None = None
@@ -964,6 +966,7 @@ class ViewerCore:
         for _name, ais in self.cosmetic_ais:
             self.context.Remove(ais, False)
         self.cosmetic_ais = []
+        self._draw_threads()
         if not self.show_cosmetics or self.diff_spec is not None:
             return
         keep: dict[tuple, list[list[Any]]] = {}  # each instance of a weld has its own presentations (placement)
@@ -994,10 +997,40 @@ class ViewerCore:
             cache.pop(next(iter(cache)))
         self._place_cosmetics()
 
+    def _draw_threads(self) -> None:
+        """Every shown body's threads (its ``threads``: tapped holes, screws, nuts, turned threads) as ridges in
+        its finish, while ``show_cosmetics`` and not in a diff; never on a flat pattern."""
+        import json
+
+        from .cosmetics import thread_presentation
+
+        for _name, ais in self.thread_ais:
+            self.context.Remove(ais, False)
+        self.thread_ais = []
+        if not self.show_cosmetics or self.diff_spec is not None:
+            return
+        keep: dict[tuple, Any] = {}
+        for name, item in self.items.items():
+            if item.flat:
+                continue
+            for spec in item.threads:
+                key = (name, json.dumps(spec, sort_keys=True), look.finish_name(item.provenance))
+                ais = self._thread_cache.get(key)
+                if ais is None:
+                    try:
+                        ais = thread_presentation(spec, item.provenance)
+                    except Exception:  # noqa: BLE001 - a thread is only drawn: draw the rest
+                        continue
+                keep[key] = ais
+                self.context.Display(ais, 0, -1, False)  # display mode 0, no selection mode: never picked
+                self.context.Deactivate(ais)
+                self.thread_ais.append((name, ais))
+        self._thread_cache = keep
+
     def _place_cosmetics(self) -> None:
         from OCP.TopLoc import TopLoc_Location
 
-        for name, ais in self.cosmetic_ais:
+        for name, ais in self.cosmetic_ais + self.thread_ais:
             item = self.items.get(name)
             if item is not None:
                 self.context.SetLocation(ais, TopLoc_Location(item.trsf()))

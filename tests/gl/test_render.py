@@ -240,3 +240,22 @@ def test_high_quality_ground_and_shadow(monkeypatch, qtbot, scene, evidence_dir)
     core.set_view("bottom")
     core.render_png(evidence_dir / "render-high-bottom.png", 800, 600)
     assert not ground.shown
+
+
+def test_threads_render(evidence_dir, tmp_path):
+    """Tapped holes, a turned thread, a screw and a nut draw their threads (cosmetics) in a render; without
+    cosmetics the bodies are plain, as before."""
+    from gusset.render import render_project
+    from tests.fixtures import thread_lab
+
+    lab = thread_lab.make(tmp_path / "lab")
+    on = render_project(lab, evidence_dir / "render-threads-on.png", "iso", 1000, 600, loose=True)
+    assert not on["errors"]
+    off = render_project(lab, evidence_dir / "render-threads-off.png", "iso", 1000, 600, loose=True,
+                         cosmetics=False)["out"]
+    ia, ib = QImage(on["out"]), QImage(off)
+    changed = [(x, y) for y in range(0, 600, 2) for x in range(0, 1000, 2) if ia.pixelColor(x, y) != ib.pixelColor(x, y)]
+    assert len(changed) > 1500, len(changed)  # ridges on four bodies
+    # every body's threads: the changes spread over the row of bodies, not one spot
+    xs = sorted(p[0] for p in changed)
+    assert xs[-1] - xs[0] > 400, (xs[0], xs[-1])

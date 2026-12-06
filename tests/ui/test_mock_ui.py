@@ -12,7 +12,7 @@ from gusset.app.agent_session import AgentSession
 from gusset.app.capture import capture_window
 from gusset.app.mock_dialog import LockDownDialog, MockDialog
 from tests.conftest import REPO, read_log
-from tests.ui.helpers import open_window, review_buttons, wait_agents
+from tests.ui.helpers import chat_text, open_window, review_buttons, wait_agents
 from tests.ui.test_catalog_ui import face_ref
 
 pytestmark = pytest.mark.gl
@@ -160,8 +160,8 @@ def test_lock_down_to_a_bought_component(qtbot, project, fake_cli, evidence_dir,
     assert "See the blocked card." in w.agent.transcript_text("*")
     task = tasks.get(tasks.open_id)
     assert [(e["part"], e["rule"]) for e in task["revisions"][-1]["errors"]] == [("assembly", "assembly.rigid_join")]
-    qtbot.waitUntil(lambda: "changes" in review_buttons(w.agent.transcript), timeout=10000)
-    assert "approve" not in review_buttons(w.agent.transcript)
+    qtbot.waitUntil(lambda: "Cannot be approved yet" in chat_text(w) and "reject" in review_buttons(w.agent), timeout=10000)
+    assert "approve" not in review_buttons(w.agent)
     # the preview shows the staged project: a real pump, its joint not held
     qtbot.waitUntil(lambda: "pump" not in w.items, timeout=60000)
     inst = next(i for i in w.assembly["instances"] if i["name"] == "pump")

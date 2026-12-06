@@ -140,6 +140,8 @@ class Ref:
 
     @property
     def id(self) -> str:
+        if self.kind == "reference":
+            return f"ref:{self.name}"
         if self.kind == "origin":
             return self.instance
         if self.kind == "frame":
@@ -149,6 +151,10 @@ class Ref:
         return f"{self.instance}/{self.kind}/{self.index}"
 
     def label(self) -> str:
+        if self.kind == "reference":
+            from .references import label
+
+            return label(self.name or "")
         if self.kind == "origin":
             return f"{self.instance} (origin)"
         if self.kind == "frame":
@@ -258,6 +264,14 @@ def datum(component: Any, name: str) -> Ref:
 def origin(component: Any) -> Ref:
     """The component instance's own origin and axes."""
     return Ref(_instance_name(component), "origin")
+
+
+def reference(name: str) -> Ref:
+    """A point, axis or plane of the assembly itself (``ASSEMBLY.point/axis/plane``), or a primary plane: ``"top"``
+    (XY), ``"front"`` (XZ) or ``"right"`` (YZ). For dimensions and constraints; joints connect components only."""
+    if not isinstance(name, str) or not name:
+        raise AssemblyError(f"reference(): name must be a string, got {name!r}")
+    return Ref("", "reference", name=name)
 
 
 # ---------------------------------------------------------------------------------- joins
@@ -458,6 +472,36 @@ class Constraint:
         return out
 
 
+@dataclass
+class Reference:
+    """A point, axis or plane of the assembly, placed from a primary plane (``assembly/references.py``): drawn in
+    the viewport like a datum and measured to by dimensions and constraints. It never changes a part."""
+
+    name: str
+    kind: str
+    on: str
+    at: tuple[float, float] = (0.0, 0.0)
+    offset: float = 0.0
+    along: str | None = None
+    tilt: float = 0.0
+    about: str | None = None
+    line: int | None = None
+
+    def frame(self) -> dict[str, Any]:
+        from .references import frame
+
+        return frame(self.kind, self.on, self.at, self.offset, self.along, self.tilt, self.about)
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"name": self.name, "kind": self.kind, "on": self.on, "at": list(self.at),
+                               "offset": self.offset, "line": self.line}
+        if self.kind == "axis":
+            out["along"] = self.along
+        if self.kind == "plane":
+            out.update(tilt=self.tilt, about=self.about)
+        return out
+
+
 def _side(r: Any) -> dict[str, Any]:
     return r.to_dict() if isinstance(r, Ref) else {"invalid": _describe(r)}
 
@@ -494,6 +538,7 @@ class Assembly:
         self.joints: dict[str, Joint] = {}
         self.dimensions: dict[str, Dimension] = {}
         self.constraints: dict[str, Constraint] = {}
+        self.references: dict[str, Reference] = {}  # the assembly's own points, axes and planes
         self.problems: list[dict[str, Any]] = []  # declaration problems found while recording
 
     # -------------------------------------------------------------- components
@@ -506,7 +551,7 @@ class Assembly:
         source = name if source is None else source
         if not isinstance(source, str) or not NAME_RE.match(source):
             raise AssemblyError(f"add({name!r}): source must be the name of a part or component, got {source!r}")
-        if name in self.instances or name in self.joints or name in self.dimensions or name in self.constraints:
+        if self._used(name):
             raise AssemblyError(f"add({name!r}): the name is already used in this assembly")
         inst = Instance(name, source, bool(ground), _vec("at", at), _vec("rotate", rotate), line=_caller_line())
         self.instances[name] = inst
@@ -616,9 +661,45 @@ class Assembly:
         self.constraints[name] = con
         return con
 
+    # --------------------------------------------------------- reference geometry
+    def plane(self, name: str, on: str, *, offset: float = 0.0, tilt: float = 0.0, about: str | None = None,
+              at=None) -> Reference:
+        """A reference plane: the primary plane ``on`` (``"top"``, ``"front"`` or ``"right"``) moved ``offset`` mm
+        along its normal, tilted ``tilt`` degrees about one of its own axes (``about``)."""
+        return self._reference(name, "plane", on, at=at, offset=offset, tilt=tilt, about=about)
+
+    def axis(self, name: str, on: str, *, at=(0.0, 0.0), along: str = "normal", offset: float = 0.0) -> Reference:
+        """A reference axis through ``at`` = (u, v) on the primary plane ``on`` (``offset`` mm off it), along its
+        normal or one of its own axes (``along``: ``"normal"``, or ``"x"``, ``"y"``, ``"z"`` in the plane)."""
+        return self._reference(name, "axis", on, at=at, offset=offset, along=along)
+
+    def point(self, name: str, on: str, *, at=(0.0, 0.0), offset: float = 0.0) -> Reference:
+        """A reference point at ``at`` = (u, v) on the primary plane ``on``, ``offset`` mm off it."""
+        return self._reference(name, "point", on, at=at, offset=offset)
+
+    def _reference(self, name: str, kind: str, on: Any, **kw: Any) -> Reference:
+        from .references import PRIMARY, GeometryError, check
+
+        self._check_name(name, kind)
+        if name in PRIMARY:
+            raise AssemblyError(f"{kind}({name!r}): {name!r} is a primary plane's name; choose another")
+        self._free(name, kind)
+        try:
+            a = check(kind, on, **kw)
+        except GeometryError as exc:
+            raise AssemblyError(f"{kind}({name!r}): {exc}") from exc
+        ref = Reference(name, kind, a["on"], a["at"], a["offset"], a.get("along"), a.get("tilt", 0.0),
+                        a.get("about"), line=_caller_line())
+        self.references[name] = ref
+        return ref
+
     # --------------------------------------------------------------- internals
+    def _used(self, name: str) -> bool:
+        return any(name in table for table in (self.instances, self.joints, self.dimensions, self.constraints,
+                                                 self.references))
+
     def _free(self, name: str, what: str) -> None:
-        if name in self.instances or name in self.joints or name in self.dimensions or name in self.constraints:
+        if self._used(name):
             raise AssemblyError(f"{what}({name!r}): the name is already used in this assembly")
 
     def _check_name(self, name: Any, what: str) -> None:
@@ -628,7 +709,7 @@ class Assembly:
 
     def _joint(self, name, type_, a, b, values, limits, offset, offset_rotate, flip) -> Joint:
         self._check_name(name, "joint")
-        if name in self.joints or name in self.instances or name in self.dimensions or name in self.constraints:
+        if self._used(name):
             raise AssemblyError(f"{type_}({name!r}): the name is already used in this assembly")
         vals = {}
         for key, value in values.items():
@@ -652,6 +733,9 @@ class Assembly:
                                "use a component instance, frame(component, name), face(component, index, ...) or "
                                "edge(component, index, ...)")
                 break
+        if joint.error is None and "reference" in (a.kind, b.kind):
+            joint.error = (f"joint {name!r}: a reference point, axis or plane is the assembly's, not a component's; "
+                           "joints connect components only")
         if joint.error is None and a.instance == b.instance:
             joint.error = f"joint {name!r}: both sides are on {a.instance}; a joint connects two components"
         self.joints[name] = joint
@@ -661,7 +745,8 @@ class Assembly:
         return {"name": self.name, "instances": [i.to_dict() for i in self.instances.values()],
                 "joints": [j.to_dict() for j in self.joints.values()],
                 "dimensions": [d.to_dict() for d in self.dimensions.values()],
-                "constraints": [c.to_dict() for c in self.constraints.values()]}
+                "constraints": [c.to_dict() for c in self.constraints.values()],
+                "references": [r.to_dict() for r in self.references.values()]}
 
 
 def _refs_error(where: str, refs: tuple[Any, ...]) -> str | None:
@@ -669,5 +754,5 @@ def _refs_error(where: str, refs: tuple[Any, ...]) -> str | None:
         if not isinstance(ref, Ref):
             return (f"{where}: ref {i + 1} is {_describe(ref)}; use datum(component, name), frame(component, name), "
                     "face(component, index, ...), edge(component, index, ...), vertex(component, index, ...), "
-                    "point(edge(...), \"mid\") or origin(component)")
+                    "point(edge(...), \"mid\"), origin(component) or reference(name)")
     return None

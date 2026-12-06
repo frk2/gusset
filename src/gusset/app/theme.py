@@ -68,10 +68,12 @@ class Theme:
 # cursor would pick: a vertex, midpoint, centre or axis) is yellow, its picks and live preview the accent.
 ANNOTATION_DARK = {"snap": "#ffd24a", "pick": "#ff8a4c", "pick_fill": "#4a2a1c",
                    "datum": "#3ec6e0", "datum_text": "#c4f1f9", "datum_fill": "#173a42",
+                   "primary": "#9aa4ad", "primary_text": "#8d969e",
                    "dimension": "#f2f2f2", "dimension_text": "#f4f4f4", "dimension_fill": "#2b2b2b",
                    "ok": "#9fdc9a", "ok_text": "#c9f0c6", "off": "#ff6b6b", "off_text": "#ffd6d6", "off_fill": "#4d1c1c"}
 ANNOTATION_LIGHT = {"snap": "#b8860b", "pick": "#d9481a", "pick_fill": "#fde8de",
                     "datum": "#00839b", "datum_text": "#004a59", "datum_fill": "#dcf3f7",
+                    "primary": "#6b7680", "primary_text": "#6b7680",
                     "dimension": "#262626", "dimension_text": "#1d1d1d", "dimension_fill": "#fbfbfb",
                     "ok": "#0e8420", "ok_text": "#0b5e18", "off": "#c7162b", "off_text": "#8f0d1d", "off_fill": "#fde3e3"}
 

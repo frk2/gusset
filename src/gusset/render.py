@@ -22,7 +22,7 @@ def render_project(root: str | Path, out: str | Path, view: str = "iso", width: 
     some at other values: {name: value}), optionally with a bridge variant's ``ghost``, or a whole
     ``task``'s diff ("T-3": its last revision, ``taskdiff.load_spec``) in ``mode`` (overlay, before
     or after) with the rest dimmed. Parts that are not in the assembly are left out unless ``loose``; weld beads
-    (cosmetics) are drawn unless ``cosmetics`` is False, and datums, dimensions and constraints unless
+    and threads (cosmetics) are drawn unless ``cosmetics`` is False, and datums, dimensions and constraints unless
     ``annotations`` is False.
     Must run where a QApplication exists or can be created."""
     from PySide6.QtCore import Qt
@@ -52,12 +52,13 @@ def render_project(root: str | Path, out: str | Path, view: str = "iso", width: 
     app.processEvents()
     core = widget.ensure_core()
     core.annotations.visible = annotations
+    core.annotations.references_visible = annotations  # datums and reference geometry; never the primary planes
     if asm and asm.get("ok"):
         core.annotations.data = asm.get("annotations") or {}
+    core.show_cosmetics = cosmetics  # before the items: their threads are drawn with them
     widget.set_items(items_from_results(result["items"], asm, loose=loose or None))
     if asm and asm.get("ok") and glyphs:
         core.set_joints(asm["joints"])
-    core.show_cosmetics = cosmetics
     if asm and asm.get("ok"):
         core.set_cosmetics(asm.get("cosmetics"), redraw=False)
     if ghost:
@@ -111,8 +112,8 @@ def main(argv: list[str] | None = None) -> int:
                    "comma-separated for cylindrical/ball)")
     p.add_argument("--joints", help="JSON object of joint name -> value")
     p.add_argument("--no-glyphs", action="store_true", help="do not draw joint axes")
-    p.add_argument("--no-cosmetics", action="store_true", help="do not draw weld beads")
-    p.add_argument("--no-annotations", action="store_true", help="do not draw datums, dimensions and constraints")
+    p.add_argument("--no-cosmetics", action="store_true", help="do not draw weld beads or threads")
+    p.add_argument("--no-annotations", action="store_true", help="do not draw datums, reference geometry, dimensions and constraints")
     p.add_argument("--ghost", help="JSON file with a bridge variant's ghost (propose_bridge)")
     p.add_argument("--loose", action="store_true", help="also show parts that are not in the assembly")
     p.add_argument("--diff", help="JSON file with a part diff to render instead of the project (versions.version_spec)")

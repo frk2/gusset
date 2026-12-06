@@ -44,6 +44,9 @@ def main(argv: list[str] | None = None) -> int:
     from .external import install as install_link_opener
 
     install_link_opener()  # an installed Linux build opens links with the user's own environment
+    from .stall import install as install_stall_log
+
+    install_stall_log(app)  # GUSSET_STALL_LOG: the UI thread's stalls, with its stack
     window = MainWindow()
     window.show()
     root = None

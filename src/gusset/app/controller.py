@@ -23,7 +23,7 @@ from .scene import items_from_results
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
                "define_material", "list_assembly", "joint_frames", "add_component", "add_joint", "edit_joint",
                "set_joint_value", "remove", "fasten", "check_assembly", "add_dimension", "add_constraint",
-               "set_dimension", "rename_annotation",
+               "set_dimension", "rename_annotation", "add_reference",
                "export_bom", "bridge_context",
                "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
                "import_part_step", "inspect_step_parts", "import_step_parts",
@@ -238,19 +238,31 @@ class AppController(QObject):
         if self.tasks is not None and task_id is not None:
             self.tasks.begin_turn(task_id, request)
 
-    def end_turn(self, task_id: str | None = None, on_done=None) -> None:
-        """A task agent's turn ended: Gusset proposes what it staged and did not propose (on the pool), then
-        ``on_done`` runs on the main thread."""
+    def end_turn(self, task_id: str | None = None, on_done=None, session_id: str | None = None) -> None:
+        """A task agent's turn ended: Gusset records its Claude session (``session_id``) and proposes what it staged
+        and did not propose, on the pool (both wait for the task manager's lock, which another task's work can hold
+        for many seconds: never on the UI thread), then ``on_done`` runs on the main thread."""
         tasks = self.tasks
         if tasks is None or task_id is None:
             return
+
+        def record_session() -> None:
+            if session_id and tasks.task_dir(task_id).is_dir():
+                try:
+                    tasks.set_session(task_id, session_id)
+                except TaskError:  # the task's record went (a discarded task)
+                    pass
+
         if not tasks.is_open(task_id):
             tasks.active.discard(task_id)
+            if session_id:
+                QThreadPool.globalInstance().start(_Job(record_session))
             if on_done is not None:
                 on_done(None)
             return
         def wrap_up() -> Any:
             try:
+                record_session()
                 return tasks.end_turn(task_id, keep_empty=True)
             except Exception as exc:  # noqa: BLE001 - said in the UI; on_done still runs (the next turn waits on it)
                 self._report(self.errorRaised, str(exc) or type(exc).__name__)

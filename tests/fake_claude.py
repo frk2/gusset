@@ -463,7 +463,7 @@ async def cable_hole_task(call) -> str:
     if not ok:
         return f"propose_task failed: {rep}"
     return (f"Staged {rep['task']}: the bracket's cable hole goes from Ø8.5 to Ø10.5 for an M8 gland "
-            f"(DFM {dfm['summary'].get('errors', 0)} errors). Approve to apply it, or Request changes and mark "
+            f"(DFM {dfm['summary'].get('errors', 0)} errors). Approve to apply it, or Mark up "
             "what to change.")
 
 

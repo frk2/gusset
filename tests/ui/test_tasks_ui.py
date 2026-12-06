@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import chat_text, open_window, review_buttons, wait_agents
+from tests.ui.helpers import chat_text, open_window, os_click, os_drag, review_buttons, wait_agents
 
 pytestmark = pytest.mark.gl
 
@@ -80,12 +80,18 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     qtbot.waitUntil(lambda: w.markup_bar.isVisible() and core.markup_mode, timeout=10000)
     assert "T-1" in w.markup_bar.title.text() and w.act_markup.isChecked()
     x, y = w.viewer.point_to_widget("bracket", (0, 0, 18)).toTuple()  # the hole's centre on the wall (wall-local y = 18)
-    w.viewer.stroke_at([(x - 30 + 4 * i, y + 8 - (i % 5)) for i in range(16)])
+    w.raise_()
+    w.activateWindow()
+    qtbot.waitUntil(w.isActiveWindow)
+    stroke = [(x - 30 + 4 * i, y + 8 - (i % 5)) for i in range(16)]
+    if os_drag(qtbot, w.viewer, stroke) is None:  # the OS's mouse where there is one (SendInput, XTest)
+        w.viewer.stroke_at(stroke)
     assert [m["label"] for m in core.markup.marks] == ["A"] and "1 mark" in w.markup_bar.hint.text()
     w.markup_bar.note.setText("The gland's nut needs more room.")
     capture_window(w, w.viewer, evidence_dir / "task-markup.png")
     w.agent.input.clear()
-    qtbot.mouseClick(w.markup_bar.send, Qt.MouseButton.LeftButton)
+    if os_click(qtbot, w.markup_bar.send) is None:
+        qtbot.mouseClick(w.markup_bar.send, Qt.MouseButton.LeftButton)
     assert not w.markup_bar.isVisible() and not core.markup_mode and not core.markup.marks
     assert not w.act_markup.isChecked()
     wait_agents(qtbot, w, 120000)

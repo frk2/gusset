@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QToolBar
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import open_window, wait_agents
+from tests.ui.helpers import open_window, os_click, os_drag, wait_agents
 
 pytestmark = pytest.mark.gl
 
@@ -77,9 +77,23 @@ def test_markup_highlights_in_the_viewport(qtbot, demo_project, fake_cli, eviden
     qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=QPoint(x, y + 60))
     assert len(core.markup.marks) == 1
 
+    # stroke B with the OS's own mouse where there is one (SendInput, XTest): the drag reaches the viewport as a hand's
+    # does, through the window system; else Qt's events
+    w.raise_()
+    w.activateWindow()
+    qtbot.waitUntil(w.isActiveWindow)
+    arc = [(x - 30 + 6 * i, y - 40 - round(10 * (1 - ((i - 5) / 5) ** 2))) for i in range(11)]
+    used = os_drag(qtbot, w.viewer, arc)
+    if used is None:
+        w.viewer.stroke_at(arc)
+    (evidence_dir / "markup-input.txt").write_text(f"stroke B and Send: {used or 'Qt synthetic events'}\n")
+    assert [m["label"] for m in core.markup.marks] == ["A", "B"], used
+    r = w.viewer.devicePixelRatioF()
+    bx, by = core.markup.marks[1]["points"][0]
+    assert abs(bx - arc[0][0] * r) <= 3 * r and abs(by - arc[0][1] * r) <= 3 * r, (used, bx, by)
+    assert _eye(core) == eye, "the drag drew instead of turning the view"
+
     # the view holds still while there are strokes: wheel, Fit and a pan do nothing
-    w.viewer.stroke_at([(x - 30, y - 40), (x, y - 50), (x + 30, y - 40)])
-    assert [m["label"] for m in core.markup.marks] == ["A", "B"]
     w.viewer.fit()
     qtbot.mousePress(w.viewer, Qt.MouseButton.RightButton, pos=QPoint(x, y))
     qtbot.mouseMove(w.viewer, QPoint(x + 80, y + 40))
@@ -91,7 +105,6 @@ def test_markup_highlights_in_the_viewport(qtbot, demo_project, fake_cli, eviden
     # the strokes are in the picture the agent gets
     png, _ratio = w.viewer.frame_png()
     frame = QImage.fromData(png, "PNG")
-    r = w.viewer.devicePixelRatioF()
     px = frame.pixelColor(int((x - 20) * r), int(y * r))
     assert px.red() > px.blue() + 40 and px.green() > px.blue() + 20, px.name()  # under the yellow ink
 
@@ -133,7 +146,8 @@ def test_markup_highlights_in_the_viewport(qtbot, demo_project, fake_cli, eviden
     w.viewer.stroke_at([(x - 30 + 5 * i, y + (i % 2)) for i in range(13)])
     w.markup_bar.note.setText("Make this hole bigger")
     capture_window(w, w.viewer, evidence_dir / "markup-3-before-send.png")
-    qtbot.keyClick(w.markup_bar.note, Qt.Key.Key_Return)
+    if os_click(qtbot, w.markup_bar.send) is None:
+        qtbot.keyClick(w.markup_bar.note, Qt.Key.Key_Return)
     assert not core.markup_mode and not w.markup_bar.isVisible() and not w.act_markup.isChecked()
     wait_agents(qtbot, w, 120000)
     prompt = read_log(fake_cli)[-1]["prompt"]

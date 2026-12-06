@@ -45,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
 
     install_link_opener()  # an installed Linux build opens links with the user's own environment
     from .stall import install as install_stall_log
+    from .turns import next_turn
 
     install_stall_log(app)  # GUSSET_STALL_LOG: the UI thread's stalls, with its stack
     window = MainWindow()
@@ -60,7 +61,8 @@ def main(argv: list[str] | None = None) -> int:
         if root is None and last and (Path(str(last)) / "gusset.toml").is_file():
             root = Path(str(last))
     if root is not None:
-        window.open_project(root)
+        # in the event loop's first turn: the window goes on screen without waiting for the project's files
+        next_turn(lambda: window.open_project(root))
     else:
         window.statusBar().showMessage("Open a project (File ▸ Open…), start one (File ▸ New project…) or try "
                                        "File ▸ Open example ▸ catalog_demo", 60000)

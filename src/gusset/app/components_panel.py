@@ -34,6 +34,7 @@ Sections, as in the agreed mockups:
 from __future__ import annotations
 
 import html
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -721,10 +722,14 @@ class VendorSection(QWidget):
     fetchRequested = Signal(str, str)  # vendor id, part number
     searchRequested = Signal(str)  # vendor id (API search with the panel's query)
     settingsRequested = Signal(str)  # vendor id
+    statusShown = Signal()  # the status read on a thread shows (the panel lays its sections out again)
+    _statusRead = Signal(int, object)  # (refresh number, (available, status)) read on a thread
 
     def __init__(self, vendor: Vendor, parent: QWidget | None = None):
         super().__init__(parent)
         self.vendor = vendor
+        self._refreshes = 0
+        self._statusRead.connect(self._status_read)
         self.setObjectName(f"vendor_{vendor.id}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -793,7 +798,7 @@ class VendorSection(QWidget):
         self.message.setStyleSheet("font-size:11px")
         self.message.hide()
         lay.addWidget(self.message)
-        self.refresh()
+        self.refresh(wait=False)
 
     LINK = (f"QPushButton {{ color:{ACCENT}; text-align:left; padding:2px 0; border:0; }}"
             f" QPushButton:disabled {{ color:{DISABLED}; }}")
@@ -807,10 +812,38 @@ class VendorSection(QWidget):
         self.browse_button.updateGeometry()  # the padding changed its size
         self.browse_button.setMinimumWidth(self.browse_button.sizeHint().width())
 
-    def refresh(self) -> None:
-        avail = self.vendor.available()
-        st = self.vendor.status()
-        if self.vendor.needs_settings:
+    def refresh(self, wait: bool = True) -> None:
+        """Show the API's status and what the vendor can do now. Both ask the OS keyring, whose first use loads its
+        backends and calls the secret service (most of a tenth of a second as the window opened): ``wait=False`` asks
+        on a thread and shows the answer when it comes, meanwhile only what needs no settings."""
+        self._refreshes += 1
+        vendor, number = self.vendor, self._refreshes
+        if wait:
+            self._show_status(number, (vendor.available(), vendor.status()))
+            return
+        self._show_status(number, ({c for c in vendor.capabilities if c not in vendor.needs_settings}, None))
+
+        def read() -> None:
+            try:
+                state = (vendor.available(), vendor.status())
+            except Exception:  # noqa: BLE001 - the keyring failed in a way Vendor does not catch: keep what shows
+                return
+            try:
+                self._statusRead.emit(number, state)
+            except RuntimeError:  # the section is gone
+                pass
+
+        threading.Thread(target=read, name=f"vendor-status-{vendor.id}", daemon=True).start()
+
+    def _status_read(self, number: int, state: tuple[set[str], dict[str, Any]]) -> None:
+        if self._show_status(number, state):
+            self.statusShown.emit()
+
+    def _show_status(self, number: int, state: tuple[set[str], dict[str, Any] | None]) -> bool:
+        if number != self._refreshes:  # a later refresh's answer shows instead
+            return False
+        avail, st = state
+        if self.vendor.needs_settings and st is not None:
             ok = st.get("configured")
             self.api_status.setText(f"API: {'configured' if ok else 'not configured'}"
                                     + ("" if ok else " (approved accounts only)"))
@@ -818,6 +851,7 @@ class VendorSection(QWidget):
         self.search_button.setVisible("search" in avail)
         self.header.setText(" · ".join([self.vendor.name.upper()] + (["IN-APP BROWSER"] if "browse" in avail else [])
                                        + (["API"] if avail & {"lookup", "cad", "search"} else [])))
+        return True
 
     def _fetch(self) -> None:
         pn = self.part_number.text().strip()
@@ -1148,6 +1182,7 @@ class ComponentsPanel(QWidget):
             sec.fetchRequested.connect(self.vendorFetchRequested)
             sec.searchRequested.connect(lambda vid: self.vendorSearchRequested.emit(vid, self.search_box.text().strip()))
             sec.settingsRequested.connect(self.vendorSettingsRequested)
+            sec.statusShown.connect(self._vendor_status_shown)
             self.body.addWidget(sec)
             self.sections[f"vendor:{v.id}"] = sec
             self.vendor_sections[v.id] = sec
@@ -1475,6 +1510,10 @@ class ComponentsPanel(QWidget):
             width = max(width, need)
         self.body_widget.resize(width, max(height, avail))
         self.body.activate()
+
+    def _vendor_status_shown(self) -> None:
+        if self.isVisible():  # hidden (behind the Agent tab as the window opens): showing lays it out
+            self.relayout()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)

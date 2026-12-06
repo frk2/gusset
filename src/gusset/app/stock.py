@@ -9,6 +9,7 @@ service, so a maker whose parts are in it rebuilds them (``ProjectService.refres
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
@@ -39,6 +40,7 @@ class StockRefresher(QObject):
     started = Signal(list)  # the makers being refreshed
     finished = Signal(dict)  # {"stock": {maker: result or {"error"}}, "gauge_changes", "regenerated", ...}
     _done = Signal(dict)
+    _due = Signal(list)  # the makers due, found on a thread (start_due)
 
     def __init__(self, parent: QObject | None = None, service_getter=None):
         super().__init__(parent)
@@ -46,6 +48,7 @@ class StockRefresher(QObject):
         self.service_getter = service_getter or (lambda: None)
         self.last: dict[str, Any] = {}
         self._done.connect(self._on_done)
+        self._due.connect(self.start)
 
     @staticmethod
     def due() -> list[str]:
@@ -65,8 +68,22 @@ class StockRefresher(QObject):
         QThreadPool.globalInstance().start(_Job(self, list(makers), self.service_getter()))
         return True
 
-    def start_due(self) -> bool:
-        return self.start(self.due()) if self.due() else False
+    def start_due(self) -> None:
+        """Refresh the makers whose stock is due (``due``), found on a thread: finding them reads each maker's stock
+        file, a twentieth of a second as the window opened."""
+
+        def find() -> None:
+            try:
+                makers = self.due()
+            except Exception:  # noqa: BLE001 - a broken stock file: the Manufacturers tab shows it, start goes on
+                return
+            if makers:
+                try:
+                    self._due.emit(makers)
+                except RuntimeError:  # the window closed meanwhile
+                    pass
+
+        threading.Thread(target=find, name="stock-due", daemon=True).start()
 
     def _on_done(self, info: dict) -> None:
         self.running = []

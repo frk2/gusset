@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import time
 from typing import Any
 
 from PySide6.QtCore import QModelIndex, QSize, Qt, Signal
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import QLabel, QStyle, QStyleOptionViewItem, QTreeWidget,
 
 from .scene import TAG_COLORS, tag_group
 from .theme import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, ERROR, MUTE, OK, WARN
+from .turns import next_turn
 
 ERROR_COLOR = ERROR
 AMBER = WARN
@@ -201,6 +203,7 @@ def joint_sides_text(j: dict[str, Any]) -> str:
 
 
 _SECTION_ICON_SIZE = 24
+ATTACH_SLICE = 0.02  # seconds of the model tree's labels put in per turn of the event loop
 _SECTION_GLYPHS = {
     "JOINTS": "M10 10l4 4 M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
     "PARTS": "M12 4l7 4v8l-7 4-7-4V8z M5 8l7 4 7-4 M12 12v8",
@@ -265,6 +268,8 @@ class ModelTree(QTreeWidget):
         self.joint_rows: dict[str, QTreeWidgetItem] = {}
         self.joint_labels: dict[str, QLabel] = {}
         self.dim_labels: dict[str, QLabel] = {}  # "datum:<instance>/<name>", "dimension:<name>", "constraint:<name>"
+        # rows whose label is made but not yet in the tree (``_attach_labels``)
+        self._unattached: list[tuple[QTreeWidgetItem, QLabel]] = []
         self.itemSelectionChanged.connect(self._on_selection)
 
     def drawRow(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
@@ -283,7 +288,9 @@ class ModelTree(QTreeWidget):
             painter.fillRect(rect, QColor(ACCENT_TINT))
         super().drawRow(painter, option, index)
 
-    def _add_row(self, parent: QTreeWidgetItem, name: str, kind: str, html_text: str, tip: str) -> QTreeWidgetItem:
+    def _add_row(self, parent: QTreeWidgetItem, name: str, kind: str, html_text: str,
+                 tip: str) -> tuple[QTreeWidgetItem, QLabel]:
+        """A row and its rich-text label. The label goes into the tree a moment later (``_attach_labels``)."""
         row = QTreeWidgetItem([""])
         row.setData(0, Qt.ItemDataRole.UserRole, name)
         row.setData(0, Qt.ItemDataRole.UserRole + 1, kind)
@@ -293,12 +300,28 @@ class ModelTree(QTreeWidget):
         label.setContentsMargins(4, 3, 4, 3)
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.setToolTip(0, tip)
-        self.setItemWidget(row, 0, label)
-        row.setSizeHint(0, label.sizeHint())
-        return row
+        if not self._unattached:
+            next_turn(self._attach_labels)
+        self._unattached.append((row, label))
+        return row, label
+
+    def _attach_labels(self) -> None:
+        """Put the labels made for new rows into the tree, a few at a time. A label in the tree costs most of a
+        millisecond (made a widget there, styled and shown): the swing arm's 65 rows took 50 ms, in the same turn of the
+        event loop as its first view. The rows, their labels' text and their selection are all there meanwhile."""
+        deadline = time.monotonic() + ATTACH_SLICE
+        while self._unattached and time.monotonic() < deadline:
+            row, label = self._unattached.pop(0)
+            self.setItemWidget(row, 0, label)
+            row.setSizeHint(0, label.sizeHint())
+        if self._unattached:
+            next_turn(self._attach_labels)
 
     def set_model(self, items: list[dict[str, Any]], asm: dict[str, Any] | None) -> None:
         """Show each placed instance, then any sources not used by those instances."""
+        for _row, label in self._unattached:
+            label.deleteLater()
+        self._unattached.clear()
         for root in (self.parts_root, self.joints_root, self.dims_root):
             root.takeChildren()
         self.dim_labels.clear()
@@ -322,10 +345,10 @@ class ModelTree(QTreeWidget):
         for name, item in sources.items():
             if name in used:
                 continue
-            row = self._add_row(self.parts_root, name, "part", self._row_html(item, loose=solved),
-                                item.get("error") or provenance_detail(item.get("provenance") or {}))
+            row, label = self._add_row(self.parts_root, name, "part", self._row_html(item, loose=solved),
+                                       item.get("error") or provenance_detail(item.get("provenance") or {}))
             self.rows[name] = row
-            self.labels[name] = self.itemWidget(row, 0)
+            self.labels[name] = label
         summary = [str(len(self.instance_rows) + len(self.rows))]
         if solved:
             summary.append(f"{asm['dof']['total']} DOF")
@@ -398,8 +421,7 @@ class ModelTree(QTreeWidget):
                                + (f" · {len(refs)} references" if refs else "") + ")")
 
     def _dim_row(self, key: str, text: str, tip: str) -> None:
-        row = self._add_row(self.dims_root, key, "annotation", text, tip)
-        self.dim_labels[key] = self.itemWidget(row, 0)
+        self.dim_labels[key] = self._add_row(self.dims_root, key, "annotation", text, tip)[1]
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt API
         row = self.itemAt(event.pos())
@@ -459,9 +481,8 @@ class ModelTree(QTreeWidget):
             if badge:
                 head += f"&nbsp;&nbsp;{badge}"
             detail = f'<span style="color:{MUTE}">{detail}</span>'
-        row = self._add_row(self.parts_root, name, "instance", f"{head}<br>{detail}", tip)
-        self.instance_rows[name] = row
-        self.instance_labels[name] = self.itemWidget(row, 0)
+        self.instance_rows[name], self.instance_labels[name] = self._add_row(self.parts_root, name, "instance",
+                                                                             f"{head}<br>{detail}", tip)
 
     def _set_joints(self, joints: list[dict[str, Any]]) -> None:
         for j in joints:
@@ -488,9 +509,8 @@ class ModelTree(QTreeWidget):
                 tip += f"\n{j['join_label']}"
             if join_error:
                 tip += f"\n✗ {join_error}"
-            row = self._add_row(self.joints_root, j["name"], "joint", f"{head}<br>{tail}", tip)
-            self.joint_rows[j["name"]] = row
-            self.joint_labels[j["name"]] = self.itemWidget(row, 0)
+            self.joint_rows[j["name"]], self.joint_labels[j["name"]] = self._add_row(
+                self.joints_root, j["name"], "joint", f"{head}<br>{tail}", tip)
         self.joints_root.setText(0, f"JOINTS  ({len(joints)})")
 
     def instance_text(self, name: str) -> str:

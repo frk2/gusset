@@ -1599,7 +1599,18 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   bytes), and a body whose shape is the one shown keeps its presentation: a rebuild that leaves a part as it was, or
   a task's sandbox copy of it, costs the UI thread nothing for that part. Only short OCP calls go to threads in the
   app's process: OCP holds the GIL, so a long one (meshing a whole part) stalls the UI thread as much as running it
-  there.
+  there. The model tree's rows and text come with the build; their labels go into the tree in the next turns of the
+  event loop, 20 ms at a time (65 rows took 50 ms in the first view's turn).
+- **The window opens in steps.** It goes on screen first and opens the project in the event loop's first turn. The
+  viewport's view starts at its first paint, one step per turn: the shared OpenGL driver, the view, its first frame
+  (`app/turns.py`: a 1 ms timer, since Qt 6 runs a zero-delay single shot as a posted event ahead of input and paints).
+  Only the viewport and its ancestors get native windows (`AA_DontCreateNativeWidgetSiblings`): every other widget
+  getting its own cost 10-25 ms each as the window mapped. The Components panel reads the OS keyring and the
+  Manufacturers refresh reads the makers' stock ages on threads, the studio and ground textures are kept in Gusset's
+  cache folder (made once, with numpy), and the viewer imports numpy only for a weld bead or thread to draw. On the
+  user's GPU with the swing arm (2026-12-06) the longest stall while the window opened fell from 0.87-0.94 s to
+  0.26-0.34 s (Qt mapping and painting the window), the view's three steps take about a tenth of a second each, and
+  the first view fell from 0.40-0.42 s to 0.35-0.36 s.
 
 ## Milestones
 

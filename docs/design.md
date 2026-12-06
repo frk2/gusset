@@ -1542,6 +1542,24 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   crowded points with arrows back to each changed feature, including every hole in a repeated pattern.
   Mark up works on the diff: marks pick faces of the part's shown build. Clicking a report picture
   opens that part's diff straight into markup.
+- **The change list** (`taskdiff.change_items`, `app/diff_view.py` `DiffList`, 2026-12-06). In the app a diff
+  (a task's, one part's of a task, or ⇄ Versions) does not write its notes on the model: a light list beside the
+  viewport has one row per report note, numbered as the report numbers it (one `?` row per change no note
+  explains), each with a bubble in its kind's colour: green added, red removed, amber changed or moved (a resized
+  or moved feature, a moved instance, a change of both kinds; apart from the orange accent), grey unexplained. A
+  new joint, constraint or dimension is an addition. The viewport first shows every change, each as a small
+  numbered bubble just off its point with a short leader, and every change's colour. Clicking a row (↑ ↓ step)
+  shows that change alone: the camera glides to frame it (its points and changed regions, the instances it
+  added, removed or moved, or a margin the size of the smaller instance a joint, constraint or dimension
+  involves), the bubbles go, and only that change is coloured: its added and removed material, the instances it
+  is about tinted by its kind (a joint's, constraint's or dimension's smaller instances, never the frame it is set
+  in), the rest in its own finish and the assembly dimmed by the slider. The opened row shows its whole note;
+  All changes or Esc goes back, Esc again leaves the diff. The diff's view is an ordinary viewport: each build
+  the diff shows of an instance takes that instance's place in the scene (`ViewerCore._swap_in`), so selection,
+  Mark up, the Dimension and Measure tools and the Point, Axis and Plane tools pick it as that instance, and the
+  dimmed rest of the assembly stays pickable; only what is not in the model (a removed instance, a moved one's
+  old place, the before copy side by side) is drawn and not picked. The agent's `render_view(diff=...)` and the
+  report's pictures keep the captions and number pins above.
 - **The whole-task diff** (`taskdiff.py`, `ViewerCore.set_diff` with `bodies`). `propose_task` also compares the
   assembly before and after the task (the solver's results): joints and fasteners added, removed or changed (a
   joint's moved values name what moves with it, "shaft_spin: angle 0 → 90° (moves shaft, knob)"), instances
@@ -1553,14 +1571,15 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   it involves, so a note naming only the plate does not take the screws in it; on a tie, the note naming more of
   them), then the notes left in order, else "?" (Unexplained when the agent wrote
   assembly notes). Components are diffed like parts. **Diff** (the card or the Tasks tab) shows every
-  part the task touched where the assembly puts it, with its own diff colouring and a dashed outline naming it (its versions once applied), the instances added (green), removed (red) or moved (in
-  place; Before shows where they were, the overlay a see-through red where a move is far), numbered callouts
-  with arrows to every matching assembly change and every instance of a new part, and the rest of the assembly
-  dimmed (the Assembly slider). Overlay, Before and
+  part the task touched where the assembly puts it, with its own diff colouring, the instances added (green),
+  removed (red) or moved (amber, in place; Before shows where they were, the overlay a see-through red where a
+  move is far), the change list's numbered bubbles, and the rest of the assembly dimmed (the Assembly slider);
+  `render_view(diff="T-n")` draws a dashed outline naming each part (its versions once applied) and numbered
+  callouts with arrows to every matching assembly change and every instance of a new part instead. Overlay, Before and
   After (Space); side by side is for one part. The viewer has no inner sidebar or part navigation.
   Open a specific part's diff from its View diff link in the report. For a new part, View part opens its
   single build. A review that only adds parts, including a Made STEP import, offers View additions instead of
-  Diff and has no comparison modes. Colored name balloons point to the new bodies instead of boxing them in.
+  Diff and has no comparison modes. In the app the new bodies are green with their numbered bubbles; `render_view` points colored name balloons at them.
   Both views keep assembly context and markup.
   Marks pick the shown parts' faces.
   `render_view(diff="T-n")` draws it in the app and the standalone server (`python -m gusset.render PROJECT --task T-n`).

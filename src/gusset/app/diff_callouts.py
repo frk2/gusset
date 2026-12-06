@@ -20,6 +20,7 @@ from OCP.Graphic3d import (
     Graphic3d_AspectFillArea3d,
     Graphic3d_AspectText3d,
     Graphic3d_Group,
+    Graphic3d_HTA_CENTER,
     Graphic3d_HTA_LEFT,
     Graphic3d_Structure,
     Graphic3d_Text,
@@ -29,7 +30,7 @@ from OCP.Graphic3d import (
     Graphic3d_VTA_CENTER,
     Graphic3d_ZLayerId_TopOSD,
 )
-from OCP.Quantity import Quantity_Color
+from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_AsciiString
 from PySide6.QtCore import QPointF, QRectF
 
@@ -213,6 +214,82 @@ def _arrow(group, tail: QPointF, tip: QPointF, scale: float, outline: float = 0)
     _polygon(group, [tip + direction * outline, base + normal * spread, base - normal * spread])
 
 
+# a numbered bubble's colour per change kind (the theme's diff colours), and where it may sit around its point
+BUBBLE_COLOR = {"added": "added", "removed": "removed", "changed": "changed", "unexplained": "unlisted"}
+_DIRECTIONS = ((0.71, -0.71), (-0.71, -0.71), (0.71, 0.71), (-0.71, 0.71), (0.0, -1.0), (1.0, 0.0), (-1.0, 0.0),
+               (0.0, 1.0))
+
+
+@dataclass
+class Bubble:
+    label: str
+    kind: str
+    anchor: QPointF
+    center: QPointF
+    radius: float
+
+
+def place_bubbles(marks: list[tuple[str, str, QPointF]], radius_of, viewport: QRectF, reserved: QRectF,
+                  scale: float) -> list[Bubble]:
+    """One numbered bubble per mark (label, kind, the projected point), just off its point so the change stays in
+    view, clear of the other bubbles, every point and the view cube; nearest-first rings around the point."""
+    pad = 3 * scale
+    placed: list[Bubble] = []
+    points = [p for _, _, p in marks]
+    for label, kind, anchor in marks:
+        r = radius_of(label)
+        best = None
+        for distance in (1.9, 3.1, 4.4, 6.0):
+            for dx, dy in _DIRECTIONS:
+                c = QPointF(anchor.x() + dx * distance * r, anchor.y() + dy * distance * r)
+                box = QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r)
+                if not viewport.adjusted(pad, pad, -pad, -pad).contains(box) or box.intersects(reserved):
+                    continue
+                if any(hypot(c.x() - b.center.x(), c.y() - b.center.y()) < r + b.radius + pad for b in placed):
+                    continue
+                if any(hypot(c.x() - q.x(), c.y() - q.y()) < r + pad for q in points):
+                    continue
+                best = c
+                break
+            if best is not None:
+                break
+        if best is None:  # crowded: on its point, still numbered
+            best = QPointF(min(max(anchor.x(), viewport.left() + r), viewport.right() - r),
+                           min(max(anchor.y(), viewport.top() + r), viewport.bottom() - r))
+        placed.append(Bubble(label, kind, anchor, best, r))
+    return placed
+
+
+def _circle(group, center: QPointF, r: float, steps: int = 28) -> None:
+    from math import cos, pi, sin
+
+    _polygon(group, [QPointF(center.x() + r * cos(2 * pi * i / steps), center.y() + r * sin(2 * pi * i / steps))
+                     for i in range(steps)])
+
+
+def _fill_color(structure, color: Quantity_Color):
+    group = structure.NewGroup()
+    style = Graphic3d_AspectFillArea3d()
+    style.SetInteriorStyle(Aspect_IS_SOLID)
+    style.SetInteriorColor(color)
+    style.SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)
+    group.SetPrimitivesAspect(style)
+    return group
+
+
+def _kind_color(kind: str) -> Quantity_Color:
+    r, g, b = CURRENT.diff[BUBBLE_COLOR.get(kind, "changed")]
+    return Quantity_Color(r, g, b, Quantity_TOC_RGB)
+
+
+def _label_ink(kind: str) -> str:
+    """Text on a bubble: the theme's lighter or darker ink, whichever reads on the bubble's colour."""
+    r, g, b = CURRENT.diff[BUBBLE_COLOR.get(kind, "changed")]
+    light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.35  # linear: an amber or a light green wants dark text
+    inks = sorted((CURRENT.text, CURRENT.surface), key=lambda h: sum(int(h[i:i + 2], 16) for i in (1, 3, 5)))
+    return inks[0] if light else CURRENT.on_accent
+
+
 class DiffCallouts:
     """One reusable non-pickable graphic structure for all the current change balloons."""
 
@@ -221,6 +298,7 @@ class DiffCallouts:
         self.structure = None
         self.pins: list[tuple[str | None, dict[str, Any], list[gp_Pnt]]] = []
         self.balloons: list[Balloon] = []
+        self.bubbles: list[Bubble] = []  # the change list's numbered bubbles (pins with ``bubble``: their kind)
         self._scale = 0
 
     def clear(self) -> None:
@@ -235,6 +313,9 @@ class DiffCallouts:
             return
         viewport = QRectF(0, 0, width, height)
         reserved = QRectF(width - cube_size, 0, cube_size, cube_size)
+        if all(pin.get("bubble") for _, pin, _ in self.pins):
+            self._update_bubbles(camera, viewport, reserved, scale)
+            return
         size = max(11, round(14 * scale))
         groups = {}
         for index, (part, pin, points) in enumerate(self.pins):
@@ -273,21 +354,79 @@ class DiffCallouts:
                 break
         self._replace(best, scale)
 
-    def _replace(self, balloons: list[Balloon], scale: float) -> None:
-        if balloons == self.balloons and scale == self._scale:
+    def _update_bubbles(self, camera, viewport: QRectF, reserved: QRectF, scale: float) -> None:
+        size = max(10, round(12 * scale))
+        marks = []
+        for _, pin, points in self.pins:
+            for point in points:
+                p = camera.Project(point)
+                x, y = (p.X() + 1) * viewport.width() / 2, (1 - p.Y()) * viewport.height() / 2
+                if viewport.contains(x, y):
+                    marks.append((str(pin["label"]), str(pin["bubble"]), QPointF(round(x), round(y))))
+
+        def radius_of(label: str) -> float:
+            return max(10 * scale, _width(label, size) / 2 + 5 * scale)
+
+        bubbles = place_bubbles(marks, radius_of, viewport, reserved, scale)
+        self._draw_bubbles(bubbles, scale, size)
+
+    def _structure(self):
+        if self.structure is None:
+            self.structure = Graphic3d_Structure(self.manager)
+            self.structure.SetMutable(True)
+            self.structure.SetZLayer(Graphic3d_ZLayerId_TopOSD)
+            self.structure.SetTransformPersistence(Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_UPPER))
+        return self.structure
+
+    def _draw_bubbles(self, bubbles: list[Bubble], scale: float, size: int) -> None:
+        if bubbles == self.bubbles and scale == self._scale and not self.balloons:
             return
-        self.balloons, self._scale = balloons, scale
+        self.bubbles, self.balloons, self._scale = bubbles, [], scale
+        if self.structure is not None:
+            self.structure.Clear()
+        if not bubbles:
+            if self.structure is not None:
+                self.structure.Erase()
+            return
+        structure = self._structure()
+        halo = _fill(structure, CURRENT.surface)  # a thin light edge: a bubble reads on any part and on the floor
+        for b in bubbles:
+            _arrow(halo, b.center, b.anchor, scale, outline=1.0)
+            _circle(halo, b.center, b.radius + 1.5 * scale)
+        for kind in sorted({b.kind for b in bubbles}):
+            group = _fill_color(structure, _kind_color(kind))
+            for b in bubbles:
+                if b.kind == kind:
+                    _arrow(group, b.center, b.anchor, scale)
+                    _circle(group, b.center, b.radius)
+        for kind in sorted({b.kind for b in bubbles}):
+            group = structure.NewGroup()
+            style = Graphic3d_AspectText3d()
+            style.SetFont(FONT)
+            style.SetColor(_ink(_label_ink(kind)))
+            group.SetPrimitivesAspect(style)
+            for b in bubbles:
+                if b.kind != kind:
+                    continue
+                text = Graphic3d_Text(size)
+                text.SetPosition(gp_Pnt(b.center.x(), -b.center.y(), 0))
+                text.SetText(b.label)
+                text.SetHorizontalAlignment(Graphic3d_HTA_CENTER)
+                text.SetVerticalAlignment(Graphic3d_VTA_CENTER)
+                group.AddText(text, True)
+        structure.Display()
+
+    def _replace(self, balloons: list[Balloon], scale: float) -> None:
+        if balloons == self.balloons and scale == self._scale and not self.bubbles:
+            return
+        self.balloons, self.bubbles, self._scale = balloons, [], scale
         if self.structure is not None:
             self.structure.Clear()
         if not balloons:
             if self.structure is not None:
                 self.structure.Erase()
             return
-        if self.structure is None:
-            self.structure = Graphic3d_Structure(self.manager)
-            self.structure.SetMutable(True)
-            self.structure.SetZLayer(Graphic3d_ZLayerId_TopOSD)
-            self.structure.SetTransformPersistence(Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_UPPER))
+        self._structure()
         light = _fill(self.structure, CURRENT.surface)
         for balloon in balloons:
             for point in balloon.anchors:

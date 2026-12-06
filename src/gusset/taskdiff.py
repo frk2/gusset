@@ -467,19 +467,127 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             targets.setdefault(key, set()).add(source)
             p = assembly_pins.setdefault(key, {"label": str(pin), "point": point, "points": [],
                                               "unexplained": pin == "?", "text": note_text.get(pin, c["text"]),
-                                              "side": "removed" if side == "before" else "added"})
+                                              "side": "removed" if side == "before" else "added",
+                                              "kinds": [], "subjects": [], "instances": []})
             if point not in p["points"]:
                 p["points"].append(point)
+            _note_change(p, c)
         groups.append({"id": c["id"], "pin": pin, "text": c["text"], "part": "assembly", "kind": c["change"]})
     for key, sources in targets.items():
         if len(sources) == 1 and None not in sources:
             assembly_pins[key]["part"] = next(iter(sources))
+    # notes no change took (an instance added with its new part, say): listed too, framed on the instances they name
+    numbered = {str(p["label"]) for p in assembly_pins.values()}
+    numbered |= {str(c.get("n")) for e in r.get("parts", []) for c in e.get("changes", []) if c.get("n")}
+    numbered |= {str(n) for e in r.get("parts", []) for n in e.get("explained_by") or []}
+    names = set(scene.get("after") or {}) | set(scene.get("before") or {})
+    loose = []
+    for note in notes:
+        if str(note["n"]) in numbered:
+            continue
+        named = sorted(n for n in names if n.lower() in names_in(note))
+        new = [n for n in named if n not in (scene.get("before") or {})]
+        gone = [n for n in named if n not in (scene.get("after") or {})]
+        kind = "added" if new and not gone else "removed" if gone and not new else "changed"
+        loose.append({"label": str(note["n"]), "text": note["what"], "kind": kind, "subjects": new + gone,
+                      "instances": named})
     title = f"{task['id']} rev {r['rev']}"
     return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies,
             "additions_only": new_only,
             "welds": weld_paths(task_dir, r.get("welds")),
-            "pins": list(assembly_pins.values()),
+            "pins": list(assembly_pins.values()), "notes": loose,
             "hide": sorted(hide), "hide_sources": sorted(hide_sources), "groups": groups, "parts": parts}
+
+
+KIND = {"added": "added", "removed": "removed"}  # anything else (moved, changed, mixed, a resized feature): changed
+
+
+def change_kind(kind: str | None) -> str:
+    """The colour class of a change: added, removed or changed."""
+    return KIND.get(kind or "", "changed")
+
+
+def group_kind(group: dict[str, Any]) -> str:
+    """A part diff's change group as added, removed or changed (a resized or moved feature, or both kinds)."""
+    feature = group.get("feature")
+    return change_kind(feature.get("change") if feature else group.get("kind"))
+
+
+def group_boxes(group: dict[str, Any], regions: dict[str, dict[str, Any]]) -> list[list[list[float]]]:
+    """The boxes of a change group's regions, [lo, hi] in the part's coordinates: what a zoom onto it frames."""
+    return [[list(regions[i]["min"]), list(regions[i]["max"])] for i in group.get("regions", [])
+            if i in regions and regions[i].get("min") and regions[i].get("max")]
+
+
+def _note_change(pin: dict[str, Any], c: dict[str, Any]) -> None:
+    """Record on an assembly pin what one of its changes is and which instances it is about: the ones it added,
+    removed or moved (``subjects``), and every instance it involves (a joint's two sides, a dimension's ends)."""
+    pin["kinds"].append(change_kind(c.get("change")))
+    subjects = [b["instance"] for b in c.get("bodies", [])] or ([c["subject"]] if c.get("subject") else [])
+    if c["kind"] == "fastener" and c.get("screw"):
+        subjects = [c["screw"]]
+    for key, names in (("subjects", subjects), ("instances", c.get("instances") or [])):
+        pin[key] += [n for n in names if n and n not in pin[key]]
+
+
+def _label_key(label: str) -> tuple[int, float]:
+    return (0, float(label)) if label.isdigit() else (1, 0.0)
+
+
+def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """The diff's changes as the viewer lists them, one per note number (each change no note explains is its own
+    ``?``), in order: ``key`` (the label, or ``?<n>``), ``label``, ``text`` (the note), ``kind`` (added, removed,
+    changed, or unexplained), ``targets`` [{``body``: index into the spec's bodies, or None for world points;
+    ``points``; ``boxes`` [[lo, hi]] in the body's own coordinates}], ``subjects`` (the instances it added, removed
+    or moved: the viewer tints them) and ``instances`` (every instance it involves: the viewer frames the small
+    ones), and ``bodies`` (the bodies whose added and removed material it shows)."""
+    bodies = spec["bodies"] if "bodies" in spec else [spec]
+    items: dict[str, dict[str, Any]] = {}
+
+    def item(label: str, text: str) -> dict[str, Any]:
+        key = label if label != "?" else f"?{sum(k.startswith('?') for k in items) + 1}"
+        if label == "?" and text:  # equal unexplained changes on several instances of one part: one row
+            same = next((k for k, it in items.items() if k.startswith("?") and it["text"] == text), None)
+            key = same or key
+        it = items.setdefault(key, {"key": key, "label": label, "text": "", "kinds": [], "targets": [],
+                                    "subjects": [], "instances": [], "bodies": []})
+        text = " ".join((text or "").split())
+        if len(text) > len(it["text"]):  # the fullest wording of the note (the assembly's, over "New <part>")
+            it["text"] = text
+        return it
+
+    for i, b in enumerate(bodies):
+        for pin in b.get("pins") or []:
+            it = item(str(pin["label"]), pin.get("text", ""))
+            it["kinds"].append("added" if b.get("additions_only") else change_kind(pin.get("kind") or pin.get("side")))
+            it["targets"].append({"body": i, "points": pin.get("points") or [pin["point"]],
+                                  "boxes": pin.get("boxes") or []})
+            if i not in it["bodies"]:
+                it["bodies"].append(i)
+            if b.get("additions_only") and b.get("instance") and b["instance"] not in it["subjects"]:
+                it["subjects"].append(b["instance"])
+    for pin in spec.get("pins") or [] if "bodies" in spec else []:
+        it = item(str(pin["label"]), pin.get("text", ""))
+        it["kinds"] += pin.get("kinds") or [change_kind(pin.get("side"))]
+        it["targets"].append({"body": None, "points": pin.get("points") or [pin["point"]], "boxes": []})
+        for key in ("subjects", "instances"):
+            it[key] += [n for n in pin.get(key) or [] if n not in it[key]]
+    for note in spec.get("notes") or []:
+        it = item(str(note["label"]), note.get("text", ""))
+        it["kinds"].append(note.get("kind", "changed"))
+        for key in ("subjects", "instances"):
+            it[key] += [n for n in note.get(key) or [] if n not in it[key]]
+    # a moved or removed instance's own diff body carries its material: show it with the change
+    for it in items.values():
+        for i, b in enumerate(bodies):
+            if b.get("instance") in it["subjects"] and i not in it["bodies"]:
+                it["bodies"].append(i)
+    out = []
+    for it in sorted(items.values(), key=lambda it: _label_key(it["label"])):
+        kinds = set(it.pop("kinds"))
+        it["kind"] = ("unexplained" if it["label"] == "?" else kinds.pop() if len(kinds) == 1 else "changed")
+        out.append(it)
+    return out
 
 
 def load_spec(root: Path, task_id: str, rev: int | None = None) -> dict[str, Any]:

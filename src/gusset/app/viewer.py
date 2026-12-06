@@ -353,6 +353,10 @@ class ViewerCore:
         self.diff_spec: dict[str, Any] | None = None
         self.diff_box = None  # the shown part's world bounding box in diff mode (fit_diff)
         self.diff_changes: list = []  # (shape, placement) of the added and removed material drawn (fit_change)
+        self.diff_items: list[dict[str, Any]] = []  # the shown diff's changes (taskdiff.change_items), with bubbles
+        self.diff_focus_box = None  # the change shown alone (``focus``): what fit_diff frames
+        self._diff_placed: list = []  # where each diff body's pins are
+        self._diff_swapped: dict[str, tuple[Any, Any]] = {}  # instance -> the scene's own (item, presentation)
 
     def _material(self, provenance: dict[str, Any]) -> Graphic3d_MaterialAspect:
         name = look.finish_name(provenance)
@@ -408,6 +412,7 @@ class ViewerCore:
         """Show ``items`` with the scene's joint glyphs, cosmetics and annotations, and redraw once. ``fit``: fit the
         view to everything (True) or to the named items."""
         self.clear_highlight(redraw=False)
+        self._swap_out()  # a diff's builds in the scene's place: the scene's own again (set_diff swaps them back)
         # a body whose shape is the one shown (``scene.read_shape``: same bytes) keeps its presentation as it is:
         # building it again (meshing, presenting) is most of what showing a big model costs on the UI thread
         kept: dict[str, AIS_Shape] = {}
@@ -482,15 +487,27 @@ class ViewerCore:
         changes), and ``hide`` and ``hide_sources``, the scene's instances the diff draws itself.
         Both: ``mode`` (overlay: after with added material green and removed red; before; after; side: before and
         after next to each other, one part only) and ``context``: how see-through the rest of the scene is (0
-        solid, 1 hidden). The rest is not pickable."""
+        solid, 1 hidden).
+
+        The build a diff shows of each scene instance it touched takes that instance's place in the scene
+        (``_swap_in``): it is an ordinary body, so selection, Mark up, the Dimension and Measure tools and the
+        reference tools pick it as in the model; the rest of the scene stays pickable too. What is not in the scene
+        (a removed instance, a moved one's old place, the before build side by side) is drawn and not pickable.
+
+        ``bubbles`` (the app): the changes (``taskdiff.change_items``) are numbered bubbles instead of captions, and
+        ``focus`` (a change's key) shows that change alone: its material, its instances tinted by kind, no bubbles;
+        ``fit_diff`` then frames it (``diff_focus_box``)."""
         self.diff_callouts.clear()
         for ais in self.diff_ais:
             self.context.Remove(ais, False)
+        self._swap_out()
         self.diff_ais = []
         self.diff_bodies = []
         self.diff_changes = []
         self.diff_welds = []
         self.diff_box = None
+        self.diff_focus_box = None
+        self.diff_items = []
         was = self.diff_spec
         self.diff_spec = spec
         if spec is not None:
@@ -501,7 +518,7 @@ class ViewerCore:
                     if not self.context.IsDisplayed(ais):
                         self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
                     base = float(look.finish(self.items[name].provenance).get("transparency") or 0.0)
-                    ais.SetMaterial(self._material(self.items[name].provenance))
+                    self._paint(ais, None, self.items[name].provenance)
                     self.context.SetTransparency(ais, base, False)
                 for ais in self.overlays:
                     if not self.context.IsDisplayed(ais):
@@ -517,11 +534,14 @@ class ViewerCore:
         from OCP.Bnd import Bnd_Box
         from OCP.gp import gp_Trsf
 
+        from ..taskdiff import change_items
+
         task = "bodies" in spec
         bodies = spec["bodies"] if task else [spec]
         hidden = set(spec.get("hide") or [])
         hidden_sources = set(spec.get("hide_sources") or [])
         placed = []
+        claimed: set[str] = set()
         for b in bodies:
             mine = ([self.items[b["instance"]]] if b.get("instance") in self.items else
                     [] if b.get("instance") else
@@ -536,21 +556,37 @@ class ViewerCore:
                 trsf = mine[0].trsf()
             else:
                 trsf = gp_Trsf()
-            placed.append((b, trsf))
+            # the scene instance whose place this body's build takes (the first body of each)
+            slot = next((i.name for i in mine if i.name not in claimed), None)
+            if slot is not None:
+                claimed.add(slot)
+            placed.append((b, trsf, slot))
         context = float(spec.get("context", 0.85))
+        bubbles = bool(spec.get("bubbles"))
+        items = change_items(spec) if bubbles else []
+        focus = next((it for it in items if it["key"] == spec.get("focus")), None)
+        shown = [focus] if focus is not None else items
+        material = {i for it in shown for i in it["bodies"]} if bubbles else None
+        tints = self._diff_tints(shown, joined=focus is not None) if bubbles else {}
         for name, ais in self.ais.items():
             self.context.Deactivate(ais)
             item = self.items[name]
-            if name in hidden or item.source in hidden_sources or context >= 0.99:
+            if name in hidden or item.source in hidden_sources or (context >= 0.99 and name not in tints):
                 self.context.Erase(ais, False)
             else:
                 if not self.context.IsDisplayed(ais):
                     self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
-                ais.SetMaterial(self._context_material())  # one plain see-through grey: a dark metal stays faint
-                self.context.SetTransparency(ais, context, False)
+                if name in tints:  # an instance a change is about, outside the diffed builds: in its colour
+                    self._paint(ais, tints[name])
+                    self.context.SetTransparency(ais, 0.0, False)
+                else:
+                    if ais.HasColor():
+                        ais.UnsetColor()
+                    ais.SetMaterial(self._context_material())  # one plain see-through grey: a dark metal stays faint
+                    self.context.SetTransparency(ais, context, False)
         for ais in self.overlays + list(self.glyphs.values()):
             self.context.Erase(ais, False)
-        self.annotations.clear()  # a diff shows the change, not the datums and dimensions
+        self._draw_annotations()  # a diff shows the change, not the datums and dimensions (but for the tools)
         mode = spec.get("mode") if spec.get("mode") in DIFF_MODES else "overlay"
         additions = bool(spec.get("additions_only"))
         if additions:
@@ -558,28 +594,209 @@ class ViewerCore:
         elif mode == "side" and len(bodies) > 1:
             mode = "overlay"  # side by side is for one part
         box = Bnd_Box()
-        captions = bool(spec.get("task") or spec.get("captions"))  # report thumbnails stay number-only
-        for b, trsf in placed:
-            self._diff_body(b, trsf, mode, box, outline=task and not additions, identify=task and additions,
-                            captions=captions)
+        captions = bool(spec.get("task") or spec.get("captions")) and not bubbles  # report thumbnails: numbers only
+        self._diff_placed = []
+        for i, (b, trsf, slot) in enumerate(placed):
+            where = self._diff_body(b, trsf, mode, box, outline=task and not additions and not bubbles,
+                                    identify=task and additions and not bubbles, captions=captions, slot=slot,
+                                    material=material is None or i in material,
+                                    tint=tints.get(b.get("instance") or slot or ""), pins=not bubbles)
+            self._diff_placed.append(where)
         if task:
             self._diff_weld_placements(spec, mode)
         self._draw_diff_welds(box)
-        for pin in spec.get("pins") or [] if task else []:
+        for pin in spec.get("pins") or [] if task and not bubbles else []:
             self._pin(pin, gp_Trsf(), captions)
         self.diff_box = None if box.IsVoid() else box
+        if bubbles:
+            self.diff_items = items
+            if focus is None:
+                for it in items:
+                    points = self._item_anchors(it)
+                    if points:
+                        self.diff_callouts.add(None, {"label": it["label"], "bubble": it["kind"]}, points)
+            else:
+                self.diff_focus_box = self._item_box(focus)
+        self.apply_filters()
         if redraw:
             self.redraw()
 
+    # what a change's colour is in the viewport
+    KIND_COLOR = {"added": "added", "removed": "removed", "changed": "changed", "unexplained": "unlisted"}
+
+    def _tint(self, kind: str) -> Graphic3d_MaterialAspect:
+        material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
+        material.SetColor(_color(DIFF[self.KIND_COLOR.get(kind, "changed")]))
+        return material
+
+    def _paint(self, ais, kind: str | None, provenance: dict[str, Any] | None = None) -> None:
+        """A body in a change's colour (``kind``), or (None) in its own finish (``provenance``) again. A physical
+        material keeps its own colour, so the colour is set on the presentation too."""
+        if kind:
+            ais.SetMaterial(self._tint(kind))
+            ais.SetColor(_color(DIFF[self.KIND_COLOR.get(kind, "changed")]))
+        else:
+            if ais.HasColor():
+                ais.UnsetColor()
+            ais.SetMaterial(self._material(provenance or {}))
+
+    def _world_box(self, name: str):
+        """An instance's world bounding box, as the scene shows it (None when it is not in the scene)."""
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.TopLoc import TopLoc_Location
+
+        item = self.items.get(name)
+        if item is None:
+            return None
+        box = Bnd_Box()
+        BRepBndLib.Add_s(item.shape.Moved(TopLoc_Location(item.trsf())), box)
+        return None if box.IsVoid() else box
+
+    def _small(self, names: list[str]) -> list[str]:
+        """The instances among ``names`` a change is about rather than set in: of two or more, all but the largest,
+        and none more than three times the size of the smallest (a joint between a bolt and a frame: the bolt)."""
+        sized = []
+        for n in names:
+            box = self._world_box(n)
+            if box is not None:
+                sized.append((box.CornerMin().Distance(box.CornerMax()), n))
+        if len(sized) < 2:
+            return [n for _, n in sized]
+        sized.sort()
+        return [n for d, n in sized[:-1] if d <= 3.0 * max(sized[0][0], 1e-6)]
+
+    def _diff_tints(self, shown: list[dict[str, Any]], joined: bool) -> dict[str, str]:
+        """The instances the shown changes are about, each with its change's kind: the instances a change added,
+        removed or moved; with ``joined`` (one change opened), else the smaller ones a joint, constraint or
+        dimension involves (among every change they would read as new parts)."""
+        tints: dict[str, str] = {}
+        for it in shown:
+            if it["kind"] == "unexplained":
+                continue
+            for n in it["subjects"] or (self._small(it["instances"]) if joined else []):
+                tints.setdefault(n, it["kind"])
+        return tints
+
+    def _item_points(self, it: dict[str, Any], world: bool | None = None) -> list:
+        """A change's points in world coordinates (``gp_Pnt``): its pins' targets where their bodies are drawn;
+        ``world``: only the assembly's (True) or only the parts' (False)."""
+        from OCP.gp import gp_Pnt, gp_Trsf
+
+        out = []
+        for t in it["targets"]:
+            on_body = t["body"] is not None and t["body"] < len(self._diff_placed)
+            if world is not None and world == on_body:
+                continue
+            where = self._diff_placed[t["body"]] if on_body else gp_Trsf()
+            out += [gp_Pnt(*[float(v) for v in p]).Transformed(where) for p in t["points"] if p]
+        return out
+
+    def _item_frame(self, it: dict[str, Any]) -> list:
+        """The world boxes of the instances a change is about (what its bubble and zoom fall back on)."""
+        names = it["subjects"] or self._small(it["instances"]) or it["instances"]
+        return [b for b in (self._world_box(n) for n in names) if b is not None]
+
+    def _item_anchors(self, it: dict[str, Any], limit: int = 4) -> list:
+        """Where a change's bubble goes: its points on the parts, and the assembly's points that lie on or near the
+        instances it is about (a joint with no frame of its own sits at the origin); else the middle of the first
+        of those instances. Each distinct point once, up to ``limit``."""
+        from OCP.gp import gp_Pnt
+
+        frames = self._item_frame(it)
+
+        def near(p) -> bool:
+            for f in frames:
+                g = f.CornerMin().Distance(f.CornerMax()) * 0.1
+                lo, hi = f.CornerMin(), f.CornerMax()
+                if (lo.X() - g <= p.X() <= hi.X() + g and lo.Y() - g <= p.Y() <= hi.Y() + g
+                        and lo.Z() - g <= p.Z() <= hi.Z() + g):
+                    return True
+            return not frames
+
+        points = self._item_points(it, world=False) + [p for p in self._item_points(it, world=True) if near(p)]
+        if not points and frames:
+            lo, hi = frames[0].CornerMin(), frames[0].CornerMax()
+            points = [gp_Pnt((lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, (lo.Z() + hi.Z()) / 2)]
+        out = []
+        for p in points:
+            if all(p.Distance(q) > 1e-6 for q in out):
+                out.append(p)
+        return out[:limit]
+
+    def _item_box(self, it: dict[str, Any]):
+        """What a zoom onto one change frames: its points and changed regions, the instances it is about, and at
+        least a margin around a point (a joint, a dimension's end) the size of the smaller instance it involves."""
+        from OCP.Bnd import Bnd_Box
+        from OCP.gp import gp_Pnt
+
+        box = Bnd_Box()
+        for p in self._item_anchors(it, limit=64):
+            box.Add(p)
+        for t in it["targets"]:
+            if t["body"] is None or t["body"] >= len(self._diff_placed):
+                continue
+            where = self._diff_placed[t["body"]]
+            for lo, hi in t["boxes"]:
+                for x in (lo[0], hi[0]):
+                    for y in (lo[1], hi[1]):
+                        for z in (lo[2], hi[2]):
+                            box.Add(gp_Pnt(x, y, z).Transformed(where))
+        frames = self._item_frame(it)
+        if it["subjects"]:
+            for f in frames:
+                box.Add(f)
+        if box.IsVoid():
+            return None
+        size = box.CornerMin().Distance(box.CornerMax())
+        whole = self.diff_box.CornerMin().Distance(self.diff_box.CornerMax()) if self.diff_box is not None else 100.0
+        least = min([f.CornerMin().Distance(f.CornerMax()) for f in frames], default=0.15 * whole)
+        pad = max(0.0, (max(least * 0.6, 0.04 * whole, 5.0) - size) / 2)
+        if pad:
+            box.Enlarge(pad)
+        return box
+
+    def _swap_in(self, slot: str, shape, where, tint: str | None):
+        """Show ``shape`` at ``where`` in place of the scene instance ``slot``: a scene item like it (same name,
+        part, datums), so every tool picks it as that instance. ``_swap_out`` puts the scene's own back."""
+        from dataclasses import replace
+
+        item, original = self.items[slot], self.ais[slot]
+        self._diff_swapped[slot] = (item, original)
+        self.context.Erase(original, False)
+        swapped = replace(item, shape=shape, placement=where, offset=(0.0, 0.0, 0.0), flat=False, overlay=None)
+        ais = AIS_Shape(shape)
+        ais.SetLocalTransformation(where)
+        self._paint(ais, tint, item.provenance)
+        look.body_edges(ais.Attributes(), look.finish(item.provenance), self.quality)
+        self._display_body(ais)
+        self.items[slot], self.ais[slot] = swapped, ais
+        self.snapper.clear()
+        return ais
+
+    def _swap_out(self) -> None:
+        for slot, (item, original) in self._diff_swapped.items():
+            ais = self.ais.get(slot)
+            if ais is not None and ais is not original:
+                self.context.Remove(ais, False)
+            self.items[slot], self.ais[slot] = item, original
+        if self._diff_swapped:
+            self.snapper.clear()
+        self._diff_swapped = {}
+
     def _diff_body(self, spec: dict[str, Any], trsf, mode: str, box, *, outline: bool, identify: bool,
-                   captions: bool) -> None:
-        """Draw one part's diff at ``trsf`` (``set_diff``) and add what it shows to ``box``."""
+                   captions: bool, slot: str | None = None, material: bool = True, tint: str | None = None,
+                   pins: bool = True):
+        """Draw one part's diff at ``trsf`` (``set_diff``) and add what it shows to ``box``; returns where its
+        pins are (``trsf``, or the before copy's place in Before). The build shown takes the place of the scene
+        instance ``slot``; ``material``: show its added and removed material; ``tint``: the build in a change's
+        colour."""
         from OCP.BRepBndLib import BRepBndLib
         from OCP.gp import gp_Trsf, gp_Vec
         from OCP.TopLoc import TopLoc_Location
 
         if mode == "before" and spec.get("additions_only"):
-            return
+            return trsf
         shapes = {k: self._ghost_shape(spec[k]) for k in ("before", "after", "added", "removed") if spec.get(k)}
         side_shift = gp_Trsf()
         if mode == "side" and "before" in shapes and "after" in shapes:
@@ -598,24 +815,30 @@ class ViewerCore:
         provenance = spec.get("provenance") or {}
         part = spec.get("part") or ""
         kind = spec.get("kind") or "part"
+        main = "before" if mode == "before" else "after"
 
         def body(key: str, where) -> None:
-            ais = AIS_Shape(shapes[key])
-            ais.SetLocalTransformation(where)
-            ais.SetMaterial(self._material(provenance))
-            look.body_edges(ais.Attributes(), look.finish(provenance), self.quality)
-            self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
-            self.context.Deactivate(ais)  # pickable only while marks are picked (pick_refs)
-            self.diff_ais.append(ais)
+            if key == main and slot is not None and slot in self.items and slot not in self._diff_swapped:
+                ais = self._swap_in(slot, shapes[key], where, tint)
+            else:
+                ais = AIS_Shape(shapes[key])
+                ais.SetLocalTransformation(where)
+                self._paint(ais, tint, provenance)
+                look.body_edges(ais.Attributes(), look.finish(provenance), self.quality)
+                self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
+                self.context.Deactivate(ais)  # not in the model: pickable only while marks are picked (pick_refs)
+                self.diff_ais.append(ais)
             self.diff_bodies.append((ais, shapes[key], where, key, part, kind))
 
         def change(key: str, where, transparency: float) -> None:
+            if not material:
+                return
             color = _color(DIFF[key])
             ais = AIS_Shape(shapes[key])
             ais.SetLocalTransformation(where)
-            material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
-            material.SetColor(color)
-            ais.SetMaterial(material)
+            mat = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
+            mat.SetColor(color)
+            ais.SetMaterial(mat)
             ais.SetColor(color)
             if transparency:
                 ais.SetTransparency(transparency)
@@ -649,7 +872,7 @@ class ViewerCore:
             if name:
                 point = _body_anchor(shapes["after"]).Transformed(trsf)
                 self.diff_callouts.add(None, {"label": name, "addition": True}, [point])
-        else:
+        elif pins:
             for pin in spec.get("pins") or []:
                 where = before_trsf if (mode == "side" and pin.get("side") == "removed") else trsf
                 self._pin(pin, where, captions, part or None)
@@ -657,14 +880,17 @@ class ViewerCore:
 
         mine = Bnd_Box()
         for key, shape in shapes.items():
+            if ghost and not material and mode != "before":
+                continue  # a moved instance's old place frames the view only with its change
             BRepBndLib.Add_s(shape.Moved(TopLoc_Location(trsf)), mine)
             if mode == "side" and key in ("before", "removed"):
                 BRepBndLib.Add_s(shape.Moved(TopLoc_Location(before_trsf)), mine)
         if mine.IsVoid():
-            return
+            return trsf
         box.Add(mine)
         if outline and spec.get("label"):
             self._outline(mine, str(spec["label"]))
+        return trsf
 
     def _outline(self, box, label: str) -> None:
         """A whole-task diff's dashed box around a part it touched, with the part's name and versions."""
@@ -726,8 +952,10 @@ class ViewerCore:
         self.diff_ais.append(ais)
 
     def fit_diff(self, redraw: bool = True, margin: float = 0.25) -> None:
-        """Fit the view around the diffed part (and, side by side, its before copy)."""
-        if self.diff_box is None:
+        """Fit the view around the diffed part (and, side by side, its before copy), or the change shown alone."""
+        if self.diff_focus_box is not None:
+            self.view.FitAll(self.diff_focus_box, 0.3, False)
+        elif self.diff_box is None:
             with self._ground_aside():
                 self.view.FitAll(0.08, False)
         else:
@@ -966,7 +1194,19 @@ class ViewerCore:
             self.redraw()
 
     def _draw_annotations(self) -> None:
-        self.annotations.draw(hidden=self.diff_spec is not None)
+        """Datums, references, dimensions and the primary planes: a diff shows the change, not these, except the
+        datums, references and primary planes while the Dimension, Measure, Point, Axis or Plane tool is on (they
+        pick them)."""
+        tool = self.dimension_mode or bool(self.reftool.kind)
+        if self.diff_spec is None or not tool:
+            self.annotations.draw(hidden=self.diff_spec is not None)
+            return
+        shown = self.annotations.visible  # the tools pick datums and planes: the dimensions stay out of the diff
+        self.annotations.visible = False
+        try:
+            self.annotations.draw()
+        finally:
+            self.annotations.visible = shown
 
     def set_glyphs_visible(self, on: bool, redraw: bool = True) -> None:
         self.show_glyphs = on
@@ -1129,8 +1369,8 @@ class ViewerCore:
         self._selection_due = False
         for name, ais in self.ais.items():
             self.context.Deactivate(ais)
-            if self.diff_spec is not None:
-                continue  # a diff: the rest of the assembly is not pickable
+            if self.diff_spec is not None and not self.context.IsDisplayed(ais):
+                continue  # a diff hides it (the build it shows of it takes its place)
             if self.dimension_mode and not self.items[name].flat:
                 self.context.Activate(ais, MODE_FACE, False)  # the Dimension tool snaps on faces and edges
                 self.context.Activate(ais, MODE_EDGE, False)
@@ -1353,11 +1593,11 @@ class ViewerCore:
 
     def hover(self, x: int, y: int) -> None:
         self.ensure_selection()
-        if self.reftool.kind and self.diff_spec is None:
+        if self.reftool.kind:
             self.reftool.move(x, y)
             self.redraw()
             return
-        if self.dimension_mode and self.diff_spec is None:
+        if self.dimension_mode:
             self.snapper.set_hover(self.snapper.snap(x, y), (x, y))
             self.redraw()
             return
@@ -1369,6 +1609,8 @@ class ViewerCore:
         self.context.ClearSelected(False)
         self.snapper.clear()
         self.apply_filters()
+        if self.diff_spec is not None:
+            self._draw_annotations()
         self.redraw()
 
     def set_reference_mode(self, kind: str | None) -> None:
@@ -1376,6 +1618,8 @@ class ViewerCore:
         self.context.ClearSelected(False)
         self.context.MoveTo(-10000, -10000, self.view, False)
         self.reftool.set_kind(kind)
+        if self.diff_spec is not None:
+            self._draw_annotations()
         self.redraw()
 
     def set_markup_mode(self, on: bool) -> None:
@@ -1954,11 +2198,11 @@ class OCCViewerWidget(QWidget):
         """Programmatic click in logical pixels (used by tests and scripted evidence)."""
         core = self.ensure_core()
         r = self.devicePixelRatioF()
-        if core.reftool.kind and core.diff_spec is None:
+        if core.reftool.kind:
             core.hover(int(x * r), int(y * r))
             self._reference_click(int(x * r), int(y * r))
             return
-        if core.dimension_mode and core.diff_spec is None:
+        if core.dimension_mode:
             core.hover(int(x * r), int(y * r))
             self._dimension_click(int(x * r), int(y * r))
             return
@@ -2034,12 +2278,12 @@ class OCCViewerWidget(QWidget):
         if not self._dragging and self._button == Qt.MouseButton.LeftButton and self._press is not None:
             toggle = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
             x, y = self._px(self._press)
-            if self.core.reftool.kind and self.core.diff_spec is None:
+            if self.core.reftool.kind:
                 self._reference_click(x, y)
                 self._press = None
                 self._button = Qt.MouseButton.NoButton
                 return
-            if self.core.dimension_mode and self.core.diff_spec is None:
+            if self.core.dimension_mode:
                 self._dimension_click(x, y)
                 self._press = None
                 self._button = Qt.MouseButton.NoButton

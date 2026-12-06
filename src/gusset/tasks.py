@@ -43,7 +43,7 @@ from time import sleep
 from typing import Any
 
 from .cosmeticdiff import capture_welds, weld_paths
-from .taskdiff import assembly_changes, names_in, number_changes, scene_of, task_spec
+from .taskdiff import assembly_changes, group_boxes, group_kind, names_in, number_changes, scene_of, task_spec
 
 
 def maker_summary(mid: str, table: dict[str, Any]) -> dict[str, Any]:
@@ -296,6 +296,7 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
             continue
         pin = g.get("pin", "?")
         side = "removed" if g.get("kind") == "removed" else "added"
+        look = {"kind": group_kind(g), "boxes": group_boxes(g, regions)}
         matched = [(i, note) for i, note in enumerate(notes)
                    if note.get("group") == g["id"] or (pin != "?" and note.get("n") == pin)]
         if matched:
@@ -303,10 +304,10 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
                 at = locations[i] if i < len(locations) else None
                 pins.append({"label": str(note["n"]), "point": at or points[0], "unexplained": False,
                              "points": [at, *points] if at and at not in points else points,
-                             "side": side, "text": note.get("what") or g.get("text", "")})
+                             "side": side, "text": note.get("what") or g.get("text", ""), **look})
         else:
             pins.append({"label": str(pin), "point": points[0], "unexplained": pin == "?",
-                         "points": points, "side": side, "text": g.get("text", "")})
+                         "points": points, "side": side, "text": g.get("text", ""), **look})
     out.update(pins=pins, groups=diff.get("groups", []))
     for key in ("before", "after", "added", "removed"):
         out[key] = str(task_dir / diff[key]) if diff.get(key) else None

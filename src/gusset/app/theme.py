@@ -52,7 +52,8 @@ class Theme:
     hover: tuple[float, float, float]
     highlight: dict[str, tuple[float, float, float]]  # DFM / check severity -> colour
     diff: dict[str, tuple[float, float, float]]  # a diff: added and removed material, an unexplained pin, a
-    # whole-task diff's outline around each part it touched
+    # whole-task diff's outline around each part it touched; the change list's kinds: added, removed, changed (amber,
+    # apart from the selection's accent) and unlisted (a change no note explains: grey)
     # The viewport's ground disc (GPU tier, app/look.py): base colour and emission, tuned so the open floor meets
     # view_bottom where it fades out.
     ground: tuple[tuple[float, float, float], float]
@@ -120,7 +121,7 @@ CLASSIC = Theme(
     hover=(0.48, 0.66, 0.98),
     highlight={"error": (0.86, 0.16, 0.12), "warning": (0.96, 0.55, 0.10), "info": (0.18, 0.44, 0.87)},
     diff={"added": (0.20, 0.66, 0.28), "removed": DIFF_REMOVED, "unexplained": (0.79, 0.44, 0.11),
-          "outline": (0.30, 0.33, 0.40)},
+          "outline": (0.30, 0.33, 0.40), "changed": (0.85, 0.52, 0.05), "unlisted": (0.45, 0.45, 0.45)},
     ground=((0.30, 0.30, 0.30), 0.62),
     edge=(0.10, 0.10, 0.11),
     edge_on_dark=(0.32, 0.32, 0.33),
@@ -163,7 +164,7 @@ UBUNTU = Theme(
     hover=(0.98, 0.67, 0.52),
     highlight={"error": (0.78, 0.09, 0.17), "warning": (0.90, 0.65, 0.04), "info": (0.47, 0.13, 0.44)},
     diff={"added": (0.06, 0.60, 0.20), "removed": DIFF_REMOVED, "unexplained": (0.61, 0.43, 0.01),
-          "outline": (0.33, 0.31, 0.33)},
+          "outline": (0.33, 0.31, 0.33), "changed": (0.86, 0.56, 0.02), "unlisted": (0.45, 0.45, 0.45)},
     ground=((0.30, 0.30, 0.30), 0.62),
     edge=(0.10, 0.10, 0.11),
     edge_on_dark=(0.32, 0.32, 0.33),
@@ -208,7 +209,7 @@ CLASSIC_DARK = Theme(
     hover=(0.52, 0.70, 1.0),
     highlight={"error": (0.94, 0.27, 0.22), "warning": (0.98, 0.62, 0.18), "info": (0.35, 0.60, 1.0)},
     diff={"added": (0.30, 0.78, 0.38), "removed": DIFF_REMOVED, "unexplained": (0.90, 0.56, 0.20),
-          "outline": (0.70, 0.73, 0.80)},
+          "outline": (0.70, 0.73, 0.80), "changed": (0.96, 0.65, 0.14), "unlisted": (0.54, 0.54, 0.54)},
     ground=((0.06, 0.06, 0.06), 0.04),
     edge=(0.06, 0.06, 0.065),
     edge_on_dark=(0.26, 0.26, 0.27),
@@ -249,7 +250,7 @@ UBUNTU_DARK = Theme(
     hover=(0.98, 0.60, 0.42),
     highlight={"error": (0.94, 0.20, 0.25), "warning": (0.95, 0.72, 0.15), "info": (0.75, 0.45, 0.72)},
     diff={"added": (0.20, 0.76, 0.34), "removed": DIFF_REMOVED, "unexplained": (0.85, 0.62, 0.12),
-          "outline": (0.74, 0.72, 0.74)},
+          "outline": (0.74, 0.72, 0.74), "changed": (0.96, 0.65, 0.14), "unlisted": (0.54, 0.54, 0.54)},
     ground=((0.06, 0.06, 0.06), 0.04),
     edge=(0.06, 0.06, 0.065),
     edge_on_dark=(0.26, 0.26, 0.27),
@@ -315,6 +316,16 @@ NOTICE_BORDER = CURRENT.notice_border
 def css_rgb(c: tuple[float, float, float]) -> str:
     """A viewer colour (0–1 RGB) for a card's HTML."""
     return "rgb({}, {}, {})".format(*(round(255 * v) for v in c))
+
+
+def srgb_hex(c: tuple[float, float, float]) -> str:
+    """A viewer colour (linear 0–1 RGB, as the viewport shows it in its sRGB buffer) as a widget's ``#rrggbb``."""
+
+    def encode(v: float) -> int:
+        v = min(max(v, 0.0), 1.0)
+        return round(255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055))
+
+    return "#{:02x}{:02x}{:02x}".format(*(encode(v) for v in c))
 
 
 DIFF_ADDED_CSS = css_rgb(CURRENT.diff["added"])  # the diff's added material, as a card's legend shows it

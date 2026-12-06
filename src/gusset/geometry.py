@@ -6,6 +6,7 @@ verification checks use them for metrics and STEP round-trips.
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,11 @@ from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SOLID, TopAbs_VERTEX
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS_Shape
 
+# The viewer's tessellation of curved faces per quality tier (``app/look.py``): the largest angle between neighbouring
+# triangles' normals and the chord's largest distance from the face as a share of the body's size (OCCT's relative
+# deviation, which turns into 4 x the coefficient x the body's longest side).
+VIEW_DEVIATION = {"high": (math.radians(12), 0.001), "low": (math.radians(20), 0.001)}
+
 
 class GeometryError(RuntimeError):
     pass
@@ -38,6 +44,37 @@ def write_brep(shape: TopoDS_Shape, path: str | Path) -> Path:
         raise GeometryError(f"could not write BREP {path}")
     os.replace(tmp, path)
     return path
+
+
+def view_meshed(shape: TopoDS_Shape) -> TopoDS_Shape:
+    """``shape`` carrying the triangles the viewer draws, for its BREP file (``BRepTools.Write`` keeps them): the
+    kernel meshes, so the viewer finds a body meshed and only presents it. OCP holds the GIL, so meshing a body in the
+    app's process stalled its UI thread on any thread. Meshed to the finest tier (``VIEW_DEVIATION``): the viewer
+    takes a mesh whose deflection is no coarser than its own and does not look at the angle.
+
+    A shape meshed finely enough already (a STEP import's cached mesh) is returned as it is. Otherwise a copy of its
+    topology (sharing its geometry) is meshed: the shape the kernel goes on measuring stays without triangles, since
+    build123d's bounding box reads them when there are some."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.StdPrs import StdPrs_ToolTriangulatedShape
+
+    if StdPrs_ToolTriangulatedShape.IsTessellated_s(shape, _view_drawer()):
+        return shape
+    BRepMesh_IncrementalMesh.SetParallelDefault_s(True)
+    copy = BRepBuilderAPI_Copy(shape, False, True).Shape()  # topology only; a mesh it had comes along
+    StdPrs_ToolTriangulatedShape.Tessellate_s(copy, _view_drawer())
+    return copy
+
+
+def _view_drawer():
+    """A drawer with the viewer's finest tessellation (a new one each time: OCCT stores the deflection it works out)."""
+    from OCP.Prs3d import Prs3d_Drawer
+
+    drawer = Prs3d_Drawer()
+    drawer.SetDeviationAngle(min(angle for angle, _ in VIEW_DEVIATION.values()))
+    drawer.SetDeviationCoefficient(min(c for _, c in VIEW_DEVIATION.values()))
+    return drawer
 
 
 def read_brep(path: str | Path) -> TopoDS_Shape:

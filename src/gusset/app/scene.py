@@ -192,6 +192,7 @@ def prepare_scene(items: list[SceneItem], assembly: dict[str, Any] | None = None
     calls only: OCP holds the GIL, so one long call here would stall the UI thread all the same."""
     from . import cosmetics, look
 
+    look.forget_finishes()  # this build's: the UI thread finds them worked out
     for item in items:
         try:
             look.finish(item.provenance)

@@ -92,7 +92,8 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     _world_click(w, (0.3 * h, 0.8 * h, 0))  # where nothing nearer (Front) covers Top in the iso view
     assert tool.spec["on"] == "top"
     at = tool.spec["at"]
-    assert abs(at[0] - 0.3 * h) <= 1.5 and abs(at[1] - 0.8 * h) <= 1.5 and w.reference_bar.u.text() == f"{at[0]:g}"
+    # the click lands on a whole pixel (one is up to 1.5 mm on Top in this iso view) and rounds to whole millimetres
+    assert abs(at[0] - 0.3 * h) <= 2.5 and abs(at[1] - 0.8 * h) <= 2.5 and w.reference_bar.u.text() == f"{at[0]:g}"
     assert w.reference_bar.direction["normal"].isChecked() and w.reference_bar.direction["y"].isVisible()
     assert not w.reference_bar.direction["z"].isVisible()
     _set(qtbot, w.reference_bar.u, "20")

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from functools import lru_cache
 from pathlib import Path
@@ -316,6 +316,11 @@ class ViewerCore:
 
         self.annotations = Annotations(self.context, scale)  # datums, dimensions and constraints (always drawn)
         self.filters = {"body": True, "face": True, "edge": False}
+        # The bodies' selection (what hover and picks find) is made after a scene shows, not with it: it builds a
+        # sensitive copy of each face's triangles, ~0.06 s of a big model's first view. ``defer_selection`` (the
+        # widget's ``next_turn``) runs ``ensure_selection`` in a later turn; anything that picks makes it at once.
+        self.defer_selection: Callable[[Callable[[], None]], None] | None = None
+        self._selection_due = False
         self.dimension_mode = False  # the Dimension tool: hover snaps, clicks pick (app/dimension_tool.py)
         from .dimension_tool import Snapper
 
@@ -423,7 +428,7 @@ class ViewerCore:
             if ais is not None:
                 ais.SetLocalTransformation(item.trsf())
                 if not self.context.IsDisplayed(ais):
-                    self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
+                    self._display_body(ais)
             else:
                 ais = AIS_Shape(item.shape)
                 ais.SetLocalTransformation(item.trsf())
@@ -433,7 +438,7 @@ class ViewerCore:
                 if see_through:
                     ais.SetTransparency(see_through)  # a mock part: not the real thing yet
                 look.body_edges(ais.Attributes(), spec, self.quality)
-                self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
+                self._display_body(ais)
             self.items[item.name] = item
             self.ais[item.name] = ais
             if item.overlay is not None:
@@ -445,7 +450,11 @@ class ViewerCore:
                 lines.SetZLayer(Graphic3d_ZLayerId_Topmost)
                 self.context.Display(lines, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
                 self.overlays.append(lines)
-        self.apply_filters()
+        if self.defer_selection is None:
+            self.apply_filters()
+        else:
+            self._selection_due = True
+            self.defer_selection(self.ensure_selection)
         self._draw_glyphs()
         self._draw_cosmetics()
         self.annotations.items = dict(self.items)
@@ -1105,7 +1114,19 @@ class ViewerCore:
             if item is not None:
                 self.context.SetLocation(ais, TopLoc_Location(item.trsf()))
 
+    def _display_body(self, ais: AIS_Shape) -> None:
+        """Show a body without making its selection yet (``apply_filters`` does): registered with the selection
+        manager, so that activating a mode later makes it pickable, but no mode computed."""
+        self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
+        self.context.SelectionManager().Load(ais, -1)
+
+    def ensure_selection(self) -> None:
+        """Make the bodies' selection if a scene shown since has none yet (``defer_selection``)."""
+        if getattr(self, "_selection_due", False):  # a closed core has no attributes left
+            self.apply_filters()
+
     def apply_filters(self) -> None:
+        self._selection_due = False
         for name, ais in self.ais.items():
             self.context.Deactivate(ais)
             if self.diff_spec is not None:
@@ -1287,6 +1308,7 @@ class ViewerCore:
         return None
 
     def selection(self) -> list[dict[str, Any]]:
+        # reading what is selected does not make the bodies' selection (``ensure_selection``): the window reads it after every scene
         refs: list[dict[str, Any]] = []
         self.context.InitSelected()
         while self.context.MoreSelected():
@@ -1319,6 +1341,7 @@ class ViewerCore:
         self.redraw()
 
     def select_body(self, name: str, add: bool = False) -> None:
+        self.ensure_selection()
         items = self.items_for(name)
         if not items:
             return
@@ -1329,6 +1352,7 @@ class ViewerCore:
         self.context.UpdateCurrentViewer()
 
     def hover(self, x: int, y: int) -> None:
+        self.ensure_selection()
         if self.reftool.kind and self.diff_spec is None:
             self.reftool.move(x, y)
             self.redraw()
@@ -1365,6 +1389,7 @@ class ViewerCore:
     def click(self, x: int, y: int, toggle: bool) -> bool:
         """Select what is under (x, y); returns True if the view cube was clicked (the camera then
         holds the cube's view, not yet redrawn: the widget glides to it)."""
+        self.ensure_selection()
         self.context.MoveTo(x, y, self.view, False)
         if self.context.HasDetected():
             detected = self.context.DetectedInteractive()
@@ -1388,6 +1413,7 @@ class ViewerCore:
         """What lies under each pixel (physical pixels in the current view): the faces of the
         bodies there (a body where it shows no faces), each once, with the 3D point of the first pick
         in world coordinates. The view does not change; the selection filters come back as they were."""
+        self.ensure_selection()
         refs: list[dict[str, Any]] = []
         seen: set[str] = set()
         in_diff = self.diff_spec is not None
@@ -1612,6 +1638,7 @@ class OCCViewerWidget(QWidget):
     def _make_core(self) -> None:
         self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF(),
                                show=not self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen))
+        self.core.defer_selection = next_turn  # a scene's bodies show first, their selection a turn later
         self._started = False
 
     def showEvent(self, event) -> None:  # noqa: N802
@@ -1854,6 +1881,7 @@ class OCCViewerWidget(QWidget):
         """A click with Point, Axis or Plane on (physical pixels): the view cube turns the view, else pick a primary
         plane or a new position on the picked one."""
         core = self.ensure_core()
+        core.ensure_selection()
         core.context.MoveTo(x, y, core.view, False)
         if core.context.HasDetected() and core.context.DetectedInteractive() is not None and (
                 core.context.DetectedInteractive().This() == core.cube.This()):
@@ -1869,6 +1897,7 @@ class OCCViewerWidget(QWidget):
     def _dimension_click(self, x: int, y: int) -> None:
         """A click with the Dimension tool on: pick what the cursor snaps to (physical pixels)."""
         core = self.ensure_core()
+        core.ensure_selection()
         core.context.MoveTo(x, y, core.view, False)
         if core.context.HasDetected() and core.context.DetectedInteractive() is not None and (
                 core.context.DetectedInteractive().This() == core.cube.This()):

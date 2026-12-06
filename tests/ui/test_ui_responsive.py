@@ -150,6 +150,8 @@ def test_the_window_opens_in_steps(qtbot, demo_project, vendor_sandbox, monkeypa
     w.viewer.ready.connect(lambda: ready.append(True))
     w.show()
     assert w.viewer.core is None  # the view starts after the window shows
+    # the keyring and the stock are read once the window is open (they held the GIL beside its build and opening)
+    assert not threads["keyring"] and not threads["stock"]
     qtbot.waitUntil(lambda: bool(ready), timeout=30000)
     qtbot.waitUntil(lambda: bool(threads["keyring"]) and bool(threads["stock"]), timeout=30000)
     main = threading.main_thread().name
@@ -168,6 +170,13 @@ def test_the_window_opens_in_steps(qtbot, demo_project, vendor_sandbox, monkeypa
     # the model tree: rows and their text at once, the labels in the tree a moment later (after the first view)
     w.open_project(demo_project)
     qtbot.waitUntil(lambda: bool(w.tree.instance_rows) and bool(w.viewer.core.ais), timeout=60000)
+    # the bodies' selection is made in a later turn than their first view, or at once when something picks
+    core = w.viewer.core
+    qtbot.waitUntil(lambda: not core._selection_due, timeout=10000)
+    core.set_items(list(core.items.values()))
+    assert core._selection_due
+    core.select_body("bracket")
+    assert not core._selection_due and [r["component"] for r in core.selection()] == ["bracket"]
     row = w.tree.instance_rows["bracket"]
     assert "bracket" in w.tree.instance_text("bracket")
     qtbot.waitUntil(lambda: w.tree.itemWidget(row, 0) is w.tree.instance_labels["bracket"], timeout=10000)

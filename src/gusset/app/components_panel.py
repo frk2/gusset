@@ -725,7 +725,9 @@ class VendorSection(QWidget):
     statusShown = Signal()  # the status read on a thread shows (the panel lays its sections out again)
     _statusRead = Signal(int, object)  # (refresh number, (available, status)) read on a thread
 
-    def __init__(self, vendor: Vendor, parent: QWidget | None = None):
+    def __init__(self, vendor: Vendor, parent: QWidget | None = None, read: bool = True):
+        """``read``: ask the OS keyring for the API's status now (on a thread); else only when ``refresh`` is called,
+        meanwhile showing what needs no settings."""
         super().__init__(parent)
         self.vendor = vendor
         self._refreshes = 0
@@ -798,7 +800,7 @@ class VendorSection(QWidget):
         self.message.setStyleSheet("font-size:11px")
         self.message.hide()
         lay.addWidget(self.message)
-        self.refresh(wait=False)
+        self.refresh(wait=False, read=read)
 
     LINK = (f"QPushButton {{ color:{ACCENT}; text-align:left; padding:2px 0; border:0; }}"
             f" QPushButton:disabled {{ color:{DISABLED}; }}")
@@ -812,18 +814,22 @@ class VendorSection(QWidget):
         self.browse_button.updateGeometry()  # the padding changed its size
         self.browse_button.setMinimumWidth(self.browse_button.sizeHint().width())
 
-    def refresh(self, wait: bool = True) -> None:
+    def refresh(self, wait: bool = True, read: bool = True) -> None:
         """Show the API's status and what the vendor can do now. Both ask the OS keyring, whose first use loads its
         backends and calls the secret service (most of a tenth of a second as the window opened): ``wait=False`` asks
-        on a thread and shows the answer when it comes, meanwhile only what needs no settings."""
+        on a thread and shows the answer when it comes, meanwhile only what needs no settings; ``read=False`` does
+        not ask yet."""
         self._refreshes += 1
         vendor, number = self.vendor, self._refreshes
+        self.unread = not read
         if wait:
             self._show_status(number, (vendor.available(), vendor.status()))
             return
         self._show_status(number, ({c for c in vendor.capabilities if c not in vendor.needs_settings}, None))
+        if not read:
+            return
 
-        def read() -> None:
+        def ask() -> None:
             try:
                 state = (vendor.available(), vendor.status())
             except Exception:  # noqa: BLE001 - the keyring failed in a way Vendor does not catch: keep what shows
@@ -833,7 +839,7 @@ class VendorSection(QWidget):
             except RuntimeError:  # the section is gone
                 pass
 
-        threading.Thread(target=read, name=f"vendor-status-{vendor.id}", daemon=True).start()
+        threading.Thread(target=ask, name=f"vendor-status-{vendor.id}", daemon=True).start()
 
     def _status_read(self, number: int, state: tuple[set[str], dict[str, Any]]) -> None:
         if self._show_status(number, state):
@@ -1106,9 +1112,13 @@ class ComponentsPanel(QWidget):
     hitDropRequested = Signal(dict)  # a hit of another catalog: drop it in (its "drop" says how)
     hitOpenRequested = Signal(dict)  # a hit of another catalog: open its product page
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, read_vendors: bool = True):
+        """``read_vendors=False``: the vendors' API status is read from the OS keyring when ``read_vendors`` is called
+        or the panel first shows, not as it is made (the window opens without a thread loading the keyring's
+        backends beside it)."""
         super().__init__(parent)
         self.setObjectName("componentsPanel")
+        self.on_screen: bool | None = None  # whether its dock tab shows (``set_on_screen``); None: when shown
         self.rows: list[ResultRow] = []
         self.far = False
         self.results: list[dict[str, Any]] = []
@@ -1177,7 +1187,7 @@ class ComponentsPanel(QWidget):
         self.notice_box = self._section("notices")
         self.notice_box.setSpacing(3)
         for v in vendors.vendors().values():
-            sec = VendorSection(v)
+            sec = VendorSection(v, read=read_vendors)
             sec.browseRequested.connect(self.search_vendor)
             sec.fetchRequested.connect(self.vendorFetchRequested)
             sec.searchRequested.connect(lambda vid: self.vendorSearchRequested.emit(vid, self.search_box.text().strip()))
@@ -1515,12 +1525,27 @@ class ComponentsPanel(QWidget):
         if self.isVisible():  # hidden (behind the Agent tab as the window opens): showing lays it out
             self.relayout()
 
+    def read_vendors(self) -> None:
+        """Read the API status of each vendor not read yet (on threads)."""
+        for sec in self.vendor_sections.values():
+            if sec.unread:
+                sec.refresh(wait=False)
+
+    def set_on_screen(self, on: bool) -> None:
+        """The window's word whether the panel's dock tab shows (``QDockWidget.visibilityChanged``): Qt keeps a dock
+        behind another tab "visible", only moved off screen, so ``showEvent`` does not say."""
+        self.on_screen = on
+        if on:
+            self.read_vendors()
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self.relayout()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        if self.on_screen is not False:
+            self.read_vendors()
         self.relayout()
         QTimer.singleShot(0, self.relayout)
 

@@ -66,6 +66,7 @@ from .scene import flat_variant, loose_names
 from .settings import SETTING_QUICK, SETTING_READY, app_settings
 from .task_panel import TasksPanel, task_parts
 from .theme import CURRENT, MUTE, SETTING_DARK, Theme, qss
+from .turns import next_turn
 from .viewer import OCCViewerWidget
 
 STYLE_TEMPLATE = """
@@ -212,6 +213,7 @@ STYLE = style_sheet()
 SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld beads, threads)
 SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (dimensions, constraints)
 SETTING_REFERENCES = "view/references"  # the view bar's Reference toggle (datums, reference geometry, primary planes)
+AFTER_OPEN_MS = 3000  # the window's background reads start by then if the view has not started (``_after_open``)
 
 
 class MainWindow(QMainWindow):
@@ -328,12 +330,16 @@ class MainWindow(QMainWindow):
         self.agent_dock = self._dock("Agent", self.agent, Qt.DockWidgetArea.RightDockWidgetArea, 380)
         self.tasks_panel = TasksPanel()
         self.tasks_dock = self._dock("Tasks", self.tasks_panel, Qt.DockWidgetArea.RightDockWidgetArea, 380)
-        self.components = ComponentsPanel()
+        self.components = ComponentsPanel(read_vendors=False)  # read once the window is open (_after_open)
         self.components.set_kernel(self.controller.kernel)  # the built-in catalog's images render there
         self.components_dock = self._dock("Components", self.components, Qt.DockWidgetArea.RightDockWidgetArea, 380)
         self.tabifyDockWidget(self.agent_dock, self.tasks_dock)
         self.tabifyDockWidget(self.tasks_dock, self.components_dock)
         self.agent_dock.raise_()
+        # behind the Agent tab: Tasks builds its rows and Components reads the keyring when their tab shows
+        for dock, panel in ((self.tasks_dock, self.tasks_panel), (self.components_dock, self.components)):
+            panel.on_screen = False
+            dock.visibilityChanged.connect(panel.set_on_screen)
         QTimer.singleShot(0, self._unelide_dock_tabs)
         self.resizeDocks([self.tree_dock, self.agent_dock], [260, 380], Qt.Orientation.Horizontal)
         self.setAcceptDrops(True)  # STEP files dropped anywhere on the window are imported
@@ -609,8 +615,9 @@ class MainWindow(QMainWindow):
                                          "about 2 seconds sooner")
         self.act_agents_ready.toggled.connect(self._save_agents_ready)
         settings_menu.addAction(self.act_agents_ready)
-        # first start (no stock yet) or stock older than the setting: in the background, never blocking the window
-        QTimer.singleShot(0, self.stock.start_due)
+        # first start (no stock yet) or stock older than the setting: in the background once the window is open
+        self._opened = False
+        QTimer.singleShot(AFTER_OPEN_MS, self, self._after_open)  # the view never started (no OpenGL): all the same
         help_menu = self.menuBar().addMenu("&Help")
         self.act_claude_setup = QAction(action_icon("terminal"), "Set up Claude Code…", self,
                                         triggered=self.show_claude_setup)
@@ -1423,7 +1430,19 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message.splitlines()[0], 15000)
         self.agent.add_entry("error", message)
 
+    def _after_open(self) -> None:
+        """Once the window is open (the view's first frame, or ``AFTER_OPEN_MS``): read the vendors' API status from
+        the OS keyring and find the makers' stock that is due, each on a thread. Started as the window was made,
+        they held the GIL and Python's import lock beside its build and the project's opening (the keyring's
+        first use imports its backends, which look for libraries with ldconfig and gcc)."""
+        if self._opened:
+            return
+        self._opened = True
+        self.components.read_vendors()
+        self.stock.start_due()
+
     def _on_viewer_ready(self) -> None:
+        next_turn(self._after_open)
         core = self.viewer.core
         if core is not None:
             core.set_glyphs_visible(self.glyph_button.isChecked(), redraw=False)

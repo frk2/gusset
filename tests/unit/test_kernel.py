@@ -69,3 +69,51 @@ def test_a_closed_client_starts_no_new_worker():
     with pytest.raises(KernelError, match="shut down"):
         k.request("ping")
     assert not k.alive
+
+
+def _view_drawer(tier: str):
+    from OCP.Prs3d import Prs3d_Drawer
+
+    from gusset.geometry import VIEW_DEVIATION
+
+    angle, coefficient = VIEW_DEVIATION[tier]
+    drawer = Prs3d_Drawer()
+    drawer.SetDeviationAngle(angle)
+    drawer.SetDeviationCoefficient(coefficient)
+    return drawer
+
+
+def test_bodies_come_meshed_for_the_viewer(kernel, demo_project):
+    """The kernel writes each body's BREP with the viewer's triangles: the app only presents it. Meshing it there held
+    the GIL and stalled the UI thread (~0.2 s of a big model's first view, 2026-12-06)."""
+    from OCP.StdPrs import StdPrs_ToolTriangulatedShape
+
+    from gusset.geometry import read_brep
+
+    items = kernel.build(demo_project)["items"]
+    assert items and all(i["ok"] for i in items)
+    for item in items:
+        shape = read_brep(item["brep"])
+        for tier in ("high", "low"):  # the viewer meshes again only what fails this check
+            assert StdPrs_ToolTriangulatedShape.IsTessellated_s(shape, _view_drawer(tier)), (item["name"], tier)
+
+
+def test_view_meshing_leaves_the_kernels_shape_alone():
+    """Only a copy carries the triangles: build123d's bounding box reads a triangulation when there is one, so the
+    shape the kernel goes on measuring (DFM, frames) stays as the builder made it."""
+    from build123d import Box, Cylinder
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+
+    from gusset.geometry import indexed_map, view_meshed
+
+    part = (Box(80, 40, 10) - Cylinder(8, 10)).wrapped
+    meshed = view_meshed(part)
+    before, after = indexed_map(part, TopAbs_FACE), indexed_map(meshed, TopAbs_FACE)
+    assert before.Extent() == after.Extent() == 7
+    for i in range(1, before.Extent() + 1):
+        assert BRep_Tool.Triangulation_s(TopoDS.Face(before.FindKey(i)), TopLoc_Location()) is None
+        assert BRep_Tool.Triangulation_s(TopoDS.Face(after.FindKey(i)), TopLoc_Location()) is not None
+    assert view_meshed(meshed) is meshed  # meshed already: written as it is

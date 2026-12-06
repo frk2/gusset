@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import atexit
 import functools
+import json
 import math
 import os
 import shutil
@@ -47,6 +48,7 @@ from OCP.Graphic3d import (
 from OCP.Quantity import Quantity_Color, Quantity_ColorRGBA, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_AsciiString
 
+from ..geometry import VIEW_DEVIATION
 from ..processes import data
 from .theme import CURRENT
 
@@ -65,7 +67,7 @@ SHADOW_MAP = 4096
 IBL = 0.8  # under PBR the ambient light scales the image-based lighting
 # Tessellation of curved faces (angle, chordal deviation relative to the body's size). A GPU draws the finer mesh
 # at full rate (tubes and bores read round); software GL keeps OCCT's defaults, as the triangles cost it frames.
-DEVIATION = {"high": (math.radians(12), 0.001), "low": (math.radians(20), 0.001)}
+DEVIATION = VIEW_DEVIATION  # each tier's tessellation (the kernel meshes a body's BREP to it: geometry.py)
 EDGE_WIDTH = 1.6  # px, a body's edges
 OUTLINE_WIDTH = 2.2  # px, its silhouette ("high" only)
 DARK_FINISH = 0.15  # a finish whose brightest channel is below this traces its edges in the theme's edge_on_dark
@@ -77,15 +79,45 @@ def _rgb(c) -> Quantity_Color:
 
 
 # ------------------------------------------------------------------ finishes
+# Finishes worked out, by what of a provenance decides them: kept until ``forget_finishes`` (each build's scene
+# preparation, on its reading thread). Working one out asks the data loader, which checks the maker data files on
+# disk each time: a big model's first view spent a twentieth of a second of its UI thread there.
+_appearance: dict[str, Any] = {}
+_finish_names: dict[str, str] = {}
+
+
+def forget_finishes() -> None:
+    """Work finishes out afresh: a maker's stock, the makers the user added or the project's materials may have
+    changed (``scene.prepare_scene`` calls this for each build)."""
+    _appearance.clear()
+    _finish_names.clear()
+
+
+def _look() -> dict[str, Any]:
+    if "look" not in _appearance:
+        _appearance["look"] = data.load("appearance")
+    return _appearance["look"]
+
+
 def finishes() -> dict[str, dict[str, Any]]:
-    return data.load("appearance")["finish"]
+    return _look()["finish"]
 
 
 def finish_name(provenance: dict[str, Any] | None) -> str:
     """The finish a body with this provenance gets (see appearance.toml): by process and family (a casting),
     by material, by family, by catalog family, else the default."""
-    look = data.load("appearance")
     prov = provenance or {}
+    lib = prov.get("library") or {}
+    key = json.dumps([prov.get("kind"), prov.get("material"), prov.get("process"), lib.get("family"),
+                      lib.get("generator"), lib.get("params")], sort_keys=True, default=str)
+    name = _finish_names.get(key)
+    if name is None:
+        name = _finish_names[key] = _finish_name(prov)
+    return name
+
+
+def _finish_name(prov: dict[str, Any]) -> str:
+    look = _look()
     if prov.get("kind") == "mock":
         return look.get("mock", look["default"])
     if prov.get("material"):

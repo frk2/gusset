@@ -259,6 +259,7 @@ class Snapper:
         """What a click at (x, y) (physical pixels) would pick, or None."""
         core = self.core
         radius = SNAP_PX * core.scale
+        core.ensure_selection()
         core.context.MoveTo(x, y, core.view, True)
         hit = None
         if core.context.HasDetected() and core.context.HasDetectedShape():

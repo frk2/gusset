@@ -276,12 +276,6 @@ class MainWindow(QMainWindow):
         vlayout.addWidget(sel_row)
         vlayout.addWidget(self.mate_bar)
         vlayout.addWidget(self.dimension_bar)
-        from .markup import MarkupBar
-
-        self.markup_bar = MarkupBar()  # Mark up's note, Undo, Clear, Cancel and Send, while the highlighter is on
-        self.markup_bar.hide()
-        self.markup_task: str | None = None  # the task Mark up's strokes go to (None: a new request)
-        vlayout.addWidget(self.markup_bar)
         vlayout.addWidget(self.viewer, 1)
         self.diff: dict[str, Any] | None = None  # the diff shown in the viewer: part, task or versions, mode
         self._build_diff_wiring(viewport)
@@ -2462,6 +2456,13 @@ class MainWindow(QMainWindow):
         on the toolbar, in the same group)."""
         if not getattr(self, "act_dimension", None):
             bar.addSeparator()
+        from .markup import MarkupBar
+
+        self.markup_bar = MarkupBar()  # Mark up's note, Undo, Clear, Cancel and Send, while the highlighter is on
+        self.markup_bar.hide()
+        self.markup_task: str | None = None  # the task Mark up's strokes go to (None: a new request)
+        viewport = self.viewer.parentWidget().layout()
+        viewport.insertWidget(viewport.indexOf(self.viewer), self.markup_bar)  # just above the viewport
         self.act_markup = QAction(action_icon("markup"), "Mark up", self, checkable=True, shortcut=QKeySequence("M"))
         self.act_markup.setObjectName("markup")
         self.act_markup.setToolTip("Highlight what you mean on the model, right in the view, and ask the agent (on an "

@@ -9,6 +9,9 @@ distance, or an angle), the constraints that hold between them, a Driving / Vari
 name. One round face or edge gives its diameter. The bar stays while the tool is on (it says what to pick), so the
 viewport keeps its size between picks.
 
+The Measure tool (the main toolbar's **Measure**, M) picks the same way and only shows what the picks measure (the
+Measure bar, and a dashed line with the value in the viewport): it saves nothing.
+
 Add writes the dimension or constraint straight into assembly.py as one undoable step (``add_dimension``,
 ``add_constraint``): a dimension never changes geometry (design.md, "Datums, dimensions and constraints"). A
 driving dimension is a target every model change must keep; a variable one only measures.
@@ -40,6 +43,7 @@ from OCP.TopExp import TopExp
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -476,6 +480,12 @@ class SnapLayer:
 
 
 # ----------------------------------------------------------------------------------------- the bar
+def bar_height(label: QLabel) -> int:
+    """The Dimension and Measure bars' one height, whatever they show: two lines of text, or a row of fields."""
+    return max(2 * label.fontMetrics().lineSpacing(), QPushButton("Add").sizeHint().height(),
+               QLineEdit().sizeHint().height()) + 12
+
+
 class DimensionBar(QFrame):
     """Shown while the Dimension tool has picks: what they measure, Driving / Variable, value, tolerance and name,
     Add, and the constraints that hold between the two picks."""
@@ -549,8 +559,7 @@ class DimensionBar(QFrame):
         self.default_tol: dict[str, float] = {}
         self.chip_buttons: dict[str, QToolButton] = {}
         # one height whatever it shows (the hint, a pick, the fields), so the viewport below never jumps between picks
-        self.setFixedHeight(max(2 * self.label.fontMetrics().lineSpacing(), self.add.sizeHint().height(),
-                                self.value.sizeHint().height()) + 12)
+        self.setFixedHeight(bar_height(self.label))
 
     def show_hint(self) -> None:
         """The tool is on and nothing is picked: say what to pick."""
@@ -622,3 +631,78 @@ class DimensionBar(QFrame):
         refs = [ref_of(p) for p in self.picks]
         self.addDimension.emit({"name": self.name.text().strip(), "kind": dim["kind"], "a": refs[0],
                                 "b": refs[1] if len(refs) > 1 else None, "value": value, "tol": tol})
+
+
+class MeasureBar(QFrame):
+    """The Measure tool's bar: what the picks measure (a distance with its X, Y and Z parts, an angle, a round face's
+    diameter) and Copy; nothing is saved."""
+
+    dismissed = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("measureBar")
+        self.setStyleSheet(f"QFrame#measureBar {{ background:{ACCENT_TINT}; border-bottom:1px solid {ACCENT}; }}"
+                           " QLabel { background:transparent; }")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setSpacing(6)
+        self.label = QLabel()
+        self.label.setObjectName("measureWhat")
+        self.label.setTextFormat(Qt.TextFormat.RichText)
+        self.label.setWordWrap(True)
+        self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.label, 1)
+        self.copy = QToolButton(text="Copy")
+        self.copy.setObjectName("measureCopy")
+        self.copy.setToolTip("Copy the value (the number alone)")
+        self.copy.clicked.connect(self._copy)
+        layout.addWidget(self.copy)
+        close = QToolButton(text="✕")
+        close.setObjectName("measureClose")
+        close.setToolTip("Close the Measure tool (M); Esc clears the picks")
+        close.clicked.connect(self.dismissed.emit)
+        layout.addWidget(close)
+        self.value: float | None = None  # what Copy copies
+        self.text = ""  # the result, plain (tests)
+        self.setFixedHeight(bar_height(self.label))  # the Dimension bar's: the viewport is the same with either tool
+
+    def show_hint(self) -> None:
+        self.value, self.text = None, ""
+        self.copy.setVisible(False)
+        self.label.setText("<b>Measure:</b> pick two of a vertex, midpoint, centre, axis, face or datum, or one round "
+                           f'face for its diameter <span style="color:{MUTE}">(nothing is saved; Esc clears the picks; '
+                           "M or ✕ ends)</span>")
+        self.show()
+
+    def show_for(self, picks: list[dict[str, Any]], offer: dict[str, Any]) -> None:
+        what = " ↔ ".join(f"<b>{describe(p)}</b>" for p in picks)
+        dim = offer.get("dimension")
+        self.value, self.text = None, ""
+        if dim is not None:
+            kind, value, unit = dim["kind"], dim["value"], dim["unit"]
+            self.value = value
+            text = ("⌀" if kind == "diameter" else "") + fmt(value, unit)
+            extra = []
+            if kind == "diameter":
+                extra.append(f"radius {fmt(value / 2, unit)}")
+            if kind == "distance" and dim.get("points"):
+                (ax, ay, az), (bx, by, bz) = dim["points"]
+                extra.append(" · ".join(f"Δ{axis} {fmt(abs(d), unit).removesuffix(' mm')}"
+                                        for axis, d in (("X", bx - ax), ("Y", by - ay), ("Z", bz - az))))
+            if dim.get("note"):
+                extra.append(dim["note"])
+            self.text = f"{kind.capitalize()} = {text}" + "".join(f"  ({e})" for e in extra)
+            more = "".join(f' <span style="color:{MUTE}">({e})</span>' for e in extra)
+            self.label.setText(f"{kind.capitalize()} {what} = <b>{text}</b>{more}")
+        elif len(picks) == 1:
+            self.label.setText(f"{what}: pick a second vertex, point, edge, face, axis or datum "
+                               f'<span style="color:{MUTE}">(Esc clears)</span>')
+        else:
+            self.label.setText(f"{what}: {offer.get('error') or 'nothing to measure between these'}")
+        self.copy.setVisible(self.value is not None)
+        self.show()
+
+    def _copy(self) -> None:
+        if self.value is not None:
+            QGuiApplication.clipboard().setText(f"{self.value:.4f}".rstrip("0").rstrip("."))

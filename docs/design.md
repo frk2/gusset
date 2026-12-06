@@ -481,6 +481,13 @@ means a driving dimension is a locked target (not a solver that moves components
   rebuild, every solve measures it, and a change that breaks it blocks its task (`assembly.constraint`). The
   gusset-task skill tells the agent to keep every driving dimension when it changes the model, and never to make one
   variable or change its value unless asked.
+- **Measure.** The main toolbar's **Measure** (M, a ruler; also Insert ▸ Measure), beside Dimension, measures without
+  saving anything (requested by Faraz on 2026-12-05). It picks exactly as the Dimension tool does (the same snaps,
+  outlines, a third pick starting over, Esc clearing the picks) and shows the result in the **Measure bar**, at the
+  Dimension bar's height: a distance with its ΔX, ΔY and ΔZ, an angle, or one round face's or edge's diameter and
+  radius, with **Copy** (the number alone); a distance is also drawn as the dashed line with its value. It writes
+  no file and adds no undo step, leaves the Dimensions display as it was, and needs no assembly: it measures
+  whatever the viewport shows. Dimension and Measure take turns: turning one on turns the other off.
 
 `examples/swingarm` is a bent-tube swing arm with pivot, axle and centre-plane datums, a 420 ±0.5 mm
 pivot-to-axle dimension and the axle held parallel and coaxial; `examples/assembly_problems` fires

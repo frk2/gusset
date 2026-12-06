@@ -236,7 +236,9 @@ def _move(qtbot, w, pt):
         return
     from PySide6.QtGui import QCursor
 
-    QCursor.setPos(w.viewer.mapToGlobal(pt + QPoint(1, 0)))
+    off = w.viewer._px(pt + QPoint(1, 0))
+    QCursor.setPos(w.viewer.mapToGlobal(pt + QPoint(1, 0)))  # a move of its own first: Windows merges quick moves
+    qtbot.waitUntil(lambda: core.snapper.hover_at in (off, want), timeout=3000)
     QCursor.setPos(w.viewer.mapToGlobal(pt))
     qtbot.waitUntil(lambda: core.snapper.hover_at == want, timeout=3000)
 
@@ -435,4 +437,120 @@ def test_delete_the_agents_dimensions(qtbot, tmp_path, evidence_dir):
     text = _assembly_text(root)
     w.delete_annotation("datum:swingarm/pivot")
     assert "datum of swingarm" in w.statusBar().currentMessage() and _assembly_text(root) == text
+    w.close()
+
+
+def _round_faces(w, name):
+    """The cylindrical faces of ``name``, largest first."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopoDS import TopoDS
+
+    from gusset import topology
+
+    core = w.viewer.core
+    fmap = core.snapper.maps(core.items[name].shape)["face"]
+    out = []
+    for i in range(1, fmap.Extent() + 1):
+        if topology.face_signature(fmap.FindKey(i)).get("type") == "cylinder":
+            props = GProp_GProps()
+            BRepGProp.SurfaceProperties_s(TopoDS.Face(fmap.FindKey(i)), props)
+            out.append((props.Mass(), i))
+    return [i for _m, i in sorted(out, reverse=True)]
+
+
+def _project_files(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*"))
+            if p.is_file() and ".gusset" not in p.relative_to(root).parts}
+
+
+@pytest.mark.pr_ui
+def test_measure_as_the_user_does_it(qtbot, tmp_path, evidence_dir):
+    """The toolbar's Measure, as a user: the same picks as Dimension; the Measure bar and a dashed line show the
+    distance (with its X, Y and Z parts), an angle or a diameter; Copy copies the number; Esc clears; Dimension and
+    Measure take turns; nothing is saved."""
+    root = tmp_path / "demo"
+    shutil.copytree(REPO / "examples" / "demo_bracket", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    app_settings().setValue("view/annotations", False)
+    w = open_window(qtbot, root)
+    qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
+    core = w.viewer.core
+    w.resize(1500, 950)
+    core.fit()
+    qtbot.wait(200)
+    before = _project_files(root)
+    undo_before = (w.act_undo.isEnabled(), w.act_undo.text())
+
+    # on the main toolbar, after Dimension, and in Insert, with M
+    from PySide6.QtWidgets import QToolBar
+
+    bar = w.findChild(QToolBar, "mainToolbar")
+    actions = [a for a in bar.actions() if not a.isSeparator()]
+    assert actions.index(w.act_measure) == actions.index(w.act_dimension) + 1
+    assert w.measure_button.parent() is bar
+    assert w.act_measure in w.menuBar().actions()[2].menu().actions()  # Insert
+    assert w.act_measure.shortcut().toString() == "M"
+
+    qtbot.mouseClick(w.measure_button, Qt.MouseButton.LeftButton)
+    assert w.act_measure.isChecked() and core.dimension_mode and w.measuring
+    assert w.measure_bar.isVisible() and not w.dimension_bar.isVisible()
+    assert "Measure:" in w.measure_bar.label.text() and "nothing is saved" in w.measure_bar.label.text()
+    assert not w.measure_bar.copy.isVisible()
+    assert not w.annotations_button.isChecked()  # it saves nothing, so the Dimensions display stays as it was
+    assert w.measure_bar.height() == w.dimension_bar.height()
+    qtbot.waitUntil(lambda: tuple(core.window.Size()) == w.viewer._px(QPoint(w.viewer.width(), w.viewer.height())),
+                    timeout=5000)
+    qtbot.wait(200)
+    capture_window(w, w.viewer, evidence_dir / "measure-1-on.png")
+
+    # the plate's top, then the knob's top centre: 46 mm, all of it along Z
+    pt, _top = _mouse_to(qtbot, w, "base_plate", _plane_faces(w, "base_plate", (0, 0, 1)))
+    _click(qtbot, w, pt)
+    assert [p["topology"] for p in core.snapper.picks] == ["face"]
+    assert "pick a second" in w.measure_bar.label.text()
+    centre = w.viewer.point_to_widget("knob", (0, 0, 12))
+    _move(qtbot, w, centre)
+    assert core.snapper.hover and core.snapper.hover["marker"] == "center"
+    _click(qtbot, w, centre)
+    assert len(core.snapper.picks) == 2
+    assert w.measure_bar.text.startswith("Distance = 46 mm"), w.measure_bar.text
+    assert "ΔX 0 · ΔY 0 · ΔZ 46" in w.measure_bar.text, w.measure_bar.text
+    assert "preview" in core.snapper.layer.drawn  # the dashed line and its value in the viewport
+    assert w.measure_bar.copy.isVisible()
+    QApplication.clipboard().clear()
+    qtbot.mouseClick(w.measure_bar.copy, Qt.MouseButton.LeftButton)
+    assert QApplication.clipboard().text() == "46"
+    capture_window(w, w.viewer, evidence_dir / "measure-2-distance.png")
+
+    # a third pick starts over: one round face gives its diameter
+    pt, face = _mouse_to(qtbot, w, "shaft", _round_faces(w, "shaft"))
+    radius = core.snapper.hover["radius"]
+    _click(qtbot, w, pt)
+    assert [(p["component"], p["index"]) for p in core.snapper.picks] == [("shaft", face)]
+    d = f"{2 * radius:.3f}".rstrip("0").rstrip(".")
+    assert w.measure_bar.text.startswith(f"Diameter = ⌀{d} mm"), w.measure_bar.text
+    assert "radius" in w.measure_bar.text
+    capture_window(w, w.viewer, evidence_dir / "measure-3-diameter.png")
+
+    # Esc clears the picks; the bar says what to pick again
+    w._escape()
+    assert not core.snapper.picks and "Measure:" in w.measure_bar.label.text() and core.dimension_mode
+
+    # Dimension and Measure take turns: one on turns the other off
+    qtbot.mouseClick(w.dimension_button, Qt.MouseButton.LeftButton)
+    assert w.act_dimension.isChecked() and not w.act_measure.isChecked() and not w.measuring
+    assert w.dimension_bar.isVisible() and not w.measure_bar.isVisible() and core.dimension_mode
+    qtbot.mouseClick(w.measure_button, Qt.MouseButton.LeftButton)
+    assert w.act_measure.isChecked() and not w.act_dimension.isChecked() and w.measuring
+    assert w.measure_bar.isVisible() and not w.dimension_bar.isVisible() and core.dimension_mode
+
+    # ✕ ends it
+    from PySide6.QtWidgets import QToolButton
+
+    qtbot.mouseClick(w.measure_bar.findChild(QToolButton, "measureClose"), Qt.MouseButton.LeftButton)
+    assert not w.act_measure.isChecked() and not core.dimension_mode and not w.measure_bar.isVisible()
+
+    # nothing was saved: the project's files and Undo are as they were
+    assert _project_files(root) == before
+    assert (w.act_undo.isEnabled(), w.act_undo.text()) == undo_before
     w.close()

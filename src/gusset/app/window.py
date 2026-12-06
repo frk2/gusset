@@ -240,10 +240,13 @@ class MainWindow(QMainWindow):
         self.controller.viewer = self.viewer
         self.view_bar = self._build_view_bar()
         self.mate_bar = MateBar()
-        from .dimension_tool import DimensionBar
+        from .dimension_tool import DimensionBar, MeasureBar
 
         self.dimension_bar = DimensionBar()
         self.dimension_bar.hide()
+        self.measure_bar = MeasureBar()
+        self.measure_bar.hide()
+        self.measuring = False  # the Dimension tool's picking runs for the Measure tool
         self.selection_bar = SelectionBar()
         sel_row = QWidget()
         sel_row.setObjectName("selectionRow")
@@ -257,6 +260,7 @@ class MainWindow(QMainWindow):
         motion.fade_on_show(sel_row)
         motion.fade_on_show(self.mate_bar)
         motion.fade_on_show(self.dimension_bar)
+        motion.fade_on_show(self.measure_bar)
         viewport = QWidget()
         vlayout = QVBoxLayout(viewport)
         vlayout.setContentsMargins(0, 0, 0, 0)
@@ -277,6 +281,7 @@ class MainWindow(QMainWindow):
         vlayout.addWidget(sel_row)
         vlayout.addWidget(self.mate_bar)
         vlayout.addWidget(self.dimension_bar)
+        vlayout.addWidget(self.measure_bar)
         vlayout.addWidget(self.viewer, 1)
         self.diff: dict[str, Any] | None = None  # the diff shown in the viewer: part, task or versions, mode
         self._build_diff_wiring(viewport)
@@ -356,8 +361,9 @@ class MainWindow(QMainWindow):
         self.dimension_bar.addDimension.connect(self.add_dimension)
         self.dimension_bar.addConstraint.connect(self.add_constraint)
         self.dimension_bar.dismissed.connect(lambda: self.act_dimension.setChecked(False))
+        self.measure_bar.dismissed.connect(lambda: self.act_measure.setChecked(False))
         self.viewer.dimensionPicked.connect(self._on_dimension_pick)
-        self.viewer.dimensionCancelled.connect(self.dimension_bar.show_hint)
+        self.viewer.dimensionCancelled.connect(lambda: self._tool_bar().show_hint())
         self.tree.annotationMenuRequested.connect(self.annotation_menu)
         self.viewer.annotationMenuRequested.connect(self.annotation_menu)
         self.tree.annotationDeleteRequested.connect(self.delete_annotation)
@@ -512,12 +518,22 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_dimension)
         self.dimension_button = bar.widgetForAction(self.act_dimension)
         self.dimension_button.setObjectName("dimension_tool")
+        # the Measure tool: the same picks, the value only; nothing is saved
+        self.act_measure = QAction(action_icon("measure"), "Measure", self, checkable=True, shortcut=QKeySequence("M"))
+        self.act_measure.setObjectName("measureTool")
+        self.act_measure.setToolTip("Measure a distance, angle or diameter: pick as with Dimension; nothing is saved "
+                                    "(M; Esc clears the picks)")
+        self.act_measure.toggled.connect(self.set_measure_tool)
+        bar.addAction(self.act_measure)
+        self.measure_button = bar.widgetForAction(self.act_measure)
+        self.measure_button.setObjectName("measure_tool")
         self.act_components = QAction(action_icon("components"), "Components", self, shortcut=QKeySequence("Ctrl+Shift+K"),
                                       triggered=self.show_components)
         self.act_components.setToolTip("Find a bought part in the catalog, McMaster or My library (Ctrl+Shift+K)")
         insert_menu = self.menuBar().addMenu("&Insert")
         insert_menu.addAction(self.act_components)
         insert_menu.addAction(self.act_dimension)
+        insert_menu.addAction(self.act_measure)
         self.act_import_step = QAction(action_icon("import"), "Import STEP…", self,
                                        triggered=self.components._choose_file)
         insert_menu.addAction(self.act_import_step)
@@ -656,6 +672,8 @@ class MainWindow(QMainWindow):
                                          8000)
             return
         if on:
+            if self.act_measure.isChecked():
+                self.act_measure.setChecked(False)
             self.mate_bar.hide()
             self.selection_row.hide()
             self.show_annotations("the Dimension tool")
@@ -663,6 +681,30 @@ class MainWindow(QMainWindow):
         else:
             self.dimension_bar.hide()
         self.viewer.set_dimension_mode(on)
+
+    def set_measure_tool(self, on: bool) -> None:
+        """The Measure tool: the Dimension tool's picks, and what they measure in the Measure bar and the viewport.
+        It saves nothing, so it needs no assembly: it measures whatever the viewport shows."""
+        if on and (self.viewer.core is None or not self.viewer.core.items):
+            self.act_measure.blockSignals(True)
+            self.act_measure.setChecked(False)
+            self.act_measure.blockSignals(False)
+            self.statusBar().showMessage("Nothing to measure: open a project with a part first", 8000)
+            return
+        if on:
+            if self.act_dimension.isChecked():
+                self.act_dimension.setChecked(False)
+            self.mate_bar.hide()
+            self.selection_row.hide()
+            self.measure_bar.show_hint()
+        else:
+            self.measure_bar.hide()
+        self.measuring = on
+        self.viewer.set_dimension_mode(on)
+
+    def _tool_bar(self):
+        """The bar of the picking tool that is on: Measure's or Dimension's."""
+        return self.measure_bar if self.measuring else self.dimension_bar
 
     def show_annotations(self, why: str) -> None:
         """Turn the view bar's Dimensions display on (the Dimension tool, an added dimension): with it off, a new
@@ -678,9 +720,10 @@ class MainWindow(QMainWindow):
             core.snapper.clear()
             core.redraw()
         if core is not None and core.dimension_mode:
-            self.dimension_bar.show_hint()
+            self._tool_bar().show_hint()
         else:
             self.dimension_bar.hide()
+            self.measure_bar.hide()
 
     def _annotation_names(self) -> set[str]:
         asm = self.assembly or {}
@@ -693,6 +736,9 @@ class MainWindow(QMainWindow):
 
         core = self.viewer.core
         if core is None:
+            return
+        if self.measuring:
+            self._on_measure_pick()
             return
         if not self._instance_info(target["component"]):
             core.snapper.clear()
@@ -710,6 +756,20 @@ class MainWindow(QMainWindow):
         core.snapper.draw()
         core.redraw()
         self.dimension_bar.show_for(picks, what, self._annotation_names(), tol)
+
+    def _on_measure_pick(self) -> None:
+        """A Measure pick: what the picks measure, in the bar and as a dashed line with its value; nothing saved."""
+        from .dimension_tool import fmt, offer, tolerances
+
+        core = self.viewer.core
+        picks = list(core.snapper.picks)
+        what = offer(picks, tolerances())
+        dim = what.get("dimension") or {}
+        core.snapper.preview = ({"points": dim["points"], "text": fmt(dim["value"], dim["unit"])}
+                                if dim.get("points") else None)
+        core.snapper.draw()
+        core.redraw()
+        self.measure_bar.show_for(picks, what)
 
     def _on_annotation_activated(self, key: str) -> None:
         """A row of the model tree's DIMENSIONS section: a dimension or constraint is selected (drawn in the pick

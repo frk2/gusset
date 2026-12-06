@@ -55,7 +55,7 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
     assert [label.text() for label in labels if label.text()] == ["GUSSET"]
     assert any(label.pixmap() and not label.pixmap().isNull() for label in labels)
     assert [a.iconText() for a in bar.actions() if not a.isSeparator() and a.text()] == [
-        "Open", "New project", "Regenerate", "Undo", "Redo", "Dimension",
+        "Open", "New project", "Regenerate", "Undo", "Redo", "Dimension", "Measure",
     ]
     assert w.act_dimension.isCheckable() and w.act_dimension in w.menuBar().actions()[2].menu().actions()
     assert not any(w.tree.topLevelItem(i).text(0).startswith("HISTORY") for i in range(w.tree.topLevelItemCount()))
@@ -98,6 +98,11 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
     assert w.act_dimension.isChecked() and w.viewer.core.dimension_mode and w.dimension_bar.isVisible()
     qtbot.keyClick(w.viewer, Qt.Key.Key_D)
     assert not w.act_dimension.isChecked() and not w.viewer.core.dimension_mode and not w.dimension_bar.isVisible()
+    # M the Measure tool
+    qtbot.keyClick(w.viewer, Qt.Key.Key_M)
+    assert w.act_measure.isChecked() and w.viewer.core.dimension_mode and w.measure_bar.isVisible()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_M)
+    assert not w.act_measure.isChecked() and not w.viewer.core.dimension_mode and not w.measure_bar.isVisible()
 
 
 def test_tree_shows_provenance_tags(qtbot, demo_project, fake_cli, evidence_dir):

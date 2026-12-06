@@ -63,7 +63,8 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
 
     def check_menu_icons(menu):
         for action in menu.actions():
-            if not action.isSeparator():
+            # an on/off item shows its check mark instead: Fusion draws a menu item's icon in place of its check box
+            if not action.isSeparator() and not action.isCheckable():
                 assert not action.icon().isNull(), action.text()
             if action.menu() is not None:
                 check_menu_icons(action.menu())
@@ -71,6 +72,8 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
     menus = {a.text(): a.menu() for a in w.menuBar().actions()}
     for menu in menus.values():
         check_menu_icons(menu)
+    for setting in (w.act_dark, w.act_quick_dispatch, w.act_agents_ready):  # the on/off settings: check marks
+        assert setting.isCheckable() and setting.icon().isNull(), setting.text()
     assert w.act_components in menus["&Insert"].actions()
     w.activateWindow()
     qtbot.waitUntil(w.isActiveWindow)

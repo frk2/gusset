@@ -303,6 +303,10 @@ class ViewerCore:
 
         self.annotations = Annotations(self.context, scale)  # datums, dimensions and constraints (always drawn)
         self.filters = {"body": True, "face": True, "edge": False}
+        self.dimension_mode = False  # the Dimension tool: hover snaps, clicks pick (app/dimension_tool.py)
+        from .dimension_tool import Snapper
+
+        self.snapper = Snapper(self)
         self.cosmetic_specs: list[dict[str, Any]] = []  # the assembly's cosmetics (weld beads; app/cosmetics.py)
         self.cosmetic_ais: list[tuple[str, Any]] = []  # (instance, presentation), never pickable
         self.diff_welds: list[tuple[dict, Any, bool]] = []  # (weld, placement, removed ghost)
@@ -384,6 +388,7 @@ class ViewerCore:
         self._draw_cosmetics()
         self.annotations.items = dict(self.items)
         self._draw_annotations()
+        self.snapper.clear()  # picks were on the shapes shown before
         if self.diff_spec is not None:
             self.set_diff(self.diff_spec, redraw=False)
         if fit:
@@ -806,6 +811,7 @@ class ViewerCore:
             self._place_cosmetics()
             if self.diff_spec is None:
                 self.annotations.moved()
+            self.snapper.clear()
         if redraw:
             self.redraw()
 
@@ -986,6 +992,10 @@ class ViewerCore:
             self.context.Deactivate(ais)
             if self.diff_spec is not None:
                 continue  # a diff: the rest of the assembly is not pickable
+            if self.dimension_mode and not self.items[name].flat:
+                self.context.Activate(ais, MODE_FACE, False)  # the Dimension tool snaps on faces and edges
+                self.context.Activate(ais, MODE_EDGE, False)
+                continue
             if self.filters["body"] or self.items[name].flat:
                 self.context.Activate(ais, MODE_BODY, False)
             if self.items[name].flat:
@@ -1199,7 +1209,19 @@ class ViewerCore:
         self.context.UpdateCurrentViewer()
 
     def hover(self, x: int, y: int) -> None:
+        if self.dimension_mode and self.diff_spec is None:
+            self.snapper.set_hover(self.snapper.snap(x, y))
+            self.redraw()
+            return
         self.context.MoveTo(x, y, self.view, True)
+
+    def set_dimension_mode(self, on: bool) -> None:
+        """The Dimension tool on or off: on, faces and edges are pickable and the cursor snaps."""
+        self.dimension_mode = bool(on)
+        self.context.ClearSelected(False)
+        self.snapper.clear()
+        self.apply_filters()
+        self.redraw()
 
     def click(self, x: int, y: int, toggle: bool) -> bool:
         """Select what is under (x, y); returns True if the view cube was clicked (the camera then
@@ -1383,6 +1405,8 @@ class OCCViewerWidget(QWidget):
 
     selectionChanged = Signal(list)
     ready = Signal()
+    dimensionPicked = Signal(dict)  # the Dimension tool's pick (app/dimension_tool.py)
+    dimensionCancelled = Signal()  # Esc with the Dimension tool on
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1576,10 +1600,42 @@ class OCCViewerWidget(QWidget):
             data = core.render_png(Path(tmp) / "frame.png", int(w), int(h)).read_bytes()
         return data, self.devicePixelRatioF()
 
+    def set_dimension_mode(self, on: bool) -> None:
+        self.ensure_core().set_dimension_mode(on)
+        self.selectionChanged.emit([])
+
+    def _dimension_click(self, x: int, y: int) -> None:
+        """A click with the Dimension tool on: pick what the cursor snaps to (physical pixels)."""
+        core = self.ensure_core()
+        core.context.MoveTo(x, y, core.view, False)
+        if core.context.HasDetected() and core.context.DetectedInteractive() is not None and (
+                core.context.DetectedInteractive().This() == core.cube.This()):
+            start = core.camera()
+            if core.click(x, y, False):
+                self._glide_from(start)
+            return
+        target = core.snapper.snap(x, y)
+        if target is None:
+            return
+        core.snapper.pick(target)
+        core.snapper.hover = None
+        core.snapper.draw()
+        core.redraw()
+        self.dimensionPicked.emit(target)
+
+    def hover_at(self, x: int, y: int) -> None:
+        """Programmatic hover in logical pixels (tests)."""
+        r = self.devicePixelRatioF()
+        self.ensure_core().hover(int(x * r), int(y * r))
+
     def click_at(self, x: int, y: int, toggle: bool = False) -> None:
         """Programmatic click in logical pixels (used by tests and scripted evidence)."""
         core = self.ensure_core()
         r = self.devicePixelRatioF()
+        if core.dimension_mode and core.diff_spec is None:
+            core.hover(int(x * r), int(y * r))
+            self._dimension_click(int(x * r), int(y * r))
+            return
         start = core.camera()
         if core.click(int(x * r), int(y * r), toggle):
             self._glide_from(start)  # the view cube
@@ -1627,6 +1683,11 @@ class OCCViewerWidget(QWidget):
         if not self._dragging and self._button == Qt.MouseButton.LeftButton and self._press is not None:
             toggle = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
             x, y = self._px(self._press)
+            if self.core.dimension_mode and self.core.diff_spec is None:
+                self._dimension_click(x, y)
+                self._press = None
+                self._button = Qt.MouseButton.NoButton
+                return
             start = self.core.camera()
             if self.core.click(x, y, toggle):
                 self._glide_from(start)  # the view cube
@@ -1648,6 +1709,10 @@ class OCCViewerWidget(QWidget):
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_F and self.core:
             self.fit()
+        elif event.key() == Qt.Key.Key_Escape and self.core and self.core.dimension_mode:
+            self.core.snapper.clear()
+            self.core.redraw()
+            self.dimensionCancelled.emit()
         elif event.key() == Qt.Key.Key_Escape:
             self.clear_selection()
         else:

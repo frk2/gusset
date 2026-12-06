@@ -50,7 +50,7 @@ VIEWS = ("iso", "front", "back", "top", "bottom", "left", "right")
 # the agent tools a proposal may run: changes to parts and the assembly, each checked as in a task
 PROPOSAL_TOOLS = frozenset({
     "new_part", "edit_part", "set_maker", "set_material", "add_component", "place", "add_joint", "edit_joint",
-    "set_joint_value", "fasten", "remove", "add_dimension", "add_constraint",
+    "set_joint_value", "fasten", "remove", "add_dimension", "add_constraint", "set_dimension", "rename_annotation",
 })
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 

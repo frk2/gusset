@@ -18,7 +18,8 @@ Steps (each one a pytest group or a direct check):
               (examples/mock_demo solves with its two attach points, no maker, DFM or quote, new_mock as one
               step that rolls back on failure, lock_mock to a bought component and to a made part, undo);
               datums, dimensions and constraints (examples/swingarm measured, add_dimension / add_constraint,
-              a refused measurement undone, the task diff's changes)
+              a refused measurement undone, the task diff's changes; vertex and point refs, driving and
+              variable, rename, re-found after renumbering)
   bridge      bridge context for examples/bridge_demo; every template builds in staging and is DFM
               clean; the FE stiffness estimate against hand-computed cantilevers (within 10 %); apply
               then undo restores every file byte-for-byte; apply leaves nothing floating and no
@@ -61,7 +62,9 @@ Steps (each one a pytest group or a direct check):
               staged as a task with its report card and Tasks tab row, markup of the frozen view with the
               faces under a mark, the agent's revision, Approve as one step, undo, Reject; scratchpads: an agent's
               model in the viewport, links in its reply that glide the camera and switch to a proposal, release
-              on Approve, Reject and New chat
+              on Approve, Reject and New chat; the Dimension tool: hover snaps to a vertex, midpoint, centre and
+              axis, two picks and the Dimension bar, Add (variable, driving, diameter, a constraint) as one undoable
+              step, Make driving, Rename, and Edit value as a shortcut to the agent
   agent       scripted agent scenarios with the mock CLI (changes approved as tasks), and the standalone
               MCP server
   live        real turns over the Claude Code subscription (only with --live): a part, and a task agent's

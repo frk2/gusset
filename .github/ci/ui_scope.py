@@ -18,24 +18,26 @@ PART_IMPORT = ("test_part_import_ui.py",)
 TASKS = ("test_task_panel_ui.py", *AGENT, *DIFF)
 VENDOR = ("test_vendor_browser.py",)
 SCRATCHPAD = ("test_scratchpad_ui.py",)
+ANNOTATIONS = ("test_annotations_ui.py", "test_dimension_tool_ui.py")
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (window, controller, kernel, etc.) intentionally use the
 # conservative fallback below.
 SOURCE_AREAS = (
-    (VIEWPORT + DIFF, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
+    (VIEWPORT + DIFF + ANNOTATIONS, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
     (VIEWPORT + ASSEMBLY, ("app/cosmetics.py", "data/welds.toml")),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
     (AGENT + FIRST_RUN + TASKS, ("app/agent_session.py", "agent/")),
     (AGENT + TASKS + BRIDGE + SCRATCHPAD, ("app/agent_panel.py",)),
-    (ASSEMBLY + BRIDGE + MOCK + DIFF, ("assembly/", "app/assembly_panels.py", "data/joins.toml")),
+    (ASSEMBLY + BRIDGE + MOCK + DIFF + ANNOTATIONS, ("assembly/", "app/assembly_panels.py", "data/joins.toml")),
     (BRIDGE + MOCK + ASSEMBLY, ("app/bridge_panels.py",)),
     (BRIDGE, ("bridge/", "data/bridge.toml", "data/mechanics.toml")),
     (CATALOG + PART_IMPORT + VENDOR, ("app/components_panel.py",)),
     (CATALOG, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
-    (DFM + MOCK + ASSEMBLY + MAKERS, ("app/panels.py",)),
+    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS, ("app/panels.py",)),
+    (ANNOTATIONS, ("app/annotations.py", "app/dimension_tool.py", "data/annotations.toml")),
     (DFM + MAKERS + PART_IMPORT, ("processes/", "makers/")),
     (MAKERS + FIRST_RUN, ("app/maker_dialog.py", "app/stock.py")),
     (MOCK, ("app/mock_dialog.py", "mocks.py")),

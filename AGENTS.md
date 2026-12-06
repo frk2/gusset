@@ -100,7 +100,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     settings (keyring), McMaster-Carr (mcmaster.py, API client mcmaster_api.py), tools.py
   assembly/         assembly.py model (model.py), joint frames (frames.py, library.py), pose math (pose.py),
                     solver and checks (solve.py, kernel only), datums, dimensions and constraints measured
-                    (annotations.py, kernel only, data/annotations.toml), how a rigid joint is held (joins.py, data/joins.toml),
+                    (annotations.py, kernel only, data/annotations.toml; the pure math in measure.py), how a rigid joint is held (joins.py, data/joins.toml),
                     weld beads, a cosmetic mesh per welded joint (welds.py, kernel only, data/welds.toml),
                     file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
@@ -116,7 +116,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
                     mode for a part or a whole task (diff_view.py), markup (markup.py), cosmetics the viewer draws
                     that are not parts, such as weld beads (cosmetics.py; the view bar's Cosmetics toggle), datums,
-                    dimensions and constraints (annotations.py; the view bar's Dimensions toggle), in-app vendor browser
+                    dimensions and constraints (annotations.py; the view bar's Dimensions toggle), the Dimension tool
+                    (dimension_tool.py: hover snaps, picks, the Dimension bar), in-app vendor browser
                     (Qt WebEngine), the scratchpad's bar (scratchpad_view.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,
@@ -220,9 +221,11 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   There is no agent tool that applies, approves or rejects a task. A new agent tool that changes files is
   mutating by default (`is_mutating`); a read-only one goes in `READ_TOOLS`.
 - Gusset has no manual edits: a UI button that changes a part or the assembly (Mate, Use on a bridge card,
-  Keep pose, Lock down, Use <maker>) is a shortcut that sends the agent the exact call
-  (`MainWindow.send_shortcut`, `compose_shortcut`), never a direct service call. Only Drop in, bought STEP import,
-  Undo/Redo, Revert to and settings act directly. Made STEP import goes to the agent (design.md, "UI shortcuts").
+  Keep pose, Lock down, Use <maker>, Edit value of a driving dimension) is a shortcut that sends the agent the exact
+  call (`MainWindow.send_shortcut`, `compose_shortcut`), never a direct service call. Only Drop in, bought STEP
+  import, Undo/Redo, Revert to, settings and the Dimension tool's dimensions and constraints (add, driving or
+  variable, rename, remove: no geometry changes) act directly. Made STEP import goes to the agent (design.md, "UI
+  shortcuts", "Dimensions by hand").
 - A bridge variant builds in `.gusset/staging/` only and never changes a bought component. Bridge
   defaults (load, processes, screws) live in `data/bridge.toml`, material densities and moduli in
   `data/mechanics.toml`.

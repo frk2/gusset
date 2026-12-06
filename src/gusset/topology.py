@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepLProp import BRepLProp_SLProps
@@ -27,7 +28,7 @@ from OCP.GeomAbs import (
     GeomAbs_Torus,
 )
 from OCP.GProp import GProp_GProps
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS
 
 from .geometry import bbox, indexed_map
@@ -97,6 +98,10 @@ def edge_signature(shape) -> dict[str, Any]:
     return sig
 
 
+def vertex_signature(shape) -> dict[str, Any]:
+    return {"type": "vertex", "center": _xyz(BRep_Tool.Pnt_s(TopoDS.Vertex(shape)))}
+
+
 def local_subshape(root_shape, sub_shape, shape_type, located=None):
     """Find the sub-shape of ``root_shape`` that ``sub_shape`` came from.
 
@@ -137,13 +142,14 @@ def reference(
     if topology == "body" or sub_shape is None:
         ref.update(topology="body", id=f"{component}/body", bbox=bbox(root_shape))
         return ref
-    shape_type = TopAbs_FACE if topology == "face" else TopAbs_EDGE
+    shape_type = {"face": TopAbs_FACE, "edge": TopAbs_EDGE, "vertex": TopAbs_VERTEX}[topology]
     index, local = local_subshape(root_shape, sub_shape, shape_type, located)
     if local is None:
         index, local = 0, sub_shape
     ref["index"] = int(index)
     ref["id"] = f"{component}/{topology}/{index}"
-    ref["geometry"] = face_signature(local) if topology == "face" else edge_signature(local)
+    ref["geometry"] = (face_signature(local) if topology == "face" else edge_signature(local) if topology == "edge"
+                       else vertex_signature(local))
     return ref
 
 
@@ -151,5 +157,12 @@ def label(ref: dict[str, Any]) -> str:
     """Short chip text, e.g. ``base_plate · face 7 (plane)``."""
     if ref["topology"] == "body":
         return f"{ref['component']} · body"
+    if ref["topology"] == "datum":
+        return f"{ref['component']} · {ref.get('name')}"
+    if ref.get("point"):
+        where = {"mid": "midpoint", "center": "centre"}.get(ref["point"], ref["point"])
+        return f"{ref['component']} · {where} of edge {ref.get('index', '?')}"
+    if ref["topology"] == "vertex":
+        return f"{ref['component']} · vertex {ref.get('index', '?')}"
     kind = ref.get("geometry", {}).get("type", "")
     return f"{ref['component']} · {ref['topology']} {ref.get('index', '?')}" + (f" ({kind})" if kind else "")

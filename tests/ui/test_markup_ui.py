@@ -110,6 +110,12 @@ def test_markup_highlights_in_the_viewport(qtbot, demo_project, fake_cli, eviden
     assert not core.markup_mode and not core.markup.marks and not w.markup_bar.isVisible()
     assert not w.act_markup.isChecked() and not core.markup.structure.IsDisplayed()
 
+    # M typed in the agent's message box is a letter, not Mark up
+    w.agent.input.setFocus()
+    qtbot.keyClicks(w.agent.input, "mm")
+    assert not core.markup_mode
+    w.agent.input.clear()
+
     # the Dimension tool and Mark up take turns with the viewport's clicks
     w.markup_button.click()
     assert core.markup_mode

@@ -212,9 +212,9 @@ def test_revert_to_in_the_app(qtbot, demo_project, evidence_dir):
     w.revert_to_task(t1, confirm=False)
     qtbot.waitUntil(lambda: tasks.get(t2)["status"] == "reverted", timeout=60000)
     assert bracket.read_bytes() == after_t1
-    qtbot.waitUntil(lambda: panel.list.count() == 3 and panel.row_text(0).startswith("↺ · Reverted to T-1"),
-                    timeout=10000)
-    assert "Reverted" in panel.row_text(1) and "Applied" in panel.row_text(2)
+    # the revert's row shows once its step is recorded (Undo offers it), T-2's status once the revert returns
+    qtbot.waitUntil(lambda: panel.list.count() == 3 and panel.row_text(0).startswith("↺ · Reverted to T-1")
+                    and "Reverted" in panel.row_text(1) and "Applied" in panel.row_text(2), timeout=10000)
     panel.select(t2)
     assert "revert" in _record_buttons(panel.row(1))
     panel.select(t1)

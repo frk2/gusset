@@ -5,6 +5,7 @@ shortcuts: the mock CLI makes the change in a task, which the test approves."""
 import shutil
 
 import pytest
+from PySide6.QtCore import Qt
 
 from gusset import topology
 from gusset.app.capture import capture_window
@@ -82,6 +83,36 @@ def test_tree_lists_parts_and_joints_without_axes_by_default(qtbot, demo_project
     # the viewer shows the instances where the joints put them
     assert _pos(w, "bearing") == [0, 0, 2] and _pos(w, "knob") == [0, 0, 42] and _pos(w, "bracket") == [-40, 0, 8]
     capture_window(w, w.viewer, evidence_dir / "ui-assembly.png")
+
+
+@pytest.mark.pr_ui
+def test_joint_highlight_clears(qtbot, demo_project, fake_cli, evidence_dir):
+    """Clicking a joint lights its two components; the next click in the viewport, or another row, clears it."""
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: bool(w.tree.joint_rows), timeout=30000)
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit()
+
+    def lit():
+        return {r for r, _ in w.viewer.core.highlights}
+
+    w.tree.setCurrentItem(w.tree.joint_rows["shaft_spin"])
+    assert lit() == {"bearing/body", "shaft/body"}
+    capture_window(w, w.viewer, evidence_dir / "ui-joint-highlight-set.png")
+    w.tree.setCurrentItem(w.tree.joint_rows["fasten_screw_1"])  # another joint replaces it
+    assert "shaft/body" not in lit() and "screw_1/body" in lit()
+    w.viewer.click_at(8, w.viewer.height() - 8)  # empty space in the viewport
+    assert lit() == set() and w.controller.selection == [] and not w.tree.selectedItems()
+    capture_window(w, w.viewer, evidence_dir / "ui-joint-highlight-cleared.png")
+    # the row was deselected, so clicking the same joint again lights it again
+    row = w.tree.joint_rows["fasten_screw_1"]
+    w.tree.scrollToItem(row)
+    qtbot.mouseClick(w.tree.viewport(), Qt.MouseButton.LeftButton, pos=w.tree.visualItemRect(row).center())
+    assert "screw_1/body" in lit()
+    w.tree.setCurrentItem(w.tree.joint_rows["shaft_spin"])
+    assert lit() == {"bearing/body", "shaft/body"}
+    w.tree.setCurrentItem(w.tree.instance_rows["bracket"])  # a part's row
+    assert lit() == set() and [r["id"] for r in w.controller.selection] == ["bracket/body"]
 
 
 @pytest.mark.pr_ui

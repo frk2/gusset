@@ -1029,7 +1029,9 @@ class ViewerCore:
 
     # -------------------------------------------------------------- highlight
     def highlight(self, refs: list[dict[str, Any]], severity: str = "error") -> int:
-        """Draw the referenced faces and edges on top of the scene; returns how many were shown."""
+        """Draw the referenced bodies, faces and edges; returns how many were shown. A body (a joint's or a
+        check's components, a task's parts) tints in the scene's depth, so nearer parts still hide it; a face
+        or an edge draws over everything, since a finding's face can sit inside the part or behind another."""
         self.clear_highlight(redraw=False)
         color = _color(HIGHLIGHT.get(severity, HIGHLIGHT["error"]))
         for ref in refs:
@@ -1049,7 +1051,7 @@ class ViewerCore:
             ais.SetMaterial(material)
             ais.SetColor(color)
             ais.SetTransparency(0.35)
-            ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
+            ais.SetZLayer(Graphic3d_ZLayerId_Top)
             self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
             self.highlights.append((f"{item.name}/body", ais))
             return
@@ -1382,6 +1384,7 @@ class OCCViewerWidget(QWidget):
     """Qt widget hosting a ``ViewerCore``. Emits ``selectionChanged`` with references."""
 
     selectionChanged = Signal(list)
+    sceneClicked = Signal()  # the user clicked the scene (not the view cube), after selectionChanged
     ready = Signal()
 
     def __init__(self, parent: QWidget | None = None):
@@ -1584,7 +1587,15 @@ class OCCViewerWidget(QWidget):
         if core.click(int(x * r), int(y * r), toggle):
             self._glide_from(start)  # the view cube
         else:
-            self.selectionChanged.emit(core.selection())
+            self._picked()
+
+    def _picked(self) -> None:
+        """A click in the scene (a pick or empty space) dismisses the highlight of a joint, check or finding.
+        The view cube keeps it: turning the view to look at it is what the cube is for."""
+        if self.core.highlights:
+            self.core.clear_highlight()
+        self.selectionChanged.emit(self.core.selection())
+        self.sceneClicked.emit()
 
     # ------------------------------------------------------------------ mouse
     def _px(self, pos) -> tuple[int, int]:
@@ -1631,7 +1642,7 @@ class OCCViewerWidget(QWidget):
             if self.core.click(x, y, toggle):
                 self._glide_from(start)  # the view cube
             else:
-                self.selectionChanged.emit(self.core.selection())
+                self._picked()
         self._press = None
         self._dragging = False
         self._button = Qt.MouseButton.NoButton

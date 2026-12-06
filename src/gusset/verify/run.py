@@ -55,7 +55,8 @@ Steps (each one a pytest group or a direct check):
               401, refusal without credentials)
   render      offscreen OCCT render snapshots, the swingarm's datums and dimensions drawn (GL; --gpu adds the
               hardware-GPU check)
-  ui          pytest-qt smoke tests of the main window, depth-tested body/face/edge hover, selection and chips,
+  ui          pytest-qt smoke tests of the main window, depth-tested body/face/edge hover and body highlights
+              (a joint's highlight clears on the next click), selection and chips,
               the Components panel and the in-app vendor browser on a local stand-in site (GL, Qt WebEngine);
               agent tasks: a request
               staged as a task with its report card and Tasks tab row, markup of the frozen view with the

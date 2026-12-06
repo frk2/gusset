@@ -9,14 +9,15 @@
   (the app's viewport only: ``render_view`` leaves them out). The view bar's **Reference** toggle shows or hides
   datums, references and the primary planes; **Dimensions** shows or hides dimensions and constraints.
 * A **dimension** (``ASSEMBLY.dimension``, measured by the kernel's ``assembly/annotations.py``) is drawn as
-  extension lines, a dimension line with an arrow at each end and its value on a tag: a distance beside the
-  components it measures, a diameter across its circle, an angle as an arc. A target that holds shows its
-  tolerance; one that does not turns red and shows the target.
+  extension lines, a dimension line with an arrow at each end and a tag with its value over its name: a distance
+  beside the components it measures, a diameter across its circle, an angle as an arc. A target that holds shows
+  its tolerance; one that does not turns red and shows the target.
 * A **constraint** (``ASSEMBLY.constrain``) is a tag with its symbol (∥ ⊥ ◎ ≡) and name, with dotted leaders to
   the two things it relates: green while it holds, red when it does not.
 
 Everything is drawn on the topmost layer (never hidden behind a part), is never pickable, and is redrawn from the
-components' current placements, so a joint slider carries it along. Arrowheads keep their size on screen.
+components' current placements, so a joint slider carries it along. Arrowheads keep their size on screen. The
+selected dimension or constraint (a click on its tag or its model tree row) is drawn in the pick colour.
 """
 
 from __future__ import annotations
@@ -196,6 +197,12 @@ def label(kind: str, d: dict[str, Any]) -> str:
     return f"{text} ±{tol:g}{unit}" if tol else text
 
 
+def tag_text(d: dict[str, Any]) -> str:
+    """A dimension's whole tag: its value (``label``) over its name, so every dimension says which one it is."""
+    value = label("dimension", d)
+    return value if value == f"{d['name']} ?" else f"{value}\n{d['name']}"
+
+
 class Annotations:
     """What one viewer draws for datums, dimensions and constraints. ``items`` are the viewer's scene items by
     instance name (placement, shape, datums); ``data`` the assembly's ``annotations``."""
@@ -215,6 +222,7 @@ class Annotations:
                                             "constraints": []}  # for tests
         self.tags: list[dict[str, Any]] = []  # each dimension's and constraint's tag: right-click opens its menu
         self._key: str | None = None  # the dimension or constraint being drawn
+        self.selected: str | None = None  # "dimension:<name>", "constraint:<name>" or "reference:<name>": pick colour
 
     # ------------------------------------------------------------------ state
     def set_items(self, items: dict[str, Any]) -> None:
@@ -228,6 +236,12 @@ class Annotations:
     def set_visible(self, on: bool) -> None:
         self.visible = on
         self.draw()
+
+    def select(self, key: str | None) -> None:
+        """Draw this dimension or constraint (its key) in the pick colour; None: none."""
+        if key != self.selected:
+            self.selected = key
+            self.draw()
 
     def clear(self) -> None:
         for _inst, ais in self.datum_ais:
@@ -455,6 +469,8 @@ class Annotations:
         self._key = None
 
     def _status_colors(self, status: str | None) -> tuple:
+        if self._key is not None and self._key == self.selected:
+            return COLORS["pick"], COLORS["pick"], COLORS["pick_fill"]
         if status in ("off", "error"):
             return COLORS["off"], COLORS["off_text"], COLORS["off_fill"]
         return COLORS["dimension"], COLORS["dimension_text"], COLORS["dimension_fill"]
@@ -490,7 +506,7 @@ class Annotations:
         if len(anchors) != 2 or any(p is None for p in anchors):
             return False
         color, fg, bg = self._status_colors(d.get("status"))
-        text = label("dimension", d)
+        text = tag_text(d)
         gap = 0.08 * size
         if d.get("kind") in ("diameter", "radius"):
             a, b = anchors
@@ -552,7 +568,7 @@ class Annotations:
                      _segment(a2, b2)], color)
         self._arrow(a2, _mul(line, -1.0), color)
         self._arrow(b2, line, color)
-        self._tag(f"{text}\n{d['name'].replace('_', ' ')}", _mul(_add(a2, b2), 0.5), fg, bg, centre=True)
+        self._tag(text, _mul(_add(a2, b2), 0.5), fg, bg, centre=True)
         return True
 
     def _constraint(self, c: dict[str, Any], size: float) -> bool:
@@ -564,6 +580,8 @@ class Annotations:
         color = COLORS["ok"] if held else COLORS["off"]
         fg = COLORS["ok_text"] if held else COLORS["off_text"]
         bg = COLORS["dimension_fill"] if held else COLORS["off_fill"]
+        if self._key is not None and self._key == self.selected:
+            color, fg, bg = COLORS["pick"], COLORS["pick"], COLORS["pick_fill"]
         mid = _mul(_add(a, b), 0.5)
         insts = {x[0] for x in c.get("anchors") or []}
         span = _sub(b, a)
@@ -626,8 +644,10 @@ class Annotations:
     def _reference(self, r: dict[str, Any], size: float) -> None:
         edges, style, at = self.reference_edges(r, size)
         width = LINE_WIDTH if r.get("kind") == "plane" else DATUM_WIDTH
-        self._lines(edges, COLORS["datum"], width, style)
-        self._tag(r["name"].replace("_", " "), at, COLORS["datum_text"], COLORS["datum_fill"])
+        picked = self._key is not None and self._key == self.selected  # selected: Delete deletes it
+        self._lines(edges, COLORS["pick" if picked else "datum"], width, style)
+        self._tag(r["name"].replace("_", " "), at, COLORS["pick" if picked else "datum_text"],
+                  COLORS["pick_fill" if picked else "datum_fill"])
 
     def _primary(self, h: float) -> None:
         """The primary planes at the origin: a faint square each, behind the parts (depth-tested, not on top), with

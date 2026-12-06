@@ -5,9 +5,9 @@ diff."""
 import shutil
 
 import pytest
-from PySide6.QtCore import QSettings
 
 from gusset.app.capture import capture_window
+from gusset.app.settings import app_settings
 from tests.conftest import REPO
 from tests.ui.helpers import open_window
 
@@ -18,8 +18,8 @@ pytestmark = pytest.mark.gl
 def test_annotations_in_the_window(qtbot, tmp_path, evidence_dir):
     root = tmp_path / "swingarm"
     shutil.copytree(REPO / "examples" / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
-    QSettings("Gusset", "Gusset").setValue("view/annotations", True)
-    QSettings("Gusset", "Gusset").setValue("view/references", True)
+    app_settings().setValue("view/annotations", True)
+    app_settings().setValue("view/references", True)
     w = open_window(qtbot, root, count=2)
     qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
     core = w.viewer.core
@@ -46,7 +46,7 @@ def test_annotations_in_the_window(qtbot, tmp_path, evidence_dir):
     w.annotations_button.click()
     assert not w.annotations_button.isChecked() and core.annotations.datum_ais
     assert not core.annotations.drawn["dimensions"] and not core.annotations.drawn["constraints"]
-    assert QSettings("Gusset", "Gusset").value("view/annotations", type=bool) is False
+    assert app_settings().value("view/annotations", type=bool) is False
     w.annotations_button.click()
     assert core.annotations.drawn["datums"] and core.annotations.drawn["dimensions"]
     # Reference hides the datums and the primary planes, remembered
@@ -54,7 +54,7 @@ def test_annotations_in_the_window(qtbot, tmp_path, evidence_dir):
     w.references_button.click()
     assert not core.annotations.datum_ais and not core.annotations.drawn["primary"]
     assert core.annotations.drawn["dimensions"]
-    assert QSettings("Gusset", "Gusset").value("view/references", type=bool) is False
+    assert app_settings().value("view/references", type=bool) is False
     w.references_button.click()
     assert core.annotations.drawn["datums"] and core.annotations.drawn["primary"]
 

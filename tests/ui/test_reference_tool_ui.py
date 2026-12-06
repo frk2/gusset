@@ -6,10 +6,11 @@ bar's Reference toggle hides all reference geometry."""
 import shutil
 
 import pytest
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QToolBar
 
 from gusset.app.capture import capture_window
+from gusset.app.settings import app_settings
 from tests.conftest import REPO
 from tests.ui.helpers import open_window
 
@@ -39,7 +40,7 @@ def _set(qtbot, edit, text):
 def test_reference_tools(qtbot, tmp_path, evidence_dir):
     root = tmp_path / "swingarm"
     shutil.copytree(REPO / "examples" / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
-    settings = QSettings("Gusset", "Gusset")
+    settings = app_settings()
     settings.setValue("view/annotations", True)
     settings.setValue("view/references", True)
     w = open_window(qtbot, root, count=2)
@@ -138,10 +139,20 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
 
     # a reference's tag opens its menu: Rename (its dimension follows) and Remove
     menu = w.annotation_menu("reference:point_1", None)
-    assert [a.text() for a in menu.actions()] == ["Rename…", "Remove"]
+    assert [a.text() for a in menu.actions()] == ["Rename…", "Delete"]
     w.rename_annotation("plane_1", "front_offset")
     qtbot.waitUntil(lambda: "front_offset" in _refs(w), timeout=60000)
     assert 'reference("front_offset")' in _text(root)
+
+    # its tree row (or tag) selects it, drawn in the pick colour; Delete deletes it, one undoable step
+    w._on_annotation_activated("reference:point_1")
+    assert w.viewer.selected_annotation == "reference:point_1" and ann.selected == "reference:point_1"
+    w.viewer.setFocus()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Delete)
+    qtbot.waitUntil(lambda: "point_1" not in _refs(w), timeout=60000)
+    assert "point_1" not in _text(root)
+    w.act_undo.trigger()
+    qtbot.waitUntil(lambda: "point_1" in _refs(w), timeout=60000)
 
     # Reference hides all reference geometry and is remembered
     w.references_button.click()

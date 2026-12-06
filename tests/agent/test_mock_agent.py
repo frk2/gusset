@@ -6,10 +6,10 @@ everything but the language model is exercised.
 """
 
 import pytest
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import Qt
 
-from gusset.app import window
 from gusset.app.capture import capture_window
+from gusset.app.settings import app_settings
 from tests.conftest import read_log
 from tests.ui.helpers import approve_task, click_point, open_window, run_agent
 
@@ -67,10 +67,7 @@ def test_second_turn_resumes_session(qtbot, demo_project, fake_cli):
 
 
 def test_model_and_effort_apply_to_resumed_turns(qtbot, demo_project, fake_cli, evidence_dir, tmp_path, monkeypatch):
-    def settings(*_):
-        return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-
-    monkeypatch.setattr(window, "QSettings", settings)
+    monkeypatch.setenv("GUSSET_SETTINGS", str(tmp_path / "settings.ini"))
     w = open_window(qtbot, demo_project)
     qtbot.waitUntil(lambda: w.agent.model_choice.isEnabled(), timeout=20000)
     model, effort = w.agent.model_choice, w.agent.effort_choice
@@ -78,7 +75,7 @@ def test_model_and_effort_apply_to_resumed_turns(qtbot, demo_project, fake_cli, 
     assert [effort.itemData(i) for i in range(effort.count())] == ["", "low", "high"]
     model.setCurrentIndex(model.findData("sonnet"))
     effort.setCurrentIndex(effort.findData("xhigh"))
-    assert (settings().value("agent/model"), settings().value("agent/effort")) == ("sonnet", "xhigh")
+    assert (app_settings().value("agent/model"), app_settings().value("agent/effort")) == ("sonnet", "xhigh")
     with qtbot.waitSignal(w.session.statusChanged, timeout=20000):
         w.session.refresh_status()
     assert w.agent.turn_options() == ("sonnet", "xhigh")

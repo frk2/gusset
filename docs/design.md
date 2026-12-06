@@ -401,7 +401,8 @@ fires every check.
 ## Datums, dimensions and constraints
 
 A design's important elements and numbers are part of the model, not notes beside it, and the viewport shows them
-at all times (the view bar's **Dimensions** toggle, Ctrl+Shift+D, hides them; remembered).
+at all times (the view bar's **Dimensions** toggle, Ctrl+Shift+D, hides dimensions and constraints; **Reference**,
+Ctrl+Shift+R, hides datums and all reference geometry; both remembered).
 
 - **Datums** are named elements of a part or component: an axis (`Axis`), a plane (`Plane`) or a point
   (`Vector`/`Location`), in its own coordinates. A made part names them beside its frames,
@@ -422,8 +423,8 @@ at all times (the view bar's **Dimensions** toggle, Ctrl+Shift+D, hides them; re
   says how many hold.
 - The viewer (`app/annotations.py`) draws them with OCCT on the topmost layer, never pickable: datums in the datum
   colour with their name on a tag; a distance as extension lines, a dimension line with filled zoom-persistent
-  arrowheads and its value and name on a tag that breaks the line; a diameter across its circle; an angle as an
-  arc; a constraint as a badge with dotted leaders, green while it holds and red when not. A second dimension or
+  arrowheads and a tag that breaks the line with its value over its name (every dimension's tag names it); a
+  diameter across its circle; an angle as an arc; a constraint as a badge with dotted leaders, green while it holds and red when not. A second dimension or
   badge on the same things moves out so tags never stack. Colours come from the theme's `annotation` table. A diff
   hides them; `render_view` and `gusset.render` draw them (`--no-annotations` leaves them out). The model tree's
   DIMENSIONS section lists datums, dimensions with their values and constraints with whether they hold.
@@ -446,13 +447,17 @@ The user adds dimensions and constraints in the viewport (`app/dimension_tool.py
 Variable act directly, and only a driving dimension's new value goes to the agent; "maintained by model changes"
 means a driving dimension is a locked target (not a solver that moves components).
 
-- **The tool.** The view bar's **⟷ Dimension** (D) turns it on: faces and edges are pickable and the cursor
-  snaps, with a yellow marker, to what it is near on the face or edge under it: a **vertex** (a square), an edge's
+- **The tool.** The main toolbar's **Dimension** (D; also Insert ▸ Dimension) turns it on: a tool that adds to
+  the model sits with the toolbar's actions, not in the view bar, which only changes what is shown. Turning it on
+  shows the Dimensions display if it was off (a dimension added with it off would be saved but never drawn) and
+  the Dimension bar, which says what to pick and stays while the tool is on, so the viewport keeps its size between
+  picks; its ✕ (or D) ends the tool. Faces and edges are pickable and the cursor snaps, with a yellow marker and
+  the face or edge it is on outlined, to what it is near on the face or edge under it: a **vertex** (a square), an edge's
   **midpoint** (a triangle), a circle's or arc's **centre** (a circle with a cross), a cylinder's or circle's
   **axis** (a chain line along it), else the face or edge itself; an axis or point **datum** near the cursor wins
   over a plain face or edge, and a row of the model tree's DIMENSIONS section picks any datum (planes too). Markers
   keep their size on screen and sit on the topmost layer, never pickable.
-- **Picks.** The first pick stays in the accent colour. One round face or edge offers its **diameter**; two picks
+- **Picks.** The first pick stays in the accent colour, its face or edge outlined. One round face or edge offers its **diameter**; two picks
   offer a **distance** (point, axis or plane to any; parallel axes and planes their spacing) or, for axes and
   planes that are not parallel, an **angle** (`assembly/measure.py`, the kernel's own math, so the bar's value is the
   one the kernel will measure), drawn as a dashed preview line with its value. The **Dimension bar** shows the
@@ -468,9 +473,11 @@ means a driving dimension is a locked target (not a solver that moves components
 - **Direct.** Add calls `add_dimension` or `add_constraint` in the user's project, one undoable step, no agent.
   A right-click on a dimension's tag in the viewport, or on its row in the model tree, opens its menu: **Make
   driving (hold <measured>)**, **Make variable (display only)** (`set_dimension`), **Rename…**
-  (`rename_annotation`), **Remove** (`remove`); on a constraint Rename and Remove. A variable dimension is drawn
-  in brackets and listed as "variable". Esc in the viewport clears the picks (it leaves a diff or the scratchpad
-  first).
+  (`rename_annotation`), **Delete** (`remove`); on a constraint Rename and Delete. A click on a dimension's or
+  constraint's tag, or its tree row, selects it (drawn in the pick colour), and **Delete** (or Backspace) deletes
+  it: the user's and the agent's alike, one undoable step. A datum is its part's code, so the agent removes it. A
+  variable dimension is drawn in brackets and listed as "variable". Esc in the viewport clears the picks (it leaves
+  a diff or the scratchpad first).
 - **Edit value…** of a driving dimension is a UI shortcut (`set_dimension(name, value)`): the new value is an
   `assembly.constraint` error until the model holds it, so the agent changes the parts or joints that set it in
   the same task, which the user reviews.
@@ -478,6 +485,13 @@ means a driving dimension is a locked target (not a solver that moves components
   rebuild, every solve measures it, and a change that breaks it blocks its task (`assembly.constraint`). The
   gusset-task skill tells the agent to keep every driving dimension when it changes the model, and never to make one
   variable or change its value unless asked.
+- **Measure.** The main toolbar's **Measure** (R, a ruler; M is Mark up's; also Insert ▸ Measure), beside Dimension, measures without
+  saving anything (requested by Faraz on 2026-12-05). It picks exactly as the Dimension tool does (the same snaps,
+  outlines, a third pick starting over, Esc clearing the picks) and shows the result in the **Measure bar**, at the
+  Dimension bar's height: a distance with its ΔX, ΔY and ΔZ, an angle, or one round face's or edge's diameter and
+  radius, with **Copy** (the number alone); a distance is also drawn as the dashed line with its value. It writes
+  no file and adds no undo step, leaves the Dimensions display as it was, and needs no assembly: it measures
+  whatever the viewport shows. Dimension, Measure and Mark up take turns: turning one on turns the others off.
 
 ### Reference geometry
 
@@ -497,7 +511,7 @@ and **Plane** (also in Insert; `app/reference_tool.py`). Decided with Faraz on 2
   its position, offset and direction (Normal, or Along one of the plane's axes); a **plane** its offset along the
   normal and a tilt about one of the plane's axes. The viewport previews the result (dashed, in the datum colour)
   from the same math the kernel uses. **Add** (or Enter) writes it; the tool stays on for the next one, and Esc or
-  the bar's ✕ ends it. One tool at a time with Dimension and Mark up.
+  the bar's ✕ ends it. One tool at a time with Dimension, Measure and Mark up.
 - **assembly.py.** Under `# reference geometry: points, axes and planes placed from the primary planes`, before
   the dimensions: `ASSEMBLY.plane("plane_1", "front", offset=45)`, `ASSEMBLY.axis("axis_1", "top", at=(40, 10))`,
   `ASSEMBLY.point("point_1", "right", at=(60, 32), offset=10)` (`along=`, `tilt=`, `about=` where not the default).
@@ -507,7 +521,8 @@ and **Plane** (also in Insert; `app/reference_tool.py`). Decided with Faraz on 2
   DIMENSIONS section (REFERENCE · PLANE, where it is placed). The Dimension tool picks a reference axis or point
   near the cursor and a reference or primary plane where the cursor is on no part (or any of them from the tree);
   dimensions and constraints measure to them (`reference("plane_1")`). A right-click on its tag or row: **Rename…**
-  (its dimensions and constraints follow) and **Remove** (with what measures to it). The agent has
+  (its dimensions and constraints follow) and **Delete** (with what measures to it); a click on its tag or row
+  selects it (the pick colour) and the Delete key deletes it, as for a dimension. The agent has
   `add_reference(name, kind, on, at, offset, along, tilt, about)`; the whole-task diff lists references added,
   removed or moved.
 - **Reference** (the view bar, Ctrl+Shift+R, remembered) shows or hides all reference geometry: the parts' datums,

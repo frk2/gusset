@@ -232,6 +232,7 @@ class ModelTree(QTreeWidget):
     annotationActivated = Signal(str)  # "datum:<instance>/<name>", "reference:<name>", "dimension:<name>" or
     # "constraint:<name>"
     annotationMenuRequested = Signal(str, object)  # the same key and the global position of a right-click
+    annotationDeleteRequested = Signal(str)  # Delete (or Backspace) on a dimension's or constraint's row: its key
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -407,6 +408,27 @@ class ModelTree(QTreeWidget):
             self.annotationMenuRequested.emit(key, event.globalPos())
             return
         super().contextMenuEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        row = self.currentItem()
+        key = row.data(0, Qt.ItemDataRole.UserRole) if row else None
+        if (event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and key
+                and row.data(0, Qt.ItemDataRole.UserRole + 1) == "annotation"):
+            self.annotationDeleteRequested.emit(key)
+            return
+        super().keyPressEvent(event)
+
+    def select_annotation(self, key: str) -> None:
+        """Select (and scroll to) a dimension's or constraint's row, without activating it again."""
+        for i in range(self.dims_root.childCount()):
+            row = self.dims_root.child(i)
+            if row.data(0, Qt.ItemDataRole.UserRole) == key:
+                self.blockSignals(True)
+                self.setCurrentItem(row)
+                self.blockSignals(False)
+                self.scrollToItem(row)
+                self.viewport().update()
+                return
 
     def dimension_text(self, key: str) -> str:
         label = self.dim_labels.get(key)

@@ -25,12 +25,12 @@ def main(argv: list[str] | None = None) -> int:
         except (AttributeError, OSError):
             pass
 
-    from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
     from ..project import find_project_root
     from . import theme
     from .icons import brand_icon
+    from .settings import app_settings
     from .window import MainWindow
 
     app = QApplication(sys.argv[:1])
@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"{args.project} is not inside a Gusset project (no gusset.toml)")
     else:
         root = find_project_root(Path.cwd())
-        last = QSettings("Gusset", "Gusset").value("last_project")
+        last = app_settings().value("last_project")
         if root is None and last and (Path(str(last)) / "gusset.toml").is_file():
             root = Path(str(last))
     if root is not None:

@@ -6,10 +6,11 @@ renames or removes it, and Edit value is a shortcut to the agent."""
 import shutil
 
 import pytest
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMenu
 
 from gusset.app.capture import capture_window
+from gusset.app.settings import app_settings
 from tests.conftest import REPO
 from tests.ui.helpers import open_window
 
@@ -36,11 +37,25 @@ def _dims(w):
     return {d["name"]: d for d in (w.assembly or {}).get("annotations", {}).get("dimensions", [])}
 
 
+def _cons(w):
+    return {c["name"]: c for c in (w.assembly or {}).get("annotations", {}).get("constraints", [])}
+
+
+def _hint(w):
+    """The Dimension bar is up and says what to pick (the tool is on, nothing picked)."""
+    bar = w.dimension_bar
+    return bar.isVisible() and not bar.picks and "pick two" in bar.label.text() and not bar.add.isVisibleTo(bar)
+
+
+def _tag(core, key):
+    return next((t["text"] for t in core.annotations.tags if t["key"] == key), None)
+
+
 @pytest.mark.pr_ui
 def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     root = tmp_path / "swingarm"
     shutil.copytree(REPO / "examples" / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
-    QSettings("Gusset", "Gusset").setValue("view/annotations", True)
+    app_settings().setValue("view/annotations", True)
     w = open_window(qtbot, root, count=2)
     qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
     core = w.viewer.core
@@ -76,7 +91,7 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     text = _assembly_text(root)
     assert 'ASSEMBLY.dimension("distance_1", point(edge("axle", ' in text and "value=" not in text.split("distance_1")[1]
     assert "variable" in w.tree.dimension_text("dimension:distance_1")
-    qtbot.waitUntil(lambda: not w.dimension_bar.isVisible() and not core.snapper.picks, timeout=10000)  # Add's done
+    qtbot.waitUntil(lambda: _hint(w) and not core.snapper.picks, timeout=10000)  # Add's done: the bar says what to pick
     qtbot.waitUntil(lambda: "distance_1" in core.annotations.drawn["dimensions"], timeout=10000)
 
     # the tree's menu: make it driving (holds what it measures), rename it
@@ -113,7 +128,7 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     assert sent == [("Set axle_length to 410 mm: change the model so it holds", "set_dimension",
                      {"name": "axle_length", "value": 410.0})]
     menu = w.annotation_menu("dimension:axle_length", None)
-    assert [a.text() for a in menu.actions()] == ["Edit value…", "Make variable (display only)", "Rename…", "Remove"]
+    assert [a.text() for a in menu.actions()] == ["Edit value…", "Make variable (display only)", "Rename…", "Delete"]
 
     # one round face: its axis on hover, its diameter in the bar (driving by default)
     hover = _hover(w, "axle", (0, -6, 150))
@@ -126,6 +141,8 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     w.dimension_bar.add.click()
     qtbot.waitUntil(lambda: "diameter_1" in _dims(w), timeout=60000)
     assert _dims(w)["diameter_1"]["status"] == "ok" and "value=12" in _assembly_text(root)
+    qtbot.waitUntil(lambda: "diameter_1" in core.annotations.drawn["dimensions"], timeout=10000)
+    assert _tag(core, "dimension:diameter_1") == " ⌀12.0 ±0.01\ndiameter_1 "  # a diameter's tag names it too
 
     # a datum from the tree and the axle's axis: the constraints that hold are offered
     w.tree.setCurrentItem(next(w.tree.dims_root.child(i) for i in range(w.tree.dims_root.childCount())
@@ -155,11 +172,215 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     # Esc clears the picks; the tool off restores the selection filters
     _pick(w, "axle", (0, 0, 0))
     qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)  # the viewer's key handler, or the viewport's Esc shortcut when active
-    assert not core.snapper.picks and not w.dimension_bar.isVisible()
+    assert not core.snapper.picks and _hint(w)
     _pick(w, "axle", (0, 0, 0))
     w._escape()  # the viewport's Esc shortcut (it takes the key when the window is active, as on a desktop)
-    assert not core.snapper.picks and not w.dimension_bar.isVisible() and core.dimension_mode
+    assert not core.snapper.picks and _hint(w) and core.dimension_mode
     w.dimension_button.click()
     assert not core.dimension_mode
     capture_window(w, w.viewer, evidence_dir / "dimension-added.png")
+    w.close()
+
+
+# ------------------------------------------------------------------------------- as the user does it
+def _face_points(w, name, index):
+    """Widget points on face ``index`` of instance ``name`` (inside the face, not in a hole), centre first."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepClass import BRepClass_FaceClassifier
+    from OCP.BRepTools import BRepTools
+    from OCP.gp import gp_Pnt2d
+    from OCP.TopAbs import TopAbs_IN
+    from OCP.TopoDS import TopoDS
+
+    core = w.viewer.core
+    face = TopoDS.Face(core.snapper.maps(core.items[name].shape)["face"].FindKey(index))
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+    surf = BRep_Tool.Surface_s(face)
+    out = []
+    for fu in (0.5, 0.3, 0.7, 0.2, 0.8, 0.4, 0.6):
+        for fv in (0.5, 0.3, 0.7, 0.2, 0.8, 0.4, 0.6):
+            u, v = u0 + fu * (u1 - u0), v0 + fv * (v1 - v0)
+            if BRepClass_FaceClassifier(face, gp_Pnt2d(u, v), 1e-6).State() == TopAbs_IN:
+                p = surf.Value(u, v)
+                out.append(w.viewer.point_to_widget(name, (p.X(), p.Y(), p.Z())))
+    return out
+
+
+def _mouse_to(qtbot, w, name, faces):
+    """Move the mouse (real Qt events) onto the first of ``faces`` of ``name`` the tool snaps to (the face itself, in
+    view); returns the point and the face."""
+    for index in faces:
+        for pt in _face_points(w, name, index):
+            qtbot.mouseMove(w.viewer, pt)
+            h = w.viewer.core.snapper.hover
+            if h and h["component"] == name and h["topology"] == "face" and h["index"] == index:
+                return pt, index
+    raise AssertionError(f"no point of {name} faces {faces} snaps to them")
+
+
+def _click(qtbot, w, pt):
+    qtbot.mouseMove(w.viewer, pt)
+    qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=pt)
+
+
+def _plane_faces(w, name, normal):
+    """The large planar faces of ``name`` square to ``normal`` (in the component's own frame), furthest along it first
+    (the plate's top before its bottom)."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopoDS import TopoDS
+
+    from gusset import topology
+
+    core = w.viewer.core
+    fmap = core.snapper.maps(core.items[name].shape)["face"]
+    out = []
+    for i in range(1, fmap.Extent() + 1):
+        sig = topology.face_signature(fmap.FindKey(i))
+        n = sig.get("normal")
+        if sig.get("type") == "plane" and n and abs(sum(a * b for a, b in zip(n, normal, strict=True))) > 0.999:
+            props = GProp_GProps()
+            BRepGProp.SurfaceProperties_s(TopoDS.Face(fmap.FindKey(i)), props)
+            c = props.CentreOfMass()
+            out.append((props.Mass(), c.X() * normal[0] + c.Y() * normal[1] + c.Z() * normal[2], i))
+    big = max(m for m, _h, _i in out)
+    return [i for _m, _h, i in sorted((x for x in out if x[0] >= 0.3 * big), key=lambda x: -x[1])]
+
+
+@pytest.mark.pr_ui
+def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
+    """The demo bracket, with the Dimensions display off as a test once left it in the user's settings: the toolbar's
+    Dimension turns it on; hover outlines the face under the cursor; two real clicks give a distance, Add draws it with
+    its name; an angle and a perpendicular constraint the same way; a click on a tag selects it and Delete (the
+    viewport's, the tree's, the menu's) deletes it, each undoable; the bar's ✕ ends the tool."""
+    root = tmp_path / "demo"
+    shutil.copytree(REPO / "examples" / "demo_bracket", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    app_settings().setValue("view/annotations", False)
+    w = open_window(qtbot, root)
+    qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
+    core = w.viewer.core
+    w.resize(1500, 950)
+    core.fit()
+    qtbot.wait(200)
+    assert not w.annotations_button.isChecked()
+
+    # the tool is on the main toolbar (and Insert), not in the view bar
+    from PySide6.QtWidgets import QToolButton
+
+    assert w.dimension_button.parent() is w.findChild(type(w.dimension_button.parent()), "mainToolbar")
+    assert not [b for b in w.view_bar.findChildren(QToolButton) if b.text().endswith("Dimension")]
+    assert w.act_dimension in w.menuBar().actions()[2].menu().actions()  # Insert
+    assert w.act_dimension.shortcut().toString() == "D"
+
+    # on: the Dimensions display comes on with it (else a new dimension is saved but never drawn), the bar says
+    # what to pick and keeps one height, so the model does not jump between picks
+    qtbot.mouseClick(w.dimension_button, Qt.MouseButton.LeftButton)
+    assert w.act_dimension.isChecked() and core.dimension_mode
+    assert w.annotations_button.isChecked() and core.annotations.visible
+    assert _hint(w)
+    height = w.viewer.height()
+    capture_window(w, w.viewer, evidence_dir / "flow-1-tool-on.png")
+
+    # hover on the plate's top: the face is outlined; a click picks it
+    pt, top = _mouse_to(qtbot, w, "base_plate", _plane_faces(w, "base_plate", (0, 0, 1)))
+    assert core.snapper.layer.drawn[:2] == ["hover-outline", "hover:face"]
+    capture_window(w, w.viewer, evidence_dir / "flow-2-hover-face.png")
+    _click(qtbot, w, pt)
+    assert [p["topology"] for p in core.snapper.picks] == ["face"] and "pick a second" in w.dimension_bar.label.text()
+    assert w.viewer.height() == height
+
+    # the knob's top circle: its centre; the distance to the plate's top is 46 mm
+    centre = w.viewer.point_to_widget("knob", (0, 0, 12))
+    qtbot.mouseMove(w.viewer, centre)
+    assert core.snapper.hover and core.snapper.hover["marker"] == "center"
+    _click(qtbot, w, centre)
+    assert "Distance" in w.dimension_bar.label.text() and "46 mm" in w.dimension_bar.label.text()
+    assert w.dimension_bar.name.text() == "distance_1" and w.viewer.height() == height
+    capture_window(w, w.viewer, evidence_dir / "flow-3-distance-bar.png")
+    qtbot.mouseClick(w.dimension_bar.add, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: "distance_1" in core.annotations.drawn["dimensions"], timeout=60000)
+    assert _dims(w)["distance_1"]["status"] == "ok" and _dims(w)["distance_1"]["target"] == pytest.approx(46)
+    assert _tag(core, "dimension:distance_1") == " 46.0 ±0.01\ndistance_1 "  # its value over its name
+    qtbot.waitUntil(lambda: _hint(w), timeout=10000)
+    assert w.viewer.height() == height
+
+    # an angle between the plate's top and the bracket's upright, and the perpendicular constraint that holds
+    _click(qtbot, w, _mouse_to(qtbot, w, "base_plate", [top])[0])
+    pt, upright = _mouse_to(qtbot, w, "bracket", _plane_faces(w, "bracket", (1, 0, 0)))
+    _click(qtbot, w, pt)
+    assert "Angle" in w.dimension_bar.label.text() and "90°" in w.dimension_bar.label.text()
+    assert set(w.dimension_bar.chip_buttons) == {"perpendicular"}
+    w.dimension_bar.variable.click()
+    qtbot.mouseClick(w.dimension_bar.add, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: "angle_1" in core.annotations.drawn["dimensions"], timeout=60000)
+    assert _tag(core, "dimension:angle_1") == " (90.0°)\nangle_1 "
+    for name, index in (("base_plate", top), ("bracket", upright)):
+        _click(qtbot, w, _mouse_to(qtbot, w, name, [index])[0])
+    qtbot.mouseClick(w.dimension_bar.chip_buttons["perpendicular"], Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: "perpendicular_1" in core.annotations.drawn["constraints"], timeout=60000)
+    capture_window(w, w.viewer, evidence_dir / "flow-4-added.png")
+
+    # ✕ ends the tool; a click on a tag selects it (the pick colour, its tree row) and Delete deletes it
+    w.dimension_bar.findChild(QToolButton, "dimensionClose").click()
+    assert not w.act_dimension.isChecked() and not core.dimension_mode and not w.dimension_bar.isVisible()
+    _click(qtbot, w, w.viewer.tag_to_widget("dimension:distance_1"))
+    assert core.annotations.selected == "dimension:distance_1" == w.viewer.selected_annotation
+    assert w.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == "dimension:distance_1"
+    capture_window(w, w.viewer, evidence_dir / "flow-5-selected.png")
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Delete)
+    qtbot.waitUntil(lambda: "distance_1" not in _dims(w), timeout=60000)
+    assert "distance_1" not in _assembly_text(root) and core.annotations.selected is None
+    qtbot.waitUntil(lambda: "Deleted dimension distance_1" in w.statusBar().currentMessage(), timeout=10000)
+    capture_window(w, w.viewer, evidence_dir / "flow-6-deleted.png")
+    w.undo()
+    qtbot.waitUntil(lambda: "distance_1" in _dims(w), timeout=60000)
+
+    # a click elsewhere drops the selection
+    _click(qtbot, w, w.viewer.tag_to_widget("dimension:angle_1"))
+    assert core.annotations.selected == "dimension:angle_1"
+    _click(qtbot, w, w.viewer.point_to_widget("knob", (0, 0, 12)))
+    assert core.annotations.selected is None and w.viewer.selected_annotation is None
+
+    # the tree's Delete key, and the menu's Delete
+    w.select_annotation("dimension:angle_1")
+    qtbot.keyClick(w.tree, Qt.Key.Key_Delete)
+    qtbot.waitUntil(lambda: "angle_1" not in _dims(w), timeout=60000)
+    menu = w.annotation_menu("constraint:perpendicular_1", None)
+    assert [a.text() for a in menu.actions()] == ["Rename…", "Delete"]
+    next(a for a in menu.actions() if a.text() == "Delete").trigger()
+    qtbot.waitUntil(lambda: "perpendicular_1" not in _cons(w), timeout=60000)
+    assert "perpendicular_1" not in _assembly_text(root)
+    w.close()
+
+
+@pytest.mark.pr_ui
+def test_delete_the_agents_dimensions(qtbot, tmp_path, evidence_dir):
+    """The swingarm's dimension and constraint, written by the agent: a click on the tag and Backspace, and the
+    menu's Delete, delete them like the user's own; Undo brings them back; a datum is its part's code, not deleted."""
+    root = tmp_path / "swingarm"
+    shutil.copytree(REPO / "examples" / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    app_settings().setValue("view/annotations", True)
+    w = open_window(qtbot, root, count=2)
+    qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
+    core = w.viewer.core
+    qtbot.waitUntil(lambda: "pivot_to_axle" in core.annotations.drawn["dimensions"], timeout=10000)
+    assert _tag(core, "dimension:pivot_to_axle") == " 420.0 ±0.5\npivot_to_axle "
+    _click(qtbot, w, w.viewer.tag_to_widget("dimension:pivot_to_axle"))
+    assert core.annotations.selected == "dimension:pivot_to_axle"
+    capture_window(w, w.viewer, evidence_dir / "agent-dimension-selected.png")
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Backspace)
+    qtbot.waitUntil(lambda: "pivot_to_axle" not in _dims(w), timeout=60000)
+    assert "pivot_to_axle" not in _assembly_text(root)
+    menu = w.annotation_menu("constraint:axle_parallel", None)
+    next(a for a in menu.actions() if a.text() == "Delete").trigger()
+    qtbot.waitUntil(lambda: "axle_parallel" not in _cons(w), timeout=60000)
+    capture_window(w, w.viewer, evidence_dir / "agent-dimension-deleted.png")
+    w.undo()
+    qtbot.waitUntil(lambda: "axle_parallel" in _cons(w), timeout=60000)
+    w.undo()
+    qtbot.waitUntil(lambda: "pivot_to_axle" in _dims(w), timeout=60000)
+    assert 'ASSEMBLY.dimension("pivot_to_axle", datum("swingarm", "pivot")' in _assembly_text(root)
+    text = _assembly_text(root)
+    w.delete_annotation("datum:swingarm/pivot")
+    assert "datum of swingarm" in w.statusBar().currentMessage() and _assembly_text(root) == text
     w.close()

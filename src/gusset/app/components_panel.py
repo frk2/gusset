@@ -37,7 +37,7 @@ import html
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer, Signal
+from PySide6.QtCore import QFileSystemWatcher, QObject, QPointF, QRectF, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -62,6 +62,7 @@ from ..catalog import library
 from ..catalog.search import search
 from ..vendors.base import ORIGIN_DROPPED, ORIGIN_IN_APP, Vendor
 from .panels import MUTE
+from .settings import app_settings
 from .theme import (
     ACCENT,
     ACCENT_SOFT,
@@ -1229,7 +1230,7 @@ class ComponentsPanel(QWidget):
 
         self.watcher = QFileSystemWatcher(self)
         self.watcher.directoryChanged.connect(self._downloads_changed)
-        settings = QSettings("Gusset", "Gusset")
+        settings = app_settings()
         on = str(settings.value(SETTING_WATCH, "false")).lower() == "true"
         self.watch.setChecked(on)
         self.watch.toggled.connect(self.set_watch_downloads)
@@ -1748,7 +1749,7 @@ class ComponentsPanel(QWidget):
         """Opt-in: watch Downloads for new STEP files; only files that appear after it is turned on
         are offered, and only after asking."""
         if save:
-            QSettings("Gusset", "Gusset").setValue(SETTING_WATCH, "true" if on else "false")
+            app_settings().setValue(SETTING_WATCH, "true" if on else "false")
         if self.watcher.directories():
             self.watcher.removePaths(self.watcher.directories())
         if not on:

@@ -8,7 +8,7 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
@@ -63,6 +63,7 @@ from .diff_view import DiffBar
 from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
+from .settings import app_settings
 from .task_panel import TasksPanel, task_parts
 from .theme import CURRENT, MUTE, SETTING_DARK, Theme, qss
 from .viewer import OCCViewerWidget
@@ -354,11 +355,14 @@ class MainWindow(QMainWindow):
         self.mate_bar.mateRequested.connect(self.mate)
         self.dimension_bar.addDimension.connect(self.add_dimension)
         self.dimension_bar.addConstraint.connect(self.add_constraint)
-        self.dimension_bar.dismissed.connect(self.clear_dimension_picks)
+        self.dimension_bar.dismissed.connect(lambda: self.act_dimension.setChecked(False))
         self.viewer.dimensionPicked.connect(self._on_dimension_pick)
-        self.viewer.dimensionCancelled.connect(lambda: self.dimension_bar.hide())
+        self.viewer.dimensionCancelled.connect(self.dimension_bar.show_hint)
         self.tree.annotationMenuRequested.connect(self.annotation_menu)
         self.viewer.annotationMenuRequested.connect(self.annotation_menu)
+        self.tree.annotationDeleteRequested.connect(self.delete_annotation)
+        self.viewer.annotationDeleteRequested.connect(self.delete_annotation)
+        self.viewer.annotationClicked.connect(self.select_annotation)
         self.tree.annotationActivated.connect(self._on_annotation_activated)
         self.selection_bar.bridgeRequested.connect(self.request_bridge)
         self.selection_bar.mockRequested.connect(self.request_mock)
@@ -396,11 +400,11 @@ class MainWindow(QMainWindow):
         self.tasks_panel.actionRequested.connect(self.task_action)
         self.tasks_panel.partsClicked.connect(self.highlight_parts)
         self.tasks_panel.autoApplyChanged.connect(self._save_auto_apply)
-        auto = QSettings("Gusset", "Gusset").value("agent/auto_apply", False, type=bool)
+        auto = app_settings().value("agent/auto_apply", False, type=bool)
         self.tasks_panel.auto_apply.setChecked(auto)
         c.set_auto_apply(auto)
         # the Import STEP dialog's "Rebuild from first principles": the user's last choice
-        self.rebuild_import = QSettings("Gusset", "Gusset").value("import/rebuild", True, type=bool)
+        self.rebuild_import = app_settings().value("import/rebuild", True, type=bool)
         self._rebuild_after_import = False
         self.session.busyChanged.connect(lambda busy: self.agent.set_busy(busy, ""))
         self.session.busyChanged.connect(self._on_agent_busy)
@@ -496,11 +500,24 @@ class MainWindow(QMainWindow):
         bar.addSeparator()
         bar.addAction(self.act_undo)
         bar.addAction(self.act_redo)
+        bar.addSeparator()
+        # the Dimension tool: a tool, so on the main toolbar (the view bar only changes what is shown)
+        self.act_dimension = QAction(action_icon("dimension"), "Dimension", self, checkable=True,
+                                     shortcut=QKeySequence("D"))
+        self.act_dimension.setObjectName("dimensionTool")
+        self.act_dimension.setToolTip("Add a dimension or constraint: hover snaps to vertices, midpoints, centres, "
+                                      "axes and faces; pick two (or one round face or edge for its diameter) (D; Esc "
+                                      "clears the picks)")
+        self.act_dimension.toggled.connect(self.set_dimension_tool)
+        bar.addAction(self.act_dimension)
+        self.dimension_button = bar.widgetForAction(self.act_dimension)
+        self.dimension_button.setObjectName("dimension_tool")
         self.act_components = QAction(action_icon("components"), "Components", self, shortcut=QKeySequence("Ctrl+Shift+K"),
                                       triggered=self.show_components)
         self.act_components.setToolTip("Find a bought part in the catalog, McMaster or My library (Ctrl+Shift+K)")
         insert_menu = self.menuBar().addMenu("&Insert")
         insert_menu.addAction(self.act_components)
+        insert_menu.addAction(self.act_dimension)
         self.act_import_step = QAction(action_icon("import"), "Import STEP…", self,
                                        triggered=self.components._choose_file)
         insert_menu.addAction(self.act_import_step)
@@ -544,7 +561,7 @@ class MainWindow(QMainWindow):
 
     def _save_dark_mode(self, on: bool) -> None:
         """Settings ▸ Dark mode: saved for the next start (the theme's colours are fixed while Gusset runs)."""
-        QSettings("Gusset", "Gusset").setValue(SETTING_DARK, bool(on))
+        app_settings().setValue(SETTING_DARK, bool(on))
         now = "dark" if on else "light"
         self.statusBar().showMessage(f"Gusset opens in {now} mode from the next start" if on != CURRENT.dark
                                      else f"Gusset is in {now} mode", 8000)
@@ -588,7 +605,7 @@ class MainWindow(QMainWindow):
         self.cosmetics_button.setToolTip("Draw cosmetics: weld beads on welded joints (only drawn: never part of a "
                                          "part, its checks or its STEP) (Ctrl+Shift+W)")
         self.cosmetics_button.setShortcut(QKeySequence("Ctrl+Shift+W"))
-        self.cosmetics_button.setChecked(QSettings("Gusset", "Gusset").value(SETTING_COSMETICS, True, type=bool))
+        self.cosmetics_button.setChecked(app_settings().value(SETTING_COSMETICS, True, type=bool))
         self.cosmetics_button.toggled.connect(self.set_cosmetics_visible)
         layout.addWidget(self.cosmetics_button)
         self.annotations_button = QToolButton(text="Dimensions", checkable=True)
@@ -596,17 +613,9 @@ class MainWindow(QMainWindow):
         self.annotations_button.setToolTip("Draw datums, dimensions and constraints (the agent adds them; a target or "
                                            "constraint that no longer holds turns red) (Ctrl+Shift+D)")
         self.annotations_button.setShortcut(QKeySequence("Ctrl+Shift+D"))
-        self.annotations_button.setChecked(QSettings("Gusset", "Gusset").value(SETTING_ANNOTATIONS, True, type=bool))
+        self.annotations_button.setChecked(app_settings().value(SETTING_ANNOTATIONS, True, type=bool))
         self.annotations_button.toggled.connect(self.set_annotations_visible)
         layout.addWidget(self.annotations_button)
-        self.dimension_button = QToolButton(text="⟷ Dimension", checkable=True)
-        self.dimension_button.setObjectName("dimension_tool")
-        self.dimension_button.setToolTip("Add a dimension or constraint: hover snaps to vertices, midpoints, centres "
-                                         "and axes; pick two (or one round face or edge for its diameter) (D, Esc "
-                                         "clears)")
-        self.dimension_button.setShortcut(QKeySequence("D"))
-        self.dimension_button.toggled.connect(self.set_dimension_tool)
-        layout.addWidget(self.dimension_button)
         layout.addSpacing(10)
         self.markup_button = QToolButton(text="✎ Mark up")
         self.markup_button.setObjectName("markupButton")
@@ -625,13 +634,13 @@ class MainWindow(QMainWindow):
 
     def set_cosmetics_visible(self, on: bool) -> None:
         """Show or hide every cosmetic (weld beads); remembered across sessions."""
-        QSettings("Gusset", "Gusset").setValue(SETTING_COSMETICS, bool(on))
+        app_settings().setValue(SETTING_COSMETICS, bool(on))
         if self.viewer.core is not None:
             self.viewer.core.set_cosmetics_visible(on)
 
     def set_annotations_visible(self, on: bool) -> None:
         """Show or hide datums, dimensions and constraints; remembered across sessions."""
-        QSettings("Gusset", "Gusset").setValue(SETTING_ANNOTATIONS, bool(on))
+        app_settings().setValue(SETTING_ANNOTATIONS, bool(on))
         if self.viewer.core is not None:
             self.viewer.core.set_annotations_visible(on)
 
@@ -640,25 +649,38 @@ class MainWindow(QMainWindow):
         """The Dimension tool: the user picks what to dimension or constrain. Adding one is direct, one undoable
         step (a dimension never changes geometry); only a driving dimension's new value goes to the agent."""
         if on and not (self.assembly and self.assembly.get("ok")):
-            self.dimension_button.blockSignals(True)
-            self.dimension_button.setChecked(False)
-            self.dimension_button.blockSignals(False)
+            self.act_dimension.blockSignals(True)
+            self.act_dimension.setChecked(False)
+            self.act_dimension.blockSignals(False)
             self.statusBar().showMessage("Dimensions are between components of the assembly: add a part to it first",
                                          8000)
             return
         if on:
             self.mate_bar.hide()
             self.selection_row.hide()
-            self.statusBar().showMessage("Dimension: hover to snap to a vertex, midpoint, centre, axis, face or datum; "
-                                         "pick two (Esc clears)", 8000)
-        self.dimension_bar.hide()
+            self.show_annotations("the Dimension tool")
+            self.dimension_bar.show_hint()
+        else:
+            self.dimension_bar.hide()
         self.viewer.set_dimension_mode(on)
 
+    def show_annotations(self, why: str) -> None:
+        """Turn the view bar's Dimensions display on (the Dimension tool, an added dimension): with it off, a new
+        dimension would be saved but never drawn."""
+        if not self.annotations_button.isChecked():
+            self.annotations_button.setChecked(True)
+            self.statusBar().showMessage(f"Dimensions shown for {why} (the view bar's Dimensions, Ctrl+Shift+D)", 8000)
+
     def clear_dimension_picks(self) -> None:
-        self.dimension_bar.hide()
-        if self.viewer.core is not None:
-            self.viewer.core.snapper.clear()
-            self.viewer.core.redraw()
+        """Clear the picks; the bar goes back to saying what to pick while the tool is on."""
+        core = self.viewer.core
+        if core is not None:
+            core.snapper.clear()
+            core.redraw()
+        if core is not None and core.dimension_mode:
+            self.dimension_bar.show_hint()
+        else:
+            self.dimension_bar.hide()
 
     def _annotation_names(self) -> set[str]:
         asm = self.assembly or {}
@@ -675,7 +697,7 @@ class MainWindow(QMainWindow):
         if not self._instance_info(target["component"]):
             core.snapper.clear()
             core.redraw()
-            self.dimension_bar.hide()
+            self.dimension_bar.show_hint()
             self.statusBar().showMessage(f"{target['component']} is not in the assembly: dimensions are between its "
                                          "components", 8000)
             return
@@ -690,9 +712,15 @@ class MainWindow(QMainWindow):
         self.dimension_bar.show_for(picks, what, self._annotation_names(), tol)
 
     def _on_annotation_activated(self, key: str) -> None:
-        """A row of the model tree's DIMENSIONS section: with the Dimension tool on, a datum is a pick."""
+        """A row of the model tree's DIMENSIONS section: a dimension or constraint is selected (drawn in the pick
+        colour; Delete deletes it); with the Dimension tool on, a datum is a pick."""
         core = self.viewer.core
-        if core is None or not core.dimension_mode or not key.startswith("datum:"):
+        if core is None:
+            return
+        if key.startswith(("dimension:", "constraint:")):
+            self.select_annotation(key)
+            return
+        if not core.dimension_mode or not key.startswith("datum:"):
             return
         inst, _, name = key.split(":", 1)[1].partition("/")
         target = core.snapper.datum_target(inst, name)
@@ -714,7 +742,9 @@ class MainWindow(QMainWindow):
 
         def done(out: dict[str, Any]) -> None:
             d = out.get("dimension") or {}
-            self.statusBar().showMessage(f"Added {what} dimension {spec['name']}: {d.get('text', '?')}", 8000)
+            self.show_annotations("the new dimension")
+            self.statusBar().showMessage(f"Added {what} dimension {spec['name']}: {d.get('text', '?')} (right-click its "
+                                         "tag to change or delete it)", 8000)
             self.clear_dimension_picks()
 
         self.controller.run_async(service.add_dimension, spec["name"], spec["a"], spec.get("b"), kind=kind,
@@ -731,6 +761,7 @@ class MainWindow(QMainWindow):
         a, b = (ref_of(p) for p in core.snapper.picks)
 
         def done(out: dict[str, Any]) -> None:
+            self.show_annotations("the new constraint")
             self.statusBar().showMessage(f"Added constraint {name}: {kind}", 8000)
             self.clear_dimension_picks()
 
@@ -765,10 +796,45 @@ class MainWindow(QMainWindow):
                                lambda: self.controller.run_async(service.set_dimension, name, variable=True,
                                                                  busy="Making it variable…"))
         menu.addAction("Rename…", lambda: self.rename_annotation(name))
-        menu.addAction("Remove", lambda: self.controller.run_async(service.remove, name, busy=f"Removing {name}…"))
+        delete = menu.addAction("Delete", lambda: self.delete_annotation(key))
+        delete.setShortcut(QKeySequence.StandardKey.Delete)  # shown in the menu; the tree and the viewport take the key
+        delete.setShortcutVisibleInContextMenu(True)
         if pos is not None:
             menu.popup(pos)
         return menu
+
+    def select_annotation(self, key: str | None) -> None:
+        """Select a dimension or constraint (a click on its tag or its row): drawn in the pick colour, its row
+        selected, and Delete deletes it."""
+        core = self.viewer.core
+        if core is not None:
+            core.annotations.select(key)
+            core.redraw()
+        self.viewer.selected_annotation = key
+        if key:
+            self.tree.select_annotation(key)
+            kind, _, name = key.partition(":")
+            self.statusBar().showMessage(f"{kind.capitalize()} {name}: Delete deletes it; right-click for more", 8000)
+
+    def delete_annotation(self, key: str) -> None:
+        """Delete a dimension or constraint, the user's or the agent's: one undoable step (Undo brings it back). A
+        datum belongs to its part's code, so the agent changes that."""
+        kind, _, name = key.partition(":")
+        service = self.controller.service
+        if service is None:
+            return
+        if kind not in ("dimension", "constraint"):
+            inst, _, datum = name.partition("/")
+            self.statusBar().showMessage(f"{datum} is a datum of {inst}, in its part's code: ask the agent to remove "
+                                         "it", 8000)
+            return
+
+        def done(_out: dict[str, Any]) -> None:
+            if self.viewer.selected_annotation == key:
+                self.select_annotation(None)
+            self.statusBar().showMessage(f"Deleted {kind} {name} (Undo, Ctrl+Z, brings it back)", 8000)
+
+        self.controller.run_async(service.remove, name, busy=f"Deleting {name}…", on_done=done)
 
     def edit_dimension_value(self, name: str, value: float | None = None) -> bool:
         """A driving dimension's new value is a shortcut: the agent sets it and changes the model so it holds, in a
@@ -801,7 +867,7 @@ class MainWindow(QMainWindow):
         root = Path(root)
         self._first_load = True
         self.controller.open_project(root)
-        QSettings("Gusset", "Gusset").setValue("last_project", str(root.resolve()))
+        app_settings().setValue("last_project", str(root.resolve()))
 
     def refresh_stock(self, makers: list[str] | None = None) -> bool:
         """Refresh makers' stock in the background (every maker when None)."""
@@ -834,7 +900,7 @@ class MainWindow(QMainWindow):
 
     def _on_cli_status(self, status) -> None:
         self.agent.set_status(status.ok, status.message, setup_help(status))
-        settings = QSettings("Gusset", "Gusset")
+        settings = app_settings()
         self.agent.set_turn_options(status.models, settings.value("agent/model", "", type=str),
                                     settings.value("agent/effort", "", type=str))
         self.session.model, self.session.effort = self.agent.turn_options()
@@ -845,7 +911,7 @@ class MainWindow(QMainWindow):
     def _save_agent_options(self, model: str, effort: str) -> None:
         for sess in (self.session, *self.task_sessions.values()):
             sess.model, sess.effort = model, effort
-        settings = QSettings("Gusset", "Gusset")
+        settings = app_settings()
         settings.setValue("agent/model", model)
         settings.setValue("agent/effort", effort)
 
@@ -2827,11 +2893,11 @@ class MainWindow(QMainWindow):
         return True
 
     def _save_import_rebuild(self, on: bool) -> None:
-        QSettings("Gusset", "Gusset").setValue("import/rebuild", bool(on))
+        app_settings().setValue("import/rebuild", bool(on))
         self.rebuild_import = bool(on)
 
     def _save_auto_apply(self, on: bool) -> None:
-        QSettings("Gusset", "Gusset").setValue("agent/auto_apply", bool(on))
+        app_settings().setValue("agent/auto_apply", bool(on))
         self.controller.set_auto_apply(on)
 
     def closeEvent(self, event) -> None:  # noqa: N802

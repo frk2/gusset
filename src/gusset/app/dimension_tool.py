@@ -1,11 +1,13 @@
 """The Dimension tool: the user adds dimensions and constraints by picking in the viewport. OCP and Qt only.
 
-With the tool on (the view bar's **Dimension** button, D), the cursor snaps to what it is near on the face or edge
+With the tool on (the main toolbar's **Dimension**, D), the cursor snaps to what it is near on the face or edge
 under it: a **vertex**, an edge's **midpoint**, a circle's **centre**, or a cylinder's or circle's **axis**, besides
 the face or edge itself and the components' datums (an axis or point datum near the cursor; any datum from the model
-tree's DIMENSIONS section). The snap shows as a yellow marker. The first pick stays (in the accent colour); with
-the second, the Dimension bar shows what the two measure now (a distance, or an angle), the constraints that hold
-between them, a Driving / Variable switch, the value, tolerance and name. One round face or edge gives its diameter.
+tree's DIMENSIONS section). The snap shows as a yellow marker, and the face or edge it is on as a yellow outline. The
+first pick stays (in the accent colour); with the second, the Dimension bar shows what the two measure now (a
+distance, or an angle), the constraints that hold between them, a Driving / Variable switch, the value, tolerance and
+name. One round face or edge gives its diameter. The bar stays while the tool is on (it says what to pick), so the
+viewport keeps its size between picks.
 
 Add writes the dimension or constraint straight into assembly.py as one undoable step (``add_dimension``,
 ``add_constraint``): a dimension never changes geometry (design.md, "Datums, dimensions and constraints"). A
@@ -35,6 +37,7 @@ from OCP.Prs3d import Prs3d_LineAspect
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
 from OCP.TopExp import TopExp
+from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -137,6 +140,17 @@ def seg_distance(x: float, y: float, a: tuple[float, float], b: tuple[float, flo
     n = dx * dx + dy * dy
     t = 0.0 if n < 1e-9 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / n))
     return math.hypot(x - (ax + t * dx), y - (ay + t * dy))
+
+
+def outline_edges(sub, topo: str, trsf: gp_Trsf) -> list[Any]:
+    """The edges that outline a face (its boundary) or an edge (itself), placed where the component is: what the
+    snap and the picks draw so the user sees which face or edge they are on."""
+    loc = TopLoc_Location(trsf)
+    if topo == "edge":
+        return [sub.Moved(loc)]
+    emap = indexed_map(sub, TopAbs_EDGE)
+    return [emap.FindKey(i).Moved(loc) for i in range(1, emap.Extent() + 1)
+            if not BRep_Tool.Degenerated_s(TopoDS.Edge(emap.FindKey(i)))]
 
 
 def world_frame(trsf: gp_Trsf, fr: dict[str, Any]) -> dict[str, Any]:
@@ -266,9 +280,11 @@ class Snapper:
         if i is not None:
             c = cands[i]
             return {"component": name, "topology": c["topology"], "index": c["index"], "point": c["point"],
-                    "marker": c["marker"], "world": c["world"],
+                    "marker": c["marker"], "world": c["world"], "outline": outline_edges(maps[topo].FindKey(index), topo,
+                                                                                         trsf),
                     "element": {"kind": "point", "p": c["world"], "d": [0.0, 0.0, 1.0]}}
         sub = maps[topo].FindKey(index)
+        outline = outline_edges(sub, topo, trsf)
         try:
             fr = ref_frame(sub, topo)
         except FrameError:
@@ -277,7 +293,8 @@ class Snapper:
         sig = (topology.face_signature(sub) if topo == "face" else topology.edge_signature(sub))
         out = {"component": name, "topology": topo, "index": index, "point": None,
                "marker": "axis" if fr["kind"] == "axis" and sig.get("type") != "line" else topo,
-               "world": world["origin"], "element": {"kind": world["kind"], "p": world["origin"], "d": world["z"]}}
+               "world": world["origin"], "element": {"kind": world["kind"], "p": world["origin"], "d": world["z"]},
+               "outline": outline}
         if sig.get("radius") and sig.get("type") in ("cylinder", "circle"):
             out["radius"] = sig["radius"]
         if out["marker"] == "axis":
@@ -386,6 +403,9 @@ class SnapLayer:
 
     def _target(self, t: dict[str, Any], color: str, role: str) -> None:
         marker = t.get("marker")
+        if t.get("outline"):  # the face or edge the snap is on
+            self._lines(t["outline"], color, 3.0 if marker == "edge" else 2.0)
+            self.drawn.append(f"{role}-outline")
         if marker == "axis" and t.get("axis"):
             a, b = t["axis"]
             self._lines([BRepBuilderAPI_MakeEdge(_pnt(a), _pnt(b)).Edge()], color, 2.5, Aspect_TOL_DOTDASH)
@@ -483,17 +503,18 @@ class DimensionBar(QFrame):
             layout.addWidget(b)
         self.driving.setChecked(True)
         self.driving.toggled.connect(self._sync)
-        layout.addWidget(QLabel("value"))
+        self.field_labels = [QLabel("value"), QLabel("±"), QLabel("name")]
+        layout.addWidget(self.field_labels[0])
         self.value = QLineEdit()
         self.value.setObjectName("dimensionValue")
         self.value.setFixedWidth(80)
         layout.addWidget(self.value)
-        layout.addWidget(QLabel("±"))
+        layout.addWidget(self.field_labels[1])
         self.tol = QLineEdit()
         self.tol.setObjectName("dimensionTol")
         self.tol.setFixedWidth(52)
         layout.addWidget(self.tol)
-        layout.addWidget(QLabel("name"))
+        layout.addWidget(self.field_labels[2])
         self.name = QLineEdit()
         self.name.setObjectName("dimensionName")
         self.name.setFixedWidth(120)
@@ -510,7 +531,8 @@ class DimensionBar(QFrame):
         self.chips.setSpacing(4)
         layout.addWidget(self.chips_box)
         close = QToolButton(text="✕")
-        close.setToolTip("Clear the picks (Esc)")
+        close.setObjectName("dimensionClose")
+        close.setToolTip("Close the Dimension tool (D); Esc clears the picks")
         close.clicked.connect(self.dismissed.emit)
         layout.addWidget(close)
         self.picks: list[dict[str, Any]] = []
@@ -518,6 +540,23 @@ class DimensionBar(QFrame):
         self.used: set[str] = set()
         self.default_tol: dict[str, float] = {}
         self.chip_buttons: dict[str, QToolButton] = {}
+        # one height whatever it shows (the hint, a pick, the fields), so the viewport below never jumps between picks
+        self.setFixedHeight(max(2 * self.label.fontMetrics().lineSpacing(), self.add.sizeHint().height(),
+                                self.value.sizeHint().height()) + 12)
+
+    def show_hint(self) -> None:
+        """The tool is on and nothing is picked: say what to pick."""
+        self.picks, self.offer = [], {}
+        for b in self.chip_buttons.values():
+            b.deleteLater()
+        self.chip_buttons = {}
+        for w in (self.driving, self.variable, self.value, self.tol, self.name, self.add, self.chips_box):
+            w.setVisible(False)
+        for w in self.field_labels:
+            w.setVisible(False)
+        self.label.setText("<b>Dimension:</b> pick two of a vertex, midpoint, centre, axis, face or datum, or one round "
+                           f'face for its diameter <span style="color:{MUTE}">(Esc clears the picks; D or ✕ ends)</span>')
+        self.show()
 
     def show_for(self, picks: list[dict[str, Any]], offer: dict[str, Any], used: set[str],
                  default_tol: dict[str, float]) -> None:
@@ -527,7 +566,7 @@ class DimensionBar(QFrame):
         for b in self.chip_buttons.values():
             b.deleteLater()
         self.chip_buttons = {}
-        for w in (self.driving, self.variable, self.value, self.tol, self.name, self.add):
+        for w in (self.driving, self.variable, self.value, self.tol, self.name, self.add, *self.field_labels):
             w.setVisible(dim is not None)
         if dim is not None:
             kind = dim["kind"]

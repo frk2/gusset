@@ -45,6 +45,7 @@ from ..agent.prompt import (
 )
 from ..assembly import joins, pose
 from ..assembly.suggest import suggest
+from ..history import HistoryError
 from ..project import PROJECT_FILE
 from ..scratchpad import MAIN as SCRATCH_MAIN
 from ..taskdiff import TASK_ID
@@ -2274,7 +2275,11 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------- history
     def _refresh_history(self) -> None:
         service = self.controller.service
-        summary = service.history_summary(limit=0) if service else {}
+        try:
+            summary = service.history_summary(limit=0) if service else {}
+        except HistoryError:  # a task's sandbox closed after this refresh was queued: its files are gone
+            project = self.controller.project_service
+            summary = project.history_summary(limit=0) if project is not None and project is not service else {}
         for verb, act in (("undo", self.act_undo), ("redo", self.act_redo)):
             step = summary.get(verb)
             label = act.iconText()

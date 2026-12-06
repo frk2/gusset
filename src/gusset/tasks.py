@@ -727,15 +727,17 @@ class TaskManager:
         return h.hexdigest()
 
     def _drop_sandbox(self, task_id: str) -> None:
+        """Close a task's sandbox: it leaves the open tasks first, so the UI thread (which reads ``sandbox`` without
+        the lock) turns to the project before the sandbox's files go."""
         root = self.sandbox_root(task_id)
+        self._sandboxes.pop(task_id, None)
+        if task_id in self._open:
+            self._open.remove(task_id)
         try:
             self.service.kernel.drop_overlay(root)
         except Exception:  # noqa: BLE001 - a dead kernel forgets everything anyway
             pass
         shutil.rmtree(root, ignore_errors=True)
-        self._sandboxes.pop(task_id, None)
-        if task_id in self._open:
-            self._open.remove(task_id)
 
     # ---------------------------------------------------------------- propose
     def propose(self, title: str | None = None, summary: str = "", changes: list[dict[str, Any]] | None = None,

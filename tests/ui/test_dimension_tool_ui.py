@@ -6,7 +6,8 @@ renames or removes it, and Edit value is a shortcut to the agent."""
 import shutil
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import QApplication, QMenu
 
 from gusset.app.capture import capture_window
 from tests.conftest import REPO
@@ -75,7 +76,7 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     text = _assembly_text(root)
     assert 'ASSEMBLY.dimension("distance_1", point(edge("axle", ' in text and "value=" not in text.split("distance_1")[1]
     assert "variable" in w.tree.dimension_text("dimension:distance_1")
-    assert not w.dimension_bar.isVisible() and not core.snapper.picks
+    qtbot.waitUntil(lambda: not w.dimension_bar.isVisible() and not core.snapper.picks, timeout=10000)  # Add's done
     qtbot.waitUntil(lambda: "distance_1" in core.annotations.drawn["dimensions"], timeout=10000)
 
     # the tree's menu: make it driving (holds what it measures), rename it
@@ -88,6 +89,22 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     w.rename_annotation("distance_1", "axle_length")
     qtbot.waitUntil(lambda: "axle_length" in _dims(w), timeout=60000)
     assert "distance_1" not in _assembly_text(root)
+
+    # a right-click on its tag in the viewport opens the same menu
+    qtbot.waitUntil(lambda: w.viewer.tag_to_widget("dimension:axle_length") is not None, timeout=10000)
+    asked = []
+    w.viewer.annotationMenuRequested.connect(lambda key, pos: asked.append(key))
+    qtbot.mouseClick(w.viewer, Qt.MouseButton.RightButton, pos=w.viewer.tag_to_widget("dimension:axle_length"))
+    assert asked == ["dimension:axle_length"]
+    qtbot.waitUntil(lambda: isinstance(QApplication.activePopupWidget(), QMenu), timeout=5000)
+    popup = QApplication.activePopupWidget()
+    assert popup.objectName() == "annotationMenu" and popup.actions()[0].text().startswith("Edit value")
+    capture_window(w, w.viewer, evidence_dir / "dimension-tag-menu.png")
+    popup.grab().save(str(evidence_dir / "dimension-tag-menu-popup.png"))
+    popup.close()
+    asked.clear()
+    qtbot.mouseClick(w.viewer, Qt.MouseButton.RightButton, pos=w.viewer.point_to_widget("axle", (0, 0, 200)))
+    assert not asked  # not on a tag: no menu
 
     # Edit value of a driving dimension is a shortcut: the agent changes the model so it holds
     sent = []
@@ -137,10 +154,11 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
 
     # Esc clears the picks; the tool off restores the selection filters
     _pick(w, "axle", (0, 0, 0))
-    from PySide6.QtCore import Qt
-
-    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)  # the viewer's key handler, or the viewport's Esc shortcut when active
     assert not core.snapper.picks and not w.dimension_bar.isVisible()
+    _pick(w, "axle", (0, 0, 0))
+    w._escape()  # the viewport's Esc shortcut (it takes the key when the window is active, as on a desktop)
+    assert not core.snapper.picks and not w.dimension_bar.isVisible() and core.dimension_mode
     w.dimension_button.click()
     assert not core.dimension_mode
     capture_window(w, w.viewer, evidence_dir / "dimension-added.png")

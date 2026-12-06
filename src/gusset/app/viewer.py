@@ -1407,6 +1407,7 @@ class OCCViewerWidget(QWidget):
     ready = Signal()
     dimensionPicked = Signal(dict)  # the Dimension tool's pick (app/dimension_tool.py)
     dimensionCancelled = Signal()  # Esc with the Dimension tool on
+    annotationMenuRequested = Signal(str, object)  # right-click on a dimension's or constraint's tag: key, global pos
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1628,6 +1629,26 @@ class OCCViewerWidget(QWidget):
         r = self.devicePixelRatioF()
         self.ensure_core().hover(int(x * r), int(y * r))
 
+    def tag_to_widget(self, key: str) -> QPoint | None:
+        """Logical widget position of a dimension's or constraint's tag (tests)."""
+        core = self.ensure_core()
+        tag = next((t for t in core.annotations.tags if t["key"] == key), None)
+        if tag is None:
+            return None
+        x, y = core.view.Convert(*tag["at"])
+        r = self.devicePixelRatioF()
+        h = tag["height"] * 0.6
+        return QPoint(round((x + (0 if tag["centre"] else 2 * h)) / r), round((y - (0 if tag["centre"] else h)) / r))
+
+    def right_click_at(self, x: int, y: int) -> str | None:
+        """A right-click in logical pixels: on a dimension's or constraint's tag, ask for its menu (returns its key)."""
+        core = self.ensure_core()
+        r = self.devicePixelRatioF()
+        key = core.annotations.tag_at(core.view, x * r, y * r)
+        if key:
+            self.annotationMenuRequested.emit(key, self.mapToGlobal(QPoint(x, y)))
+        return key
+
     def click_at(self, x: int, y: int, toggle: bool = False) -> None:
         """Programmatic click in logical pixels (used by tests and scripted evidence)."""
         core = self.ensure_core()
@@ -1693,6 +1714,8 @@ class OCCViewerWidget(QWidget):
                 self._glide_from(start)  # the view cube
             else:
                 self.selectionChanged.emit(self.core.selection())
+        elif not self._dragging and self._button == Qt.MouseButton.RightButton and self._press is not None:
+            self.right_click_at(self._press.x(), self._press.y())
         self._press = None
         self._dragging = False
         self._button = Qt.MouseButton.NoButton

@@ -67,8 +67,9 @@ Steps (each one a pytest group or a direct check):
               step, Make driving, Rename, and Edit value as a shortcut to the agent
   agent       scripted agent scenarios with the mock CLI (changes approved as tasks), and the standalone
               MCP server
-  live        real turns over the Claude Code subscription (only with --live): a part, and a task agent's
-              scratchpad shown, followed and released on Approve and Reject
+  live        real turns over the Claude Code subscription (only with --live): a part, a task agent's
+              scratchpad shown, followed and released on Approve and Reject, and a driving dimension added
+              with the Dimension tool held by the agent through Edit value and model changes, then variable
   package     the installed (frozen) build, Linux (only with --package): builds dist/gusset with PyInstaller
               when it is missing (or with --package-build), then its smoke test (frozen resources, every
               maker's stock on first use from the local stand-in, the kernel worker building

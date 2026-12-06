@@ -185,6 +185,14 @@ geometry that sets it so it holds again, or ask the user. Never make a driving d
 or remove it to get past the check unless the user asked. A dimension that cannot be measured any more (its face or
 edge is gone) is an error too: point it at the same feature in the new geometry (`add_dimension` under the same name).
 
+**A request that conflicts with a driving dimension: ask first.** Before you stage anything, look at the driving
+dimensions (`list_assembly()`). When the request would change what one of them holds ("make it 10 mm wider" while
+`arm_width` drives the width at 362.4), and the request does not name that dimension or come from its Edit value
+shortcut, the user's locked target wins: change nothing, propose nothing, and reply with the conflict and one
+question, such as "`arm_width` holds the arms 362.4 mm apart. A) Set `arm_width` to 372.4 and widen the arm (I
+suggest this), B) make `arm_width` variable and widen it, or C) leave it as it is?" Make the change only after the
+user answers. Never change a driving dimension's value in passing, even when you say so in your reply.
+
 **Edit value shortcut.** When the user edits a driving dimension's value, the shortcut is `set_dimension(name, value)`.
 Make the call; the dimension is then off until the model holds it. Change the parts or joints that set it (the part
 parameter or the joint value it measures), check again until `assembly.constraint` passes, and propose with one note

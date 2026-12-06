@@ -1,6 +1,7 @@
 """Datums, dimensions and constraints: the model, assembly.py edits, the kernel's measurements, the tools, a bought
 component's [datums], the task diff and the viewport's tags."""
 
+import json
 import shutil
 
 import pytest
@@ -265,3 +266,30 @@ def test_point_refs_survive_renumbering(service, swingarm):
     dims = {d["name"]: d for d in service.assembly["annotations"]["dimensions"]}
     assert dims["ends"]["status"] == "ok" and dims["ends"]["value"] == pytest.approx(400)
     assert dims["corner"]["status"] == "reference" and dims["corner"]["value"] == pytest.approx(414)
+
+
+def test_driving_dimension_reattaches_when_the_part_changes(service, swingarm):
+    """The live run's case: the arms' bores (one size, three straights) dimensioned; the agent widens the U (one bore
+    moves 10 mm) and then cuts a drain hole in each arm (the faces renumber, their centres shift). Each time the
+    dimension finds its faces again, with no edit to its references."""
+    service.add_dimension("arm_width", "swingarm/face/6", "swingarm/face/16", value=352.4)
+    path = swingarm / "assembly.py"
+    refs = path.read_text(encoding="utf-8").split('ASSEMBLY.dimension("arm_width"')[1]
+    part = swingarm / "parts" / "swingarm.py"
+    code = part.read_text(encoding="utf-8")
+
+    part.write_text(code.replace("ARM, SPAN, AXLE_FROM_END = 373.8, 200, 30", "ARM, SPAN, AXLE_FROM_END = 373.8, 210, 30"),
+                    encoding="utf-8")
+    service.regen()
+    d = {d["name"]: d for d in service.assembly["annotations"]["dimensions"]}["arm_width"]
+    assert d["status"] == "off" and d["value"] == pytest.approx(362.4), json.dumps(d, default=str)  # found: off 352.4
+
+    service.set_dimension("arm_width", value=362.4)
+    code = part.read_text(encoding="utf-8").replace(
+        "result = tb.part()", "tb.hole(8, at=[100, tb.length - 100], angle=90)\n\nresult = tb.part()")
+    part.write_text(code, encoding="utf-8")
+    service.regen()
+    d = {d["name"]: d for d in service.assembly["annotations"]["dimensions"]}["arm_width"]
+    assert d["status"] == "ok" and d["value"] == pytest.approx(362.4), d
+    assert path.read_text(encoding="utf-8").split('ASSEMBLY.dimension("arm_width"')[1].split(", value=")[0] == \
+        refs.split(", value=")[0]  # the references were not rewritten

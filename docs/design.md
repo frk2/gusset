@@ -447,7 +447,7 @@ means a driving dimension is a locked target (not a solver that moves components
   **midpoint** (a triangle), a circle's or arc's **centre** (a circle with a cross), a cylinder's or circle's
   **axis** (a chain line along it), else the face or edge itself; an axis or point **datum** near the cursor wins
   over a plain face or edge, and a row of the model tree's DIMENSIONS section picks any datum (planes too). Markers
-  keep their size on screen and sit on the topmost layer, never pickable. Esc clears the picks.
+  keep their size on screen and sit on the topmost layer, never pickable.
 - **Picks.** The first pick stays in the accent colour. One round face or edge offers its **diameter**; two picks
   offer a **distance** (point, axis or plane to any; parallel axes and planes their spacing) or, for axes and
   planes that are not parallel, an **angle** (`assembly/measure.py`, the kernel's own math, so the bar's value is the
@@ -457,11 +457,16 @@ means a driving dimension is a locked target (not a solver that moves components
   constraint that holds between the two picks now (∥ ⊥ ◎ ≡). A third pick starts over.
 - **Refs.** A vertex is `vertex("arm", 7, center=(...))` (`"arm/vertex/7"`), a point on an edge
   `point(edge("arm", 5, ...), "mid")` (`"arm/edge/5/mid"`: `start`, `mid`, `end` or `center`), both points;
-  a face or edge as before. Each carries its signature, so a rebuild that renumbers the shape re-finds it.
+  a face or edge as before. Each carries its signature, so a rebuild that renumbers the shape re-finds it; when
+  the face or edge moved (the change the dimension asked for) or a cut shifted its centre, it is the one alike in
+  type and size, or the nearest of several by a wide margin (`frames.NEAREST_RATIO`: a tube's straights share one
+  bore), else it is lost and the dimension is an error.
 - **Direct.** Add calls `add_dimension` or `add_constraint` in the user's project, one undoable step, no agent.
-  The model tree's right-click menu on a dimension: **Make driving (hold <measured>)**, **Make variable (display
-  only)** (`set_dimension`), **Rename…** (`rename_annotation`), **Remove** (`remove`); on a constraint Rename and
-  Remove. A variable dimension is drawn in brackets and listed as "variable".
+  A right-click on a dimension's tag in the viewport, or on its row in the model tree, opens its menu: **Make
+  driving (hold <measured>)**, **Make variable (display only)** (`set_dimension`), **Rename…**
+  (`rename_annotation`), **Remove** (`remove`); on a constraint Rename and Remove. A variable dimension is drawn
+  in brackets and listed as "variable". Esc in the viewport clears the picks (it leaves a diff or the scratchpad
+  first).
 - **Edit value…** of a driving dimension is a UI shortcut (`set_dimension(name, value)`): the new value is an
   `assembly.constraint` error until the model holds it, so the agent changes the parts or joints that set it in
   the same task, which the user reviews.

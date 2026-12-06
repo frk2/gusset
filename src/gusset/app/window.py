@@ -357,6 +357,7 @@ class MainWindow(QMainWindow):
         self.viewer.dimensionPicked.connect(self._on_dimension_pick)
         self.viewer.dimensionCancelled.connect(lambda: self.dimension_bar.hide())
         self.tree.annotationMenuRequested.connect(self.annotation_menu)
+        self.viewer.annotationMenuRequested.connect(self.annotation_menu)
         self.tree.annotationActivated.connect(self._on_annotation_activated)
         self.selection_bar.bridgeRequested.connect(self.request_bridge)
         self.selection_bar.mockRequested.connect(self.request_mock)
@@ -740,8 +741,9 @@ class MainWindow(QMainWindow):
         return next((x for x in ann.get(table) or [] if x["name"] == name), None)
 
     def annotation_menu(self, key: str, pos) -> QMenu | None:
-        """Right-click on a dimension or constraint in the model tree: make it driving or variable, edit its value
-        (a shortcut: the agent changes the model to hold it), rename or remove it."""
+        """Right-click on a dimension or constraint (its tag in the viewport, its row in the model tree): make it
+        driving or variable, edit its value (a shortcut: the agent changes the model to hold it), rename or remove
+        it."""
         kind, _, name = key.partition(":")
         service = self.controller.service
         if service is None or kind not in ("dimension", "constraint"):
@@ -2514,8 +2516,19 @@ class MainWindow(QMainWindow):
         flip = QShortcut(QKeySequence(Qt.Key.Key_Space), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         flip.activated.connect(self.flip_diff)
         leave = QShortcut(QKeySequence(Qt.Key.Key_Escape), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        leave.activated.connect(lambda: self.hide_scratchpad() if self.scratch is not None
-                                else self.diff and self.exit_diff())
+        leave.activated.connect(self._escape)
+
+    def _escape(self) -> None:
+        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave the scratchpad or the
+        diff, else clear the Dimension tool's picks, else the selection."""
+        if self.scratch is not None:
+            self.hide_scratchpad()
+        elif self.diff:
+            self.exit_diff()
+        elif self.viewer.core is not None and self.viewer.core.dimension_mode:
+            self.clear_dimension_picks()
+        else:
+            self.viewer.clear_selection()
 
     def show_versions(self, name: str | None = None) -> None:
         """⇄ Versions: the shown part's last change, with the version pickers in the diff bar."""

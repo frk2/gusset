@@ -209,6 +209,9 @@ def _parallel(a, b) -> bool:
     return abs(abs(_dot(_norm(a), _norm(b))) - 1.0) <= DIR_TOL
 
 
+NEAREST_RATIO = 4.0  # of several alike faces or edges, the nearest is the one meant when the next is this much farther
+
+
 def matches(sig: dict[str, Any], actual: dict[str, Any], *, center: bool = True) -> bool:
     """Does the stored signature describe this face or edge (``topology`` signature)?"""
     if sig.get("type") and sig["type"] != actual.get("type"):
@@ -263,11 +266,16 @@ def find(root_shape, topology: str, index: int, sig: dict[str, Any]) -> dict[str
         i = same[0]
         return {"index": i, "shape": m.FindKey(i), "status": "renumbered", "signature": sigs[i]}
     alike = [i for i, s in sigs.items() if matches(sig, s, center=False)]
-    if len(alike) == 1 and "center" in sig:
-        i = alike[0]
-        d = math.dist(sig["center"], sigs[i]["center"])
-        return {"index": i, "shape": m.FindKey(i), "status": "moved", "signature": sigs[i], "distance": round(d, 4)}
-    cands = sorted(alike, key=lambda i: math.dist(sig.get("center", [0, 0, 0]), sigs[i]["center"]))[:3]
+    cands = sorted(alike, key=lambda i: math.dist(sig.get("center", [0, 0, 0]), sigs[i]["center"]))
+    if cands and "center" in sig:
+        # the only one of its type and size, or by far the nearest of several (a tube's straights have one bore
+        # size: the one that moved 10 mm, or whose centre a new hole shifted, is still the same face)
+        d = [math.dist(sig["center"], sigs[i]["center"]) for i in cands[:2]]
+        if len(cands) == 1 or d[0] * NEAREST_RATIO <= d[1]:
+            i = cands[0]
+            return {"index": i, "shape": m.FindKey(i), "status": "moved", "signature": sigs[i],
+                    "distance": round(d[0], 4)}
+    cands = cands[:3]
     return {"index": index, "shape": None, "status": "lost", "candidates": [{"index": i, **sigs[i]} for i in cands]}
 
 

@@ -65,8 +65,10 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     assert [(c["pin"], c["text"]) for c in rev["assembly"]["changes"]] == [
         (3, "shaft_spin: angle 0 → 90° (moves shaft, knob, knob_set_screw)"), (4, "− fastener screw_2 from bracket")]
     qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.agent), timeout=5000)
-    chat = chat_text(w)
-    assert "Staged T-1" in chat and "3 shaft_spin: angle 0 → 90°" in chat
+    # a turn ends at the CLI's result event, read with the agent's reply: the panel draws that reply on its next
+    # (deferred) render, just after the agents are idle
+    qtbot.waitUntil(lambda: "Staged T-1" in chat_text(w), timeout=5000)
+    assert "3 shaft_spin: angle 0 → 90°" in chat_text(w)
     capture_window(w, w.viewer, evidence_dir / "task-diff-report-card.png")
 
     # 2. the Tasks tab's Diff button: every touched part in place, the rest dimmed, the assembly's pins

@@ -45,7 +45,7 @@ from OCP.TopoDS import TopoDS
 from ..processes import data
 from . import pose
 
-VERSION = 1  # bump when the mesh changes for the same inputs (invalidates cached meshes)
+VERSION = 2  # bump when the mesh changes for the same inputs (invalidates cached meshes)
 KEEP_FILES = 64  # weld meshes kept in a project's cache folder besides the ones in use
 _TOL = 1e-3  # mm: edge ends closer than this meet
 
@@ -184,6 +184,29 @@ def _unit(v: np.ndarray) -> np.ndarray:
     return v / n if n > 1e-12 else v
 
 
+def reach_for(leg: float, mesh: dict[str, Any]) -> float:
+    """How far from the other part a weld edge may stray and still carry the weld: the widest gap it bridges."""
+    return max(float(mesh["reach"]) * leg, 1.0)
+
+
+def meets(edge, shape_b, reach: float, samples: int = 12) -> float | None:
+    """The widest gap between ``edge`` and ``shape_b`` (in the same coordinates) along the edge, or None when some
+    of the edge strays farther than ``reach`` from it (the parts do not meet there)."""
+    e = _Edge(edge)
+    widest = 0.0
+    box = _bbox(shape_b, reach)
+    if _bbox(edge).IsOut(box):
+        return None
+    for k in range(samples + 1):
+        u = e.u0 + (e.u1 - e.u0) * k / samples
+        d = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(e.curve.Value(u)).Vertex(), shape_b)
+        d.Perform()
+        if not d.IsDone() or d.Value() > reach:
+            return None
+        widest = max(widest, d.Value())
+    return widest
+
+
 def _edges_near(shape_a, shape_b, reach: float) -> list[_Edge]:
     """A's edges (longer than a speck) that lie within ``reach`` of B along their length."""
     box_b = _bbox(shape_b, reach)
@@ -319,7 +342,7 @@ class _Weld:
                  lift: float):
         self.a, self.b = shape_a, shape_b
         self.leg, self.params, self.mesh, self.lift = leg, params, mesh, lift
-        self.reach = max(float(mesh["reach"]) * leg, 1.0)
+        self.reach = reach_for(leg, mesh)
         self.a_faces = TopTools_IndexedDataMapOfShapeListOfShape()
         TopExp.MapShapesAndAncestors_s(shape_a, TopAbs_EDGE, TopAbs_FACE, self.a_faces)
         self.near = _edges_near(shape_a, shape_b, self.reach)
@@ -466,8 +489,12 @@ class _Weld:
 
         # a hand-laid bead wanders a little; an open weld tapers into its ends
         rng = np.random.default_rng(int(length * 1000) % (2 ** 32))
-        wobble = (1.0 + 0.06 * np.sin(2 * math.pi * s / 23.0 + rng.uniform(0, 6))
-                  + 0.04 * np.sin(2 * math.pi * s / 9.0 + rng.uniform(0, 6)))
+
+        def period(p: float) -> float:  # a closed weld fits whole periods round its loop: no seam where it meets
+            return length / max(1, round(length / p)) if self.closed else p
+
+        wobble = (1.0 + 0.06 * np.sin(2 * math.pi * s / period(23.0) + rng.uniform(0, 6))
+                  + 0.04 * np.sin(2 * math.pi * s / period(9.0) + rng.uniform(0, 6)))
         if self.closed:
             taper = np.ones_like(s)
         else:
@@ -488,7 +515,7 @@ class _Weld:
         out *= _signs(np.einsum("ij,ij->i", out[:, ring // 2, :], mid - corner))[:, None, None]
         out /= np.maximum(np.linalg.norm(out, axis=2, keepdims=True), 1e-12)
         across = 4 * u * (1 - u)
-        pitch = float(params["pitch"])
+        pitch = period(float(params["pitch"]))
         phase = (s[:, None] + 0.55 * pitch * across[None, :]) / pitch  # crescents: the middle leads
         height = float(params["ripple"]) * leg * _ripple(phase) * across[None, :] ** 0.6 * taper[:, None]
         sink = -0.08 * (1 - across[None, :]) ** 4  # the toes dip into the parts: no seam shows
@@ -593,7 +620,8 @@ def holds(jd: dict[str, Any], instances: dict[str, dict[str, Any]]) -> bool:
 
 def build(result: dict[str, Any], asm, sources: dict[str, Any], cache_dir: Path) -> list[dict[str, Any]]:
     """A weld for each welded rigid joint that holds (``result`` is ``solve``'s), also between two floating
-    components that already sit where the joint puts them (``holds``): {"kind": "weld", "joint",
+    components that already sit where the joint puts them (``holds``) or whose weld edge meets the other part
+    across a gap the weld bridges (``meets``: a slip-fit boss turned in its hole): {"kind": "weld", "joint",
     "instance" (the weld edge's component: the mesh is in its coordinates), "other", "process", "label",
     "tint", "roughness", "leg", "length", "closed", "mesh" (the .npz), "seconds"}, or {"kind": "weld",
     "joint", "error"} when its bead cannot be built."""
@@ -619,8 +647,6 @@ def build(result: dict[str, Any], asm, sources: dict[str, Any], cache_dir: Path)
             ia, ib = instances.get(a), instances.get(b)
             if not ia or not ib or "placement" not in ia or "placement" not in ib:
                 raise WeldError("not placed")
-            if jd["status"] == "unreached" and not holds(jd, instances):
-                raise WeldError("both parts are floating and do not sit where the weld joins them")
             src_a, src_b = sources[asm.instances[a].source], sources[asm.instances[b].source]
             if src_a.shape is None or src_b.shape is None:
                 raise WeldError("a model is not downloaded")
@@ -644,9 +670,15 @@ def build(result: dict[str, Any], asm, sources: dict[str, Any], cache_dir: Path)
                 found = find(src_a.shape, "edge", int(edge_ref.get("index", 0)), edge_ref.get("signature") or {})
                 if found.get("shape") is None:
                     raise WeldError("the weld edge is lost")
+                edge = TopoDS.Edge(found["shape"])
                 shape_b = src_b.shape.Moved(TopLoc_Location(rel))
-                arrays = mesh_for(src_a.shape, TopoDS.Edge(found["shape"]), shape_b, process=process, leg=leg,
-                                  lift=lift)
+                # Floating parts (the joint is not solved) get a bead where they sit, when that is where the weld
+                # joins them, or when the weld edge meets the other part across a gap the weld bridges: a slip-fit
+                # boss turned in its hole, or off its joint's frame by its clearance
+                if jd["status"] == "unreached" and not holds(jd, instances) and \
+                        meets(edge, shape_b, reach_for(leg, cfg["mesh"])) is None:
+                    raise WeldError("both parts are floating and do not sit where the weld joins them")
+                arrays = mesh_for(src_a.shape, edge, shape_b, process=process, leg=leg, lift=lift)
                 cache_dir.mkdir(parents=True, exist_ok=True)
                 tmp = path.with_suffix(".tmp.npz")
                 np.savez_compressed(tmp, **{k: np.asarray(v) for k, v in arrays.items()})

@@ -224,6 +224,7 @@ class ViewerCore:
 
     _display: Aspect_DisplayConnection | None = None
     _driver: OpenGl_GraphicDriver | None = None
+    closed = False  # close() ran: the core holds no OCCT object
 
     @property
     def view(self) -> V3d_View:
@@ -1494,11 +1495,20 @@ class ViewerCore:
         return path
 
     def close(self) -> None:
-        """Release the view before its native window goes away."""
+        """Release the view before its native window goes away, and free every OCCT object of this core now.
+
+        All views share one OpenGL driver, so an OCCT object freed later, by whatever still holds this core (a slot,
+        a closure), would be freed with another window's context current, and on Windows that window's next redraw
+        crashes (an access violation). Freed here, in the order Python frees a core nobody holds, a stray reference
+        keeps only an empty, closed core."""
+        if self.closed:
+            return
         self.diff_callouts.clear()
         self.markup.close()
         self.context.RemoveAll(False)
         self.view.Remove()
+        self.__dict__.clear()
+        self.closed = True
 
     def project(self, name: str, xyz) -> tuple[int, int]:
         """Pixel position (physical pixels) of a point given in a component's own coordinates (``name`` empty: in

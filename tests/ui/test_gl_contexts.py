@@ -66,3 +66,32 @@ def test_viewer_beside_a_webengine_view_draws_cleanly(qtbot, plate_project, fake
     errors = [line for line in (out.out + out.err).splitlines()
               if any(s in line for s in ("TKOpenGl | Type: Error", "glBufferData", "VBO creation", "Main FBO"))]
     assert not errors, errors[:6]
+
+
+@pytest.mark.pr_ui
+def test_a_closed_windows_viewer_freed_late_does_not_break_the_next_window(qtbot, plate_project, tmp_path, fake_cli,
+                                                                           evidence_dir):
+    """All viewers share one OpenGL driver. Something that keeps a closed window's viewer (a slot left on its
+    controller, a closure) used to keep its OCCT objects, and freeing them later, with the next window's context
+    current, crashed that window's next redraw on Windows (an access violation). Closing the viewer frees them."""
+    import gc
+    import shutil
+
+    first = open_window(qtbot, plate_project, count=1)
+    stray = [first.viewer.core]  # what a slot left on the closed window's controller would hold
+    first.close()
+    left = sorted(k for k, v in vars(stray[0]).items() if type(v).__module__.startswith("OCP"))
+    again = tmp_path / "again"
+    shutil.copytree(plate_project, again, ignore=shutil.ignore_patterns(".gusset"))
+    second = open_window(qtbot, again, count=1)
+    qtbot.wait(200)  # the second window has drawn: its context is the current one
+    stray.clear()
+    gc.collect()  # the closed viewer goes now
+    core = second.viewer.core
+    for _ in range(3):
+        core.set_items(list(core.items.values()))
+        second.viewer.repaint()
+        qtbot.wait(50)
+    capture_window(second, second.viewer, evidence_dir / "ui-viewer-after-a-late-free.png")
+    assert core.ais and not core.closed
+    assert not left, f"the closed viewer still held OCCT objects: {left}"

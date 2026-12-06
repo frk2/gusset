@@ -698,6 +698,10 @@ async def mount_bearing_and_shaft(call) -> str:
 
 
 def main() -> int:
+    # The real CLI reads and writes UTF-8 whatever the system's code page, and Gusset writes its messages as UTF-8
+    # (cli.user_message); Python would read them in the locale's code page (cp1252 on Windows: "°" became "Â°")
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     argv = sys.argv[1:]
     if argv[:2] == ["auth", "status"]:
         logged_in = os.environ.get("FAKE_CLAUDE_LOGGED_OUT") != "1"

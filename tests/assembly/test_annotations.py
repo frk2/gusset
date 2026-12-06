@@ -178,6 +178,14 @@ def test_tag_text():
     assert label("dimension", {**d, "text": "412.0", "status": "off"}) == "412.0 ≠ 420 ±0.5"
     assert label("constraint", {"name": "par", "symbol": "∥", "status": "ok"}) == "∥ par"
     assert label("constraint", {"name": "par", "symbol": "∥", "status": "off", "off": {"deg": 3.0}}) == "∥ par off 3°"
+    # every dimension's tag names it, under its value: a distance, a diameter, an angle, a variable one
+    from gusset.app.annotations import tag_text
+
+    assert tag_text({**d, "status": "ok"}) == "420.0 ±0.5\ngap"
+    assert tag_text({**d, "kind": "diameter", "text": "⌀12.0", "status": "reference"}) == "(⌀12.0)\ngap"
+    assert tag_text({**d, "kind": "angle", "unit": "deg", "text": "90.0°", "status": "ok", "tol": 0.1}) == \
+        "90.0° ±0.1°\ngap"
+    assert tag_text({"name": "gap", "status": "error"}) == "gap ?"  # not measured: the name once
 
 
 def test_tag_font_has_the_symbols():

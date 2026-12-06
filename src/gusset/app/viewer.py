@@ -1216,7 +1216,7 @@ class ViewerCore:
 
     def hover(self, x: int, y: int) -> None:
         if self.dimension_mode and self.diff_spec is None:
-            self.snapper.set_hover(self.snapper.snap(x, y))
+            self.snapper.set_hover(self.snapper.snap(x, y), (x, y))
             self.redraw()
             return
         self.context.MoveTo(x, y, self.view, True)
@@ -1425,6 +1425,8 @@ class OCCViewerWidget(QWidget):
     dimensionPicked = Signal(dict)  # the Dimension tool's pick (app/dimension_tool.py)
     dimensionCancelled = Signal()  # Esc with the Dimension tool on
     annotationMenuRequested = Signal(str, object)  # right-click on a dimension's or constraint's tag: key, global pos
+    annotationClicked = Signal(object)  # a click on a dimension's or constraint's tag (its key), or elsewhere (None)
+    annotationDeleteRequested = Signal(str)  # Delete with a dimension or constraint selected: its key
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1441,6 +1443,7 @@ class OCCViewerWidget(QWidget):
         self._button = Qt.MouseButton.NoButton
         self._dragging = False
         self._glide: QVariantAnimation | None = None
+        self.selected_annotation: str | None = None  # the dimension or constraint the user clicked: Delete deletes it
 
     # --------------------------------------------------------------- lifecycle
     def paintEngine(self):  # noqa: N802 - Qt API; OCCT paints this window itself
@@ -1682,7 +1685,9 @@ class OCCViewerWidget(QWidget):
             if core.click(x, y, False):
                 self._glide_from(start)
             return
-        target = core.snapper.snap(x, y)
+        # what the hover shows is what the click picks (on Windows a second detection at the same pixel could find
+        # the face's edge though the face was outlined); else what the cursor snaps to here
+        target = core.snapper.hover_near(x, y, CLICK_SLOP * core.scale) or core.snapper.snap(x, y)
         if target is None:
             return
         core.snapper.pick(target)
@@ -1716,6 +1721,15 @@ class OCCViewerWidget(QWidget):
             self.annotationMenuRequested.emit(key, self.mapToGlobal(QPoint(x, y)))
         return key
 
+    def _tag_click(self, x: int, y: int) -> bool:
+        """A left click (physical pixels) outside the Dimension tool: on a dimension's or constraint's tag, select
+        it (True); anywhere else, drop the selection."""
+        core = self.ensure_core()
+        key = core.annotations.tag_at(core.view, x, y) if core.annotations.tags else None
+        if key or self.selected_annotation:
+            self.annotationClicked.emit(key)
+        return key is not None
+
     def click_at(self, x: int, y: int, toggle: bool = False) -> None:
         """Programmatic click in logical pixels (used by tests and scripted evidence)."""
         core = self.ensure_core()
@@ -1723,6 +1737,8 @@ class OCCViewerWidget(QWidget):
         if core.dimension_mode and core.diff_spec is None:
             core.hover(int(x * r), int(y * r))
             self._dimension_click(int(x * r), int(y * r))
+            return
+        if self._tag_click(int(x * r), int(y * r)):
             return
         start = core.camera()
         if core.click(int(x * r), int(y * r), toggle):
@@ -1799,6 +1815,10 @@ class OCCViewerWidget(QWidget):
                 self._press = None
                 self._button = Qt.MouseButton.NoButton
                 return
+            if self._tag_click(x, y):
+                self._press = None
+                self._button = Qt.MouseButton.NoButton
+                return
             start = self.core.camera()
             if self.core.click(x, y, toggle):
                 self._glide_from(start)  # the view cube
@@ -1822,6 +1842,8 @@ class OCCViewerWidget(QWidget):
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_F and self.core:
             self.fit()
+        elif event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.selected_annotation:
+            self.annotationDeleteRequested.emit(self.selected_annotation)
         elif event.key() == Qt.Key.Key_Escape and self.core and self.core.dimension_mode:
             self.core.snapper.clear()
             self.core.redraw()

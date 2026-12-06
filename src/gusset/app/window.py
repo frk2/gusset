@@ -580,14 +580,16 @@ class MainWindow(QMainWindow):
                                           "(OSH Cut, RMFG, SendCutSend), from their public sources")
         settings_menu.addAction(self.act_refresh_stock)
         settings_menu.addSeparator()
-        self.act_dark = QAction(action_icon("dark"), "Dark mode", self, checkable=True)
+        # the on/off settings carry no icon: Fusion draws an icon in place of a menu item's check box, so the
+        # icon would hide whether the setting is on
+        self.act_dark = QAction("Dark mode", self, checkable=True)
         self.act_dark.setObjectName("darkMode")
         self.act_dark.setChecked(CURRENT.dark)
         self.act_dark.setToolTip("Dark or light panels and viewport (from the next start)")
         self.act_dark.toggled.connect(self._save_dark_mode)
         settings_menu.addAction(self.act_dark)
         settings_menu.addSeparator()
-        self.act_quick_dispatch = QAction(action_icon("quick"), "Quick main agent", self, checkable=True)
+        self.act_quick_dispatch = QAction("Quick main agent", self, checkable=True)
         self.act_quick_dispatch.setObjectName("quickDispatch")
         self.act_quick_dispatch.setChecked(app_settings().value(SETTING_QUICK, True, type=bool))
         self.act_quick_dispatch.setToolTip("The main agent hands your requests to task agents at low effort on your "
@@ -595,7 +597,7 @@ class MainWindow(QMainWindow):
                                            "effort")
         self.act_quick_dispatch.toggled.connect(self._save_quick_dispatch)
         settings_menu.addAction(self.act_quick_dispatch)
-        self.act_agents_ready = QAction(action_icon("terminal"), "Keep agents ready", self, checkable=True)
+        self.act_agents_ready = QAction("Keep agents ready", self, checkable=True)
         self.act_agents_ready.setObjectName("agentsReady")
         self.act_agents_ready.setChecked(app_settings().value(SETTING_READY, True, type=bool))
         self.act_agents_ready.setToolTip("Keep the main agent's Claude Code running and one task agent started ahead "

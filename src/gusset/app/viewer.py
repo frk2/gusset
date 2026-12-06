@@ -185,6 +185,11 @@ def blend_cameras(start, end, t: float, out) -> None:
     out.SetScale(scale)
 
 
+def _glyph_joints(joints: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The solved joints whose axes and frames are drawn as glyphs."""
+    return [j for j in joints if j.get("frame_a") and j.get("status") in ("ok", "loop_ok", "loop")]
+
+
 def _color(rgb) -> Quantity_Color:
     return Quantity_Color(rgb[0], rgb[1], rgb[2], Quantity_TOC_RGB)
 
@@ -364,7 +369,21 @@ class ViewerCore:
             return [self.items[name]]
         return [i for i in self.items.values() if i.source == name]
 
-    def set_items(self, items: list[SceneItem], fit: bool = False) -> None:
+    def set_scene(self, items: list[SceneItem], joints: list[dict[str, Any]] | None = None,
+                  cosmetics: list[dict[str, Any]] | None = None, annotations: dict[str, Any] | None = None,
+                  fit: bool | list[str] = False) -> None:
+        """Show a build: its bodies with their joint glyphs, cosmetics and annotations, each drawn once and the view
+        redrawn once (one call each redrew a big model four times, and froze the UI for most of a second)."""
+        from .cosmetics import welds
+
+        self.glyph_joints = _glyph_joints(joints or [])
+        self.cosmetic_specs = welds(cosmetics)
+        self.annotations.data = annotations or {}
+        self.set_items(items, fit=fit)
+
+    def set_items(self, items: list[SceneItem], fit: bool | list[str] = False) -> None:
+        """Show ``items`` with the scene's joint glyphs, cosmetics and annotations, and redraw once. ``fit``: fit the
+        view to everything (True) or to the named items."""
         self.clear_highlight(redraw=False)
         for ais in list(self.ais.values()) + self.overlays + list(self.glyphs.values()):
             self.context.Remove(ais, False)
@@ -399,8 +418,10 @@ class ViewerCore:
         self.snapper.clear()  # picks were on the shapes shown before
         if self.diff_spec is not None:
             self.set_diff(self.diff_spec, redraw=False)
-        if fit:
-            self.fit()
+        if isinstance(fit, list):
+            self.fit_to(fit, redraw=False)
+        elif fit:
+            self.fit(redraw=False)
         self.redraw()
 
     # ------------------------------------------------------------------ diff
@@ -825,7 +846,7 @@ class ViewerCore:
 
     def set_joints(self, joints: list[dict[str, Any]]) -> None:
         """Joints whose axes and frames are drawn as glyphs (the kernel's solved joints)."""
-        self.glyph_joints = [j for j in joints if j.get("frame_a") and j.get("status") in ("ok", "loop_ok", "loop")]
+        self.glyph_joints = _glyph_joints(joints)
         self._draw_glyphs()
         self.redraw()
 
@@ -1448,7 +1469,7 @@ class OCCViewerWidget(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumSize(320, 240)
         self.core: ViewerCore | None = None
-        self._pending: tuple[list[SceneItem], bool] | None = None
+        self._pending: dict[str, Any] | None = None  # the scene to show once the view exists (set_scene's arguments)
         self._marking = False  # a highlighter stroke is being drawn (Mark up)
         self._press: QPoint | None = None
         self._button = Qt.MouseButton.NoButton
@@ -1465,18 +1486,8 @@ class OCCViewerWidget(QWidget):
             self.core = ViewerCore(int(self.winId()), self.devicePixelRatioF(),
                                    show=not self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen))
             if self._pending is not None:
-                items, fit = self._pending
-                self._pending = None
-                self.core.set_items(items, fit=fit)
-            if getattr(self, "_pending_joints", None) is not None:
-                self.core.set_joints(self._pending_joints)
-                self._pending_joints = None
-            if getattr(self, "_pending_cosmetics", None) is not None:
-                self.core.set_cosmetics(self._pending_cosmetics)
-                self._pending_cosmetics = None
-            if getattr(self, "_pending_annotations", None) is not None:
-                self.core.set_annotations(self._pending_annotations)
-                self._pending_annotations = None
+                pending, self._pending = self._pending, None
+                self.core.set_scene(**pending)
             self.ready.emit()
         return self.core
 
@@ -1560,9 +1571,21 @@ class OCCViewerWidget(QWidget):
         anim.start()
 
     # ------------------------------------------------------------------ scene
-    def set_items(self, items: list[SceneItem], fit: bool = False) -> None:
+    def set_scene(self, items: list[SceneItem], joints: list[dict[str, Any]] | None = None,
+                  cosmetics: list[dict[str, Any]] | None = None, annotations: dict[str, Any] | None = None,
+                  fit: bool | list[str] = False) -> None:
+        """Show a build in one pass with one redraw (``ViewerCore.set_scene``)."""
+        scene = {"items": items, "joints": joints, "cosmetics": cosmetics, "annotations": annotations, "fit": fit}
         if self.core is None:
-            self._pending = (items, fit)
+            self._pending = scene
+            return
+        self.core.set_scene(**scene)
+        self.selectionChanged.emit(self.core.selection())
+
+    def set_items(self, items: list[SceneItem], fit: bool | list[str] = False) -> None:
+        if self.core is None:
+            pending = self._pending or {}
+            self._pending = dict(pending, items=items, fit=fit)
             return
         self.core.set_items(items, fit=fit)
         self.selectionChanged.emit(self.core.selection())
@@ -1573,24 +1596,6 @@ class OCCViewerWidget(QWidget):
     def set_placements(self, placements: dict[str, Any]) -> None:
         if self.core is not None:
             self.core.set_placements(placements)
-
-    def set_joints(self, joints: list[dict[str, Any]]) -> None:
-        if self.core is not None:
-            self.core.set_joints(joints)
-        else:
-            self._pending_joints = joints
-
-    def set_cosmetics(self, cosmetics: list[dict[str, Any]]) -> None:
-        if self.core is not None:
-            self.core.set_cosmetics(cosmetics)
-        else:
-            self._pending_cosmetics = cosmetics
-
-    def set_annotations(self, annotations: dict[str, Any] | None) -> None:
-        if self.core is not None:
-            self.core.set_annotations(annotations)
-        else:
-            self._pending_annotations = annotations
 
     def clear_highlight(self) -> None:
         if self.core:

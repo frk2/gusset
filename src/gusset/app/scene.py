@@ -146,6 +146,21 @@ def items_from_results(results: list[dict[str, Any]], assembly: dict[str, Any] |
     return out
 
 
+def prepare_scene(items: list[SceneItem], assembly: dict[str, Any] | None = None) -> None:
+    """Do ahead, on the thread that read the shapes, what the viewer would otherwise do on the UI thread: load the
+    items' finishes and build the assembly's weld meshes (``cosmetics.prepare``). Short calls only: OCP holds the GIL,
+    so one long call here would stall the UI thread all the same."""
+    from . import cosmetics, look
+
+    for item in items:
+        try:
+            look.finish(item.provenance)
+        except Exception:  # noqa: BLE001 - the viewer meets the same error and says so
+            continue
+    if assembly and assembly.get("ok"):
+        cosmetics.prepare(assembly.get("cosmetics"), {i.name: i.provenance for i in items})
+
+
 def _datums(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {k: v for k, v in (result.get("frames") or {}).items() if isinstance(v, dict) and v.get("datum")}
 

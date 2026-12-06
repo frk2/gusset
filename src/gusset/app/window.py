@@ -1123,9 +1123,10 @@ class MainWindow(QMainWindow):
         self.scene_items = event["scene"]
         self.flat_view &= {n for n, i in self.items.items() if i.get("flat")}
         first = self._first_load
-        self._display(fit=first or bool(new - old))
-        if first and self.viewer.core is not None and self.assembly and self.assembly.get("ok"):
-            self.viewer.core.fit_to([i["name"] for i in self.assembly["instances"]])  # the assembly, not loose parts
+        fit: bool | list[str] = first or bool(new - old)
+        if first and self.assembly and self.assembly.get("ok"):
+            fit = [i["name"] for i in self.assembly["instances"]]  # the assembly, not loose parts
+        self._display(fit=fit)
         self._first_load = False
         self._update_checks_tab()
         errors = [i for i in event["items"] if not i.get("ok") and not i.get("missing_model")]
@@ -2033,14 +2034,14 @@ class MainWindow(QMainWindow):
             self.controller.run_async(service.redo, busy="Redoing…")
 
     # ----------------------------------------------------------- DFM / views
-    def _display(self, fit: bool = False) -> None:
+    def _display(self, fit: bool | list[str] = False) -> None:
+        """Show the build in the viewport in one pass (``fit``: everything, or the named items)."""
         hidden = self.loose - self.loose_shown
         items = [flat_variant(i, self.items[i.source]) if i.source in self.flat_view else i for i in self.scene_items
                  if not (i.placement is None and i.name in hidden)]
-        self.viewer.set_items(items, fit=fit)
-        self.viewer.set_joints((self.assembly or {}).get("joints", []) if (self.assembly or {}).get("ok") else [])
-        self.viewer.set_cosmetics((self.assembly or {}).get("cosmetics", []) if (self.assembly or {}).get("ok") else [])
-        self.viewer.set_annotations((self.assembly or {}).get("annotations") if (self.assembly or {}).get("ok") else None)
+        asm = self.assembly if (self.assembly or {}).get("ok") else {}
+        self.viewer.set_scene(items, joints=asm.get("joints", []), cosmetics=asm.get("cosmetics", []),
+                              annotations=asm.get("annotations"), fit=fit)
         self.last_highlight = None
 
     def set_flat_view(self, on: bool, name: str | None = None) -> None:

@@ -26,7 +26,7 @@ from .scene import items_from_results, prepare_scene
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
                "define_material", "list_assembly", "joint_frames", "add_component", "add_joint", "edit_joint",
                "set_joint_value", "remove", "fasten", "check_assembly", "add_dimension", "add_constraint",
-               "set_dimension", "rename_annotation", "add_reference",
+               "set_dimension", "rename_annotation", "rename_datum", "remove_datum", "add_reference",
                "export_bom", "bridge_context",
                "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
                "import_part_step", "inspect_step_parts", "import_step_parts",

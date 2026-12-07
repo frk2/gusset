@@ -905,15 +905,18 @@ class MainWindow(QMainWindow):
         return next((x for x in ann.get(table) or [] if x["name"] == name), None)
 
     def annotation_menu(self, key: str, pos) -> QMenu | None:
-        """Right-click on a dimension or constraint (its tag in the viewport, its row in the model tree): make it
-        driving or variable, edit its value (a shortcut: the agent changes the model to hold it), rename or remove
-        it."""
+        """Right-click on a dimension, constraint, reference or datum (on it in the viewport, its row in the model
+        tree): make a dimension driving or variable, edit its value (a shortcut: the agent changes the model to hold
+        it), rename or remove it. A datum is in its part's code: renaming or deleting one that nothing uses is a
+        shortcut to the agent."""
         kind, _, name = key.partition(":")
         service = self.controller.service
-        if service is None or kind not in ("dimension", "constraint", "reference"):
+        if service is None or kind not in ("dimension", "constraint", "reference", "datum"):
             return None
         menu = QMenu(self)
         menu.setObjectName("annotationMenu")
+        if kind == "datum":
+            return self._datum_menu(menu, key, pos)
         if kind == "dimension":
             d = self._annotation("dimensions", name) or {}
             unit = "°" if d.get("unit") == "deg" else " mm"
@@ -934,6 +937,66 @@ class MainWindow(QMainWindow):
         if pos is not None:
             menu.popup(pos)
         return menu
+
+    def _datum(self, key: str) -> dict[str, Any] | None:
+        """A datum's entry (``datum:<instance>/<name>``): its instance, source part or component, name and kind."""
+        inst, _, name = key.partition(":")[2].partition("/")
+        ann = (self.assembly or {}).get("annotations") or {}
+        return next((d for d in ann.get("datums") or [] if d["instance"] == inst and d["name"] == name), None)
+
+    def datum_users(self, key: str) -> list[str]:
+        """The joints, dimensions and constraints in assembly.py that use this datum (on any instance of its part)."""
+        from ..assembly import datums
+
+        d, service = self._datum(key), self.controller.service
+        if d is None or service is None or not service.has_assembly():
+            return []
+        try:
+            return datums.users(service._source_text(), d["source"], d["name"])
+        except Exception:  # noqa: BLE001 - an assembly.py that does not parse: the agent's tool says why
+            return []
+
+    def _datum_menu(self, menu: QMenu, key: str, pos) -> QMenu | None:
+        d = self._datum(key)
+        if d is None:
+            return None
+        used = self.datum_users(key)
+        if used:
+            note = menu.addAction(f"Used by {', '.join(used)}")
+            note.setEnabled(False)
+        rename = menu.addAction("Rename…", lambda: self.rename_datum(key))
+        delete = menu.addAction("Delete", lambda: self.delete_annotation(key))
+        delete.setShortcut(QKeySequence.StandardKey.Delete)
+        delete.setShortcutVisibleInContextMenu(True)
+        for action in (rename, delete):
+            action.setEnabled(not used)
+            if used:
+                action.setToolTip(f"{d['name']} is used by {', '.join(used)}: remove or change those first")
+        menu.setToolTipsVisible(True)
+        if pos is not None:
+            menu.popup(pos)
+        return menu
+
+    def rename_datum(self, key: str, new_name: str | None = None) -> bool:
+        """Rename a datum nothing uses: a shortcut, the agent renames its DATUMS entry (``rename_datum``)."""
+        d = self._datum(key)
+        if d is None:
+            return False
+        used = self.datum_users(key)
+        if used:
+            self.statusBar().showMessage(f"{d['name']} is used by {', '.join(used)}: remove or change those first",
+                                         8000)
+            return False
+        if new_name is None:
+            new_name, ok = QInputDialog.getText(self, f"Rename {d['name']}", f"New name for datum {d['name']} of "
+                                                f"{d['source']}:", text=d["name"])
+            if not ok:
+                return False
+        new_name = new_name.strip()
+        if not new_name or new_name == d["name"]:
+            return False
+        return self.send_shortcut(f"Rename datum {d['name']} of {d['source']} to {new_name}", "rename_datum",
+                                  {"part": d["source"], "name": d["name"], "new_name": new_name}, "datum")
 
     def select_annotation(self, key: str | None) -> None:
         """Select a datum, reference, dimension, constraint or joint (its key; its tree row), as a click on it in the
@@ -964,23 +1027,32 @@ class MainWindow(QMainWindow):
             return
         if kind == "datum":
             inst, _, datum = name.partition("/")
-            self.statusBar().showMessage(f"Datum {datum} of {inst}: selected for the agent", 8000)
+            self.statusBar().showMessage(f"Datum {datum} of {inst}: selected for the agent; right-click to rename or "
+                                         "delete it", 8000)
             return
         self.statusBar().showMessage(f"{kind.capitalize()} {name}: selected for the agent; Delete deletes it, "
                                      "right-click for more", 8000)
 
     def delete_annotation(self, key: str) -> None:
         """Delete a dimension, constraint or reference point, axis or plane (with what measures to it), the user's or the
-        agent's: one undoable step (Undo brings it back). A datum belongs to its part's code, so the agent changes
-        that."""
+        agent's: one undoable step (Undo brings it back). A datum belongs to its part's code: one that nothing uses is
+        deleted by the agent (a shortcut, in a task the user reviews)."""
         kind, _, name = key.partition(":")
         service = self.controller.service
         if service is None:
             return
+        if kind == "datum":  # in its part's code: a shortcut, the agent removes its DATUMS entry
+            d = self._datum(key)
+            used = self.datum_users(key) if d else []
+            if d is None or used:
+                if d is not None:
+                    self.statusBar().showMessage(f"{d['name']} is used by {', '.join(used)}: remove or change those "
+                                                 "first", 8000)
+                return
+            self.send_shortcut(f"Delete datum {d['name']} of {d['source']}", "remove_datum",
+                               {"part": d["source"], "name": d["name"]}, "datum")
+            return
         if kind not in ("dimension", "constraint", "reference"):
-            inst, _, datum = name.partition("/")
-            self.statusBar().showMessage(f"{datum} is a datum of {inst}, in its part's code: ask the agent to remove "
-                                         "it", 8000)
             return
 
         def done(_out: dict[str, Any]) -> None:

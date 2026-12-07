@@ -579,7 +579,10 @@ means a driving dimension is a locked target (not a solver that moves components
   driving (hold <measured>)**, **Make variable (display only)** (`set_dimension`), **Rename…**
   (`rename_annotation`), **Delete** (`remove`); on a constraint Rename and Delete. A click on a dimension or
   constraint (its tag or a line), or its tree row, selects it (drawn in the pick colour, in the agent's selection), and
-  **Delete** (or Backspace) deletes it: the user's and the agent's alike, one undoable step. A datum is its part's code, so the agent removes it. A
+  **Delete** (or Backspace) deletes it: the user's and the agent's alike, one undoable step. A datum is its part's code: right-click (its row, or
+  on it in the viewport) offers **Rename…** and **Delete** when no joint, dimension or constraint uses it, each a UI
+  shortcut (`rename_datum(part, name, new_name)`, `remove_datum(part, name)`: its `DATUMS` entry, or a component's
+  `[datums]`, edited and the part rebuilt); one in use says what uses it and offers neither. A
   variable dimension is drawn in brackets and listed as "variable". Esc in the viewport clears the picks (it leaves
   a diff or the scratchpad first).
 - **Edit value…** of a driving dimension is a UI shortcut (`set_dimension(name, value)`): the new value is an
@@ -1509,6 +1512,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 | Use on a part card's option | "Use option A for frame: Round the sharp corners" | `use_part_option(part, option)` |
 | A material chip on the ready card | "Make cut_plate from 6061-T6" | `set_material(part, material)` |
 | Edit value… on a driving dimension (model tree) | "Set pivot_to_axle to 430 mm: change the model so it holds" | `set_dimension(name, value)`, then the model change that holds it |
+| Rename… or Delete on a datum nothing uses (right-click) | "Rename datum centre_plane of swingarm to mid_plane" | `rename_datum(part, name, new_name)`, `remove_datum(part, name)` |
 | Allow on a position card (agent panel) | "Allow: fix spare in place at (0, 0, 120)" | `fix_position(component, at, rotate)` |
 
 - **The message** (`compose_shortcut` in `agent/prompt.py`): the first line says what the user chose and

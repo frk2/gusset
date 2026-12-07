@@ -231,7 +231,7 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   There is no agent tool that applies, approves or rejects a task. A new agent tool that changes files is
   mutating by default (`is_mutating`); a read-only one goes in `READ_TOOLS`.
 - Gusset has no manual edits: a UI button that changes a part or the assembly (Mate, Use on a bridge card,
-  Keep pose, Lock down, Use <maker>, Edit value of a driving dimension) is a shortcut that sends the agent the exact
+  Keep pose, Lock down, Use <maker>, Edit value of a driving dimension, Rename or Delete of a datum) is a shortcut that sends the agent the exact
   call (`MainWindow.send_shortcut`, `compose_shortcut`), never a direct service call. Only Drop in, bought STEP
   import, Undo/Redo, Revert to, settings and the Dimension tool's dimensions and constraints (add, driving or
   variable, rename, remove: no geometry changes) act directly. Made STEP import goes to the agent (design.md, "UI

@@ -2132,7 +2132,7 @@ class OCCViewerWidget(QWidget):
     dimensionCancelled = Signal()  # Esc with the Dimension tool on
     referencePicked = Signal(dict)  # Point, Axis or Plane: a primary plane picked (or a new position on it)
     referenceCancelled = Signal()  # Esc with Point, Axis or Plane on
-    annotationMenuRequested = Signal(str, object)  # right-click on a dimension's or constraint's tag: key, global pos
+    annotationMenuRequested = Signal(str, object)  # right-click on a datum, reference, dimension or constraint: key, pos
     # a click on a datum, reference, dimension, constraint or joint glyph (its key), or elsewhere after one (None)
     annotationClicked = Signal(object)
     annotationDeleteRequested = Signal(str)  # Delete with a dimension, constraint or reference selected: its key
@@ -2492,10 +2492,12 @@ class OCCViewerWidget(QWidget):
         return QPoint(round((x + (0 if tag["centre"] else 2 * h)) / r), round((y - (0 if tag["centre"] else h)) / r))
 
     def right_click_at(self, x: int, y: int) -> str | None:
-        """A right-click in logical pixels: on a dimension's or constraint's tag, ask for its menu (returns its key)."""
+        """A right-click in logical pixels: on a datum, reference, dimension or constraint (its tag or its lines),
+        ask for its menu (returns its key)."""
         core = self.ensure_core()
         r = self.devicePixelRatioF()
-        key = core.annotations.tag_at(core.view, x * r, y * r)
+        hit = core.mark_at(x * r, y * r)
+        key = hit if hit and not hit.startswith("joint:") else None
         if key:
             self.annotationMenuRequested.emit(key, self.mapToGlobal(QPoint(x, y)))
         return key

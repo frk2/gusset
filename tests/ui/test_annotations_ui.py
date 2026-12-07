@@ -271,6 +271,93 @@ def test_select_and_hover_datums_dimensions_and_joints(qtbot, tmp_path, evidence
     w.close()
 
 
+def _menu_picture(w, menu, path) -> None:
+    """The window with the open menu drawn where it pops up (a menu is a window of its own)."""
+    from PIL import Image
+
+    capture_window(w, w.viewer, path)
+    shot = menu.grab()
+    tmp = path.with_suffix(".menu.png")
+    shot.save(str(tmp))
+    r = w.devicePixelRatioF()
+    at = menu.pos() - w.mapToGlobal(w.rect().topLeft())
+    with Image.open(path) as base, Image.open(tmp) as top:
+        scale = base.width / (w.width() * r)
+        top = top.resize((round(top.width * scale), round(top.height * scale)))
+        base = base.convert("RGB")
+        base.paste(top, (round(at.x() * r * scale), round(at.y() * r * scale)))
+        base.save(path)
+    tmp.unlink()
+
+
+@pytest.mark.pr_ui
+def test_right_click_renames_or_deletes_a_datum_nothing_uses(qtbot, tmp_path, evidence_dir):
+    """Right-click on a datum (its row, or on it in the viewport): Rename and Delete, each a shortcut to the agent
+    (rename_datum, remove_datum), when no joint, dimension or constraint uses it; a datum in use says what uses it
+    and offers neither."""
+    from PySide6.QtWidgets import QMenu
+
+    root = tmp_path / "swingarm"
+    shutil.copytree(REPO / "examples" / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    app_settings().setValue("view/annotations", True)
+    w = open_window(qtbot, root, count=2)
+    qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
+    core = w.viewer.core
+    qtbot.waitUntil(lambda: bool(core.annotations.drawn["dimensions"]), timeout=10000)
+    sent = []
+    w.send_shortcut = lambda title, tool, args, kind, *a, **k: sent.append((tool, args, kind)) or True
+
+    def open_menu(row_key):
+        row = w.tree.dims_row(row_key)
+        w.tree.scrollToItem(row)
+        pos = w.tree.visualItemRect(row).center()
+        from PySide6.QtGui import QContextMenuEvent
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.sendEvent(w.tree.viewport(), QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos,
+                                                                    w.tree.viewport().mapToGlobal(pos)))
+        return shown_menu()
+
+    def shown_menu():
+        qtbot.waitUntil(lambda: any(m.isVisible() for m in w.findChildren(QMenu, "annotationMenu")), timeout=3000)
+        return next(m for m in w.findChildren(QMenu, "annotationMenu") if m.isVisible())
+
+    def items(menu):
+        return {a.text(): a.isEnabled() for a in menu.actions() if a.text()}
+
+    # in use: what uses it, and no Rename or Delete
+    menu = open_menu("datum:swingarm/pivot")
+    assert items(menu) == {"Used by pivot_to_axle, axle_parallel": False, "Rename…": False, "Delete": False}
+    _menu_picture(w, menu, evidence_dir / "datum-menu-in-use.png")
+    menu.close()
+    w.delete_annotation("datum:swingarm/pivot")  # the Delete key: refused, says why
+    assert sent == [] and "used by" in w.statusBar().currentMessage()
+
+    # nothing uses it: Rename and Delete, each sent to the agent as its exact tool call
+    menu = open_menu("datum:swingarm/centre_plane")
+    assert items(menu) == {"Rename…": True, "Delete": True}
+    _menu_picture(w, menu, evidence_dir / "datum-menu-unused.png")
+    next(a for a in menu.actions() if a.text() == "Delete").trigger()
+    menu.close()
+    assert sent[-1] == ("remove_datum", {"part": "swingarm", "name": "centre_plane"}, "datum")
+    assert w.rename_datum("datum:swingarm/centre_plane", "mid_plane")
+    assert sent[-1] == ("rename_datum", {"part": "swingarm", "name": "centre_plane", "new_name": "mid_plane"},
+                        "datum")
+
+    # in the viewport: a right-click on its lines opens the same menu
+    r = w.viewer.devicePixelRatioF()
+    p, q = core.annotations.segments["datum:swingarm/centre_plane"][0]
+    pts = [core.view.Convert(*(p[i] + (q[i] - p[i]) * t for i in range(3))) for t in (0.3, 0.5, 0.7)]
+    x, y = next((round(px / r), round(py / r)) for px, py in pts
+                if core.mark_at(px, py) == "datum:swingarm/centre_plane")
+    assert w.viewer.right_click_at(x, y) == "datum:swingarm/centre_plane"
+    menu = shown_menu()
+    assert items(menu) == {"Rename…": True, "Delete": True}
+    _menu_picture(w, menu, evidence_dir / "datum-menu-viewport.png")
+    menu.close()
+    w.close()
+
+
 @pytest.fixture(autouse=True)
 def _cursor_back():
     """The real cursor goes back where it was before a test moved it: the next tests find the desktop as it was."""

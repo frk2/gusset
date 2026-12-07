@@ -532,6 +532,18 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("rename_annotation", name=name, new_name=new_name)
 
     @server.tool(structured_output=True)
+    def rename_datum(part: str, name: str, new_name: str) -> dict[str, Any]:
+        """Rename a datum of a part (its DATUMS entry in parts/<part>.py) or a component ([datums] in its
+        component.toml) that no joint, dimension or constraint uses; refused while one does. Rebuilds it."""
+        return call("rename_datum", part=part, name=name, new_name=new_name)
+
+    @server.tool(structured_output=True)
+    def remove_datum(part: str, name: str) -> dict[str, Any]:
+        """Remove a datum of a part (its DATUMS entry) or a component ([datums]) that no joint, dimension or
+        constraint uses; refused while one does. Rebuilds it."""
+        return call("remove_datum", part=part, name=name)
+
+    @server.tool(structured_output=True)
     def add_reference(name: str, kind: str, on: str, near: Any = None, along: str | None = None,
                       about: str | None = None) -> dict[str, Any]:
         """Add a reference point, axis, plane or line of the assembly (kind), placed on a primary plane (on: "top"

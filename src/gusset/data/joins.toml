@@ -31,7 +31,7 @@ categories = ["bearing", "bushing", "pem", "insert"]
 
 [welded]
 # The weld edge (on one component) must lie on the other component, within this distance (mm), at the
-# solved pose: the weld runs where the two meet.
+# solved pose: the weld runs where the two meet. A wider fit-up gap is a warning, not an error.
 max_gap = 0.5
 
 [words]

@@ -503,10 +503,10 @@ class ModelTree(QTreeWidget):
     def _set_joints(self, joints: list[dict[str, Any]]) -> None:
         for j in joints:
             kind = "FASTEN" if j.get("fasten") else JOINT_LABELS.get(j["type"], j["type"].upper())
-            join, join_error = j.get("join"), j.get("join_error")
+            join, join_error, join_warning = j.get("join"), j.get("join_error"), j.get("join_warning")
             if j["type"] == "rigid" and not j.get("fasten"):
                 kind += f" · {join['kind'].upper()}" if join else " · NOT HELD" if join_error else ""
-            color = ERROR_COLOR if join_error else ACCENT if j.get("dof") else MUTE
+            color = ERROR_COLOR if join_error else WARN if join_warning else ACCENT if j.get("dof") else MUTE
             head = (f'<b>{html.escape(j["name"])}</b>&nbsp;&nbsp;<span style="color:{color}; font-size:10px; '
                     f'font-weight:700; letter-spacing:1px">{kind}</span>')
             if j.get("dof"):
@@ -516,6 +516,8 @@ class ModelTree(QTreeWidget):
                 tail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape((j.get("error") or "error")[:60])}</span>'
             elif join_error:
                 tail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape(join_error[:90])}</span>'
+            elif join_warning:
+                tail = f'<span style="color:{WARN}">⚠ {html.escape(join_warning[:90])}</span>'
             else:
                 note = {"loop": " · ✗ loop mismatch", "loop_ok": " · closes a loop", "unreached": " · not grounded"}
                 tail = (f'<span style="color:{MUTE}">{html.escape(joint_sides_text(j))} · '
@@ -525,6 +527,8 @@ class ModelTree(QTreeWidget):
                 tip += f"\n{j['join_label']}"
             if join_error:
                 tip += f"\n✗ {join_error}"
+            elif join_warning:
+                tip += f"\n⚠ {join_warning}"
             self.joint_rows[j["name"]], self.joint_labels[j["name"]] = self._add_row(
                 self.joints_root, j["name"], "joint", f"{head}<br>{tail}", tip)
         self.joints_root.setText(0, f"JOINTS  ({len(joints)})")

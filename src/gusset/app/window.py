@@ -3435,6 +3435,8 @@ class MainWindow(QMainWindow):
         who = "the main agent · the project" if owner == SCRATCH_MAIN else owner
         if spec is not None:
             what = "proposed" if spec.get("proposed") else "staged, not proposed"
+            if spec.get("additions_only"):
+                what = f"additions · {what}"
             state = {"part": None, "task": owner, "rev": spec.get("rev"), "a": None, "b": None, "scope": "task",
                      "scratch": True}
             self._enter_diff(state, spec, f"<b>{title}</b> · {who} · {what}", [], then, views=views, refit=refit)

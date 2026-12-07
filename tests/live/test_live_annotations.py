@@ -141,9 +141,13 @@ def test_live_made_step_import_names_datums(qtbot, tmp_path, kernel, evidence_di
     capture_window(w, w.viewer, evidence_dir / "agent-live-import-datums.png")
     assert any(re.search(r"^DATUMS\s*=", text, re.M) for text in code.values()), code
     named = [k for i in w.items.values() for k, v in (i.get("frames") or {}).items() if v.get("datum")]
-    assert any("pivot" in n for n in named) and any("axle" in n for n in named), named
+    # renamed for the job; only the datums something uses exist (the pivot may be measured to the cross tube's face)
+    assert named and any("pivot" in n or "axle" in n for n in named), named
+    assert not any(re.fullmatch(r"(axis|plane|point)_\d+", n) for n in named), named
     dims = [d["name"] for d in (w.assembly.get("annotations") or {}).get("dimensions", [])]
     assert not any(re.fullmatch(r"distance_\d+", d) for d in dims), dims
+    # what it added on its own is the fewest that define the part: nothing the kernel finds redundant
+    assert not (w.assembly.get("annotations") or {}).get("redundant"), w.assembly["annotations"]["redundant"]
     assert w.viewer.core.annotations.drawn["datums"]
     w.close()
 

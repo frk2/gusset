@@ -377,6 +377,7 @@ class Instance:
     at: tuple[float, float, float] = (0.0, 0.0, 0.0)
     rotate: tuple[float, float, float] = (0.0, 0.0, 0.0)  # degrees, intrinsic XYZ (build123d Rot)
     line: int | None = None
+    fixed: bool = False  # held at ``at``/``rotate`` in the world, not by a joint (the user allowed it): anchored
 
     def face(self, index: int, **kw: Any) -> Ref:
         return face(self, index, **kw)
@@ -392,8 +393,8 @@ class Instance:
         return origin(self)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"name": self.name, "source": self.source, "ground": self.ground, "at": list(self.at),
-                "rotate": list(self.rotate), "line": self.line}
+        return {"name": self.name, "source": self.source, "ground": self.ground, "fixed": self.fixed,
+                "at": list(self.at), "rotate": list(self.rotate), "line": self.line}
 
 
 @dataclass
@@ -565,17 +566,23 @@ class Assembly:
 
     # -------------------------------------------------------------- components
     def add(self, name: str, source: str | None = None, *, ground: bool = False, at=(0, 0, 0),
-            rotate=(0, 0, 0)) -> Instance:
+            rotate=(0, 0, 0), fixed: bool = False) -> Instance:
         """Add an instance of a part or bought component. ``source`` defaults to ``name``
         (one instance named like its part). ``ground=True`` fixes it in place (one per
-        assembly); ``at``/``rotate`` place a grounded or floating instance (mm, degrees)."""
+        assembly); ``at``/``rotate`` place a grounded, fixed or floating instance (mm, degrees). ``fixed=True`` holds
+        an instance that is not grounded at ``at``/``rotate`` instead of by a joint: a position the user allowed (the
+        agent asks first), drawn with an anchor. Every other instance takes its place from its joints."""
         self._check_name(name, "component")
         source = name if source is None else source
         if not isinstance(source, str) or not NAME_RE.match(source):
             raise AssemblyError(f"add({name!r}): source must be the name of a part or component, got {source!r}")
         if self._used(name):
             raise AssemblyError(f"add({name!r}): the name is already used in this assembly")
-        inst = Instance(name, source, bool(ground), _vec("at", at), _vec("rotate", rotate), line=_caller_line())
+        if fixed and ground:
+            raise AssemblyError(f"add({name!r}): the grounded component is fixed already; give ground=True or "
+                                "fixed=True, not both")
+        inst = Instance(name, source, bool(ground), _vec("at", at), _vec("rotate", rotate), line=_caller_line(),
+                        fixed=bool(fixed))
         self.instances[name] = inst
         return inst
 

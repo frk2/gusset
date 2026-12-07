@@ -33,7 +33,7 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
                "set_maker", "maker_stock", "maker_quote", "add_maker", "maker_page", "new_mock", "lock_mock", "mocks",
                "versions", "part_diff", "catalogs", "catalog_save", "catalog_remove", "set_material", "repair_options",
-               "try_part", "step_faces", "set_part_geometry", "component_rebuild")
+               "try_part", "step_faces", "set_part_geometry", "component_rebuild", "fix_position")
 TOOL_TARGETS = ("part", "name", "component", "joint", "instance", "task", "title", "query", "path", "maker")
 DISPATCHER = "dispatcher"  # the main agent's id: it answers and hands changes to task agents, never changes files
 ALIASES = {"history": "history_summary", "versions": "version_timeline"}
@@ -314,7 +314,8 @@ class AppController(QObject):
         if tasks is None:
             raise ServiceError("no project is open in Gusset")
         mine = agent if agent and agent != DISPATCHER else None
-        if agent == DISPATCHER and tool in ("propose_task", "show_part_options", "show_ready_parts", "use_part_option"):
+        if agent == DISPATCHER and tool in ("propose_task", "show_part_options", "show_ready_parts", "use_part_option",
+                                            "ask_position"):
             raise ServiceError(f"{tool} is a task agent's: start_task hands the change to one")
         try:
             if tool == "preview_staged":
@@ -336,6 +337,9 @@ class AppController(QObject):
                 return tasks.part_card(mine, args["part"], args.get("problem") or "", args.get("options"))
             if tool == "show_ready_parts":
                 return tasks.ready_card(mine, args.get("parts") or [])
+            if tool == "ask_position":
+                return tasks.position_card(mine, args.get("component") or "", args.get("at"), args.get("rotate"),
+                                           args.get("why") or "")
             if tool == "use_part_option":
                 return tasks.use_part_option(mine, args["part"], int(args["option"]))
             if tool == "get_task":

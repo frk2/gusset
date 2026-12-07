@@ -393,8 +393,8 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
     instances: dict[str, dict[str, Any]] = {}
     for inst in asm.instances.values():
         src = sources.get(inst.source)
-        entry: dict[str, Any] = {"name": inst.name, "source": inst.source, "ground": inst.ground, "line": inst.line,
-                                 "ok": False}
+        entry: dict[str, Any] = {"name": inst.name, "source": inst.source, "ground": inst.ground,
+                                 "fixed": bool(getattr(inst, "fixed", False)), "line": inst.line, "ok": False}
         if src is None:
             findings.append(_finding("assembly.source", "error",
                                      f"{inst.name}: there is no part or component named {inst.source!r}"))
@@ -506,6 +506,17 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
             inst = asm.instances[g]
             placements[g] = pose.placement(inst.at, inst.rotate)
             placed_by[g] = "ground"
+    # a component the user allowed to be held at a position (fixed=True): placed there like the grounded one, and
+    # its joints, if any, are loops the tree must close
+    fixed = [n for n, e in instances.items() if e["fixed"] and not e["ground"] and e["ok"]]
+    for n in fixed:
+        inst = asm.instances[n]
+        placements[n] = pose.placement(inst.at, inst.rotate)
+        placed_by[n] = "fixed"
+        findings.append(_finding("assembly.floating", "info",
+                                 f"{n} is fixed at ({', '.join(f'{v:g}' for v in inst.at)}) by its position, not by a "
+                                 "joint (allowed by the user)",
+                                 refs=[{"component": n, "kind": "instance", "topology": "body", "id": f"{n}/body"}]))
     adjacency: dict[str, list[tuple[str, str, bool]]] = {n: [] for n in instances}
     for name, jd in joints.items():
         if jd["status"] != "ok":
@@ -515,7 +526,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         adjacency[b].append((name, a, True))
     tree: list[dict[str, Any]] = []
     used: set[str] = set()
-    queue = deque(n for n in grounds if n in placements)
+    queue = deque(n for n in [*grounds, *fixed] if n in placements)
     loops: list[str] = []
     while queue:
         cur = queue.popleft()
@@ -748,6 +759,10 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
 
     annotations, more = measure(asm, sources, placements)
     findings += more
+    # what is held at a position, drawn with an anchor: the grounded component and any fixed one
+    annotations["anchors"] = [{"instance": n, "how": "ground" if instances[n]["ground"] else "fixed",
+                               "at": list(asm.instances[n].at), "rotate": list(asm.instances[n].rotate)}
+                              for n in [*grounds, *fixed] if n in placements and n in asm.instances]
     if pending:  # what the pairs not checked yet could still change waits for the full solve
         findings = [f for f in findings if f["rule"] not in PENDING_RULES]
     severity_rank = {"error": 0, "warning": 1, "info": 2}
@@ -763,6 +778,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         "dof": dof,
         "floating": floating,
         "grounded": [g for g in grounds if g in instances],
+        "fixed": fixed,
         "findings": findings,
         "annotations": annotations,
         "summary": {"errors": summary["error"], "warnings": summary["warning"], "info": summary["info"]},

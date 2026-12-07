@@ -18,6 +18,7 @@ from typing import Any
 from PySide6.QtCore import QUrl
 
 from ..taskdiff import additions_only
+from .panels import ANCHOR_HTML
 from .theme import (
     ACCENT,
     ACCENT_TINT,
@@ -570,6 +571,41 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
             cells = f'<td>{"<br>".join([heading, *details, *preview, *controls])}</td>'
         out.append(f'<table width="100%" cellspacing="0" cellpadding="5" style="margin-top:{6 if k else 0}px; {bg}'
                    f'border:1px solid {border}"><tr>{cells}</tr></table>')
+    out.append("</td></tr></table>")
+    return "".join(out)
+
+
+def _xyz(v: Any) -> str:
+    return "(" + ", ".join(f"{float(x):g}" for x in (v or (0, 0, 0))) + ")"
+
+
+def position_card_html(task: dict[str, Any], card: dict[str, Any], width: int, *,
+                       buttons: Callable[[str, list[tuple[str, str]]], str] | None, busy: bool = False) -> str:
+    """The agent asks before it holds a component at a position instead of by a joint: where, why no joint can, and
+    the user's two answers, Use a joint instead and Allow (only their click answers it)."""
+    open_ = task["status"] in ("open", "proposed", "blocked", "changes")
+    card_width = min(width, PART_CARD_WIDTH)
+    edge = f"border-left:3px solid {NOTICE_BORDER}; border-right:5px solid {BORDER}"
+    rotate = card.get("rotate") or [0, 0, 0]
+    where = f"at {_xyz(card.get('at'))} mm" + (f", rotate {_xyz(rotate)}°" if any(float(x) for x in rotate) else "")
+    out = [f'<table width="{card_width}" cellspacing="0" cellpadding="8" style="margin-top:10px; margin-bottom:10px; '
+           f'border-collapse:collapse"><tr><td style="background:{ACCENT_TINT}; border-top:3px solid {NOTICE_BORDER}; '
+           f'border-bottom:5px solid {BORDER}; {edge}">'
+           f'<b>Place {_esc(card["component"])} by position?</b><br>'
+           f'<span style="color:{MUTE}; font-size:11px">{ANCHOR_HTML} fixed {_esc(where)}: no joint, 0 DOF. A joint is better '
+           f'once something can hold it.</span>']
+    if card.get("why"):
+        out.append(f"<br>{_esc(card['why'])}")
+    answer = card.get("answer")
+    if answer == "allow":
+        out.append(f'<br><span style="color:{OK}">✓ You allowed it: fixed in place</span>')
+    elif answer == "joint":
+        out.append(f'<br><span style="color:{MUTE}">You asked for a joint instead</span>')
+    elif buttons and open_:
+        acts = [("position_joint", "Use a joint instead"), ("position_allow", "Allow: fix in place")]
+        ref = f"{task['id']}/{card['component']}"
+        out.append("<br>" + buttons(ref, acts) if not busy else
+                   f'<br><span style="color:{MUTE}; font-size:11px">Answer when the agent\'s turn ends</span>')
     out.append("</td></tr></table>")
     return "".join(out)
 

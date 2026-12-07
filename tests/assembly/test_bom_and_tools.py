@@ -143,3 +143,52 @@ def test_fasten_finds_the_joint_its_screw_holds(tmp_path, kernel):
     assert s.history_summary()["count"] == steps + 1
     s.undo()
     assert asm_file.read_text(encoding="utf-8") == text
+
+
+def test_a_position_is_refused_without_the_users_yes(service, demo_project):
+    """Every component but the grounded one is placed by a joint: a position is refused, and so is a rigid joint
+    that only offsets one origin from another; fix_position holds one only at the position the user allowed."""
+    with pytest.raises(ServiceError, match="places only the grounded component.*ask_position"):
+        service.add_component("bracket", name="spare", at=[0, 0, 120])
+    with pytest.raises(ServiceError, match="places only the grounded component"):
+        service.add_component("bracket", name="spare", rotate=[0, 90, 0])
+    out = service.add_component("bracket", name="spare")  # without a position: it floats until joined
+    assert out["floating"] == ["spare"]
+    with pytest.raises(ServiceError, match="a position, not a joint"):
+        service.add_joint("rigid", "base_plate", "spare", offset=[0, 0, 120], join="fastened")
+    with pytest.raises(ServiceError, match="a position, not a joint"):
+        service.add_joint("rigid", "base_plate/body", "spare", offset_rotate=[0, 0, 90], join="pressed")
+
+    grants: dict[str, dict] = {}
+    service.position_grants = lambda: grants
+    with pytest.raises(ServiceError, match="has not allowed a position for spare"):
+        service.fix_position("spare", at=[0, 0, 120])
+    grants["spare"] = {"at": [0, 0, 120], "rotate": [0, 0, 0]}
+    with pytest.raises(ServiceError, match=r"allowed spare at \(0, 0, 120\).*not at \(0, 0, 80\)"):
+        service.fix_position("spare", at=[0, 0, 80])
+    out = service.fix_position("spare", at=[0, 0, 120])
+    assert out["code"] == ['ASSEMBLY.add("spare", "bracket", at=(0, 0, 120), fixed=True)']
+    assert out["floating"] == [] and out["fixed"] == ["spare"] and out["dof"] == 1  # the shaft still spins
+    spare = next(i for i in out["instances"] if i["name"] == "spare")
+    assert spare["fixed"] and spare["placed_by"] == "fixed" and spare["pose"]["position"] == [0, 0, 120]
+    assert any(f["rule"] == "assembly.floating" and f["severity"] == "info" and "spare is fixed at (0, 0, 120)"
+               in f["message"] for f in out["findings"])
+    anchors = service.assembly["annotations"]["anchors"]
+    assert [(a["instance"], a["how"]) for a in anchors] == [("base_plate", "ground"), ("spare", "fixed")]
+    with pytest.raises(ServiceError, match="grounded component: it is fixed already"):
+        service.fix_position("base_plate", at=[0, 0, 0])
+    out = service.fix_position("spare", release=True)
+    assert out["code"] == ['ASSEMBLY.add("spare", "bracket")'] and out["floating"] == ["spare"]
+    # a real joint, with an offset, is fine
+    out = service.add_joint("rigid", "base_plate/face/13@end", "spare/face/11", offset=[0, 0, 5], join="fastened")
+    assert out["floating"] == []
+    with pytest.raises(ServiceError, match="a position, not a joint"):
+        service.edit_joint("spare_rigid", a="base_plate", b="spare")
+
+
+def test_without_the_app_fix_position_trusts_the_chat(service):
+    """The standalone server has no card to ask with: its agent asks in chat, and fix_position takes its word."""
+    assert service.position_grants is None
+    service.add_component("bracket", name="spare")
+    out = service.fix_position("spare", at=[10, 0, 50], rotate=[0, 0, 90])
+    assert out["code"] == ['ASSEMBLY.add("spare", "bracket", at=(10, 0, 50), rotate=(0, 0, 90), fixed=True)']

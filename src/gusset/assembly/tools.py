@@ -47,6 +47,9 @@ class AssemblyToolsMixin:
     ``self.listeners`` and ``self.regen`` from ``ProjectService``."""
 
     assembly: dict[str, Any] | None = None
+    # The positions the user allowed in this task (the app sets it on a task's sandbox): () -> {instance: {"at",
+    # "rotate"}}. None (the standalone server): no window can ask, so fix_position trusts the agent asked in chat.
+    position_grants: Any = None
 
     # ----------------------------------------------------------------- state
     @property
@@ -383,6 +386,7 @@ class AssemblyToolsMixin:
             prov = i.get("provenance") or {}
             instances.append({"name": i["name"], "source": i["source"], "tag": i.get("tag"),
                               "grounded": i.get("ground", False), "floating": i.get("floating", False),
+                              **({"fixed": True} if i.get("fixed") else {}),
                               "placed_by": i.get("placed_by"), "pose": i.get("pose"),
                               "frames": i.get("frames", []), "ok": i.get("ok"),
                               "material": prov.get("material"), "vendor": prov.get("vendor")})
@@ -396,6 +400,7 @@ class AssemblyToolsMixin:
         return {"exists": True, "ok": True, "file": ASSEMBLY_FILE, "instances": instances, "joints": joints,
                 **annotation_summary(asm),
                 "dof": asm["dof"]["total"], "dof_detail": asm["dof"], "floating": asm["floating"],
+                "fixed": asm.get("fixed") or [],
                 "summary": asm["summary"],
                 "findings": [{k: f[k] for k in ("rule", "severity", "message") if k in f}
                              | ({"refs": [r["id"] for r in f.get("refs", [])][:6]} if f.get("refs") else {})
@@ -456,6 +461,8 @@ class AssemblyToolsMixin:
                 raise self._error("count must be 1..100")
             text = self._source_text()
             first = not self.has_assembly() or not any(s.kind == "add" for s in src.statements(text))
+            if _moved(at, rotate) and not (ground or first and count == 1):
+                raise self._error(position_refused(name or source, at, rotate))
             names, code = [], []
             used = {s.name for s in src.statements(text)}
             for k in range(count):
@@ -498,7 +505,9 @@ class AssemblyToolsMixin:
                                                                                     position_limits)
             line = src.joint_code(type, name, ra, rb, join=jn, values=values, limits=lims, offset=offset,
                                   offset_rotate=offset_rotate, flip=flip)
-            self._write(src.insert(self._source_text(), line, "joint"), f"add {type} joint {name}")
+            text = src.insert(self._source_text(), line, "joint")
+            self._refuse_position_joint(text, name)
+            self._write(text, f"add {type} joint {name}")
             out = self._result([name], [line])
             out["joint"] = next((j for j in out.get("joints", []) if j["name"] == name), None)
             return out
@@ -586,9 +595,64 @@ class AssemblyToolsMixin:
                 if not kw:
                     raise self._error("edit_joint: nothing to change")
                 text = src.set_kwargs(text, name, kw)
+            self._refuse_position_joint(text, name)
             self._write(text, f"edit joint {name}")
             new = src.find(text, name)
             return self._result([name], [text[new.start:new.end]] if new else [])
+
+    def _refuse_position_joint(self, text: str, name: str) -> None:
+        """A rigid joint from one component's origin to another's with only an offset is a position dressed as a joint
+        (no face, frame or edge says where): refused like a position."""
+        stmt = src.find(text, name)
+        if stmt is None or stmt.method != "rigid" or len(stmt.call.args) < 3:
+            return
+        if not all(src.is_origin(node) for node in stmt.call.args[1:3]):
+            return
+        kw = {k.arg: k.value for k in stmt.call.keywords}
+        moved = [src.literal(kw[k]) for k in ("offset", "offset_rotate") if k in kw]
+        if any(_moved(v) for v in moved):
+            b = src.joint_sides(stmt)[1] or src.literal(stmt.call.args[2])
+            raise self._error(f"{name}: a rigid joint from one component's origin to another's with only an offset is "
+                              f"a position, not a joint. Join {b} by a face, frame or edge that holds it "
+                              "(joint_frames lists them), or, if nothing can hold it yet, ask the user: "
+                              "ask_position(component, at, rotate, why), then fix_position once they allow it.")
+
+    # ------------------------------------------------------------- positions
+    def fix_position(self, component: str, at: list[float] | None = None, rotate: list[float] | None = None,
+                     release: bool = False) -> dict[str, Any]:
+        """Hold a component at a position in the world instead of by a joint (``fixed=True``): only a position the user
+        allowed (ask_position, their Allow). ``release=True`` takes the position away: it floats until a joint
+        places it."""
+        with self._lock:
+            text = self._source_text()
+            stmt = src.find(text, component)
+            if stmt is None or stmt.kind != "add":
+                raise self._error(f"assembly.py has no component named {component!r}: add_component first, without "
+                                  "a position")
+            kw = {k.arg: k.value for k in stmt.call.keywords}
+            if src.literal(kw.get("ground")) is True:
+                raise self._error(f"{component} is the grounded component: it is fixed already")
+            source = src.literal(stmt.call.args[1]) if len(stmt.call.args) > 1 else None
+            if release:
+                line = src.add_code(component, source)
+                title = f"release {component}'s position"
+            else:
+                at, rotate = _vec3(at, "at"), _vec3(rotate, "rotate")
+                grants = self.position_grants() if callable(self.position_grants) else None
+                if grants is not None:
+                    grant = grants.get(component)
+                    if grant is None:
+                        raise self._error(f"the user has not allowed a position for {component}. "
+                                          + position_refused(component, at, rotate))
+                    if not (_same(grant.get("at"), at) and _same(grant.get("rotate"), rotate)):
+                        raise self._error(f"the user allowed {component} at {_fmt(grant.get('at'))}, rotate "
+                                          f"{_fmt(grant.get('rotate'))}, not at {_fmt(at)}, rotate {_fmt(rotate)}: "
+                                          "use the position they allowed, or ask_position again")
+                line = src.add_code(component, source, at=at, rotate=rotate, fixed=True)
+                title = f"fix {component} at {_fmt(at)}"
+            text = src.replace(text, component, line)
+            self._write(text, title)
+            return self._result([component], [line])
 
     def set_joint_value(self, name: str, value: Any = None, angle: float | None = None,
                         position: float | None = None, angles: list[float] | None = None) -> dict[str, Any]:
@@ -900,3 +964,55 @@ def annotation_summary(asm: dict[str, Any]) -> dict[str, Any]:
             for r in ann.get("references") or []}
     return {"datums": datums, "references": refs, "dimensions": [_brief(d) for d in ann.get("dimensions") or []],
             "constraints": [_brief(c) for c in ann.get("constraints") or []]}
+
+
+# ------------------------------------------------------------------ positions
+def _moved(at: Any = None, rotate: Any = None) -> bool:
+    """Whether a position (mm) or rotation (degrees) is given and not all zero."""
+    for v in (at, rotate):
+        if v is None:
+            continue
+        try:
+            if any(abs(float(x)) > 1e-9 for x in v):
+                return True
+        except (TypeError, ValueError):
+            return True  # not numbers: still an attempt at a position
+    return False
+
+
+def _vec3(v: Any, what: str) -> list[float]:
+    if v is None:
+        return [0.0, 0.0, 0.0]
+    try:
+        out = [float(x) for x in v]
+    except (TypeError, ValueError):
+        out = []
+    if len(out) != 3:
+        from ..service import ServiceError
+
+        raise ServiceError(f"{what} must be three numbers (x, y, z), got {v!r}")
+    return out
+
+
+def _same(a: Any, b: Any, tol: float = 1e-3) -> bool:
+    try:
+        return len(a) == len(b) == 3 and all(abs(float(x) - float(y)) <= tol for x, y in zip(a, b, strict=True))
+    except (TypeError, ValueError):
+        return False
+
+
+def _fmt(v: Any) -> str:
+    try:
+        return "(" + ", ".join(f"{float(x):g}" for x in v) + ")"
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def position_refused(component: str, at: Any = None, rotate: Any = None) -> str:
+    """Why a position is refused and what to do instead: a joint, or the user's yes."""
+    where = f" at {_fmt(at)}" if at is not None else ""
+    return (f"{component}: a position{where} places only the grounded component; every other component is placed by "
+            "a joint. Join it by a face, frame or edge (add_joint, fasten, or place(target=...); joint_frames lists "
+            "where). If nothing can hold it yet, add it without a position and ask the user: "
+            "ask_position(component, at, rotate, why). Gusset shows them Allow / Use a joint; only after they "
+            "allow it does fix_position(component, at, rotate) hold it there (fixed=True, drawn with an anchor).")

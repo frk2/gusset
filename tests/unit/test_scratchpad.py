@@ -118,7 +118,8 @@ def test_a_proposal_follows_gussets_rules(setup):
     with pytest.raises(ScratchpadError, match=r"call 1 \(edit_part\).*edit_part takes name, .*find, replace"):
         pads.write(MAIN, "Wrong", proposals=[wrong])  # the agent learns the tool's own arguments
     joined = {"id": "B", "label": "Clamped cap", "calls": [*floating["calls"], {"tool": "add_joint", "args": {
-        "type": "rigid", "a": "knob", "b": "cap", "offset": [0, 0, 20], "join": {"kind": "clamped", "clamps": ["knob_set_screw"]}}}]}
+        "type": "rigid", "a": "knob/face/28@end", "b": "cap", "offset": [0, 0, 20],
+        "join": {"kind": "clamped", "clamps": ["knob_set_screw"]}}}]}
     out = pads.write(MAIN, "Cap", model="B", proposals=[joined])
     cap = out["proposals"][0]
     assert cap["parts"] == [{"name": "cap", "status": "added", "tag": cap["parts"][0]["tag"], "process": "printed",

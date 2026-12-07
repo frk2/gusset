@@ -223,6 +223,7 @@ component may be instanced several times, e.g. four screws). Provenance flows fr
 every instance and into the BOM. One component is grounded (fixed); every other one is placed by
 joints. Use the assembly tools; they edit assembly.py one statement at a time and re-solve:
   - add_component(source, name=None, count=1, ground=False): instances. The first is grounded.
+  - Never place by a position instead of a joint; if nothing can hold it, ask_position first (see the skill).
   - joint_frames(component): the component's named frames and faces with the frame each gives.
   - add_joint(type, a, b, ...), edit_joint, set_joint_value, remove, fasten, check_assembly, export_bom.
 Joints are build123d's five: rigid (0 DOF), revolute (1: angle about z, deg), linear (1: position along

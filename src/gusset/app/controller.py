@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import tempfile
 import threading
+import time
+import traceback
 from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
@@ -12,6 +14,7 @@ from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
+from ..activity import LOG
 from ..agent.control import ControlServer
 from ..kernel.client import KernelClient
 from ..scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key
@@ -31,8 +34,14 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "set_maker", "maker_stock", "maker_quote", "add_maker", "maker_page", "new_mock", "lock_mock", "mocks",
                "versions", "part_diff", "catalogs", "catalog_save", "catalog_remove", "set_material", "repair_options",
                "try_part", "step_faces", "set_part_geometry", "component_rebuild")
+TOOL_TARGETS = ("part", "name", "component", "joint", "instance", "task", "title", "query", "path", "maker")
 DISPATCHER = "dispatcher"  # the main agent's id: it answers and hands changes to task agents, never changes files
 ALIASES = {"history": "history_summary", "versions": "version_timeline"}
+
+
+def _took(t0: float) -> str:
+    dt = time.perf_counter() - t0
+    return f"{dt * 1000:.0f} ms" if dt < 1 else f"{dt:.1f} s"
 
 
 class _Job(QRunnable):
@@ -112,6 +121,8 @@ class AppController(QObject):
         self._main_thread = threading.current_thread()
         self.control = ControlServer(self.call_tool).start()
         self.jobDone.connect(lambda fn, result: fn(result))
+        # what the app is busy with, for the Status tab's top line (any thread: the log takes a lock, nothing else)
+        self.busyChanged.connect(lambda busy, what: LOG.set_now("app", what.rstrip("…") if busy else None))
 
     # --------------------------------------------------------------- project
     @property
@@ -459,7 +470,30 @@ class AppController(QObject):
     def call_tool(self, tool: str, args: dict[str, Any]) -> Any:
         """Entry point for the MCP server's calls (runs on the control server's thread). ``args["_agent"]`` names
         the caller: the dispatcher, or a task agent by its task's id (none: the newest open task, as before
-        there were task agents)."""
+        there were task agents). Each call is a row in the Status tab's log, with its error if it fails."""
+        agent = args.get("_agent") or None
+        agent = self.agent_alias.get(agent, agent) if agent else None
+        who = "main agent" if agent == DISPATCHER else (agent or "agent")
+        target = next((str(args[k]) for k in TOOL_TARGETS if isinstance(args.get(k), (str, int, float))), "")
+        what = f"{who}: {tool}" + (f" {target[:48]}" if target else "")
+        key = f"agent:{threading.get_ident()}"
+        LOG.set_now(key, what)
+        t0 = time.perf_counter()
+        try:
+            out = self._call_tool(tool, args)
+        except (ServiceError, TaskError, ScratchpadError) as exc:  # the agent's request refused: it is told why
+            LOG.warn("agent", f"{what} refused: {exc}")
+            raise
+        except Exception as exc:
+            LOG.error("agent", f"{what} failed: {type(exc).__name__}: {exc}", traceback.format_exc(limit=8))
+            raise
+        else:
+            LOG.info("agent", f"{what} ({_took(t0)})")
+            return out
+        finally:
+            LOG.set_now(key, None)
+
+    def _call_tool(self, tool: str, args: dict[str, Any]) -> Any:
         args = dict(args)
         agent = args.pop("_agent", None) or None
         agent = self.agent_alias.get(agent, agent) if agent else None  # a spare task agent: the task that took it

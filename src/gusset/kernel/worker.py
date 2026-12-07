@@ -10,7 +10,13 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import traceback
+from pathlib import Path
+
+from . import events
+
+QUIET_OPS = {"ping", "drop_overlay", "catalog_thumbnail", "seed"}  # a debug row: frequent and quick
 
 
 def _protocol_stream():
@@ -61,7 +67,7 @@ def handle(request: dict) -> dict:
     if op == "preview_import_repair":
         from ..processes.import_repairs import preview
 
-        return preview(**{k: v for k, v in request.items() if k not in {"op", "id"}})
+        return preview(**{k: v for k, v in request.items() if k not in {"op", "id", "log"}})
     if op == "catalog_thumbnail":
         from ..catalog.thumbnail import render_entry
 
@@ -94,8 +100,45 @@ def handle(request: dict) -> dict:
     raise ValueError(f"unknown op {op!r}")
 
 
+def describe(request: dict) -> str:
+    """A request in a few words, for the Status tab: the op and what it works on."""
+    op = str(request.get("op"))
+    if op == "build":
+        what = Path(str(request.get("overlay") or request.get("project") or "")).name
+        parts = request.get("parts")
+        if parts is not None:
+            what += f" ({', '.join(parts[:4])}{'…' if len(parts) > 4 else ''})" if parts else " (no parts)"
+        return f"build {what}"
+    for key in ("part", "path", "entry", "brep", "after", "project", "overlay"):
+        if request.get(key):
+            return f"{op} {Path(str(request[key])).name}"
+    return op
+
+
+def _run(request: dict) -> dict:
+    """``handle`` inside a step, with a row for its outcome (the app's Status tab)."""
+    op = request.get("op")
+    what = describe(request)
+    if "log" in request:
+        events.set_verbose(request["log"] == "debug")
+    quiet = op in QUIET_OPS
+    events.log("debug" if quiet else "info", f"{what}: started")
+    t0 = time.perf_counter()
+    with events.step(what):
+        try:
+            result = handle(request)
+        except Exception as exc:
+            events.log("error", f"{what} failed after {events.seconds(t0)}: {type(exc).__name__}: {exc}",
+                       traceback.format_exc(limit=8))
+            raise
+    events.log("debug" if quiet else "ok", f"{what} done in {events.seconds(t0)}")
+    return result
+
+
 def main() -> None:
     out = _protocol_stream()
+    events.attach(out)
+    events.install()
     # Import build123d once, up front, so the first build is not slower than the rest.
     import build123d  # noqa: F401
 
@@ -111,7 +154,7 @@ def main() -> None:
             if request.get("op") == "shutdown":
                 out.write(json.dumps({"id": rid, "ok": True, "result": {}}) + "\n")
                 break
-            response = {"id": rid, "ok": True, "result": handle(request)}
+            response = {"id": rid, "ok": True, "result": _run(request)}
         except Exception as exc:
             response = {
                 "id": rid,
@@ -119,7 +162,8 @@ def main() -> None:
                 "error": f"{type(exc).__name__}: {exc}",
                 "traceback": traceback.format_exc(limit=6),
             }
-        out.write(json.dumps(response) + "\n")
+        with events._lock:  # an event line from another thread never splits a response
+            out.write(json.dumps(response) + "\n")
 
 
 if __name__ == "__main__":

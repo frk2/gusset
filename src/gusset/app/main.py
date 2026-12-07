@@ -48,6 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     from .turns import next_turn
 
     install_stall_log(app)  # GUSSET_STALL_LOG: the UI thread's stalls, with its stack
+    from ..activity import install_logging
+
+    install_logging()  # Gusset's own warnings and errors: the Status tab's log
     window = MainWindow()
     window.show()
     from .heap import freeze_long_lived

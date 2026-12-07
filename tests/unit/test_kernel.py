@@ -169,3 +169,50 @@ def test_prune_keeps_the_newest_groups(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["b-1", "c-1"]
     prune(tmp_path, 5)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["b-1", "c-1"]
+
+
+def test_the_kernel_logs_each_step_and_error_to_the_status_log(kernel, demo_project):
+    """The worker's events reach the app's activity log (the Status tab): a row per part with its timing, the
+    failing part's error with its traceback, and nothing left running afterwards."""
+    from gusset.activity import LOG
+
+    p = demo_project / "parts" / "broken.py"
+    p.write_text(
+        "from build123d import *\nfrom gusset import made, Printed\n"
+        "PART = made(by='homegrown', process=Printed(material='PLA'))\nprint('about to fail')\n"
+        "result = Box(1, 1, 1) / 0\n"
+    )
+    seq = LOG.seq
+    kernel.build(demo_project, parts=["broken", "bracket"])
+    rows = LOG.since(seq)
+    text = [(e.level, e.source, e.message) for e in rows]
+    assert any(lv == "ok" and m.startswith("part bracket built in") and "SHEET" in m for lv, _, m in text), text
+    err = next(e for e in rows if e.level == "error" and "part broken failed" in e.message)
+    assert "TypeError" in err.message and "line 5" in err.detail
+    printed = next(e for e in rows if e.source == "part" and "broken printed" in e.message)
+    assert "about to fail" in printed.detail
+    assert any(lv == "ok" and m.startswith("build ") and " done in " in m for lv, _, m in text)
+    assert LOG.now() is None or not LOG.now()[0].startswith("build")
+
+
+def test_verbose_sends_build123ds_debug_records(kernel, demo_project):
+    from gusset.activity import LOG
+
+    p = demo_project / "parts" / "ctx.py"
+    p.write_text(
+        "from build123d import *\nfrom gusset import made, Printed\n"
+        "PART = made(by='homegrown', process=Printed(material='PLA'))\n"
+        "with BuildPart() as bp:\n    Box(1, 2, 3)\n"
+        "b = PART.builder()\nb.solid(bp.part)\nresult = b.part()\n"
+    )
+    seq = LOG.seq
+    kernel.build(demo_project, parts=["ctx"], components=False, assembly=False)
+    assert not [e for e in LOG.since(seq) if e.source == "build123d"]
+    kernel.verbose = True
+    try:
+        seq = LOG.seq
+        kernel.build(demo_project, parts=["ctx"], components=False, assembly=False)
+        rows = [e for e in LOG.since(seq) if e.source == "build123d"]
+        assert rows and any("BuildPart" in e.message for e in rows), [e.message for e in LOG.since(seq)]
+    finally:
+        kernel.verbose = False

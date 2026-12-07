@@ -361,6 +361,31 @@ the joint over its limits). A slider only poses the view: a joint shown away fro
 gets **Keep pose** (a shortcut: the agent sets the value in a task) and **Reset**. The **Joint axes**
 toggle is off when the app opens. Turn it on to draw each joint's axis or frame as a glyph.
 
+The last bottom tab, **Status** (`app/status_panel.py`), is a running log of what Gusset is doing and every error.
+Its top line says what runs now and for how long ("Build demo_bracket › part bracket: DFM rules · 1.4 s"), or Idle.
+Below it is one row per event: time, level (debug, info, ok, warn, error), source (app, kernel, occt, build123d,
+gmsh, part, agent) and message. The rows cover:
+
+- each kernel request, with its time;
+- each part, component and assembly solve inside a build: its time, process and maker, DFM or check counts, or
+  its error with the part file's traceback, and what the part printed;
+- the worker's console output, which is OCCT's and gmsh's messages;
+- Python warnings and log records in the worker (build123d's logger);
+- a worker that starts, times out or crashes;
+- each agent tool call (a refused call is a warning, a failure an error);
+- every error the app reports.
+
+Selecting a row shows its detail (a traceback, printed output, the worker's last lines) under the list. The level
+menu shows Info (the default), Errors and warnings, or Verbose. Verbose adds each step's phases and asks the
+kernel for build123d's debug records and every library's info records. Copy and Save… write out the rows shown,
+with their details. An error that arrives while another tab is in front is counted on the Status tab until the
+tab is opened, and the tab does not take focus. The log lives in memory only: the last 5,000 rows.
+
+Logging never makes the UI thread wait. `gusset.activity` is a lock-guarded deque that any thread appends to. The
+worker sends its events as JSON lines on the protocol stream beside the responses (`kernel/events.py`), and the
+client's reader threads add them. Its stderr (native output) gets the same treatment. The tab takes the new rows
+in one batch on a 200 ms timer into a table model, whose view paints only the rows on screen.
+
 - **Cosmetics** (`assembly/welds.py` in the kernel, `app/cosmetics.py` in the viewer, `data/welds.toml`).
   The viewer draws things that are not parts. These are only drawn. They are never part of a part's
   B-rep, DFM, mass, interference, BOM or STEP export, and a cosmetic that cannot be built is left out

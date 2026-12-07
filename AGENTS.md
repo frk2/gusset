@@ -108,7 +108,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   topology.py       selection references (component, topology, index, geometry)
   threads.py        cosmetic threads: each tapped hole's, turned thread's, screw's and nut's thread found in the
                     B-rep for the viewer to draw (kernel only)
-  kernel/           worker process (runner.py, worker.py) and its client
+  kernel/           worker process (runner.py, worker.py) and its client; events.py: the worker's activity events
+  activity.py       the activity log the Status tab shows (any thread appends; the tab drains it on a timer)
   service.py        project operations shared by the app and the MCP tools
   part_import.py    made STEP inspection and atomic multi-solid import (parts/<name>.py + .step)
   agent/            claude CLI driver, stream-json parser, prompts (the main agent's and the task agents'), MCP server
@@ -126,6 +127,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     (Qt WebEngine), the scratchpad's bar (scratchpad_view.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,
+                    the Status tab (status_panel.py: the activity log, what runs now, unseen errors on its tab),
                     theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere, each dark by default or light) and transitions (motion.py), Gusset's own settings (settings.py: `GUSSET_SETTINGS`, a scratch file in tests)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI

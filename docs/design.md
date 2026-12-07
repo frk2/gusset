@@ -28,7 +28,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Scratchpads | Every agent conversation has at most one **scratchpad**: a 3D model in the viewport with points of interest, which the agent explains in its own conversation with links that glide the camera there (an HTML page beside the model was tried and dropped as clutter). For research, proposals and comparisons that fit nowhere else. A proposal is the agent's own tool calls run on a scratch copy, held to Gusset's rules (process, maker, material, joined). Decided with Faraz on 2026-12-04; see "Scratchpads". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
-| Datums, dimensions, constraints | Design intent is drawn in the viewport at all times: **datums** (a part's `DATUMS`, a component's `[datums]`: a swing arm's pivot and axle axes) as cyan chain lines, dashed planes and crosses with name tags; **dimensions** and **constraints** (`ASSEMBLY.dimension`, `ASSEMBLY.constrain` in assembly.py) as drawing-style dimension lines and ∥ ⊥ ◎ ≡ badges, measured by the kernel on every solve. A target or constraint that no longer holds is an error (`assembly.constraint`) that blocks a task. The agent adds them (`add_dimension`, `add_constraint`, `component_frames(datums=)`) when it creates or imports a part, named for the part's intent once the user confirms it (three guesses), generic (axis_1) until then. Drawn by OCCT in the scene (not a Qt overlay), so render_view and report pictures match the screen. The user adds reference points, axes and planes with the toolbar's **Point**, **Axis** and **Plane**, each placed from a primary plane (Top, Front, Right, drawn small and dimmed at the origin); the view bar's **Reference** toggle shows or hides all reference geometry. The user adds dimensions too, with the **Dimension** tool: hover snaps to vertices, midpoints, centres and axes; a dimension is **driving** (a target every model change must keep) or **variable** (display only). Decided with Faraz on 2026-12-05 and 2026-12-06; see "Datums, dimensions and constraints", "Dimensions by hand" and "Reference geometry". |
+| Datums, dimensions, constraints | Design intent is drawn in the viewport at all times: **datums** (a part's `DATUMS`, a component's `[datums]`: a swing arm's pivot and axle axes) as cyan chain lines, dashed planes and crosses with name tags; **dimensions** and **constraints** (`ASSEMBLY.dimension`, `ASSEMBLY.constrain` in assembly.py) as drawing-style dimension lines and ∥ ⊥ ◎ ≡ badges, measured by the kernel on every solve. A target or constraint that no longer holds is an error (`assembly.constraint`) that blocks a task. The agent adds them (`add_dimension`, `add_constraint`, `component_frames(datums=)`) when it creates or imports a part, named for the part's intent once the user confirms it (three guesses), generic (axis_1) until then. Drawn by OCCT in the scene (not a Qt overlay), so render_view and report pictures match the screen. The user adds reference points, axes, planes and lines with the toolbar's **Point**, **Axis**, **Plane** and **Line**, each placed on a primary plane (Top, Front, Right, drawn small and dimmed at the origin) and left floating until driving dimensions place it (the kernel solves them on every change); the view bar's **Reference** toggle shows or hides all reference geometry. The user adds dimensions too, with the **Dimension** tool: hover snaps to vertices, midpoints, centres and axes; a dimension is **driving** (a target every model change must keep) or **variable** (display only). Decided with Faraz on 2026-12-05 and 2026-12-06; see "Datums, dimensions and constraints", "Dimensions by hand" and "Reference geometry". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
 | License | GPL-3.0-or-later (decided 2026-11-29 with the gmsh question): releases bundle gmsh (GPL-2.0-or-later) and carry their source. See `docs/licenses.md`. |
 
@@ -524,39 +524,67 @@ means a driving dimension is a locked target (not a solver that moves components
 
 ### Reference geometry
 
-The user adds the assembly's own **reference points, axes and planes** with the main toolbar's **Point**, **Axis**
-and **Plane** (also in Insert; `app/reference_tool.py`). Decided with Faraz on 2026-12-06 (Scratchpad mockup
-"Reference points, axes and planes"): reference geometry is the assembly's, in world coordinates, added directly
-(one undoable step, no agent, like a dimension), and always placed from a primary plane.
+The user adds the assembly's own **reference points, axes, planes and lines** with the main toolbar's **Point**,
+**Axis**, **Plane** and **Line** (also in Insert; `app/reference_tool.py`). Decided with Faraz on 2026-12-06
+(Scratchpad mockup "Reference points, axes and planes"): reference geometry is the assembly's, in world coordinates,
+added directly (one undoable step, no agent, like a dimension), and always placed on a primary plane. Changed with
+Faraz the same day (Scratchpad mockup "Floating references", all four answers A): a reference is never created at an
+offset and locked in place. Its plane holds it, the rest **floats**, and driving dimensions place it: the kernel
+solves them on every change.
 
 - **Primary planes.** Top (XY, normal +Z), Front (XZ, normal −Y: the front view looks along +Y) and Right (YZ,
   normal +X) are drawn at the origin, small (an eighth of the model's size, at least 10 mm half size) and dimmed,
   behind the parts, each with its name (`assembly/references.py`). The app's viewport draws them; `render_view` and
   `gusset.render` do not. `reference("top")` (`"ref:top"` in tools) names one in a dimension or constraint.
+- **What holds it.** A **point** lies on its plane (2 free: its position on it). An **axis** is square to the plane,
+  or lies in it starting along one of its axes (2 free either way: a position, or an offset and an angle). A
+  **plane** is parallel to it (1 free: its offset), or tilts about one of its axes (2 free: offset and angle). A
+  **line** is a segment on the plane (4 free: each end's position); a dimension on the line alone is its **length**,
+  and its `start`, `mid` and `end` are points a dimension can pick (`reference("line_1", "end")`,
+  `"ref:line_1/end"`).
 - **The tools.** Each starts with a primary plane: hovering one lights it (the snap colour), a click picks it (the
-  pick colour). Where the click meets it is the new point's or axis's position on it, `at = (u, v)` in the plane's
-  own axes (Top: X, Y; Front: X, Z; Right: Y, Z), in whole millimetres; another click on that plane moves it. The
-  **Reference bar** shows the plane and the values: a **point** its position and offset off the plane; an **axis**
-  its position, offset and direction (Normal, or Along one of the plane's axes); a **plane** its offset along the
-  normal and a tilt about one of the plane's axes. The viewport previews the result (dashed, in the datum colour)
-  from the same math the kernel uses. **Add** (or Enter) writes it; the tool stays on for the next one, and Esc or
-  the bar's ✕ ends it. One tool at a time with Dimension, Measure and Mark up.
-- **assembly.py.** Under `# reference geometry: points, axes and planes placed from the primary planes`, before
-  the dimensions: `ASSEMBLY.plane("plane_1", "front", offset=45)`, `ASSEMBLY.axis("axis_1", "top", at=(40, 10))`,
-  `ASSEMBLY.point("point_1", "right", at=(60, 32), offset=10)` (`along=`, `tilt=`, `about=` where not the default).
-  Names `point_1`, `axis_1`, `plane_1`; `top`, `front` and `right` are the primary planes'. A joint never uses one:
-  joints connect components only.
-- **Use.** Drawn like a datum, in world coordinates, with its name on a tag, and listed in the model tree's
-  DIMENSIONS section (REFERENCE · PLANE, where it is placed). The Dimension tool picks a reference axis or point
-  near the cursor and a reference or primary plane where the cursor is on no part (or any of them from the tree);
-  dimensions and constraints measure to them (`reference("plane_1")`). A right-click on its tag or row: **Rename…**
-  (its dimensions and constraints follow) and **Delete** (with what measures to it); a click on its tag or row
-  selects it (the pick colour) and the Delete key deletes it, as for a dimension. The agent has
-  `add_reference(name, kind, on, at, offset, along, tilt, about)`; the whole-task diff lists references added,
-  removed or moved.
+  pick colour). Where the click meets it is where the new point or axis starts, in whole millimetres (a line takes
+  two clicks, its ends; a plane starts a round distance off); another click on that plane moves it. The **Reference
+  bar** shows the plane, how it holds the reference (Square to / In the plane along X or Y for an axis; Parallel to /
+  Tilts about X or Y for a plane), **N DOF free: dimensions place it**, and the name. Nothing else is typed: no
+  position, offset or tilt. The viewport previews it (dashed, in the datum colour). **Add** (or Enter) writes it; the
+  tool stays on for the next one, and Esc or the bar's ✕ ends it. One tool at a time with Dimension, Measure and Mark
+  up.
+- **The solver** (`assembly/refsolve.py`, run by `assembly/annotations.py` before anything is measured). Each
+  reference's free values are unknowns that start where it was clicked (`near`); each driving dimension (a value) and
+  each constraint that touches a reference is an equation, built from `measure.py`'s math so the solver holds
+  exactly what the kernel measures (a relation that takes several degrees of freedom, such as a point on a point or
+  two parallel directions, as a vector). Damped Gauss–Newton with least-norm steps: a reference moves the least it
+  can, and what no dimension fixes stays where it started. Equations are added in the file's order; one that cannot
+  hold with those before it **over-defines** the reference: it is left out and is an `assembly.constraint` error, and
+  a tool call or Add that would write one is refused and undone. The Jacobian's null space gives each reference's
+  remaining degrees of freedom. A variable dimension never drives, and a dimension between parts stays a target the
+  model must keep: the solver only moves references, never a part. OCCT has no 3D constraint solver, and OCP cannot
+  pass Python equations to OCCT's `math_NewtonFunctionSetRoot` (its classes cannot be subclassed from Python), so
+  the solver is Gusset's own, in numpy (Q1 of "Floating references").
+- **Maintained.** Every solve re-solves the references, so when a part changes a reference follows it and its
+  dimensions keep holding.
+- **assembly.py.** Under `# reference geometry: points, axes, planes and lines placed from the primary planes`, before
+  the dimensions: `ASSEMBLY.point("point_1", "top", near=(40, 10))`, `ASSEMBLY.axis("axis_1", "top", near=(40, 10))`
+  (`along="x"` lies in the plane), `ASSEMBLY.plane("plane_1", "front", near=12)` (`about="x"`, `near=(12, 0)`, tilts),
+  `ASSEMBLY.line("line_1", "top", near=((0, 0), (60, 20)))`. `near` is only where it starts. A file written before
+  references floated (`at=`, `offset=`, `tilt=`) reads as the same start (Q4); a point's, axis's or line's `offset`
+  moves the plane that holds it. Names `point_1`, `axis_1`, `plane_1`, `line_1`; `top`, `front` and `right` are the
+  primary planes'. A joint never uses one: joints connect components only.
+- **Use.** Drawn like a datum, in world coordinates where the solver put it, dotted with its tag saying `· N DOF`
+  while it floats and in its own line style, `· fixed`, once dimensions fix it; listed in the model tree's DIMENSIONS
+  section (REFERENCE · KIND, how its plane holds it, `N DOF free` or `fixed by` its dimensions). The Dimension tool
+  picks a reference axis, line, a line's ends and middle, or a point near the cursor, and a reference or primary
+  plane where the cursor is on no part (or any of them from the tree); one line alone offers its length. A driving
+  dimension's value typed in the Dimension bar places the reference at Add; **Edit value…** on a dimension that places
+  a reference acts directly (the reference moves, no part changes, no agent). A right-click on its tag or row:
+  **Rename…** (its dimensions and constraints follow) and **Delete** (with what measures to it); a click on its tag
+  or row selects it (the pick colour) and the Delete key deletes it, as for a dimension. The agent has
+  `add_reference(name, kind, on, near, along, about)`; `list_assembly` says how many degrees of freedom each has left;
+  the whole-task diff lists references added, removed or moved.
 - **Reference** (the view bar, Ctrl+Shift+R, remembered) shows or hides all reference geometry: the parts' datums,
-  the assembly's points, axes and planes and the primary planes. **Dimensions** shows or hides dimensions and
-  constraints. Turning on Point, Axis or Plane turns Reference on.
+  the assembly's points, axes, planes and lines and the primary planes. **Dimensions** shows or hides dimensions and
+  constraints. Turning on Point, Axis, Plane or Line turns Reference on.
 
 `examples/swingarm` is a bent-tube swing arm with pivot, axle and centre-plane datums, a 420 ±0.5 mm
 pivot-to-axle dimension and the axle held parallel and coaxial; `examples/assembly_problems` fires

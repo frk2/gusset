@@ -131,7 +131,7 @@ def _subject(name: str | None, ai: dict[str, Any], bi: dict[str, Any]) -> dict[s
 def _annotation_key(kind: str, d: dict[str, Any]) -> tuple:
     """What the user set on a dimension, constraint or reference (not what it measures now)."""
     if kind == "reference":
-        return tuple(str(d.get(k)) for k in ("kind", "on", "at", "offset", "along", "tilt", "about"))
+        return tuple(str(d.get(k)) for k in ("kind", "on", "near", "offset", "along", "about"))
     if kind == "dimension":
         return d.get("kind"), tuple(d.get("refs") or ()), d.get("target"), d.get("tol")
     return d.get("kind"), tuple(d.get("refs") or ()), d.get("tol")

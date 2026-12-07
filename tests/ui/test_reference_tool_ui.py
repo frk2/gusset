@@ -1,7 +1,8 @@
-"""Point, Axis and Plane in the window: each starts by picking a primary plane (drawn at the origin, small and dimmed),
-the Reference bar takes the values while the viewport previews the result, and Add writes it into assembly.py as one
-undoable step. The Dimension tool measures to the new references; a reference's menu renames and removes it; the view
-bar's Reference toggle hides all reference geometry."""
+"""Point, Axis, Plane and Line in the window: each starts by picking a primary plane (drawn at the origin, small and
+dimmed); the new reference starts where it was clicked and floats, held only by its plane, and Add writes it into
+assembly.py as one undoable step. Driving dimensions from the Dimension tool then place it (the kernel solves them),
+a value edited on one moves it directly, one too many is refused, and it follows the model when a part changes. A
+reference's menu renames and removes it; the view bar's Reference toggle hides all reference geometry."""
 
 import shutil
 
@@ -27,6 +28,29 @@ def _refs(w):
     return {r["name"]: r for r in (w.assembly or {}).get("annotations", {}).get("references", [])}
 
 
+def _dims(w):
+    return {d["name"]: d for d in (w.assembly or {}).get("annotations", {}).get("dimensions", [])}
+
+
+def _zoom(w, qtbot, names, margin=25.0):
+    """Frame the named references (their origins and a line's ends) for a picture: the camera's centre on them and
+    its height across them."""
+    from OCP.gp import gp_Pnt, gp_Vec
+
+    pts = [p for name, r in _refs(w).items() if name in names for p in [r["origin"], *(r.get("ends") or [])]]
+    lo = [min(p[i] for p in pts) - margin for i in range(3)]
+    hi = [max(p[i] for p in pts) + margin for i in range(3)]
+    core = w.viewer.core
+    cam = core.view.Camera()
+    centre = gp_Pnt(*[(a + b) / 2 for a, b in zip(lo, hi, strict=True)])
+    shift = gp_Vec(cam.Center(), centre)
+    cam.SetEyeAndCenter(cam.Eye().Translated(shift), cam.Center().Translated(shift))
+    cam.SetScale(max(hi[i] - lo[i] for i in range(3)) * 2.2)
+    core.view.ZFitAll()
+    core.redraw()
+    qtbot.wait(200)
+
+
 def _text(root):
     return (root / "assembly.py").read_text(encoding="utf-8")
 
@@ -34,6 +58,35 @@ def _text(root):
 def _set(qtbot, edit, text):
     edit.selectAll()
     qtbot.keyClicks(edit, text)
+
+
+def _added(qtbot, w, tool):
+    """Add's callback clears the pick on the main thread; the reload that shows the new one can come before it."""
+    qtbot.waitUntil(lambda: tool.spec is None and "pick a primary plane" in w.reference_bar.label.text(),
+                    timeout=10000)
+
+
+def _dimension(qtbot, w, picks, value, name):
+    """The Dimension tool: pick ``picks`` (tree keys, or a target), type ``value`` as the driving value, Add."""
+    from gusset.app.reference_tool import reference_target, shown_references
+
+    core = w.viewer.core
+    for p in picks:
+        if isinstance(p, tuple):  # a line's end: (line, "start")
+            fr = dict(shown_references(core))[p[0]]
+            target = reference_target(p[0], fr, p[1])
+            core.snapper.pick(target)
+            w._on_dimension_pick(target)
+        else:
+            w._on_annotation_activated(p)
+    assert w.dimension_bar.add.isVisible(), w.dimension_bar.label.text()
+    assert w.dimension_bar.driving.isChecked()
+    _set(qtbot, w.dimension_bar.value, f"{value:g}")
+    _set(qtbot, w.dimension_bar.name, name)
+    w.dimension_bar.add.click()
+    qtbot.waitUntil(lambda: name in _dims(w) and _dims(w)[name].get("value") is not None, timeout=60000)
+    w.clear_dimension_picks()
+    return _dims(w)[name]
 
 
 @pytest.mark.pr_ui
@@ -55,110 +108,170 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     assert sorted(ann.drawn["primary"]) == ["front", "right", "top"]
     h = ann.primary_half
     assert 10 <= h < ann._scene_size() / 4
-    # Point, Axis and Plane on the main toolbar, after Undo and Redo
+    # Point, Axis, Plane and Line on the main toolbar, after Undo and Redo
     toolbar = w.findChild(QToolBar, "mainToolbar")
     order = [a.objectName() or a.text() for a in toolbar.actions()]
-    assert order.index("reference_point") < order.index("reference_axis") < order.index("reference_plane")
-    assert order.index("Redo") < order.index("reference_point") < order.index("markup")
+    assert (order.index("Redo") < order.index("reference_point") < order.index("reference_axis")
+            < order.index("reference_plane") < order.index("reference_line") < order.index("markup"))
     assert all(toolbar.widgetForAction(a).isVisible() for a in w.reference_actions.values())
 
-    # Plane: the bar says to pick a primary plane; hover lights it, a click picks it
+    # Plane: the bar says to pick a primary plane; hover lights it, a click picks it. No offset to type: it starts a
+    # round distance off, parallel, and floats along its normal
     w.reference_actions["plane"].trigger()
     assert tool.kind == "plane" and w.reference_bar.isVisible()
     assert "pick a primary plane" in w.reference_bar.label.text()
-    pt = w.viewer.point_to_widget("", (0.6 * h, 0, 0.6 * h))
+    pt = w.viewer.point_to_widget("", (0, 0.6 * h, 0.6 * h))
     w.viewer.hover_at(pt.x(), pt.y())
-    assert tool.hover == "front" and "hover:front" in tool.drawn
-    capture_window(w, w.viewer, evidence_dir / "reference-plane-hover.png")
+    assert tool.hover == "right" and "hover:right" in tool.drawn
     w.viewer.click_at(pt.x(), pt.y())
-    assert tool.spec["on"] == "front" and "pick:front" in tool.drawn and "preview:plane" in tool.drawn
-    assert "Plane on Front" in w.reference_bar.label.text()
-    assert w.reference_bar.name.text() == "plane_1" and w.reference_bar.tilt.isVisible()
-    _set(qtbot, w.reference_bar.offset, "45")
-    assert tool.spec["offset"] == 45.0
+    assert tool.spec["on"] == "right" and "pick:right" in tool.drawn and "preview:plane" in tool.drawn
+    bar = w.reference_bar
+    assert "Plane on Right" in bar.label.text() and "parallel to Right" in bar.label.text()
+    assert bar.direction["normal"].isChecked() and bar.direction["normal"].text() == "Parallel to Right"
+    assert "1 DOF free" in bar.dof.text() and bar.name.text() == "plane_1"
+    start = tool.spec["near"]
     capture_window(w, w.viewer, evidence_dir / "reference-plane-preview.png")
-    w.reference_bar.add.click()
+    bar.add.click()
     qtbot.waitUntil(lambda: "plane_1" in _refs(w), timeout=60000)
-    assert 'ASSEMBLY.plane("plane_1", "front", offset=45)' in _text(root)
-    assert _refs(w)["plane_1"]["origin"] == [0, -45, 0]
+    assert f'ASSEMBLY.plane("plane_1", "right", near={start:g})' in _text(root)
+    assert _refs(w)["plane_1"]["status"] == "free" and _refs(w)["plane_1"]["free"] == 1
     qtbot.waitUntil(lambda: "plane_1" in ann.drawn["references"], timeout=10000)
-    assert "REFERENCE" in w.tree.dimension_text("reference:plane_1")
-    # the tool stays on for the next one; Add's callback clears the pick on the main thread, and the reload that
-    # shows plane_1 can come before it
-    qtbot.waitUntil(lambda: tool.spec is None and "pick a primary plane" in w.reference_bar.label.text(),
-                    timeout=10000)
+    assert "1 DOF free" in w.tree.dimension_text("reference:plane_1")
+    _added(qtbot, w, tool)
     assert tool.kind == "plane"
 
-    # Axis: Plane turns off; the click's position on Top is where it passes, along the normal
+    # Axis: Plane turns off; it starts where the click is on Top, square to it
     w.reference_actions["axis"].trigger()
     assert tool.kind == "axis" and not w.reference_actions["plane"].isChecked()
     _world_click(w, (0.3 * h, 0.8 * h, 0))  # where nothing nearer (Front) covers Top in the iso view
     assert tool.spec["on"] == "top"
-    at = tool.spec["at"]
+    near = tool.spec["near"]
     # the click lands on a whole pixel (one is up to 1.5 mm on Top in this iso view) and rounds to whole millimetres
-    assert abs(at[0] - 0.3 * h) <= 2.5 and abs(at[1] - 0.8 * h) <= 2.5 and w.reference_bar.u.text() == f"{at[0]:g}"
-    assert w.reference_bar.direction["normal"].isChecked() and w.reference_bar.direction["y"].isVisible()
-    assert not w.reference_bar.direction["z"].isVisible()
-    _set(qtbot, w.reference_bar.u, "20")
-    _set(qtbot, w.reference_bar.v, "0")
-    capture_window(w, w.viewer, evidence_dir / "reference-axis-preview.png")
-    qtbot.keyClick(w.reference_bar.name, Qt.Key.Key_Return)
+    assert abs(near[0] - 0.3 * h) <= 2.5 and abs(near[1] - 0.8 * h) <= 2.5
+    assert bar.direction["normal"].isChecked() and bar.direction["y"].isVisible() and not bar.direction["z"].isVisible()
+    assert bar.direction["x"].text() == "In Top, along X" and "2 DOF free" in bar.dof.text()
+    qtbot.keyClick(bar.name, Qt.Key.Key_Return)
     qtbot.waitUntil(lambda: "axis_1" in _refs(w), timeout=60000)
-    assert 'ASSEMBLY.axis("axis_1", "top", at=(20, 0))' in _text(root)
+    assert f'ASSEMBLY.axis("axis_1", "top", near=({near[0]:g}, {near[1]:g}))' in _text(root)
 
-    # Esc while typing in the bar ends the tool too. The tool stays on after the Add (a second Axis press would turn
-    # it off): wait for Add's callback to clear the pick, then pick on Top again
-    qtbot.waitUntil(lambda: tool.spec is None and "pick a primary plane" in w.reference_bar.label.text(),
-                    timeout=10000)
+    # Esc while typing in the bar ends the tool too
+    _added(qtbot, w, tool)
     assert tool.kind == "axis" and w.reference_actions["axis"].isChecked()
     _world_click(w, (0.3 * h, 0.8 * h, 0))
-    assert tool.spec["on"] == "top" and w.reference_bar.offset.isVisible()
-    qtbot.keyClick(w.reference_bar.offset, Qt.Key.Key_Escape)
-    assert tool.kind is None and not w.reference_bar.isVisible() and not w.reference_actions["axis"].isChecked()
+    assert tool.spec["on"] == "top" and bar.name.isVisible()
+    qtbot.keyClick(bar.name, Qt.Key.Key_Escape)
+    assert tool.kind is None and not bar.isVisible() and not w.reference_actions["axis"].isChecked()
 
-    # Point on Right, off it by 10
+    # Point on Front
     w.reference_actions["point"].trigger()
-    _world_click(w, (0, 0.8 * h, 0.4 * h))
-    assert tool.spec["on"] == "right" and not w.reference_bar.tilt.isVisible()
-    _set(qtbot, w.reference_bar.offset, "10")
-    w.reference_bar.add.click()
+    _world_click(w, (0.5 * h, 0, 0.5 * h))
+    assert tool.spec["on"] == "front" and not any(b.isVisible() for b in bar.direction.values())
+    assert "2 DOF free" in bar.dof.text()
+    bar.add.click()
     qtbot.waitUntil(lambda: "point_1" in _refs(w), timeout=60000)
-    assert _refs(w)["point_1"]["origin"][0] == 10.0
-    capture_window(w, w.viewer, evidence_dir / "reference-all-three.png")
+    assert _refs(w)["point_1"]["free"] == 2
 
-    # Esc ends the tool
+    # Line on Top: two clicks, its ends
+    w.reference_actions["line"].trigger()
+    _world_click(w, (0.6 * h, 0.78 * h, 0))
+    assert tool.spec["on"] == "top" and tool.spec.get("pending")
+    assert "click its other end" in bar.label.text() and not bar.add.isVisible()
+    _world_click(w, (0.95 * h, 0.95 * h, 0))
+    assert not tool.spec.get("pending") and "4 DOF free" in bar.dof.text() and "preview:line" in tool.drawn
+    bar.add.click()
+    qtbot.waitUntil(lambda: "line_1" in _refs(w), timeout=60000)
+    assert 'ASSEMBLY.line("line_1", "top", near=((' in _text(root) and _refs(w)["line_1"]["free"] == 4
+    qtbot.waitUntil(lambda: "line_1" in ann.drawn["references"], timeout=10000)
     w.viewer.setFocus()
-    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
-    assert tool.kind is None and not w.reference_bar.isVisible() and not any(
-        a.isChecked() for a in w.reference_actions.values())
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)  # Esc ends the tool
+    assert tool.kind is None and not bar.isVisible() and not any(a.isChecked() for a in w.reference_actions.values())
+    every = ("plane_1", "axis_1", "point_1", "line_1")
+    _zoom(w, qtbot, every)
+    capture_window(w, w.viewer, evidence_dir / "reference-1-floating.png")
 
-    # the Dimension tool measures to them: a primary plane and a reference picked from the tree
+    # Dimensions place them: each driving dimension moves its reference, the least it can
     w.dimension_button.click()
-    assert tool.kind is None
-    w._on_annotation_activated("reference:plane_1")
-    w._on_annotation_activated("reference:axis_1")
-    assert "Distance" in w.dimension_bar.label.text() and "45 mm" in w.dimension_bar.label.text()
-    w.dimension_bar.variable.click()
+    d = _dimension(qtbot, w, ["reference:plane_1", "datum:swingarm/axle"], 25, "rear_gap")
+    assert d["status"] == "ok" and d["value"] == pytest.approx(25) and d["drives"] == ["plane_1"]
+    assert _refs(w)["plane_1"]["status"] == "fixed"
+    shots = {"axis_y": "reference-3-axis-placed.png", "point_z": "reference-4-point-placed.png"}
+    w.dimension_button.click()
+    _zoom(w, qtbot, every)
+    capture_window(w, w.viewer, evidence_dir / "reference-2-plane-placed.png")
+    w.dimension_button.click()
+    for name, picks, value in (("axis_x", ["reference:axis_1", "reference:right"], 40),
+                               ("axis_y", ["reference:axis_1", "reference:front"], 30),
+                               ("point_x", ["reference:point_1", "reference:right"], 60),
+                               ("point_z", ["reference:point_1", "reference:top"], 50),
+                               ("line_len", ["reference:line_1"], 80),
+                               ("line_x", [("line_1", "start"), "reference:right"], 20),
+                               ("line_y", [("line_1", "start"), "reference:front"], 60)):
+        d = _dimension(qtbot, w, picks, value, name)
+        assert d["status"] == "ok" and d["value"] == pytest.approx(value), d
+        if name in shots:
+            w.dimension_button.click()
+            _zoom(w, qtbot, every)
+            capture_window(w, w.viewer, evidence_dir / shots[name])
+            w.dimension_button.click()
+    assert _dims(w)["line_len"]["kind"] == "length"
+    refs = _refs(w)
+    assert refs["axis_1"]["origin"][:2] == pytest.approx([40, 30]) and refs["axis_1"]["status"] == "fixed"
+    assert refs["point_1"]["origin"] == pytest.approx([60, 0, 50]) and refs["point_1"]["status"] == "fixed"
+    assert refs["line_1"]["length"] == pytest.approx(80) and refs["line_1"]["free"] == 1
+    # the line's last freedom, its angle: square to Front
+    d = _dimension(qtbot, w, ["reference:line_1", "reference:front"], 90, "line_angle")
+    assert _refs(w)["line_1"]["status"] == "fixed" and _refs(w)["line_1"]["ends"][1][0] == pytest.approx(20)
+    assert "fixed by" in w.tree.dimension_text("reference:line_1")
+    w.dimension_button.click()
+    _zoom(w, qtbot, every)
+    capture_window(w, w.viewer, evidence_dir / "reference-5-line-placed.png")
+
+    # one more on a fixed reference over-defines it: refused, and nothing is written
+    w.dimension_button.click()
+    w._on_annotation_activated("reference:point_1")
+    w._on_annotation_activated("reference:right")
+    _set(qtbot, w.dimension_bar.value, "10")
+    _set(qtbot, w.dimension_bar.name, "point_again")
     w.dimension_bar.add.click()
-    qtbot.waitUntil(lambda: "distance_1" in {d["name"] for d in w.assembly["annotations"]["dimensions"]},
-                    timeout=60000)
-    assert 'ASSEMBLY.dimension("distance_1", reference("plane_1"), reference("axis_1"))' in _text(root)
+    qtbot.waitUntil(lambda: "over-defines point_1" in w.statusBar().currentMessage(), timeout=60000)
+    assert "point_again" not in _text(root)
+    w.clear_dimension_picks()
     w.dimension_button.click()
 
-    # a reference's tag opens its menu: Rename (its dimension follows) and Remove
+    # Edit value on a dimension that places a reference acts directly (no agent): the axis moves
+    menu = w.annotation_menu("dimension:axis_x", None)
+    assert "Edit value…" in [a.text() for a in menu.actions()]
+    assert w.edit_dimension_value("axis_x", 70.0)
+    qtbot.waitUntil(lambda: _refs(w)["axis_1"]["origin"][0] == pytest.approx(70), timeout=60000)
+    assert 'ASSEMBLY.dimension("axis_x", reference("axis_1"), reference("right"), value=70)' in _text(root)
+
+    # the model changes (the axle hole 30 mm nearer the pivot): the plane follows, the dimension still holds
+    x0 = _refs(w)["plane_1"]["origin"][0]
+    _zoom(w, qtbot, ["plane_1"], margin=90.0)
+    capture_window(w, w.viewer, evidence_dir / "reference-6-before-model-change.png")
+    service = w.controller.service
+    w.controller.run_async(service.edit_part, "swingarm", find="373.8, 200, 30", replace="373.8, 200, 60",
+                           busy="Editing the part…")
+    qtbot.waitUntil(lambda: abs(_refs(w)["plane_1"]["origin"][0] - x0) > 1, timeout=120000)
+    assert abs(_refs(w)["plane_1"]["origin"][0] - x0) == pytest.approx(30)
+    assert _dims(w)["rear_gap"]["status"] == "ok" and _dims(w)["rear_gap"]["value"] == pytest.approx(25)
+    qtbot.wait(300)
+    capture_window(w, w.viewer, evidence_dir / "reference-7-after-model-change.png")
+
+    # a reference's tag opens its menu: Rename (its dimensions follow) and Remove
     menu = w.annotation_menu("reference:point_1", None)
     assert [a.text() for a in menu.actions()] == ["Rename…", "Delete"]
-    w.rename_annotation("plane_1", "front_offset")
-    qtbot.waitUntil(lambda: "front_offset" in _refs(w), timeout=60000)
-    assert 'reference("front_offset")' in _text(root)
+    w.rename_annotation("plane_1", "rear_plane")
+    qtbot.waitUntil(lambda: "rear_plane" in _refs(w), timeout=60000)
+    assert 'reference("rear_plane")' in _text(root)
 
-    # its tree row (or tag) selects it, drawn in the pick colour; Delete deletes it, one undoable step
+    # its tree row (or tag) selects it, drawn in the pick colour; Delete deletes it with what measures to it
     w._on_annotation_activated("reference:point_1")
     assert w.viewer.selected_annotation == "reference:point_1" and ann.selected == "reference:point_1"
     w.viewer.setFocus()
     qtbot.keyClick(w.viewer, Qt.Key.Key_Delete)
     qtbot.waitUntil(lambda: "point_1" not in _refs(w), timeout=60000)
-    assert "point_1" not in _text(root)
+    assert "point_1" not in _text(root) and "point_x" not in _text(root)
     w.act_undo.trigger()
     qtbot.waitUntil(lambda: "point_1" in _refs(w), timeout=60000)
 
@@ -166,7 +279,6 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     w.references_button.click()
     assert not ann.drawn["references"] and not ann.drawn["primary"] and not ann.drawn["datums"]
     assert settings.value("view/references", type=bool) is False
-    capture_window(w, w.viewer, evidence_dir / "reference-hidden.png")
     w.references_button.click()
     assert ann.drawn["references"] and ann.drawn["primary"]
     # turning a tool on shows them again

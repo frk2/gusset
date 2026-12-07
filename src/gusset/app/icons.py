@@ -21,6 +21,7 @@ _GLYPHS = {
     "point": "M10 12a2 2 0 1 0 4 0 2 2 0 0 0-4 0z M12 3v5 M12 16v5 M3 12h5 M16 12h5",
     "axis": "M3 21l4-4 M9.5 14.5l1-1 M13 11l4-4 M19.5 4.5l1-1 M15 3.5h5.5V9",
     "plane": "M2.5 17.5L7.5 6.5h14l-5 11z M7 12h9",
+    "line": "M4 19L20 5 M2.5 17.5l3 3 M18.5 3.5l3 3",
     "versions": "M4 8h14 M14 4l4 4-4 4 M20 16H6 M10 12l-4 4 4 4",
     "components": "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
     "import": "M13 3H6v6 M6 16v5h12V8l-5-5v5h5 M2 13h11 M10 10l3 3-3 3",

@@ -1,8 +1,9 @@
 """Datums, dimensions and constraints: measured at the solved pose. Runs in the kernel worker.
 
-A **reference** is the assembly's own point, axis or plane (``ASSEMBLY.point/axis/plane``, placed from a primary
-plane: ``references.py``); ``reference("top")`` names a primary plane. Its anchors are in world coordinates
-(instance ``""``).
+A **reference** is the assembly's own point, axis, plane or line (``ASSEMBLY.point/axis/plane/line``, placed on a
+primary plane and floating: ``references.py``); ``reference("top")`` names a primary plane. Before anything is
+measured, the solver (``refsolve.py``) moves the references so every driving dimension and constraint on them holds
+(``solve_references``). Their anchors are in world coordinates (instance ``""``).
 
 A **datum** is a named axis, plane or point of a component (``DATUMS`` in a part file, ``[datums]`` in a
 component.toml): a swing arm's pivot axis, a hub's axle axis, a mounting face. It is a joint frame too.
@@ -31,7 +32,7 @@ from OCP.TopoDS import TopoDS
 from . import pose
 from .frames import FrameError, find, ref_frame
 from .measure import MeasureError as _Fail
-from .measure import _add, _cross, _dot, _line_angle, _mul, _unit, angle, distance, relation
+from .measure import _add, _cross, _dot, _line_angle, _mul, _sub, _unit, angle, distance, relation
 from .model import Assembly, Constraint, Dimension, Ref
 
 RULE = "assembly.constraint"
@@ -132,29 +133,175 @@ def element(ref: Ref, sources: dict[str, Any], asm: Assembly, placements: dict[s
 
 
 def _reference_element(ref: Ref, asm: Assembly) -> Element:
-    """The assembly's own point, axis or plane, or a primary plane: in world coordinates (its anchors carry the
-    instance ``""``, the world)."""
+    """The assembly's own point, axis, plane or line where the solver put it, or a primary plane: in world
+    coordinates (its anchors carry the instance ``""``, the world). A line is measured as the axis through it; a
+    point of it (``reference("line_1", "end")``) as a point."""
     from OCP.gp import gp_Trsf
 
+    fr = reference_frame(ref, asm)
+    if isinstance(ref.at, str):
+        from .references import end_point
+
+        return Element(ref, "point", end_point(fr, ref.at), fr["z"], gp_Trsf())
+    el = Element(ref, "axis" if fr["kind"] == "line" else fr["kind"], fr["origin"], fr["z"], gp_Trsf())
+    el.line = fr if fr["kind"] == "line" else None
+    return el
+
+
+def reference_frame(ref: Ref, asm: Assembly) -> dict[str, Any]:
     from .references import PRIMARY, primary_frame
 
     found = asm.references.get(ref.name or "")
     if found is not None:
-        fr = found.frame()
+        fr = (getattr(asm, "solved_references", None) or {}).get(found.name) or found.frame()
     elif ref.name in PRIMARY:
         fr = primary_frame(ref.name)
     else:
         names = ", ".join([*PRIMARY, *sorted(asm.references)])
         raise _Fail(f"the assembly has no reference {ref.name!r} (its references: {names})")
-    return Element(ref, fr["kind"], fr["origin"], fr["z"], gp_Trsf())
+    if isinstance(ref.at, str) and fr["kind"] != "line":
+        raise _Fail(f"{ref.name} is a {fr['kind']}: only a line has a {ref.at}")
+    return fr
 
 
-def references(asm: Assembly) -> list[dict[str, Any]]:
-    """The assembly's reference points, axes and planes in world coordinates, as the viewer draws them."""
+# --------------------------------------------------------------------------- the floating references
+def _floating(ref: Any, asm: Assembly) -> str | None:
+    """The name of the assembly's reference this ref moves with, or None (a part, a primary plane)."""
+    if isinstance(ref, Ref) and ref.kind == "reference" and ref.name in asm.references:
+        return ref.name
+    return None
+
+
+def _simple(ref: Ref, fr: dict[str, Any]):
+    from .measure import Simple
+    from .references import end_point
+
+    if isinstance(ref.at, str):
+        return Simple("point", end_point(fr, ref.at), fr["z"], ref.label())
+    return Simple("axis" if fr["kind"] == "line" else fr["kind"], fr["origin"], fr["z"], ref.label())
+
+
+def _residual(kind: str, refs: tuple[Any, ...], fixed: dict[int, Any], asm: Assembly, target: float | None,
+              tol: dict[str, float], constraint: bool):
+    """The equation's residuals at the references' frames: what measure_dimension or check_constraint would find,
+    less the target (mm or degrees)."""
+
+    def els(frames):
+        out = []
+        for i, r in enumerate(refs):
+            name = _floating(r, asm)
+            out.append(_simple(r, frames[name]) if name else fixed[i])
+        return out
+
+    def residual(frames):
+        e = els(frames)
+        if constraint:
+            exact = _held(kind, e[0], e[1])
+            if exact is not None:
+                return exact
+            deg, mm, _ = relation(kind, e[0], e[1], tol["parallel"])
+            return [v for v in (deg, mm) if v is not None]
+        if kind == "length":
+            fr = frames[_floating(refs[0], asm)]
+            return [fr["length"] - target]
+        if kind == "angle":
+            exact = _held("parallel" if abs(target) < 1e-9 or abs(target - 180) < 1e-9 else "perpendicular"
+                          if abs(target - 90) < 1e-9 else "", e[0], e[1])
+            return exact if exact is not None else [angle(e[0], e[1]) - target]
+        if abs(target) < 1e-9:
+            exact = _held("coincident", e[0], e[1])
+            if exact is not None:
+                return exact
+        return [distance(e[0], e[1], tol["parallel"])[0] - target]
+
+    return residual
+
+
+def _held(kind: str, a, b) -> list[float] | None:
+    """A relation as smooth residuals, zero where it holds: vectors where it takes more than one degree of freedom
+    (a point on a point takes three, two parallel directions two), so the solver counts what is left right.
+    None where ``relation``'s own numbers do."""
+    da, db = a.d, b.d
+    if kind == "parallel" and "point" not in (a.kind, b.kind):
+        return _cross(da, db) if a.kind == b.kind else [_dot(da, db)]
+    if kind == "perpendicular" and "point" not in (a.kind, b.kind):
+        return [_dot(da, db)] if a.kind == b.kind else _cross(da, db)
+    if kind == "coaxial" and a.kind == "axis" and b.kind in ("axis", "point"):
+        off = _sub(b.p, _foot(b.p, a))
+        return off if b.kind == "point" else _cross(da, db) + off
+    if kind != "coincident":
+        return None
+    if a.kind == "plane" and b.kind != "plane":
+        a, b = b, a
+    if a.kind == "point" and b.kind == "point":
+        return _sub(a.p, b.p)
+    if b.kind == "point" and a.kind == "axis":
+        a, b = b, a
+    if a.kind == "point":
+        return _sub(a.p, _foot(a.p, b)) if b.kind == "axis" else [_dot(_sub(a.p, b.p), b.d)]
+    if a.kind == "axis" and b.kind == "axis":
+        return _cross(da, db) + _sub(b.p, _foot(b.p, a))
+    if a.kind == "plane" and b.kind == "plane":
+        return _cross(da, db) + [_dot(_sub(b.p, a.p), da)]
+    return [_dot(a.d, b.d), _dot(_sub(a.p, b.p), b.d)]  # an axis in a plane
+
+
+def _foot(p, line) -> list[float]:
+    return _add(line.p, _mul(line.d, _dot(_sub(p, line.p), line.d)))
+
+
+def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[str, Any],
+                     tol: dict[str, float]) -> dict[str, Any]:
+    """Move the references so the driving dimensions and constraints on them hold (``refsolve``); keeps their
+    frames on ``asm.solved_references`` for everything measured after. Returns, per reference, its free and total
+    degrees of freedom, and the equations that conflict or cannot be measured."""
+    from .references import place, start
+    from .refsolve import Equation, Unknown, solve
+
+    unknowns = [Unknown(r.name, start(r.spec), lambda x, spec=r.spec: place(spec, x)) for r in asm.references.values()]
+    items: list[tuple[int, str, Any]] = [(d.line or 0, "dimension", d) for d in asm.dimensions.values()]
+    items += [(c.line or 0, "constraint", c) for c in asm.constraints.values()]
+    equations = []
+    for _line, what, item in sorted(items, key=lambda t: t[0]):
+        refs = tuple(item.refs) if what == "dimension" else (item.a, item.b)
+        if item.error or (what == "dimension" and (item.value is None or item.kind in ("diameter", "radius"))):
+            continue
+        names = tuple(sorted({n for n in (_floating(r, asm) for r in refs) if n}))
+        if not names:
+            continue
+        try:
+            fixed = {i: element(r, sources, asm, placements) for i, r in enumerate(refs) if not _floating(r, asm)}
+        except _Fail:
+            continue  # measured as an error after
+        equations.append(Equation(f"{what}:{item.name}", names, _residual(
+            item.kind, refs, fixed, asm, item.value if what == "dimension" else None, tol, what == "constraint")))
+    result = solve(unknowns, equations)
+    asm.solved_references = result.frames
+    drives: dict[str, list[str]] = {}
+    for eq in equations:
+        if eq.key in result.held:
+            for n in eq.names:
+                drives.setdefault(n, []).append(eq.key.split(":", 1)[1])
+    return {"free": result.free, "values": result.values, "conflicts": result.conflicts, "errors": result.errors,
+            "drives": drives, "equations": {eq.key: list(eq.names) for eq in equations}}
+
+
+def references(asm: Assembly, solved: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The assembly's reference points, axes, planes and lines in world coordinates where the solver put them, as
+    the viewer draws them, with the degrees of freedom each has left (``free``: 0 is fixed)."""
+    from .references import free as total
+
+    solved = solved or {}
     out = []
     for r in asm.references.values():
-        fr = r.frame()
-        out.append({**r.to_dict(), "origin": fr["origin"], "z": fr["z"], "x": fr["x"]})
+        fr = reference_frame(Ref("", "reference", name=r.name), asm)
+        left = (solved.get("free") or {}).get(r.name, total(r.spec))
+        item = {**r.to_dict(), "origin": fr["origin"], "z": fr["z"], "x": fr["x"], "dof": total(r.spec),
+                "free": left, "status": "fixed" if left == 0 else "free",
+                "driven_by": (solved.get("drives") or {}).get(r.name, [])}
+        if fr["kind"] == "line":
+            item.update(ends=fr["ends"], length=fr["length"])
+        out.append(item)
     return out
 
 
@@ -191,7 +338,14 @@ def measure_dimension(dim: Dimension, sources, asm, placements, tol: dict[str, f
         return out
     try:
         els = [element(r, sources, asm, placements) for r in dim.refs]
-        if dim.kind in ("diameter", "radius"):
+        if dim.kind == "length":
+            line = getattr(els[0], "line", None)
+            if line is None:
+                raise _Fail(f"{els[0].label} is not a reference line: a length is of a line")
+            value = line["length"]
+            out["anchors"] = [els[0].anchor(line["ends"][0]), els[0].anchor(line["ends"][1])]
+            out["along_instance"] = ""
+        elif dim.kind in ("diameter", "radius"):
             e = els[0]
             if e.radius is None or e.kind != "axis":
                 raise _Fail(f"{e.label} is not round: a {dim.kind} needs a cylindrical, conical or spherical face, or "
@@ -278,6 +432,7 @@ def measure(asm: Assembly, sources: dict[str, Any],
             placements: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Every datum of a placed component, dimension and constraint, and the ``assembly.constraint`` findings."""
     tol = tolerances()
+    solved = solve_references(asm, sources, placements, tol)
     datums = []
     for name in placements:
         inst = asm.instances.get(name)
@@ -288,6 +443,15 @@ def measure(asm: Assembly, sources: dict[str, Any],
                                "origin": fr["origin"], "z": fr["z"], "x": fr.get("x")})
     dims = [measure_dimension(d, sources, asm, placements, tol) for d in asm.dimensions.values()]
     cons = [check_constraint(c, sources, asm, placements, tol) for c in asm.constraints.values()]
+    for what, table in (("dimension", dims), ("constraint", cons)):
+        for x in table:
+            key = f"{what}:{x['name']}"
+            moves = solved["equations"].get(key)
+            if moves:
+                x["drives"] = moves  # the references it places (Edit value acts directly: no part changes)
+            if key in solved["conflicts"] and x["status"] != "error":
+                x.update(status="error", error=f"{what} {x['name']!r} over-defines {', '.join(moves or [])}: "
+                                               f"{solved['conflicts'][key]}")
     findings: list[dict[str, Any]] = []
     for d in dims:
         comps = sorted({a[0] for a in d.get("anchors", []) if a[0]}
@@ -309,7 +473,7 @@ def measure(asm: Assembly, sources: dict[str, Any],
                 "error", f"constraint {c['name']!r}: {c['refs'][0]} and {c['refs'][1]} are not {c['kind']} "
                 f"(off by {_off_text(c['off'])}; holds within {c['tol']['mm']:g} mm and {c['tol']['deg']:g}°)",
                 constraint=c["name"], components=comps, measured=c["off"]))
-    refs = references(asm)
+    refs = references(asm, solved)
     held = sum(1 for x in dims + cons if x["status"] in ("ok", "reference"))
     if dims or cons:
         findings.append(_finding("info", f"{held} of {len(dims) + len(cons)} dimensions and constraints hold"

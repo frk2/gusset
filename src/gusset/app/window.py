@@ -972,18 +972,29 @@ class MainWindow(QMainWindow):
         self.controller.run_async(service.remove, name, busy=f"Deleting {name}…", on_done=done)
 
     def edit_dimension_value(self, name: str, value: float | None = None) -> bool:
-        """A driving dimension's new value is a shortcut: the agent sets it and changes the model so it holds, in a
-        task the user reviews."""
+        """A driving dimension's new value. On one that places the assembly's reference geometry (its ``drives``),
+        it acts directly: the reference moves, no part changes. Otherwise it is a shortcut: the agent sets it and
+        changes the model so it holds, in a task the user reviews."""
         d = self._annotation("dimensions", name)
         if d is None:
             return False
         unit = "°" if d.get("unit") == "deg" else " mm"
+        direct = bool(d.get("drives"))
         if value is None:
-            value, ok = QInputDialog.getDouble(self, f"Edit {name}", f"{name} ({unit.strip()}): the agent changes the "
-                                               "model so it holds", float(d.get("target", d.get("value", 0.0))),
-                                               -1e6, 1e6, 4)
+            what = (f"{', '.join(d['drives'])} moves so it holds" if direct else
+                    "the agent changes the model so it holds")
+            value, ok = QInputDialog.getDouble(self, f"Edit {name}", f"{name} ({unit.strip()}): {what}",
+                                               float(d.get("target", d.get("value", 0.0))), -1e6, 1e6, 4)
             if not ok:
                 return False
+        if direct:
+            service = self.controller.service
+            if service is None:
+                return False
+            self.controller.run_async(service.set_dimension, name, value, busy=f"Setting {name}…",
+                                      on_done=lambda _out: self.statusBar().showMessage(
+                                          f"{name} = {value:g}{unit}: {', '.join(d['drives'])} moved", 8000))
+            return True
         return self.send_shortcut(f"Set {name} to {value:g}{unit}: change the model so it holds", "set_dimension",
                                   {"name": name, "value": value}, "dimension")
 
@@ -1003,10 +1014,15 @@ class MainWindow(QMainWindow):
         from a primary plane (app/reference_tool.py)."""
         bar.addSeparator()
         self.reference_actions: dict[str, QAction] = {}
-        tips = {"point": "Add a reference point: pick a primary plane where it goes, then its position and offset",
-                "axis": "Add a reference axis: pick a primary plane where it passes, then its direction",
-                "plane": "Add a reference plane: pick a primary plane, then its offset and tilt"}
-        for kind in ("point", "axis", "plane"):
+        tips = {"point": "Add a reference point: click on a primary plane where it starts; it floats on the plane "
+                         "until dimensions place it",
+                "axis": "Add a reference axis: click on a primary plane where it starts, square to it or in it; "
+                        "dimensions place it",
+                "plane": "Add a reference plane: pick a primary plane; it floats parallel to it (or tilting) until "
+                         "dimensions place it",
+                "line": "Add a reference line: click its two ends on a primary plane; dimensions place it and set "
+                        "its length"}
+        for kind in ("point", "axis", "plane", "line"):
             act = QAction(action_icon(kind), kind.capitalize(), self, checkable=True)
             act.setObjectName(f"reference_{kind}")
             act.setToolTip(tips[kind] + " (Esc ends)")
@@ -1052,9 +1068,6 @@ class MainWindow(QMainWindow):
         """A primary plane picked (or a new position on it): the bar shows its values; the viewport previews it."""
         self.reference_bar.show_for(spec, self._annotation_names())
         self._on_reference_edited(self.reference_bar.values() or spec, self.reference_bar.name.text().strip())
-        if spec["kind"] == "plane":
-            self.reference_bar.offset.setFocus()
-            self.reference_bar.offset.selectAll()
 
     def _on_reference_edited(self, spec: dict[str, Any], name: str) -> None:
         core = self.viewer.core
@@ -1074,7 +1087,9 @@ class MainWindow(QMainWindow):
             return
 
         def done(out: dict[str, Any]) -> None:
-            self.statusBar().showMessage(f"Added {kind} {name} on the {spec['on']} plane", 8000)
+            free = (out.get("reference") or {}).get("free")
+            self.statusBar().showMessage(f"Added {kind} {name} on the {spec['on']} plane, floating ({free} DOF free): "
+                                         "add dimensions to place it", 8000)
             if self.reference_kind:
                 core = self.viewer.core
                 if core is not None:
@@ -1085,9 +1100,8 @@ class MainWindow(QMainWindow):
                 if focus is None or not focus.isVisible() or self.reference_bar.isAncestorOf(focus):
                     self.viewer.setFocus()  # Add is hidden again: Esc and the next pick go to the viewport
 
-        self.controller.run_async(service.add_reference, name, kind, spec["on"], at=spec.get("at"),
-                                  offset=spec.get("offset", 0.0), along=spec.get("along"),
-                                  tilt=spec.get("tilt", 0.0), about=spec.get("about"),
+        self.controller.run_async(service.add_reference, name, kind, spec["on"], near=spec.get("near"),
+                                  along=spec.get("along"), about=spec.get("about"),
                                   busy=f"Adding {kind} {name}…", on_done=done)
 
     # ---------------------------------------------------------------- project

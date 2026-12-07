@@ -38,7 +38,8 @@ ASSEMBLY_HINT = (
     "  ASSEMBLY.plane(\"plane_1\", \"front\", near=45)    ASSEMBLY.axis(\"axis_1\", \"top\", near=(40, 10))\n"
     "  ASSEMBLY.point(\"point_1\", \"top\", near=(5, 5))    ASSEMBLY.line(\"line_1\", \"top\", near=((0, 0), (60, 0)))\n"
     "Dimensions and constraints measure to it with reference(\"plane_1\") (\"ref:plane_1\" in tools; "
-    "\"ref:top\" a primary plane; reference(\"line_1\", \"end\") a line's end)."
+    "\"ref:top\" a primary plane, \"ref:origin\" the origin; reference(\"line_1\", \"end\") a line's end). They need "
+    "no part: in a project with none, add_reference and add_dimension create assembly.py."
 )
 
 
@@ -137,7 +138,7 @@ class AssemblyToolsMixin:
                                   "\"inst/datum/<name>\", \"inst/face/<n>\", \"inst/edge/<n>\", \"inst/vertex/<n>\", "
                                   "\"inst/edge/<n>/mid\" (a point on an edge: start, mid, end or center) or "
                                   "\"ref:<name>\" (the assembly's reference point, axis or plane; ref:top, ref:front, "
-                                  "ref:right the primary planes)")
+                                  "ref:right the primary planes, ref:origin the origin)")
         if not isinstance(ref, dict):
             raise self._error(f"{what} must be a component reference, got {type(ref).__name__}. Joints connect "
                               "components only.")
@@ -196,16 +197,17 @@ class AssemblyToolsMixin:
 
     def _reference_ref(self, name: Any, what: str, at: Any = None) -> dict[str, Any]:
         """A ref to the assembly's own reference point, axis, plane or line (``at``: a line's start, mid or end), or
-        a primary plane: for dimensions and constraints only (joints connect components)."""
-        from .references import ENDS, PRIMARY
+        a built-in one (a primary plane, the origin): for dimensions and constraints only (joints connect components).
+        A project with no assembly.py yet has only the built-in ones."""
+        from .references import BUILTIN, ENDS
 
         if not what.startswith("ref"):
             raise self._error(f"{what}: {name!r} is a reference point, axis, plane or line of the assembly; joints "
                               "connect components only")
-        refs = (self._solved().get("annotations") or {}).get("references") or []
+        refs = (self._solved().get("annotations") or {}).get("references") or [] if self.has_assembly() else []
         known = {r["name"]: r for r in refs}
-        if name not in PRIMARY and name not in known:
-            names = ", ".join(f"ref:{n}" for n in [*PRIMARY, *sorted(known)])
+        if name not in BUILTIN and name not in known:
+            names = ", ".join(f"ref:{n}" for n in [*BUILTIN, *sorted(known)])
             raise self._error(f"{what}: the assembly has no reference {name!r}; its references: {names}")
         out = {"instance": "", "kind": "reference", "name": name}
         if at is not None:
@@ -863,10 +865,11 @@ class AssemblyToolsMixin:
                 new = src.rename(text, name, new_name)
             except src.SourceError as exc:
                 raise self._error(str(exc)) from exc
-            from .references import PRIMARY
+            from .references import BUILTIN
 
-            if new_name in PRIMARY and src.find(text, name).kind == "reference":
-                raise self._error(f"{new_name!r} is a primary plane's name; choose another")
+            if new_name in BUILTIN and src.find(text, name).kind == "reference":
+                raise self._error(f"{new_name!r} is a built-in reference's name (the primary planes and the origin); "
+                                  "choose another")
             self._write(new, f"rename {name} to {new_name}")
             stmt = src.find(new, new_name)
             table = ("references" if stmt.kind == "reference" else "dimensions" if stmt.method == "dimension"
@@ -882,21 +885,21 @@ class AssemblyToolsMixin:
         tilting ``about`` one of its axes), a line (a segment) on it. ``near`` is only where it starts; the driving
         dimensions and constraints on it place it (the kernel solves them on every change). It never changes a part;
         dimensions and constraints measure to it as ``ref:<name>`` (a line's ends ``ref:<name>/start``, ``/mid``,
-        ``/end``)."""
-        from .references import PRIMARY
+        ``/end``). A project with no assembly.py yet (no part added) gets one: references and dimensions start before
+        any part."""
+        from .references import BUILTIN
 
         with self._lock:
-            if name in PRIMARY:
-                raise self._error(f"{name!r} is a primary plane's name; choose another")
+            if name in BUILTIN:
+                raise self._error(f"{name!r} is a built-in reference's name (the primary planes and the origin); "
+                                  "choose another")
             try:
                 line = src.reference_code(name, kind, on, near, along, about)
             except src.SourceError as exc:
                 raise self._error(str(exc)) from exc
             if not NAME_RE.match(name or ""):
                 raise self._error(f"invalid name {name!r}: lowercase letters, digits and _, starting with a letter")
-            if not self.has_assembly():
-                raise self._error("the project has no assembly.py yet: add_component(part) adds the part first")
-            text = self._source_text()
+            text = self._source_text()  # a new assembly.py when the project has none yet
             stmt = src.find(text, name)
             if stmt is not None and stmt.kind != "reference":
                 raise self._error(f"the name {name!r} is already used in assembly.py by {stmt.method}")
@@ -909,9 +912,7 @@ class AssemblyToolsMixin:
     def _annotation_text(self, name: str, line: str) -> str:
         if not NAME_RE.match(name or ""):
             raise self._error(f"invalid name {name!r}: lowercase letters, digits and _, starting with a letter")
-        if not self.has_assembly():
-            raise self._error("the project has no assembly.py yet: add_component(part) adds the part first")
-        text = self._source_text()
+        text = self._source_text()  # a new assembly.py when the project has none yet: its built-in references
         stmt = src.find(text, name)
         if stmt is not None and stmt.kind != "annotation":
             raise self._error(f"the name {name!r} is already used in assembly.py by {stmt.method}")

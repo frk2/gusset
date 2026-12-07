@@ -182,10 +182,11 @@ that must hold.
   `near` is only where it starts, never where it is held: then add a driving dimension for each number it must
   keep (`add_dimension("d", "ref:point_1", "arm/face/3", value=20)`). A dimension that over-defines it is refused.
   `list_assembly` says how many degrees of freedom each has left. Dimensions and constraints measure to them as
-  `"ref:plane_1"` (`"ref:top"` is a primary plane; a line's ends `"ref:line_1/start"`, `/mid`, `/end`; a line
-  alone, `add_dimension("len", "ref:line_1", value=60)`, is its length). The user adds them with the toolbar's Point,
-  Axis, Plane and Line. Use one for a target that belongs to no part (a floor height, a centre line); a part's own
-  elements stay its datums.
+  `"ref:plane_1"` (`"ref:top"` is a primary plane, `"ref:origin"` the origin; a line's ends `"ref:line_1/start"`,
+  `/mid`, `/end`; a line alone, `add_dimension("len", "ref:line_1", value=60)`, is its length). The user adds them
+  with the toolbar's Point, Axis, Plane and Line. Use one for a target that belongs to no part (a floor height, a
+  centre line); a part's own elements stay its datums. They need no part: in an empty project, references and
+  dimensions come first (the layout a part is then built to), and `add_reference` creates assembly.py.
 
 When you **create a part**, add its functional datums to `DATUMS` as you write it. When you **import a STEP**
 (made parts, a rebuild, a bought component you were asked to rebuild), find them from its geometry (`step_faces`:

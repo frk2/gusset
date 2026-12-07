@@ -28,7 +28,7 @@ from OCP.TCollection import TCollection_ExtendedString
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget
 
-from ..assembly.references import AXES, PRIMARY, GeometryError, check, end_point, free, in_plane, place
+from ..assembly.references import AXES, BUILTIN, PRIMARY, GeometryError, check, end_point, free, in_plane, place
 from .annotations import COLORS, _color, _compound, _pnt, label_font
 from .theme import ACCENT, ACCENT_TINT, MUTE, ON_ACCENT
 
@@ -133,8 +133,8 @@ def reference_target(name: str, fr: dict[str, Any], at: str | None = None) -> di
 
 
 def shown_references(core) -> list[tuple[str, dict[str, Any]]]:
-    """The reference geometry the viewport draws now, as (name, world frame): the assembly's own, then the primary
-    planes (while drawn)."""
+    """The reference geometry the viewport draws now, as (name, world frame): the assembly's own, then the built-in
+    ones, the primary planes and the origin (while drawn)."""
     ann = core.annotations
     if not ann.references_visible:
         return []
@@ -142,7 +142,7 @@ def shown_references(core) -> list[tuple[str, dict[str, Any]]]:
     if ann.primary_planes:
         from ..assembly.references import primary_frame
 
-        out += [(on, primary_frame(on)) for on in PRIMARY]
+        out += [(on, primary_frame(on)) for on in BUILTIN]
     return out
 
 

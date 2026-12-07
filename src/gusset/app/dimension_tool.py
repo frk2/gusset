@@ -167,9 +167,9 @@ def describe(target: dict[str, Any]) -> str:
     comp = target["component"]
     marker = target.get("marker")
     if target["topology"] == "reference":
-        from ..assembly.references import PRIMARY, label
+        from ..assembly.references import BUILTIN, label
 
-        return label(target["name"], target.get("at")) + ("" if target["name"] in PRIMARY else " (reference)")
+        return label(target["name"], target.get("at")) + ("" if target["name"] in BUILTIN else " (reference)")
     if target["topology"] == "datum":
         return f"{comp} · {target['name']} (datum)"
     if marker == "axis":

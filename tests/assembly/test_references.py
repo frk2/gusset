@@ -9,7 +9,17 @@ import pytest
 from gusset.assembly import model
 from gusset.assembly import source as src
 from gusset.assembly.annotations import references, solve_references, tolerances
-from gusset.assembly.references import PRIMARY, GeometryError, check, frame, free, place, start
+from gusset.assembly.references import (
+    BUILTIN,
+    PRIMARY,
+    GeometryError,
+    check,
+    frame,
+    free,
+    place,
+    primary_frame,
+    start,
+)
 from tests.conftest import REPO
 
 SWINGARM = REPO / "examples" / "swingarm"
@@ -37,6 +47,11 @@ def test_primary_planes():
     assert frame("plane", "top")["z"] == [0, 0, 1]
     assert frame("plane", "front")["z"] == [0, -1, 0]  # the front view looks along +Y
     assert frame("plane", "right")["z"] == [1, 0, 0]
+
+
+def test_the_origin_is_a_built_in_point():
+    assert primary_frame("origin") == {"kind": "point", "origin": [0, 0, 0], "z": [0, 0, 1], "x": [1, 0, 0]}
+    assert BUILTIN == ("top", "front", "right", "origin")
 
 
 def test_where_each_kind_starts_and_its_freedom():
@@ -164,12 +179,15 @@ def test_model_references():
     assert [r.kind for r in asm.references.values()] == ["plane", "axis", "point", "line"]
     with pytest.raises(model.AssemblyError, match="already used"):
         asm.plane("a", "top")
-    with pytest.raises(model.AssemblyError, match="primary plane"):
+    with pytest.raises(model.AssemblyError, match="built-in reference"):
         asm.plane("top", "front")
+    with pytest.raises(model.AssemblyError, match="built-in reference"):
+        asm.point("origin", "top")
     with pytest.raises(model.AssemblyError, match="point of a line"):
         model.reference("edge_line", "corner")
     d = asm.dimension("height", model.reference("floor"), model.frame("a", "axis"))
     assert d.error is None and d.refs[0].label() == "floor" and model.reference("top").label() == "Top plane"
+    assert model.reference("origin").label() == "Origin"
     assert model.reference("edge_line", "end").label() == "edge_line end"
     assert "a length is of a reference line" in asm.dimension("bad", model.reference("mark"), kind="length").error
     j = asm.rigid("held", model.reference("floor"), model.origin("a"))
@@ -281,3 +299,47 @@ def test_task_diff_lists_references():
     out = _annotation_changes(before, after, {}, {})
     assert out[0]["kind"] == "reference" and out[0]["change"] == "added" and out[0]["point"] == [0, 0, -50]
     assert "floor" in out[0]["text"] and out[0]["instances"] == []
+
+
+def test_references_and_dimensions_in_an_empty_project(tmp_path, kernel):
+    """A new project (no part, no assembly.py): the first reference creates assembly.py, and dimensions measure from
+    the origin and the primary planes; nothing asks for a part first."""
+    from gusset.service import ProjectService, ServiceError
+
+    root = tmp_path / "empty"
+    (root / "parts").mkdir(parents=True)
+    (root / "components").mkdir()
+    (root / "gusset.toml").write_text('[project]\nname = "empty"\nunits = "mm"\n', encoding="utf-8")
+    s = ProjectService(root, kernel)
+    s.regen()
+    assert s.assembly is None and not (root / "assembly.py").exists()
+    with pytest.raises(ServiceError, match="built-in reference"):
+        s.add_reference("origin", "point", "top")
+    out = s.add_reference("point_1", "point", "top", near=[10, 5])
+    assert (root / "assembly.py").is_file() and out["reference"]["free"] == 2
+    assert s.assembly["ok"] and s.assembly["instances"] == []
+    s.add_reference("line_1", "line", "front", near=[[0, 0], [30, 0]])
+    d = s.add_dimension("from_origin", "ref:point_1", "ref:origin", value=25)["dimension"]
+    assert d["status"] == "ok" and d["value"] == pytest.approx(25)
+    s.add_dimension("x", "ref:point_1", "ref:right", value=15)
+    refs = {r["name"]: r for r in s.assembly["annotations"]["references"]}
+    assert refs["point_1"]["origin"] == pytest.approx([15, 20, 0]) and refs["point_1"]["status"] == "fixed"
+    assert 'reference("origin")' in (root / "assembly.py").read_text(encoding="utf-8")
+    c = s.add_constraint("flat", "parallel", "ref:line_1", "ref:top")["constraint"]
+    assert c["status"] == "ok"
+    with pytest.raises(ServiceError, match="ref:origin"):
+        s.add_dimension("bad", "ref:nowhere", "ref:origin")
+    s.history.undo()  # one step each; the first undo takes the constraint away
+    assert "flat" not in (root / "assembly.py").read_text(encoding="utf-8")
+
+
+def test_an_empty_project_dimension_before_any_reference(tmp_path, kernel):
+    """A dimension between built-in references alone also creates assembly.py."""
+    from gusset.service import ProjectService
+
+    root = tmp_path / "empty2"
+    root.mkdir()
+    (root / "gusset.toml").write_text('[project]\nname = "empty2"\nunits = "mm"\n', encoding="utf-8")
+    s = ProjectService(root, kernel)
+    d = s.add_dimension("check", "ref:origin", "ref:top")["dimension"]
+    assert d["value"] == pytest.approx(0) and (root / "assembly.py").is_file()

@@ -149,15 +149,15 @@ def _reference_element(ref: Ref, asm: Assembly) -> Element:
 
 
 def reference_frame(ref: Ref, asm: Assembly) -> dict[str, Any]:
-    from .references import PRIMARY, primary_frame
+    from .references import BUILTIN, primary_frame
 
     found = asm.references.get(ref.name or "")
     if found is not None:
         fr = (getattr(asm, "solved_references", None) or {}).get(found.name) or found.frame()
-    elif ref.name in PRIMARY:
+    elif ref.name in BUILTIN:
         fr = primary_frame(ref.name)
     else:
-        names = ", ".join([*PRIMARY, *sorted(asm.references)])
+        names = ", ".join([*BUILTIN, *sorted(asm.references)])
         raise _Fail(f"the assembly has no reference {ref.name!r} (its references: {names})")
     if isinstance(ref.at, str) and fr["kind"] != "line":
         raise _Fail(f"{ref.name} is a {fr['kind']}: only a line has a {ref.at}")

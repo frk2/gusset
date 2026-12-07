@@ -40,6 +40,7 @@ def test_task_diff_lists_full_notes_and_bubbles_every_hole(qtbot, demo_project, 
                for b in review_buttons(w.agent).values())
     capture_window(w, w.viewer, evidence_dir / "numbered-notes-card.png")
     qtbot.mouseClick(review_buttons(w.agent)["taskdiff"], Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.diff is not None and w.viewer.core.diff_spec is not None, timeout=60000)
     capture_window(w, w.viewer, evidence_dir / "numbered-notes-diff.png")
     body = w.viewer.core.diff_spec["bodies"][0]
     assert sorted((p["label"], p["text"]) for p in body["pins"]) == [
@@ -82,6 +83,7 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     w.task_action("show", "T-1")
     qtbot.waitUntil(lambda: "taskdiff" in review_buttons(w.tasks_panel.detail), timeout=5000)
     qtbot.mouseClick(review_buttons(w.tasks_panel.detail)["taskdiff"], Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.diff is not None and w.viewer.core.diff_spec is not None, timeout=60000)
     core = w.viewer.core
     assert w.diff is not None and w.diff["scope"] == "task" and w.diff["task"] == "T-1"
     assert w.controller.previewing  # an open task: the rest is its staged project
@@ -105,7 +107,7 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     assert not w.diff_bar.mode_buttons["side"].isVisible()  # side by side is for one part
     assert w.findChild(QWidget, "diffSide") is None
     assert w.findChild(QWidget, "diffScope_part") is None
-    assert "Diff T-1</b> rev 1 · 2 parts, 2 in assembly" in w.diff_bar.title.text()
+    assert w.diff.get("scratch") and "T-1 · proposed" in w.diff_bar.title.text()  # an open task: its scratchpad
     overlay = evidence_dir / "task-diff-viewer-overlay.png"
     capture_window(w, w.viewer, overlay)
     w.flip_diff()

@@ -414,8 +414,9 @@ its own staged copy of the project and its own conversation, which the user revi
   an unrelated change, and say when it touches the same parts as an open task.
 - A question: answer it yourself in a few lines with the read-only tools (list_project, read_part, dfm,
   materials, makers, compare_makers, list_assembly, check_assembly, catalog_search, render_view, get_task).
-- When you wrote a scratchpad this turn (the gusset:gusset-scratchpad skill), your final reply explains it with
-  links to its views, even when you also start a task.
+- To point at something in the project (research, a question about a part), write your scratchpad (the
+  gusset:gusset-scratchpad skill): Show me's on the project, with notes and dimensions Gusset measures. Your final
+  reply explains it with links to its Show me's, even when you also start a task. Anything to stage is a task.
 - Keep replies short: the agent panel is narrow (about 50 characters). No Markdown tables.
 """
 

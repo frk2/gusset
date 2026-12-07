@@ -70,7 +70,8 @@ def test_clicking_a_result_highlights_its_faces(qtbot, violations_project, fake_
     assert [ref for ref, _ in core.highlights] == [r["id"] for r in finding["refs"]]
     assert len(core.highlights) == 3  # the hole and the bend's two cylinders
     assert w.controller.selection == []  # the selection colour would hide the highlight
-    assert "3 face(s)/edge(s) highlighted" in w.statusBar().currentMessage()
+    assert w.statusBar().currentMessage().startswith("sheet.hole_to_bend")  # its Show me: rule and message
+    assert core.show_me_state["keep"] == ["sheet_bends"] and core.show_me_state["faded"]
     core.fit_to(["sheet_bends"])
     capture_window(w, w.viewer, evidence_dir / "ui-dfm-highlight.png")
     # a machined finding with edges
@@ -101,7 +102,7 @@ def test_clicking_a_result_highlights_its_faces(qtbot, violations_project, fake_
     capture_window(w, w.viewer, evidence_dir / "ui-dfm-highlight-cast.png")
     # a regeneration clears stale highlights
     w.viewer.set_items(w.scene_items)
-    assert core.highlights == []
+    assert core.highlights == [] and core.show_me_state is None
 
 
 def test_flat_pattern_toggle(qtbot, demo_project, fake_cli, evidence_dir):

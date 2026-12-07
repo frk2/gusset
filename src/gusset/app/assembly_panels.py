@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from ..assembly.model import JOIN_KINDS
 from ..assembly.suggest import JOINT_CHOICES
 from .panels import ERROR_COLOR, MUTE, SEVERITY_STYLE, joint_sides_text, joint_value_text
+from .showme import PILL_ROW, SHOW_ME_COLUMN, add_show_me
 from .theme import ACCENT, ACCENT_TINT, BORDER_SOFT, OK, ON_ACCENT, SURFACE_ALT, WARN
 
 CHECK_RULES = [
@@ -62,14 +63,16 @@ class AssemblyPanel(QWidget):
         layout.addWidget(self.header)
         self.findings = QTreeWidget()
         self.findings.setObjectName("assemblyFindings")
-        self.findings.setColumnCount(3)
-        self.findings.setHeaderLabels(["Check", "Result", "Measured"])
+        self.findings.setColumnCount(4)
+        self.findings.setHeaderLabels([*["Check", "Result", "Measured"], ""])
         self.findings.setRootIsDecorated(False)
         self.findings.setUniformRowHeights(True)
         self.findings.setColumnWidth(0, 230)
         self.findings.header().setStretchLastSection(False)
         self.findings.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.findings.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.findings.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.findings.setColumnWidth(3, SHOW_ME_COLUMN)
         self.findings.itemClicked.connect(self._on_clicked)
         self.findings.itemActivated.connect(self._on_clicked)
         layout.addWidget(self.findings, 1)
@@ -118,7 +121,10 @@ class AssemblyPanel(QWidget):
             row.setForeground(0, QBrush(QColor(color)))
             row.setToolTip(1, f["message"])
             row.setData(0, Qt.ItemDataRole.UserRole, len(self.rows))
+            row.setSizeHint(3, PILL_ROW)  # every row as tall as a pill: the table's rows are one height
             self.findings.addTopLevelItem(row)
+            if f.get("refs") or f.get("joint") or f["rule"] == "assembly.dof":
+                add_show_me(self.findings, row, lambda f=f: self.findingActivated.emit(f))
             self.rows.append(f)
         fired = {f["rule"] for f in asm["findings"] if f["severity"] in ("error", "warning")}
         waiting = set(pending.get("rules") or ())

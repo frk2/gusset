@@ -95,8 +95,8 @@ class AppController(QObject):
         self.project_service: ProjectService | None = None
         self.tasks: TaskManager | None = None
         self.scratchpads: Scratchpads | None = None
-        # the model a shown scratchpad puts in the viewport ("project", "task:T-n" or "scratch:<agent>/<id>"); None:
-        # the viewport shows the previewed task or the project, as without a scratchpad
+        # the model a shown scratchpad puts in the viewport ("project" for the main agent's, "task:T-n"); None: the
+        # viewport shows the previewed task or the project, as without a scratchpad
         self.scratch_source: str | None = None
         self.preview_id: str | None = None  # the open task whose sandbox the viewport and the UI's edits are on
         # the task whose sandbox is being built to be shown: the viewport shows its first look (its checks still
@@ -162,7 +162,6 @@ class AppController(QObject):
         tasks.renderer = lambda jobs: self.run_on_main(lambda: self._render_report(jobs), timeout=600.0)
         self.tasks = tasks
         pads = Scratchpads(service, base=lambda agent: tasks.current(agent) if agent != MAIN else service)
-        pads.sandbox_listeners.append(self._wire_proposal)
         pads.listeners.append(self._on_scratchpad)
         self.scratchpads = pads
         self.scratch_source = None
@@ -179,16 +178,8 @@ class AppController(QObject):
             self.turn_selection.get(getattr(sandbox, "task_id", "") or "", []))
 
     def _on_scratchpad(self, agent: str, record: dict[str, Any] | None) -> None:
-        """A scratchpad was written or released: forget the builds of proposals it no longer has, tell the window."""
-        keep = {f"scratch:{agent}/{p['id']}" for p in (record or {}).get("proposals") or []}
-        for key in [k for k in list(self._last_event) if k.startswith(f"scratch:{agent}/") and k not in keep]:
-            self._last_event.pop(key, None)
+        """A scratchpad was written or released: tell the window."""
         self._report(self.scratchpadChanged, agent, record)
-
-    def _wire_proposal(self, agent: str, pid: str, sandbox: ProjectService) -> None:
-        source = f"scratch:{agent}/{pid}"
-        sandbox.listeners.append(lambda ev: self._on_results(ev, source))
-        sandbox.bridge_listeners.append(self._on_bridge)
 
     def set_auto_apply(self, on: bool) -> None:
         self.auto_apply = bool(on)
@@ -255,7 +246,7 @@ class AppController(QObject):
         return f"task:{shown}" if shown else "project"
 
     def show_source(self, source: str | None) -> bool:
-        """Show a scratchpad's model in the viewport (``project``, ``task:T-n`` or ``scratch:<agent>/<id>``), or the
+        """Show a scratchpad's model in the viewport (``project`` or ``task:T-n``), or the
         previewed task or project again (None). False when that model has not built yet (it shows when it does)."""
         self.scratch_source = source or None
         event = self._last_event.get(self.shown_source)
@@ -384,26 +375,19 @@ class AppController(QObject):
                                    "agent for a new task.")
             tasks.sandbox(owner)  # built once here if the task was restored from a previous session
         try:
-            return pads.write(owner, args.get("title") or "", args.get("model"),
-                              args.get("views"), args.get("proposals"))
+            return pads.write(owner, args.get("title") or "", args.get("views"))
         except ScratchpadError as exc:
             raise ServiceError(str(exc)) from exc
 
-    def scratchpad_source(self, agent: str, model: str) -> str:
-        """The builds a scratchpad's model shows (``show_source``): the project's, a task's staged model or a
-        proposal's scratch copy (rebuilt from its calls after a restart; this can take a while)."""
-        if model == "project" or self.tasks is None or self.scratchpads is None:
-            return "project"
-        if model == "staged":
-            if not self.tasks.is_open(agent):
-                return "project"
-            self.tasks.sandbox(agent)
-            return f"task:{agent}"
+    def scratch_spec(self, owner: str) -> dict[str, Any] | None:
+        """What a scratchpad shows (on the pool: a live comparison asks the kernel for each part's diff): a task's
+        staged changes as a whole-task diff, None for the main agent's (the project) or a task with nothing staged."""
+        if owner == MAIN or self.tasks is None or not self.tasks.is_open(owner):
+            return None
         try:
-            self.scratchpads.proposal_service(agent, model)
-        except ScratchpadError as exc:
+            return self.tasks.scratch_spec(owner)
+        except TaskError as exc:
             raise ServiceError(str(exc)) from exc
-        return f"scratch:{agent}/{model}"
 
     @staticmethod
     def _task_line(task: dict[str, Any]) -> dict[str, Any]:

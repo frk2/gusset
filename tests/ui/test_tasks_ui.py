@@ -59,7 +59,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent), timeout=5000)
     buttons = review_buttons(w.agent)
     # Approve and Diff are on the review bar pinned over the conversation; the card keeps Reject and Preview
-    assert [b.text() for b in review_buttons(w.agent.review_bar).values()] == ["Approve", "Diff"]
+    assert [b.text() for b in review_buttons(w.agent.review_bar).values()] == ["Approve", "Scratchpad"]
     assert [b.text() for b in sorted(review_buttons(w.agent.transcript).values(), key=lambda b: (b.y(), b.x()))] == [
         "Reject", "Preview"]
     assert "Proposed · rev 1" in w.agent.review_status.text()

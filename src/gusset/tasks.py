@@ -459,6 +459,7 @@ class TaskManager:
         self.active: set[str] = set()  # tasks whose agent's turn is running
         self.pending_markup: dict[str, Any] | None = None  # marks sent before any task opened
         self._lock = threading.RLock()
+        self._scratch: dict[str, tuple[str, dict[str, Any]]] = {}  # a task's live scratchpad spec, by fingerprint
         self._project_lock = threading.RLock()  # taken after _lock, never before it
         self._sandboxes: dict[str, Any] = {}
         self._open: list[str] = []  # open tasks, oldest first
@@ -776,53 +777,10 @@ class TaskManager:
             task["proposal_draft"] = {"title": title, "summary": summary, "changes": notes}
             task["draft_pending"] = True
             self._save(task)  # also retain a refused attempt's notes for the end-of-turn fallback
-            touched = what_changed(files)
-            touched_all = {**touched["parts"], **touched["components"]}
-            names = sorted(n for n, s in {**touched["parts"], **touched["components"]}.items() if s != "deleted")
-            built = {}
-            if names:
-                parts = [n for n in names if n in touched["parts"]]
-                sb.regen(parts, components=[n for n in names if n in touched["components"]] or None)
-                built = dict(sb.results)
-            main = self.service
-            errors = added_errors(touched, main.results, built, main.assembly, sb.assembly)
-            entries = []
-            rev = len(task["revisions"]) + 1
-            for kind, group in (("part", touched["parts"]), ("component", touched["components"])):
-                for name, status in sorted(group.items()):
-                    mine = [c for c in notes if c.get("part") == name]
-                    entry = {"name": name, "kind": kind, "status": status,
-                             "before": snapshot(main.results.get(name)) if status != "added" else None,
-                             "after": snapshot(built.get(name)) if status != "deleted" else None,
-                             "changes": [{k: c[k] for k in ("what", "why", "mark", "where") if c.get(k)}
-                                         for c in mine]}
-                    # Keep a new part's build too, even though there is no prior geometry to compare.
-                    entry["diff"] = self._diff_part(task["id"], rev, name,
-                                                    main.results.get(name) if status != "added" else None,
-                                                    built.get(name) if status != "deleted" else None, mine,
-                                                    addition=status == "added")
-                    entries.append(entry)
-            unexplained, no_change = self._number(entries, notes)
-            names_known = {e["name"] for e in entries}
-            after_asm = sb.assembly
-            asm_changes = self._assembly_changes(task["id"], rev, main, sb, {**touched["parts"],
-                                                                                **touched["components"]})
-            asm_names = {n for c in asm_changes for n in (c["name"], *c["instances"])}
-            asm_notes = [c for c in notes if c.get("what") and (
-                c.get("part") in ("assembly", "project") or (c.get("part") not in names_known
-                                                             and c.get("part") in asm_names))]
-            first = 1 + sum(len(e["changes"]) for e in entries)
-            numbered = number_changes(asm_changes, asm_notes, first)
-            if asm_notes:
-                unexplained += [{"part": "assembly", "text": c["text"], "group": c["id"]} for c in asm_changes
-                                if c["pin"] == "?"]
-            unmatched = [c for c in notes if c.get("part") and c["part"] not in names_known
-                         and c["part"] not in ("assembly", "project") and not any(c is a for a in asm_notes)]
-            explain_by_name(entries, numbered, {**scene_of(main.assembly), **scene_of(after_asm)})
-            undescribed = ([e["name"] for e in entries if not e["changes"] and not e.get("explained_by")]
-                           if notes or not auto else [])
-            if asm_changes and not asm_notes and (notes or not auto):
-                undescribed.append("assembly")
+            c = self._compare(task, sb, files, makers, notes, len(task["revisions"]) + 1, title=title,
+                              summary=summary, auto=auto, last=last)
+            revision, built, errors = c["revision"], c["built"], c["errors"]
+            entries, asm_changes, numbered = c["entries"], c["asm_changes"], c["numbered"]
             if not auto and not errors:
                 missing = unexplained_parts(entries, asm_changes, numbered)
                 if missing:
@@ -831,39 +789,6 @@ class TaskManager:
                         "needs a note, and one that is added or removed needs a short why. "
                         + "; ".join(missing) + ". Add the notes to changes ({\"part\": <its name, or \"assembly\" "
                         "naming the instance or joint>, \"what\": ..., \"why\": ...}) and call propose_task again.")
-            marks_open = []
-            feedback = (last or {}).get("feedback") or task.get("request_markup")
-            if feedback:
-                used = {str(c.get("mark", "")).upper() for c in notes if c.get("mark")}
-                marks_open = [m["label"] for m in feedback.get("marks", []) if m["label"].upper() not in used]
-            assemblies = {"before": main.assembly, "after": after_asm}
-            scene = {side: scene_of(asm) for side, asm in assemblies.items()}
-            weld_instances = {n for c in asm_changes for n in c["instances"]}
-            weld_instances.update(n for instances in scene.values() for n, i in instances.items()
-                                  if i["source"] in touched_all)
-            revision = {
-                "rev": rev, "when": _now(), "title": (title or task["title"]).strip()[:120],
-                "summary": summary.strip() or ("The agent staged these changes but did not describe them."
-                                                if auto and not notes else ""), "files": files, "parts": entries,
-                "assembly": {"changed": touched["assembly"],
-                             "before": assembly_snapshot(main.assembly),
-                             "after": assembly_snapshot(after_asm),
-                             "changes": asm_changes,
-                             "notes": [{k: c[k] for k in ("n", "what", "why", "mark", "changes") if c.get(k)}
-                                       for c in numbered]},
-                "scene": scene,
-                "welds": {side: capture_welds(asm, self.task_dir(tid), affected=weld_instances)
-                          for side, asm in assemblies.items()},
-                "other": touched["other"],
-                "makers": [maker_summary(mid, t) for mid, t in makers.items()],
-                "assembly_notes": [c["what"] for c in asm_notes],
-                "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open,
-                           "unexplained": unexplained, "no_change": no_change},
-                "errors": errors, "auto": auto and not notes, "images": {}, "feedback": None,
-                "fingerprint": self._fingerprint(files, tid), "joins": joins_of(after_asm, scene_of(after_asm),
-                                                                                 {n for n, st in touched_all.items()
-                                                                                  if st != "deleted"}),
-            }
             task["title"] = revision["title"]
             task["revisions"].append(revision)
             task.pop("draft_pending", None)
@@ -877,6 +802,96 @@ class TaskManager:
         if self.auto_apply and not self.in_turn(tid) and not errors:
             return self.apply(task["id"])
         return self.report(task)
+
+    def _compare(self, task: dict[str, Any], sb, files: list[dict[str, str]], makers: dict[str, dict[str, Any]],
+                 notes: list[dict[str, Any]], rev: int, *, title: str | None = None, summary: str = "",
+                 auto: bool = False, last: dict[str, Any] | None = None, regen: bool = True) -> dict[str, Any]:
+        """Compare what ``task`` staged with the project: the revision ``propose`` records (each touched part's
+        builds and diff, the assembly's changes, the notes numbered and matched) and what its checks need. The
+        scratchpad's live view uses it too (``rev`` 0, before anything is proposed)."""
+        tid = task["id"]
+        touched = what_changed(files)
+        touched_all = {**touched["parts"], **touched["components"]}
+        names = sorted(n for n, s in {**touched["parts"], **touched["components"]}.items() if s != "deleted")
+        built = {}
+        if names:
+            parts = [n for n in names if n in touched["parts"]]
+            if regen:
+                sb.regen(parts, components=[n for n in names if n in touched["components"]] or None)
+            built = dict(sb.results)
+        main = self.service
+        errors = added_errors(touched, main.results, built, main.assembly, sb.assembly)
+        entries = []
+        for kind, group in (("part", touched["parts"]), ("component", touched["components"])):
+            for name, status in sorted(group.items()):
+                mine = [c for c in notes if c.get("part") == name]
+                entry = {"name": name, "kind": kind, "status": status,
+                         "before": snapshot(main.results.get(name)) if status != "added" else None,
+                         "after": snapshot(built.get(name)) if status != "deleted" else None,
+                         "changes": [{k: c[k] for k in ("what", "why", "mark", "where") if c.get(k)}
+                                     for c in mine]}
+                # Keep a new part's build too, even though there is no prior geometry to compare.
+                entry["diff"] = self._diff_part(task["id"], rev, name,
+                                                main.results.get(name) if status != "added" else None,
+                                                built.get(name) if status != "deleted" else None, mine,
+                                                addition=status == "added")
+                entries.append(entry)
+        unexplained, no_change = self._number(entries, notes)
+        names_known = {e["name"] for e in entries}
+        after_asm = sb.assembly
+        asm_changes = self._assembly_changes(task["id"], rev, main, sb, {**touched["parts"],
+                                                                            **touched["components"]})
+        asm_names = {n for c in asm_changes for n in (c["name"], *c["instances"])}
+        asm_notes = [c for c in notes if c.get("what") and (
+            c.get("part") in ("assembly", "project") or (c.get("part") not in names_known
+                                                         and c.get("part") in asm_names))]
+        first = 1 + sum(len(e["changes"]) for e in entries)
+        numbered = number_changes(asm_changes, asm_notes, first)
+        if asm_notes:
+            unexplained += [{"part": "assembly", "text": c["text"], "group": c["id"]} for c in asm_changes
+                            if c["pin"] == "?"]
+        unmatched = [c for c in notes if c.get("part") and c["part"] not in names_known
+                     and c["part"] not in ("assembly", "project") and not any(c is a for a in asm_notes)]
+        explain_by_name(entries, numbered, {**scene_of(main.assembly), **scene_of(after_asm)})
+        undescribed = ([e["name"] for e in entries if not e["changes"] and not e.get("explained_by")]
+                       if notes or not auto else [])
+        if asm_changes and not asm_notes and (notes or not auto):
+            undescribed.append("assembly")
+        marks_open = []
+        feedback = (last or {}).get("feedback") or task.get("request_markup")
+        if feedback:
+            used = {str(c.get("mark", "")).upper() for c in notes if c.get("mark")}
+            marks_open = [m["label"] for m in feedback.get("marks", []) if m["label"].upper() not in used]
+        assemblies = {"before": main.assembly, "after": after_asm}
+        scene = {side: scene_of(asm) for side, asm in assemblies.items()}
+        weld_instances = {n for c in asm_changes for n in c["instances"]}
+        weld_instances.update(n for instances in scene.values() for n, i in instances.items()
+                              if i["source"] in touched_all)
+        revision = {
+            "rev": rev, "when": _now(), "title": (title or task["title"]).strip()[:120],
+            "summary": summary.strip() or ("The agent staged these changes but did not describe them."
+                                            if auto and not notes else ""), "files": files, "parts": entries,
+            "assembly": {"changed": touched["assembly"],
+                         "before": assembly_snapshot(main.assembly),
+                         "after": assembly_snapshot(after_asm),
+                         "changes": asm_changes,
+                         "notes": [{k: c[k] for k in ("n", "what", "why", "mark", "changes") if c.get(k)}
+                                   for c in numbered]},
+            "scene": scene,
+            "welds": {side: capture_welds(asm, self.task_dir(tid), affected=weld_instances)
+                      for side, asm in assemblies.items()},
+            "other": touched["other"],
+            "makers": [maker_summary(mid, t) for mid, t in makers.items()],
+            "assembly_notes": [c["what"] for c in asm_notes],
+            "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open,
+                       "unexplained": unexplained, "no_change": no_change},
+            "errors": errors, "auto": auto and not notes, "images": {}, "feedback": None,
+            "fingerprint": self._fingerprint(files, tid), "joins": joins_of(after_asm, scene_of(after_asm),
+                                                                             {n for n, st in touched_all.items()
+                                                                              if st != "deleted"}),
+        }
+        return {"revision": revision, "built": built, "errors": errors, "entries": entries,
+                "asm_changes": asm_changes, "numbered": numbered}
 
     def _diff_part(self, task_id: str, rev: int, name: str, before: dict[str, Any] | None,
                    after: dict[str, Any] | None, notes: list[dict[str, Any]], *,
@@ -939,6 +954,64 @@ class TaskManager:
             return task_spec(self.task_dir(task_id), self._load(task_id), rev)
         except ValueError as exc:
             raise TaskError(str(exc)) from exc
+
+    def scratch_spec(self, task_id: str) -> dict[str, Any] | None:
+        """The task's scratchpad as the viewer shows it (``taskdiff.task_spec``): what the task staged against the
+        project, as a whole-task diff. While the staged files are the proposed revision's, that revision (numbered as
+        its card); otherwise a live comparison (``_compare`` as revision 0, cached by the staged files' fingerprint),
+        where a change the agent's draft notes do not explain gets the next number and Gusset's measured wording, so
+        each one is green, red or orange by its kind. None when nothing is staged."""
+        with self._lock:
+            task = self._load(task_id)
+            if not self.is_open(task_id):
+                return None
+            sb = self.sandbox(task_id)
+            files = self.changed_files(task_id)
+            makers = self.staged_makers(task_id)
+            if not files and not makers:
+                return None
+            fingerprint = self._fingerprint(files, task_id)
+            last = (task.get("revisions") or [None])[-1]
+            if last is not None and last.get("fingerprint") == fingerprint and not task.get("draft_pending"):
+                spec = task_spec(self.task_dir(task_id), task, last["rev"])
+                return dict(spec, staged=True, proposed=True)
+            notes = [dict(c) for c in (task.get("proposal_draft") or {}).get("changes") or [] if isinstance(c, dict)]
+            key = fingerprint + _sha(json.dumps(notes, sort_keys=True).encode())
+            cached = self._scratch.get(task_id)
+            if cached is not None and cached[0] == key:
+                return cached[1]
+            d = self.task_dir(task_id)
+            for old in d.glob("r0-*"):
+                old.unlink(missing_ok=True)
+            c = self._compare(task, sb, files, makers, notes, 0, auto=True, last=last, regen=False)
+            revision = c["revision"]
+            self._number_rest(revision)
+            spec = task_spec(d, {"id": task_id, "revisions": [revision], "versions": {}}, 0)
+            spec = dict(spec, staged=True, proposed=False, title=f"{task_id} staged")
+            self._scratch[task_id] = (key, spec)
+            return spec
+
+    @staticmethod
+    def _number_rest(revision: dict[str, Any]) -> None:
+        """Number every change of a live comparison that no note explains, after the notes' numbers: a new part is
+        "New <part>", a part's change and the assembly's keep Gusset's measured wording."""
+        notes = revision["assembly"].get("notes") or []
+        n = max([int(c["n"]) for e in revision["parts"] for c in e.get("changes", []) if c.get("n")]
+                + [int(x["n"]) for x in notes if x.get("n")] + [0])
+        for e in revision["parts"]:
+            diff = e.get("diff") or {}
+            if e["status"] == "added" and not e.get("changes") and not e.get("explained_by"):
+                n += 1
+                e["changes"] = [{"what": f"New {e['kind']} {e['name']}", "n": n}]
+                continue
+            for g in diff.get("groups", []):
+                if g.get("pin", "?") == "?":
+                    n += 1
+                    g["pin"] = n
+        for c in revision["assembly"].get("changes") or []:
+            if c.get("pin", "?") == "?":
+                n += 1
+                c["pin"] = n
 
     @staticmethod
     def _number(entries: list[dict[str, Any]], notes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

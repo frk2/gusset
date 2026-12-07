@@ -95,7 +95,10 @@ def test_joint_highlight_clears(qtbot, demo_project, fake_cli, evidence_dir):
     w.viewer.core.fit()
 
     def lit():
-        return {r for r, _ in w.viewer.core.highlights}
+        """What the joint's Show me keeps solid (the rest see-through): nothing is tinted."""
+        state = w.viewer.core.show_me_state
+        assert not w.viewer.core.highlights
+        return {f"{n}/body" for n in state["keep"]} if state else set()
 
     w.tree.setCurrentItem(w.tree.joint_rows["shaft_spin"])
     assert lit() == {"bearing/body", "shaft/body"}
@@ -295,12 +298,12 @@ def test_assembly_checks_highlight(qtbot, tmp_path, fake_cli, evidence_dir):
     w.viewer.core.fit_to(["arm", "post", "plate"])
     capture_window(w, w.viewer, evidence_dir / "ui-motion-interference.png")
     # a floating component lights up as a body
-    panel.activate(panel.index_of("assembly.floating"))
-    assert [r for r, _ in w.viewer.core.highlights][0].endswith("/body")
+    panel.activate(panel.index_of("assembly.floating"))  # a body: kept as it is, the rest see-through
+    assert not w.viewer.core.highlights and w.viewer.core.show_me_state["keep"]
     assert w.preview == {}
     # DOF: the moving bodies
     panel.activate(panel.index_of("assembly.dof"))
-    assert [r for r, _ in w.viewer.core.highlights] == ["arm/body"]
+    assert w.viewer.core.show_me_state["keep"] == ["arm"] and not w.viewer.core.highlights
     w.viewer.core.fit()
     capture_window(w, w.viewer, evidence_dir / "ui-assembly-checks.png")
 

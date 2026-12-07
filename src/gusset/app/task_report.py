@@ -19,6 +19,7 @@ from PySide6.QtCore import QUrl
 
 from ..taskdiff import additions_only
 from .panels import ANCHOR_HTML
+from .showme import pill_html
 from .theme import (
     ACCENT,
     ACCENT_TINT,
@@ -343,9 +344,10 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
             dfm = f' · <span style="color:{ERROR}">does not build</span>'
         elif (info.get("dfm") or {}).get("errors"):
             dfm = f' · <span style="color:{ERROR}">DFM {info["dfm"]["errors"]} error(s)</span>'
+        pill = pill_html(f"task:showme:{ref}", "Show me")
         rows.append(
             f'<tr><td valign="top" width="{thumb + 4}">{img}</td><td valign="top"><b>{_esc(e["name"])}</b> '
-            f'<span style="color:{MUTE}; font-size:11px">{status}</span><br>{line}{dfm}'
+            f'<span style="color:{MUTE}; font-size:11px">{status}</span> {pill}<br>{line}{dfm}'
             + (f'<br><span style="color:{MUTE}; font-size:11px">{_esc(why)}</span>' if why else "") + "</td></tr>")
     out = []
     if rows:
@@ -367,7 +369,7 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
     loose = len(checks.get("undescribed") or []) + len(checks.get("unexplained") or [])
     if rev.get("auto") or loose:
         out.append(f'<p style="color:{WARN}; font-size:11px">{_pin("!", WARN)} Some changes have no note from the '
-                   "agent: Diff shows them.</p>")
+                   "agent: the Scratchpad shows them.</p>")
     if checks.get("marks_open"):
         out.append(f'<p style="color:{WARN}; font-size:11px">Your markup regions not addressed: '
                    f'{_esc(", ".join(checks["marks_open"]))}</p>')
@@ -384,7 +386,8 @@ PINNED_ACTIONS = ("approve", "taskdiff")  # on the task conversation's pinned re
 
 def review_actions(task: dict[str, Any], busy: bool = False, rev_index: int = -1) -> list[tuple[str, str]]:
     """A task's review actions, in order, as (action, label): Approve (proposed, no errors, its agent idle),
-    Reject, Diff (or View additions) and Preview. There is no Change: Mark up (M) on the task's conversation, or a
+    Reject, Scratchpad (an open task's: what it stages, as a diff; a closed one's Changes, or View additions) and
+    Preview. There is no Change: Mark up (M) on the task's conversation, or a
     reply to its agent, asks for changes."""
     status = task["status"]
     revs = task.get("revisions") or []
@@ -394,8 +397,10 @@ def review_actions(task: dict[str, Any], busy: bool = False, rev_index: int = -1
         if status in ("proposed", "blocked") and not (rev or {}).get("errors"):
             actions.append(("approve", "Approve"))
         actions.append(("reject", "Reject"))
-    if rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
-        actions.append(("taskdiff", "View additions" if additions_only(rev) else "Diff"))
+    if status in ("open", "proposed", "blocked", "changes"):
+        actions.append(("taskdiff", "Scratchpad"))
+    elif rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
+        actions.append(("taskdiff", "View additions" if additions_only(rev) else "Changes"))
     if status in ("open", "proposed", "blocked", "changes"):
         actions.append(("preview", "Preview"))
     return actions
@@ -501,7 +506,7 @@ def _option_pictures(o: dict[str, Any], d: Path, ref: str, width: int) -> tuple[
         focus = (o.get("diff") or {}).get("focus") or {}
         notes = [f"one of {v['places']} equal places shown" for v in focus.get("views") or [] if v.get("places")]
         if focus.get("more"):
-            notes.append(f"{focus['more']} more change(s): View diff")
+            notes.append(f"{focus['more']} more change(s): Show me")
         caption = " · ".join(["zoomed onto the change", *legend, *notes])
     elif pics.get("after") and not pics.get("before"):
         caption = "same shape as drawn"
@@ -517,7 +522,7 @@ def _option_pictures(o: dict[str, Any], d: Path, ref: str, width: int) -> tuple[
 def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, width: int, *,
                    buttons: Callable[[str, list[tuple[str, str]]], str] | None, busy: bool = False) -> str:
     """A part card in a task's conversation (not the task card): what keeps the part from being made as drawn and
-    each option Gusset built and checked, with a picture zoomed onto its change and a View diff into the viewport."""
+    each option Gusset built and checked, with a picture zoomed onto its change and a Show me into the viewport."""
     d = task_dir / "cards"
     open_ = task["status"] in ("open", "proposed", "blocked", "changes")
     card_width = min(width, PART_CARD_WIDTH)
@@ -554,7 +559,7 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
             else []
         actions = [buttons(ref, acts)] if acts else []
         if (o.get("diff") or {}).get("after"):
-            actions.append(link("optdiff", ref, "View diff"))
+            actions.append(pill_html(f"task:optdiff:{ref}", "Show me"))  # the option's changes in the viewport
         heading = (f'<b>{chr(65 + k)} · {_esc(o["label"])}</b> <span style="font-size:11px">'
                    f'{_option_state(o)}{tag}</span>')
         notes = [_esc(x) for x in lines]

@@ -82,8 +82,9 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   partdiff.py       the part diff (kernel): added and removed regions, round features, change groups, notes matched
   taskdiff.py       the whole-task diff: the assembly's changes (joints, fasteners, instances added, removed, moved),
                     their note numbers, the viewer's spec of every part a task touched
-  scratchpad.py     agent scratchpads: one model per conversation, views its agent's links glide to, proposals
-                    built on a scratch copy and held to Gusset's rules, released with the task
+  scratchpad.py     agent scratchpads: one per conversation (a task's is its staged changes, shown as a diff), its
+                    Show me's (notes, dimensions) checked against the model, released with the task
+  showme_geometry.py a Show me's refs as world shapes and the dimensions Gusset measures between them (OCP only)
   tasks.py          agent tasks: a change staged in a sandbox copy, proposed with notes, applied as one step; several
                     open at once, each with its own task agent; the agent's part cards and ready card
   import_review.py  the cards' data from Gusset's: stock rows, the materials a maker offers that fit a part, the
@@ -126,7 +127,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     (dimension_tool.py: on the main toolbar; hover snaps, picks, the Dimension bar; the Measure tool and its bar,
                     which save nothing), the Point, Axis, Plane and Line tools (reference_tool.py: a primary plane picked, the
                     Reference bar; the view bar's Reference toggle), in-app vendor browser
-                    (Qt WebEngine), the scratchpad's bar (scratchpad_view.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
+                    (Qt WebEngine), the Show me pill every "show me" uses (showme.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,
                     the Status tab (status_panel.py: the activity log, what runs now, unseen errors on its tab),

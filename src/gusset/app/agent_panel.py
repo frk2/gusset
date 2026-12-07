@@ -33,11 +33,10 @@ from ..agent.cli import ModelOption
 from ..agent.stream import AgentEvent, short_tool_name
 from ..scratchpad import link_target
 from . import motion
+from .showme import pill_html, pill_links
 from .task_buttons import TaskReviewBrowser
 from .theme import (
     ACCENT,
-    ACCENT_SOFT,
-    ACCENT_TINT,
     BORDER,
     CHROME,
     ERROR,
@@ -381,7 +380,7 @@ class AgentPanel(QWidget):
     conversationChanged = Signal(str)  # the conversation shown: "" (the dispatcher) or a task id
     scratchpadRequested = Signal(str)  # Show scratchpad: "" (the main agent's) or a task id
     scratchpadHideRequested = Signal()
-    scratchpadLinkClicked = Signal(str, str, str)  # conversation, kind (view or model), target: gusset:<kind>/<target>
+    scratchpadLinkClicked = Signal(str, str, str)  # conversation, kind (view), target: gusset:view/<target>
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -421,8 +420,8 @@ class AgentPanel(QWidget):
         self.scratchpads: set[str] = set()  # the conversations that have a scratchpad ("" the main agent's)
         self.scratch_shown: str | None = None  # the conversation whose scratchpad is showing
         self.scratch_button = QToolButton(text="▣ Show scratchpad", objectName="scratchpadButton")
-        self.scratch_button.setToolTip("This conversation's scratchpad: the agent's page beside the 3D model it is "
-                                       "about")
+        self.scratch_button.setToolTip("This conversation's scratchpad: what its agent staged, coloured as a diff, "
+                                       "and its Show me's")
         self.scratch_button.clicked.connect(lambda: self.scratchpadHideRequested.emit()
                                             if self.scratch_shown == self.current
                                             else self.scratchpadRequested.emit(self.current))
@@ -438,12 +437,12 @@ class AgentPanel(QWidget):
         bar.setContentsMargins(6, 4, 6, 4)
         bar.setSpacing(6)
         self.review_bar_buttons: dict[str, QPushButton] = {}
-        for action, label in (("approve", "Approve"), ("taskdiff", "Diff")):
+        for action, label in (("approve", "Approve"), ("taskdiff", "Scratchpad")):
             button = QPushButton(label, objectName="taskReviewButton")
             button.setProperty("primary", action == "approve")
             button.setProperty("action", action)
             button.setToolTip("Apply the task to the project as one undoable step" if action == "approve"
-                              else "Show every change the task makes, in the viewport")
+                              else "The task's scratchpad: every change it stages, in the viewport")
             button.clicked.connect(lambda _=False, a=action: self.current and self.taskAction.emit(a, self.current))
             bar.addWidget(button)
             self.review_bar_buttons[action] = button
@@ -583,10 +582,17 @@ class AgentPanel(QWidget):
                 self._render_timer.start()
         self.set_scratchpad_shown(self.scratch_shown if shown is None else shown)
 
+    def has_scratchpad(self, conv_id: str) -> bool:
+        """Every open task's conversation has its scratchpad (what it staged); the main agent's once it writes one."""
+        from ..tasks import OPEN
+
+        task = self.tasks.get(conv_id) if conv_id else None
+        return conv_id in self.scratchpads or (task is not None and task.get("status") in OPEN)
+
     def set_scratchpad_shown(self, conv_id: str | None) -> None:
         """Whose scratchpad the centre shows (None: none): the button toggles it."""
         self.scratch_shown = conv_id
-        here = self.current in self.scratchpads
+        here = self.has_scratchpad(self.current)
         self.scratch_button.setVisible(here)
         self.scratch_button.setText("▣ Hide scratchpad" if here and conv_id == self.current else "▣ Show scratchpad")
 
@@ -828,7 +834,7 @@ class AgentPanel(QWidget):
         if link.startswith("gusset-scratchpad:"):
             self.scratchpadRequested.emit(link.partition(":")[2])
             return
-        if (target := link_target(link)) is not None:  # gusset:view/<id> or gusset:model/<id> in the agent's words
+        if (target := link_target(link)) is not None:  # gusset:view/<id> (a Show me pill) in the agent's words
             self.scratchpadLinkClicked.emit(self.current, *target)
             return
         if link.startswith("gusset-tool:"):
@@ -946,7 +952,8 @@ class AgentPanel(QWidget):
                     f"{who}{chips}{html.escape(text).replace(chr(10), '<br>')}</td></tr></table>"
                 )
             elif role == "assistant":
-                parts.append(f'<div style="margin-top:6px">{markdown_html(text, width, fm.horizontalAdvance)}</div>')
+                words = pill_links(markdown_html(text, width, fm.horizontalAdvance))  # its Show me links: pills
+                parts.append(f'<div style="margin-top:6px">{words}</div>')
             elif role == "tool":
                 if tools := groups.get(e["tool_link"]):
                     parts.append(self._tool_group_html(tools))
@@ -1021,14 +1028,13 @@ class AgentPanel(QWidget):
         )
 
     def _scratchpad_html(self, e: dict[str, Any]) -> str:
-        """The card the agent's latest scratchpad leaves in its conversation: Show scratchpad and its views."""
-        if self.current not in self.scratchpads:
+        """The card the agent's latest scratchpad leaves in its conversation: Show scratchpad and its Show me's."""
+        if not self.has_scratchpad(self.current):
             return (f'<div style="color:{MUTE}; font-size:11px; margin-top:6px">▣ Scratchpad: '
                     f'{html.escape(e.get("title") or "")} (released)</div>')
-        views = " · ".join(f'<a href="gusset:view/{html.escape(v["id"])}" style="color:{ACCENT}; '
-                           f'text-decoration:none">{html.escape(v["label"])}</a>' for v in e.get("views") or [])
-        views = f'<br><span style="color:{MUTE}">Views:</span> {views}' if views else ""
-        return (f'<table width="100%" cellpadding="7" style="background:{ACCENT_TINT}; border:1px solid {ACCENT_SOFT};'
+        views = " ".join(pill_html(f"gusset:view/{v['id']}", v["label"]) for v in e.get("views") or [])
+        views = f'<br>{views}' if views else ""
+        return (f'<table width="100%" cellpadding="7" style="background:{SURFACE_ALT}; border:1px solid {BORDER};'
                 f' margin-top:8px"><tr><td><b>▣ Scratchpad updated</b><br>'
                 f'<span style="color:{MUTE}">{html.escape(e.get("title") or "")}</span><br>'
                 f'<a href="gusset-scratchpad:{html.escape(self.current)}" style="color:{ACCENT}; font-weight:600; '

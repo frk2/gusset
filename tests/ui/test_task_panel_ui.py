@@ -184,8 +184,8 @@ def test_revert_to_in_the_app(qtbot, demo_project, evidence_dir):
     # A click expands the row in place and highlights the bracket. A second click collapses it.
     assert panel.detail is None
     _click_row(qtbot, panel.row(0))
-    assert {r for r, _ in w.viewer.core.highlights} == {"bracket/body"}
-    assert "T-2: bracket highlighted" in w.statusBar().currentMessage()
+    assert w.viewer.core.show_me_state["keep"] == ["bracket"]  # its Show me: the rest see-through
+    assert w.statusBar().currentMessage().startswith("T-2 · bracket")
     qtbot.waitUntil(lambda: panel.detail is not None and "Versions: bracket v2 → v3" in panel.detail_text())
     assert set(_record_buttons(panel.row(0))) == {"taskdiff", "chat"}
     assert "Even bigger cable hole" not in panel.detail_text()

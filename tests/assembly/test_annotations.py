@@ -301,3 +301,55 @@ def test_driving_dimension_reattaches_when_the_part_changes(service, swingarm):
     assert d["status"] == "ok" and d["value"] == pytest.approx(362.4), d
     assert path.read_text(encoding="utf-8").split('ASSEMBLY.dimension("arm_width"')[1].split(", value=")[0] == \
         refs.split(", value=")[0]  # the references were not rewritten
+
+
+# ------------------------------------------------------------------ the fewest that define the model
+def _redundant(service) -> dict[str, str]:
+    return {r["name"]: r["why"] for r in service.list_assembly().get("redundant", [])}
+
+
+def test_redundant_lists_what_defines_nothing(service):
+    """The swingarm example's centre plane is used by nothing, axle_parallel relates two datums of one part and the
+    revolute joint axle_spin already holds axle_on_axis; pivot, axle and pivot_to_axle define the model."""
+    found = _redundant(service)
+    assert set(found) == {"swingarm · centre_plane", "axle_parallel", "axle_on_axis"}, found
+    assert "no joint" in found["swingarm · centre_plane"]
+    assert "its own geometry" in found["axle_parallel"]
+    assert "revolute joint axle_spin" in found["axle_on_axis"]
+    assert {r["name"] for r in service.check_assembly(motion=False)["redundant"]} == set(found)
+
+
+def test_redundant_duplicate_dimensions_and_datums(service, swingarm):
+    service.add_dimension("axle_dia", "axle/face/1", value=12)
+    service.add_dimension("axle_r", "axle/face/1", kind="radius")  # the same size again, as a radius
+    service.add_dimension("again", "swingarm/datum/axle", "swingarm/datum/pivot")  # pivot_to_axle, reversed
+    service.add_dimension("other_size", "axle/face/1", value=13)  # a second target, not the same: a conflict
+    part = swingarm / "parts" / "swingarm.py"
+    code = part.read_text(encoding="utf-8")
+    part.write_text(code.replace('    "axle": Axis(', '    "axle_too": Axis((WIDTH / 2, 0, AXLE_FROM_END), (-1, 0, 0)),\n'
+                                 '    "axle": Axis(', 1), encoding="utf-8")
+    service.regen()
+    found = _redundant(service)
+    assert found["axle_r"] == "measures what axle_dia does"
+    assert found["again"] == "measures what pivot_to_axle does"  # the driving one is kept, the reference goes
+    assert "other_size" not in found and "axle_dia" not in found and "pivot_to_axle" not in found
+    assert found["swingarm · axle"] == "the same axis as datum axle_too"  # the later of two names for one axis
+
+
+def test_the_fewest_still_define_the_model(service, swingarm):
+    """Removing what redundant lists leaves the model as defined: the same DOF, the joint on its datum, the
+    driving dimension holding, and nothing redundant left."""
+    before = service.list_assembly()
+    service.remove("axle_parallel")
+    service.remove("axle_on_axis")
+    part = swingarm / "parts" / "swingarm.py"
+    lines = [ln for ln in part.read_text(encoding="utf-8").splitlines() if '"centre_plane"' not in ln]
+    part.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    service.regen()
+    after = service.list_assembly()
+    assert "redundant" not in after
+    assert after["dof"] == before["dof"] == 1
+    assert [j["status"] for j in after["joints"]] == [j["status"] for j in before["joints"]]
+    assert [(d["name"], d["status"]) for d in after["dimensions"]] == [("pivot_to_axle", "ok")]
+    assert after["datums"] == {"swingarm": ["axle (axis)", "pivot (axis)"]}
+    assert not [f for f in after["findings"] if f["severity"] == "error"]

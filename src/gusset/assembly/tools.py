@@ -955,15 +955,20 @@ def _brief(x: dict[str, Any]) -> dict[str, Any]:
 
 
 def annotation_summary(asm: dict[str, Any]) -> dict[str, Any]:
-    """The assembly's datums (per instance), dimensions (measured) and constraints (held or how far off)."""
+    """The assembly's datums (per instance), dimensions (measured) and constraints (held or how far off), and the
+    ones that are redundant (``annotations.redundant``)."""
     ann = asm.get("annotations") or {}
     datums: dict[str, list[str]] = {}
     for d in ann.get("datums") or []:
         datums.setdefault(d["instance"], []).append(f"{d['name']} ({d.get('kind')})")
     refs = {r["name"]: f"{r['kind']} on {r['on']}, " + (f"{r['free']} of {r['dof']} free" if r.get("free") else "fixed")
             for r in ann.get("references") or []}
-    return {"datums": datums, "references": refs, "dimensions": [_brief(d) for d in ann.get("dimensions") or []],
-            "constraints": [_brief(c) for c in ann.get("constraints") or []]}
+    out = {"datums": datums, "references": refs, "dimensions": [_brief(d) for d in ann.get("dimensions") or []],
+           "constraints": [_brief(c) for c in ann.get("constraints") or []]}
+    if ann.get("redundant"):
+        # define nothing the rest does not: remove the ones you added; the user's own stay unless they ask
+        out["redundant"] = [{k: r[k] for k in ("what", "name", "why")} for r in ann["redundant"]]
+    return out
 
 
 # ------------------------------------------------------------------ positions

@@ -98,8 +98,8 @@ recommendation, keep the part's option card with viable alternatives and the as-
 shape change. When the repair edits an accepted reconstruction, **Keep as drawn** keeps that reconstruction
 without the repair. Show parts that need no change or decision on one ready card. Call `preview_staged()`
 to show the current model, and propose with a note and a why per change. In chat use two or three lines
-pointing at the cards. Add each part's functional datums with generic names and ask what the part is for, with
-three guesses (see "Datums, dimensions and constraints").
+pointing at the cards. Add the fewest datums and dimensions that define each part, with generic names, and ask
+what the part is for, with three guesses (see "Datums, dimensions and constraints").
 
 ## Rebuild every STEP
 
@@ -185,12 +185,31 @@ that must hold.
   Axis, Plane and Line. Use one for a target that belongs to no part (a floor height, a centre line); a part's own
   elements stay its datums.
 
-When you **create a part**, add its functional datums to `DATUMS` as you write it: every axis something turns
-about or slides along, every bore, shaft or pin axis, every mounting or locating plane. When you **import a STEP**
-(made parts, a rebuild, a bought component you were asked to rebuild), find the same from its geometry
-(`step_faces`: cylinder axes, the planes holes and slots sit on) and add the datums without being asked, then add a
-dimension for each defining distance between them (a centre distance, a bolt-circle diameter) as a reference, or
-with `value` when the user gave the number. Add only the few the design depends on, not a datum per face.
+When you **create a part**, add its functional datums to `DATUMS` as you write it. When you **import a STEP**
+(made parts, a rebuild, a bought component you were asked to rebuild), find them from its geometry (`step_faces`:
+cylinder axes, the planes holes and slots sit on) and add them without being asked, with a dimension for each
+defining distance between them (a centre distance, a bolt-circle diameter) as a reference, or with `value` when the
+user gave the number.
+
+**What you add on your own is the fewest datums and dimensions that define the model.** Each one must define
+something nothing else does:
+
+- **A datum** only for an element a joint, a dimension or a constraint uses: the axis a part turns about or slides
+  along, the bore a shaft or pin goes through, the plane it mounts or locates on, when something joins or
+  measures to it. Not a datum per face or hole, not a helper (a "centre" axis only to hang a dimension on: measure
+  to the face itself), and never two at one place (an axis and a point on it, two names for one plane).
+- **A dimension** for each independent number the design depends on, once: never two that measure the same thing
+  (a diameter and a radius of one bore, the same distance twice), and none that follows from others (with the
+  overall length given and a feature centred, one side's distance, not both).
+- **A constraint** only for a relation nothing holds yet. Never between two elements of one part (its own geometry
+  holds them: a plate's two faces are parallel) or between the two frames of a joint that already holds it (a
+  revolute, slider or cylindrical joint holds its axes coaxial; a rigid joint holds everything).
+
+The model stays fully defined: keep every datum a joint uses, every driving dimension and every constraint the
+user asked for. Before you propose, `check_assembly()` (and `list_assembly()`) lists `redundant`: datums,
+dimensions and constraints that define nothing the rest does not, each with why. Remove the ones you added in this
+task (a datum from `DATUMS` or with `component_frames(remove=[...])`, a dimension or constraint with
+`remove(name)`). Never remove the user's own or one the user asked for.
 
 **Names come from the part's mechanical intent, and the user confirms it.** The same two parallel axes are a
 swing arm's pivot and axle, a gearbox's input and output shafts, or a door's hinge and latch. So:

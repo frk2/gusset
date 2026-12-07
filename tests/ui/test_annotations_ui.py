@@ -203,6 +203,11 @@ def test_select_and_hover_datums_dimensions_and_joints(qtbot, tmp_path, evidence
     def chips():
         return [c.text() for c in w.agent.chips.findChildren(QToolButton, "chip") if c.isVisible()]
 
+    def chip_shown():  # laid out whole in the agent's message box, as the screenshots show it
+        chip = w.agent.chips.findChild(QToolButton, "chip")
+        return (chip is not None and chip.width() > 100
+                and chip.visibleRegion().boundingRect().height() >= chip.sizeHint().height())
+
     def selected():
         return [r["id"] for r in w.controller.selection]
 
@@ -218,11 +223,12 @@ def test_select_and_hover_datums_dimensions_and_joints(qtbot, tmp_path, evidence
         assert w.agent.chip_refs == w.controller.selection
         qtbot.waitUntil(lambda: bool(chips()), timeout=5000)
         assert label in chips()[0]
-        qtbot.waitUntil(lambda: w.agent.chips.findChild(QToolButton, "chip").width() > 100, timeout=5000)
+        qtbot.waitUntil(chip_shown, timeout=5000)
         if key.startswith("joint:"):
             assert core.annotations.picked == [] and {r for r, _ in core.highlights} == {"swingarm/body", "axle/body"}
         else:
             assert core.annotations.picked == [key] and not core.highlights  # the joint's highlight went
+        qtbot.wait(500)  # the message box grows to take the chip with a short transition: the picture shows it done
         capture_window(w, w.viewer, evidence_dir / f"select-tree-{key.split(':')[0]}.png")
     ref = w.controller.selection[0]
     assert ref == {"id": "datum:swingarm/pivot", "component": "swingarm", "topology": "datum", "name": "pivot",
@@ -241,7 +247,7 @@ def test_select_and_hover_datums_dimensions_and_joints(qtbot, tmp_path, evidence
         capture_window(w, w.viewer, evidence_dir / f"hover-{key.split(':')[0]}-over-{behind}.png")
         _click(qtbot, w, pt)
         qtbot.waitUntil(lambda key=key: selected() == [key], timeout=5000)
-        qtbot.waitUntil(lambda: w.agent.chips.findChild(QToolButton, "chip").width() > 100, timeout=5000)
+        qtbot.waitUntil(chip_shown, timeout=5000)
         assert selected() == [key], f"the click on {key} picked {selected()} (the part behind: {behind})"
         assert w.tree.currentItem() is (w.tree.joint_rows["axle_spin"] if key.startswith("joint:")
                                         else w.tree.dims_row(key))

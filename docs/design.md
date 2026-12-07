@@ -366,7 +366,9 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
     halves and their screws, a set screw), joined to the assembly. A coupler or collar clamps
     itself and may be one of the two sides; any other clamp is a third component.
   - `welded(edge(inst, n, ...))`: an edge of one of the two components that lies along the other
-    one at the solved pose (sampled along its length, within `data/joins.toml` `max_gap`). An optional
+    one at the solved pose (sampled along its length, within `data/joins.toml` `max_gap`). The fit-up
+    is a warning, never an error: an edge that strays farther still holds the joint, with a warning
+    on the joint and in the checks (the measured gap, the edge highlighted). An optional
     `process="mig"` or `"tig"` says how the viewer draws the bead (see "Cosmetics"); by default the two
     parts' materials choose it.
   - `pressed()`: a press fit; one side must be a press-in part (bearing, bushing, PEM, insert).

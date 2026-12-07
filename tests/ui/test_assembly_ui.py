@@ -305,6 +305,35 @@ def test_assembly_checks_highlight(qtbot, tmp_path, fake_cli, evidence_dir):
     capture_window(w, w.viewer, evidence_dir / "ui-assembly-checks.png")
 
 
+@pytest.mark.pr_ui
+def test_weld_fit_up_is_a_warning(qtbot, tmp_path, fake_cli, evidence_dir):
+    """A weld edge 1 mm off the other part (past joins.toml's max_gap): the joint still holds, and the fit-up
+    shows as a warning in the Checks panel and on the joint's row, never as an error."""
+    from tests.assembly.cases import BLOCK, HEAD, WELD
+
+    root = tmp_path / "weld_gap"
+    shutil.copytree(REPO / "examples" / "assembly_problems", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    (root / "assembly.py").write_text(
+        HEAD + BLOCK + 'ASSEMBLY.rigid("seat", frame("plate", "block_seat"), origin("block"), offset=1, '
+        + WELD + ")\n", encoding="utf-8")
+    w = open_window(qtbot, root, count=5)
+    qtbot.waitUntil(lambda: "seat" in w.tree.joint_rows, timeout=30000)
+    assert w.assembly["summary"]["errors"] == 0, w.assembly["findings"]
+    panel = w.assembly_panel
+    w.bottom_tabs.setCurrentWidget(panel)
+    text = panel.toPlainText()
+    assert "no errors" in text and "error(s)" not in text, text
+    assert "⚠  assembly.rigid_join | rigid joint 'seat': weld edge (block edge 24) strays 1.00 mm from plate" in text
+    assert "| 1 mm" in text and "✗" not in text, text
+    row = w.tree.joint_text("seat")
+    assert "RIGID · WELDED" in row and "⚠ weld edge (block edge 24) strays 1.00 mm from plate" in row
+    assert "✗" not in row and "NOT HELD" not in row
+    panel.activate(panel.index_of("assembly.rigid_join"))
+    assert [r for r, _ in w.viewer.core.highlights] == ["block/edge/24"]
+    w.viewer.core.fit_to(["plate", "block"])
+    capture_window(w, w.viewer, evidence_dir / "ui-weld-fit-up-warning.png")
+
+
 def test_undo_redo_refreshes_every_panel(qtbot, demo_project, fake_cli, evidence_dir):
     """Undo and redo of a Mate, a part edit and an assembly edit: the tree, the DFM panel, the
     checks, the joint sliders and the selection all follow the project's files."""

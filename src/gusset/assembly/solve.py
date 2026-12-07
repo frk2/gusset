@@ -816,6 +816,12 @@ def _weld_gap(edge_shape, edge_at, other_shape, other_at, samples: int = 9) -> f
     return worst
 
 
+def _join_text(joint: str, msg: str) -> str:
+    """A rigid join finding's message without its "rigid joint '<name>'" lead, for the joint's own row."""
+    prefix = f"rigid joint {joint!r}"
+    return msg[len(prefix):].lstrip(": ").strip() if msg.startswith(prefix) else msg
+
+
 def check_joins(asm: Assembly, instances: dict[str, dict[str, Any]], joints: dict[str, dict[str, Any]],
                 sources: dict[str, _Src], placements: dict[str, Any], floating: set[str],
                 screws: dict[str, tuple[list[float], list[float], float]], engaged: dict[str, set[str]],
@@ -850,6 +856,7 @@ def check_joins(asm: Assembly, instances: dict[str, dict[str, Any]], joints: dic
         problems: list[str] = []
         warnings: list[str] = []
         refs: list[dict[str, Any]] = []
+        measured: dict[str, Any] = {}
         join = j.join
         if join is None:
             problems.append(f"rigid joint {j.name!r} ({a} ↔ {b}) does not say how it is held: give it "
@@ -919,10 +926,11 @@ def check_joins(asm: Assembly, instances: dict[str, dict[str, Any]], joints: dic
                     solved = jd["status"] in ("ok", "loop_ok")  # an unsolved joint has no pose to check
                     if solved and src_o.shape is not None and edge.instance in placements and other in placements:
                         gap = _weld_gap(found["shape"], placements[edge.instance], src_o.shape, placements[other])
-                        if gap is not None and gap > max_gap:
-                            problems.append(f"{where} ({edge.instance} edge {found['index']}) strays {gap:.2f} mm "
+                        if gap is not None and gap > max_gap:  # fit-up: a warning, the weld still holds it
+                            warnings.append(f"{where} ({edge.instance} edge {found['index']}) strays {gap:.2f} mm "
                                             f"from {other}; a weld runs along where the two meet (within "
                                             f"{max_gap:g} mm)")
+                            measured = {"measured": round(gap, 2), "unit": "mm"}
         elif join.kind == "pressed":
             if not (joins_data.is_press_in(prov[a]) or joins_data.is_press_in(prov[b])):
                 kinds = ", ".join(joins_data.data()["pressed"]["categories"])
@@ -930,15 +938,16 @@ def check_joins(asm: Assembly, instances: dict[str, dict[str, Any]], joints: dic
                                 f"({kinds}); fasten, clamp or weld it")
         jd["join_ok"] = not problems
         if problems:
-            prefix = f"rigid joint {j.name!r}"
-            first = problems[0]
             jd["join_error"] = ("not held: say fastened, clamped, welded or pressed" if join is None
-                                else first[len(prefix):].lstrip(": ").strip() if first.startswith(prefix) else first)
+                                else _join_text(j.name, problems[0]))
+        elif warnings:
+            jd["join_warning"] = _join_text(j.name, warnings[0])
         for msg in problems:
             findings.append(_finding("assembly.rigid_join", "error", msg, joint=j.name, components=[a, b],
                                      **({"refs": refs} if refs else {})))
         for msg in warnings:
-            findings.append(_finding("assembly.rigid_join", "warning", msg, joint=j.name, components=[a, b]))
+            findings.append(_finding("assembly.rigid_join", "warning", msg, joint=j.name, components=[a, b],
+                                     **({"refs": refs} if refs else {}), **measured))
 
 
 def sources_from(items: dict[str, tuple[dict[str, Any], Any, dict[str, Any]]]) -> dict[str, _Src]:

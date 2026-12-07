@@ -217,7 +217,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def new_part(name: str, code: str) -> dict[str, Any]:
         """Create parts/<name>.py and build it. The code starts with its provenance header
         `PART = made(by=<maker>, process=...)`, builds with that process's builder (`b = PART.builder()`) and
-        assigns `result = b.part()`. Add its functional datums (axes it turns about, bores, mounting planes) in
+        assigns `result = b.part()`. Add the fewest datums that define it (an axis it turns about, a bore, a mounting
+        plane: only where a joint, dimension or constraint uses it) in
         `DATUMS = {"pivot": Axis(...), "mount": Plane(...)}`, named for their job once the user has said what the
         part is for, else generically (axis_1, plane_1): Gusset draws them in the viewport and they are joint frames
         too. Returns build status, errors, metrics and the DFM summary (errors, warnings, info and each
@@ -377,8 +378,9 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def list_assembly() -> dict[str, Any]:
         """The assembly (assembly.py): component instances (source part/component, provenance tag,
         grounded, floating, pose), joints (type, side a <-> b, values, limits, DOF, status), each instance's
-        datums, the dimensions (measured) and constraints (held or how far off), total DOF and the assembly
-        checks' findings. Also the file format."""
+        datums, the dimensions (measured) and constraints (held or how far off), the redundant ones (`redundant`:
+        datums, dimensions and constraints that define nothing the rest does not; remove the ones you added), total
+        DOF and the assembly checks' findings. Also the file format."""
         return call("list_assembly")
 
     @server.tool(structured_output=True)
@@ -487,7 +489,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         """Run the assembly checks: DOF per joint and in total, floating components (not connected to
         the grounded one), loop consistency (a joint that closes a loop must fit; the mismatch in mm
         and degrees), interference at the current pose and sampled over each joint's range of motion
-        (colliding components, faces and joint values)."""
+        (colliding components, faces and joint values), the dimensions and constraints, and `redundant`: datums,
+        dimensions and constraints that define nothing the rest does not (remove the ones you added)."""
         return call("check_assembly", motion=motion)
 
     @server.tool(structured_output=True)

@@ -486,3 +486,104 @@ def _finding(severity: str, message: str, **extra: Any) -> dict[str, Any]:
     from .solve import RULES
 
     return {"rule": RULE, "severity": severity, "title": RULES[RULE][0], "message": message, **extra}
+
+
+# ------------------------------------------------------------------------------------- redundancy
+# What a joint of each type holds between its own two frames, for every value of its free motion: a rigid joint
+# every relation that holds now, a revolute, slider or cylindrical joint the frames' axes on one line, a ball joint
+# their points together.
+JOINT_HOLDS = {"rigid": ("parallel", "perpendicular", "coaxial", "coincident"), "revolute": ("parallel", "coaxial"),
+               "linear": ("parallel", "coaxial"), "cylindrical": ("parallel", "coaxial"), "ball": ("coincident",)}
+_SIZE = ("diameter", "radius")
+
+
+def _refs_of(asm: Assembly) -> list[Ref]:
+    """Every ref a joint, fastener, dimension or constraint names."""
+    out: list[Ref] = []
+    for j in asm.joints.values():
+        out += [r for r in (j.a, j.b) if isinstance(r, Ref)]
+        for key in ("hole", "seat"):
+            side = (j.fasten or {}).get(key)
+            if isinstance(side, dict) and side.get("kind") == "frame":
+                out.append(Ref(side["instance"], "frame", name=side.get("name")))
+    for d in asm.dimensions.values():
+        out += [r for r in d.refs if isinstance(r, Ref)]
+    for c in asm.constraints.values():
+        out += [r for r in (c.a, c.b) if isinstance(r, Ref)]
+    return out
+
+
+def _same_element(a: dict[str, Any], b: dict[str, Any], mm: float = 1e-3) -> bool:
+    """Two datums of one source that are the same axis, plane or point."""
+    kind = a.get("kind")
+    if kind != b.get("kind"):
+        return False
+    pa, pb, da, db = a["origin"], b["origin"], _unit(a["z"]), _unit(b["z"])
+    off = _sub(pb, pa)
+    if kind == "axis":
+        if max(abs(v) for v in _cross(da, db)) > 1e-6:
+            return False
+        return math.dist(off, _mul(da, _dot(off, da))) <= mm
+    if kind == "plane":
+        return max(abs(v) for v in _cross(da, db)) <= 1e-6 and abs(_dot(off, da)) <= mm
+    return math.dist(pa, pb) <= mm
+
+
+def redundant(asm: Assembly, sources: dict[str, Any], annotations: dict[str, Any],
+              joints: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The datums, dimensions and constraints that define nothing the rest does not: a datum nothing uses or that
+    repeats another, a dimension that measures what another already does, a constraint the part's own geometry
+    or a joint already holds. Each is ``{"what", "name", "why"}`` (a datum's name is ``source · datum``, its
+    ``source`` the part or component that names it). Information for the agent, never an error: the fewest that
+    define the model are what it adds on its own (the gusset-task skill)."""
+    out: list[dict[str, Any]] = []
+    # datums: of every source with a placed instance
+    used = {(asm.instances[r.instance].source, r.name) for r in _refs_of(asm)
+            if r.kind == "frame" and r.instance in asm.instances}
+    placed = {d["source"] for d in annotations.get("datums") or []}
+    for source in sorted(placed):
+        src = sources.get(source)
+        datums = [(n, fr) for n, fr in ((src.frames if src else None) or {}).items() if fr.get("datum")]
+        for i, (name, fr) in enumerate(datums):
+            twin = next((n for n, f in datums[:i] if _same_element(f, fr)), None)
+            if twin is not None:
+                why = f"the same {fr.get('kind')} as datum {twin}"
+            elif (source, name) not in used:
+                why = "no joint, dimension or constraint uses it"
+            else:
+                continue
+            out.append({"what": "datum", "name": f"{source} · {name}", "source": source, "datum": name, "why": why})
+    # dimensions: two that measure the same thing (the same refs, a diameter and a radius of one round face)
+    measured = {d["name"]: d for d in annotations.get("dimensions") or []}
+    seen: dict[tuple[str, frozenset[str]], Dimension] = {}
+    for d in sorted(asm.dimensions.values(), key=lambda x: (x.value is None, x.line or 0)):
+        if d.error or measured.get(d.name, {}).get("status") == "error":
+            continue
+        key = ("size" if d.kind in _SIZE else d.kind, frozenset(r.id if isinstance(r, Ref) else str(r) for r in d.refs))
+        first = seen.get(key)
+        if first is None:
+            seen[key] = d
+        elif d.value is None or first.value is None or _target(first) == _target(d):
+            out.append({"what": "dimension", "name": d.name, "why": f"measures what {first.name} does"})
+    # constraints: both on one component, or between the two frames of a joint that holds that relation
+    status = {c["name"]: c.get("status") for c in annotations.get("constraints") or []}
+    holding = {j["name"] for j in joints if j.get("status") in ("ok", "loop_ok")}
+    for c in asm.constraints.values():
+        if c.error or status.get(c.name) != "ok" or not (isinstance(c.a, Ref) and isinstance(c.b, Ref)):
+            continue
+        if c.a.kind != "reference" and c.b.kind != "reference" and c.a.instance == c.b.instance:
+            out.append({"what": "constraint", "name": c.name,
+                        "why": f"both are on {c.a.instance}: its own geometry holds it"})
+            continue
+        pair = {c.a.id, c.b.id}
+        joint = next((j for j in asm.joints.values() if j.name in holding and isinstance(j.a, Ref)
+                      and isinstance(j.b, Ref) and {j.a.id, j.b.id} == pair and c.kind in JOINT_HOLDS.get(j.type, ())),
+                     None)
+        if joint is not None:
+            out.append({"what": "constraint", "name": c.name, "why": f"the {joint.type} joint {joint.name} holds it"})
+    return out
+
+
+def _target(d: Dimension) -> float | None:
+    """A size dimension's target as a diameter, so a diameter and a radius of one face compare."""
+    return None if d.value is None else d.value * (2 if d.kind == "radius" else 1)

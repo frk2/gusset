@@ -755,10 +755,11 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                     components=[rec["moving"], rec["static"]], value=rec["at"],
                     values=rec["values"], refs=rec["refs"]))
     pairs.save()
-    from .annotations import measure
+    from .annotations import measure, redundant
 
     annotations, more = measure(asm, sources, placements)
     findings += more
+    annotations["redundant"] = redundant(asm, sources, annotations, solved["joints"])
     # what is held at a position, drawn with an anchor: the grounded component and any fixed one
     annotations["anchors"] = [{"instance": n, "how": "ground" if instances[n]["ground"] else "fixed",
                                "at": list(asm.instances[n].at), "rotate": list(asm.instances[n].rotate)}

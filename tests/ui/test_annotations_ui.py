@@ -79,7 +79,19 @@ def _tree_click(qtbot, w, row) -> None:
 
 
 def _over_part(w, key):
-    """A point (logical pixels) on one of ``key``'s lines where a part lies behind it: OCCT finds the part there."""
+    """A point (logical pixels) on one of ``key``'s lines where a part lies behind it (OCCT finds the part there), in
+    the iso view or else the first standard view that has one."""
+    core = w.viewer.core
+    for view in ("iso", "front", "top", "right", "back", "left"):
+        core.set_view(view)
+        core.fit()
+        pt, behind = _over_part_here(w, key)
+        if pt is not None:
+            return pt, behind
+    return None, None
+
+
+def _over_part_here(w, key):
     from PySide6.QtCore import QPoint
 
     core = w.viewer.core
@@ -95,7 +107,7 @@ def _over_part(w, key):
                     for seg in core.glyph_segments[j["name"]]]
     r = w.viewer.devicePixelRatioF()
     for a, b in segments:
-        for t in (0.5, 0.3, 0.7, 0.15, 0.85):
+        for t in sorted((i / 40 for i in range(1, 40)), key=lambda t: abs(t - 0.5)):
             p = [a[i] + (b[i] - a[i]) * t for i in range(3)]
             x, y = core.view.Convert(*p)
             if not (20 < x < core.view.Window().Size()[0] - 160 and 20 < y < core.view.Window().Size()[1] - 20):
@@ -103,9 +115,48 @@ def _over_part(w, key):
             core.context.MoveTo(x, y, core.view, False)
             behind = core.context.HasDetected() and core._name_of(core.context.DetectedInteractive())
             core.context.MoveTo(-10000, -10000, core.view, False)
-            if behind and core.mark_at(x, y) == key:
+            stable = all(core.mark_at(x + dx, y + dy) == key for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+            if behind and stable:
                 return QPoint(round(x / r), round(y / r)), behind
     return None, None
+
+
+def _hover(qtbot, w, pt, want) -> None:
+    """The mouse onto ``pt`` (logical pixels), until the viewer's hover is ``want`` (a key, or None: no mark). On
+    Windows QTest's synthetic moves can stop reaching the native OCCT viewport once the window's layout changes; the
+    real cursor then moves there, as the user's does."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QCursor
+
+    core = w.viewer.core
+    qtbot.mouseMove(w.viewer, pt)
+    if core.mark_hover == want:
+        return
+    qtbot.mouseMove(w.viewer, pt + QPoint(1, 0))  # Qt drops a move to where the cursor already is
+    qtbot.mouseMove(w.viewer, pt)
+    if core.mark_hover == want:
+        return
+    QCursor.setPos(w.viewer.mapToGlobal(pt + QPoint(1, 0)))  # a move of its own first: Windows merges quick moves
+    qtbot.wait(50)
+    QCursor.setPos(w.viewer.mapToGlobal(pt))
+    try:
+        qtbot.waitUntil(lambda: core.mark_hover == want, timeout=5000)
+    except Exception as exc:  # noqa: BLE001 - say what the cursor found instead
+        at = w.viewer._px(w.viewer.mapFromGlobal(QCursor.pos()))
+        raise AssertionError(f"hover {core.mark_hover!r}, want {want!r}: the cursor at {at} (wanted "
+                             f"{w.viewer._px(pt)}) finds {core.mark_at(*at)!r}") from exc
+
+
+def _click(qtbot, w, pt, ctrl: bool = False) -> None:
+    """A left click at ``pt`` (logical pixels) with the OS's own mouse where there is one (as a hand makes it), else
+    Qt's."""
+    from PySide6.QtCore import Qt
+
+    from tests.ui.helpers import os_drag
+
+    if ctrl or os_drag(qtbot, w.viewer, [(pt.x(), pt.y())]) is None:
+        modifiers = Qt.KeyboardModifier.ControlModifier if ctrl else Qt.KeyboardModifier.NoModifier
+        qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, modifiers, pos=pt)
 
 
 def _bare_part(w):
@@ -132,7 +183,6 @@ def test_select_and_hover_datums_dimensions_and_joints(qtbot, tmp_path, evidence
     """A click on a datum's, dimension's or joint's row in the model tree selects it as a click on a part's row does:
     drawn in the pick colour and in the agent's selection (its chip). In the viewport the one under the cursor lights
     up as a part does, and wins the hover and the click over the part behind it."""
-    from PySide6.QtCore import Qt
 
     root = tmp_path / "swingarm"
     shutil.copytree(REPO / "examples" / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
@@ -184,13 +234,14 @@ def test_select_and_hover_datums_dimensions_and_joints(qtbot, tmp_path, evidence
     for key in ("datum:swingarm/pivot", "dimension:pivot_to_axle", "joint:axle_spin"):
         pt, behind = _over_part(w, key)
         assert pt is not None, f"no point on {key} in front of a part"
-        qtbot.mouseMove(w.viewer, pt)
-        qtbot.waitUntil(lambda key=key: core.mark_hover == key, timeout=5000)
+        _hover(qtbot, w, pt, key)
         assert not core.context.HasDetected(), f"{behind} lit up behind {key}"
         if not key.startswith("joint:"):
             assert core.annotations.hovered == key
         capture_window(w, w.viewer, evidence_dir / f"hover-{key.split(':')[0]}-over-{behind}.png")
-        qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=pt)
+        _click(qtbot, w, pt)
+        qtbot.waitUntil(lambda key=key: selected() == [key], timeout=5000)
+        qtbot.waitUntil(lambda: w.agent.chips.findChild(QToolButton, "chip").width() > 100, timeout=5000)
         assert selected() == [key], f"the click on {key} picked {selected()} (the part behind: {behind})"
         assert w.tree.currentItem() is (w.tree.joint_rows["axle_spin"] if key.startswith("joint:")
                                         else w.tree.dims_row(key))
@@ -198,17 +249,16 @@ def test_select_and_hover_datums_dimensions_and_joints(qtbot, tmp_path, evidence
 
     # a dimension's tag lights up too; off it, the part under the cursor lights up again
     tag = w.viewer.tag_to_widget("dimension:pivot_to_axle")
-    qtbot.mouseMove(w.viewer, tag)
-    qtbot.waitUntil(lambda: core.mark_hover == "dimension:pivot_to_axle", timeout=5000)
+    _hover(qtbot, w, tag, "dimension:pivot_to_axle")
     capture_window(w, w.viewer, evidence_dir / "hover-dimension-tag.png")
     part = _bare_part(w)
-    qtbot.mouseMove(w.viewer, part)
-    qtbot.waitUntil(lambda: core.mark_hover is None, timeout=5000)
+    _hover(qtbot, w, part, None)
     assert core.annotations.hovered is None and core.context.HasDetected()
 
     # Ctrl adds a dimension to a part's selection; a plain click on the part leaves the part alone
-    qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=part)
+    _click(qtbot, w, part)
+    qtbot.waitUntil(lambda: bool(selected()) and ":" not in selected()[0], timeout=5000)
     assert selected() and all("/" in s and ":" not in s for s in selected())
-    qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, pos=tag)
+    _click(qtbot, w, tag, ctrl=True)
     assert selected()[-1] == "dimension:pivot_to_axle" and len(selected()) == 2
     w.close()

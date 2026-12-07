@@ -205,7 +205,10 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     @server.tool(structured_output=True)
     def get_selection() -> dict[str, Any]:
         """The bodies, faces and edges the user has selected in the viewport, as structured references
-        (component, topology, index, geometry in the component's own coordinates)."""
+        (component, topology, index, geometry in the component's own coordinates). The user may also select a datum
+        (topology "datum", its "ref" such as "swingarm/datum/pivot") or the assembly's dimension, constraint,
+        reference or joint (topology of that name, with its "name" and what it measures or joins): what they mean by
+        "this", e.g. a dimension to change or a joint to rework."""
         return call("get_selection")
 
     @server.tool(structured_output=True)

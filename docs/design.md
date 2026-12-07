@@ -1619,7 +1619,14 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   and saving marked-up feedback go to the pool. Otherwise the window stops answering (Linux desktops then say
   Gusset is not responding: a 4.75 s freeze each time a task agent started on a welded swing arm, 2026-12-06).
   `GUSSET_STALL_LOG=<file>` logs each time the UI thread stalls longer than `GUSSET_STALL_MS` (500 ms), with
-  its stack (`app/stall.py`), for a report of the app not responding.
+  its stack (`app/stall.py`), and each full garbage collection longer than `GUSSET_GC_MS` (20 ms), for a report of
+  the app not responding.
+- **Full garbage collections are short.** Once the window is built, before the first project opens, the app
+  freezes every object then alive (`gc.freeze`, `app/heap.py`): the imports' and the window's objects, which live as
+  long as the app. A full collection, which holds the GIL and so stalls the UI thread, then walks only later objects:
+  3-5 ms on the user's swing arm instead of 40 ms over 265,000 objects that it never freed (2026-12-06). A project's
+  objects stay collectable: freezing after the first build too left 1,200 objects of the old project uncollectable
+  after one reopen.
 - **A build shows in one pass.** The viewport shows a build with one call (`set_scene`): its bodies, joint glyphs,
   cosmetics and annotations are each drawn once and the view redrawn once (one call each redrew the swing arm four
   times, 0.8 s, and its first view took 1.5 s). The thread that reads a build's shapes also loads their finishes and

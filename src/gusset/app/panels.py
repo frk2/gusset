@@ -454,16 +454,21 @@ class ModelTree(QTreeWidget):
         super().keyPressEvent(event)
 
     def select_annotation(self, key: str) -> None:
-        """Select (and scroll to) a dimension's or constraint's row, without activating it again."""
-        for i in range(self.dims_root.childCount()):
-            row = self.dims_root.child(i)
-            if row.data(0, Qt.ItemDataRole.UserRole) == key:
-                self.blockSignals(True)
-                self.setCurrentItem(row)
-                self.blockSignals(False)
-                self.scrollToItem(row)
-                self.viewport().update()
-                return
+        """Select (and scroll to) the row of a datum, reference, dimension or constraint, or of a joint
+        (``joint:<name>``), without activating it again."""
+        kind, _, name = key.partition(":")
+        row = self.joint_rows.get(name) if kind == "joint" else self.dims_row(key)
+        if row is not None:
+            self.blockSignals(True)
+            self.setCurrentItem(row)
+            self.blockSignals(False)
+            self.scrollToItem(row)
+            self.viewport().update()
+
+    def dims_row(self, key: str) -> QTreeWidgetItem | None:
+        """The DIMENSIONS section's row of a datum, reference, dimension or constraint (its key)."""
+        return next((self.dims_root.child(i) for i in range(self.dims_root.childCount())
+                     if self.dims_root.child(i).data(0, Qt.ItemDataRole.UserRole) == key), None)
 
     def dimension_text(self, key: str) -> str:
         label = self.dim_labels.get(key)

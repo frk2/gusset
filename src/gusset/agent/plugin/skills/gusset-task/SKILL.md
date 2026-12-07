@@ -211,8 +211,7 @@ something nothing else does:
 The model stays fully defined: keep every datum a joint uses, every driving dimension and every constraint the
 user asked for. Before you propose, `check_assembly()` (and `list_assembly()`) lists `redundant`: datums,
 dimensions and constraints that define nothing the rest does not, each with why. Remove the ones you added in this
-task (a datum from `DATUMS` or with `component_frames(remove=[...])`, a dimension or constraint with
-`remove(name)`). Never remove the user's own or one the user asked for.
+task (a datum with `remove_datum(part, name)`, a dimension or constraint with `remove(name)`). Never remove the user's own or one the user asked for.
 
 **Names come from the part's mechanical intent, and the user confirms it.** The same two parallel axes are a
 swing arm's pivot and axle, a gearbox's input and output shafts, or a door's hinge and latch. So:

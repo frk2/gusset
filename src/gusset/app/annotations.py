@@ -18,9 +18,11 @@
   grounded``) and any the user allowed to be fixed (``ASSEMBLY.add(..., fixed=True)``, ``⚓ name · fixed``), over the
   top of its box. Shown with the dimensions.
 
-Everything is drawn on the topmost layer (never hidden behind a part), is never pickable, and is redrawn from the
-components' current placements, so a joint slider carries it along. Arrowheads keep their size on screen. The
-selected dimension or constraint (a click on its tag or its model tree row) is drawn in the pick colour.
+Everything is drawn on the topmost layer (never hidden behind a part) and is redrawn from the components' current
+placements, so a joint slider carries it along. Arrowheads keep their size on screen. OCCT never picks it: the viewer
+finds a datum, reference, dimension or constraint under the cursor on the screen (``hit``: its tag, or near one of its
+lines), before any part, since it is drawn over them. The one under the cursor is drawn in the hover colour, as a part
+is; the selected ones (a click on it or its model tree row) in the pick colour.
 """
 
 from __future__ import annotations
@@ -34,9 +36,11 @@ from OCP.AIS import AIS_DisplayMode, AIS_InteractiveContext, AIS_Shape, AIS_Text
 from OCP.Aspect import Aspect_TODT_SUBTITLE, Aspect_TOL_DASH, Aspect_TOL_DOT, Aspect_TOL_DOTDASH, Aspect_TOL_SOLID
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Builder
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakePolygon
 from OCP.Font import Font_FA_Bold
+from OCP.GeomAbs import GeomAbs_Line
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf
 from OCP.Graphic3d import (
     Graphic3d_TMF_ZoomPers,
@@ -47,14 +51,17 @@ from OCP.Graphic3d import (
 from OCP.Prs3d import Prs3d_LineAspect
 from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_ExtendedString
+from OCP.TopAbs import TopAbs_EDGE
+from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
-from OCP.TopoDS import TopoDS_Compound
+from OCP.TopoDS import TopoDS, TopoDS_Compound
 
 from .theme import CURRENT
 
 log = logging.getLogger(__name__)
 
 COLORS = CURRENT.annotation
+HOVER = CURRENT.hover  # what is under the cursor: the same colour as a part's hover
 GLYPHS = "∥⊥◎≡⌀≠±°"  # what the tags write beyond plain Latin
 EMPTY_SCENE = 200.0  # mm: the scene's size with no part (an empty project), so the primary planes are 25 mm half size
 ORIGIN_ARM = 0.18  # the origin's cross, each arm a share of a primary plane's half size
@@ -180,6 +187,34 @@ def _diag(box: Bnd_Box) -> float:
     return 1.0 if box.IsVoid() else box.CornerMin().Distance(box.CornerMax())
 
 
+def wire_segments(shape, trsf: gp_Trsf | None = None) -> list[tuple[tuple[float, float, float], ...]]:
+    """A wire shape's lines as segments (a curve in short pieces), moved by ``trsf`` if given."""
+    out = []
+    explorer = TopExp_Explorer(shape, TopAbs_EDGE)
+    while explorer.More():
+        curve = BRepAdaptor_Curve(TopoDS.Edge(explorer.Current()))
+        lo, hi = curve.FirstParameter(), curve.LastParameter()
+        n = 1 if curve.GetType() == GeomAbs_Line else 24
+        pts = []
+        for i in range(n + 1):
+            p = curve.Value(lo + (hi - lo) * i / n)
+            if trsf is not None:
+                p = p.Transformed(trsf)
+            pts.append((p.X(), p.Y(), p.Z()))
+        out.extend(zip(pts, pts[1:], strict=False))
+        explorer.Next()
+    return out
+
+
+def segment_distance(a, b, p) -> float:
+    """Distance on the screen from ``p`` to the segment ``a``-``b`` (pixels)."""
+    ax, ay = float(a[0]), float(a[1])
+    dx, dy = float(b[0]) - ax, float(b[1]) - ay
+    span = dx * dx + dy * dy
+    t = 0.0 if span < 1e-12 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / span))
+    return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy))
+
+
 def label(kind: str, d: dict[str, Any]) -> str:
     """A dimension's or constraint's tag: the value (a reference dimension in brackets, a target's tolerance, a
     missed target with what it should be) or a constraint's symbol and name."""
@@ -227,9 +262,13 @@ class Annotations:
         self.ais: list[Any] = []  # dimensions and constraints: rebuilt when a component moves
         self.drawn: dict[str, list[str]] = {"datums": [], "references": [], "primary": [], "dimensions": [],
                                             "constraints": [], "anchors": []}  # for tests
-        self.tags: list[dict[str, Any]] = []  # each dimension's and constraint's tag: right-click opens its menu
-        self._key: str | None = None  # the dimension or constraint being drawn
-        self.selected: str | None = None  # "dimension:<name>", "constraint:<name>" or "reference:<name>": pick colour
+        self.tags: list[dict[str, Any]] = []  # each datum's, reference's, dimension's and constraint's tag
+        # each one's lines on the screen's terms: world segments, which ``hit`` projects
+        self.segments: dict[str, list[tuple[tuple[float, float, float], tuple[float, float, float]]]] = {}
+        self._key: str | None = None  # the datum, reference, dimension or constraint being drawn
+        # selected: "datum:<instance>/<name>", "reference:<name>", "dimension:<name>", "constraint:<name>": pick colour
+        self.picked: list[str] = []
+        self.hovered: str | None = None  # the one under the cursor: hover colour
 
     # ------------------------------------------------------------------ state
     def set_items(self, items: dict[str, Any]) -> None:
@@ -244,11 +283,49 @@ class Annotations:
         self.visible = on
         self.draw()
 
+    @property
+    def selected(self) -> str | None:
+        """The last one selected (Delete deletes it), or None."""
+        return self.picked[-1] if self.picked else None
+
     def select(self, key: str | None) -> None:
-        """Draw this dimension or constraint (its key) in the pick colour; None: none."""
-        if key != self.selected:
-            self.selected = key
+        """Draw this one alone (its key) in the pick colour; None: none."""
+        if self.set_picked([key] if key else []):
             self.draw()
+
+    # The viewer draws again after these (hidden in a diff). No callback is kept here: one would tie this object and
+    # the viewer's core in a cycle, freed late by the garbage collector with another window's OpenGL context current.
+    def set_picked(self, keys: list[str]) -> bool:
+        """Draw these (their keys) in the pick colour at the next ``draw``; whether that changed anything."""
+        keys = list(dict.fromkeys(k for k in keys if k))
+        if keys == self.picked:
+            return False
+        self.picked = keys
+        return True
+
+    def set_hover(self, key: str | None) -> bool:
+        """Draw this one (its key) in the hover colour at the next ``draw``; None: none. Whether that changed it."""
+        if key == self.hovered:
+            return False
+        self.hovered = key
+        return True
+
+    def _state(self) -> str | None:
+        """How the one being drawn shows: "pick" (selected), "hover" (under the cursor) or None."""
+        if self._key is None:
+            return None
+        if self._key in self.picked:
+            return "pick"
+        return "hover" if self._key == self.hovered else None
+
+    def _accent(self, color, fg, bg) -> tuple:
+        """The colours of the one being drawn: its own, or the pick or hover colour."""
+        state = self._state()
+        if state == "pick":
+            return COLORS["pick"], COLORS["pick"], COLORS["pick_fill"]
+        if state == "hover":
+            return HOVER, COLORS["hover_text"], HOVER
+        return color, fg, bg
 
     def clear(self) -> None:
         for _inst, ais in self.datum_ais:
@@ -258,6 +335,7 @@ class Annotations:
         self.datum_ais, self.ais = [], []
         self.drawn = {"datums": [], "references": [], "primary": [], "dimensions": [], "constraints": [], "anchors": []}
         self.tags = []
+        self.segments = {}
 
     def draw(self, hidden: bool = False) -> None:
         """Draw everything again (``hidden``: a diff is showing, draw nothing)."""
@@ -269,11 +347,14 @@ class Annotations:
         if self.references_visible:
             for name, item in self.items.items():
                 for dname, fr in sorted((getattr(item, "datums", None) or {}).items()):
+                    self._key = f"datum:{name}/{dname}"
                     try:
                         self._datum(name, item, dname, fr)
                     except Exception:  # noqa: BLE001 - a datum that cannot be drawn is left out, never an error
                         log.warning("cannot draw datum %s/%s", name, dname, exc_info=True)
                         continue
+                    finally:
+                        self._key = None
                     self.drawn["datums"].append(f"{name}/{dname}")
             self.place_datums()
             self._references(size)
@@ -316,6 +397,10 @@ class Annotations:
             self.datum_ais.append((instance, ais))
 
     def _lines(self, edges, color, width: float = LINE_WIDTH, style=Aspect_TOL_SOLID, instance: str | None = None):
+        if self._key:
+            self._record(edges, instance)
+            if self._state() == "hover":
+                width += 1.0
         ais = AIS_Shape(_compound(edges))
         c = _color(color)
         ais.SetColor(c)
@@ -346,9 +431,31 @@ class Annotations:
                               "height": max(12.0, 13.5 * self.scale)})
         return ais
 
+    def _record(self, edges, instance: str | None) -> None:
+        """Keep the lines of the one being drawn as world segments (a curve in short pieces), for ``hit``."""
+        item = self.items.get(instance) if instance else None
+        out = self.segments.setdefault(self._key, [])
+        for shape in edges:
+            out.extend(wire_segments(shape, item.trsf() if item is not None else None))
+
+    def hit(self, view, x: float, y: float, slop: float) -> tuple[float, str] | None:
+        """What is under (x, y), physical pixels: a tag (distance 0), else the nearest line within ``slop`` pixels, as
+        (distance, key); None: nothing."""
+        key = self.tag_at(view, x, y)
+        if key:
+            return 0.0, key
+        best: tuple[float, str] | None = None
+        for key, segments in self.segments.items():
+            for a, b in segments:
+                d = segment_distance(view.Convert(*a), view.Convert(*b), (x, y))
+                if d <= slop and (best is None or d < best[0]):
+                    best = (d, key)
+        return best
+
     def tag_at(self, view, x: float, y: float, pad: float = 4.0) -> str | None:
-        """The dimension or constraint whose tag is under (x, y), physical pixels: ``dimension:<name>`` or
-        ``constraint:<name>``. A tag's box is estimated from its text (the label is drawn by OCCT)."""
+        """The one whose tag is under (x, y), physical pixels: ``datum:<instance>/<name>``, ``reference:<name>``,
+        ``dimension:<name>`` or ``constraint:<name>``. A tag's box is estimated from its text (the label is drawn by
+        OCCT)."""
         best = None
         for t in self.tags:
             px, py = view.Convert(*t["at"])
@@ -402,7 +509,7 @@ class Annotations:
         corners = _corners(box)
         diag = _diag(box)
         kind = fr.get("kind")
-        color, fg, bg = COLORS["datum"], COLORS["datum_text"], COLORS["datum_fill"]
+        color, fg, bg = self._accent(COLORS["datum"], COLORS["datum_text"], COLORS["datum_fill"])
         text = name.replace("_", " ")
         if kind == "axis":
             s = [_dot(_sub(c, o), z) for c in corners] or [0.0]
@@ -504,11 +611,9 @@ class Annotations:
             self.drawn["anchors"].append(name)
 
     def _status_colors(self, status: str | None) -> tuple:
-        if self._key is not None and self._key == self.selected:
-            return COLORS["pick"], COLORS["pick"], COLORS["pick_fill"]
         if status in ("off", "error"):
-            return COLORS["off"], COLORS["off_text"], COLORS["off_fill"]
-        return COLORS["dimension"], COLORS["dimension_text"], COLORS["dimension_fill"]
+            return self._accent(COLORS["off"], COLORS["off_text"], COLORS["off_fill"])
+        return self._accent(COLORS["dimension"], COLORS["dimension_text"], COLORS["dimension_fill"])
 
     def _offset_dir(self, a, b, d: dict[str, Any], instances) -> list[float]:
         """Which side of the line ``a``-``b`` the dimension line goes: along the measured axes when given, else the
@@ -615,8 +720,7 @@ class Annotations:
         color = COLORS["ok"] if held else COLORS["off"]
         fg = COLORS["ok_text"] if held else COLORS["off_text"]
         bg = COLORS["dimension_fill"] if held else COLORS["off_fill"]
-        if self._key is not None and self._key == self.selected:
-            color, fg, bg = COLORS["pick"], COLORS["pick"], COLORS["pick_fill"]
+        color, fg, bg = self._accent(color, fg, bg)
         mid = _mul(_add(a, b), 0.5)
         insts = {x[0] for x in c.get("anchors") or []}
         span = _sub(b, a)
@@ -691,13 +795,12 @@ class Annotations:
         if floating:
             style = Aspect_TOL_DOT
         width = LINE_WIDTH if r.get("kind") == "plane" else DATUM_WIDTH
-        picked = self._key is not None and self._key == self.selected  # selected: Delete deletes it
-        self._lines(edges, COLORS["pick" if picked else "datum"], width, style)
+        color, fg, bg = self._accent(COLORS["datum"], COLORS["datum_text"], COLORS["datum_fill"])
+        self._lines(edges, color, width, style)
         text = r["name"].replace("_", " ")
         if r.get("status") in ("free", "fixed"):
             text += f" · {r.get('free')} DOF" if floating else " · fixed"
-        self._tag(text, at, COLORS["pick" if picked else "datum_text"],
-                  COLORS["pick_fill" if picked else "datum_fill"])
+        self._tag(text, at, fg, bg)
 
     def _primary(self, h: float) -> None:
         """The primary planes at the origin: a faint square each, behind the parts (depth-tested, not on top), with

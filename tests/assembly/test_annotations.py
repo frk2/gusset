@@ -303,6 +303,33 @@ def test_driving_dimension_reattaches_when_the_part_changes(service, swingarm):
         refs.split(", value=")[0]  # the references were not rewritten
 
 
+def test_rename_and_remove_a_datum_nothing_uses(service, swingarm):
+    """A datum that no joint, dimension or constraint uses is renamed or removed in its part's DATUMS (one undoable
+    step, the part rebuilt); one that something uses is refused, the file unchanged."""
+    part = swingarm / "parts" / "swingarm.py"
+    before = part.read_text(encoding="utf-8")
+    for name, users in (("pivot", "pivot_to_axle, axle_parallel"), ("axle", "axle_spin")):
+        with pytest.raises(Exception, match=f"used by {users}"):
+            service.remove_datum("swingarm", name)
+    with pytest.raises(Exception, match="used by"):
+        service.rename_datum("swingarm", "pivot", "turn")
+    with pytest.raises(Exception, match="already has a datum"):
+        service.rename_datum("swingarm", "centre_plane", "pivot")
+    with pytest.raises(Exception, match="invalid name"):
+        service.rename_datum("swingarm", "centre_plane", "Mid Plane")
+    assert part.read_text(encoding="utf-8") == before
+
+    out = service.rename_datum("swingarm", "centre_plane", "mid_plane")
+    assert out["datum"] == "mid_plane" and out["file"] == "parts/swingarm.py"
+    names = {d["name"] for d in service.assembly["annotations"]["datums"]}
+    assert names == {"pivot", "axle", "mid_plane"}
+    out = service.remove_datum("swingarm", "mid_plane")
+    assert out["removed"] and "mid_plane" not in part.read_text(encoding="utf-8")
+    assert {d["name"] for d in service.assembly["annotations"]["datums"]} == {"pivot", "axle"}
+    service.undo(2)
+    assert part.read_text(encoding="utf-8") == before
+
+
 # ------------------------------------------------------------------ the fewest that define the model
 def _redundant(service) -> dict[str, str]:
     return {r["name"]: r["why"] for r in service.list_assembly().get("redundant", [])}

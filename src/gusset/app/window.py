@@ -69,7 +69,7 @@ from .settings import SETTING_QUICK, SETTING_READY, app_settings
 from .task_panel import TasksPanel, task_parts
 from .theme import CURRENT, ERROR, MUTE, ON_ACCENT, SETTING_DARK, Theme, qss
 from .turns import next_turn
-from .viewer import OCCViewerWidget
+from .viewer import MARKS, OCCViewerWidget
 
 STYLE_TEMPLATE = """
 QMainWindow, QWidget { background: $window; color: $text; font-size: 13px; }
@@ -398,7 +398,7 @@ class MainWindow(QMainWindow):
         self.viewer.annotationMenuRequested.connect(self.annotation_menu)
         self.tree.annotationDeleteRequested.connect(self.delete_annotation)
         self.viewer.annotationDeleteRequested.connect(self.delete_annotation)
-        self.viewer.annotationClicked.connect(self.select_annotation)
+        self.viewer.annotationClicked.connect(self._on_mark_clicked)
         self.tree.annotationActivated.connect(self._on_annotation_activated)
         self.reference_bar.changed.connect(self._on_reference_edited)
         self.reference_bar.addRequested.connect(self.add_reference)
@@ -841,15 +841,16 @@ class MainWindow(QMainWindow):
         self.measure_bar.show_for(picks, what)
 
     def _on_annotation_activated(self, key: str) -> None:
-        """A row of the model tree's DIMENSIONS section: a dimension, constraint or reference is selected (drawn in the
-        pick colour; Delete deletes it); with the Dimension tool on, a datum or reference is a pick."""
+        """A row of the model tree's DIMENSIONS section: its datum, reference, dimension or constraint is selected, as
+        a click on it in the viewport selects it (drawn in the pick colour, in the agent's selection; Delete deletes a
+        dimension, constraint or reference); with the Dimension tool on, a datum or reference is a pick."""
         core = self.viewer.core
         if core is None:
             return
-        if key.startswith(("dimension:", "constraint:")) or (key.startswith("reference:") and not core.dimension_mode):
+        if not core.dimension_mode or key.startswith(("dimension:", "constraint:")):
             self.select_annotation(key)
             return
-        if not core.dimension_mode or not key.startswith(("datum:", "reference:")):
+        if not key.startswith(("datum:", "reference:")):
             return
         if key.startswith("reference:"):
             from .reference_tool import reference_target, shown_references
@@ -908,15 +909,18 @@ class MainWindow(QMainWindow):
         return next((x for x in ann.get(table) or [] if x["name"] == name), None)
 
     def annotation_menu(self, key: str, pos) -> QMenu | None:
-        """Right-click on a dimension or constraint (its tag in the viewport, its row in the model tree): make it
-        driving or variable, edit its value (a shortcut: the agent changes the model to hold it), rename or remove
-        it."""
+        """Right-click on a dimension, constraint, reference or datum (on it in the viewport, its row in the model
+        tree): make a dimension driving or variable, edit its value (a shortcut: the agent changes the model to hold
+        it), rename or remove it. A datum is in its part's code: renaming or deleting one that nothing uses is a
+        shortcut to the agent."""
         kind, _, name = key.partition(":")
         service = self.controller.service
-        if service is None or kind not in ("dimension", "constraint", "reference"):
+        if service is None or kind not in ("dimension", "constraint", "reference", "datum"):
             return None
         menu = QMenu(self)
         menu.setObjectName("annotationMenu")
+        if kind == "datum":
+            return self._datum_menu(menu, key, pos)
         if kind == "dimension":
             d = self._annotation("dimensions", name) or {}
             unit = "°" if d.get("unit") == "deg" else " mm"
@@ -938,31 +942,121 @@ class MainWindow(QMainWindow):
             menu.popup(pos)
         return menu
 
+    def _datum(self, key: str) -> dict[str, Any] | None:
+        """A datum's entry (``datum:<instance>/<name>``): its instance, source part or component, name and kind."""
+        inst, _, name = key.partition(":")[2].partition("/")
+        ann = (self.assembly or {}).get("annotations") or {}
+        return next((d for d in ann.get("datums") or [] if d["instance"] == inst and d["name"] == name), None)
+
+    def datum_users(self, key: str) -> list[str]:
+        """The joints, dimensions and constraints in assembly.py that use this datum (on any instance of its part)."""
+        from ..assembly import datums
+
+        d, service = self._datum(key), self.controller.service
+        if d is None or service is None or not service.has_assembly():
+            return []
+        try:
+            return datums.users(service._source_text(), d["source"], d["name"])
+        except Exception:  # noqa: BLE001 - an assembly.py that does not parse: the agent's tool says why
+            return []
+
+    def _datum_menu(self, menu: QMenu, key: str, pos) -> QMenu | None:
+        d = self._datum(key)
+        if d is None:
+            return None
+        used = self.datum_users(key)
+        if used:
+            note = menu.addAction(f"Used by {', '.join(used)}")
+            note.setEnabled(False)
+        rename = menu.addAction("Rename…", lambda: self.rename_datum(key))
+        delete = menu.addAction("Delete", lambda: self.delete_annotation(key))
+        delete.setShortcut(QKeySequence.StandardKey.Delete)
+        delete.setShortcutVisibleInContextMenu(True)
+        for action in (rename, delete):
+            action.setEnabled(not used)
+            if used:
+                action.setToolTip(f"{d['name']} is used by {', '.join(used)}: remove or change those first")
+        menu.setToolTipsVisible(True)
+        if pos is not None:
+            menu.popup(pos)
+        return menu
+
+    def rename_datum(self, key: str, new_name: str | None = None) -> bool:
+        """Rename a datum nothing uses: a shortcut, the agent renames its DATUMS entry (``rename_datum``)."""
+        d = self._datum(key)
+        if d is None:
+            return False
+        used = self.datum_users(key)
+        if used:
+            self.statusBar().showMessage(f"{d['name']} is used by {', '.join(used)}: remove or change those first",
+                                         8000)
+            return False
+        if new_name is None:
+            new_name, ok = QInputDialog.getText(self, f"Rename {d['name']}", f"New name for datum {d['name']} of "
+                                                f"{d['source']}:", text=d["name"])
+            if not ok:
+                return False
+        new_name = new_name.strip()
+        if not new_name or new_name == d["name"]:
+            return False
+        return self.send_shortcut(f"Rename datum {d['name']} of {d['source']} to {new_name}", "rename_datum",
+                                  {"part": d["source"], "name": d["name"], "new_name": new_name}, "datum")
+
     def select_annotation(self, key: str | None) -> None:
-        """Select a dimension or constraint (a click on its tag or its row): drawn in the pick colour, its row
-        selected, and Delete deletes it."""
+        """Select a datum, reference, dimension, constraint or joint (its key; its tree row), as a click on it in the
+        viewport does: drawn in the pick colour, its row selected, in the selection the agent gets, and Delete deletes
+        a dimension, constraint or reference. None: select none of them."""
         core = self.viewer.core
-        if core is not None:
-            core.annotations.select(key)
-            core.redraw()
-        self.viewer.selected_annotation = key
+        if key and not key.startswith("joint:"):
+            self.end_show_me()  # picking another row ends a joint's Show me, as a part's row does
+            self.viewer.clear_highlight()
         if key:
-            self.tree.select_annotation(key)
-            kind, _, name = key.partition(":")
-            self.statusBar().showMessage(f"{kind.capitalize()} {name}: Delete deletes it; right-click for more", 8000)
+            self.viewer.select_mark(key)
+        elif core is not None and core.marks:
+            core.set_marks([])
+            core.redraw()
+            self.viewer._sync_marks()
+            self.viewer.selectionChanged.emit(core.selection())
+        self._on_mark_clicked(key)
+
+    def _on_mark_clicked(self, key: str | None) -> None:
+        """A datum, reference, dimension, constraint or joint was selected (its key; None: a click elsewhere): its
+        row in the model tree, and what it is in the status bar; a joint's Show me (its two components)."""
+        if not key:
+            return
+        self.tree.select_annotation(key)
+        kind, _, name = key.partition(":")
+        if kind == "joint":
+            self._show_joint(name)
+            return
+        if kind == "datum":
+            inst, _, datum = name.partition("/")
+            self.statusBar().showMessage(f"Datum {datum} of {inst}: selected for the agent; right-click to rename or "
+                                         "delete it", 8000)
+            return
+        self.statusBar().showMessage(f"{kind.capitalize()} {name}: selected for the agent; Delete deletes it, "
+                                     "right-click for more", 8000)
 
     def delete_annotation(self, key: str) -> None:
         """Delete a dimension, constraint or reference point, axis or plane (with what measures to it), the user's or the
-        agent's: one undoable step (Undo brings it back). A datum belongs to its part's code, so the agent changes
-        that."""
+        agent's: one undoable step (Undo brings it back). A datum belongs to its part's code: one that nothing uses is
+        deleted by the agent (a shortcut, in a task the user reviews)."""
         kind, _, name = key.partition(":")
         service = self.controller.service
         if service is None:
             return
+        if kind == "datum":  # in its part's code: a shortcut, the agent removes its DATUMS entry
+            d = self._datum(key)
+            used = self.datum_users(key) if d else []
+            if d is None or used:
+                if d is not None:
+                    self.statusBar().showMessage(f"{d['name']} is used by {', '.join(used)}: remove or change those "
+                                                 "first", 8000)
+                return
+            self.send_shortcut(f"Delete datum {d['name']} of {d['source']}", "remove_datum",
+                               {"part": d["source"], "name": d["name"]}, "datum")
+            return
         if kind not in ("dimension", "constraint", "reference"):
-            inst, _, datum = name.partition("/")
-            self.statusBar().showMessage(f"{datum} is a datum of {inst}, in its part's code: ask the agent to remove "
-                                         "it", 8000)
             return
 
         def done(_out: dict[str, Any]) -> None:
@@ -1450,7 +1544,14 @@ class MainWindow(QMainWindow):
         components that no longer exist, and the Mate bar's."""
         names = set(self.items) | {i.name for i in self.scene_items}
         sel = self.controller.selection
-        keep = [r for r in sel if r.get("component") in names]
+        core = self.viewer.core
+
+        def kept(r: dict[str, Any]) -> bool:
+            if r.get("topology") in MARKS:  # a datum, dimension or joint: while the rebuilt assembly still has it
+                return core is None or core.mark_ref(r["id"]) is not None
+            return r.get("component") in names
+
+        keep = [r for r in sel if kept(r)]
         if len(keep) != len(sel):
             self.controller.set_selection(keep)
         if self.mate_bar.isVisible() and any(r.get("component") not in names for r in self.mate_bar.refs):
@@ -1545,9 +1646,13 @@ class MainWindow(QMainWindow):
         n = len(refs)
         self.selection_label.setText(f"{n} selected" if n else "")
         if refs:
-            name = refs[-1]["component"]
-            self._show_item(refs[-1].get("source", name))
-            self.tree.select_name(name)
+            last = refs[-1]
+            if last.get("topology") in MARKS:  # a datum, reference, dimension, constraint or joint
+                self.tree.select_annotation(last["id"])
+            else:
+                name = last["component"]
+                self._show_item(last.get("source", name))
+                self.tree.select_name(name)
         self._update_mate(refs)
         self._update_selection_bar(refs)
         self._update_drop_target(refs)
@@ -1559,12 +1664,13 @@ class MainWindow(QMainWindow):
             self.selection_row.hide()
             self.selection_bar.hide()
             return
-        comps = {r["component"] for r in refs}
+        # a dimension, constraint, reference or joint is no component: Bridge and Mock take only the components'
+        comps = {r["component"] for r in refs if r.get("component")}
         asm_ok = bool(self.assembly and self.assembly.get("ok"))
         instanced = asm_ok and all(self._instance_info(c) for c in comps)
         flat = any(r.get("view") == "flat pattern" for r in refs)
         can = asm_ok and instanced and len(comps) >= 2 and not flat
-        can_mock = asm_ok and instanced and not flat  # attach points on components of the assembly
+        can_mock = asm_ok and instanced and bool(comps) and not flat  # attach points on components of the assembly
         if not asm_ok:
             why = "Bridge needs an assembly"
         elif not instanced:
@@ -1586,6 +1692,13 @@ class MainWindow(QMainWindow):
         self.viewer.select_body(name)
 
     def _on_joint_activated(self, name: str) -> None:
+        """A joint's row in the model tree: the joint is selected, as a click on its glyph selects it."""
+        if self._joint(name) is not None:
+            self.select_annotation(f"joint:{name}")
+
+    def _show_joint(self, name: str) -> None:
+        """A selected joint: Show me its two components (the rest see-through, what it joins said); its slider if it
+        moves."""
         j = self._joint(name)
         if j is None:
             return
@@ -1594,17 +1707,18 @@ class MainWindow(QMainWindow):
             frame = self.joints_panel.frames.get(name)
             if frame is not None:
                 self.joints_panel.scroll.ensureWidgetVisible(frame)
-        self.show_joint(name)
+        self.show_joint(name, keep_selection=True)
 
-    def show_joint(self, name: str, glide: bool = False) -> bool:
-        """Show me a joint: its two components as they are, the rest see-through, and what it is on the model."""
+    def show_joint(self, name: str, glide: bool = False, keep_selection: bool = False) -> bool:
+        """Show me a joint: its two components as they are, the rest see-through, and what it is on the model.
+        ``keep_selection``: the joint was selected (its glyph in the pick colour, in the agent's selection): it stays."""
         j = self._joint(name)
         if j is None:
             return False
         names = [j[s]["instance"] for s in ("a", "b") if (j.get(s) or {}).get("instance")]
         what = f"{name}: {j['type']} {j['a'].get('label')} ↔ {j['b'].get('label')}"
         notes = [{"text": what, "at": {"component": names[-1], "topology": "body"}}] if names else []
-        return self.show_me(name, names=names, notes=notes, glide=glide, text=what)
+        return self.show_me(name, names=names, notes=notes, glide=glide, text=what, keep_selection=keep_selection)
 
     # --------------------------------------------------------------- assembly
     def _joint(self, name: str) -> dict[str, Any] | None:
@@ -3546,12 +3660,13 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------- Show me
     def show_me(self, label: str, names=(), refs=(), notes=(), dimensions=(), point=None, size=None,
                 direction=None, key: str | None = None, text: str = "", color: str | None = None,
-                glide: bool = True) -> bool:
+                glide: bool = True, keep_selection: bool = False) -> bool:
         """Show me (``app/showme.py``), the same from every pill: glide the camera to what it names, the other parts
         see-through, its faces and edges on top (``color``: a finding's severity, else the Show me blue), its notes
         and measured dimensions on the geometry. Esc, or the next Show me, puts the view back."""
         core = self.viewer.ensure_core()
-        self.viewer.clear_selection()  # the selection colour would hide what it points at
+        if not keep_selection:  # (a selected joint's Show me keeps the joint selected, for the agent)
+            self.viewer.clear_selection()  # the selection colour would hide what it points at
         result = core.show_me(list(names), list(refs), list(notes), list(dimensions), point, size, redraw=False,
                               color=color)
         box = result["box"]
@@ -3560,7 +3675,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{label}: not in the model shown", 6000)
             return False
         self.showing_me = {"key": key, "label": label, "redo": lambda: self.show_me(
-            label, names, refs, notes, dimensions, point, size, None, key, text, color, glide=False)}
+            label, names, refs, notes, dimensions, point, size, None, key, text, color, glide=False,
+            keep_selection=keep_selection)}
         if glide:
             self.viewer.glide(lambda c: c.focus(box, direction, redraw=False))
         else:

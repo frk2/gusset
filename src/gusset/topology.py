@@ -159,6 +159,12 @@ def label(ref: dict[str, Any]) -> str:
         return f"{ref['component']} · body"
     if ref["topology"] == "datum":
         return f"{ref['component']} · {ref.get('name')}"
+    if ref["topology"] == "dimension":  # the assembly's dimensions, constraints, references and joints: by name
+        return f"dimension {ref.get('name')}" + (f" ({ref['text']})" if ref.get("text") else "")
+    if ref["topology"] == "joint":
+        return f"joint {ref.get('name')}" + (f" ({ref['type']})" if ref.get("type") else "")
+    if ref["topology"] in ("constraint", "reference"):
+        return f"{ref['topology']} {ref.get('name')}"
     if ref.get("point"):
         where = {"mid": "midpoint", "center": "centre"}.get(ref["point"], ref["point"])
         return f"{ref['component']} · {where} of edge {ref.get('index', '?')}"

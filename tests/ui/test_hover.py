@@ -12,6 +12,30 @@ from gusset.app.viewer import OCCViewerWidget
 pytestmark = pytest.mark.gl
 
 
+@pytest.fixture(autouse=True)
+def _cursor_back():
+    """The real cursor goes back where it was if a test moved it (``_hover_to``)."""
+    from PySide6.QtGui import QCursor
+
+    was = QCursor.pos()
+    yield
+    if QCursor.pos() != was:
+        QCursor.setPos(was)
+
+
+def _hover_to(qtbot, viewer, core, pt) -> None:
+    """Move the pointer to ``pt`` until OCCT detects what is there. Windows drops a synthetic move to the native
+    viewport now and then: the real cursor goes there instead, as a hand would move it."""
+    from PySide6.QtGui import QCursor
+
+    qtbot.mouseMove(viewer, pt)
+    try:
+        qtbot.waitUntil(lambda: core.context.HasDetected(), timeout=2500)
+    except Exception:  # noqa: BLE001 - pytest-qt's TimeoutError
+        QCursor.setPos(viewer.mapToGlobal(pt))
+        qtbot.waitUntil(lambda: core.context.HasDetected())
+
+
 def _two_boxes(qtbot):
     """A wide plate under a narrower plank that crosses it, seen from the top."""
     viewer = OCCViewerWidget()
@@ -44,8 +68,7 @@ def test_hover_highlight_stays_behind_nearer_part(qtbot, evidence_dir, mode):
     qtbot.mouseMove(viewer, QPoint(5, 5))
     before = capture("idle")
     hover = (-30, 30 if mode == "edge" else 0, 4)
-    qtbot.mouseMove(viewer, viewer.point_to_widget("rear", hover))
-    qtbot.waitUntil(lambda: core.context.HasDetected())
+    _hover_to(qtbot, viewer, core, viewer.point_to_widget("rear", hover))
     assert core.context.DetectedInteractive() == core.ais["rear"]
     after = capture("active")
 

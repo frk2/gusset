@@ -18,7 +18,8 @@ workspace Scratchpad "Gusset — design & mockups".
 | Agent | The user's own **Claude Code subscription**: Gusset drives the installed, signed-in `claude` CLI headless (directly, or through the Python `claude-agent-sdk`, which launches that CLI). Gusset never sets or asks for `ANTHROPIC_API_KEY`. Gusset's tools are an MCP server the CLI loads; the same server also lets an interactive Claude Code session drive Gusset. |
 | Layout | Layout A: model tree left, viewport center, process/DFM panel under the viewport, Agent, Tasks and Components docked right. The project name and path live in the window title. Menus and the main toolbar use icons, with the Gusset mark beside the wordmark. |
 | Viewport look | Bodies look like what they are made of, and their form and edges read at a glance as in other CAD: physically based (PBR) shading lit by a smooth studio Gusset makes itself (a bright sky overhead falling off to a mid-grey floor, a little brighter to the front left; image-based lighting baked once per view; the background stays the plain gradient), plus a camera-relative key light, 8x MSAA. A metal shades by what it reflects, so the top, front and side of a box read as three tones and a tube shades light to dark across its diameter; the studio has no softboxes or walls, so a turning part shows no hard light and dark bands. Metals are a little rough (bare steel 0.44). Every body traces its edges in 1.6 px lines of the theme's edge colour (a lighter one on a near-black finish such as black oxide) and, on a GPU, its outline (OCCT's silhouette pass; not on a see-through mock). The dark theme's viewport is a mid-dark grey (not near black), so black parts stand out from it. On a hardware GPU (the "high" tier, `look.quality`) an overhead light casts shadow maps onto a ground disc under the scene that fades into the background, and curved faces mesh finer; software OpenGL (llvmpipe: CI, virtual displays, VMs) gets the "low" tier, the same lighting and edges without ground, shadow, outline or the finer mesh, at its old frame rate. `GUSSET_VIEW_QUALITY=high|low` overrides. A made part takes the finish of its material's family (aluminium, stainless, steel, brass, plastic …), a bought part the finish of its catalog family (black oxide screws, polished bearing steel, anodized extrusion, a painted motor can); finishes live in `data/appearance.toml`. Process stays visible as the tag in the tree; a bridge ghost keeps its process colour. Drivers without PBR fall back to Phong with the same finishes. |
-| Viewport hover | Hover highlights for bodies, faces and edges use the scene's depth, so opaque geometry in front hides the covered portions. |
+| Viewport hover | Hover highlights for bodies, faces and edges use the scene's depth, so opaque geometry in front hides the covered portions. Datums, references, dimensions, constraints and joint glyphs, drawn over the parts, take the hover and the click before the part behind them. |
+| Selecting design intent | A datum, reference, dimension, constraint or joint is selected like a part: a click on it in the viewport or on its model tree row draws it in the pick colour, selects its row, and puts it in the agent's selection (a chip; `topology` datum, reference, dimension, constraint or joint). Hovering it in the viewport draws it in the hover colour, as a part. Asked for by Faraz on 2026-12-07; see "Datums, dimensions and constraints". |
 | Viewport highlights | A highlighted body (a joint's two components, an assembly check's, a task's or a view's parts) is tinted in the scene's depth, so nearer parts still cover it; a finding's faces and edges draw over everything, since they can sit inside a part or behind another. A click in the scene (a pick or empty space, not the view cube), another row in the tree, or Clear dismisses a highlight; an empty click also deselects the tree, so the same joint can be clicked again. |
 | UI look | On Linux the Ubuntu theme (Yaru-like: orange `#E95420` accent, neutral greys, Ubuntu Sans), elsewhere the classic blue on warm grey. Both come dark (the default: near-black panels, a charcoal viewport, a floor, edge lines and view cube to match) or light; Settings ▸ Dark mode switches from the next start. `GUSSET_THEME` overrides family, mode or both (`ubuntu`, `light`, `classic-dark`). All colours come from `app/theme.py`. View changes glide (eased camera), bars and tabs fade in; `GUSSET_REDUCED_MOTION=1` makes them instant. |
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
@@ -514,13 +515,23 @@ Ctrl+Shift+R, hides datums and all reference geometry; both remembered).
   points in the components' own coordinates, so the viewer carries them along with a joint slider. A missed target,
   a broken constraint or a ref that is gone is an error, `assembly.constraint`, that blocks a task; the info line
   says how many hold.
-- The viewer (`app/annotations.py`) draws them with OCCT on the topmost layer, never pickable: datums in the datum
+- The viewer (`app/annotations.py`) draws them with OCCT on the topmost layer, never pickable by OCCT: datums in the datum
   colour with their name on a tag; a distance as extension lines, a dimension line with filled zoom-persistent
   arrowheads and a tag that breaks the line with its value over its name (every dimension's tag names it); a
   diameter across its circle; an angle as an arc; a constraint as a badge with dotted leaders, green while it holds and red when not. A second dimension or
   badge on the same things moves out so tags never stack. Colours come from the theme's `annotation` table. A diff
   hides them; `render_view` and `gusset.render` draw them (`--no-annotations` leaves them out). The model tree's
   DIMENSIONS section lists datums, dimensions with their values and constraints with whether they hold.
+- **Selected like parts.** The viewer finds a datum, reference, dimension or constraint (its tag, or within a few
+  pixels of one of its lines) and a joint glyph (`ViewerCore.mark_at`) on the screen before any part, since they are
+  drawn over the parts: the one under the cursor is drawn in the hover colour (the part behind it does not light up),
+  and a click selects it, drawn in the pick colour (a joint glyph thicker), with its model tree row; Ctrl adds it to
+  the selection or takes it out. A click on its tree row does the same; a joint's row or glyph also shows its two
+  components (Show me: the rest see-through, what it joins on the model; the joint stays selected) and its slider.
+  Selected, it is in the agent's selection as a chip and in the
+  `<gusset-selection>` block: `{"topology": "dimension", "name", "text", "value", "status", "refs", ...}`, a
+  constraint's and a reference's by name, a datum's with its component and `ref` (`swingarm/datum/pivot`), a
+  joint's with its type and sides. Bridge and Mock take only the components in the selection.
 - Agent tools: `add_dimension`, `add_constraint` (the same name replaces; one that cannot be measured is refused
   and undone), `remove` (removing an instance removes what references it), `component_frames(datums=...)`;
   `list_assembly` and `check_assembly` list them. The whole-task diff lists each dimension or constraint added,
@@ -577,9 +588,12 @@ means a driving dimension is a locked target (not a solver that moves components
 - **Direct.** Add calls `add_dimension` or `add_constraint` in the user's project, one undoable step, no agent.
   A right-click on a dimension's tag in the viewport, or on its row in the model tree, opens its menu: **Make
   driving (hold <measured>)**, **Make variable (display only)** (`set_dimension`), **Rename…**
-  (`rename_annotation`), **Delete** (`remove`); on a constraint Rename and Delete. A click on a dimension's or
-  constraint's tag, or its tree row, selects it (drawn in the pick colour), and **Delete** (or Backspace) deletes
-  it: the user's and the agent's alike, one undoable step. A datum is its part's code, so the agent removes it. A
+  (`rename_annotation`), **Delete** (`remove`); on a constraint Rename and Delete. A click on a dimension or
+  constraint (its tag or a line), or its tree row, selects it (drawn in the pick colour, in the agent's selection), and
+  **Delete** (or Backspace) deletes it: the user's and the agent's alike, one undoable step. A datum is its part's code: right-click (its row, or
+  on it in the viewport) offers **Rename…** and **Delete** when no joint, dimension or constraint uses it, each a UI
+  shortcut (`rename_datum(part, name, new_name)`, `remove_datum(part, name)`: its `DATUMS` entry, or a component's
+  `[datums]`, edited and the part rebuilt); one in use says what uses it and offers neither. A
   variable dimension is drawn in brackets and listed as "variable". Esc in the viewport clears the picks (it leaves
   a diff or the scratchpad first).
 - **Edit value…** of a driving dimension is a UI shortcut (`set_dimension(name, value)`): the new value is an
@@ -1518,6 +1532,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 | Use on a part card's option | "Use option A for frame: Round the sharp corners" | `use_part_option(part, option)` |
 | A material chip on the ready card | "Make cut_plate from 6061-T6" | `set_material(part, material)` |
 | Edit value… on a driving dimension (model tree) | "Set pivot_to_axle to 430 mm: change the model so it holds" | `set_dimension(name, value)`, then the model change that holds it |
+| Rename… or Delete on a datum nothing uses (right-click) | "Rename datum centre_plane of swingarm to mid_plane" | `rename_datum(part, name, new_name)`, `remove_datum(part, name)` |
 | Allow on a position card (agent panel) | "Allow: fix spare in place at (0, 0, 120)" | `fix_position(component, at, rotate)` |
 
 - **The message** (`compose_shortcut` in `agent/prompt.py`): the first line says what the user chose and

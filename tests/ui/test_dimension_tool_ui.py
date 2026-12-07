@@ -126,8 +126,10 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     popup.grab().save(str(evidence_dir / "dimension-tag-menu-popup.png"))
     popup.close()
     asked.clear()
-    qtbot.mouseClick(w.viewer, Qt.MouseButton.RightButton, pos=w.viewer.point_to_widget("axle", (0, 0, 200)))
-    assert not asked  # not on a tag: no menu
+    empty = QPoint(12, w.viewer.height() - 12)  # a corner of the view, away from every datum, dimension and constraint
+    assert w.viewer.core.mark_at(*w.viewer._px(empty)) is None
+    qtbot.mouseClick(w.viewer, Qt.MouseButton.RightButton, pos=empty)
+    assert not asked  # on none of them: no menu
 
     # Edit value of a driving dimension is a shortcut: the agent changes the model so it holds
     sent = []
@@ -442,8 +444,8 @@ def test_delete_the_agents_dimensions(qtbot, tmp_path, evidence_dir):
     qtbot.waitUntil(lambda: "pivot_to_axle" in _dims(w), timeout=60000)
     assert 'ASSEMBLY.dimension("pivot_to_axle", datum("swingarm", "pivot")' in _assembly_text(root)
     text = _assembly_text(root)
-    w.delete_annotation("datum:swingarm/pivot")
-    assert "datum of swingarm" in w.statusBar().currentMessage() and _assembly_text(root) == text
+    w.delete_annotation("datum:swingarm/pivot")  # a datum in use: refused, with what uses it (an unused one: the agent)
+    assert "used by pivot_to_axle" in w.statusBar().currentMessage() and _assembly_text(root) == text
     w.close()
 
 

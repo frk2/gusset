@@ -877,6 +877,61 @@ class AssemblyToolsMixin:
             stmt = src.find(self._source_text(), new_name)
             return self._annotation_result(new_name, self._source_text()[stmt.start:stmt.end], table)
 
+    def rename_datum(self, part: str, name: str, new_name: str) -> dict[str, Any]:
+        """Rename datum ``name`` of ``part`` (its DATUMS entry in parts/<part>.py, or a component's [datums]) when no
+        joint, dimension or constraint uses it. One undoable step; the part is rebuilt."""
+        if not NAME_RE.match(new_name or ""):
+            raise self._error(f"invalid name {new_name!r}: lowercase letters, digits and _, starting with a letter")
+        return self._edit_datum(part, name, new_name)
+
+    def remove_datum(self, part: str, name: str) -> dict[str, Any]:
+        """Remove datum ``name`` of ``part`` (its DATUMS entry, or a component's [datums]) when no joint, dimension
+        or constraint uses it. One undoable step; the part is rebuilt."""
+        return self._edit_datum(part, name, None)
+
+    def _edit_datum(self, part: str, name: str, new_name: str | None) -> dict[str, Any]:
+        from ..project import load_project
+        from . import datums
+
+        with self._lock:
+            self.project = load_project(self.root)
+            if self.has_assembly():
+                used = datums.users(self._source_text(), part, name)
+                if used:
+                    raise self._error(f"datum {name!r} of {part} is used by {', '.join(used)} in assembly.py: only a "
+                                      f"datum nothing uses is {'renamed' if new_name else 'removed'} this way")
+            comp = next((c for c in self.project.components if c.name == part), None)
+            path = (comp.path / "component.toml") if comp is not None else self.project.part_path(part)
+            if not path.is_file():
+                raise self._error(f"no part or component named {part!r}")
+            where = f"components/{part}/component.toml" if comp is not None else f"parts/{part}.py"
+            text = path.read_text(encoding="utf-8")
+            try:
+                if comp is not None:
+                    taken = set(datums._table(text)) | set(comp.source.frames if comp.source else ())
+                    new = (datums.rename_in_toml(text, name, new_name) if new_name
+                           else datums.remove_from_toml(text, name))
+                else:
+                    taken = set(datums.part_datums(text) or [])
+                    new = (datums.rename_in_part(text, name, new_name) if new_name
+                           else datums.remove_from_part(text, name))
+            except datums.DatumError as exc:
+                raise self._error(f"{where}: {exc}") from exc
+            if new_name and new_name != name and new_name in taken:
+                raise self._error(f"{part} already has a datum or frame named {new_name!r}")
+            title = f"rename datum {name} of {part} to {new_name}" if new_name else f"remove datum {name} of {part}"
+            tx = self.history.transaction(title, kind="component" if comp is not None else "part")
+            tx.write(path, new)
+            out = self.regen([] if comp is not None else [part], components=[part] if comp is not None else None)
+            item = self.results.get(part)
+            if item is None or not item.get("ok"):
+                tx.rollback()
+                self.regen([] if comp is not None else [part], components=[part] if comp is not None else None)
+                raise self._error(f"the change was undone: {(item or {}).get('error', f'{part} did not build')}")
+            tx.commit()
+            return {"part": part, "datum": new_name or name, "renamed_from": name if new_name else None,
+                    "removed": new_name is None, "file": where, "seconds": out.get("seconds")}
+
     def add_reference(self, name: str, kind: str, on: str, near: Any = None, along: str | None = None,
                       about: str | None = None) -> dict[str, Any]:
         """Add (or, under the name of an existing one, replace) a reference point, axis, plane or line of the

@@ -475,7 +475,9 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         a corner "inst/vertex/<n>" or a point on an edge "inst/edge/<n>/mid" (start, mid, end, center).
         value makes it a driving dimension, a design target held within tol (mm or degrees; default
         data/annotations.toml): when an edit breaks it, the assembly.constraint check is an error. Without value it
-        is a variable (reference) dimension, display only. The same name replaces it; remove(name) deletes it.
+        is a variable (reference) dimension, display only. A driving dimension on the assembly's reference geometry
+        ("ref:<name>") places it: the reference moves so it holds (one that over-defines it is refused), and a
+        dimension on a reference line alone is its length. The same name replaces it; remove(name) deletes it.
         Returns the measured value and its status."""
         return call("add_dimension", name=name, a=a, b=b, kind=kind, value=value, tol=tol)
 
@@ -498,20 +500,21 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def rename_annotation(name: str, new_name: str) -> dict[str, Any]:
-        """Rename a dimension, constraint or reference point, axis or plane in assembly.py."""
+        """Rename a dimension, constraint or reference point, axis, plane or line in assembly.py."""
         return call("rename_annotation", name=name, new_name=new_name)
 
     @server.tool(structured_output=True)
-    def add_reference(name: str, kind: str, on: str, at: list[float] | None = None, offset: float = 0.0,
-                      along: str | None = None, tilt: float = 0.0, about: str | None = None) -> dict[str, Any]:
-        """Add a reference point, axis or plane of the assembly (kind), placed from a primary plane (on: "top" XY,
-        "front" XZ, "right" YZ). A plane: offset mm along the primary plane's normal, tilted tilt degrees about one
-        of its own axes (about). An axis: through at = [u, v] on it (Top: x, y; Front: x, z; Right: y, z), along its
-        normal (along "normal") or one of its axes. A point: at [u, v], offset mm off it. It never changes a part;
-        add_dimension and add_constraint measure to it as "ref:<name>" ("ref:top" a primary plane). The same name
-        replaces it; remove(name) deletes it and what measures to it."""
-        return call("add_reference", name=name, kind=kind, on=on, at=at, offset=offset, along=along, tilt=tilt,
-                    about=about)
+    def add_reference(name: str, kind: str, on: str, near: Any = None, along: str | None = None,
+                      about: str | None = None) -> dict[str, Any]:
+        """Add a reference point, axis, plane or line of the assembly (kind), placed on a primary plane (on: "top"
+        XY, "front" XZ, "right" YZ) and left floating: the driving dimensions and constraints on it place it, solved
+        on every change. near is only where it starts: a point or axis [u, v] on the plane (Top: x, y; Front: x, z;
+        Right: y, z); a plane its offset (or [offset, tilt] with about); a line its two ends [[u, v], [u, v]]. An axis
+        is square to the plane (along "normal") or lies in it (along one of its axes); a plane is parallel to it, or
+        tilts about one of its axes (about). It never changes a part; add_dimension and add_constraint measure to it
+        as "ref:<name>" ("ref:top" a primary plane; a line's ends "ref:<name>/start", "/mid", "/end"; a dimension on
+        a line alone is its length). The same name replaces it; remove(name) deletes it and what measures to it."""
+        return call("add_reference", name=name, kind=kind, on=on, near=near, along=along, about=about)
 
     @server.tool(structured_output=True)
     def export_bom(kind: str = "all") -> dict[str, Any]:

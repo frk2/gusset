@@ -377,15 +377,20 @@ class ModelTree(QTreeWidget):
         refs = ann.get("references") or []
         for r in refs:
             on = {"top": "Top", "front": "Front", "right": "Right"}.get(r.get("on"), r.get("on"))
-            where = [f"on {on}"]
-            if r.get("kind") != "plane" or any(r.get("at") or []):
-                where.append("at (" + ", ".join(f"{v:g}" for v in r.get("at") or []) + ")")
-            if r.get("offset"):
-                where.append(f"offset {r['offset']:g} mm")
-            if r.get("kind") == "axis" and r.get("along") not in (None, "normal"):
-                where.append(f"along {str(r['along']).upper()}")
-            if r.get("tilt"):
-                where.append(f"tilted {r['tilt']:g}° about {str(r.get('about')).upper()}")
+            kind = r.get("kind")
+            if kind == "axis":
+                where = [f"square to {on}" if r.get("along") in (None, "normal") else f"in {on}"]
+            elif kind == "plane":
+                where = [f"parallel to {on}" if not r.get("about") else
+                         f"on {on}, tilts about {str(r['about']).upper()}"]
+            else:
+                where = [f"on {on}"]
+            if r.get("length") is not None:
+                where.append(f"length {r['length']:.4g}")
+            if r.get("status") == "fixed":
+                where.append("fixed by " + ", ".join(r.get("driven_by") or []) if r.get("driven_by") else "fixed")
+            elif r.get("free") is not None:
+                where.append(f"{r['free']} DOF free")
             head = (f'<b>{html.escape(r["name"])}</b>&nbsp;&nbsp;<span style="color:{MUTE}; font-size:10px; '
                     f'font-weight:700; letter-spacing:1px">REFERENCE · {html.escape(str(r.get("kind")).upper())}</span>')
             self._dim_row(f"reference:{r['name']}", f'{head}<br><span style="color:{MUTE}">'

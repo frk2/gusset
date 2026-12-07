@@ -72,7 +72,7 @@ DEFAULT_LIMITS = {
 AT_WORDS = ("start", "mid", "end", "center")
 JOIN_KINDS = ("fastened", "clamped", "welded", "pressed")
 # what ASSEMBLY.dimension measures and ASSEMBLY.constrain holds (assembly/annotations.py measures them)
-DIMENSION_KINDS = ("distance", "angle", "diameter", "radius")
+DIMENSION_KINDS = ("distance", "angle", "diameter", "radius", "length")
 CONSTRAINT_KINDS = ("parallel", "perpendicular", "coaxial", "coincident")
 
 
@@ -141,7 +141,7 @@ class Ref:
     @property
     def id(self) -> str:
         if self.kind == "reference":
-            return f"ref:{self.name}"
+            return f"ref:{self.name}" + (f"/{self.at}" if isinstance(self.at, str) else "")
         if self.kind == "origin":
             return self.instance
         if self.kind == "frame":
@@ -154,7 +154,7 @@ class Ref:
         if self.kind == "reference":
             from .references import label
 
-            return label(self.name or "")
+            return label(self.name or "", self.at if isinstance(self.at, str) else None)
         if self.kind == "origin":
             return f"{self.instance} (origin)"
         if self.kind == "frame":
@@ -266,12 +266,17 @@ def origin(component: Any) -> Ref:
     return Ref(_instance_name(component), "origin")
 
 
-def reference(name: str) -> Ref:
-    """A point, axis or plane of the assembly itself (``ASSEMBLY.point/axis/plane``), or a primary plane: ``"top"``
-    (XY), ``"front"`` (XZ) or ``"right"`` (YZ). For dimensions and constraints; joints connect components only."""
+def reference(name: str, at: str | None = None) -> Ref:
+    """A point, axis, plane or line of the assembly itself (``ASSEMBLY.point/axis/plane/line``), or a primary plane:
+    ``"top"`` (XY), ``"front"`` (XZ) or ``"right"`` (YZ). ``at`` picks a point of a line: ``"start"``, ``"mid"`` or
+    ``"end"``. For dimensions and constraints; joints connect components only."""
+    from .references import ENDS
+
     if not isinstance(name, str) or not name:
         raise AssemblyError(f"reference(): name must be a string, got {name!r}")
-    return Ref("", "reference", name=name)
+    if at is not None and at not in ENDS:
+        raise AssemblyError(f"reference({name!r}): at is a point of a line, {', '.join(ENDS)}; got {at!r}")
+    return Ref("", "reference", name=name, at=at)
 
 
 # ---------------------------------------------------------------------------------- joins
@@ -474,31 +479,47 @@ class Constraint:
 
 @dataclass
 class Reference:
-    """A point, axis or plane of the assembly, placed from a primary plane (``assembly/references.py``): drawn in
-    the viewport like a datum and measured to by dimensions and constraints. It never changes a part."""
+    """A point, axis, plane or line of the assembly, placed on a primary plane and left floating
+    (``assembly/references.py``): its plane holds it, and the kernel's solver (``refsolve.py``) moves it so the
+    driving dimensions and constraints on it hold. ``near`` is where it starts. Drawn in the viewport like a datum; it
+    never changes a part."""
 
     name: str
     kind: str
     on: str
-    at: tuple[float, float] = (0.0, 0.0)
-    offset: float = 0.0
+    near: Any = None
     along: str | None = None
-    tilt: float = 0.0
     about: str | None = None
+    offset: float = 0.0  # the plane that holds a point, axis or line, moved (a file from before references floated)
     line: int | None = None
 
-    def frame(self) -> dict[str, Any]:
-        from .references import frame
-
-        return frame(self.kind, self.on, self.at, self.offset, self.along, self.tilt, self.about)
-
-    def to_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"name": self.name, "kind": self.kind, "on": self.on, "at": list(self.at),
-                               "offset": self.offset, "line": self.line}
+    @property
+    def spec(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"kind": self.kind, "on": self.on, "near": self.near}
         if self.kind == "axis":
             out["along"] = self.along
         if self.kind == "plane":
-            out.update(tilt=self.tilt, about=self.about)
+            out["about"] = self.about
+        else:
+            out["offset"] = self.offset
+        return out
+
+    def frame(self) -> dict[str, Any]:
+        """Where it starts, in world coordinates (the solver moves it from there)."""
+        from .references import place
+
+        return place(self.spec)
+
+    def to_dict(self) -> dict[str, Any]:
+        near = self.near
+        near = [list(p) for p in near] if self.kind == "line" else list(near) if isinstance(near, tuple) else near
+        out: dict[str, Any] = {"name": self.name, "kind": self.kind, "on": self.on, "near": near, "line": self.line}
+        if self.kind == "axis":
+            out["along"] = self.along
+        if self.kind == "plane":
+            out["about"] = self.about
+        elif self.offset:
+            out["offset"] = self.offset
         return out
 
 
@@ -538,7 +559,8 @@ class Assembly:
         self.joints: dict[str, Joint] = {}
         self.dimensions: dict[str, Dimension] = {}
         self.constraints: dict[str, Constraint] = {}
-        self.references: dict[str, Reference] = {}  # the assembly's own points, axes and planes
+        self.references: dict[str, Reference] = {}  # the assembly's own points, axes, planes and lines
+        self.solved_references: dict[str, dict[str, Any]] = {}  # their world frames, where the kernel's solver put them
         self.problems: list[dict[str, Any]] = []  # declaration problems found while recording
 
     # -------------------------------------------------------------- components
@@ -629,7 +651,9 @@ class Assembly:
         self._check_name(name, "dimension")
         self._free(name, "dimension")
         refs = (a,) if b is None else (a, b)
-        kind = kind or ("diameter" if b is None else "distance")
+        line = (b is None and isinstance(a, Ref) and a.kind == "reference" and a.at is None
+                and getattr(self.references.get(a.name or ""), "kind", None) == "line")
+        kind = kind or ("length" if line else "diameter" if b is None else "distance")
         if kind not in DIMENSION_KINDS:
             raise AssemblyError(f"dimension({name!r}): kind must be one of {', '.join(DIMENSION_KINDS)}, got {kind!r}")
         if value is not None and not _num(value):
@@ -638,10 +662,12 @@ class Assembly:
             raise AssemblyError(f"dimension({name!r}): tol must be a number >= 0, got {tol!r}")
         dim = Dimension(name, kind, refs, None if value is None else float(value), None if tol is None else float(tol),
                         line=_caller_line())
-        need = 1 if kind in ("diameter", "radius") else 2
+        need = 1 if kind in ("diameter", "radius", "length") else 2
         if len(refs) != need:
-            dim.error = (f"dimension {name!r}: a {kind} takes {'one round face or edge' if need == 1 else 'two refs'}, "
-                         f"got {len(refs)}")
+            one = "one reference line" if kind == "length" else "one round face or edge"
+            dim.error = f"dimension {name!r}: a {kind} takes {one if need == 1 else 'two refs'}, got {len(refs)}"
+        elif kind == "length" and not line:
+            dim.error = f"dimension {name!r}: a length is of a reference line (reference(\"line_1\"))"
         dim.error = dim.error or _refs_error(f"dimension {name!r}", refs)
         self.dimensions[name] = dim
         return dim
@@ -662,20 +688,30 @@ class Assembly:
         return con
 
     # --------------------------------------------------------- reference geometry
-    def plane(self, name: str, on: str, *, offset: float = 0.0, tilt: float = 0.0, about: str | None = None,
-              at=None) -> Reference:
-        """A reference plane: the primary plane ``on`` (``"top"``, ``"front"`` or ``"right"``) moved ``offset`` mm
-        along its normal, tilted ``tilt`` degrees about one of its own axes (``about``)."""
-        return self._reference(name, "plane", on, at=at, offset=offset, tilt=tilt, about=about)
+    def plane(self, name: str, on: str, *, near: Any = None, about: str | None = None, offset: float = 0.0,
+              tilt: float = 0.0, at=None) -> Reference:
+        """A reference plane parallel to the primary plane ``on`` (``"top"``, ``"front"`` or ``"right"``), floating
+        along its normal (1 free); with ``about`` (one of the plane's own axes) it also tilts about that axis (2
+        free). ``near`` is where it starts: its offset (mm), or (offset, tilt °) when it tilts. ``offset``, ``tilt``
+        and ``at`` are the fixed placement of a file from before references floated, read as ``near``."""
+        return self._reference(name, "plane", on, near=near, about=about, at=at, offset=offset, tilt=tilt)
 
-    def axis(self, name: str, on: str, *, at=(0.0, 0.0), along: str = "normal", offset: float = 0.0) -> Reference:
-        """A reference axis through ``at`` = (u, v) on the primary plane ``on`` (``offset`` mm off it), along its
-        normal or one of its own axes (``along``: ``"normal"``, or ``"x"``, ``"y"``, ``"z"`` in the plane)."""
-        return self._reference(name, "axis", on, at=at, offset=offset, along=along)
+    def axis(self, name: str, on: str, *, near: Any = None, along: str = "normal", offset: float = 0.0,
+             at=None) -> Reference:
+        """A reference axis square to the primary plane ``on`` (``along="normal"``), or lying in it, starting along
+        one of its own axes (``along="x"``...): 2 free either way. ``near`` = (u, v) on the plane, where it starts."""
+        return self._reference(name, "axis", on, near=near, along=along, at=at, offset=offset)
 
-    def point(self, name: str, on: str, *, at=(0.0, 0.0), offset: float = 0.0) -> Reference:
-        """A reference point at ``at`` = (u, v) on the primary plane ``on``, ``offset`` mm off it."""
-        return self._reference(name, "point", on, at=at, offset=offset)
+    def point(self, name: str, on: str, *, near: Any = None, offset: float = 0.0, at=None) -> Reference:
+        """A reference point on the primary plane ``on``, floating on it (2 free); ``near`` = (u, v), where it
+        starts."""
+        return self._reference(name, "point", on, near=near, at=at, offset=offset)
+
+    def line(self, name: str, on: str, *, near: Any = None, offset: float = 0.0) -> Reference:
+        """A reference line, a segment on the primary plane ``on``, each end floating on it (4 free); ``near`` =
+        ((u, v), (u, v)), its ends where it starts. ``reference(name, "start")`` (``"mid"``, ``"end"``) is a point
+        on it, and a dimension on it alone is its length."""
+        return self._reference(name, "line", on, near=near, offset=offset)
 
     def _reference(self, name: str, kind: str, on: Any, **kw: Any) -> Reference:
         from .references import PRIMARY, GeometryError, check
@@ -688,8 +724,8 @@ class Assembly:
             a = check(kind, on, **kw)
         except GeometryError as exc:
             raise AssemblyError(f"{kind}({name!r}): {exc}") from exc
-        ref = Reference(name, kind, a["on"], a["at"], a["offset"], a.get("along"), a.get("tilt", 0.0),
-                        a.get("about"), line=_caller_line())
+        ref = Reference(name, kind, a["on"], a["near"], a.get("along"), a.get("about"), a.get("offset", 0.0),
+                        line=_caller_line())
         self.references[name] = ref
         return ref
 

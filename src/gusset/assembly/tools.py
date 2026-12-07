@@ -33,10 +33,12 @@ ASSEMBLY_HINT = (
     "  ASSEMBLY.dimension(\"pivot_to_axle\", datum(\"arm\", \"pivot\"), datum(\"arm\", \"axle\"), value=420, tol=0.5)\n"
     "  ASSEMBLY.constrain(\"axle_parallel\", \"parallel\", datum(\"arm\", \"axle\"), datum(\"arm\", \"pivot\"))\n"
     "A datum is a part's DATUMS entry (a component's [datums]): a named axis, plane or point, also a joint frame.\n"
-    "Reference geometry is the assembly's own, placed from a primary plane (top XY, front XZ, right YZ):\n"
-    "  ASSEMBLY.plane(\"plane_1\", \"front\", offset=45)    ASSEMBLY.axis(\"axis_1\", \"top\", at=(40, 10))\n"
+    "Reference geometry is the assembly's own, placed on a primary plane (top XY, front XZ, right YZ) and left "
+    "floating; its driving dimensions place it (near is only where it starts):\n"
+    "  ASSEMBLY.plane(\"plane_1\", \"front\", near=45)    ASSEMBLY.axis(\"axis_1\", \"top\", near=(40, 10))\n"
+    "  ASSEMBLY.point(\"point_1\", \"top\", near=(5, 5))    ASSEMBLY.line(\"line_1\", \"top\", near=((0, 0), (60, 0)))\n"
     "Dimensions and constraints measure to it with reference(\"plane_1\") (\"ref:plane_1\" in tools; "
-    "\"ref:top\" a primary plane)."
+    "\"ref:top\" a primary plane; reference(\"line_1\", \"end\") a line's end)."
 )
 
 
@@ -110,9 +112,10 @@ class AssemblyToolsMixin:
 
         at = None
         if isinstance(ref, str) and ref.startswith("ref:"):
-            ref = {"reference": ref[4:]}
+            name, _, end = ref[4:].partition("/")
+            ref = {"reference": name, **({"at": end} if end else {})}
         if isinstance(ref, dict) and (ref.get("reference") or ref.get("kind") == "reference"):
-            return self._reference_ref(ref.get("reference") or ref.get("name"), what)
+            return self._reference_ref(ref.get("reference") or ref.get("name"), what, ref.get("at"))
         if isinstance(ref, str):
             text, _, at = ref.partition("@")
             at = at or None
@@ -188,19 +191,26 @@ class AssemblyToolsMixin:
             out["at"] = at
         return out
 
-    def _reference_ref(self, name: Any, what: str) -> dict[str, Any]:
-        """A ref to the assembly's own reference point, axis or plane, or a primary plane: for dimensions and
-        constraints only (joints connect components)."""
-        from .references import PRIMARY
+    def _reference_ref(self, name: Any, what: str, at: Any = None) -> dict[str, Any]:
+        """A ref to the assembly's own reference point, axis, plane or line (``at``: a line's start, mid or end), or
+        a primary plane: for dimensions and constraints only (joints connect components)."""
+        from .references import ENDS, PRIMARY
 
         if not what.startswith("ref"):
-            raise self._error(f"{what}: {name!r} is a reference point, axis or plane of the assembly; joints connect "
-                              "components only")
-        known = {r["name"] for r in ((self._solved().get("annotations") or {}).get("references") or [])}
+            raise self._error(f"{what}: {name!r} is a reference point, axis, plane or line of the assembly; joints "
+                              "connect components only")
+        refs = (self._solved().get("annotations") or {}).get("references") or []
+        known = {r["name"]: r for r in refs}
         if name not in PRIMARY and name not in known:
             names = ", ".join(f"ref:{n}" for n in [*PRIMARY, *sorted(known)])
             raise self._error(f"{what}: the assembly has no reference {name!r}; its references: {names}")
-        return {"instance": "", "kind": "reference", "name": name}
+        out = {"instance": "", "kind": "reference", "name": name}
+        if at is not None:
+            if at not in ENDS or (known.get(name) or {}).get("kind") != "line":
+                raise self._error(f"{what}: ref:{name}/{at}: only a reference line has a point, "
+                                  f"{', '.join(ENDS)}")
+            out["at"] = at
+        return out
 
     # ------------------------------------------------------------------ edits
     def _write(self, new: str, title: str = "edit assembly", tx=None, check=None) -> dict[str, Any]:
@@ -800,20 +810,22 @@ class AssemblyToolsMixin:
             stmt = src.find(self._source_text(), new_name)
             return self._annotation_result(new_name, self._source_text()[stmt.start:stmt.end], table)
 
-    def add_reference(self, name: str, kind: str, on: str, at: Any = None, offset: float = 0.0,
-                      along: str | None = None, tilt: float = 0.0, about: str | None = None) -> dict[str, Any]:
-        """Add (or, under the name of an existing one, replace) a reference point, axis or plane of the assembly,
-        placed from the primary plane ``on`` (top XY, front XZ, right YZ): a plane ``offset`` mm along its normal,
-        tilted ``tilt``° about one of its own axes; an axis through ``at`` = (u, v) on it, along its normal or one of
-        its axes; a point at ``at``, ``offset`` off it. It never changes a part; dimensions and constraints measure to
-        it as ``ref:<name>``."""
+    def add_reference(self, name: str, kind: str, on: str, near: Any = None, along: str | None = None,
+                      about: str | None = None) -> dict[str, Any]:
+        """Add (or, under the name of an existing one, replace) a reference point, axis, plane or line of the
+        assembly, placed on the primary plane ``on`` (top XY, front XZ, right YZ) and left floating: a point on it, an
+        axis square to it (``along="normal"``) or in it (``along`` one of its axes), a plane parallel to it (or
+        tilting ``about`` one of its axes), a line (a segment) on it. ``near`` is only where it starts; the driving
+        dimensions and constraints on it place it (the kernel solves them on every change). It never changes a part;
+        dimensions and constraints measure to it as ``ref:<name>`` (a line's ends ``ref:<name>/start``, ``/mid``,
+        ``/end``)."""
         from .references import PRIMARY
 
         with self._lock:
             if name in PRIMARY:
                 raise self._error(f"{name!r} is a primary plane's name; choose another")
             try:
-                line = src.reference_code(name, kind, on, at, offset, along, tilt, about)
+                line = src.reference_code(name, kind, on, near, along, about)
             except src.SourceError as exc:
                 raise self._error(str(exc)) from exc
             if not NAME_RE.match(name or ""):
@@ -874,7 +886,7 @@ def _refused(asm: dict[str, Any], name: str, table: str) -> str | None:
 
 
 def _brief(x: dict[str, Any]) -> dict[str, Any]:
-    keep = ("name", "kind", "refs", "text", "value", "unit", "target", "tol", "off", "status", "error", "note")
+    keep = ("name", "kind", "refs", "text", "value", "unit", "target", "tol", "off", "status", "error", "note", "drives")
     return {k: x[k] for k in keep if k in x}
 
 
@@ -884,6 +896,7 @@ def annotation_summary(asm: dict[str, Any]) -> dict[str, Any]:
     datums: dict[str, list[str]] = {}
     for d in ann.get("datums") or []:
         datums.setdefault(d["instance"], []).append(f"{d['name']} ({d.get('kind')})")
-    refs = {r["name"]: f"{r['kind']} on {r['on']}" for r in ann.get("references") or []}
+    refs = {r["name"]: f"{r['kind']} on {r['on']}, " + (f"{r['free']} of {r['dof']} free" if r.get("free") else "fixed")
+            for r in ann.get("references") or []}
     return {"datums": datums, "references": refs, "dimensions": [_brief(d) for d in ann.get("dimensions") or []],
             "constraints": [_brief(c) for c in ann.get("constraints") or []]}

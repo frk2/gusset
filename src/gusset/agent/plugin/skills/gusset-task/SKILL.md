@@ -152,11 +152,19 @@ that must hold.
   Without `value` it is a **variable** (reference) dimension, display only, shown in brackets.
 - **Constraints** relate two of them: `add_constraint(name, "parallel"|"perpendicular"|"coaxial"|"coincident",
   a, b)`. One that no longer holds is an error that blocks the task.
-- **Reference geometry** is the assembly's own point, axis or plane, placed from a primary plane (top XY, front
-  XZ, right YZ): `add_reference("plane_1", "plane", "front", offset=45)`, `add_reference("axis_1", "axis", "top",
-  at=[40, 10])`. The user adds them with the toolbar's Point, Axis and Plane. Dimensions and constraints measure to
-  them as `"ref:plane_1"` (`"ref:top"` is a primary plane). Use one for a target that belongs to no part (a floor
-  height, a centre line); a part's own elements stay its datums.
+- **Reference geometry** is the assembly's own point, axis, plane or line, placed on a primary plane (top XY,
+  front XZ, right YZ) and left **floating**: the plane holds it, and the driving dimensions and constraints on it
+  place it (the kernel solves them on every change, so they keep holding when the model changes).
+  `add_reference("point_1", "point", "top", near=[40, 10])`, `add_reference("axis_1", "axis", "top", near=[40, 10])`
+  (square to Top; `along="x"` lies in it), `add_reference("plane_1", "plane", "front", near=12)` (parallel; with
+  `about="x"` it also tilts, `near=[12, 0]`), `add_reference("line_1", "line", "top", near=[[0, 0], [60, 20]])`.
+  `near` is only where it starts, never where it is held: then add a driving dimension for each number it must
+  keep (`add_dimension("d", "ref:point_1", "arm/face/3", value=20)`). A dimension that over-defines it is refused.
+  `list_assembly` says how many degrees of freedom each has left. Dimensions and constraints measure to them as
+  `"ref:plane_1"` (`"ref:top"` is a primary plane; a line's ends `"ref:line_1/start"`, `/mid`, `/end`; a line
+  alone, `add_dimension("len", "ref:line_1", value=60)`, is its length). The user adds them with the toolbar's Point,
+  Axis, Plane and Line. Use one for a target that belongs to no part (a floor height, a centre line); a part's own
+  elements stay its datums.
 
 When you **create a part**, add its functional datums to `DATUMS` as you write it: every axis something turns
 about or slides along, every bore, shaft or pin axis, every mounting or locating plane. When you **import a STEP**

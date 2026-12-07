@@ -1,5 +1,6 @@
-"""Reference geometry: the assembly's own points, axes and planes, each placed from a primary plane. The math, the
-model, assembly.py edits, the kernel's measurements to them, the tools and the task diff."""
+"""Reference geometry: the assembly's own points, axes, planes and lines, each placed on a primary plane and left
+floating until dimensions place it. The math, the solver, the model, assembly.py edits, the kernel's measurements,
+the tools and the task diff."""
 
 import shutil
 
@@ -7,7 +8,8 @@ import pytest
 
 from gusset.assembly import model
 from gusset.assembly import source as src
-from gusset.assembly.references import PRIMARY, GeometryError, check, frame
+from gusset.assembly.annotations import references, solve_references, tolerances
+from gusset.assembly.references import PRIMARY, GeometryError, check, frame, free, place, start
 from tests.conftest import REPO
 
 SWINGARM = REPO / "examples" / "swingarm"
@@ -37,62 +39,157 @@ def test_primary_planes():
     assert frame("plane", "right")["z"] == [1, 0, 0]
 
 
-def test_frames_from_a_primary_plane():
-    p = frame("plane", "front", offset=45)
+def test_where_each_kind_starts_and_its_freedom():
+    p = frame("plane", "front", 45)
     assert p["origin"] == [0, -45, 0] and p["z"] == [0, -1, 0]
-    tilted = frame("plane", "top", offset=10, tilt=90, about="x")
-    assert tilted["origin"] == [0, 0, 10] and tilted["z"] == pytest.approx([0, -1, 0])
-    a = frame("axis", "top", at=(40, 10))
+    assert free(check("plane", "front", 45)) == 1 and free(check("plane", "top", (10, 30), about="x")) == 2
+    tilted = frame("plane", "top", (10, 90), about="x")
+    assert tilted["z"] == pytest.approx([0, -1, 0]) and tilted["origin"] == pytest.approx([0, -10, 0])
+    a = frame("axis", "top", (40, 10))
     assert a["origin"] == [40, 10, 0] and a["z"] == [0, 0, 1]
-    along = frame("axis", "front", at=(5, 20), along="z", offset=3)
-    assert along["origin"] == [5, -3, 20] and along["z"] == [0, 0, 1]
-    pt = frame("point", "right", at=(1, 2), offset=-3)
-    assert pt["origin"] == [-3, 1, 2]
+    along = frame("axis", "front", (5, 20), along="z")
+    assert along["origin"] == pytest.approx([5, 0, 20]) and along["z"] == pytest.approx([0, 0, 1])
+    assert free(check("axis", "front", (5, 20), along="z")) == 2
+    assert frame("point", "right", (1, 2))["origin"] == [0, 1, 2] and free(check("point", "right")) == 2
+    ln = frame("line", "top", ((0, 0), (30, 40)))
+    assert ln["ends"] == [[0, 0, 0], [30, 40, 0]] and ln["length"] == 50 and free(check("line", "top")) == 4
+    # an in-plane axis moved by its free values: offset square to it, then its angle in the plane
+    spec = check("axis", "top", (10, 5), along="x")
+    assert start(spec) == pytest.approx([5, 0])
+    moved = place(spec, [5, 90])
+    assert moved["z"] == pytest.approx([0, 1, 0]) and moved["origin"] == pytest.approx([-5, 10, 0])
 
 
-@pytest.mark.parametrize("args, why", [
-    (("plane", "side"), "primary plane"),
-    (("axis", "top", (1, 2), 0, "z"), "along must be"),
-    (("plane", "front", None, 0, None, 10, "y"), "about must be"),
-    (("point", "top", (1,)), "at must be"),
-    (("point", "top", None, 0, None, 5), "tilt and about are for a plane"),
+def test_a_file_from_before_references_floated_reads_as_where_they_start():
+    assert check("plane", "front", offset=45)["near"] == 45
+    assert check("plane", "top", offset=10, tilt=30, about="y") == {"kind": "plane", "on": "top", "near": (10, 30),
+                                                                    "about": "y"}
+    assert check("point", "right", at=(1, 2), offset=-3) == {"kind": "point", "on": "right", "near": (1, 2),
+                                                             "offset": -3}
+    assert frame("point", "right", at=(1, 2), offset=-3)["origin"] == [-3, 1, 2]
+
+
+@pytest.mark.parametrize("args, kw, why", [
+    (("plane", "side"), {}, "primary plane"),
+    (("axis", "top", (1, 2), "z"), {}, "along must be"),
+    (("plane", "front", None, None, "y"), {"tilt": 10}, "about must be"),
+    (("point", "top", (1,)), {}, "near must be"),
+    (("line", "top", ((1, 2),)), {}, "near must be its two ends"),
+    (("point", "top"), {"tilt": 5}, "tilt and about are for a plane"),
 ])
-def test_bad_placements_are_refused(args, why):
+def test_bad_placements_are_refused(args, kw, why):
     with pytest.raises(GeometryError, match=why):
-        check(*args)
+        check(*args, **kw)
+
+
+# ------------------------------------------------------------------ the solver
+def _solve(asm):
+    out = solve_references(asm, {}, {}, tolerances())
+    return out, {r["name"]: r for r in references(asm, out)}
+
+
+def test_dimensions_place_a_floating_point_until_it_is_fixed():
+    asm = model.Assembly("t")
+    asm.point("p", "top", near=(40, 10))
+    _out, refs = _solve(asm)
+    assert refs["p"]["origin"] == [40, 10, 0] and refs["p"]["free"] == 2 and refs["p"]["status"] == "free"
+    asm.dimension("to_right", model.reference("p"), model.reference("right"), value=20)
+    _out, refs = _solve(asm)
+    assert refs["p"]["origin"] == pytest.approx([20, 10, 0]) and refs["p"]["free"] == 1  # the least move: y stays
+    asm.dimension("to_front", model.reference("p"), model.reference("front"), value=15)
+    asm.dimension("variable", model.reference("p"), model.reference("right"))  # display only: never drives
+    out, refs = _solve(asm)
+    assert refs["p"]["origin"] == pytest.approx([20, 15, 0]) and refs["p"]["free"] == 0
+    assert refs["p"]["status"] == "fixed" and refs["p"]["driven_by"] == ["to_right", "to_front"]
+    # one more over-defines it: the last one is left out, the others still hold
+    asm.dimension("again", model.reference("p"), model.reference("right"), value=30)
+    out, refs = _solve(asm)
+    assert refs["p"]["origin"] == pytest.approx([20, 15, 0])
+    assert list(out["conflicts"]) == ["dimension:again"] and "to_right" in out["conflicts"]["dimension:again"]
+
+
+def test_axis_plane_and_line_float_and_are_placed():
+    asm = model.Assembly("t")
+    asm.axis("ax", "top", near=(5, 5))
+    asm.plane("pl", "front", near=12)
+    asm.plane("tilt", "top", near=(10, 0), about="x")
+    asm.line("ln", "top", near=((0, 0), (60, 20)))
+    asm.dimension("ax_x", model.reference("ax"), model.reference("right"), value=30)
+    asm.dimension("pl_y", model.reference("pl"), model.reference("front"), value=45)
+    asm.dimension("tilt_a", model.reference("tilt"), model.reference("top"), kind="angle", value=30)
+    asm.dimension("len", model.reference("ln"), value=80)
+    asm.constrain("start_on_ax", "coincident", model.reference("ln", "start"), model.reference("ax"))
+    asm.constrain("level", "parallel", model.reference("ln"), model.reference("front"))
+    out, refs = _solve(asm)
+    assert not out["conflicts"] and not out["errors"]
+    assert refs["ax"]["origin"][0] == pytest.approx(30) and refs["ax"]["free"] == 1
+    assert refs["pl"]["origin"] == pytest.approx([0, -45, 0]) and refs["pl"]["free"] == 0
+    assert refs["tilt"]["z"] == pytest.approx([0, -0.5, 0.866025], abs=1e-5) and refs["tilt"]["free"] == 1
+    a, b = refs["ln"]["ends"]
+    assert refs["ln"]["length"] == pytest.approx(80) and b[1] == pytest.approx(a[1])  # level: along X
+    assert a[:2] == pytest.approx(refs["ax"]["origin"][:2])  # its start on the axis (both moved, the least)
+    assert asm.dimensions["len"].kind == "length"
+
+
+def test_a_reference_follows_a_part_that_changes(service, swingarm):
+    """A dimension from a floating plane to a part's datum keeps holding when the part changes."""
+    service.add_reference("rear", "plane", "right", near=-300)
+    d = service.add_dimension("axle_rear", "swingarm/datum/axle", "ref:rear", value=25)["dimension"]
+    assert d["status"] == "ok" and d["value"] == pytest.approx(25) and d["drives"] == ["rear"]
+
+    def where():
+        ann = service.assembly["annotations"]
+        axle = next(x for x in ann["dimensions"] if x["name"] == "axle_rear")
+        rear = next(r for r in ann["references"] if r["name"] == "rear")
+        return axle, rear
+
+    axle, rear = where()
+    x0 = rear["origin"][0]
+    assert rear["status"] == "fixed" and rear["z"] == [1, 0, 0]
+    # the part changes: the axle hole moves 30 mm toward the pivot; the plane follows it
+    service.edit_part("swingarm", find="373.8, 200, 30", replace="373.8, 200, 60")
+    axle, rear = where()
+    assert axle["status"] == "ok" and axle["value"] == pytest.approx(25)
+    assert abs(rear["origin"][0] - x0) == pytest.approx(30)
 
 
 # ------------------------------------------------------------------ the model
 def test_model_references():
     asm = model.Assembly("t")
     asm.add("a")
-    asm.plane("floor", "top", offset=-50)
-    asm.axis("centre", "front", at=(0, 0), along="x")
-    asm.point("mark", "right", at=(10, 20))
-    assert [r.kind for r in asm.references.values()] == ["plane", "axis", "point"]
+    asm.plane("floor", "top", near=-50)
+    asm.axis("centre", "front", near=(0, 0), along="x")
+    asm.point("mark", "right", near=(10, 20))
+    asm.line("edge_line", "top", near=((0, 0), (10, 0)))
+    assert [r.kind for r in asm.references.values()] == ["plane", "axis", "point", "line"]
     with pytest.raises(model.AssemblyError, match="already used"):
         asm.plane("a", "top")
     with pytest.raises(model.AssemblyError, match="primary plane"):
         asm.plane("top", "front")
+    with pytest.raises(model.AssemblyError, match="point of a line"):
+        model.reference("edge_line", "corner")
     d = asm.dimension("height", model.reference("floor"), model.frame("a", "axis"))
     assert d.error is None and d.refs[0].label() == "floor" and model.reference("top").label() == "Top plane"
+    assert model.reference("edge_line", "end").label() == "edge_line end"
+    assert "a length is of a reference line" in asm.dimension("bad", model.reference("mark"), kind="length").error
     j = asm.rigid("held", model.reference("floor"), model.origin("a"))
     assert "joints connect components only" in j.error
-    assert asm.to_dict()["references"][0] == {"name": "floor", "kind": "plane", "on": "top", "at": [0.0, 0.0],
-                                              "offset": -50.0, "line": asm.references["floor"].line, "tilt": 0.0,
-                                              "about": "x"}
+    assert asm.to_dict()["references"][0] == {"name": "floor", "kind": "plane", "on": "top", "near": -50.0,
+                                              "line": asm.references["floor"].line, "about": None}
 
 
 # ------------------------------------------------------------ assembly.py edits
 def test_code_and_its_section():
-    assert src.reference_code("plane_1", "plane", "front", offset=45) == 'ASSEMBLY.plane("plane_1", "front", offset=45)'
-    assert (src.reference_code("axis_1", "axis", "top", at=(40, 10)) ==
-            'ASSEMBLY.axis("axis_1", "top", at=(40, 10))')
-    assert (src.reference_code("p", "plane", "top", tilt=30, about="y") ==
-            'ASSEMBLY.plane("p", "top", tilt=30, about="y")')
+    assert src.reference_code("plane_1", "plane", "front", 45) == 'ASSEMBLY.plane("plane_1", "front", near=45)'
+    assert src.reference_code("axis_1", "axis", "top", (40, 10)) == 'ASSEMBLY.axis("axis_1", "top", near=(40, 10))'
+    assert (src.reference_code("p", "plane", "top", (5, 30), about="y") ==
+            'ASSEMBLY.plane("p", "top", about="y", near=(5, 30))')
+    assert (src.reference_code("l", "line", "top", ((0, 0), (60, 20.5))) ==
+            'ASSEMBLY.line("l", "top", near=((0, 0), (60, 20.5)))')
+    assert src.ref_code({"kind": "reference", "name": "l", "at": "end"}) == 'reference("l", "end")'
     text = SWINGARM.joinpath("assembly.py").read_text(encoding="utf-8")
-    text = src.insert(text, src.reference_code("plane_1", "plane", "front", offset=45), "reference")
-    text = src.insert(text, src.reference_code("axis_1", "axis", "top", at=(1, 2)), "reference")
+    text = src.insert(text, src.reference_code("plane_1", "plane", "front", 45), "reference")
+    text = src.insert(text, src.reference_code("axis_1", "axis", "top", (1, 2)), "reference")
     # its own section, before the dimensions (which may measure to it)
     assert text.index(src.REFERENCES_MARKER) < text.index("plane_1") < text.index("axis_1") < text.index(
         src.ANNOTATIONS_MARKER)
@@ -106,31 +203,54 @@ def test_code_and_its_section():
     assert 'reference("front_face")' in renamed and "plane_1" not in renamed
     # removing it: the dimension references it
     assert src.references(src.find(renamed, "gap"), "front_face")
+    # a file with the section's earlier heading keeps one section
+    old = text.replace(src.REFERENCES_MARKER, src.REFERENCES_MARKERS[1])
+    more = src.insert(old, src.reference_code("point_9", "point", "top", (1, 1)), "reference")
+    assert src.REFERENCES_MARKER not in more and more.count("# reference geometry") == 1
 
 
 # --------------------------------------------------------- kernel and tools
-def test_tools_measure_to_references(service, swingarm):
-    out = service.add_reference("floor", "plane", "top", offset=-50)
-    assert out["code"] == ['ASSEMBLY.plane("floor", "top", offset=-50)']
-    assert out["reference"]["origin"] == [0, 0, -50] and out["reference"]["z"] == [0, 0, 1]
-    service.add_reference("centre", "axis", "front", at=[0, 0], along="x")
+def test_tools_place_references(service, swingarm):
+    out = service.add_reference("floor", "plane", "top", near=-50)
+    assert out["code"] == ['ASSEMBLY.plane("floor", "top", near=-50)']
+    assert out["reference"]["origin"] == [0, 0, -50] and out["reference"]["free"] == 1
+    service.add_reference("centre", "axis", "front", near=[0, 0], along="x")
+    service.add_reference("guide", "line", "top", near=[[0, 0], [40, 0]])
     d = service.add_dimension("pivot_floor", "swingarm/datum/pivot", "ref:floor")["dimension"]
     assert d["status"] == "reference" and d["value"] == pytest.approx(50.0) and d["refs"][1] == "floor"
     d = service.add_dimension("pivot_top", "swingarm/datum/pivot", "ref:top")["dimension"]
     assert d["value"] == pytest.approx(0.0) and d["refs"][1] == "Top plane"
     c = service.add_constraint("level", "parallel", "ref:floor", "ref:top")["constraint"]
     assert c["status"] == "ok"
+    d = service.add_dimension("guide_len", "ref:guide", value=60)["dimension"]
+    assert d["kind"] == "length" and d["value"] == pytest.approx(60) and d["status"] == "ok"
+    d = service.add_dimension("guide_end", "ref:guide/end", "ref:right", value=70)["dimension"]
+    assert d["value"] == pytest.approx(70) and d["refs"][0] == "guide end"
     ann = service.assembly["annotations"]
-    assert [r["name"] for r in ann["references"]] == ["floor", "centre"]
+    assert [r["name"] for r in ann["references"]] == ["floor", "centre", "guide"]
     dim = next(x for x in ann["dimensions"] if x["name"] == "pivot_floor")
     assert dim["anchors"][1][0] == ""  # a world anchor: the viewer draws it where it is
-    assert service.list_assembly()["references"] == {"floor": "plane on top", "centre": "axis on front"}
+    assert service.list_assembly()["references"] == {"floor": "plane on top, 1 of 1 free",
+                                                     "centre": "axis on front, 2 of 2 free",
+                                                     "guide": "line on top, 2 of 4 free"}
 
-    # refused: a ref that is not there, a joint to a reference, a primary plane's name, a bad placement
+    # a driving dimension places the plane: no part changes, and its value acts directly
+    service.set_dimension("pivot_floor", 80)
+    floor = next(r for r in service.assembly["annotations"]["references"] if r["name"] == "floor")
+    pivot = next(x for x in service.assembly["annotations"]["dimensions"] if x["name"] == "pivot_floor")
+    assert pivot["status"] == "ok" and pivot["value"] == pytest.approx(80) and floor["status"] == "fixed"
+
     from gusset.service import ServiceError
 
+    # one that over-defines it is refused and undone
+    with pytest.raises(ServiceError, match="over-defines floor"):
+        service.add_dimension("again", "ref:floor", "ref:top", value=10)
+    assert "again" not in (swingarm / "assembly.py").read_text(encoding="utf-8")
+    # refused: a ref that is not there, a joint to a reference, a primary plane's name, a bad placement
     with pytest.raises(ServiceError, match="no reference 'nope'"):
         service.add_dimension("bad", "ref:nope", "ref:top")
+    with pytest.raises(ServiceError, match="only a reference line has a point"):
+        service.add_dimension("bad", "ref:floor/end", "ref:top")
     with pytest.raises(ServiceError, match="joints connect components only"):
         service.add_joint("rigid", "ref:floor", "axle", name="bad")
     with pytest.raises(ServiceError, match="primary plane"):
@@ -139,9 +259,9 @@ def test_tools_measure_to_references(service, swingarm):
         service.add_reference("bad", "axis", "top", along="z")
 
     # the same name replaces; a rename follows into the dimensions; removing takes what measures to it
-    service.add_reference("floor", "plane", "top", offset=-60)
+    service.add_reference("floor", "plane", "top", near=-60)
     assert next(x for x in service.assembly["annotations"]["dimensions"]
-                if x["name"] == "pivot_floor")["value"] == pytest.approx(60.0)
+                if x["name"] == "pivot_floor")["value"] == pytest.approx(80.0)  # still placed by its dimension
     service.rename_annotation("floor", "ground")
     text = (swingarm / "assembly.py").read_text(encoding="utf-8")
     assert 'reference("ground")' in text and "floor" not in text.replace("pivot_floor", "")
@@ -156,7 +276,7 @@ def test_task_diff_lists_references():
     from gusset.taskdiff import _annotation_changes
 
     before = {"references": []}
-    after = {"references": [{"name": "floor", "kind": "plane", "on": "top", "at": [0, 0], "offset": -50,
+    after = {"references": [{"name": "floor", "kind": "plane", "on": "top", "near": -50,
                              "origin": [0, 0, -50], "z": [0, 0, 1]}]}
     out = _annotation_changes(before, after, {}, {})
     assert out[0]["kind"] == "reference" and out[0]["change"] == "added" and out[0]["point"] == [0, 0, -50]

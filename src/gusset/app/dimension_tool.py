@@ -169,7 +169,7 @@ def describe(target: dict[str, Any]) -> str:
     if target["topology"] == "reference":
         from ..assembly.references import PRIMARY, label
 
-        return label(target["name"]) + ("" if target["name"] in PRIMARY else " (reference)")
+        return label(target["name"], target.get("at")) + ("" if target["name"] in PRIMARY else " (reference)")
     if target["topology"] == "datum":
         return f"{comp} · {target['name']} (datum)"
     if marker == "axis":
@@ -180,7 +180,7 @@ def describe(target: dict[str, Any]) -> str:
 def ref_of(target: dict[str, Any]) -> dict[str, Any]:
     """The reference ``add_dimension`` and ``add_constraint`` take for a pick."""
     if target["topology"] == "reference":
-        return {"reference": target["name"]}
+        return {"reference": target["name"], **({"at": target["at"]} if target.get("at") else {})}
     if target["topology"] == "datum":
         return {"component": target["component"], "frame": target["name"]}
     out = {"component": target["component"], "topology": target["topology"], "index": target["index"]}
@@ -208,6 +208,8 @@ def offer(picks: list[dict[str, Any]], tol: dict[str, float]) -> dict[str, Any]:
         r = picks[0].get("radius")
         if r:
             return {"dimension": {"kind": "diameter", "value": 2 * r, "unit": "mm"}, "constraints": []}
+        if picks[0].get("length") is not None:  # a reference line alone: its length
+            return {"dimension": {"kind": "length", "value": picks[0]["length"], "unit": "mm"}, "constraints": []}
         return {}
     a, b = element(picks[0]), element(picks[1])
     return what_fits(a, b, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"])
@@ -587,8 +589,9 @@ class DimensionBar(QFrame):
             w.setVisible(False)
         for w in self.field_labels:
             w.setVisible(False)
-        self.label.setText("<b>Dimension:</b> pick two of a vertex, midpoint, centre, axis, face or datum, or one round "
-                           f'face for its diameter <span style="color:{MUTE}">(Esc clears the picks; D or ✕ ends)</span>')
+        self.label.setText("<b>Dimension:</b> pick two of a vertex, midpoint, centre, axis, face, datum or reference, "
+                           "one round face for its diameter or one reference line for its length "
+                           f'<span style="color:{MUTE}">(Esc clears the picks; D or ✕ ends)</span>')
         self.show()
 
     def show_for(self, picks: list[dict[str, Any]], offer: dict[str, Any], used: set[str],

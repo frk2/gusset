@@ -18,7 +18,7 @@ from .model import CONSTRAINT_KINDS, DIMENSION_KINDS, JOINT_TYPES
 VAR = "ASSEMBLY"
 JOINT_METHODS = (*JOINT_TYPES, "fasten")
 ANNOTATION_METHODS = ("dimension", "constrain")
-REFERENCE_METHODS = ("point", "axis", "plane")  # the assembly's reference geometry (references.py)
+REFERENCE_METHODS = ("point", "axis", "plane", "line")  # the assembly's reference geometry (references.py)
 REF_FUNCS = ("face", "edge", "frame", "origin", "datum", "vertex", "reference")
 JOIN_FUNCS = ("fastened", "clamped", "welded", "pressed")
 
@@ -33,7 +33,8 @@ ASSEMBLY = Assembly({name})
 # joints: side a (nearer the ground) <-> side b
 '''
 ANNOTATIONS_MARKER = "# dimensions and constraints"
-REFERENCES_MARKER = "# reference geometry: points, axes and planes placed from the primary planes"
+REFERENCES_MARKER = "# reference geometry: points, axes, planes and lines placed from the primary planes"
+REFERENCES_MARKERS = (REFERENCES_MARKER, "# reference geometry: points, axes and planes placed from the primary planes")
 
 
 class SourceError(ValueError):
@@ -144,7 +145,7 @@ def insert(source: str, code: str, kind: str) -> str:
         _ls, le = _line_bounds(source, same[-1].start, same[-1].end)
         return source[:le] + code + source[le:]
     if kind == "reference":
-        idx = source.find(REFERENCES_MARKER)
+        idx = max(source.find(m) for m in REFERENCES_MARKERS)
         if idx >= 0:
             _ls, le = _line_bounds(source, idx, idx)
             return source[:le] + code + source[le:]
@@ -330,7 +331,8 @@ def py(v: Any) -> str:
 def ref_code(ref: dict[str, Any]) -> str:
     kind = ref.get("kind", "origin")
     if kind == "reference":
-        return f"reference({q(ref['name'])})"
+        at = ref.get("at")
+        return f"reference({q(ref['name'])}" + (f", {q(at)})" if isinstance(at, str) else ")")
     inst = q(ref["instance"])
     if kind == "origin":
         return f"origin({inst})"
@@ -468,25 +470,23 @@ def constraint_code(name: str, kind: str, a: dict[str, Any], b: dict[str, Any], 
     return f"{VAR}.constrain({', '.join(args)})"
 
 
-def reference_code(name: str, kind: str, on: str, at=None, offset: float = 0.0, along: str | None = None,
-                   tilt: float = 0.0, about: str | None = None) -> str:
-    """``ASSEMBLY.plane("plane_1", "front", offset=45)``, ``ASSEMBLY.axis("axis_1", "top", at=(40, 10))``,
-    ``ASSEMBLY.point("point_1", "top", at=(40, 10))``: only what differs from the defaults."""
-    from .references import GeometryError, check, in_plane
+def reference_code(name: str, kind: str, on: str, near: Any = None, along: str | None = None,
+                   about: str | None = None) -> str:
+    """``ASSEMBLY.point("point_1", "top", near=(40, 10))``, ``ASSEMBLY.axis("axis_1", "top", near=(40, 10))``,
+    ``ASSEMBLY.plane("plane_1", "front", near=12)``, ``ASSEMBLY.line("line_1", "top", near=((0, 0), (60, 20)))``:
+    where it starts, and ``along`` or ``about`` where not the default. Never a fixed placement: it floats."""
+    from .references import GeometryError, check
 
     try:
-        a = check(kind, on, at, offset, along, tilt, about)
+        a = check(kind, on, near, along, about)
     except GeometryError as exc:
         raise SourceError(str(exc)) from exc
     args = [q(name), q(a["on"])]
-    if kind != "plane" or any(a["at"]):  # a plane needs no point on its primary plane unless it is tilted
-        args.append(f"at={vec(a['at'])}")
     if kind == "axis" and a["along"] != "normal":
         args.append(f"along={q(a['along'])}")
-    if a["offset"]:
-        args.append(f"offset={num(a['offset'])}")
-    if kind == "plane" and a["tilt"]:
-        args.append(f"tilt={num(a['tilt'])}")
-        if a["about"] != in_plane(a["on"])[0]:
-            args.append(f"about={q(a['about'])}")
+    if kind == "plane" and a["about"] is not None:
+        args.append(f"about={q(a['about'])}")
+    near = a["near"]
+    args.append("near=" + (num(near) if isinstance(near, float) else
+                           "(" + ", ".join(vec(p) for p in near) + ")" if kind == "line" else vec(near)))
     return f"{VAR}.{kind}({', '.join(args)})"

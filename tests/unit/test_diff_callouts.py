@@ -39,3 +39,23 @@ def test_version_diff_labels_a_measured_pattern_once():
     assert [(p["label"], p["text"], p["point"]) for p in spec["pins"]] == [
         ("1", "hole Ø3 → Ø4 ×2", [0, 0, 0])]
     assert spec["pins"][0]["points"] == [[0, 0, 0], [0, 10, 0]]
+
+
+def test_bubbles_sit_beside_their_points_clear_of_each_other_and_the_view_cube():
+    """The change list's numbered bubbles: one per point, just off it (the change stays visible), never over
+    another bubble, a point or the view cube, inside the viewport even for a point at its edge."""
+    from gusset.app.diff_callouts import place_bubbles
+
+    viewport = QRectF(0, 0, 420, 250)
+    cube = QRectF(280, 0, 140, 140)
+    marks = [(str(i), "added", p) for i, p in enumerate(
+        (QPointF(200, 120), QPointF(204, 122), QPointF(198, 118), QPointF(210, 125), QPointF(2, 2),
+         QPointF(270, 20)), 1)]
+    bubbles = place_bubbles(marks, lambda label: 10.0, viewport, cube, 1.0)
+    assert [b.label for b in bubbles] == ["1", "2", "3", "4", "5", "6"]
+    for b in bubbles:
+        box = QRectF(b.center.x() - b.radius, b.center.y() - b.radius, 2 * b.radius, 2 * b.radius)
+        assert viewport.contains(box) and not box.intersects(cube)
+        assert all((b.center - q).manhattanLength() > b.radius for _, _, q in marks)
+    for a, b in combinations(bubbles, 2):
+        assert (a.center - b.center).manhattanLength() >= a.radius + b.radius

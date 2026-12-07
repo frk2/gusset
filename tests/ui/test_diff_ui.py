@@ -185,11 +185,14 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     assert w.findChild(QWidget, "diffSide") is None
     assert core.diff_spec["part"] == "bracket" and core.diff_spec["mode"] == "overlay"
     assert w.controller.previewing  # the open task's staged project is the scene
-    assert not any(core.context.IsDisplayed(core.ais[n]) for n, i in core.items.items() if i.source == "bracket")
+    assert list(core._diff_swapped) == ["bracket"]  # the staged build shown in the bracket's place, pickable as it
+    assert core.context.IsDisplayed(core.ais["bracket"]) and core.items["bracket"].shape is core.diff_bodies[0][1]
     assert all(core.ais[n].Transparency() == pytest.approx(0.85, abs=0.01) for n, i in core.items.items()
                if i.source != "bracket")
     assert [p["label"] for p in core.diff_spec["pins"]] == ["1"]
-    assert len(core.diff_callouts.balloons) == 1
+    assert [(it["label"], it["kind"], it["text"]) for it in w.diff_list.items] == [
+        ("1", "changed", entry["changes"][0]["what"])]
+    assert [b.label for b in core.diff_callouts.bubbles] == ["1"] and not core.diff_callouts.balloons
     capture_window(w, w.viewer, evidence_dir / "diff-viewer-overlay.png")
     w.diff_bar.mode_buttons["side"].click()
     assert core.diff_spec["mode"] == "side"
@@ -240,13 +243,14 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     assert w.diff["a"] == 1 and "Diff bracket" in w.diff_bar.title.text()
     assert w.diff_bar.from_box.currentData() == 1 and w.diff_bar.to_box.currentData() == 2
     assert "T-1" in w.diff_bar.to_box.currentText()
-    assert [balloon.lines for balloon in core.diff_callouts.balloons] == [("1 · hole Ø8.5 → Ø12.5",)]
+    assert [(it["label"], it["text"]) for it in w.diff_list.items] == [("1", "hole Ø8.5 → Ø12.5")]
+    assert [b.label for b in core.diff_callouts.bubbles] == ["1"]
     capture_window(w, w.viewer, evidence_dir / "diff-versions.png")
     box = w.diff_bar.from_box
     box.setCurrentIndex(box.findData(2))
     box.activated.emit(box.currentIndex())
     qtbot.waitUntil(lambda: w.diff["a"] == 2 and w.diff["b"] == 1, timeout=60000)
-    assert [b.lines for b in core.diff_callouts.balloons] == [("1 · hole Ø12.5 → Ø8.5",)]
+    assert [(it["label"], it["text"]) for it in w.diff_list.items] == [("1", "hole Ø12.5 → Ø8.5")]
 
     # 6. the agent's render_view(diff=...) draws the same diff; versions and part_diff read the timeline
     out = w.controller.call_tool("render_view", {"view": "iso", "width": 480, "height": 320, "diff": "bracket"})

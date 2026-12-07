@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from gusset.taskdiff import assembly_changes, movement, number_changes, task_spec
+from gusset.taskdiff import assembly_changes, change_items, movement, number_changes, task_spec
 
 ID = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
 
@@ -210,3 +210,49 @@ def test_a_screw_removed_with_its_fastener_does_not_change_its_joint():
     after = asm([inst("plate", kind="part"), inst("block", kind="part")],
                 [dict(held, join={"kind": "fastened", "screws": []})])
     assert [(c["kind"], c["change"]) for c in assembly_changes(before, after)] == [("fastener", "removed")]
+
+
+def test_change_items_list_every_note_once_in_order_with_its_kind_and_targets(tmp_path):
+    """The diff's list (taskdiff.change_items): one row per note number, the fullest wording of it, a kind for its
+    colour (added, removed, changed; ? unexplained), the body or world points it is at, and the instances it is
+    about; a note no change took still gets a row, on the instances it names."""
+    entry = {"name": "knob", "kind": "part", "status": "modified", "changes": [{"what": "Grip ribs", "n": 1}],
+             "after": {"tag": "PRINTED"},
+             "diff": {"before": "b.brep", "after": "a.brep", "added": "add.brep", "removed": "rem.brep",
+                      "regions": [{"id": "R1", "kind": "added", "centroid": [0, 0, 11], "min": [-1, -1, 10],
+                                   "max": [1, 1, 12]},
+                                  {"id": "R2", "kind": "removed", "centroid": [5, 0, 0], "min": [4, -1, -1],
+                                   "max": [6, 1, 1]}],
+                      "groups": [{"id": "G1", "kind": "added", "regions": ["R1"], "text": "+9 mm³ added", "pin": 1},
+                                 {"id": "G2", "kind": "removed", "regions": ["R2"], "text": "−2 mm³ removed",
+                                  "pin": "?"}]}}
+    changes = assembly_changes(BEFORE, AFTER, touched={"knob": "modified"})
+    notes = number_changes(changes, [{"part": "assembly", "what": "Turned the knob a quarter turn on spin"},
+                                     {"part": "assembly", "what": "Swapped screw_2 for screw_3"},
+                                     {"part": "assembly", "what": "Added a washer under the knob"}], first=2)
+    for c in changes:
+        for b in c["bodies"]:
+            b["file"] = f"r1-{b.pop('source', b['instance'])}.brep"
+    scene = {"before": {e["name"]: e for e in BEFORE["instances"]}, "after": {e["name"]: e for e in AFTER["instances"]}}
+    spec = task_spec(tmp_path, {"id": "T-6", "revisions": [{"rev": 1, "parts": [entry], "scene": scene,
+                                                             "assembly": {"changes": changes, "notes": notes}}]})
+    items = change_items(spec)
+    rows = [(it["label"], it["kind"]) for it in items]
+    assert rows[:4] == [("1", "added"), ("2", "changed"), ("3", "changed"), ("4", "added")]
+    assert all(label == "?" for label, _ in rows[4:]) and len({it["key"] for it in items}) == len(items)
+    ribs, turn, swap, washer = items[:4]
+    assert ribs["text"] == "Grip ribs" and ribs["bodies"] == [0]
+    assert ribs["targets"] == [{"body": 0, "points": [[0, 0, 11]], "boxes": [[[-1, -1, 10], [1, 1, 12]]]}]
+    assert turn["text"] == "Turned the knob a quarter turn on spin" and "shaft" in turn["instances"]
+    assert {"screw_2", "screw_3"} <= set(swap["subjects"])  # one added, one removed: changed
+    assert washer["subjects"] == ["washer"] and washer["targets"][0]["points"] == [[0.0, 0.0, 9.0]]
+    unexplained = next(it for it in items if it["text"] == "−2 mm³ removed")
+    assert unexplained["kind"] == "unexplained" and unexplained["bodies"] == [0]
+    loose = task_spec(tmp_path, {"id": "T-7", "revisions": [{"rev": 1, "parts": [entry], "scene": scene, "assembly": {
+        "changes": [], "notes": [{"n": 2, "part": "assembly", "what": "Added washer and screw_3 under the knob"}]}}]})
+    note = change_items(loose)[1]  # no change took the note: a row on the instances it names
+    assert (note["label"], note["kind"], note["subjects"], note["targets"]) == ("2", "added", ["screw_3", "washer"], [])
+    one = change_items({"part": "bracket", "pins": [
+        {"label": "1", "point": [0, 0, 0], "text": "Hole Ø3.4 → Ø5.1", "kind": "changed"},
+        {"label": "1", "point": [9, 0, 0], "text": "Hole Ø3.4 → Ø5.1", "kind": "changed"}]})
+    assert [(it["label"], it["kind"], len(it["targets"])) for it in one] == [("1", "changed", 2)]

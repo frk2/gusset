@@ -1,8 +1,10 @@
 """The whole-task diff in the app: a task that changes two parts and the assembly (a joint's value, a fastener
 removed) shows its assembly changes on the report with the note numbers; Diff in the Tasks tab shows every
-part the task touched in place, outlined and named, the instances it moved or removed, short notes on the model and
-the rest of the assembly dimmed; there is no part navigation in the diff; marks pick the diffed parts'
-faces; the agent's render_view(diff="T-1") draws the same. Runs against the mock CLI (tests/fake_claude.py)."""
+part the task touched in place, the instances it moved or removed, the list of changes beside the viewport and a
+numbered bubble for each on the model, and the rest of the assembly dimmed; a change clicked in the list is shown
+alone and framed; the diff's view is an ordinary viewport (selection, Measure, Dimension, the reference tools);
+there is no part navigation in the diff; marks pick the diffed parts' faces; the agent's render_view(diff="T-1")
+draws the captions and outlines. Runs against the mock CLI (tests/fake_claude.py)."""
 
 import base64
 import json
@@ -20,7 +22,7 @@ pytestmark = pytest.mark.gl
 
 
 @pytest.mark.pr_ui
-def test_task_diff_combines_full_notes_with_every_hole_target(qtbot, demo_project, fake_cli, evidence_dir):
+def test_task_diff_lists_full_notes_and_bubbles_every_hole(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     w.resize(1600, 1000)
     call = w.controller.call_tool
@@ -42,9 +44,14 @@ def test_task_diff_combines_full_notes_with_every_hole_target(qtbot, demo_projec
     body = w.viewer.core.diff_spec["bodies"][0]
     assert sorted((p["label"], p["text"]) for p in body["pins"]) == [
         ("1", long_note), ("2", "Cable hole Ø8.5 → Ø10.5")]
-    balloon, = w.viewer.core.diff_callouts.balloons
-    assert " ".join(balloon.lines) == f"1 · {long_note} 2 · Cable hole Ø8.5 → Ø10.5"
-    assert len(balloon.lines) >= 3 and len(balloon.anchors) == 3
+    core = w.viewer.core
+    assert [(it["label"], it["text"]) for it in w.diff_list.items] == [
+        ("1", long_note), ("2", "Cable hole Ø8.5 → Ø10.5")]
+    assert w.diff_list.isVisible() and w.diff_list.count.text() == "2 changes"
+    assert not core.diff_callouts.balloons  # no captions on the model: a numbered bubble at every hole
+    assert sorted(b.label for b in core.diff_callouts.bubbles) == ["1", "1", "2"]
+    tip = w.diff_list.list.item(0).toolTip()
+    assert long_note in tip
     assert w.findChild(QWidget, "diffSide") is None
 
 
@@ -85,10 +92,16 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     assert [b["label"] for b in spec["bodies"] if b.get("label")] == ["bracket · changed", "knob · changed"]
     for name in core.items:
         shown = core.context.IsDisplayed(core.ais[name])
-        if name in spec["hide"]:
+        if name in core._diff_swapped:  # the diff's build of it, in its place: an ordinary body
+            assert name in spec["hide"] and shown and core.ais[name] is not core._diff_swapped[name][1], name
+        elif name in spec["hide"]:
             assert not shown, name
         else:
             assert shown and core.ais[name].Transparency() == pytest.approx(0.85, abs=0.01), name
+    assert {"bracket", "knob"} <= set(core._diff_swapped)
+    rows = [(it["label"], it["kind"]) for it in w.diff_list.items]
+    assert rows[:4] == [("1", "changed"), ("2", "added"), ("3", "changed"), ("4", "removed")], rows
+    assert {b.label for b in core.diff_callouts.bubbles} >= {"1", "2", "3", "4"}
     assert not w.diff_bar.mode_buttons["side"].isVisible()  # side by side is for one part
     assert w.findChild(QWidget, "diffSide") is None
     assert w.findChild(QWidget, "diffScope_part") is None
@@ -101,6 +114,35 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     w.flip_diff()
     assert core.diff_spec["mode"] == "after"
     w.set_diff_mode("overlay")
+
+    # 2b. one change alone: the camera glides to frame it, no bubbles, the list says which
+    whole = core.camera()
+    w.diff_list.list.setCurrentRow(2)  # 3: the knob turned on shaft_spin
+    assert w.diff["focus"] == "3" and core.diff_spec["focus"] == "3"
+    assert not core.diff_callouts.bubbles and core.diff_focus_box is not None
+    assert w.diff_list.count.text() == "3 of 4" and w.diff_list.all.isVisible()
+    assert core.camera().Scale() < whole.Scale()  # closer in
+    capture_window(w, w.viewer, evidence_dir / "task-diff-one-change.png")
+    w.diff_list.step(1)
+    assert w.diff["focus"] == "4"
+    w._escape()  # back to every change (Esc again leaves the diff)
+    assert w.diff["focus"] is None and core.diff_callouts.bubbles and not w.diff_list.all.isVisible()
+
+    # 2c. the diff's view is an ordinary viewport: a click selects the knob's shown build as the knob; Measure picks it
+    x, y = w.viewer.point_to_widget("knob", (0, 0, 12)).toTuple()
+    w.viewer.click_at(x, y)
+    assert [r["component"] for r in core.selection()] == ["knob"]
+    w.viewer.clear_selection()
+    w.act_measure.setChecked(True)
+    w.viewer.hover_at(x, y)
+    assert core.snapper.hover is not None and core.snapper.hover["component"] == "knob"
+    w.viewer.click_at(x, y)
+    assert [p["component"] for p in core.snapper.picks] == ["knob"]
+    w.act_measure.setChecked(False)
+    w.set_reference_tool("plane")  # the primary planes show while a reference tool is on
+    assert core.annotations.drawn["primary"]
+    w.set_reference_tool(None)
+    assert not core.annotations.drawn["primary"]
 
     # 3. marks on the whole task pick the diffed parts' faces (the knob's staged build here)
     x, y = core.project("knob", (0, 0, 12))

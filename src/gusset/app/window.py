@@ -59,7 +59,7 @@ from .bridge_panels import SelectionBar
 from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
 from .diff_view import STYLE as DIFF_STYLE
-from .diff_view import DiffBar
+from .diff_view import DiffBar, DiffList
 from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
@@ -299,7 +299,15 @@ class MainWindow(QMainWindow):
         vlayout.addWidget(self.dimension_bar)
         vlayout.addWidget(self.measure_bar)
         vlayout.addWidget(self.reference_bar)
-        vlayout.addWidget(self.viewer, 1)
+        view_row = QWidget(objectName="viewRow")
+        row_layout = QHBoxLayout(view_row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(0)
+        row_layout.addWidget(self.viewer, 1)
+        self.diff_list = DiffList()  # a diff's changes, numbered, beside the viewport (app/diff_view.py)
+        self.diff_list.hide()
+        row_layout.addWidget(self.diff_list)
+        vlayout.addWidget(view_row, 1)
         self.diff: dict[str, Any] | None = None  # the diff shown in the viewer: part, task or versions, mode
         self._build_diff_wiring(viewport)
 
@@ -3004,22 +3012,31 @@ class MainWindow(QMainWindow):
         bar.versionsPicked.connect(lambda a, b: self.diff and self.show_part_diff(self.diff["part"], a=a, b=b))
         bar.markupRequested.connect(self._diff_markup)
         bar.exitRequested.connect(self.exit_diff)
+        self.diff_list.picked.connect(self.focus_change)
         flip = QShortcut(QKeySequence(Qt.Key.Key_Space), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         flip.activated.connect(self.flip_diff)
+        for key, by in ((Qt.Key.Key_Down, 1), (Qt.Key.Key_Up, -1)):
+            step = QShortcut(QKeySequence(key), self.viewer, context=Qt.ShortcutContext.WidgetShortcut)
+            step.activated.connect(lambda by=by: self.diff is not None and self.diff_list.step(by))
         leave = QShortcut(QKeySequence(Qt.Key.Key_Escape), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         leave.activated.connect(self._escape)
 
     def _escape(self) -> None:
-        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave Mark up, the scratchpad or
-        the diff, else end Point, Axis or Plane, else clear the Dimension tool's picks, else the selection."""
+        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave Mark up or the scratchpad,
+        else end Point, Axis or Plane, else clear the Dimension tool's picks, else go from one change of a diff back
+        to all of them, else leave the diff, else clear the selection."""
         if self.markup_active():
             self.cancel_markup()
         elif self.scratch is not None:
             self.hide_scratchpad()
-        elif self.diff:
-            self.exit_diff()
         elif self.reference_kind:
             self.set_reference_tool(None)
+        elif self.viewer.core is not None and self.viewer.core.dimension_mode and self.viewer.core.snapper.picks:
+            self.clear_dimension_picks()
+        elif self.diff and self.diff.get("focus") is not None:
+            self.focus_change(None)
+        elif self.diff:
+            self.exit_diff()
         elif self.viewer.core is not None and self.viewer.core.dimension_mode:
             self.clear_dimension_picks()
         else:
@@ -3118,7 +3135,11 @@ class MainWindow(QMainWindow):
         if mode == "side" and state.get("scope") == "task":
             mode = "overlay"  # side by side is for one part
         context = (self.diff or {}).get("context", 1.0 - self.diff_bar.context.value() / 100.0)
-        self.diff = dict(state, mode=mode, context=context, spec=spec)
+        self.diff = dict(state, mode=mode, context=context, spec=spec, focus=None)
+        from ..taskdiff import change_items
+
+        self.diff_list.set_items(change_items(spec))
+        self.diff_list.setVisible(bool(self.diff_list.items))
         self.diff_bar.set_title(title)
         self.diff_bar.set_mode(mode)
         self.diff_bar.set_whole_task(state.get("scope") == "task", additions_only=new_only)
@@ -3137,9 +3158,26 @@ class MainWindow(QMainWindow):
             return
         d = self.diff
         context = 1.0 if d["mode"] == "side" else d["context"]  # side by side: the two builds alone
-        core.set_diff(dict(d["spec"], mode=d["mode"], context=context), redraw=not fit)
+        core.set_diff(dict(d["spec"], mode=d["mode"], context=context, bubbles=True, focus=d.get("focus")),
+                      redraw=not fit)
         if fit:
             core.fit_diff(margin=0.2)
+
+    def focus_change(self, key: str | None) -> None:
+        """Show one change of the diff alone (``key``, from the list): the camera glides to frame it, its material and
+        the instances it is about in its colour, no bubbles. None: every change again, numbered, the whole diff in
+        view."""
+        core = self.viewer.core
+        if core is None or self.diff is None or self.diff.get("focus") == key:
+            return
+        self.diff["focus"] = key
+        self.diff_list.set_focus(key)
+        start = core.camera()
+        d = self.diff
+        context = 1.0 if d["mode"] == "side" else d["context"]
+        core.set_diff(dict(d["spec"], mode=d["mode"], context=context, bubbles=True, focus=key), redraw=False)
+        core.fit_diff(redraw=False, margin=0.2)
+        self.viewer._glide_from(start)
 
     def set_diff_mode(self, mode: str) -> None:
         if self.diff is None or self.diff["spec"].get("additions_only"):
@@ -3175,6 +3213,7 @@ class MainWindow(QMainWindow):
         core = self.viewer.core
         self.diff = None
         self.diff_bar.hide()
+        self.diff_list.hide()
         if core is not None:
             core.set_diff(None, redraw=False)
             cam = getattr(self, "_diff_camera", None)

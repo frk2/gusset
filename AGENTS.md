@@ -117,7 +117,7 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes, studio lighting, quality tiers and the shadow ground in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
                     panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
-                    mode for a part or a whole task (diff_view.py), markup (markup.py), cosmetics the viewer draws
+                    mode for a part or a whole task and its numbered change list (diff_view.py), markup (markup.py), cosmetics the viewer draws
                     that are not parts, such as weld beads and threads (cosmetics.py; the view bar's Cosmetics toggle), datums,
                     dimensions and constraints (annotations.py; the view bar's Dimensions toggle), the Dimension tool
                     (dimension_tool.py: on the main toolbar; hover snaps, picks, the Dimension bar; the Measure tool and its bar,

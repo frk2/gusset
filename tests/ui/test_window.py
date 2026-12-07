@@ -304,3 +304,23 @@ def test_view_changes_glide_and_bars_fade_in(qtbot, demo_project, fake_cli, evid
     assert w.joints_panel.graphicsEffect() is not None
     qtbot.waitUntil(lambda: w.joints_panel.graphicsEffect() is None, timeout=3000)
     capture_window(w, w.viewer, evidence_dir / "ui-theme-after-glide.png")
+
+
+@pytest.mark.pr_ui
+def test_a_history_refresh_after_a_tasks_sandbox_went_reads_the_project(qtbot, plate_project, fake_cli):
+    """A history refresh queued while a task was previewed can run after its sandbox's files went (approve or reject
+    on another thread): Undo then shows the project's step, and the refresh does not raise."""
+    part = plate_project / "parts" / "plate.py"
+    with History(plate_project).transaction("edit plate") as tx:
+        tx.write(part, part.read_bytes() + b"\n# note\n")
+    w = open_window(qtbot, plate_project, count=1)
+    tasks = w.controller.tasks
+    tid = tasks.start("look")["id"]
+    sandbox = tasks.sandbox(tid)
+    w.controller.set_preview(tid)
+    assert w.controller.service is sandbox
+    log = sandbox.history.log_path
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("{ the sandbox's files are going", encoding="utf-8")
+    w._refresh_history()
+    assert w.act_undo.isEnabled() and w.act_undo.text() == "Undo edit plate"

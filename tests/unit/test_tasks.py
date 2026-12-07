@@ -320,6 +320,27 @@ def test_reject_conflict_and_changes(setup, demo_project):
     assert "# by hand" in path.read_text() and "sm.hole(8.5" in path.read_text()
 
 
+def test_a_closing_tasks_sandbox_is_forgotten_before_its_files_go(setup, monkeypatch):
+    """The UI thread reads an open task's sandbox without the lock (its history for Undo's label): once the files
+    start going, the task is no longer open and the UI reads the project."""
+    service, tasks = setup
+    tasks.turn_active = True
+    bigger_hole(tasks.ensure_open())
+    tasks.end_turn()
+    root = tasks.sandbox_root("T-1")
+    seen = []
+    rmtree = task_module.shutil.rmtree
+
+    def watch(path, *args, **kwargs):
+        if Path(path) == root:
+            seen.append((tasks.is_open("T-1"), tasks.has_sandbox("T-1"), tasks.sandbox("T-1"), tasks.current("T-1")))
+        return rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(task_module.shutil, "rmtree", watch)
+    tasks.reject("T-1")
+    assert seen == [(False, False, None, service)]
+
+
 def test_open_task_survives_a_restart(setup, kernel, demo_project):
     service, tasks = setup
     tasks.turn_active = True

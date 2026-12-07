@@ -50,6 +50,10 @@ def main(argv: list[str] | None = None) -> int:
     install_stall_log(app)  # GUSSET_STALL_LOG: the UI thread's stalls, with its stack
     window = MainWindow()
     window.show()
+    from .heap import freeze_long_lived
+
+    # the window's and the imports' objects live as long as the app: later full collections skip them (heap.py)
+    next_turn(freeze_long_lived)
     root = None
     if args.project:
         root = find_project_root(Path(args.project))

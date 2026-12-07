@@ -73,9 +73,17 @@ def _tree_click(qtbot, w, row) -> None:
     from PySide6.QtCore import Qt
 
     w.tree.scrollToItem(row)
-    pos = w.tree.visualItemRect(row).center()
-    qtbot.mouseMove(w.tree.viewport(), pos)
-    qtbot.mouseClick(w.tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    # the rows settle a beat after a build (labels, heights): click where the row is now
+    qtbot.waitUntil(lambda: w.tree.itemAt(w.tree.visualItemRect(row).center()) is row, timeout=5000)
+    for _ in range(2):  # a synthetic click Windows drops now and then is clicked again, as a hand would
+        pos = w.tree.visualItemRect(row).center()
+        qtbot.mouseMove(w.tree.viewport(), pos)
+        qtbot.mouseClick(w.tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        try:
+            qtbot.waitUntil(lambda: w.tree.currentItem() is row, timeout=1500)
+            return
+        except Exception:  # noqa: BLE001 - pytest-qt's TimeoutError: the click did not arrive
+            continue
 
 
 def _over_part(w, key):

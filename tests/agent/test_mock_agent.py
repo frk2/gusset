@@ -9,6 +9,7 @@ import pytest
 from PySide6.QtCore import Qt
 
 from gusset.app.capture import capture_window
+from gusset.app.panels import ANCHOR_HTML
 from gusset.app.settings import app_settings
 from tests.conftest import read_log
 from tests.ui.helpers import approve_task, click_point, open_window, run_agent
@@ -332,7 +333,7 @@ def test_agent_asks_before_a_position_and_allow_fixes_it(qtbot, demo_project, fa
     assert tasks.get(tid)["cards"]["positions"]["spare"]["answer"] == "allow"
     qtbot.waitUntil(lambda: "spare" in w.tree.instance_rows and w.assembly
                     and "spare" in (w.assembly.get("fixed") or []), timeout=30000)
-    assert "⚓ fixed by position" in w.tree.instance_text("spare")
+    assert f"{ANCHOR_HTML} fixed by position" in w.tree.instance_text("spare")
     qtbot.waitUntil(lambda: "spare" in w.viewer.core.annotations.drawn["anchors"], timeout=20000)
     assert w.viewer.core.annotations.drawn["anchors"] == ["base_plate", "spare"]
     w.viewer.core.set_view("iso")

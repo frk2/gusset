@@ -18,6 +18,7 @@ from typing import Any
 from PySide6.QtCore import QUrl
 
 from ..taskdiff import additions_only
+from .panels import ANCHOR_HTML
 from .theme import (
     ACCENT,
     ACCENT_TINT,
@@ -591,7 +592,7 @@ def position_card_html(task: dict[str, Any], card: dict[str, Any], width: int, *
            f'border-collapse:collapse"><tr><td style="background:{ACCENT_TINT}; border-top:3px solid {NOTICE_BORDER}; '
            f'border-bottom:5px solid {BORDER}; {edge}">'
            f'<b>Place {_esc(card["component"])} by position?</b><br>'
-           f'<span style="color:{MUTE}; font-size:11px">⚓ fixed {_esc(where)}: no joint, 0 DOF. A joint is better '
+           f'<span style="color:{MUTE}; font-size:11px">{ANCHOR_HTML} fixed {_esc(where)}: no joint, 0 DOF. A joint is better '
            f'once something can hold it.</span>']
     if card.get("why"):
         out.append(f"<br>{_esc(card['why'])}")

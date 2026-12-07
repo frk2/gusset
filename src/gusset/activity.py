@@ -37,7 +37,9 @@ class ActivityLog:
         self._lock = threading.Lock()
         self._entries: deque[Entry] = deque(maxlen=maxlen)
         self.seq = 0  # the last entry's number; a reader compares it to see whether anything is new
-        self._now: dict[str, tuple[str, float]] = {}  # key -> (what, monotonic start)
+        # key -> (what, monotonic start, order started: a tie-break, Windows' clock ticks every ~15 ms)
+        self._now: dict[str, tuple[str, float, int]] = {}
+        self._started = 0
 
     def add(self, level: str, source: str, message: str, detail: str = "") -> Entry:
         if level not in RANK:
@@ -92,16 +94,18 @@ class ActivityLog:
         with self._lock:
             if not what:
                 self._now.pop(key, None)
+            elif key in self._now:
+                self._now[key] = (what, *self._now[key][1:])
             else:
-                start = self._now[key][1] if key in self._now else time.monotonic()
-                self._now[key] = (what, start)
+                self._started += 1
+                self._now[key] = (what, time.monotonic(), self._started)
 
     def now(self) -> tuple[str, float] | None:
         """What runs now and for how many seconds: the kernel's request first, else the latest started."""
         with self._lock:
             if not self._now:
                 return None
-            what, start = self._now[KERNEL] if KERNEL in self._now else max(self._now.values(), key=lambda v: v[1])
+            what, start, _ = self._now[KERNEL] if KERNEL in self._now else max(self._now.values(), key=lambda v: v[2])
         return what, time.monotonic() - start
 
 

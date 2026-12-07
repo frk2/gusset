@@ -74,6 +74,8 @@ MODE_BODY = 0
 MODE_FACE = AIS_Shape.SelectionMode_s(TopAbs_FACE)
 MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
 CLICK_SLOP = 4
+MARK_SLOP = 6  # how near (pixels) the cursor must come to a datum's, dimension's or joint glyph's line to hover it
+MARKS = ("datum", "reference", "dimension", "constraint", "joint")  # what the viewer selects besides bodies
 COSMETIC_CACHE = 64  # weld presentations kept for models not shown now (the project, open tasks)
 HIGHLIGHT = CURRENT.highlight
 BEND_LINE = (0.80, 0.20, 0.15)
@@ -311,10 +313,18 @@ class ViewerCore:
         self.highlights: list[tuple[str, AIS_Shape]] = []  # (reference id, presentation)
         self.glyphs: dict[str, AIS_Shape] = {}  # joint name -> glyph
         self.glyph_joints: list[dict[str, Any]] = []
+        self.glyph_segments: dict[str, list[tuple[Any, Any]]] = {}  # joint name -> its glyph's lines (own frame)
+        self.joints: list[dict[str, Any]] = []  # the assembly's joints (a selected joint's reference)
         self.show_glyphs = True
         from .annotations import Annotations
 
         self.annotations = Annotations(self.context, scale)  # datums, dimensions and constraints (always drawn)
+        self.annotations.refresh = self._draw_annotations
+        # Selected besides bodies (each a key: "datum:<instance>/<name>", "reference:<name>", "dimension:<name>",
+        # "constraint:<name>" or "joint:<name>"), and the one under the cursor. The viewer finds them on the screen
+        # (``mark_at``), before any part: they are drawn over the parts.
+        self.marks: list[str] = []
+        self.mark_hover: str | None = None
         self.filters = {"body": True, "face": True, "edge": False}
         # The bodies' selection (what hover and picks find) is made after a scene shows, not with it: it builds a
         # sensitive copy of each face's triangles, ~0.06 s of a big model's first view. ``defer_selection`` (the
@@ -403,7 +413,8 @@ class ViewerCore:
         redrawn once (one call each redrew a big model four times, and froze the UI for most of a second)."""
         from .cosmetics import welds
 
-        self.glyph_joints = _glyph_joints(joints or [])
+        self.joints = list(joints or [])
+        self.glyph_joints = _glyph_joints(self.joints)
         self.cosmetic_specs = welds(cosmetics)
         self.annotations.data = annotations or {}
         self.set_items(items, fit=fit)
@@ -1122,6 +1133,7 @@ class ViewerCore:
 
     def set_joints(self, joints: list[dict[str, Any]]) -> None:
         """Joints whose axes and frames are drawn as glyphs (the kernel's solved joints)."""
+        self.joints = list(joints)
         self.glyph_joints = _glyph_joints(joints)
         self._draw_glyphs()
         self.redraw()
@@ -1140,9 +1152,12 @@ class ViewerCore:
         return max(6.0, min(60.0, box.CornerMin().Distance(box.CornerMax()) / 6))
 
     def _draw_glyphs(self) -> None:
+        from .annotations import wire_segments
+
         for ais in self.glyphs.values():
             self.context.Remove(ais, False)
         self.glyphs = {}
+        self.glyph_segments = {}
         if not self.show_glyphs or self.diff_spec is not None:
             return
         size = self._glyph_size()
@@ -1150,15 +1165,38 @@ class ViewerCore:
             a = j["a"].get("instance")
             if a not in self.items or self.items[a].placement is None:
                 continue
-            ais = AIS_Shape(glyph_shape(j["type"], size))
-            color = _color(GLYPH_COLORS.get(j["type"], GLYPH_COLORS["rigid"]))
-            ais.SetColor(color)
-            ais.SetWidth(3.5)
-            ais.Attributes().SetWireAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, 3.5))
+            shape = glyph_shape(j["type"], size)
+            ais = AIS_Shape(shape)
+            self.glyphs[j["name"]] = ais
+            self.glyph_segments[j["name"]] = wire_segments(shape)
+            self._style_glyph(j["name"], j["type"], redisplay=False)
             ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
             self.context.Display(ais, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
-            self.glyphs[j["name"]] = ais
         self._place_glyphs()
+
+    def _style_glyph(self, name: str, joint_type: str | None = None, redisplay: bool = True) -> None:
+        """A joint's glyph in its type's colour, or the pick colour (selected) or hover colour (under the cursor),
+        drawn thicker."""
+        from .annotations import COLORS
+        from .annotations import _color as annotation_color
+
+        ais = self.glyphs.get(name)
+        if ais is None:
+            return
+        if joint_type is None:
+            joint_type = next((j["type"] for j in self.glyph_joints if j["name"] == name), "rigid")
+        key = f"joint:{name}"
+        if key in self.marks:
+            color, width = annotation_color(COLORS["pick"]), 5.0
+        elif key == self.mark_hover:
+            color, width = _color(HOVER), 5.0
+        else:
+            color, width = _color(GLYPH_COLORS.get(joint_type, GLYPH_COLORS["rigid"])), 3.5
+        ais.SetColor(color)
+        ais.SetWidth(width)
+        ais.Attributes().SetWireAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, width))
+        if redisplay:
+            self.context.Redisplay(ais, False)
 
     def _place_glyphs(self) -> None:
         from OCP.TopLoc import TopLoc_Location
@@ -1170,6 +1208,104 @@ class ViewerCore:
             j = joints[name]
             la, _lb = joint_parts(j)
             self.context.SetLocation(ais, TopLoc_Location(mul(self.items[j["a"]["instance"]].trsf(), la)))
+
+    def _glyph_hit(self, x: float, y: float, slop: float) -> tuple[float, str] | None:
+        """The joint whose glyph has a line within ``slop`` pixels of (x, y), as (distance, "joint:<name>")."""
+        from OCP.gp import gp_Pnt
+
+        from ..assembly.pose import joint_parts, mul
+        from .annotations import segment_distance
+
+        joints = {j["name"]: j for j in self.glyph_joints}
+        best: tuple[float, str] | None = None
+        for name, segments in self.glyph_segments.items():
+            j = joints.get(name)
+            if j is None or j["a"].get("instance") not in self.items:
+                continue
+            trsf = mul(self.items[j["a"]["instance"]].trsf(), joint_parts(j)[0])
+            for a, b in segments:
+                pa, pb = (gp_Pnt(*p).Transformed(trsf) for p in (a, b))
+                d = segment_distance(self.view.Convert(pa.X(), pa.Y(), pa.Z()),
+                                     self.view.Convert(pb.X(), pb.Y(), pb.Z()), (x, y))
+                if d <= slop and (best is None or d < best[0]):
+                    best = (d, f"joint:{name}")
+        return best
+
+    # ------------------------------------------------------------------ marks
+    def mark_at(self, x: int, y: int) -> str | None:
+        """The datum, reference, dimension, constraint or joint glyph under (x, y), physical pixels: its tag, or the
+        nearest of their lines within ``MARK_SLOP``. They are drawn over the parts, so they come first."""
+        slop = MARK_SLOP * self.scale
+        found = [h for h in (self.annotations.hit(self.view, x, y, slop), self._glyph_hit(x, y, slop)) if h]
+        return min(found)[1] if found else None
+
+    def set_mark_hover(self, key: str | None) -> bool:
+        """Draw this one in the hover colour (None: none); whether that changed anything."""
+        if key == self.mark_hover:
+            return False
+        old, self.mark_hover = self.mark_hover, key
+        self.annotations.set_hover(key if key and not key.startswith("joint:") else None)
+        for k in (old, key):
+            if k and k.startswith("joint:"):
+                self._style_glyph(k.split(":", 1)[1])
+        return True
+
+    def set_marks(self, keys: list[str]) -> None:
+        """Select these (none: the empty list), drawn in the pick colour."""
+        keys = list(dict.fromkeys(k for k in keys if k))
+        if keys == self.marks:
+            return
+        old, self.marks = self.marks, keys
+        self.annotations.set_picked([k for k in keys if not k.startswith("joint:")])
+        for k in set(old) ^ set(keys):
+            if k.startswith("joint:"):
+                self._style_glyph(k.split(":", 1)[1])
+
+    def select_mark(self, key: str, toggle: bool = False) -> None:
+        """Select a datum, reference, dimension, constraint or joint: alone (the bodies' selection goes), or with
+        ``toggle`` added to (or taken from) what is selected."""
+        if toggle:
+            self.set_marks([k for k in self.marks if k != key] if key in self.marks else [*self.marks, key])
+        else:
+            self.context.ClearSelected(False)
+            self.set_marks([key])
+        self.redraw()
+
+    def mark_ref(self, key: str) -> dict[str, Any] | None:
+        """A selected datum, reference, dimension, constraint or joint as a selection reference for the agent (None:
+        it is gone)."""
+        kind, _, name = key.partition(":")
+        ann = self.annotations.data or {}
+        if kind in ("dimension", "constraint", "reference"):
+            d = next((x for x in ann.get(kind + "s") or [] if x.get("name") == name), None)
+            if d is None:
+                return None
+            ref = {"id": key, "component": "", "topology": kind, "name": name, "kind": d.get("kind")}
+            fields = {"dimension": ("text", "value", "unit", "status", "target", "tol", "refs"),
+                      "constraint": ("status", "refs"),
+                      "reference": ("on", "status", "free", "driven_by", "length")}[kind]
+            ref.update({f: d[f] for f in fields if d.get(f) is not None})
+            return ref
+        if kind == "datum":
+            inst, _, datum = name.partition("/")
+            item = self.items.get(inst)
+            fr = (item.datums or {}).get(datum) if item is not None else None
+            if fr is None:
+                return None
+            ref = {"id": key, "component": inst, "topology": "datum", "name": datum, "kind": fr.get("kind"),
+                   "ref": f"{inst}/datum/{datum}"}
+            if item.source != inst:
+                ref["source"] = item.source
+            if item.instance:
+                ref["instance"] = True
+            return ref
+        if kind == "joint":
+            j = next((x for x in self.joints if x.get("name") == name), None)
+            if j is None:
+                return None
+            return {"id": key, "component": "", "topology": "joint", "name": name, "type": j.get("type"),
+                    "a": j["a"].get("label"), "b": j["b"].get("label")}
+        return None
 
     # ---------------------------------------------- datums, dimensions, constraints
     def set_annotations(self, data: dict[str, Any] | None, redraw: bool = True) -> None:
@@ -1574,10 +1710,14 @@ class ViewerCore:
                 if item.instance:
                     refs[-1]["instance"] = True
             self.context.NextSelected()
-        return refs
+        marks = [(key, self.mark_ref(key)) for key in self.marks]
+        if any(ref is None for _key, ref in marks):  # gone with a rebuild: no longer selected
+            self.set_marks([key for key, ref in marks if ref is not None])
+        return refs + [ref for _key, ref in marks if ref is not None]
 
     def clear_selection(self) -> None:
         self.context.ClearSelected(False)
+        self.set_marks([])
         self.redraw()
 
     def select_body(self, name: str, add: bool = False) -> None:
@@ -1587,6 +1727,7 @@ class ViewerCore:
             return
         if not add:
             self.context.ClearSelected(False)
+            self.set_marks([])
         for item in items:
             self.context.AddOrRemoveSelected(self.ais[item.name], False)
         self.context.UpdateCurrentViewer()
@@ -1601,12 +1742,25 @@ class ViewerCore:
             self.snapper.set_hover(self.snapper.snap(x, y), (x, y))
             self.redraw()
             return
+        key = self.mark_at(x, y)
+        changed = self.set_mark_hover(key)
+        if key is not None:  # over a datum, dimension or joint glyph: the part behind it does not light up
+            if changed:
+                self.context.MoveTo(-10000, -10000, self.view, False)
+                self.redraw()
+            return
+        if changed:
+            self.context.MoveTo(x, y, self.view, False)
+            self.redraw()
+            return
         self.context.MoveTo(x, y, self.view, True)
 
     def set_dimension_mode(self, on: bool) -> None:
         """The Dimension tool on or off: on, faces and edges are pickable and the cursor snaps."""
         self.dimension_mode = bool(on)
         self.context.ClearSelected(False)
+        self.set_mark_hover(None)
+        self.set_marks([])
         self.snapper.clear()
         self.apply_filters()
         if self.diff_spec is not None:
@@ -1617,6 +1771,8 @@ class ViewerCore:
         """The Point, Axis or Plane tool on (``kind``) or off: hover lights a primary plane, a click picks it."""
         self.context.ClearSelected(False)
         self.context.MoveTo(-10000, -10000, self.view, False)
+        self.set_mark_hover(None)
+        self.set_marks([])
         self.reftool.set_kind(kind)
         if self.diff_spec is not None:
             self._draw_annotations()
@@ -1626,6 +1782,7 @@ class ViewerCore:
         """Mark up on or off: on, nothing under the cursor lights up; off, the marks go."""
         self.markup_mode = bool(on)
         self.context.MoveTo(-10000, -10000, self.view, False)
+        self.set_mark_hover(None)
         if not on:
             self.markup.clear()
         self.redraw()
@@ -1639,8 +1796,15 @@ class ViewerCore:
             detected = self.context.DetectedInteractive()
             if detected is not None and detected.This() == self.cube.This():
                 return self._cube_click()
+        key = self.mark_at(x, y)
+        if key is not None:  # a datum, dimension or joint glyph, over whatever part is behind it
+            self.context.MoveTo(-10000, -10000, self.view, False)
+            self.select_mark(key, toggle)
+            return False
         scheme = AIS_SelectionScheme.AIS_SelectionScheme_XOR if toggle else AIS_SelectionScheme.AIS_SelectionScheme_Replace
         self.context.SelectDetected(scheme)
+        if not toggle:
+            self.set_marks([])
         self.context.UpdateCurrentViewer()
         return False
 
@@ -1836,8 +2000,9 @@ class OCCViewerWidget(QWidget):
     referencePicked = Signal(dict)  # Point, Axis or Plane: a primary plane picked (or a new position on it)
     referenceCancelled = Signal()  # Esc with Point, Axis or Plane on
     annotationMenuRequested = Signal(str, object)  # right-click on a dimension's or constraint's tag: key, global pos
-    annotationClicked = Signal(object)  # a click on a dimension's or constraint's tag (its key), or elsewhere (None)
-    annotationDeleteRequested = Signal(str)  # Delete with a dimension or constraint selected: its key
+    # a click on a datum, reference, dimension, constraint or joint glyph (its key), or elsewhere after one (None)
+    annotationClicked = Signal(object)
+    annotationDeleteRequested = Signal(str)  # Delete with a dimension, constraint or reference selected: its key
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1861,7 +2026,8 @@ class OCCViewerWidget(QWidget):
         self._button = Qt.MouseButton.NoButton
         self._dragging = False
         self._glide: QVariantAnimation | None = None
-        self.selected_annotation: str | None = None  # the dimension or constraint the user clicked: Delete deletes it
+        # the last datum, reference, dimension or constraint selected (Delete deletes it), or None
+        self.selected_annotation: str | None = None
 
     # --------------------------------------------------------------- lifecycle
     def paintEngine(self):  # noqa: N802 - Qt API; OCCT paints this window itself
@@ -2042,12 +2208,26 @@ class OCCViewerWidget(QWidget):
     def clear_selection(self) -> None:
         if self.core:
             self.core.clear_selection()
+            self.selected_annotation = None
             self.selectionChanged.emit([])
 
     def select_body(self, name: str, add: bool = False) -> None:
         if self.core:
             self.core.select_body(name, add=add)
+            self._sync_marks()
             self.selectionChanged.emit(self.core.selection())
+
+    def select_mark(self, key: str, toggle: bool = False) -> None:
+        """Select a datum, reference, dimension, constraint or joint (its key), as a click on it does: drawn in the
+        pick colour and in the selection the agent gets."""
+        core = self.ensure_core()
+        core.select_mark(key, toggle)
+        self._sync_marks()
+        self.selectionChanged.emit(core.selection())
+
+    def _sync_marks(self) -> None:
+        marks = self.core.marks if self.core else []
+        self.selected_annotation = next((k for k in reversed(marks) if not k.startswith("joint:")), None)
 
     def point_to_widget(self, name: str, xyz) -> QPoint:
         """Logical widget position of a point given in a component's own coordinates (``name`` empty: world)."""
@@ -2115,10 +2295,12 @@ class OCCViewerWidget(QWidget):
 
     def set_dimension_mode(self, on: bool) -> None:
         self.ensure_core().set_dimension_mode(on)
+        self._sync_marks()
         self.selectionChanged.emit([])
 
     def set_reference_mode(self, kind: str | None) -> None:
         self.ensure_core().set_reference_mode(kind)
+        self._sync_marks()
         self.selectionChanged.emit([])
 
     def _reference_click(self, x: int, y: int) -> None:
@@ -2185,14 +2367,19 @@ class OCCViewerWidget(QWidget):
             self.annotationMenuRequested.emit(key, self.mapToGlobal(QPoint(x, y)))
         return key
 
-    def _tag_click(self, x: int, y: int) -> bool:
-        """A left click (physical pixels) outside the Dimension tool: on a dimension's or constraint's tag, select
-        it (True); anywhere else, drop the selection."""
+    def _scene_click(self, x: int, y: int, toggle: bool) -> None:
+        """A left click (physical pixels) outside the tools: the view cube turns the view; else select what is
+        there, a datum, reference, dimension, constraint or joint glyph before the part behind it."""
         core = self.ensure_core()
-        key = core.annotations.tag_at(core.view, x, y) if core.annotations.tags else None
-        if key or self.selected_annotation:
-            self.annotationClicked.emit(key)
-        return key is not None
+        before = list(core.marks)
+        start = core.camera()
+        if core.click(x, y, toggle):
+            self._glide_from(start)  # the view cube
+            return
+        self._picked()
+        clicked = core.marks[-1] if core.marks and core.marks != before else None
+        if clicked or before:
+            self.annotationClicked.emit(clicked)
 
     def click_at(self, x: int, y: int, toggle: bool = False) -> None:
         """Programmatic click in logical pixels (used by tests and scripted evidence)."""
@@ -2206,19 +2393,14 @@ class OCCViewerWidget(QWidget):
             core.hover(int(x * r), int(y * r))
             self._dimension_click(int(x * r), int(y * r))
             return
-        if self._tag_click(int(x * r), int(y * r)):
-            return
-        start = core.camera()
-        if core.click(int(x * r), int(y * r), toggle):
-            self._glide_from(start)  # the view cube
-        else:
-            self._picked()
+        self._scene_click(int(x * r), int(y * r), toggle)
 
     def _picked(self) -> None:
         """A click in the scene (a pick or empty space) dismisses the highlight of a joint, check or finding.
         The view cube keeps it: turning the view to look at it is what the cube is for."""
         if self.core.highlights:
             self.core.clear_highlight()
+        self._sync_marks()
         self.selectionChanged.emit(self.core.selection())
         self.sceneClicked.emit()
 
@@ -2288,15 +2470,7 @@ class OCCViewerWidget(QWidget):
                 self._press = None
                 self._button = Qt.MouseButton.NoButton
                 return
-            if self._tag_click(x, y):
-                self._press = None
-                self._button = Qt.MouseButton.NoButton
-                return
-            start = self.core.camera()
-            if self.core.click(x, y, toggle):
-                self._glide_from(start)  # the view cube
-            else:
-                self._picked()
+            self._scene_click(x, y, toggle)
         elif not self._dragging and self._button == Qt.MouseButton.RightButton and self._press is not None:
             self.right_click_at(self._press.x(), self._press.y())
         self._press = None

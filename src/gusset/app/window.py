@@ -69,7 +69,7 @@ from .settings import SETTING_QUICK, SETTING_READY, app_settings
 from .task_panel import TasksPanel, task_parts
 from .theme import CURRENT, ERROR, MUTE, ON_ACCENT, SETTING_DARK, Theme, qss
 from .turns import next_turn
-from .viewer import OCCViewerWidget
+from .viewer import MARKS, OCCViewerWidget
 
 STYLE_TEMPLATE = """
 QMainWindow, QWidget { background: $window; color: $text; font-size: 13px; }
@@ -400,7 +400,7 @@ class MainWindow(QMainWindow):
         self.viewer.annotationMenuRequested.connect(self.annotation_menu)
         self.tree.annotationDeleteRequested.connect(self.delete_annotation)
         self.viewer.annotationDeleteRequested.connect(self.delete_annotation)
-        self.viewer.annotationClicked.connect(self.select_annotation)
+        self.viewer.annotationClicked.connect(self._on_mark_clicked)
         self.tree.annotationActivated.connect(self._on_annotation_activated)
         self.reference_bar.changed.connect(self._on_reference_edited)
         self.reference_bar.addRequested.connect(self.add_reference)
@@ -842,15 +842,16 @@ class MainWindow(QMainWindow):
         self.measure_bar.show_for(picks, what)
 
     def _on_annotation_activated(self, key: str) -> None:
-        """A row of the model tree's DIMENSIONS section: a dimension, constraint or reference is selected (drawn in the
-        pick colour; Delete deletes it); with the Dimension tool on, a datum or reference is a pick."""
+        """A row of the model tree's DIMENSIONS section: its datum, reference, dimension or constraint is selected, as
+        a click on it in the viewport selects it (drawn in the pick colour, in the agent's selection; Delete deletes a
+        dimension, constraint or reference); with the Dimension tool on, a datum or reference is a pick."""
         core = self.viewer.core
         if core is None:
             return
-        if key.startswith(("dimension:", "constraint:")) or (key.startswith("reference:") and not core.dimension_mode):
+        if not core.dimension_mode or key.startswith(("dimension:", "constraint:")):
             self.select_annotation(key)
             return
-        if not core.dimension_mode or not key.startswith(("datum:", "reference:")):
+        if not key.startswith(("datum:", "reference:")):
             return
         if key.startswith("reference:"):
             from .reference_tool import reference_target, shown_references
@@ -940,17 +941,37 @@ class MainWindow(QMainWindow):
         return menu
 
     def select_annotation(self, key: str | None) -> None:
-        """Select a dimension or constraint (a click on its tag or its row): drawn in the pick colour, its row
-        selected, and Delete deletes it."""
+        """Select a datum, reference, dimension, constraint or joint (its key; its tree row), as a click on it in the
+        viewport does: drawn in the pick colour, its row selected, in the selection the agent gets, and Delete deletes
+        a dimension, constraint or reference. None: select none of them."""
         core = self.viewer.core
-        if core is not None:
-            core.annotations.select(key)
-            core.redraw()
-        self.viewer.selected_annotation = key
+        if key and not key.startswith("joint:"):
+            self.viewer.clear_highlight()  # picking another row ends a joint's highlight, as a part's row does
         if key:
-            self.tree.select_annotation(key)
-            kind, _, name = key.partition(":")
-            self.statusBar().showMessage(f"{kind.capitalize()} {name}: Delete deletes it; right-click for more", 8000)
+            self.viewer.select_mark(key)
+        elif core is not None and core.marks:
+            core.set_marks([])
+            core.redraw()
+            self.viewer._sync_marks()
+            self.viewer.selectionChanged.emit(core.selection())
+        self._on_mark_clicked(key)
+
+    def _on_mark_clicked(self, key: str | None) -> None:
+        """A datum, reference, dimension, constraint or joint was selected (its key; None: a click elsewhere): its
+        row in the model tree, and what it is in the status bar; a joint's two components highlighted."""
+        if not key:
+            return
+        self.tree.select_annotation(key)
+        kind, _, name = key.partition(":")
+        if kind == "joint":
+            self._show_joint(name)
+            return
+        if kind == "datum":
+            inst, _, datum = name.partition("/")
+            self.statusBar().showMessage(f"Datum {datum} of {inst}: selected for the agent", 8000)
+            return
+        self.statusBar().showMessage(f"{kind.capitalize()} {name}: selected for the agent; Delete deletes it, "
+                                     "right-click for more", 8000)
 
     def delete_annotation(self, key: str) -> None:
         """Delete a dimension, constraint or reference point, axis or plane (with what measures to it), the user's or the
@@ -1434,7 +1455,14 @@ class MainWindow(QMainWindow):
         components that no longer exist, and the Mate bar's."""
         names = set(self.items) | {i.name for i in self.scene_items}
         sel = self.controller.selection
-        keep = [r for r in sel if r.get("component") in names]
+        core = self.viewer.core
+
+        def kept(r: dict[str, Any]) -> bool:
+            if r.get("topology") in MARKS:  # a datum, dimension or joint: while the rebuilt assembly still has it
+                return core is None or core.mark_ref(r["id"]) is not None
+            return r.get("component") in names
+
+        keep = [r for r in sel if kept(r)]
         if len(keep) != len(sel):
             self.controller.set_selection(keep)
         if self.mate_bar.isVisible() and any(r.get("component") not in names for r in self.mate_bar.refs):
@@ -1526,9 +1554,13 @@ class MainWindow(QMainWindow):
         n = len(refs)
         self.selection_label.setText(f"{n} selected" if n else "")
         if refs:
-            name = refs[-1]["component"]
-            self._show_item(refs[-1].get("source", name))
-            self.tree.select_name(name)
+            last = refs[-1]
+            if last.get("topology") in MARKS:  # a datum, reference, dimension, constraint or joint
+                self.tree.select_annotation(last["id"])
+            else:
+                name = last["component"]
+                self._show_item(last.get("source", name))
+                self.tree.select_name(name)
         self._update_mate(refs)
         self._update_selection_bar(refs)
         self._update_drop_target(refs)
@@ -1540,12 +1572,13 @@ class MainWindow(QMainWindow):
             self.selection_row.hide()
             self.selection_bar.hide()
             return
-        comps = {r["component"] for r in refs}
+        # a dimension, constraint, reference or joint is no component: Bridge and Mock take only the components'
+        comps = {r["component"] for r in refs if r.get("component")}
         asm_ok = bool(self.assembly and self.assembly.get("ok"))
         instanced = asm_ok and all(self._instance_info(c) for c in comps)
         flat = any(r.get("view") == "flat pattern" for r in refs)
         can = asm_ok and instanced and len(comps) >= 2 and not flat
-        can_mock = asm_ok and instanced and not flat  # attach points on components of the assembly
+        can_mock = asm_ok and instanced and bool(comps) and not flat  # attach points on components of the assembly
         if not asm_ok:
             why = "Bridge needs an assembly"
         elif not instanced:
@@ -1566,6 +1599,12 @@ class MainWindow(QMainWindow):
         self.viewer.select_body(name)
 
     def _on_joint_activated(self, name: str) -> None:
+        """A joint's row in the model tree: the joint is selected, as a click on its glyph selects it."""
+        if self._joint(name) is not None:
+            self.select_annotation(f"joint:{name}")
+
+    def _show_joint(self, name: str) -> None:
+        """A selected joint: its two components highlighted, its slider shown if it moves, what it joins said."""
         j = self._joint(name)
         if j is None:
             return
@@ -1576,7 +1615,6 @@ class MainWindow(QMainWindow):
                 self.joints_panel.scroll.ensureWidgetVisible(frame)
         refs = [{"component": j[s]["instance"], "topology": "body", "id": f"{j[s]['instance']}/body"}
                 for s in ("a", "b") if j[s].get("instance")]
-        self.viewer.clear_selection()
         self.viewer.highlight(refs, "info")
         self.statusBar().showMessage(f"{name}: {j['type']} {j['a'].get('label')} ↔ {j['b'].get('label')}", 8000)
 

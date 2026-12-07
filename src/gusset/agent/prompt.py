@@ -393,6 +393,9 @@ Working style:
 - The user's message may end with a <gusset-selection> block: the bodies, faces or edges they
   selected, each with component, topology, index and geometry in that component's own
   coordinates. `get_selection` returns the same list. DFM findings use the same references.
+  They may also select a datum (topology "datum", its "ref" such as "swingarm/datum/pivot"), or
+  the assembly's dimension, constraint, reference or joint (topology of that name, by "name"):
+  each is what they mean by "this", e.g. a dimension to change or a joint to rework.
 - Keep replies short: what you made or changed, the process, key dimensions and the DFM result;
   for assemblies the joints, the DOF and the interference result.
 - The agent panel is narrow (about 50 characters): no Markdown tables; use short sentences or a

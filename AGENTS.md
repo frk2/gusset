@@ -102,14 +102,16 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
   assembly/         assembly.py model (model.py), joint frames (frames.py, library.py), pose math (pose.py),
                     solver and checks (solve.py, kernel only), datums, dimensions and constraints measured
                     (annotations.py, kernel only, data/annotations.toml; the pure math in measure.py), the assembly's reference points,
-                    axes and planes placed from the primary planes (references.py, pure math), how a rigid joint is held (joins.py, data/joins.toml),
+                    axes, planes and lines placed on the primary planes and left floating (references.py, pure math), the solver that places
+                    them from their dimensions (refsolve.py, numpy), how a rigid joint is held (joins.py, data/joins.toml),
                     weld beads, a cosmetic mesh per welded joint (welds.py, kernel only, data/welds.toml),
                     file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
   topology.py       selection references (component, topology, index, geometry)
   threads.py        cosmetic threads: each tapped hole's, turned thread's, screw's and nut's thread found in the
                     B-rep for the viewer to draw (kernel only)
-  kernel/           worker process (runner.py, worker.py) and its client
+  kernel/           worker process (runner.py, worker.py) and its client; events.py: the worker's activity events
+  activity.py       the activity log the Status tab shows (any thread appends; the tab drains it on a timer)
   service.py        project operations shared by the app and the MCP tools
   part_import.py    made STEP inspection and atomic multi-solid import (parts/<name>.py + .step)
   agent/            claude CLI driver, stream-json parser, prompts (the main agent's and the task agents'), MCP server
@@ -122,11 +124,12 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     that are not parts, such as weld beads and threads (cosmetics.py; the view bar's Cosmetics toggle), datums,
                     dimensions and constraints (annotations.py; the view bar's Dimensions toggle), the Dimension tool
                     (dimension_tool.py: on the main toolbar; hover snaps, picks, the Dimension bar; the Measure tool and its bar,
-                    which save nothing), the Point, Axis and Plane tools (reference_tool.py: a primary plane picked, the
+                    which save nothing), the Point, Axis, Plane and Line tools (reference_tool.py: a primary plane picked, the
                     Reference bar; the view bar's Reference toggle), in-app vendor browser
                     (Qt WebEngine), the scratchpad's bar (scratchpad_view.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,
+                    the Status tab (status_panel.py: the activity log, what runs now, unseen errors on its tab),
                     theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere, each dark by default or light) and transitions (motion.py), Gusset's own settings (settings.py: `GUSSET_SETTINGS`, a scratch file in tests)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI

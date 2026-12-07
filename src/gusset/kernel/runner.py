@@ -13,6 +13,7 @@ from typing import Any
 from ..geometry import view_meshed, write_brep
 from ..project import ComponentDir, PartFile, Project, check_part_source, load_project
 from ..provenance import MadePart, MockPart, ProvenanceError
+from . import events
 from .diskcache import cached_metrics, content_hash
 
 LOG_LIMIT = 8000
@@ -52,6 +53,7 @@ def _write_view(project: Project, shape, stem: str, out: dict[str, Any]) -> dict
     """Write a built shape's BREP for the viewer (with its mesh) and record it in ``out``: the file, its content
     hash (what the kernel's disk caches key on: ``diskcache``) and the shape's metrics, which are kept per hash
     (seconds for a big STEP component, the same on every open). ``out`` is ok from here on."""
+    events.phase("meshing for the viewer")
     brep = write_brep(view_meshed(shape), project.cache_dir / f"{stem}.brep")
     brep_hash = content_hash(brep)
     m = cached_metrics(shape, brep_hash, project.shared_cache_dir)
@@ -153,6 +155,51 @@ def _build_mock(project: Project, part: PartFile, prov: MockPart, namespace: dic
 
 
 def build_part(project: Project, part: PartFile, *, unmodified_import: bool = False) -> dict[str, Any]:
+    with events.step(f"part {part.name}"):
+        out = _build_part(project, part, unmodified_import=unmodified_import)
+    _report_item(out)
+    return out
+
+
+def _report_item(out: dict[str, Any]) -> None:
+    """A row in the app's Status tab for a built part or component (``kernel/events``)."""
+    if not events.attached():
+        return
+    kind, name, secs = out.get("kind", "part"), out.get("name"), out.get("seconds", 0)
+    took = f"{secs * 1000:.0f} ms" if secs < 1 else f"{secs:.2f} s"
+    printed = (out.get("log") or "").strip()
+    if printed:
+        lines = printed.count("\n") + 1
+        events.log("info", f"{kind} {name} printed {lines} line{'s' if lines != 1 else ''}", printed, source="part")
+    if out.get("missing_model"):
+        events.log("warn", f"{kind} {name}: {out.get('error')}")
+        return
+    if not out.get("ok"):
+        events.log("error", f"{kind} {name} failed after {took}: {out.get('error')}", out.get("traceback") or "")
+        return
+    bits = [f"{kind} {name} built in {took}"]
+    prov = out.get("provenance") or {}
+    if prov.get("tag"):
+        maker = prov.get("maker_name") or prov.get("vendor")
+        bits.append(prov["tag"] + (f" by {maker}" if maker else ""))
+    if out.get("cached"):
+        bits.append("cached")
+    dfm = out.get("dfm_summary")
+    if dfm is not None:
+        counts = [_count(dfm[k], k[:-1]) for k in ("errors", "warnings") if dfm.get(k)]
+        bits.append("DFM " + (", ".join(counts) if counts else "clean"))
+    events.log("ok", " · ".join(bits))
+    for warning in out.get("warnings") or []:
+        events.log("warn", f"{kind} {name}: {warning}")
+    if out.get("dfm_error"):
+        events.log("error", f"{kind} {name}: {out['dfm_error']}")
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+def _build_part(project: Project, part: PartFile, *, unmodified_import: bool = False) -> dict[str, Any]:
     from ..processes.base import BuilderError, sort_findings, summarize
     from ..processes.imported import OMIT_IMPORT_EDITS
 
@@ -166,6 +213,7 @@ def build_part(project: Project, part: PartFile, *, unmodified_import: bool = Fa
         check_part_source(source, where=where)
         namespace = {"__name__": f"gusset_part_{part.name}", "__file__": str(part.path)}
         code = compile(source, str(part.path), "exec")
+        events.phase(f"running parts/{part.name}.py")
         with contextlib.redirect_stdout(log):
             token = OMIT_IMPORT_EDITS.set(unmodified_import)
             try:
@@ -198,6 +246,7 @@ def build_part(project: Project, part: PartFile, *, unmodified_import: bool = Fa
         if not m["valid"]:
             out["warnings"] = ["shape is not a valid solid (BRepCheck failed)"]
         t1 = time.perf_counter()
+        events.phase("DFM rules")
         try:
             findings = [f.to_dict(part.name, shape) for f in builder.dfm()]
             out["dfm"] = sort_findings(findings)
@@ -207,6 +256,7 @@ def build_part(project: Project, part: PartFile, *, unmodified_import: bool = Fa
             out["dfm_summary"] = {"errors": 0, "warnings": 0, "info": 0}
             out["dfm_error"] = f"DFM could not run: {type(exc).__name__}: {exc}"
         out["dfm_seconds"] = round(time.perf_counter() - t1, 3)
+        events.phase("process summary and files")
         try:
             out["process_info"] = builder.summary()
             out.update(builder.extras(project.cache_dir, part.name))
@@ -304,6 +354,13 @@ def _toml_frames(source) -> dict[str, dict[str, Any]]:
 
 
 def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
+    with events.step(f"component {comp.name}"):
+        out = _build_component(project, comp)
+    _report_item(out)
+    return out
+
+
+def _build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
     where = f"components/{comp.name}"
     out: dict[str, Any] = {"name": comp.name, "kind": "component", "path": str(comp.path), "ok": False}
     t0 = time.perf_counter()
@@ -322,6 +379,7 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
         if comp.source.library is not None:
             from ..catalog.build import build
 
+            events.phase(f"generating {comp.source.library.generator.rsplit('.', 1)[-1]} {comp.source.library.size}")
             built = build(comp.source.library, project.shared_cache_dir)
             shape, frames = built["shape"], built["frames"]
             out["cached"] = built["cached"]
@@ -330,6 +388,7 @@ def build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
         else:
             from ..catalog.stepfile import load_step
 
+            events.phase(f"reading {comp.model_path.name}")
             shape, info = load_step(comp.model_path, project.shared_cache_dir)
             frames = _toml_frames(comp.source)
             out["step"] = info
@@ -409,6 +468,29 @@ def build_assembly(project: Project, *, motion: bool = True,
     """Run ``assembly.py`` and solve it against the last build of each source (building the
     sources it needs that have not been built yet). None when the project has no assembly. ``known_only``: the
     interference pairs not known yet wait (``solve``'s ``pending``)."""
+    if not project.assembly_path.is_file():
+        return None
+    with events.step("assembly"):
+        out = _build_assembly(project, motion=motion, overrides=overrides, known_only=known_only)
+    if out is not None and events.attached():
+        secs = out.get("build_seconds", 0)
+        took = f"{secs * 1000:.0f} ms" if secs < 1 else f"{secs:.2f} s"
+        printed = (out.get("log") or "").strip()
+        if printed:
+            events.log("info", "assembly.py printed output", printed, source="part")
+        if out.get("error"):
+            events.log("error", f"assembly failed after {took}: {out['error']}", out.get("traceback") or "")
+        else:
+            summary = out.get("summary") or {}
+            counts = [_count(summary[k], k[:-1]) for k in ("errors", "warnings") if summary.get(k)]
+            events.log("ok", f"assembly solved in {took} · {(out.get('dof') or {}).get('total', '?')} DOF · checks "
+                       + (", ".join(counts) if counts else "clean"))
+    return out
+
+
+def _build_assembly(project: Project, *, motion: bool = True,
+                    overrides: dict[str, dict[str, float]] | None = None,
+                    known_only: bool = False) -> dict[str, Any] | None:
     from ..assembly import ASSEMBLY_FILE
     from ..assembly.model import Assembly
     from ..assembly.solve import solve, sources_from
@@ -423,6 +505,7 @@ def build_assembly(project: Project, *, motion: bool = True,
         source = path.read_text(encoding="utf-8")
         namespace: dict[str, Any] = {"__name__": "gusset_assembly", "__file__": str(path)}
         code = compile(source, str(path), "exec")
+        events.phase("running assembly.py")
         with contextlib.redirect_stdout(log):
             exec(code, namespace)  # noqa: S102 - the project's own assembly file
         asm = namespace.get("ASSEMBLY")
@@ -440,9 +523,12 @@ def build_assembly(project: Project, *, motion: bool = True,
                 build_component(project, comps[inst.source])
         known = set(parts) | set(comps)
         sources = sources_from({k: v for k, v in cache.items() if k in known})
+        events.phase("solving joints and checks")
         out = solve(asm, sources, motion=motion, overrides=overrides, cache_dir=project.shared_cache_dir,
                     known_only=known_only)
         out["path"] = str(path)
+        if out.get("ok"):
+            events.phase("weld beads and cosmetics")
         out["cosmetics"] = _cosmetics(out, asm, sources, project) if out.get("ok") else []
     except Exception as exc:  # the file can raise anything; report it like a part error
         out["error"] = f"{ASSEMBLY_FILE}: {type(exc).__name__}: {exc}"
@@ -503,6 +589,9 @@ def build_project(root: str, parts: list[str] | None = None, components: bool | 
         for comp in project.components:
             if only is None or comp.name in only:
                 items.append(build_component(project, comp))
+    failed = [i["name"] for i in items if not i.get("ok") and not i.get("missing_model")]
+    if failed:
+        events.log("warn", f"{len(failed)} of {len(items)} failed to build: {', '.join(failed)}")
     return {
         "project": {"name": project.name, "root": str(project.root), "units": project.units},
         "parts": [p.name for p in project.parts],

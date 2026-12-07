@@ -4,6 +4,9 @@ Thread-safe: requests are serialized with a lock, so the UI thread pool and the
 agent's tool server can share one worker. A crashed or hung worker is killed
 and started again on the next request; the failed request raises
 ``KernelError`` instead of taking the app down.
+
+The worker's activity events and its console output go to the app's activity log (``gusset.activity``, the Status
+tab) from the reader threads; they never wait on the app.
 """
 
 from __future__ import annotations
@@ -11,10 +14,34 @@ from __future__ import annotations
 import collections
 import json
 import queue
+import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any
+
+from ..activity import KERNEL, LOG, ActivityLog
+
+# The worker's console lines: gmsh prefixes its own ("Info    : ..."); OCCT's warnings and failures start with a word
+_GMSH = re.compile(r"^(Info|Warning|Error|Debug)\s+: (.*)$")  # gmsh pads the word, then " : "
+_LEVEL_WORDS = (("error", "error"), ("*** err", "error"), ("fail", "error"), ("exception", "error"),
+                ("warning", "warn"), ("*** warn", "warn"))
+
+
+def console_entry(line: str) -> tuple[str, str, str]:
+    """The level, source and text of a line the worker's native code wrote to the console."""
+    m = _GMSH.match(line)
+    if m:
+        level = {"Info": "info", "Warning": "warn", "Error": "error", "Debug": "debug"}[m.group(1)]
+        return level, "gmsh", m.group(2)
+    low = line.lstrip().lower()
+    for word, level in _LEVEL_WORDS:
+        if low.startswith(word):
+            return level, "occt", line
+    if line.startswith("Traceback ") or line.startswith("  File "):
+        return "error", "kernel", line
+    return "info", "occt", line
 
 
 class KernelError(RuntimeError):
@@ -33,11 +60,15 @@ class KernelClient:
         self._next_id = 1
         self.restarts = 0
         self.closed = False  # after close(): no new worker for a late request
+        self.verbose = False  # the worker sends build123d's debug records (the Status tab's Verbose)
+        self.log: ActivityLog = LOG
 
     # ------------------------------------------------------------------ process
     def _spawn(self) -> None:
         from ..runtime import child_env, module_command
 
+        t0 = time.perf_counter()
+        self.log.set_now(KERNEL, "starting the kernel worker")
         env = child_env()
         cmd = [self.python, "-m", "gusset.kernel.worker"] if self.python else module_command("gusset.kernel.worker")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -57,23 +88,49 @@ class KernelClient:
         proc, responses = self._proc, self._responses
         threading.Thread(target=self._read_stdout, args=(proc, responses), daemon=True).start()
         threading.Thread(target=self._read_stderr, args=(proc,), daemon=True).start()
-        ready = self._wait(0, self.startup_timeout)
+        try:
+            ready = self._wait(0, self.startup_timeout)
+        finally:
+            self.log.set_now(KERNEL, None)
         if not ready.get("ok"):
+            self.log.error("kernel", "kernel worker failed to start", str(ready))
             raise KernelError(f"kernel worker failed to start: {ready}")
+        pid = (ready.get("result") or {}).get("pid")
+        self.log.ok("kernel", f"kernel worker started (pid {pid}) in {time.perf_counter() - t0:.1f} s")
 
     def _read_stdout(self, proc: subprocess.Popen, responses: queue.Queue) -> None:
         assert proc.stdout is not None
         for line in proc.stdout:
             try:
-                responses.put(json.loads(line))
+                msg = json.loads(line)
             except json.JSONDecodeError:
                 self._stderr_tail.append(f"[bad protocol line] {line.rstrip()}")
+                continue
+            if isinstance(msg, dict) and "event" in msg:
+                self._on_event(msg)
+            else:
+                responses.put(msg)
+        self.log.set_now(KERNEL, None)
         responses.put(None)  # EOF: the worker exited
+
+    def _on_event(self, msg: dict) -> None:
+        """An activity event from the worker (``kernel/events``), on the reader thread."""
+        try:
+            if msg["event"] == "now":
+                self.log.set_now(KERNEL, msg.get("text") or None)
+            elif msg["event"] == "log":
+                self.log.add(str(msg.get("level", "info")), str(msg.get("source") or "kernel"),
+                             str(msg.get("message", "")), str(msg.get("detail") or ""))
+        except Exception:  # noqa: BLE001 - a malformed event is dropped, never the reader
+            pass
 
     def _read_stderr(self, proc: subprocess.Popen) -> None:
         assert proc.stderr is not None
         for line in proc.stderr:
-            self._stderr_tail.append(line.rstrip())
+            line = line.rstrip()
+            self._stderr_tail.append(line)
+            if line.strip():
+                self.log.add(*console_entry(line))
 
     def _wait(self, rid: int, timeout: float) -> dict:
         while True:
@@ -81,12 +138,16 @@ class KernelClient:
                 msg = self._responses.get(timeout=timeout)
             except queue.Empty:
                 self._kill()
+                self.log.error("kernel", f"kernel worker timed out after {timeout:.0f} s; it was stopped and starts "
+                               "again on the next request", self.stderr_tail()[-4000:])
                 raise KernelError(f"kernel worker timed out after {timeout:.0f}s; it was restarted") from None
             if msg is None:
                 code = self._proc.wait() if self._proc else None
                 tail = "\n".join(list(self._stderr_tail)[-15:])
                 self._proc = None
                 self.restarts += 1
+                self.log.error("kernel", f"kernel worker exited unexpectedly (code {code}); it starts again on the "
+                               "next request", tail)
                 raise KernelError(f"kernel worker exited unexpectedly (code {code}); it will restart.\n{tail}")
             if msg.get("id") == rid:
                 return msg
@@ -119,10 +180,12 @@ class KernelClient:
             self._next_id += 1
             assert self._proc is not None and self._proc.stdin is not None
             try:
-                self._proc.stdin.write(json.dumps({"id": rid, "op": op, **params}) + "\n")
+                request = {"id": rid, "op": op, "log": "debug" if self.verbose else "info", **params}
+                self._proc.stdin.write(json.dumps(request) + "\n")
                 self._proc.stdin.flush()
             except OSError:
                 self._kill()
+                self.log.error("kernel", "kernel worker pipe closed; it starts again on the next request")
                 raise KernelError("kernel worker pipe closed; it will restart") from None
             msg = self._wait(rid, timeout or self.timeout)
             if not msg.get("ok"):

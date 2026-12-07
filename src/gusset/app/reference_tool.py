@@ -1,15 +1,16 @@
-"""The Point, Axis and Plane tools: the user adds the assembly's reference geometry. OCP and Qt only.
+"""The Point, Axis, Plane and Line tools: the user adds the assembly's reference geometry. OCP and Qt only.
 
-Each tool (the main toolbar's **Point**, **Axis** and **Plane**) starts with a primary plane: Top (XY), Front (XZ) or
-Right (YZ), drawn at the origin small and dimmed (``app/annotations.py``). Hovering one lights it; a click picks it,
-and where the click meets it is the new point's or axis's position on it (whole millimetres). With a plane picked, a
-click elsewhere on that plane's line of sight moves the position; a click on another primary plane picks that one.
+Each tool (the main toolbar's **Point**, **Axis**, **Plane** and **Line**) starts with a primary plane: Top (XY),
+Front (XZ) or Right (YZ), drawn at the origin small and dimmed (``app/annotations.py``). Hovering one lights it; a
+click picks it, and where the click meets it is where the new point or axis starts (whole millimetres); a line takes
+two clicks, its two ends. Another click on that plane moves it; a click on another primary plane picks that one.
 
-The **Reference bar** then shows the plane and the values (``assembly/references.py``): a point's position and
-offset, an axis's position and direction (the plane's normal or one of its own axes), a plane's offset and tilt, and
-the name. The viewport previews the result, in the datum colour, from the same numbers the kernel uses, and **Add**
-writes it into assembly.py as one undoable step (``add_reference``): reference geometry never changes a part
-(design.md, "Reference geometry").
+A reference is never locked where it is clicked: its plane holds it and the rest floats (``assembly/references.py``;
+decided with Faraz on 2026-12-06, Scratchpad mockup "Floating references"). The **Reference bar** shows the plane,
+the choice of how the plane holds it (an axis square to it or in it, a plane parallel to it or tilting about one of
+its axes), how many degrees of freedom it has and the name. The viewport previews it, dotted, and **Add** writes it
+into assembly.py as one undoable step (``add_reference``). Driving dimensions then place it (the kernel's solver):
+reference geometry never changes a part.
 """
 
 from __future__ import annotations
@@ -25,15 +26,14 @@ from OCP.Graphic3d import Graphic3d_ZLayerId_Topmost, Graphic3d_ZLayerId_TopOSD
 from OCP.Prs3d import Prs3d_LineAspect
 from OCP.TCollection import TCollection_ExtendedString
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QDoubleValidator
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget
 
-from ..assembly.references import AXES, PRIMARY, GeometryError, check, frame, in_plane
+from ..assembly.references import AXES, PRIMARY, GeometryError, check, end_point, free, in_plane, place
 from .annotations import COLORS, _color, _compound, _pnt, label_font
 from .theme import ACCENT, ACCENT_TINT, MUTE, ON_ACCENT
 
-KINDS = ("point", "axis", "plane")
-TITLE = {"point": "Point", "axis": "Axis", "plane": "Plane"}
+KINDS = ("point", "axis", "plane", "line")
+TITLE = {"point": "Point", "axis": "Axis", "plane": "Plane", "line": "Line"}
 
 
 def _ray(view, x: int, y: int) -> tuple[list[float], list[float]]:
@@ -83,24 +83,53 @@ def primary_hit(view, x: int, y: int, half: float, keep: str | None = None) -> d
 
 
 def default_spec(kind: str, on: str, at=(0.0, 0.0), half: float = 50.0) -> dict[str, Any]:
-    """A new reference's values when its primary plane is picked: a point or axis where the click was, a plane a
-    round distance off the primary one (so the preview shows apart from it)."""
-    spec: dict[str, Any] = {"kind": kind, "on": on, "at": [float(at[0]), float(at[1])], "offset": 0.0}
+    """A new reference where its primary plane is picked: a point or axis starts where the click was, a line's
+    first end there (its second is the next click), a plane a round distance off the primary one, parallel to it (so
+    the preview shows apart from it). Nothing is locked: ``near`` is only where it starts."""
+    at = [float(at[0]), float(at[1])]
+    spec: dict[str, Any] = {"kind": kind, "on": on, "near": at}
     if kind == "axis":
         spec["along"] = "normal"
     if kind == "plane":
-        spec.update(at=[0.0, 0.0], offset=float(max(10, round(half / 10) * 10)), tilt=0.0, about=in_plane(on)[0])
+        spec.update(near=float(max(10, round(half / 10) * 10)), about=None)
+    if kind == "line":
+        spec.update(near=[at, list(at)], pending=True)  # waiting for the other end
     return spec
+
+
+def spec_check(spec: dict[str, Any]) -> dict[str, Any]:
+    return check(spec["kind"], spec["on"], spec.get("near"), spec.get("along"), spec.get("about"))
 
 
 def describe(spec: dict[str, Any]) -> str:
     return f"{TITLE[spec['kind']]} on {PRIMARY[spec['on']]['label']} ({PRIMARY[spec['on']]['plane']})"
 
 
+def held(spec: dict[str, Any]) -> str:
+    """How its plane holds it, in words."""
+    on = PRIMARY[spec["on"]]["label"]
+    kind = spec["kind"]
+    if kind == "axis":
+        return f"square to {on}" if spec.get("along", "normal") == "normal" else f"in {on}"
+    if kind == "plane":
+        return f"parallel to {on}" if spec.get("about") is None else f"tilts about {str(spec['about']).upper()}"
+    return f"on {on}"
+
+
 # ---------------------------------------------------------------------- picks for the Dimension tool
-def reference_target(name: str, fr: dict[str, Any]) -> dict[str, Any]:
-    return {"component": "", "topology": "reference", "name": name, "marker": "datum", "world": list(fr["origin"]),
-            "element": {"kind": fr["kind"], "p": list(fr["origin"]), "d": list(fr["z"])}}
+def reference_target(name: str, fr: dict[str, Any], at: str | None = None) -> dict[str, Any]:
+    """A pick of a reference (or of a line's ``start``, ``mid`` or ``end``) for the Dimension tool. A line is
+    measured as the axis through it; one pick of a line alone offers its length."""
+    if at is not None:
+        p = end_point(fr, at)
+        return {"component": "", "topology": "reference", "name": name, "at": at, "marker": "vertex", "world": p,
+                "element": {"kind": "point", "p": p, "d": list(fr["z"])}}
+    kind = "axis" if fr["kind"] == "line" else fr["kind"]
+    out = {"component": "", "topology": "reference", "name": name, "marker": "datum", "world": list(fr["origin"]),
+           "element": {"kind": kind, "p": list(fr["origin"]), "d": list(fr["z"])}}
+    if fr["kind"] == "line" and fr.get("length") is not None:
+        out["length"] = fr["length"]
+    return out
 
 
 def shown_references(core) -> list[tuple[str, dict[str, Any]]]:
@@ -118,15 +147,24 @@ def shown_references(core) -> list[tuple[str, dict[str, Any]]]:
 
 
 def reference_near(core, x: int, y: int, radius: float, px, distance: bool = False):
-    """A reference axis or point drawn near (x, y) (physical pixels; ``px`` projects a world point), for the
-    Dimension tool: like a datum, it wins over a plain face or edge. With ``distance``, (its distance in pixels, it)."""
+    """A reference axis, line or point drawn near (x, y) (physical pixels; ``px`` projects a world point), for the
+    Dimension tool: like a datum, it wins over a plain face or edge; a line's ends and middle win over the line.
+    With ``distance``, (its distance in pixels, it)."""
     from .dimension_tool import seg_distance
 
     best = None
     size = core.annotations._scene_size()
     for name, fr in shown_references(core):
+        at = None
         if fr["kind"] == "point":
             d = math.dist(px(fr["origin"]), (x, y))
+        elif fr["kind"] == "line" and fr.get("ends"):
+            ends = [end_point(fr, e) for e in ("start", "mid", "end")]
+            near = min((math.dist(px(p), (x, y)), e) for p, e in zip(ends, ("start", "mid", "end"), strict=True))
+            if near[0] <= radius:
+                d, at = near[0] - radius, near[1]  # an end or the middle before the line itself
+            else:
+                d = seg_distance(x, y, px(fr["ends"][0]), px(fr["ends"][1]))
         elif fr["kind"] == "axis":
             edges = core.annotations.reference_edges(fr, size)[0]
             from OCP.BRep import BRep_Tool
@@ -138,11 +176,11 @@ def reference_near(core, x: int, y: int, radius: float, px, distance: bool = Fal
         else:
             continue
         if d <= radius and (best is None or d < best[0]):
-            best = (d, name, fr)
+            best = (d, name, fr, at)
     if best is None:
         return None
-    target = reference_target(best[1], best[2])
-    return (best[0], target) if distance else target
+    target = reference_target(best[1], best[2], best[3])
+    return (max(best[0], 0.0), target) if distance else target
 
 
 def plane_under(core, x: int, y: int) -> dict[str, Any] | None:
@@ -213,8 +251,14 @@ class ReferenceTool:
         if hit is None:
             return None
         if self.spec is not None and hit["on"] == self.spec["on"]:
-            if self.kind != "plane":
-                self.spec["at"] = list(hit["at"])
+            if self.kind == "line":
+                if self.spec.get("pending"):
+                    self.spec["near"] = [self.spec["near"][0], list(hit["at"])]
+                    self.spec.pop("pending")
+                else:  # a third click starts a new line
+                    self.spec = default_spec(self.kind, hit["on"], hit["at"], self.half)
+            elif self.kind != "plane":
+                self.spec["near"] = list(hit["at"])
         else:
             self.spec = default_spec(self.kind, hit["on"], hit["at"], self.half)
         self.draw()
@@ -275,13 +319,12 @@ class ReferenceTool:
         """The new reference as it will be drawn, dashed, with its name."""
         spec = self.spec or {}
         try:
-            fr = frame(spec["kind"], spec["on"], spec.get("at"), spec.get("offset", 0.0), spec.get("along"),
-                       spec.get("tilt", 0.0), spec.get("about"))
+            fr = place(spec_check(spec))
         except (GeometryError, KeyError):
             return
         ann = self.core.annotations
         edges, _style, at = ann.reference_edges(fr, ann._scene_size())
-        style = Aspect_TOL_DASH if fr["kind"] != "point" else Aspect_TOL_SOLID
+        style = Aspect_TOL_DASH
         ais = AIS_Shape(_compound(edges))
         c = _color(COLORS["datum"])
         ais.SetColor(c)
@@ -311,24 +354,27 @@ class ReferenceTool:
 
 
 # ----------------------------------------------------------------------------------------- the bar
-def _number(text: str) -> float | None:
-    try:
-        v = float(text.strip())
-    except ValueError:
-        return None
-    return v if math.isfinite(v) else None
-
-
 def _fmt(v: float) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".") if v != int(v) else str(int(v))
 
 
-class ReferenceBar(QFrame):
-    """Shown while Point, Axis or Plane is on: first what to pick (a primary plane), then the picked plane, the
-    values, the name and Add."""
+def _where(spec: dict[str, Any]) -> str:
+    near = spec.get("near")
+    if spec["kind"] == "line":
+        a, b = near
+        return "from (" + ", ".join(map(_fmt, a)) + ") to (" + ", ".join(map(_fmt, b)) + ")"
+    if spec["kind"] == "plane":
+        return f"{_fmt(near if isinstance(near, (int, float)) else near[0])} mm off"
+    return "(" + ", ".join(map(_fmt, near)) + ")"
 
-    changed = Signal(dict, str)  # the values as typed (for the preview) and the name
-    addRequested = Signal(dict)  # {"name", "kind", "on", "at", "offset", "along", "tilt", "about"}
+
+class ReferenceBar(QFrame):
+    """Shown while Point, Axis, Plane or Line is on: first what to pick (a primary plane), then the picked plane,
+    how it holds the new reference, the degrees of freedom it leaves, the name and Add. No position or offset is
+    typed: the reference starts where it was clicked and floats; dimensions place it."""
+
+    changed = Signal(dict, str)  # the spec (for the preview) and the name
+    addRequested = Signal(dict)  # {"name", "kind", "on", "near", "along", "about"}
     dismissed = Signal()
 
     def __init__(self, parent: QWidget | None = None):
@@ -344,39 +390,20 @@ class ReferenceBar(QFrame):
         self.label.setTextFormat(Qt.TextFormat.RichText)
         self.label.setMinimumWidth(40)
         layout.addWidget(self.label, 1)
-        number = QDoubleValidator(self)
-        number.setNotation(QDoubleValidator.Notation.StandardNotation)
-
-        def field(name: str, label: str, width: int = 56) -> tuple[QLabel, QLineEdit]:
-            lab = QLabel(label)
-            edit = QLineEdit()
-            edit.setObjectName(f"reference_{name}")
-            edit.setFixedWidth(width)
-            edit.setValidator(number)
-            edit.textEdited.connect(self._edited)
-            edit.returnPressed.connect(self._add)
-            layout.addWidget(lab)
-            layout.addWidget(edit)
-            return lab, edit
-
-        self.u_label, self.u = field("u", "x")
-        self.v_label, self.v = field("v", "y")
-        self.offset_label, self.offset = field("offset", "offset")
-        self.mm = QLabel("mm")
-        layout.addWidget(self.mm)
-        self.tilt_label, self.tilt = field("tilt", "tilt", 48)
-        self.about_label = QLabel("° about")
-        layout.addWidget(self.about_label)
         self.direction: dict[str, QToolButton] = {}
         self.direction_group = QButtonGroup(self)
         self.direction_group.setExclusive(True)
         for key in ("normal", "x", "y", "z"):
-            b = QToolButton(text="Normal" if key == "normal" else f"Along {key.upper()}", checkable=True)
+            b = QToolButton(checkable=True)
             b.setObjectName(f"reference_dir_{key}")
             b.clicked.connect(self._edited)
             self.direction_group.addButton(b)
             layout.addWidget(b)
             self.direction[key] = b
+        self.dof = QLabel()
+        self.dof.setObjectName("referenceDof")
+        self.dof.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(self.dof)
         self.name_label = QLabel("name")
         layout.addWidget(self.name_label)
         self.name = QLineEdit()
@@ -399,13 +426,14 @@ class ReferenceBar(QFrame):
         self.kind: str | None = None
         self.spec: dict[str, Any] | None = None
         self.used: set[str] = set()
-        self._fields = (self.u_label, self.u, self.v_label, self.v, self.offset_label, self.offset, self.mm,
-                        self.tilt_label, self.tilt, self.about_label, *self.direction.values(), self.name_label,
-                        self.name, self.add)
+        self._fields = (*self.direction.values(), self.dof, self.name_label, self.name, self.add)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if event.key() == Qt.Key.Key_Escape:  # also while typing in a field
+        if event.key() == Qt.Key.Key_Escape:  # also while typing the name
             self.dismissed.emit()
+            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._add()
             return
         super().keyPressEvent(event)
 
@@ -415,72 +443,79 @@ class ReferenceBar(QFrame):
         self.kind, self.spec, self.used = kind, None, set(used)
         for w in self._fields:
             w.setVisible(False)
-        self.label.setText(f"<b>{TITLE[kind]}</b>: pick a primary plane, Top, Front or Right, at the origin "
+        where = "its first end" if kind == "line" else "where it starts"
+        self.label.setText(f"<b>{TITLE[kind]}</b>: pick a primary plane, Top, Front or Right, at the origin: {where} "
                            f'<span style="color:{MUTE}">(Esc ends)</span>')
         self.show()
 
     def show_for(self, spec: dict[str, Any], used: set[str] | None = None) -> None:
-        """A primary plane is picked: its values, ready to edit (a new name only when the plane changed)."""
+        """A primary plane is picked: how it holds the reference, its freedom and its name (a new name only when
+        the plane changed)."""
         same = self.spec is not None and self.spec.get("on") == spec["on"] and self.spec.get("kind") == spec["kind"]
         self.kind, self.spec = spec["kind"], dict(spec)
         if used is not None:
             self.used = set(used)
         kind, on = spec["kind"], spec["on"]
         u, v = in_plane(on)
-        plane = kind == "plane"
-        for w in (self.u_label, self.u, self.v_label, self.v):
-            w.setVisible(not plane)
-        for w in (self.offset_label, self.offset, self.mm, self.name_label, self.name, self.add):
-            w.setVisible(True)
-        for w in (self.tilt_label, self.tilt, self.about_label):
-            w.setVisible(plane)
-        self.u_label.setText(u)
-        self.v_label.setText(v)
-        self.u.setText(_fmt(spec["at"][0]))
-        self.v.setText(_fmt(spec["at"][1]))
-        self.offset.setText(_fmt(spec.get("offset", 0.0)))
-        self.tilt.setText(_fmt(spec.get("tilt", 0.0)))
-        keys = ("normal", u, v) if kind == "axis" else (u, v)
+        label = PRIMARY[on]["label"]
+        keys = ("normal", u, v) if kind in ("axis", "plane") else ()
         for key, b in self.direction.items():
-            b.setVisible(key in keys and kind in ("axis", "plane"))
+            b.setVisible(key in keys)
+            if kind == "axis":
+                b.setText(f"Square to {label}" if key == "normal" else f"In {label}, along {key.upper()}")
+                b.setToolTip("The axis square to the plane: it moves on it (2 free)" if key == "normal" else
+                             f"The axis in the plane, starting along {key.upper()}: it moves and turns in it (2 free)")
+            elif kind == "plane":
+                b.setText(f"Parallel to {label}" if key == "normal" else f"Tilts about {key.upper()}")
+                b.setToolTip("The plane parallel: it moves along the normal (1 free)" if key == "normal" else
+                             f"The plane tilts about {key.upper()} and moves along its normal (2 free)")
             b.setMinimumWidth(b.sizeHint().width())  # never elided: the label gives way first
-            b.setText(("Normal" if key == "normal" else f"Along {key.upper()}") if kind == "axis" else key.upper())
-            b.setToolTip(f"The axis {'along the plane’s normal' if key == 'normal' else 'along ' + key.upper()}"
-                         if kind == "axis" else f"Tilt about {key.upper()}")
-        current = spec.get("along") if kind == "axis" else spec.get("about")
-        if current in self.direction:
+        current = spec.get("along", "normal") if kind == "axis" else (spec.get("about") or "normal")
+        if current in self.direction and kind in ("axis", "plane"):
             self.direction[current].setChecked(True)
+        pending = bool(spec.get("pending"))
+        for w in (self.dof, self.name_label, self.name, self.add):
+            w.setVisible(not pending)
         if not same or not self.name.text().strip():
             self.name.setText(next_name(kind, self.used))
-        self.label.setText(f"<b>{describe(spec)}</b>")
+        if pending:
+            self.label.setText(f"<b>{describe(spec)}</b>: click its other end on {label} "
+                               f'<span style="color:{MUTE}">(Esc ends)</span>')
+        else:
+            self._describe()
         self.show()
 
+    def _describe(self) -> None:
+        spec = self.spec or {}
+        self.label.setText(f"<b>{describe(spec)}</b>, {held(spec)} "
+                           f'<span style="color:{MUTE}">starts {_where(spec)}</span>')
+        try:
+            n = free(spec_check(spec))
+        except GeometryError:
+            n = 0
+        self.dof.setText(f'<span style="color:{COLORS["datum"]}"><b>{n} DOF free</b></span>'
+                         f'<span style="color:{MUTE}">: dimensions place it</span>')
+
     def values(self) -> dict[str, Any] | None:
-        """The values as typed, made whole; None while one is not a number."""
-        if self.spec is None:
+        """The spec with the chosen hold; None while a line waits for its other end."""
+        if self.spec is None or self.spec.get("pending"):
             return None
         spec = dict(self.spec)
-        nums = {k: _number(w.text()) for k, w in (("u", self.u), ("v", self.v), ("offset", self.offset),
-                                                  ("tilt", self.tilt))}
-        if any(nums[k] is None for k in ("offset",)) or (spec["kind"] != "plane" and None in (nums["u"], nums["v"])):
-            return None
-        if spec["kind"] == "plane" and nums["tilt"] is None:
-            return None
-        spec["offset"] = nums["offset"]
-        if spec["kind"] != "plane":
-            spec["at"] = [nums["u"], nums["v"]]
-        checked = next((k for k, b in self.direction.items() if b.isChecked() and b.isVisible()), None)
+        checked = next((k for k, b in self.direction.items() if b.isChecked() and b.isVisible()), "normal")
         if spec["kind"] == "axis":
-            spec["along"] = checked or "normal"
+            spec["along"] = checked
         if spec["kind"] == "plane":
-            spec["tilt"] = nums["tilt"]
-            spec["about"] = checked or in_plane(spec["on"])[0]
+            near = spec["near"]
+            offset = near if isinstance(near, (int, float)) else near[0]
+            spec["about"] = None if checked == "normal" else checked
+            spec["near"] = offset if spec["about"] is None else [offset, 0.0]
         return spec
 
     def _edited(self) -> None:
         spec = self.values()
         if spec is not None:
             self.spec = spec
+            self._describe()
             self.changed.emit(spec, self.name.text().strip())
 
     def _add(self) -> None:
@@ -489,14 +524,13 @@ class ReferenceBar(QFrame):
         if spec is None:
             return
         try:
-            check(spec["kind"], spec["on"], spec.get("at"), spec.get("offset", 0.0), spec.get("along"),
-                  spec.get("tilt", 0.0), spec.get("about"))
+            spec_check(spec)
         except GeometryError:
             return
         if not name:
             self.name.setFocus()
             return
-        self.addRequested.emit({"name": name, **spec})
+        self.addRequested.emit({"name": name, **{k: spec.get(k) for k in ("kind", "on", "near", "along", "about")}})
 
 
 def next_name(kind: str, used: set[str]) -> str:

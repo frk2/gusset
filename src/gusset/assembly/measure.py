@@ -46,8 +46,8 @@ def _unit(a) -> list[float]:
 
 
 def _angle(a, b) -> float:
-    """Degrees between two directions, 0..180."""
-    return math.degrees(math.acos(max(-1.0, min(1.0, _dot(_unit(a), _unit(b))))))
+    """Degrees between two directions, 0..180 (atan2: exact near 0 and 180, where the solver works)."""
+    return math.degrees(math.atan2(_len(_cross(a, b)), _dot(a, b)))
 
 
 def _line_angle(a, b) -> float:

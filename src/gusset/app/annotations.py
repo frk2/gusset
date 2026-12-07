@@ -638,15 +638,30 @@ class Annotations:
             poly.Close()
             return [poly.Wire()], Aspect_TOL_DASH, pts[2]
         h = 0.03 * size
+        if kind == "line" and fr.get("ends"):
+            a, b = _vec(fr["ends"][0]), _vec(fr["ends"][1])
+            tick = 0.012 * size  # a short stroke across each end, square to the line in its plane
+            edges = [_segment(_add(p, _mul(x, -tick)), _add(p, _mul(x, tick))) for p in (a, b)]
+            if _len(_sub(b, a)) > 1e-9:
+                edges.insert(0, _segment(a, b))
+            return edges, Aspect_TOL_SOLID, _mul(_add(a, b), 0.5)
         edges = [_segment(_add(o, _mul(d, -h)), _add(o, _mul(d, h))) for d in (x, y, z)]
         return edges, Aspect_TOL_SOLID, _add(o, _mul(_unit(_add(x, y)), h))
 
     def _reference(self, r: dict[str, Any], size: float) -> None:
+        """A reference where the solver put it: in its own line style once dimensions fix it, dotted while it still
+        floats, its tag saying how many degrees of freedom are left (``point 1 · 2 DOF``) or ``fixed``."""
         edges, style, at = self.reference_edges(r, size)
+        floating = r.get("status") == "free"
+        if floating:
+            style = Aspect_TOL_DOT
         width = LINE_WIDTH if r.get("kind") == "plane" else DATUM_WIDTH
         picked = self._key is not None and self._key == self.selected  # selected: Delete deletes it
         self._lines(edges, COLORS["pick" if picked else "datum"], width, style)
-        self._tag(r["name"].replace("_", " "), at, COLORS["pick" if picked else "datum_text"],
+        text = r["name"].replace("_", " ")
+        if r.get("status") in ("free", "fixed"):
+            text += f" · {r.get('free')} DOF" if floating else " · fixed"
+        self._tag(text, at, COLORS["pick" if picked else "datum_text"],
                   COLORS["pick_fill" if picked else "datum_fill"])
 
     def _primary(self, h: float) -> None:

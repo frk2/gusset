@@ -19,8 +19,9 @@ Steps (each one a pytest group or a direct check):
               step that rolls back on failure, lock_mock to a bought component and to a made part, undo);
               datums, dimensions and constraints (examples/swingarm measured, add_dimension / add_constraint,
               a refused measurement undone, the task diff's changes; vertex and point refs, driving and
-              variable, rename, re-found after renumbering); reference points, axes and planes placed from the
-              primary planes (assembly.py edits, measured to, renamed and removed with what measures to them)
+              variable, rename, re-found after renumbering); reference points, axes, planes and lines placed on
+              the primary planes and left floating, placed by their driving dimensions (the solver, an
+              over-defining one refused, a part change followed), renamed and removed with what measures to them
   bridge      bridge context for examples/bridge_demo; every template builds in staging and is DFM
               clean; the FE stiffness estimate against hand-computed cantilevers (within 10 %); apply
               then undo restores every file byte-for-byte; apply leaves nothing floating and no

@@ -83,10 +83,12 @@ def resolve(path: str | Path, caller_file: str | None = None) -> Path:
 
 
 def _cache_dir(path: Path) -> Path | None:
-    from ..project import find_project_root
+    """The STEP read and rebuild comparison caches for a part's STEP file: its project's, also in a task's
+    sandbox (``project.shared_cache_dir``)."""
+    from ..project import find_project_root, shared_cache_dir
 
     root = find_project_root(path.parent)
-    return root / ".gusset" / "cache" if root is not None else None
+    return shared_cache_dir(root) if root is not None else None
 
 
 def _read_solids(path: Path):

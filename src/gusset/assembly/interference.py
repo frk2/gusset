@@ -3,7 +3,13 @@ for the kernel's builds, and on disk in the project's cache (``PairStore``) for 
 
 The exact Boolean is OCCT's own Common (``solve._exact_common``). Gusset ships an OCCT build with the fix for
 section curves that end on a face boundary within the edge's tolerance (``packaging/source/``), so Common no
-longer comes back empty for a tube cope against a cylinder, and no mesh cross-check is needed."""
+longer comes back empty for a tube cope against a cylinder, and no mesh cross-check is needed.
+
+Before it, ``apart`` settles the pairs that cannot overlap without it: when no face's box of one shape meets a face's
+box of the other, and neither shape is inside the other, they share no volume, and Common would say so too. It
+only ever skips a Common whose answer is "no overlap", so the results are the same; a motor with 1800 faces
+then costs a Common only against the parts that come near it (about 1 s each on a swing arm), not against all
+of them."""
 
 from __future__ import annotations
 
@@ -19,6 +25,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 from weakref import WeakKeyDictionary
 
+import numpy as np
 from OCP.gp import gp_Trsf
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Shape
@@ -28,6 +35,7 @@ _DATA = tomllib.loads(_DATA_TEXT)
 INTERFERENCE_MIN = _DATA["min_volume"]
 VOLUME_PRECISION = _DATA["volume_precision"]
 _CACHE_SIZE = 256  # one ball joint's sweep (125 samples) plus other recent poses
+PENDING: Any = object()  # ``PairResults.reuse(known_only=True)``: the pair is not known yet
 _PoseKey = tuple[tuple[float, ...], ...]
 _Result = TypeVar("_Result")
 
@@ -79,13 +87,14 @@ class PairResults:
         entries.append(source)
         return source
 
-    def reuse(self, a: TopoDS_Shape, b: TopoDS_Shape, check: Callable[[], _Result]) -> _Result:
+    def reuse(self, a: TopoDS_Shape, b: TopoDS_Shape, check: Callable[[], _Result], *,
+              known_only: bool = False) -> _Result:
         """The pair's earlier result when both built shapes are unchanged and at the same placements.
 
         The key is both absolute placements, not the relative pose: OCCT's exact Boolean then sees
         identical inputs, so its answer, face history and common shape cannot differ. Rebuilding
         either source discards its results with its _Source; on disk, a rebuilt source has another
-        content hash."""
+        content hash. With ``known_only``, a pair not known in memory or on disk is not checked: ``PENDING``."""
         sa, sb = self._source(a), self._source(b)
         key = (_matrix(a.Location().Transformation()), _matrix(b.Location().Transformation()))
         if (results := sa.results.get(sb)) is None:
@@ -96,6 +105,8 @@ class PairResults:
         stored = self._store is not None and sa.content is not None and sb.content is not None
         if stored and (found := self._store.get(sa.content, sb.content, key)) is not PairStore.MISSING:
             value = found
+        elif known_only:
+            return PENDING
         else:
             value = check()
             if stored:
@@ -109,6 +120,123 @@ class PairResults:
         """Write the results this solve computed to the store (once, after the solve)."""
         if self._store is not None:
             self._store.save()
+
+
+_FACE_BOXES: OrderedDict[int, list[tuple[TopoDS_Shape, np.ndarray, np.ndarray]]] = OrderedDict()
+_FACE_BOX_SHAPES = 64  # shapes whose face boxes are kept (a motion sweep asks for the same ones at every sample)
+
+
+def _local_face_boxes(shape: TopoDS_Shape) -> tuple[np.ndarray, np.ndarray] | None:
+    """Each face's box (OCCT's ``BRepBndLib.Add``: it holds the whole face, with its tolerance) in the shape's own
+    coordinates, as two (n, 3) arrays; None when a face has no box (no geometry) or the shape has no faces. Kept
+    for the last few shapes: the entry holds the shape, so another shape never finds it."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.TopAbs import TopAbs_FACE
+
+    from ..geometry import indexed_map
+
+    local = shape.Located(TopLoc_Location())
+    entries = _FACE_BOXES.get(hash(local), [])
+    for kept, lo, hi in entries:
+        if kept.IsSame(local):
+            _FACE_BOXES.move_to_end(hash(local))
+            return (lo, hi) if len(lo) else None
+    faces = indexed_map(local, TopAbs_FACE)
+    lo = np.empty((faces.Extent(), 3))
+    hi = np.empty((faces.Extent(), 3))
+    for i in range(faces.Extent()):
+        box = Bnd_Box()
+        BRepBndLib.Add_s(faces.FindKey(i + 1), box, False)
+        if box.IsVoid():
+            lo, hi = np.empty((0, 3)), np.empty((0, 3))
+            break
+        a, b = box.CornerMin(), box.CornerMax()
+        lo[i] = (a.X(), a.Y(), a.Z())
+        hi[i] = (b.X(), b.Y(), b.Z())
+    _FACE_BOXES.setdefault(hash(local), []).append((local, lo, hi))
+    _FACE_BOXES.move_to_end(hash(local))
+    while len(_FACE_BOXES) > _FACE_BOX_SHAPES:
+        _FACE_BOXES.popitem(last=False)
+    return (lo, hi) if len(lo) else None
+
+
+def _face_boxes(shape: TopoDS_Shape) -> tuple[np.ndarray, np.ndarray] | None:
+    """The face boxes in the coordinates the located shape is in: each local box turned and moved, and grown to
+    the axis-aligned box that holds it."""
+    local = _local_face_boxes(shape)
+    if local is None:
+        return None
+    lo, hi = local
+    t = shape.Location().Transformation()
+    rot = np.array([[t.Value(r, c) for c in range(1, 4)] for r in range(1, 4)])
+    move = np.array([t.Value(r, 4) for r in range(1, 4)])
+    center, half = (lo + hi) / 2, (hi - lo) / 2
+    center = center @ rot.T + move
+    half = half @ np.abs(rot).T
+    return center - half, center + half
+
+
+def _solids(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+    from OCP.TopAbs import TopAbs_SOLID
+
+    from ..geometry import indexed_map
+
+    m = indexed_map(shape, TopAbs_SOLID)
+    return [m.FindKey(i) for i in range(1, m.Extent() + 1)]
+
+
+def _a_point(shape: TopoDS_Shape):
+    """A point on the shape's boundary (its first vertex), or None."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_VERTEX
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    ex = TopExp_Explorer(shape, TopAbs_VERTEX)
+    return BRep_Tool.Pnt_s(TopoDS.Vertex(ex.Current())) if ex.More() else None
+
+
+def _inside(point, solid: TopoDS_Shape) -> bool:
+    """Is ``point`` inside ``solid`` (or on it)? OCCT's solid classifier."""
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.TopAbs import TopAbs_OUT
+
+    classifier = BRepClass3d_SolidClassifier(solid)
+    classifier.Perform(point, 1e-7)
+    return classifier.State() != TopAbs_OUT
+
+
+def apart(a: TopoDS_Shape, b: TopoDS_Shape) -> bool:
+    """True when the two located shapes certainly share no volume, so Common would find no overlap: no face box
+    of one meets a face box of the other (their surfaces do not touch), and no solid of one has a point inside a
+    solid of the other (neither is inside the other). False means "check": they may still be apart."""
+    boxes_a, boxes_b = _face_boxes(a), _face_boxes(b)
+    if boxes_a is None or boxes_b is None:
+        return False
+    (lo_a, hi_a), (lo_b, hi_b) = boxes_a, boxes_b
+    for start in range(0, len(lo_a), 512):  # in slices: two 2000-face shapes stay a few MB
+        la, ha = lo_a[start:start + 512, None, :], hi_a[start:start + 512, None, :]
+        if ((la <= hi_b[None]) & (lo_b[None] <= ha)).all(axis=2).any():
+            return False  # two faces' boxes meet: Common decides
+    solids_a, solids_b = _solids(a), _solids(b)
+    if not solids_a or not solids_b:
+        return False
+    # the boundaries do not touch, so each solid is wholly inside or wholly outside each solid of the other shape:
+    # one point of it says which. A single solid can only be inside a shape whose box holds its box.
+    whole_a = (lo_a.min(axis=0), hi_a.max(axis=0))
+    whole_b = (lo_b.min(axis=0), hi_b.max(axis=0))
+    for inner, outer, inner_box, outer_box in ((solids_a, solids_b, whole_a, whole_b),
+                                                (solids_b, solids_a, whole_b, whole_a)):
+        if len(inner) == 1 and ((inner_box[0] < outer_box[0]).any() or (inner_box[1] > outer_box[1]).any()):
+            continue  # it reaches outside the other shape's box: it is not inside it
+        for solid in inner:
+            point = _a_point(solid)
+            if point is None:
+                return False
+            if any(_inside(point, other) for other in outer):
+                return False
+    return True
 
 
 STORE_DIR = "interference"

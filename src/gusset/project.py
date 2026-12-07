@@ -76,6 +76,12 @@ class Project:
         return (self.overlay / "cache") if self.overlay else self.root / ".gusset" / "cache"
 
     @property
+    def shared_cache_dir(self) -> Path:
+        """The content-addressed caches' folder (``shared_cache_dir``): the project's own, also for a task sandbox
+        or an overlay staged inside it."""
+        return shared_cache_dir(self.root)
+
+    @property
     def assembly_path(self) -> Path:
         if self.overlay is not None and (self.overlay / "assembly.py").is_file():
             return self.overlay / "assembly.py"
@@ -93,6 +99,23 @@ class Project:
     def part_path(self, name: str) -> Path:
         check_name(name)
         return self.parts_dir / f"{name}.py"
+
+
+def shared_cache_dir(root: str | Path) -> Path:
+    """Where a project keeps the caches whose files are named by what they were made from: STEP reads
+    (``step/``), library builds (``library/``), rebuild comparisons (``rebuild/``), shape metrics (``metrics/``)
+    and interference pairs (``interference/``). A copy staged inside a project (a task's sandbox in
+    ``.gusset/staging/tasks/T-<n>/``, a scratch or bridge copy) uses its project's folder, so a task does not read
+    every STEP file and intersect every pair again. The same key always holds the same result, so sharing is
+    safe (metrics and pairs prune their least recently used files; the others keep one file per STEP file,
+    library size or comparison). Files named after a part or component (its BREP, its weld beads) stay in each
+    copy's ``cache_dir``."""
+    root = Path(root)
+    parts = root.parts
+    for i in range(len(parts) - 1):
+        if parts[i] == ".gusset" and parts[i + 1] == "staging" and i > 0:
+            return Path(*parts[:i]) / ".gusset" / "cache"
+    return root / ".gusset" / "cache"
 
 
 def check_name(name: str) -> str:

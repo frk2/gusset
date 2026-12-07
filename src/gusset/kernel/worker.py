@@ -36,6 +36,7 @@ def handle(request: dict) -> dict:
             overrides=request.get("overrides"),
             overlay=request.get("overlay"),
             unmodified_import=request.get("unmodified_import", False),
+            known_only=request.get("known_only", False),
         )
     if op == "stiffness":
         from ..bridge.stiffness import solve_request

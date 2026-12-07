@@ -17,7 +17,8 @@ is `docs/design.md`; read it before changing behaviour.
   `cadquery-ocp-novtk==8.0.1.1.0+frk2.6289747`, wheels from the frk2/OCCT release in `[tool.uv.sources]`
   (Apple silicon keeps PyPI's build: no arm64 wheel yet). Keep the exact
   `+frk2` version: a plain `==8.0.1.1.0` resolves to PyPI's unpatched wheel. The diff against OCCT `V8_0_1` is
-  `packaging/source/`, shipped in the installers (OCCT is LGPL-2.1). Interference is OCCT's Common alone.
+  `packaging/source/`, shipped in the installers (OCCT is LGPL-2.1). Interference is OCCT's Common alone
+  (`interference.apart` only skips a pair whose faces' boxes never meet and neither is inside the other).
 
 ## Run
 

@@ -15,6 +15,8 @@ def open_window(qtbot, project, wait_ms: int = 60000, count: int = 7) -> MainWin
     qtbot.waitUntil(lambda: len(window.items) >= count and window.viewer.core is not None and bool(window.viewer.core.ais), timeout=wait_ms)
     # the model tree's labels go in a few per turn, each setting its row's height: wait until the rows stay put
     qtbot.waitUntil(lambda: not window.tree._unattached, timeout=wait_ms)
+    # the model shows before the interference pairs are all checked (``regen(early=True)``): wait for the checks
+    qtbot.waitUntil(lambda: not (window.assembly or {}).get("pending"), timeout=wait_ms)
     return window
 
 

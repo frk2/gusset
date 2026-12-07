@@ -387,7 +387,7 @@ class AppController(QObject):
 
         def job() -> None:
             try:
-                service.regen(parts)
+                service.regen(parts, early=True)  # the model shows before every interference pair is checked
             except ServiceError as exc:
                 self.errorRaised.emit(str(exc))
             finally:

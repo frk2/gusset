@@ -1,6 +1,6 @@
 import pytest
 
-from gusset.service import ProjectService, ServiceError
+from gusset.service import ProjectService, ServiceError, assembly_summary
 from tests.fake_claude import BAD_CODE, PLATE_CODE
 
 
@@ -104,3 +104,47 @@ def test_define_material_writes_materials_toml_and_rebuilds(service, demo_projec
     with pytest.raises(ServiceError, match="shape must be"):
         service.define_material("Bad", tube=[{"shape": "hex", "size": [10], "wall": 1}])
     assert "Bad" not in (demo_project / "materials.toml").read_text(encoding="utf-8")
+
+
+def test_early_regen_shows_the_model_before_the_pending_checks(kernel, demo_project):
+    """Opening a project: when interference pairs are not known yet, the listeners get the build with ``pending``
+    checks first, then the full solve; the call returns the full result. Known pairs: one event."""
+    service = ProjectService(demo_project, kernel)
+    events = []
+    service.listeners.append(events.append)
+    out = service.regen(early=True)
+    assert len(events) == 2
+    first, full = events[0]["assembly"], events[1]["assembly"]
+    assert first["pending"]["pairs"] > 0 and "pending" not in full
+    assert [i["name"] for i in events[0]["items"]] == [i["name"] for i in events[1]["items"]]
+    assert first["instances"] == full["instances"] and first["dof"] == full["dof"]
+    assert not [f for f in first["findings"] if f["rule"] in first["pending"]["rules"]]
+    assert service.assembly is full and out["assembly"] == assembly_summary(full)
+
+    plain = ProjectService(demo_project, kernel)
+    plain.regen()
+    assert plain.assembly["findings"] == full["findings"]
+    events.clear()
+    service.regen(early=True)
+    assert len(events) == 1 and "pending" not in events[0]["assembly"]  # every pair is known now
+
+
+def test_a_component_change_rebuilds_that_component_only(service, monkeypatch):
+    """A changed component file rebuilds its component (and re-solves), not every part; another file (the
+    materials) still rebuilds everything."""
+    calls = []
+    build = service.kernel.build
+
+    def record(root, **kw):
+        calls.append(kw)
+        return build(root, **kw)
+
+    monkeypatch.setattr(service.kernel, "build", record)
+    out = service._rebuild_paths(["components/bearing_6000/component.toml", "assembly.py"])
+    assert calls[-1]["parts"] == [] and calls[-1]["components"] == ["bearing_6000"]
+    assert [b["name"] for b in out["built"]] == ["bearing_6000"]
+    assert service.assembly["ok"]
+    service._rebuild_paths(["parts/bracket.py", "components/screw_m5x12/model.step"])
+    assert calls[-1]["parts"] == ["bracket"] and calls[-1]["components"] == ["screw_m5x12"]
+    service._rebuild_paths(["materials.toml"])
+    assert calls[-1]["parts"] is None and calls[-1]["components"] is True

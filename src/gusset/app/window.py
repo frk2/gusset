@@ -55,7 +55,7 @@ from ..versions import version_spec
 from . import motion
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
-from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar
+from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar, pairs_text
 from .bridge_panels import SelectionBar
 from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
@@ -1404,6 +1404,8 @@ class MainWindow(QMainWindow):
         if asm and asm.get("ok"):
             msg += (f" · assembly {len(asm['instances'])} components, {asm['dof']['total']} DOF, "
                     f"{asm['summary']['errors']} error(s)")
+            if asm.get("pending"):
+                msg += f" · checking interference of {pairs_text(asm['pending']['pairs'])}…"
         elif asm:
             msg += " · assembly.py failed"
         if new_notes:  # a maker's stock refresh changed a gauge a part uses

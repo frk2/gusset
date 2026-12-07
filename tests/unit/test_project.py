@@ -66,3 +66,26 @@ def test_validate_bad_fixture_reports_every_problem():
     }
     assert "missing component.toml" in errors["no_toml"]
     # bad_process_params passes the static check; the kernel build catches it (see test_kernel)
+
+
+def test_a_staged_copy_shares_its_projects_content_caches(tmp_path):
+    """A task's sandbox, a scratch copy or a bridge overlay inside a project keeps the caches named by content
+    (STEP reads, metrics, interference pairs) in the project's folder; its own BREPs stay in its own."""
+    from gusset.project import shared_cache_dir
+
+    root = tmp_path / "bike"
+    sandbox = root / ".gusset" / "staging" / "tasks" / "T-3"
+    scratch = sandbox / ".gusset" / "staging" / "scratchpad" / "T-3" / "p1"
+    for folder in (root, sandbox, scratch):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "gusset.toml").write_text('[project]\nname = "bike"\n', encoding="utf-8")
+    cache = root.resolve() / ".gusset" / "cache"
+    assert shared_cache_dir(root) == root / ".gusset" / "cache"
+    assert load_project(root).shared_cache_dir == cache
+    assert load_project(sandbox).shared_cache_dir == cache
+    assert load_project(sandbox).cache_dir == sandbox.resolve() / ".gusset" / "cache"
+    assert load_project(scratch).shared_cache_dir == cache
+    overlay = root / ".gusset" / "staging" / "bridge-1" / "A"
+    overlay.mkdir(parents=True)
+    staged = load_project(root, overlay)
+    assert staged.shared_cache_dir == cache and staged.cache_dir == overlay.resolve() / "cache"

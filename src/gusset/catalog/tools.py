@@ -24,6 +24,7 @@ from typing import Any
 
 from .. import vendors
 from ..assembly import source as src
+from ..assembly.tools import _moved, position_refused
 from ..vendors.base import ORIGIN_DROPPED, Vendor
 from . import component_file, library, sources
 from .index import CatalogError, Entry, entry, entry_for_library
@@ -233,6 +234,8 @@ class CatalogToolsMixin:
                         if held:
                             joint_info["holds"] = held
                 else:
+                    if _moved(at, rotate) and has_instances and not ground:
+                        raise self._error(position_refused(inst, at, rotate))
                     where = at if at is not None else (None if not has_instances else self._beside_assembly())
                     add_line = src.add_code(inst, comp, ground=ground or not has_instances, at=where, rotate=rotate)
                     lines = [add_line]

@@ -14,6 +14,9 @@
   its tolerance; one that does not turns red and shows the target.
 * A **constraint** (``ASSEMBLY.constrain``) is a tag with its symbol (∥ ⊥ ◎ ≡) and name, with dotted leaders to
   the two things it relates: green while it holds, red when it does not.
+* An **anchor** (⚓) tags each component held at a position rather than by a joint: the grounded one (``⚓ name ·
+  grounded``) and any the user allowed to be fixed (``ASSEMBLY.add(..., fixed=True)``, ``⚓ name · fixed``), over the
+  top of its box. Shown with the dimensions.
 
 Everything is drawn on the topmost layer (never hidden behind a part), is never pickable, and is redrawn from the
 components' current placements, so a joint slider carries it along. Arrowheads keep their size on screen. The
@@ -219,7 +222,7 @@ class Annotations:
         self.datum_ais: list[tuple[str, Any]] = []  # (instance, presentation): moved with their instance
         self.ais: list[Any] = []  # dimensions and constraints: rebuilt when a component moves
         self.drawn: dict[str, list[str]] = {"datums": [], "references": [], "primary": [], "dimensions": [],
-                                            "constraints": []}  # for tests
+                                            "constraints": [], "anchors": []}  # for tests
         self.tags: list[dict[str, Any]] = []  # each dimension's and constraint's tag: right-click opens its menu
         self._key: str | None = None  # the dimension or constraint being drawn
         self.selected: str | None = None  # "dimension:<name>", "constraint:<name>" or "reference:<name>": pick colour
@@ -249,7 +252,7 @@ class Annotations:
         for ais in self.ais:
             self.context.Remove(ais, False)
         self.datum_ais, self.ais = [], []
-        self.drawn = {"datums": [], "references": [], "primary": [], "dimensions": [], "constraints": []}
+        self.drawn = {"datums": [], "references": [], "primary": [], "dimensions": [], "constraints": [], "anchors": []}
         self.tags = []
 
     def draw(self, hidden: bool = False) -> None:
@@ -272,6 +275,7 @@ class Annotations:
             self._references(size)
         if self.visible:
             self._relations(size)
+            self._anchors(size)
 
     def moved(self) -> None:
         """The components moved (a joint slider): draw everything again where they are now."""
@@ -467,6 +471,23 @@ class Annotations:
             except Exception:  # noqa: BLE001 - drawn only
                 log.warning("cannot draw constraint %s", c.get("name"), exc_info=True)
         self._key = None
+
+    def _anchors(self, size: float) -> None:
+        """⚓ over each component held at a position: the grounded one and any fixed=True."""
+        self._key = None  # not a dimension's tag: no menu
+        for a in self.data.get("anchors") or []:
+            name = a.get("instance") or ""
+            box = self._boxes([name])
+            if box.IsVoid():
+                continue
+            lo, hi = box.CornerMin(), box.CornerMax()
+            at = self._spot([(lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, hi.Z() + 0.02 * size], [0, 0, 1],
+                            size)
+            grounded = a.get("how") == "ground"
+            fg = COLORS["ok_text"] if grounded else COLORS["anchor_text"]
+            bg = COLORS["dimension_fill"] if grounded else COLORS["anchor_fill"]
+            self._tag(f"⚓ {name.replace('_', ' ')} · {'grounded' if grounded else 'fixed'}", at, fg, bg)
+            self.drawn["anchors"].append(name)
 
     def _status_colors(self, status: str | None) -> tuple:
         if self._key is not None and self._key == self.selected:

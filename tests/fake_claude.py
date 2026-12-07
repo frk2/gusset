@@ -114,6 +114,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return await dispatch(call, prompt)
         if "<gusset-shortcut>" in prompt:
             return await shortcut(call, prompt)
+        if "spare bracket" in low or low.startswith("use a joint for spare"):
+            return await spare_bracket(call, low)
         if "I selected Made for this local CAD file." in prompt:
             return await made_step_import(call, prompt)
         if low.startswith("add manufacturer:"):
@@ -313,6 +315,7 @@ async def add_maker(call, prompt: str) -> str:
 
 
 CHECK_AFTER = {"add_joint": "check_assembly", "fasten": "check_assembly", "set_joint_value": "check_assembly",
+               "fix_position": "check_assembly",
                "lock_mock": "check_assembly", "apply_bridge": None, "set_maker": "dfm", "use_part_option": "dfm",
                "set_material": "dfm"}
 
@@ -668,6 +671,40 @@ async def not_in_catalog(call, low: str) -> str:
         return "unexpected: McMaster's API is configured"
     return (f"The built-in catalog stops at 50 mm bores, so no 6215-2RS. Search McMaster for \"{mc['search_term']}\": "
             "shall I open McMaster in Gusset's browser? Download the STEP there and I'll mount it.")
+
+
+SPARE_AT = [0, 0, 120]
+
+
+async def spare_bracket(call, low: str) -> str:
+    """A spare bracket: joined to the base plate's side when it can be (the skill: joints, never a position); when the
+    user says nothing holds it yet, a position is refused, so the agent adds it without one and asks (ask_position)
+    and ends its turn; after "Use a joint instead" it joins it."""
+    if "nothing holds it" in low:
+        await call("list_assembly", {})
+        ok, out = await call("add_component", {"source": "bracket", "name": "spare", "at": SPARE_AT})
+        if ok:
+            return "add_component took a position for spare: it should have been refused"
+        await call("add_component", {"source": "bracket", "name": "spare"})
+        ok, out = await call("ask_position", {"component": "spare", "at": SPARE_AT,
+                                              "why": "Nothing in the design holds the spare bracket yet: the frame it "
+                                                     "mounts to is not modelled."})
+        if not ok:
+            return f"ask_position failed: {out}"
+        return ("Nothing in the design can hold the spare bracket yet, so I asked before placing it by position: "
+                "fix it in place at (0, 0, 120)? Allow, or Use a joint instead, on the card.")
+    if not low.startswith("use a joint for spare"):
+        await call("list_assembly", {})
+        await call("add_component", {"source": "bracket", "name": "spare"})
+    ok, plate = await call("joint_frames", {"component": "base_plate"})
+    side = next(f for f in plate["faces"] if f["type"] == "plane" and f["frame"]["z"] == [1.0, 0.0, 0.0])
+    ok, out = await call("add_joint", {"type": "rigid", "a": side["ref"], "b": "spare/face/5", "name": "spare_on_plate",
+                                       "join": "fastened"})
+    if not ok:
+        return f"add_joint failed: {out}"
+    ok, check = await call("check_assembly", {"motion": False})
+    return (f"Joined the spare bracket's foot to the base plate's +X side ({side['ref']}), rigid, by a joint and not "
+            f"a position. Floating: {check['floating'] or 'none'}; {check['dof']} DOF.")
 
 
 async def mount_bearing_and_shaft(call) -> str:

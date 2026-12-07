@@ -76,7 +76,7 @@ EXPORT_TOOLS = frozenset({"export", "export_bom"})
 # Tools that act on the user's setup rather than the project: always the project's service.
 PROJECT_TOOLS = frozenset({"maker_stock", "versions", "catalog_save", "catalog_remove"})
 TASK_TOOLS = frozenset({"propose_task", "get_task", "view_markup", "show_part_options", "show_ready_parts",
-                        "preview_staged"})
+                        "preview_staged", "ask_position"})
 # The dispatcher's own tools: it hands requests to task agents and never changes the project itself.
 DISPATCH_TOOLS = frozenset({"start_task", "message_task", "list_tasks"})
 
@@ -155,6 +155,12 @@ def copy_project(src: Path, dst: Path) -> dict[str, str]:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src / rel, target)
     return manifest
+
+
+def asking_position(task: dict[str, Any]) -> list[str]:
+    """The components whose position card the user has not answered yet (the task waits for them)."""
+    cards = (task.get("cards") or {}).get("positions") or {}
+    return sorted(n for n, c in cards.items() if c.get("answer") is None)
 
 
 def is_mutating(tool: str, args: dict[str, Any] | None = None) -> bool:
@@ -590,6 +596,7 @@ class TaskManager:
         sb.selection_provider = main.selection_provider
         sb.adopt_bridge_proposals(main)  # a variant proposed before the task opened can be used in it
         sb.task_id = task_id
+        sb.position_grants = lambda: self.position_grants(task_id)  # what the user allowed on a position card
         for fn in list(self.sandbox_listeners):
             fn(sb)
         seeded = main.kernel.request("seed", src=str(main.root), dst=str(root))
@@ -754,6 +761,9 @@ class TaskManager:
             makers = self.staged_makers(tid)
             if not files and not makers:
                 raise TaskError(f"{task['id']} has no changes to propose")
+            if asked := asking_position(task):
+                raise TaskError(f"you asked the user whether to hold {', '.join(asked)} at a position: end your turn "
+                                "and wait for their answer before you propose")
             last = (task.get("revisions") or [None])[-1]
             draft = task.get("proposal_draft") or {}
             remembered = draft.get("changes") or []
@@ -1114,6 +1124,8 @@ class TaskManager:
                     shutil.rmtree(self.task_dir(tid), ignore_errors=True)
                 self._emit("discarded", task)
                 return None
+            if asking_position(task):
+                return task  # the agent asked the user about a position: the task waits for their answer, unproposed
             status = "blocked" if blocking(task) else "proposed"
             if not stale and task["status"] != status:
                 self._set_status(task, status)
@@ -1464,6 +1476,65 @@ class TaskManager:
                                        | {"materials": [m["material"] for m in r["materials"]]} for r in rows],
                 "note": "Shown to the user as one card with each part's picture and its material choices. A click "
                         "on a material sends you set_material(part, material)."}
+
+    # -------------------------------------------------------------- positions
+    def position_card(self, task_id: str | None, component: str, at: Any, rotate: Any = None,
+                      why: str = "") -> dict[str, Any]:
+        """The agent asks before it holds ``component`` at a position instead of by a joint: a card in the task's
+        conversation with Use a joint and Allow. Only the user's click answers it (``answer_position``); asking
+        again for the component replaces its card and its answer."""
+        from .assembly import source as src
+        from .assembly.tools import _fmt, _vec3
+
+        tid = self._id(task_id)
+        sb = self.sandbox(tid)
+        if not isinstance(why, str) or not why.strip():
+            raise TaskError("say why no joint can place it (why=...): the user decides on it")
+        text = sb.assembly_path.read_text(encoding="utf-8") if sb.has_assembly() else ""
+        stmt = src.find(text, component) if text else None
+        if stmt is None or stmt.kind != "add":
+            raise TaskError(f"assembly.py has no component named {component!r}: add_component first, without a "
+                            "position, then ask")
+        if src.literal({k.arg: k.value for k in stmt.call.keywords}.get("ground")) is True:
+            raise TaskError(f"{component} is the grounded component: it has its position already")
+        try:
+            at, rotate = _vec3(at, "at"), _vec3(rotate, "rotate")
+        except Exception as exc:  # noqa: BLE001 - ServiceError: the agent is told
+            raise TaskError(str(exc)) from exc
+        with self._lock:
+            task = self._load(tid)
+            cards = task.setdefault("cards", {}).setdefault("positions", {})
+            cards[component] = {"component": component, "at": at, "rotate": rotate, "why": why.strip(),
+                                "answer": None, "seq": self._card_seq(task), "when": _now()}
+            self._save(task)
+        self._emit("card", task)
+        return {"task": tid, "component": component, "at": at, "rotate": rotate, "asked": True,
+                "note": f"Shown to the user as a card: hold {component} at {_fmt(at)}, rotate {_fmt(rotate)}? with "
+                        "Use a joint and Allow. End your turn now and say in one line what you asked and why; their "
+                        "click comes back as your next message. fix_position refuses until they allow it."}
+
+    def answer_position(self, task_id: str, component: str, allow: bool) -> dict[str, Any]:
+        """The user's click on a position card: ``allow`` lets fix_position hold the component there; Use a joint
+        does not."""
+        with self._lock:
+            task = self._load(task_id)
+            card = ((task.get("cards") or {}).get("positions") or {}).get(component)
+            if card is None:
+                raise TaskError(f"{task_id} has not asked about {component!r}")
+            card["answer"] = "allow" if allow else "joint"
+            card["answered"] = _now()
+            self._save(task)
+        self._emit("card", task)
+        return dict(card)
+
+    def position_grants(self, task_id: str) -> dict[str, dict[str, Any]]:
+        """The positions the user allowed in a task: {component: {"at", "rotate"}}."""
+        try:
+            task = self._load(task_id)
+        except TaskError:
+            return {}
+        cards = (task.get("cards") or {}).get("positions") or {}
+        return {n: {"at": c["at"], "rotate": c["rotate"]} for n, c in cards.items() if c.get("answer") == "allow"}
 
     # ------------------------------------------------------------------ apply
     def _require_open(self, task_id: str) -> dict[str, Any]:

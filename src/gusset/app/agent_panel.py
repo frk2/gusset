@@ -805,6 +805,7 @@ class AgentPanel(QWidget):
         wanted = [("part", name, c.get("seq", 0)) for name, c in (cards.get("parts") or {}).items()]
         if cards.get("ready"):
             wanted.append(("ready", "", cards["ready"].get("seq", 0)))
+        wanted += [("position", name, c.get("seq", 0)) for name, c in (cards.get("positions") or {}).items()]
         for kind, name, seq in sorted(wanted, key=lambda w: w[2]):
             have = next((e for e in conv.entries if e["role"] == "card" and e["card"] == kind and e["part"] == name),
                         None)
@@ -812,8 +813,9 @@ class AgentPanel(QWidget):
                 continue
             if have is not None:
                 conv.entries.remove(have)
+            label = {"part": "Part card", "ready": "Ready parts", "position": "Position asked"}[kind]
             conv.entries.append({"role": "card", "card": kind, "part": name, "seq": seq,
-                                 "text": f"{'Part card' if kind == 'part' else 'Ready parts'}: {name}".rstrip(": ")})
+                                 "text": f"{label}: {name}".rstrip(": ")})
             conv.streaming_index = None
         if task["id"] == self.current:
             self._update_header()
@@ -1033,13 +1035,17 @@ class AgentPanel(QWidget):
                 f'text-decoration:none">Show scratchpad ›</a>{views}</td></tr></table>')
 
     def _card_html(self, e: dict[str, Any], width: int) -> str:
-        from .task_report import part_card_html, ready_card_html
+        from .task_report import part_card_html, position_card_html, ready_card_html
 
         task = self.tasks.get(self.current)
         if task is None or self.task_root is None:
             return ""
         cards = task.get("cards") or {}
         busy = self.conv.busy
+        if e["card"] == "position":
+            card = (cards.get("positions") or {}).get(e["part"])
+            return position_card_html(task, card, width, buttons=self.transcript.review_buttons,
+                                      busy=busy) if card else ""
         if e["card"] == "ready":
             card = cards.get("ready")
             return ready_card_html(task, card, self.task_root / task["id"], width,

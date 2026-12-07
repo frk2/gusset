@@ -17,6 +17,7 @@ from .turns import next_turn
 
 ERROR_COLOR = ERROR
 AMBER = WARN
+ANCHOR = "⚓"  # a component held at a position (the grounded one, or fixed=True): as the viewport's tag draws it
 MISSING_MODEL = "model not downloaded"  # git-ignored vendor CAD on a clone: Re-fetch in the Components panel
 
 
@@ -467,13 +468,17 @@ class ModelTree(QTreeWidget):
         tag = inst.get("tag") or prov.get("tag", "")
         mark = ""
         if inst.get("ground"):
-            mark = f'&nbsp;&nbsp;<span style="color:{OK}">⏚ grounded</span>'
+            mark = f'&nbsp;&nbsp;<span style="color:{OK}">{ANCHOR} grounded</span>'
+        elif inst.get("fixed"):
+            mark = f'&nbsp;&nbsp;<span style="color:{WARN}">{ANCHOR} fixed by position</span>'
         elif inst.get("floating"):
             mark = f'&nbsp;&nbsp;<span style="color:{WARN}; font-weight:700">⚠ floating</span>'
         head = f"<b>{html.escape(name)}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}{mark}"
         badge = dfm_badge_html(item.get("dfm_summary"))
         detail = html.escape(" · ".join(filter(None, (source if name != source else "", provenance_detail(prov)))))
         tip = f"instance of {source}" + (f", placed by {inst['placed_by']}" if inst.get("placed_by") else "")
+        if inst.get("fixed"):
+            tip += "\nheld at its position in assembly.py (fixed=True), not by a joint: the user allowed it"
         if inst.get("missing_model"):
             pn = html.escape(prov.get("part_number") or "")
             detail = (f'<span style="color:{AMBER}">⚠ {MISSING_MODEL}'

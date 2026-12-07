@@ -2766,6 +2766,8 @@ class MainWindow(QMainWindow):
             return
         if action in ("option", "material", "optdiff", "geometry"):
             self.card_action(action, task_id)
+        elif action in ("position_allow", "position_joint"):
+            self.answer_position(task_id, action == "position_allow")
         elif action == "approve":
             self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…", on_done=self._on_task_approved)
         elif action == "reject":
@@ -2787,6 +2789,36 @@ class MainWindow(QMainWindow):
             tid, part = task_id.split("/", 1)
             then = (lambda: self.mark_up(tid if tasks.is_open(tid) else None)) if action == "markup" else None
             self.show_part_diff(part, task=tid, then=then)
+
+    def answer_position(self, ref: str, allow: bool) -> bool:
+        """The user's answer on a position card (``ref`` is ``T-n/component``): Allow records their yes in the task and
+        sends the agent fix_position at the position they saw (a shortcut); Use a joint tells the agent to join it.
+        Only this click answers it: the agent has no tool that does."""
+        from ..agent.prompt import compose_message
+
+        tasks = self.controller.tasks
+        try:
+            tid, component = ref.split("/", 1)
+            card = ((tasks.get(tid).get("cards") or {}).get("positions") or {})[component]
+        except (ValueError, KeyError, TaskError, AttributeError) as exc:
+            self.statusBar().showMessage(f"no position card {ref}: {exc}", 8000)
+            return False
+        ok, why = self.shortcut_ready()
+        if ok and self.task_session(tid).busy:
+            ok, why = False, f"{tid}'s agent is working: wait for its turn to end"
+        if not ok:
+            self.statusBar().showMessage(why, 8000)
+            return False
+        tasks.answer_position(tid, component, allow)
+        at, rotate = card["at"], card["rotate"]
+        if allow:
+            where = "(" + ", ".join(f"{float(v):g}" for v in at) + ")"
+            return self.send_shortcut(f"Allow: fix {component} in place at {where}", "fix_position",
+                                      {"component": component, "at": at, "rotate": rotate}, "position", task_id=tid)
+        title = f"Use a joint for {component}, not a position"
+        text = (f"{title}: join it by a face, frame or edge of what should hold it (add_joint, fasten or place), or "
+                "ask me what should hold it.")
+        return self._send_to_task(title, lambda task: compose_message(text, [], task=task), task_id=tid)
 
     def card_action(self, action: str, ref: str) -> None:
         """A click on a task agent's card (``ref`` is ``T-n/part/k``): View diff opens that option's diff in the

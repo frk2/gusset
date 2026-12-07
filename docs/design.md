@@ -247,9 +247,30 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
 ```
 
 - **Instances.** One component is grounded (`ground=True`; none = the first is held fixed with
-  a warning; more than one is an error). `at`/`rotate` place a grounded or floating instance;
-  every other instance takes its placement from its joint. Provenance flows from the source
-  to each instance, the tree and the BOM.
+  a warning; more than one is an error). `at`/`rotate` place the grounded instance; every other
+  instance takes its placement from its joint. Provenance flows from the source to each instance,
+  the tree and the BOM.
+- **Joints, not positions.** The agent places every component but the grounded one by a joint. A
+  position is the exception and needs the user's explicit yes (decided with Faraz on 2026-12-07,
+  Scratchpad mockup "Explicit placement: ask first, anchor what is fixed"):
+  - `add_component` and `place` refuse `at`/`rotate` for a component that is not grounded, and
+    `add_joint`/`edit_joint` refuse a rigid joint from one component's origin to another's with only an
+    offset (a position dressed as a joint). Gusset's own drops are not refused: `place` without a target
+    beside the assembly, and STEP imports at the file's placement (both float until joined).
+  - When nothing in the design can hold a component yet, the agent adds it without a position and calls
+    `ask_position(component, at, rotate, why)`: a card in the task's conversation, **Use a joint instead**
+    or **Allow: fix in place**, and the agent ends its turn. Only the user's click answers it (the task
+    record's `cards.positions`); there is no agent tool that does. Allow is a shortcut, `fix_position(component,
+    at, rotate)` at the numbers the card showed; Use a joint sends the agent a message to join it.
+  - `fix_position` writes `ASSEMBLY.add(name, source, at=..., rotate=..., fixed=True)` only at a position the
+    user allowed in that task (else refused); `release=True` takes it away. The standalone MCP server has no
+    card: its agent asks in chat, and `fix_position` takes its word.
+  - A fixed instance is placed at its position like the grounded one: 0 DOF, not floating (an info finding under
+    `assembly.floating` says it is fixed and allowed), its joints are loops the tree must close.
+  - **The anchor.** What is held at a position shows ⚓: the model tree's row (`⚓ grounded`, `⚓ fixed by
+    position`) and a tag over the component in the viewport (`⚓ name · grounded` / `· fixed`, drawn with the
+    dimensions from the kernel's `annotations.anchors`, hidden by the Dimensions toggle and in a diff). Reference
+    geometry keeps `· fixed` when its dimensions fix it: dimensions place it, not a position.
 - **Joint sides** are refs on component instances only: `origin(inst)`, `frame(inst, name)`,
   `face(inst, index, signature...)`, `edge(inst, index, signature...)`. Anything else (a
   bare location, a part that is not instanced, both sides on one component) is an
@@ -1455,6 +1476,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 | Use on a part card's option | "Use option A for frame: Round the sharp corners" | `use_part_option(part, option)` |
 | A material chip on the ready card | "Make cut_plate from 6061-T6" | `set_material(part, material)` |
 | Edit value… on a driving dimension (model tree) | "Set pivot_to_axle to 430 mm: change the model so it holds" | `set_dimension(name, value)`, then the model change that holds it |
+| Allow on a position card (agent panel) | "Allow: fix spare in place at (0, 0, 120)" | `fix_position(component, at, rotate)` |
 
 - **The message** (`compose_shortcut` in `agent/prompt.py`): the first line says what the user chose and
   titles the task; a `<gusset-shortcut>` block gives the exact call, `{"shortcut", "tool", "args"}`; then the

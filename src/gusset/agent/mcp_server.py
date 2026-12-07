@@ -33,7 +33,9 @@ INSTRUCTIONS = (
     "the process's DFM rules with the maker's stock, tooling and limits. Makers: makers, compare_makers, "
     "set_maker, maker_stock (each maker's stock age; refresh only when the user asks or it is missing), maker_quote (OSH Cut's and RMFG's live check and price, once the user allows it), add_maker (a manufacturer the user asks for, researched with maker_page and saved for the user on approval). assembly.py places component instances and connects them with joints "
     "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only, and a rigid "
-    "joint says how it is held (join: fastened, clamped, welded or pressed). "
+    "joint says how it is held (join: fastened, clamped, welded or pressed). Place every component by a joint, never "
+    "by a position: only the grounded one has a position. If nothing can hold a component yet, ask the user first "
+    "(ask_position; without the Gusset app, ask in chat and wait for their yes), then fix_position. "
     "Bridge: bridge_context, propose_bridge (variants as ghosts with mass and flex), apply_bridge. Bought parts "
     "come from the catalog: catalog_search, place (drop in with the suggested joint), import_step (a STEP the user "
     "downloaded), component_frames, my_library; a part the user designed elsewhere becomes a made part with "
@@ -92,6 +94,9 @@ class StandaloneBackend:
         s = self.service
         if tool == "get_selection":
             return {"selection": [], "note": "no Gusset window is attached; selection is empty"}
+        if tool == "ask_position":
+            raise RuntimeError("ask_position needs the Gusset app: ask the user in chat whether to hold "
+                               f"{args.get('component')} at that position, and call fix_position only after they say yes")
         if tool in ("propose_task", "get_task", "view_markup", "show_part_options", "show_ready_parts",
                     "use_part_option", "start_task", "message_task", "list_tasks", "scratchpad"):
             raise RuntimeError("tasks and scratchpads need the Gusset app: without a window, each change is applied to the project "
@@ -390,8 +395,10 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
                       at: list[float] | None = None, rotate: list[float] | None = None) -> dict[str, Any]:
         """Add an instance (or `count` instances) of a part (parts/<source>.py) or bought component
         (components/<source>/) to assembly.py, creating it if needed. The first one is grounded; give
-        ground=True for the one that stays put. at/rotate (mm, degrees) place a grounded or floating
-        instance; a jointed instance takes its pose from its joint. Provenance comes from the source."""
+        ground=True for the one that stays put. at/rotate (mm, degrees) place only the grounded instance: every
+        other one is placed by a joint (add_joint, fasten, place(target=...)) and a position for it is refused.
+        If nothing can hold it yet, ask the user with ask_position before you hold it at a position (fix_position).
+        Provenance comes from the source."""
         return call("add_component", source=source, name=name, count=count, ground=ground, at=at, rotate=rotate)
 
     @server.tool(structured_output=True)
@@ -431,6 +438,24 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("edit_joint", name=name, type=type, a=a, b=b, angle=angle, position=position, angles=angles,
                     limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
                     offset_rotate=offset_rotate, flip=flip, join=join)
+
+    @server.tool(structured_output=True)
+    def ask_position(component: str, at: list[float], why: str, rotate: list[float] | None = None) -> dict[str, Any]:
+        """Ask the user before you place a component by a position instead of a joint. Avoid it: join every
+        component by a face, frame or edge (add_joint, fasten, place(target=...)). Only when nothing can hold it
+        yet, add it without a position, then call this with where it would be held (at mm, rotate deg) and why no
+        joint can place it. Gusset shows the user a card, Allow or Use a joint; end your turn and wait. Their
+        click comes back as your next message: allowed, call fix_position(component, at, rotate) with the same
+        numbers; Use a joint, join it instead."""
+        return call("ask_position", component=component, at=at, rotate=rotate, why=why)
+
+    @server.tool(structured_output=True)
+    def fix_position(component: str, at: list[float] | None = None, rotate: list[float] | None = None,
+                     release: bool = False) -> dict[str, Any]:
+        """Hold a component at a position in the world (fixed=True, drawn with an anchor) instead of by a joint:
+        only the position the user allowed after ask_position (Gusset refuses any other). release=True takes the
+        position away (it floats until a joint places it), e.g. before you join it after all."""
+        return call("fix_position", component=component, at=at, rotate=rotate, release=release)
 
     @server.tool(structured_output=True)
     def set_joint_value(name: str, value: Any = None, angle: float | None = None, position: float | None = None,
@@ -800,7 +825,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         hole is fastened, a stepper on a face sits on it with its pilot centred on the pilot hole, a coupling or
         collar slides onto a shaft from its tip. joint overrides the type (e.g. "revolute"), frame the
         component's frame, offset/flip adjust it. Without a target the component floats beside the assembly
-        (the first one is grounded). Returns the joint, why, and the DOF and floating check."""
+        (the first one is grounded) until a joint places it; at/rotate are for the grounded one only (a position for
+        any other is refused: ask_position). Returns the joint, why, and the DOF and floating check."""
         return call("place", component=component, size=size, name=name, choices=choices, target=target,
                     joint=joint, frame=frame, offset=offset, flip=flip, at=at, rotate=rotate, ground=ground)
 

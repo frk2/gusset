@@ -246,6 +246,23 @@ def joint_sides(stmt: Statement) -> tuple[str | None, str | None]:
     return (inst(args[1]) if len(args) > 1 else None, inst(args[2]) if len(args) > 2 else None)
 
 
+def is_origin(node: ast.AST) -> bool:
+    """Whether a joint side is a component's origin: ``origin("inst")`` or a bare instance name."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return True
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "origin"
+
+
+def literal(node: ast.AST | None) -> Any:
+    """A literal argument's value (a number, a string, a tuple of numbers), else None."""
+    if node is None:
+        return None
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+        return None
+
+
 def set_kwargs(source: str, name: str, values: dict[str, str | None]) -> str:
     """Set (or with None, remove) keyword arguments of a statement's call; values are code."""
     s = find(source, name)
@@ -357,7 +374,8 @@ def ref_code(ref: dict[str, Any]) -> str:
     return f"{kind}({', '.join(parts)})"
 
 
-def add_code(name: str, source: str | None = None, ground: bool = False, at=None, rotate=None) -> str:
+def add_code(name: str, source: str | None = None, ground: bool = False, at=None, rotate=None,
+             fixed: bool = False) -> str:
     args = [q(name)]
     if source and source != name:
         args.append(q(source))
@@ -367,6 +385,8 @@ def add_code(name: str, source: str | None = None, ground: bool = False, at=None
         args.append(f"at={vec(at)}")
     if rotate is not None and any(float(x) for x in rotate):
         args.append(f"rotate={vec(rotate)}")
+    if fixed and not ground:
+        args.append("fixed=True")
     return f"{VAR}.add({', '.join(args)})"
 
 

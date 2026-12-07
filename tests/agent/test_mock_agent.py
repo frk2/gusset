@@ -293,3 +293,91 @@ def test_without_keep_agents_ready_each_turn_starts_the_cli(qtbot, demo_project,
     assert first["pid"] != second["pid"] and second["resumed"] and second["session_id"] == first["session_id"]
     assert second["argv"][-4:] == ["--effort", "high", "--resume", first["session_id"]]  # the user's effort
     w.close()
+
+
+# ------------------------------------------------------- positions: ask first, anchor what is fixed
+
+def _position_button(w, tid: str, action: str):
+    return w.agent.transcript._buttons.get(f"task-button:{tid}/spare/{action}")
+
+
+def test_agent_asks_before_a_position_and_allow_fixes_it(qtbot, demo_project, fake_cli, evidence_dir):
+    """Nothing holds the spare bracket: Gusset refuses a position, the agent asks on a card and ends its turn; only
+    the user's Allow sends fix_position, and the fixed bracket shows its anchor in the viewport and the tree."""
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    run_turn(qtbot, w, "hold a spare bracket 120 mm above the plate, nothing holds it yet")
+    log = read_log(fake_cli)[-1]
+    calls = [(c["tool"], c["is_error"]) for c in log["tool_calls"]]
+    assert calls == [("list_assembly", False), ("add_component", True), ("add_component", False),
+                     ("ask_position", False)], calls
+    assert "places only the grounded component" in str(log["tool_calls"][1]["result"])
+    tasks = w.controller.tasks
+    tid = tasks.open_id
+    card = tasks.get(tid)["cards"]["positions"]["spare"]
+    assert card["answer"] is None and card["at"] == [0.0, 0.0, 120.0]
+    assert tasks.get(tid)["status"] == "open"  # not proposed while the question is open
+    assert "fixed=True" not in (tasks.sandbox_root(tid) / "assembly.py").read_text(encoding="utf-8")
+    w.open_conversation(tid)
+    qtbot.waitUntil(lambda: _position_button(w, tid, "position_allow") is not None
+                    and _position_button(w, tid, "position_allow").isVisible(), timeout=20000)
+    text = w.agent.transcript.toPlainText()
+    assert "Place spare by position?" in text and "the frame it mounts to is not modelled" in text
+    capture_window(w, w.viewer, evidence_dir / "position-card-asked.png")
+
+    run_agent(qtbot, w, _position_button(w, tid, "position_allow").click)  # the user's Allow: a shortcut
+    log = read_log(fake_cli)[-1]
+    assert [c["tool"] for c in log["tool_calls"]][:2] == ["fix_position", "check_assembly"], log["tool_calls"]
+    assert not log["tool_calls"][0]["is_error"], log["tool_calls"][0]
+    assert tasks.get(tid)["cards"]["positions"]["spare"]["answer"] == "allow"
+    qtbot.waitUntil(lambda: "spare" in w.tree.instance_rows and w.assembly
+                    and "spare" in (w.assembly.get("fixed") or []), timeout=30000)
+    assert "⚓ fixed by position" in w.tree.instance_text("spare")
+    qtbot.waitUntil(lambda: "spare" in w.viewer.core.annotations.drawn["anchors"], timeout=20000)
+    assert w.viewer.core.annotations.drawn["anchors"] == ["base_plate", "spare"]
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit_to(["base_plate", "spare", "bracket"])
+    capture_window(w, w.viewer, evidence_dir / "position-allowed-anchor.png")
+    approve_task(qtbot, w)
+    text = (demo_project / "assembly.py").read_text(encoding="utf-8")
+    assert 'ASSEMBLY.add("spare", "bracket", at=(0, 0, 120), fixed=True)' in text
+
+
+def test_use_a_joint_instead_and_a_joint_without_asking(qtbot, demo_project, fake_cli, evidence_dir):
+    """Use a joint instead: the agent joins the bracket and nothing is fixed. Asked to put it where a joint can hold
+    it, the agent joins it at once and asks nothing."""
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    run_turn(qtbot, w, "hold a spare bracket 120 mm above the plate, nothing holds it yet")
+    tasks = w.controller.tasks
+    tid = tasks.open_id
+    w.open_conversation(tid)
+    qtbot.waitUntil(lambda: _position_button(w, tid, "position_joint") is not None
+                    and _position_button(w, tid, "position_joint").isVisible(), timeout=20000)
+    run_agent(qtbot, w, _position_button(w, tid, "position_joint").click)
+    log = read_log(fake_cli)[-1]
+    assert [c["tool"] for c in log["tool_calls"]] == ["joint_frames", "add_joint", "check_assembly"], log["tool_calls"]
+    assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
+    assert "Use a joint for spare" in log["prompt"]
+    assert tasks.get(tid)["cards"]["positions"]["spare"]["answer"] == "joint"
+    assert tasks.position_grants(tid) == {}
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("fixed") == [] and "spare" in w.tree.instance_rows
+                    and "spare_on_plate" in w.tree.joint_rows, timeout=30000)
+    assert "You asked for a joint instead" in w.agent.transcript.toPlainText()
+    assert w.viewer.core.annotations.drawn["anchors"] == ["base_plate"]
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit_to(["base_plate", "spare"])
+    capture_window(w, w.viewer, evidence_dir / "position-use-a-joint.png")
+
+
+def test_agent_joins_without_asking_when_a_joint_can_hold_it(qtbot, demo_project, fake_cli):
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    run_turn(qtbot, w, "put a spare bracket against the base plate's side")
+    log = read_log(fake_cli)[-1]
+    assert [c["tool"] for c in log["tool_calls"]] == ["list_assembly", "add_component", "joint_frames", "add_joint",
+                                                      "check_assembly"], log["tool_calls"]
+    assert not any(c["is_error"] for c in log["tool_calls"]), log["tool_calls"]
+    tasks = w.controller.tasks
+    assert not (tasks.get(tasks.open_id).get("cards") or {}).get("positions")
+    assert log["tool_calls"][-1]["result"]["floating"] == []

@@ -621,3 +621,44 @@ def test_a_new_tasks_sandbox_uses_the_projects_caches(setup):
     own = sb.root / ".gusset" / "cache"
     assert not (own / "metrics").exists() and not (own / "interference").exists()
     assert any(own.glob("*.brep"))
+
+
+def test_a_position_needs_the_users_answer_on_its_card(setup, demo_project):
+    """ask_position puts a card in the task; only the user's Allow (answer_position) lets fix_position hold the
+    component there, at the position the card showed; asking again takes the answer back."""
+    from gusset.service import ServiceError
+
+    service, tasks = setup
+    events = []
+    tasks.listeners.append(lambda kind, task: events.append(kind))
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    with pytest.raises(TaskError, match="no component named 'spare'.*add_component first"):
+        tasks.position_card(None, "spare", [0, 0, 120], why="nothing holds it yet")
+    sb.add_component("bracket", name="spare")
+    with pytest.raises(TaskError, match="say why"):
+        tasks.position_card(None, "spare", [0, 0, 120])
+    with pytest.raises(TaskError, match="grounded component"):
+        tasks.position_card(None, "base_plate", [0, 0, 1], why="x")
+    out = tasks.position_card(None, "spare", [0, 0, 120], why="the frame that holds it is not modelled yet")
+    assert out["asked"] and out["rotate"] == [0.0, 0.0, 0.0] and "End your turn" in out["note"]
+    card = tasks.get("T-1")["cards"]["positions"]["spare"]
+    assert card["answer"] is None and card["why"].startswith("the frame") and events[-1] == "card"
+    with pytest.raises(ServiceError, match="has not allowed a position for spare"):
+        sb.fix_position("spare", at=[0, 0, 120])  # the agent cannot answer its own card
+    with pytest.raises(TaskError, match="wait for their answer"):
+        tasks.propose(title="Spare bracket", summary="x", changes=[{"part": "assembly", "what": "spare"}])
+    assert tasks.end_turn()["status"] == "open"  # not proposed (nor blocked) while the question is open
+    tasks.turn_active = True
+    tasks.answer_position("T-1", "spare", allow=False)
+    assert tasks.position_grants("T-1") == {}
+    with pytest.raises(ServiceError, match="has not allowed"):
+        sb.fix_position("spare", at=[0, 0, 120])
+    tasks.answer_position("T-1", "spare", allow=True)
+    assert tasks.position_grants("T-1") == {"spare": {"at": [0.0, 0.0, 120.0], "rotate": [0.0, 0.0, 0.0]}}
+    assert sb.fix_position("spare", at=[0, 0, 120])["fixed"] == ["spare"]
+    tasks.position_card(None, "spare", [0, 0, 150], why="higher")  # asked again: a new question, no answer yet
+    assert tasks.position_grants("T-1") == {}
+    assert 'ASSEMBLY.add("spare", "bracket", at=(0, 0, 120), fixed=True)' in (sb.root / "assembly.py").read_text(
+        encoding="utf-8")
+    assert not (demo_project / "assembly.py").read_text(encoding="utf-8").count("spare")  # the project is untouched

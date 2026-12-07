@@ -99,6 +99,9 @@ class AppController(QObject):
         # the viewport shows the previewed task or the project, as without a scratchpad
         self.scratch_source: str | None = None
         self.preview_id: str | None = None  # the open task whose sandbox the viewport and the UI's edits are on
+        # the task whose sandbox is being built to be shown: the viewport shows its first look (its checks still
+        # running) before ``preview_id`` moves the UI's edits to it
+        self.opening_preview: str | None = None
         self.dispatch_request = ""  # the user's message of the dispatcher's turn in progress (a task it starts gets it)
         # the selection each task agent's request came with: the viewport's selection is gone by the time a task
         # agent starts (the preview switches to its task), so get_selection falls back to it
@@ -215,10 +218,23 @@ class AppController(QObject):
             task_id = tasks.open_id if tasks is not None else None
         task_id = task_id if (task_id and tasks is not None and tasks.is_open(task_id)) else None
         if task_id and not tasks.has_sandbox(task_id):
+            def build(tid: str) -> Any:
+                self.opening_preview = tid
+                try:
+                    return tasks.sandbox(tid)
+                except Exception:
+                    self.opening_preview = None
+                    event = self._last_event.get(self.shown_source)
+                    if event is not None:  # its first look was shown: back to what the UI is on
+                        self._report(self.resultsReady, event)
+                    raise
+                finally:
+                    self.opening_preview = None
+
             def ready(_sb) -> None:
                 self.set_preview(task_id)
 
-            self.run_async(tasks.sandbox, task_id, busy="Building the task's staged project…", on_done=ready)
+            self.run_async(build, task_id, busy="Building the task's staged project…", on_done=ready)
             return
         changed = task_id != self.preview_id
         self.preview_id = task_id
@@ -231,11 +247,12 @@ class AppController(QObject):
 
     @property
     def shown_source(self) -> str:
-        """Whose builds the viewport shows: a shown scratchpad's model, else the previewed task's, else the
-        project's."""
+        """Whose builds the viewport shows: a shown scratchpad's model, else the previewed task's (or the one being
+        opened, ``opening_preview``), else the project's."""
         if self.scratch_source:
             return self.scratch_source
-        return f"task:{self.preview_id}" if self.preview_id else "project"
+        shown = self.preview_id or self.opening_preview
+        return f"task:{shown}" if shown else "project"
 
     def show_source(self, source: str | None) -> bool:
         """Show a scratchpad's model in the viewport (``project``, ``task:T-n`` or ``scratch:<agent>/<id>``), or the
@@ -398,7 +415,7 @@ class AppController(QObject):
 
         def job() -> None:
             try:
-                service.regen(parts)
+                service.regen(parts, early=True)  # the model shows before every interference pair is checked
             except ServiceError as exc:
                 self.errorRaised.emit(str(exc))
             finally:

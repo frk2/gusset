@@ -41,6 +41,10 @@ CHECK_RULES = [
 ]
 
 
+def pairs_text(n: int) -> str:
+    return f"{n} pair" if n == 1 else f"{n} pairs"
+
+
 class AssemblyPanel(QWidget):
     """DOF and the assembly checks' results; clicking one emits ``findingActivated``."""
 
@@ -94,14 +98,18 @@ class AssemblyPanel(QWidget):
         dof = asm["dof"]
         moving = [f"{n} {d}" for n, d in dof["joints"].items() if d]
         inter = [f for f in asm["findings"] if f["rule"] in ("assembly.interference", "assembly.motion_interference")]
+        pending = asm.get("pending") or {}  # the first look at a build: some pairs are still being checked
         lead = (f'<b style="color:{ERROR_COLOR}">{s["errors"]} error(s)</b>' if s["errors"] else
+                f'<b style="color:{MUTE}">checking…</b>' if pending else
                 f'<b style="color:{WARN}">no errors</b>' if s["warnings"] else f'<b style="color:{OK}">all checks pass</b>')
+        inter_text = (f"checking interference of {pairs_text(pending['pairs'])}…" if pending else
+                      "interference found" if inter else "no interference")
         self.header.setText(
             f'<b style="font-size:13px">Assembly</b>&nbsp;&nbsp;{len(asm["instances"])} components · '
             f'{len(asm["joints"])} joints · <b>{dof["total"]} DOF</b>'
             + (f' <span style="color:{MUTE}">({", ".join(moving)})</span>' if moving else "")
             + f'<br>{lead}<span style="color:{MUTE}"> · {s["warnings"]} warning(s) · '
-            f'{"interference found" if inter else "no interference"}'
+            f'{inter_text}'
             f'{", sampled over " + str(sum(m["samples"] for m in asm.get("motion", []))) + " poses" if asm.get("motion") else ""}'
             f' · {len(asm["floating"])} floating</span>')
         for f in asm["findings"]:
@@ -113,7 +121,14 @@ class AssemblyPanel(QWidget):
             self.findings.addTopLevelItem(row)
             self.rows.append(f)
         fired = {f["rule"] for f in asm["findings"] if f["severity"] in ("error", "warning")}
-        passed = [title for rule, title in CHECK_RULES if rule not in fired]
+        waiting = set(pending.get("rules") or ())
+        passed = [title for rule, title in CHECK_RULES if rule not in fired and rule not in waiting]
+        if pending:
+            row = QTreeWidgetItem(["…  Checking", f"Interference of {pairs_text(pending['pairs'])} not known yet: "
+                                   "checking now (OCCT's Common)", ""])
+            row.setForeground(0, QBrush(QColor(MUTE)))
+            row.setForeground(1, QBrush(QColor(MUTE)))
+            self.findings.addTopLevelItem(row)
         if passed:
             row = QTreeWidgetItem([f"✓  {len(passed)} checks pass", ", ".join(passed), ""])
             row.setForeground(0, QBrush(QColor(OK)))

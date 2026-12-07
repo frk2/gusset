@@ -6,8 +6,9 @@ shapes never share a file. A result computed from shapes alone (OCCT's metrics o
 shapes at two placements) is then the same for the same hashes, with the same OCCT build (``occt_version``).
 
 Every file here is only a cache: one that is missing, unreadable or from another OCCT build is computed again.
-Results stay in the project's own cache folder (``.gusset/cache``, a vendor's CAD never leaves its project), and
-the oldest files go when a folder holds more than its limit (``prune``)."""
+Results stay in the project's own cache folder (``.gusset/cache``, a vendor's CAD never leaves its project; a task's
+sandbox inside the project shares it: ``project.shared_cache_dir``), and the oldest files go when a folder holds more
+than its limit (``prune``)."""
 
 from __future__ import annotations
 

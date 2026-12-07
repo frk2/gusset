@@ -602,3 +602,22 @@ def test_the_ui_threads_calls_do_not_wait_for_a_tasks_work(setup):
     finally:
         release.set()
         worker.join()
+
+
+def test_a_new_tasks_sandbox_uses_the_projects_caches(setup):
+    """A task's full rebuild (a component changed) reads its STEP files, metrics and interference pairs from the
+    project's cache: it computes none of them again, and its own cache keeps only its BREPs."""
+    service, tasks = setup
+    cache = service.root / ".gusset" / "cache"
+    before = {d: sorted(p.name for p in (cache / d).iterdir()) for d in ("metrics", "interference")}
+    tid = tasks.start("bearing", "touch the bearing")["id"]
+    sb = tasks.sandbox(tid)
+    comp = sb.root / "components" / "bearing_6000" / "component.toml"
+    comp.write_text(comp.read_text(encoding="utf-8") + "\n# touched\n", encoding="utf-8")
+    sb.regen()  # the whole sandbox, as a task whose change is not only parts
+    assert sb.assembly["ok"]
+    after = {d: sorted(p.name for p in (cache / d).iterdir()) for d in ("metrics", "interference")}
+    assert after == before  # every shape and pair was known
+    own = sb.root / ".gusset" / "cache"
+    assert not (own / "metrics").exists() and not (own / "interference").exists()
+    assert any(own.glob("*.brep"))

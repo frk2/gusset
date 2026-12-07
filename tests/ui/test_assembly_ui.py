@@ -442,3 +442,43 @@ def test_cosmetics_toggle_hides_weld_beads(qtbot, tmp_path, fake_cli, evidence_d
     w2.cosmetics_button.click()
     qtbot.waitUntil(lambda: len(w2.viewer.core.cosmetic_ais) == 3, timeout=10000)
     w2.close()
+
+
+def test_checks_panel_says_interference_is_being_checked(qtbot):
+    """The first look at a build (``regen(early=True)``): the panel says how many pairs are being checked, and
+    claims neither "no interference" nor a pass for the checks that wait."""
+    from gusset.app.assembly_panels import AssemblyPanel
+    from gusset.assembly.solve import PENDING_RULES
+
+    panel = AssemblyPanel()
+    qtbot.addWidget(panel)
+    asm = {"ok": True, "instances": [{"name": "a"}, {"name": "b"}], "joints": [], "floating": [], "motion": [],
+           "dof": {"total": 0, "joints": {}}, "findings": [], "summary": {"errors": 0, "warnings": 0, "info": 0}}
+    panel.set_assembly({**asm, "pending": {"pairs": 3, "rules": list(PENDING_RULES)}})
+    text = panel.toPlainText()
+    assert "checking interference of 3 pairs…" in text and "Checking" in text
+    assert "no interference" not in text and "all checks pass" not in text
+    passed = [r for r in text.splitlines() if "checks pass" in r][0]
+    assert "No interference" not in passed and "Connected to ground" in passed
+    panel.set_assembly(asm)
+    text = panel.toPlainText()
+    assert "no interference" in text and "all checks pass" in text and "Checking" not in text
+
+
+def test_opening_a_task_shows_its_model_while_its_pairs_are_checked(qtbot, demo_project, fake_cli):
+    """A task whose change made new interference pairs: its model shows while they are checked, before the UI's
+    edits move to its sandbox; then the full checks follow."""
+    w = open_window(qtbot, demo_project)
+    c = w.controller
+    tid = c.tasks.start("longer groove", "move the groove")["id"]
+    shaft = c.tasks.sandbox_root(tid) / "parts" / "shaft.py"
+    shaft.write_text(shaft.read_text(encoding="utf-8").replace("groove(z=34", "groove(z=33"), encoding="utf-8")
+    seen = []
+    c.resultsReady.connect(lambda ev: seen.append((ev.get("source"), (ev.get("assembly") or {}).get("pending"),
+                                                   c.preview_id)))
+    c.set_preview(tid)
+    qtbot.waitUntil(lambda: c.preview_id == tid and not (w.assembly or {}).get("pending"), timeout=60000)
+    first = [s for s in seen if s[0] == f"task:{tid}"][0]
+    assert first[1] and first[1]["pairs"] > 0 and first[2] is None  # shown first, with its checks running
+    assert seen[-1][0] == f"task:{tid}" and seen[-1][1] is None and seen[-1][2] == tid
+    assert c.opening_preview is None and c.service is c.tasks.sandbox(tid)

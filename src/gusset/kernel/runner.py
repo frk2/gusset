@@ -56,7 +56,7 @@ def _write_view(project: Project, shape, stem: str, out: dict[str, Any]) -> dict
     events.phase("meshing for the viewer")
     brep = write_brep(view_meshed(shape), project.cache_dir / f"{stem}.brep")
     brep_hash = content_hash(brep)
-    m = cached_metrics(shape, brep_hash, project.cache_dir)
+    m = cached_metrics(shape, brep_hash, project.shared_cache_dir)
     out.update(ok=True, brep=str(brep), brep_hash=brep_hash, metrics=m)
     return m
 
@@ -380,7 +380,7 @@ def _build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
             from ..catalog.build import build
 
             events.phase(f"generating {comp.source.library.generator.rsplit('.', 1)[-1]} {comp.source.library.size}")
-            built = build(comp.source.library, project.cache_dir)
+            built = build(comp.source.library, project.shared_cache_dir)
             shape, frames = built["shape"], built["frames"]
             out["cached"] = built["cached"]
             out["threads"] = built["threads"]
@@ -389,7 +389,7 @@ def _build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
             from ..catalog.stepfile import load_step
 
             events.phase(f"reading {comp.model_path.name}")
-            shape, info = load_step(comp.model_path, project.cache_dir)
+            shape, info = load_step(comp.model_path, project.shared_cache_dir)
             frames = _toml_frames(comp.source)
             out["step"] = info
             shape, geometry = _component_rebuild(project, comp, shape)
@@ -437,7 +437,7 @@ def _component_rebuild(project: Project, comp: ComponentDir, shape):
 
     if len(step.solids()) == 1:
         step = step.solids()[0]
-    chosen, record = choose(step, rebuild, "rebuild", cache_dir=project.cache_dir)
+    chosen, record = choose(step, rebuild, "rebuild", cache_dir=project.shared_cache_dir)
     return (chosen.wrapped if record["source"] == "rebuild" else shape), record
 
 
@@ -463,13 +463,15 @@ def _prepare(project: Project) -> None:
 
 
 def build_assembly(project: Project, *, motion: bool = True,
-                   overrides: dict[str, dict[str, float]] | None = None) -> dict[str, Any] | None:
+                   overrides: dict[str, dict[str, float]] | None = None,
+                   known_only: bool = False) -> dict[str, Any] | None:
     """Run ``assembly.py`` and solve it against the last build of each source (building the
-    sources it needs that have not been built yet). None when the project has no assembly."""
+    sources it needs that have not been built yet). None when the project has no assembly. ``known_only``: the
+    interference pairs not known yet wait (``solve``'s ``pending``)."""
     if not project.assembly_path.is_file():
         return None
     with events.step("assembly"):
-        out = _build_assembly(project, motion=motion, overrides=overrides)
+        out = _build_assembly(project, motion=motion, overrides=overrides, known_only=known_only)
     if out is not None and events.attached():
         secs = out.get("build_seconds", 0)
         took = f"{secs * 1000:.0f} ms" if secs < 1 else f"{secs:.2f} s"
@@ -487,7 +489,8 @@ def build_assembly(project: Project, *, motion: bool = True,
 
 
 def _build_assembly(project: Project, *, motion: bool = True,
-                    overrides: dict[str, dict[str, float]] | None = None) -> dict[str, Any] | None:
+                    overrides: dict[str, dict[str, float]] | None = None,
+                    known_only: bool = False) -> dict[str, Any] | None:
     from ..assembly import ASSEMBLY_FILE
     from ..assembly.model import Assembly
     from ..assembly.solve import solve, sources_from
@@ -521,7 +524,8 @@ def _build_assembly(project: Project, *, motion: bool = True,
         known = set(parts) | set(comps)
         sources = sources_from({k: v for k, v in cache.items() if k in known})
         events.phase("solving joints and checks")
-        out = solve(asm, sources, motion=motion, overrides=overrides, cache_dir=project.cache_dir)
+        out = solve(asm, sources, motion=motion, overrides=overrides, cache_dir=project.shared_cache_dir,
+                    known_only=known_only)
         out["path"] = str(path)
         if out.get("ok"):
             events.phase("weld beads and cosmetics")
@@ -561,9 +565,11 @@ def _seed_overlay(project: Project) -> None:
 def build_project(root: str, parts: list[str] | None = None, components: bool | list[str] = True,
                   assembly: bool = True,
                   motion: bool = True, overrides: dict[str, dict[str, float]] | None = None,
-                  overlay: str | None = None, unmodified_import: bool = False) -> dict[str, Any]:
+                  overlay: str | None = None, unmodified_import: bool = False,
+                  known_only: bool = False) -> dict[str, Any]:
     """Build the named parts (or all) and, optionally, all components, then solve the assembly.
-    With ``overlay`` (a bridge variant's staging folder) its files stand in for the project's."""
+    With ``overlay`` (a bridge variant's staging folder) its files stand in for the project's. With
+    ``known_only`` the solve checks only the interference pairs it already knows (``solve``)."""
     if unmodified_import and (overlay is None or not parts):
         raise ValueError("an unmodified import build needs a part and a scratch overlay")
     project = load_project(root, overlay)
@@ -591,7 +597,8 @@ def build_project(root: str, parts: list[str] | None = None, components: bool | 
         "parts": [p.name for p in project.parts],
         "components": [c.name for c in project.components],
         "items": items,
-        "assembly": build_assembly(project, motion=motion, overrides=overrides) if assembly else None,
+        "assembly": (build_assembly(project, motion=motion, overrides=overrides, known_only=known_only)
+                     if assembly else None),
     }
 
 

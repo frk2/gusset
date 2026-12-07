@@ -288,6 +288,10 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
 - **Interference** at the current pose: every pair of placed components whose boxes
   overlap is intersected with `BRepAlgoAPI_Common` (in OCCT's parallel mode, which gives the
   same result as the serial Boolean in about half the time) and adaptive volume integration.
+  Before it, a pair whose faces' boxes (OCCT's `BRepBndLib.Add`, each holding its whole face) never meet, and
+  where no solid of one is inside a solid of the other (OCCT's solid classifier on one vertex), shares no volume:
+  it is not intersected (`interference.apart`). That skips only Commons that would find nothing, so the results
+  are the same; on a swing arm it skipped 8 of a 1800-face motor's 14 Commons (about 1 s each).
   More than 0.01 mm³ is an error with the faces of both; flush faces and exact fits
   (a shaft in a bore) have no volume. The limits live in `data/interference.toml`.
   Gusset ships OCCT 8.0.1 with two Boolean fixes (frk2/OCCT 62897471d2, the wheels
@@ -307,6 +311,18 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   (`kernel/diskcache.py`). Both are only caches: a missing or broken file is computed again, and the least
   recently used files go past a limit. A library or STEP component's first build uses the shape read back from
   its cache BREP, as later builds do, so its hash is the same on every build.
+  These caches, and the STEP reads, library builds and rebuild comparisons, are named by what they were made
+  from, so a task's sandbox, a scratch copy or a bridge overlay inside the project uses the project's folder
+  (`project.shared_cache_dir`): a task that rebuilds every source reads them instead of computing them again
+  (55 s → 6 s for a new task on the swing arm). Files named after a part or component (its BREP, its weld beads)
+  stay in each copy's own cache.
+  **The first look at a build.** Opening a project, and building a task's sandbox when its task is first shown,
+  solve first with only the pairs already known (`solve(known_only=True)`): the assembly carries `pending` (how
+  many pairs wait) and leaves out what they could change (interference now and over motion, and
+  `assembly.rigid_join`, whose screws' engagement is an overlap). The model and the other checks show at once and
+  the checks panel says "checking interference of N pairs…"; the full solve follows in the same call
+  (`ProjectService.regen(early=True)`), and only it reaches the agent's tools. With every pair known, the first
+  solve is the full one.
   **Over motion**:
   for each moving joint, its subtree is posed at samples over its limits (revolute 12 per
   full turn or 13 over a partial range, linear 9, cylindrical 5 × 8, ball 5 per axis) and
@@ -1466,7 +1482,9 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   exports and `maker_stock` counts as such a change (`is_mutating`). Opening writes the task's record in
   `tasks/T-<n>/` and copies the project's files, not `.gusset/`, `exports/` or `tasks/`, into its *sandbox* `.gusset/staging/tasks/T-<n>/` and records each file's
   sha256 as the task's base. The sandbox is an ordinary project with its own `ProjectService`. Its kernel
-  build cache is seeded from the project's (`seed` op), so it builds only what the task changes. Its
+  build cache is seeded from the project's (`seed` op), so it builds only what the task changes: a changed part
+  file rebuilds that part, a changed file in `components/<name>/` that component, and any other file (the
+  materials, `gusset.toml`) everything; its content caches are the project's (`project.shared_cache_dir`). Its
   history starts from the project's log and shares its content-addressed blobs, so the agent's `undo`
   inside a task also reaches applied steps. It gets the user's maker consent. While a task is open,
   every agent tool works on the sandbox (`AppController.call_tool`). A task stays open across turns

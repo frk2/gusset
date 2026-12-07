@@ -260,3 +260,128 @@ def test_store_keeps_the_most_recently_used_pairs(monkeypatch, tmp_path):
             os.utime(p, ns=(1_000_000_000 * (n + 1),) * 2)
     stems = {p.name[:65] for p in (tmp_path / "interference").iterdir()}
     assert stems == {f"{'a' * 32}-{'2' * 32}", f"{'a' * 32}-{'3' * 32}"}
+
+
+def _box(x, y, z, dx, dy, dz):
+    return BRepPrimAPI_MakeBox(gp_Pnt(x, y, z), dx, dy, dz).Shape()
+
+
+def _l_shape():
+    """An L, 10 mm tall: its box holds the notch between its arms."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+
+    return BRepAlgoAPI_Fuse(_box(0, 0, 0, 10, 2, 10), _box(0, 0, 0, 2, 10, 10)).Shape()
+
+
+def _no_common(monkeypatch):
+    def fail(a, b):
+        raise AssertionError("Common was run for a pair that is apart")
+
+    monkeypatch.setattr(solver, "_exact_common", fail)
+
+
+def test_a_body_in_the_notch_of_another_is_apart_without_a_common(monkeypatch):
+    """The boxes of the whole shapes overlap, but no face of one comes near a face of the other: no Common."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+
+    from gusset.assembly.interference import apart
+
+    l_shape, cube = _l_shape(), _box(5, 5, 3, 2, 2, 3)
+    assert BRepAlgoAPI_Common(l_shape, cube).Shape().NbChildren() == 0  # OCCT agrees: nothing in common
+    assert apart(l_shape, cube) and apart(cube, l_shape)
+    _no_common(monkeypatch)
+    assert solver.overlap(l_shape, cube) is None
+
+
+def test_apart_follows_the_placements(monkeypatch):
+    """Turned and moved by their placements, as a solve locates them: still apart in the notch, and a placement
+    that pushes the cube into an arm is checked (and overlaps)."""
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Trsf, gp_Vec
+
+    from gusset.assembly.interference import apart
+
+    turn = gp_Trsf()
+    turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), math.radians(30))
+    shift = gp_Trsf()
+    shift.SetTranslation(gp_Vec(40, -20, 5))
+    place = shift.Multiplied(turn)
+    l_shape = solver._located(_l_shape(), place)
+    cube = solver._located(_box(5, 5, 3, 2, 2, 3), place)
+    assert apart(l_shape, cube)
+    into_arm = gp_Trsf()
+    into_arm.SetTranslation(gp_Vec(-4, 0, 0))
+    pushed = solver._located(_box(5, 5, 3, 2, 2, 3), place.Multiplied(into_arm))
+    assert not apart(l_shape, pushed)
+    assert solver.overlap(l_shape, pushed)["volume"] == pytest.approx(1 * 2 * 3)  # x 1..3 against the arm (0..2)
+
+
+def test_a_body_inside_another_is_not_apart():
+    """No faces meet, but one is inside the other: Common decides (all of the small one overlaps)."""
+    from gusset.assembly.interference import apart
+
+    big, small = _box(0, 0, 0, 10, 10, 10), _box(3, 3, 3, 3, 3, 3)
+    assert not apart(big, small) and not apart(small, big)
+    assert solver.overlap(big, small)["volume"] == pytest.approx(27)
+
+
+def test_one_solid_of_a_compound_inside_another_is_not_apart():
+    """A compound reaching outside the other body can still have a solid inside it."""
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Compound
+
+    from gusset.assembly.interference import apart
+
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    builder.Add(compound, _box(20, 20, 20, 2, 2, 2))
+    builder.Add(compound, _box(3, 3, 3, 3, 3, 3))
+    big = _box(0, 0, 0, 10, 10, 10)
+    assert not apart(big, compound) and not apart(compound, big)
+    assert solver.overlap(big, compound)["volume"] == pytest.approx(27)
+
+
+def test_a_body_in_a_hollow_is_apart(monkeypatch):
+    """A cube floating in a closed cavity of a box shares no volume with it: apart, as Common says."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut
+
+    from gusset.assembly.interference import apart
+
+    hollow = BRepAlgoAPI_Cut(_box(0, 0, 0, 10, 10, 10), _box(2, 2, 2, 6, 6, 6)).Shape()
+    cube = _box(4, 4, 4, 2, 2, 2)
+    assert solver._volume(BRepAlgoAPI_Common(hollow, cube).Shape()) == pytest.approx(0, abs=1e-9)
+    assert apart(hollow, cube)
+    _no_common(monkeypatch)
+    assert solver.overlap(hollow, cube) is None
+
+
+def test_touching_bodies_are_left_to_common():
+    from gusset.assembly.interference import apart
+
+    a, b = flush_contact_pair()
+    assert not apart(a, b)
+    assert solver.overlap(a, b) is None
+
+
+def test_known_only_leaves_unknown_pairs_pending_until_a_full_solve(monkeypatch, tmp_path):
+    """The app's first look at a build: pairs not known in memory or on disk are not checked; the result says how
+    many wait and leaves out what they could change. Once known, a known-only solve is the full solve."""
+    calls = _counting(monkeypatch)
+    asm = _assembly()
+    asm.linear("slide", origin("a"), origin("b"), limits=(0, 6))
+
+    def shapes():
+        return BRepPrimAPI_MakeBox(4, 4, 4).Shape(), BRepPrimAPI_MakeBox(gp_Pnt(1, 1, -5), 2, 2, 2).Shape()
+
+    first = solver.solve(asm, _hashed_sources(*shapes()), cache_dir=tmp_path, known_only=True)
+    assert calls == []
+    assert first["pending"]["pairs"] == 1 and set(first["pending"]["rules"]) == set(solver.PENDING_RULES)
+    assert not [f for f in first["findings"] if f["rule"] in solver.PENDING_RULES]
+    assert first["dof"]["total"] == 1 and first["instances"][1]["placement"]
+
+    full = solver.solve(asm, _hashed_sources(*shapes()), cache_dir=tmp_path)
+    assert calls and "pending" not in full and _interference(full)
+    computed = len(calls)
+    known = solver.solve(asm, _hashed_sources(*shapes()), cache_dir=tmp_path, known_only=True)
+    assert len(calls) == computed and "pending" not in known
+    assert known["findings"] == full["findings"]

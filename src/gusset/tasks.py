@@ -596,12 +596,13 @@ class TaskManager:
         with sb._lock:
             sb.results = {i["name"]: i for i in seeded["items"]}
         changed = [f["path"] for f in self.changed_files(task_id)]
+        # early: the task's model shows before the interference pairs its change made are all checked
         if not seeded["items"]:
-            sb.regen()  # a new kernel worker has no builds to share
+            sb.regen(early=True)  # a new kernel worker has no builds to share
         elif changed:
-            sb._rebuild_paths(changed)
+            sb._rebuild_paths(changed, early=True)
         else:
-            sb.regen([])
+            sb.regen([], early=True)
         return sb
 
     def current(self, task_id: str | None = None):

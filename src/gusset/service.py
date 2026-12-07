@@ -111,10 +111,14 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
 
     # ----------------------------------------------------------------- build
     def regen(self, parts: list[str] | None = None, motion: bool = True,
-              components: bool | None = None) -> dict[str, Any]:
+              components: bool | list[str] | None = None, *, early: bool = False) -> dict[str, Any]:
         """Rebuild the named parts, or the whole project when ``parts`` is None, and re-solve
         the assembly (``parts=[]`` only re-solves it). ``components`` also rebuilds every bought
-        component (default: only with the whole project)."""
+        component (default: only with the whole project), or the named ones.
+
+        ``early`` (opening a project or a task): when some interference pairs are not known yet, the listeners
+        get the build first with the assembly's ``pending`` checks (the model shows while OCCT intersects the
+        rest), then the full solve. The call returns only after the full solve, as without it."""
         with self._lock:
             self.project = load_project(self.root)
             t0 = time.perf_counter()
@@ -122,30 +126,22 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
             try:
                 raw = self.kernel.build(self.root, parts=parts,
                                         components=(parts is None) if components is None else components,
-                                        motion=motion)
+                                        motion=motion, known_only=early)
+                if early and (raw.get("assembly") or {}).get("pending"):
+                    first = self._take(raw, t0, stamp)
+                    for listener in list(self.listeners):
+                        listener(first)
+                    raw["assembly"] = self.kernel.build(self.root, parts=[], components=False,
+                                                        motion=motion)["assembly"]
             except KernelError as exc:
                 raise ServiceError(str(exc)) from exc
-            self.assembly = raw.get("assembly")
-            known = set(raw["parts"]) | set(raw["components"])
-            self.results = {k: v for k, v in self.results.items() if k in known}
+            event = self._take(raw, t0, stamp)
             for item in raw["items"]:
-                if item["name"] in known:
-                    self.results[item["name"]] = item
-                    if self.versions is not None and item["name"] in raw["parts"]:
-                        try:
-                            self.versions.record(item, self.assembly)
-                        except OSError:  # a full disk: no version this time, the build still counts
-                            pass
-            event = {
-                "project": raw["project"],
-                "items": [self.results[k] for k in raw["parts"] + raw["components"] if k in self.results],
-                "changed": [i["name"] for i in raw["items"]],
-                "seconds": round(time.perf_counter() - t0, 3),
-                "assembly": self.assembly,
-                "stock_notes": dict(self.stock_notes),
-                # a maker's stock arrived while this build ran (the first download on a first start): rebuild
-                "stock_changed": data.stock_stamp() != stamp,
-            }
+                if self.versions is not None and item["name"] in raw["parts"] and item["name"] in self.results:
+                    try:
+                        self.versions.record(item, self.assembly)
+                    except OSError:  # a full disk: no version this time, the build still counts
+                        pass
         for listener in list(self.listeners):
             listener(event)
         out = {
@@ -155,6 +151,25 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
         if self.assembly is not None:
             out["assembly"] = assembly_summary(self.assembly)
         return out
+
+    def _take(self, raw: dict[str, Any], t0: float, stamp: Any) -> dict[str, Any]:
+        """Keep a kernel build's results and assembly; the event for the listeners."""
+        self.assembly = raw.get("assembly")
+        known = set(raw["parts"]) | set(raw["components"])
+        self.results = {k: v for k, v in self.results.items() if k in known}
+        for item in raw["items"]:
+            if item["name"] in known:
+                self.results[item["name"]] = item
+        return {
+            "project": raw["project"],
+            "items": [self.results[k] for k in raw["parts"] + raw["components"] if k in self.results],
+            "changed": [i["name"] for i in raw["items"]],
+            "seconds": round(time.perf_counter() - t0, 3),
+            "assembly": self.assembly,
+            "stock_notes": dict(self.stock_notes),
+            # a maker's stock arrived while this build ran (the first download on a first start): rebuild
+            "stock_changed": data.stock_stamp() != stamp,
+        }
 
     # ------------------------------------------------------------------ tools
     def list_project(self) -> dict[str, Any]:
@@ -449,15 +464,25 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
         return {"reverted_to": int(step_id), "step": step["id"] if step else None, "files": paths,
                 "history": self.history.summary(10), **out}
 
-    def _rebuild_paths(self, paths: list[str]) -> dict[str, Any]:
-        """Rebuild what changed files affect: the parts, or everything when a component, the
-        materials or the project file changed; the assembly always re-solves."""
+    def _rebuild_paths(self, paths: list[str], *, early: bool = False) -> dict[str, Any]:
+        """Rebuild what changed files affect: the parts (``parts/<name>.py`` or its STEP) and components
+        (``components/<name>/...``) they belong to, or everything when another file changed (the materials, the
+        project file); the assembly always re-solves. ``early``: see ``regen``."""
         self.project = load_project(self.root)
-        if any(not (p.startswith("parts/") or p == "assembly.py") for p in paths):
-            return self.regen()
+        parts: set[str] = set()
+        components: set[str] = set()
+        for p in paths:
+            rel = Path(p)
+            if p == "assembly.py":
+                continue
+            if rel.parts[0] == "parts":
+                parts.add(rel.stem)
+            elif rel.parts[0] == "components" and len(rel.parts) > 1:
+                components.add(rel.parts[1])
+            else:
+                return self.regen(early=early)
         existing = {p.name for p in self.project.parts}
-        parts = sorted({Path(p).stem for p in paths if p.startswith("parts/")} & existing)
-        return self.regen(parts)
+        return self.regen(sorted(parts & existing), components=sorted(components), early=early)
 
     # --------------------------------------------------------------- helpers
     def _part_path(self, name: str, must_exist: bool) -> Path:

@@ -552,7 +552,7 @@ class CatalogToolsMixin:
         if origin not in VENDOR_ORIGINS + ("user_step",):
             raise self._error(f"cad_origin must be one of {', '.join(VENDOR_ORIGINS)}")
         description = (description or guess or p.stem).strip()
-        from ..project import NAME_RE, load_project
+        from ..project import NAME_RE, load_project, shared_cache_dir
 
         comps = {c.name: c for c in load_project(self.root).components}
         if name is not None and not NAME_RE.match(name):
@@ -586,7 +586,7 @@ class CatalogToolsMixin:
                 tx.write(f"{rel}/component.toml", component_file.render(doc))
                 self._ignore_vendor_model(tx, comp, v)
                 try:
-                    found = self.kernel.inspect_step(self.root / rel / "model.step", self.root / ".gusset" / "cache")
+                    found = self.kernel.inspect_step(self.root / rel / "model.step", shared_cache_dir(self.root))
                 except Exception as exc:
                     raise self._error(f"{p.name} could not be read: {exc}") from exc
                 found["info"] = {**found["info"], "file": p.name, "stored_as": f"{rel}/model.step"}
@@ -650,7 +650,7 @@ class CatalogToolsMixin:
         ({origin, z, x?, kind}) or to one of the component's faces or edges ("face/12", "face/12@end", "edge/4").
         A datum is a frame the viewport always draws with its name (a hub's axle axis). ``remove`` drops frames and
         datums by name. ``propose`` re-reads a STEP component's geometry for the proposal."""
-        from ..project import load_project
+        from ..project import load_project, shared_cache_dir
         from ..provenance import ProvenanceError, parse_datums, parse_frames, parse_spec
 
         project = load_project(self.root)
@@ -673,7 +673,7 @@ class CatalogToolsMixin:
         if propose:
             if comp.source and comp.source.library is not None:
                 raise self._error(f"{component} is a catalog component: its generator gives its frames")
-            found = self.kernel.inspect_step(comp.model_path, self.root / ".gusset" / "cache")
+            found = self.kernel.inspect_step(comp.model_path, shared_cache_dir(self.root))
             new_frames = {k: v for k, v in found["frames"].items() if k not in new_datums}
             doc["spec"] = {**found["spec"], **{k: v for k, v in (doc.get("spec") or {}).items()
                                                if k not in found["spec"]}}

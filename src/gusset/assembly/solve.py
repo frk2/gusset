@@ -31,7 +31,7 @@ from ..topology import edge_signature, face_signature
 from . import joins as joins_data
 from . import pose
 from .frames import TOPABS, FrameError, find, make_frame, ref_frame, seat_frame, signature
-from .interference import INTERFERENCE_MIN, VOLUME_PRECISION, PairResults, PairStore
+from .interference import INTERFERENCE_MIN, PENDING, VOLUME_PRECISION, PairResults, PairStore, apart
 from .model import JOINT_TYPES, Assembly, Joint, Ref
 
 MAX_REFS = 8
@@ -199,17 +199,20 @@ def _exact_common(a, b) -> BRepAlgoAPI_Common:
     return op
 
 
-def overlap(a, b, pairs: PairResults | None = None) -> dict[str, Any] | None:
+def overlap(a, b, pairs: PairResults | None = None, *, known_only: bool = False) -> dict[str, Any] | None:
     """Interference of two located shapes: OCCT's exact Common, its volume and face history.
 
     With a solve's ``pairs``, the same two built shapes at the same two placements reuse the
-    earlier result: the inputs are identical, so the check would give the same answer again."""
+    earlier result: the inputs are identical, so the check would give the same answer again. With ``known_only``
+    a pair not known yet is not checked: ``interference.PENDING``."""
     if pairs is None:
         return _overlap(a, b)
-    return pairs.reuse(a, b, lambda: _overlap(a, b))
+    return pairs.reuse(a, b, lambda: _overlap(a, b), known_only=known_only)
 
 
 def _overlap(a, b) -> dict[str, Any] | None:
+    if apart(a, b):
+        return None  # no face of one comes near a face of the other, and neither is inside the other
     op = _exact_common(a, b)
     common = op.Shape() if op.IsDone() else None
     vol = _volume(common, precision=VOLUME_PRECISION) if common is not None and not common.IsNull() else 0.0
@@ -368,10 +371,20 @@ def fmt_value(joint_type: str, values: dict[str, float]) -> str:
     return "fixed"
 
 
+# what a pair not checked yet can change: its interference now and over motion, and whether a screw engages a part
+PENDING_RULES = ("assembly.interference", "assembly.motion_interference", "assembly.rigid_join")
+
+
 def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
-          overrides: dict[str, dict[str, float]] | None = None, cache_dir: Path | None = None) -> dict[str, Any]:
+          overrides: dict[str, dict[str, float]] | None = None, cache_dir: Path | None = None,
+          known_only: bool = False) -> dict[str, Any]:
     """Place, check and sweep the assembly. With ``cache_dir`` (the project's cache folder), the interference
-    checks also keep their results on disk for sources whose build records a BREP content hash."""
+    checks also keep their results on disk for sources whose build records a BREP content hash.
+
+    With ``known_only`` (the app's first look at a build), a pair whose result is not known in memory or on disk
+    is not checked: the result's ``pending`` counts those pairs, and the findings they could change (an overlap, a
+    screw's engagement for ``assembly.rigid_join``) are left out until a full solve. No pending pairs: the same
+    result as a full solve."""
     t0 = time.perf_counter()
     findings: list[dict[str, Any]] = []
     overrides = overrides or {}
@@ -605,6 +618,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
     shapes = {n: sources[asm.instances[n].source].shape for n in placements
               if sources[asm.instances[n].source].shape is not None}  # not a model that is not downloaded
     interfering: set[tuple[str, str]] = set()
+    pending: set[tuple[str, str]] = set()  # pairs not checked yet (known_only)
     engaged: dict[str, set[str]] = {}  # screw -> the components its thread engages
     t1 = time.perf_counter()
     contents = {n: (sources[asm.instances[n].source].item or {}).get("brep_hash") for n in shapes}
@@ -633,7 +647,10 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         for nb in names[i + 1:]:
             if boxes[na].IsOut(boxes[nb]):
                 continue
-            hit = overlap(located[na], located[nb], pairs)
+            hit = overlap(located[na], located[nb], pairs, known_only=known_only)
+            if hit is PENDING:
+                pending.add((na, nb))
+                continue
             screw = na if na in screws else nb if nb in screws else None
             if hit and screw and thread_engagement(hit["shape"], *screws[screw]):
                 other = nb if screw == na else na
@@ -703,7 +720,10 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                         pair = tuple(sorted((m, st)))
                         if st not in boxes or pair in interfering or mboxes[m].IsOut(boxes[st]):
                             continue
-                        hit = overlap(sh, located[st], pairs)
+                        hit = overlap(sh, located[st], pairs, known_only=known_only)
+                        if hit is PENDING:
+                            pending.add(pair)
+                            continue
                         if hit:
                             rec = hits.setdefault(pair, {"values": [], "volume": 0.0, "moving": m, "static": st})
                             rec["values"].append(vals)
@@ -728,6 +748,8 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
 
     annotations, more = measure(asm, sources, placements)
     findings += more
+    if pending:  # what the pairs not checked yet could still change waits for the full solve
+        findings = [f for f in findings if f["rule"] not in PENDING_RULES]
     severity_rank = {"error": 0, "warning": 1, "info": 2}
     findings.sort(key=lambda f: (severity_rank[f["severity"]], f["rule"]))
     summary = {s: sum(1 for f in findings if f["severity"] == s) for s in ("error", "warning", "info")}
@@ -747,6 +769,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         "motion": motion_report,
         "seconds": {"total": round(time.perf_counter() - t0, 3), "interference": round(interference_seconds, 3),
                     "motion": round(time.perf_counter() - t2, 3)},
+        **({"pending": {"pairs": len(pending), "rules": list(PENDING_RULES)}} if pending else {}),
     }
 
 

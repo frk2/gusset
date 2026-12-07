@@ -106,11 +106,15 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     qtbot.waitUntil(lambda: "axis_1" in _refs(w), timeout=60000)
     assert 'ASSEMBLY.axis("axis_1", "top", at=(20, 0))' in _text(root)
 
-    # Esc while typing in the bar ends the tool too
-    w.reference_actions["axis"].trigger()
+    # Esc while typing in the bar ends the tool too. The tool stays on after the Add (a second Axis press would turn
+    # it off): wait for Add's callback to clear the pick, then pick on Top again
+    qtbot.waitUntil(lambda: tool.spec is None and "pick a primary plane" in w.reference_bar.label.text(),
+                    timeout=10000)
+    assert tool.kind == "axis" and w.reference_actions["axis"].isChecked()
     _world_click(w, (0.3 * h, 0.8 * h, 0))
+    assert tool.spec["on"] == "top" and w.reference_bar.offset.isVisible()
     qtbot.keyClick(w.reference_bar.offset, Qt.Key.Key_Escape)
-    assert tool.kind is None and not w.reference_bar.isVisible()
+    assert tool.kind is None and not w.reference_bar.isVisible() and not w.reference_actions["axis"].isChecked()
 
     # Point on Right, off it by 10
     w.reference_actions["point"].trigger()

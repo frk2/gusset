@@ -83,8 +83,11 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     assert _refs(w)["plane_1"]["origin"] == [0, -45, 0]
     qtbot.waitUntil(lambda: "plane_1" in ann.drawn["references"], timeout=10000)
     assert "REFERENCE" in w.tree.dimension_text("reference:plane_1")
-    # the tool stays on for the next one
-    assert tool.kind == "plane" and tool.spec is None and "pick a primary plane" in w.reference_bar.label.text()
+    # the tool stays on for the next one; Add's callback clears the pick on the main thread, and the reload that
+    # shows plane_1 can come before it
+    qtbot.waitUntil(lambda: tool.spec is None and "pick a primary plane" in w.reference_bar.label.text(),
+                    timeout=10000)
+    assert tool.kind == "plane"
 
     # Axis: Plane turns off; the click's position on Top is where it passes, along the normal
     w.reference_actions["axis"].trigger()

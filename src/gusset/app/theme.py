@@ -37,6 +37,9 @@ class Theme:
     accent_soft: str  # selected rows
     accent_tint: str  # chips, the Mate bar, a selected card
     brand: str  # the GUSSET word in the tool bar
+    show: str  # Show me: its pill, the faces and edges it points at, in every theme family (never the accent)
+    show_hover: str
+    on_show: str
     ok: str
     warn: str
     error: str
@@ -110,6 +113,9 @@ CLASSIC = Theme(
     accent_soft="#e6eefc",
     accent_tint="#eef3fd",
     brand="#1d1f24",
+    show="#2f6fde",
+    show_hover="#2a63c7",
+    on_show="#ffffff",
     ok="#3d7a3a",
     warn="#c96f1c",
     error="#b3261e",
@@ -153,6 +159,9 @@ UBUNTU = Theme(
     accent_soft="#fbe2d7",
     accent_tint="#fdf1ec",
     brand="#77216f",
+    show="#2f6fde",
+    show_hover="#2a63c7",
+    on_show="#ffffff",
     ok="#0e8420",
     warn="#9c6e03",
     error="#c7162b",
@@ -198,6 +207,9 @@ CLASSIC_DARK = Theme(
     accent_soft="#223a60",
     accent_tint="#1d2b42",
     brand="#ecebe7",
+    show="#3d85f0",
+    show_hover="#5b9bff",
+    on_show="#ffffff",
     ok="#6cc068",
     warn="#e3a15b",
     error="#f06a62",
@@ -239,6 +251,9 @@ UBUNTU_DARK = Theme(
     accent_soft="#5a2a18",
     accent_tint="#3b2720",
     brand="#d7a6d0",
+    show="#3d85f0",
+    show_hover="#5b9bff",
+    on_show="#ffffff",
     ok="#4fbf62",
     warn="#e5b64a",
     error="#f0625f",
@@ -314,6 +329,8 @@ ACCENT_HOVER = CURRENT.accent_hover
 ACCENT_TINT = CURRENT.accent_tint
 NOTICE_BG = CURRENT.notice_bg
 NOTICE_BORDER = CURRENT.notice_border
+SHOW = CURRENT.show
+ON_SHOW = CURRENT.on_show
 
 
 def css_rgb(c: tuple[float, float, float]) -> str:

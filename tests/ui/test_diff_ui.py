@@ -240,7 +240,7 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     qtbot.waitUntil(lambda: w.versions_button.isEnabled(), timeout=5000)
     w.versions_button.click()
     qtbot.waitUntil(lambda: w.diff is not None and w.diff.get("b") == 2, timeout=60000)
-    assert w.diff["a"] == 1 and "Diff bracket" in w.diff_bar.title.text()
+    assert w.diff["a"] == 1 and "Changes to bracket" in w.diff_bar.title.text()
     assert w.diff_bar.from_box.currentData() == 1 and w.diff_bar.to_box.currentData() == 2
     assert "T-1" in w.diff_bar.to_box.currentText()
     assert [(it["label"], it["text"]) for it in w.diff_list.items] == [("1", "hole Ø8.5 → Ø12.5")]

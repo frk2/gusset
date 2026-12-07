@@ -1,7 +1,7 @@
-"""Scratchpads in the app: an agent's turn fills its conversation's scratchpad (a card in the chat with its views,
-and the header's Show scratchpad), which puts its model in the viewport under the scratchpad's bar; links in the
-agent's reply glide the camera to a point of interest or switch the model (a proposal built on a scratch copy), and
-open the scratchpad when it is hidden; the task's Approve or Reject releases it. Runs against the mock CLI
+"""Scratchpads in the app: a task agent's scratchpad is what it staged, shown as a diff (green added, red removed,
+orange changed) beside the list of its changes and its Show me's; a Show me (a blue pill in the chat or the list)
+glides the camera there, turns the other parts see-through and draws its notes and Gusset's measured dimensions;
+the task's Approve or Reject releases it, and the main agent's shows the project. Runs against the mock CLI
 (tests/fake_claude.py)."""
 
 import pytest
@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import QApplication
 
 from gusset.app.capture import capture_window
+from gusset.app.viewer import SHOW_ME_FADE
 from tests.ui.helpers import open_window
 
 pytestmark = pytest.mark.gl
@@ -31,9 +32,10 @@ def camera_eye(w):
     return eye.X(), eye.Y(), eye.Z()
 
 
-def shown_ready(w, model: str):
-    return lambda: (w.scratch is not None and w.scratch["model"] == model
-                    and w.controller.shown_source.endswith(model if model != "project" else "project"))
+def shown_me(w, key: str):
+    core = w.viewer.core
+    return lambda: ((w.showing_me or {}).get("key") == key and core.show_me_state is not None
+                    and not w.viewer.gliding)
 
 
 @pytest.fixture
@@ -48,65 +50,63 @@ def scratch_task(qtbot, demo_project, fake_cli):
 
 
 @pytest.mark.pr_ui
-def test_a_task_agents_scratchpad_shows_links_and_is_released_on_approve(qtbot, scratch_task, demo_project,
-                                                                          evidence_dir):
+def test_a_task_scratchpad_is_its_staged_diff_with_show_mes(qtbot, scratch_task, demo_project, evidence_dir):
     w, tasks = scratch_task
     pads = w.controller.scratchpads
-    assert pads.get("T-1")["title"] == "Two cable hole sizes" and [p["id"] for p in pads.get("T-1")["proposals"]] == [
-        "A", "B"]
-    assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")  # nothing applied
-    # the card in T-1's conversation and the header's button; nothing opens by itself
+    assert pads.get("T-1")["title"] == "Cable hole for an M8 gland"
+    assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")
+    # the card in T-1's conversation, the header's button and the reply's Show me pills; nothing opens by itself
     w.agent.show_conversation("T-1")
-    assert w.scratch is None and not w.scratch_bar.isVisible()
+    assert w.scratch is None
     assert w.agent.scratch_button.isVisible() and w.agent.scratch_button.text() == "▣ Show scratchpad"
-    assert "Scratchpad: Two cable hole sizes" in w.agent.transcript_text("T-1")
-    assert "Show scratchpad" in w.agent.transcript.toPlainText()
-    assert "Views: Cable hole · M5 screws" in w.agent.transcript.toPlainText()  # the card lists the views
+    html = w.agent.transcript.toHtml()
+    assert "Scratchpad updated" in w.agent.transcript.toPlainText()
+    assert html.count('href="gusset:view/hole"') >= 2 and "data:image/png;base64," in html  # pills, card and reply
+    assert "Ø10.5 mm" in w.agent.transcript.toPlainText()  # the agent quotes Gusset's measurement
+    assert w.agent.review_bar_buttons["taskdiff"].text() == "Scratchpad"
 
-    # Show scratchpad: proposal A in the viewport, the scratchpad's bar above it
+    # Show scratchpad: the staged change as a diff, its numbered change and the agent's Show me's in the list
     qtbot.mouseClick(w.agent.scratch_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(shown_ready(w, "A"), timeout=60000)
-    assert w.scratch_bar.isVisible() and w.agent.scratch_button.text().startswith(
-        "▣ Hide")
-    assert w.viewer.width() >= 0.9 * w.center.width()  # the model has the whole centre: the words are in the chat
-    qtbot.waitUntil(lambda: "sm.hole(10.5" in pads.proposal_service("T-1", "A").read_part("bracket")["source"])
-    bar = [b.text() for b in w.scratch_bar.models.findChildren(type(w.scratch_bar.hide_button))]
-    assert bar == ["Staged", "Project", "A · Ø10.5 for M8", "B · Ø12.5 for M10"]
+    qtbot.waitUntil(lambda: w.scratch is not None and w.diff is not None and w.diff_list.isVisible(), timeout=60000)
+    assert w.diff.get("scratch") and w.diff_bar.tag.isVisible()
+    assert w.agent.scratch_button.text().startswith("▣ Hide")
+    keys = w.diff_list.keys()
+    assert "view:hole" in keys and "view:screws" in keys
+    changes = [it for it in w.diff_list.items if not it["key"].startswith("view:")]
+    assert changes and all(it["kind"] in ("added", "removed", "changed") for it in changes)
+    assert any("Ø10.5" in it["text"] for it in changes)
     QApplication.processEvents()
-    capture_window(w, w.viewer, evidence_dir / "scratchpad-shown.png")
+    capture_window(w, w.viewer, evidence_dir / "scratchpad-staged.png")
 
-    # a link in the agent's reply glides to the cable hole and highlights the bracket
+    # a Show me pill in the reply: the camera glides, the others fade, the note and the measured Ø are drawn
     before = camera_eye(w)
     click(w, "gusset:view/hole")
-    qtbot.waitUntil(lambda: bool(w.viewer.core.highlights) and not w.viewer.gliding, timeout=10000)
-    assert camera_eye(w) != before and {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"bracket"}
+    qtbot.waitUntil(shown_me(w, "view:hole"), timeout=15000)
+    state = w.viewer.core.show_me_state
+    assert camera_eye(w) != before and state["keep"] == ["bracket"] and not state["missing"]
+    assert state["faded"] and all(ais.Transparency() >= SHOW_ME_FADE - 1e-6 for ais, _ in state["faded"])
+    assert [m["text"] for m in state["measured"]] == ["Ø10.5 mm"]
+    assert w.diff_list.focus == "view:hole"
     QApplication.processEvents()
-    capture_window(w, w.viewer, evidence_dir / "scratchpad-link.png")
-    # a link to proposal B switches the model; a view in the project model switches back to it first
-    click(w, "gusset:model/B")
-    qtbot.waitUntil(shown_ready(w, "B"), timeout=60000)
-    click(w, "gusset:view/screws")
-    qtbot.waitUntil(lambda: shown_ready(w, "project")() and bool(w.viewer.core.highlights), timeout=60000)
-    assert {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"screw_1", "screw_2"}
-    # a link opens a hidden scratchpad first
-    qtbot.mouseClick(w.agent.scratch_button, Qt.MouseButton.LeftButton)
-    assert w.scratch is None and not w.scratch_bar.isVisible()
-    click(w, "gusset:view/hole")
-    qtbot.waitUntil(lambda: shown_ready(w, "A")() and bool(w.viewer.core.highlights) and not w.viewer.gliding,
-                    timeout=60000)
-    assert w.scratch_bar.isVisible() and {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"bracket"}
+    capture_window(w, w.viewer, evidence_dir / "scratchpad-show-me.png")
+    # the next one from the list's own pill; Esc puts the look back and keeps the camera
+    w.diff_list.picked.emit("view:screws")
+    qtbot.waitUntil(shown_me(w, "view:screws"), timeout=15000)
+    assert set(w.viewer.core.show_me_state["keep"]) == {"screw_1", "screw_2"}
+    faded = list(w.viewer.core.show_me_state["faded"])
+    eye = camera_eye(w)
+    w._escape()  # Esc in the viewport (its shortcut needs the window active, which Xvfb has no manager for)
+    assert w.showing_me is None and w.viewer.core.show_me_state is None and camera_eye(w) == eye
+    assert all(abs(ais.Transparency() - was) < 1e-6 for ais, was in faded)
 
-    # Approve releases it: the bar closes, the button goes, the file and the proposals' copies are gone
+    # Approve releases it: the list and bar close, the button goes, the file is gone
     qtbot.waitUntil(lambda: not tasks.in_turn("T-1"), timeout=10000)
     w.task_action("approve", "T-1")
     qtbot.waitUntil(lambda: tasks.get("T-1")["status"] == "applied", timeout=60000)
     qtbot.waitUntil(lambda: w.scratch is None and "T-1" not in w.agent.scratchpads, timeout=10000)
-    assert not w.scratch_bar.isVisible()
-    assert pads.get("T-1") is None and not pads.staging("T-1").exists()
-    assert "T-1" not in w.agent.scratchpads and w.controller.shown_source == "project"
-    assert "sm.hole(10.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")  # what was staged
-    QApplication.processEvents()
-    capture_window(w, w.viewer, evidence_dir / "scratchpad-released-approve.png")
+    assert not w.diff_list.isVisible() and pads.get("T-1") is None
+    assert not w.agent.has_scratchpad("T-1")
+    assert "sm.hole(10.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")
     w.close()
 
 
@@ -115,25 +115,30 @@ def test_reject_releases_the_scratchpad_and_the_main_agent_has_its_own(qtbot, sc
     w, tasks = scratch_task
     pads = w.controller.scratchpads
     w.show_scratchpad("T-1")
-    qtbot.waitUntil(shown_ready(w, "A"), timeout=60000)
+    qtbot.waitUntil(lambda: w.scratch is not None and w.diff is not None, timeout=60000)
     qtbot.waitUntil(lambda: not tasks.in_turn("T-1"), timeout=10000)
     w.task_action("reject", "T-1")
     qtbot.waitUntil(lambda: tasks.get("T-1")["status"] == "rejected", timeout=60000)
     qtbot.waitUntil(lambda: w.scratch is None and "T-1" not in w.agent.scratchpads, timeout=10000)
-    assert pads.get("T-1") is None and "T-1" not in w.agent.scratchpads
+    assert pads.get("T-1") is None and w.diff is None
     assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")
-    QApplication.processEvents()
-    capture_window(w, w.viewer, evidence_dir / "scratchpad-released-reject.png")
 
-    # the main agent's scratchpad: the project, kept until New chat
+    # the main agent's scratchpad: the project, no diff colours, its Show me's; kept until New chat
     w.agent.show_conversation("")
     run_turn(qtbot, w, "can you show how the bracket is held in the scratchpad?")
     qtbot.waitUntil(lambda: pads.get("main") is not None, timeout=10000)
     assert w.agent.scratch_button.isVisible()
-    click(w, "gusset:view/screws")  # the link in the main agent's reply opens its scratchpad there
-    qtbot.waitUntil(lambda: shown_ready(w, "project")() and bool(w.viewer.core.highlights), timeout=30000)
-    assert {r.split("/")[0] for r, _ in w.viewer.core.highlights} == {"screw_1", "screw_2"}
-    assert w.scratch_bar.label.text().count("the main agent") == 1
+    click(w, "gusset:view/screws")  # the pill in the main agent's reply opens its scratchpad there
+    qtbot.waitUntil(lambda: w.scratch is not None and shown_me(w, "view:screws")(), timeout=30000)
+    assert w.diff is None and w.controller.shown_source == "project"
+    assert set(w.viewer.core.show_me_state["keep"]) == {"screw_1", "screw_2"}
+    core = w.viewer.core
+    solid = {n: round(ais.Transparency(), 2) for n, ais in core.ais.items()
+             if core.context.IsDisplayed(ais) and ais.Transparency() < SHOW_ME_FADE - 1e-6}
+    assert set(solid) == {"screw_1", "screw_2"}, solid  # every other part see-through
+    assert "the main agent" in w.diff_bar.title.text()
+    QApplication.processEvents()
+    capture_window(w, w.viewer, evidence_dir / "scratchpad-main.png")
     w.agent._on_new_chat()
     qtbot.waitUntil(lambda: w.scratch is None and pads.get("main") is None, timeout=10000)
     assert not w.agent.scratch_button.isVisible()

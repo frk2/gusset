@@ -139,6 +139,8 @@ def test_part_proposal_thumbnails_fit_the_chat(qtbot, tmp_path, width):
         for fragment in block:
             fmt = fragment.fragment().charFormat()
             if fmt.isImageFormat() and fmt.isAnchor():
+                if fmt.toImageFormat().name().startswith("data:"):  # the option's Show me pill
+                    continue
                 assert 95 <= fmt.toImageFormat().width() <= 160
                 anchors.append(fmt.anchorHref())
         block = block.next()
@@ -325,10 +327,11 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     assert all(p["changes"][0]["why"] for p in calls[-1]["result"]["parts"])
 
     additions = review_buttons(w.agent)["taskdiff"]
-    assert additions.text() == "View additions"
+    assert additions.text() == "Scratchpad"  # an open task's additions, in its scratchpad
     additions.click()
-    assert w.diff["scope"] == "task" and w.diff["mode"] == "after"
-    assert "Additions" in w.diff_bar.title.text()
+    qtbot.waitUntil(lambda: w.diff is not None, timeout=60000)  # the scratchpad compares what the task staged
+    assert w.diff["scope"] == "task" and w.diff["mode"] == "after" and w.diff.get("scratch")
+    assert "additions · proposed" in w.diff_bar.title.text()
     assert all(btn.isHidden() for btn in w.diff_bar.mode_buttons.values())
     assert {b["part"] for b in w.diff["spec"]["bodies"]} == names
     assert all(not b["before"] and not b["added"] for b in w.diff["spec"]["bodies"])

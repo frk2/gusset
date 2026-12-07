@@ -238,6 +238,8 @@ def label(kind: str, d: dict[str, Any]) -> str:
 def tag_text(d: dict[str, Any]) -> str:
     """A dimension's whole tag: its value (``label``) over its name, so every dimension says which one it is."""
     value = label("dimension", d)
+    if not d.get("name"):  # a Show me's dimension the agent did not label: the value alone
+        return value
     return value if value == f"{d['name']} ?" else f"{value}\n{d['name']}"
 
 

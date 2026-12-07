@@ -84,7 +84,8 @@ GHOST_FASTENER = (0.42, 0.41, 0.38)
 GHOST_CHANGED = (0.95, 0.50, 0.08)  # new holes in a bridged part
 DIFF = CURRENT.diff  # a part diff: added and removed material, unexplained pins
 DIFF_MODES = ("overlay", "side", "before", "after")
-DIFF_CONTEXT = (0.70, 0.70, 0.70)  # the rest of the assembly around a part diff
+DIFF_CONTEXT = (0.70, 0.70, 0.70)
+SHOW_ME_FADE = 0.86  # how see-through Show me leaves the parts it is not about  # the rest of the assembly around a part diff
 DIFF_GAP = 0.25  # side by side: the gap between before and after, as a share of the part's width
 GLYPH_COLORS = {
     "rigid": (0.42, 0.41, 0.38),
@@ -191,6 +192,12 @@ def blend_cameras(start, end, t: float, out) -> None:
 def _glyph_joints(joints: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The solved joints whose axes and frames are drawn as glyphs."""
     return [j for j in joints if j.get("frame_a") and j.get("status") in ("ok", "loop_ok", "loop")]
+
+
+def _hex_color(value: str) -> Quantity_Color:
+    color = Quantity_Color()
+    Quantity_Color.ColorFromHex_s(value, color)
+    return color
 
 
 def _color(rgb) -> Quantity_Color:
@@ -324,6 +331,10 @@ class ViewerCore:
         # (``mark_at``), before any part: they are drawn over the parts.
         self.marks: list[str] = []
         self.mark_hover: str | None = None
+        # Show me (``show_me``): the measured dimensions it draws, and the presentations it faded with what they were
+        self.show_me_marks = Annotations(self.context, scale)
+        self.show_me_marks.references_visible = False
+        self.show_me_state: dict[str, Any] | None = None
         self.filters = {"body": True, "face": True, "edge": False}
         # The bodies' selection (what hover and picks find) is made after a scene shows, not with it: it builds a
         # sensitive copy of each face's triangles, ~0.06 s of a big model's first view. ``defer_selection`` (the
@@ -366,6 +377,7 @@ class ViewerCore:
         self.diff_focus_box = None  # the change shown alone (``focus``): what fit_diff frames
         self._diff_placed: list = []  # where each diff body's pins are
         self._diff_swapped: dict[str, tuple[Any, Any]] = {}  # instance -> the scene's own (item, presentation)
+        self.diff_owner: dict[int, str] = {}  # id(a diff presentation) -> the instance or part it shows (Show me)
 
     def _material(self, provenance: dict[str, Any]) -> Graphic3d_MaterialAspect:
         name = look.finish_name(provenance)
@@ -421,6 +433,11 @@ class ViewerCore:
     def set_items(self, items: list[SceneItem], fit: bool | list[str] = False) -> None:
         """Show ``items`` with the scene's joint glyphs, cosmetics and annotations, and redraw once. ``fit``: fit the
         view to everything (True) or to the named items."""
+        if self.show_me_state is not None:
+            self.show_me_state = None  # its presentations go with the scene
+            self.show_me_marks.clear()
+            if self.diff_spec is None:
+                self.diff_callouts.clear()
         self.clear_highlight(redraw=False)
         self._swap_out()  # a diff's builds in the scene's place: the scene's own again (set_diff swaps them back)
         # a body whose shape is the one shown (``scene.read_shape``: same bytes) keeps its presentation as it is:
@@ -506,8 +523,10 @@ class ViewerCore:
 
         ``bubbles`` (the app): the changes (``taskdiff.change_items``) are numbered bubbles instead of captions, and
         ``focus`` (a change's key) shows that change alone: its material, its instances tinted by kind, no bubbles;
-        ``fit_diff`` then frames it (``diff_focus_box``)."""
+        ``fit_diff`` then frames it (``diff_focus_box``), and its note is written on the model beside it."""
+        self.clear_show_me(redraw=False)
         self.diff_callouts.clear()
+        self.diff_owner = {}
         for ais in self.diff_ais:
             self.context.Remove(ais, False)
         self._swap_out()
@@ -627,6 +646,10 @@ class ViewerCore:
                         self.diff_callouts.add(None, {"label": it["label"], "bubble": it["kind"]}, points)
             else:
                 self.diff_focus_box = self._item_box(focus)
+                points = self._item_anchors(focus, limit=2)
+                if points and focus.get("text"):  # Show me on a change: its note on the model, as the list words it
+                    self.diff_callouts.add(None, {"label": focus["label"] if focus["label"] != "?" else "",
+                                                  "text": focus["text"]}, points)
         self.apply_filters()
         if redraw:
             self.redraw()
@@ -827,6 +850,8 @@ class ViewerCore:
         kind = spec.get("kind") or "part"
         main = "before" if mode == "before" else "after"
 
+        owner = slot or spec.get("instance") or part
+
         def body(key: str, where) -> None:
             if key == main and slot is not None and slot in self.items and slot not in self._diff_swapped:
                 ais = self._swap_in(slot, shapes[key], where, tint)
@@ -838,6 +863,7 @@ class ViewerCore:
                 self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
                 self.context.Deactivate(ais)  # not in the model: pickable only while marks are picked (pick_refs)
                 self.diff_ais.append(ais)
+                self.diff_owner[id(ais)] = owner
             self.diff_bodies.append((ais, shapes[key], where, key, part, kind))
 
         def change(key: str, where, transparency: float) -> None:
@@ -859,6 +885,7 @@ class ViewerCore:
                 ais.SetZLayer(Graphic3d_ZLayerId_Topmost)  # show a tiny repair even behind the part's surface
             self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
             self.diff_ais.append(ais)
+            self.diff_owner[id(ais)] = owner
             self.diff_changes.append((shapes[key], where))
 
         ghost = bool(spec.get("ghost"))  # a moved instance's old place: in the overlay only see-through red
@@ -1615,6 +1642,111 @@ class ViewerCore:
         self.highlights = []
         if redraw:
             self.redraw()
+
+    # ---------------------------------------------------------------- Show me
+    def lookup(self, name: str):
+        """An instance's (or a part's first instance's) shape and placement as shown (``showme_geometry``)."""
+        found = self.items_for(name)
+        if not found:
+            return None
+        item = found[0]
+        return item.shape, item.trsf()
+
+    def show_me(self, names: list[str] = (), refs: list[dict[str, Any]] = (), notes: list[dict[str, Any]] = (),
+                dimensions: list[dict[str, Any]] = (), point=None, size: float | None = None,
+                redraw: bool = True, color: str | None = None) -> dict[str, Any]:
+        """Show me: everything but ``names`` (instances, or parts: all their instances) and what ``refs``, ``notes``
+        and ``dimensions`` name turns see-through, keeping its own look (a whole part is never tinted); the faces and
+        edges in ``refs`` are drawn over everything in the Show me blue; each note ``{text, at}`` is a balloon with a
+        leader to its point, and each dimension (``showme_geometry.measure``) is measured on the shown geometry and
+        drawn. Returns ``box`` (what to frame: None when none of it is shown), ``measured`` and ``missing`` (what
+        could not be found). ``clear_show_me`` puts the look back."""
+        from OCP.gp import gp_Pnt
+
+        from ..showme_geometry import MeasureError, measure, point_of
+
+        self.clear_show_me(redraw=False)
+
+        named = list(names) + [r.get("component", "") for r in refs]
+        for n in notes:
+            if isinstance(n.get("at"), dict):
+                named.append(n["at"].get("component", ""))
+        for d in dimensions:
+            for end in ([d["of"]] if d.get("of") else d.get("between") or []):
+                if isinstance(end, dict):
+                    named.append(end.get("component", ""))
+        keep = {n for n in named if n}
+        keep_items = {i.name for n in keep for i in self.items_for(n)}
+
+        def kept(owner: str | None) -> bool:
+            if owner is None:
+                return True
+            item = self.items.get(owner)
+            return owner in keep or owner in keep_items or (item is not None and item.source in keep)
+
+        faded = []
+        candidates = [(name, ais) for name, ais in self.ais.items()]
+        candidates += [(self.diff_owner.get(id(ais)), ais) for ais in self.diff_ais if id(ais) in self.diff_owner]
+        for owner, ais in candidates:
+            if kept(owner) or not self.context.IsDisplayed(ais):
+                continue
+            was = float(ais.Transparency())
+            faded.append((ais, was))
+            self.context.SetTransparency(ais, max(was, SHOW_ME_FADE), False)
+        self.diff_callouts.clear()  # a diff's numbered bubbles make way for the Show me's own words
+        color = _hex_color(color or CURRENT.show)
+        for ref in refs:
+            if ref.get("topology") in ("face", "edge"):
+                for item in self.items_for(ref.get("component", "")):
+                    self._highlight_one(item, ref, color)
+        from OCP.Bnd import Bnd_Box
+
+        box = self.focus_box(list(names), [r for r in refs], point, size) or Bnd_Box()
+        missing: list[str] = []
+        for n in notes:
+            try:
+                p = point_of(n["at"], self.lookup)
+            except MeasureError as exc:
+                missing.append(str(exc))
+                continue
+            self.diff_callouts.add(None, {"label": "", "text": n["text"]}, [gp_Pnt(*p)])
+            box.Add(gp_Pnt(*p))
+        measured, drawn = [], []
+        for k, d in enumerate(dimensions):
+            try:
+                m = measure(d, self.lookup)
+            except MeasureError as exc:
+                missing.append(str(exc))
+                continue
+            measured.append(m)
+            drawn.append({"name": m["label"], "text": m["text"], "status": "ok",
+                          "kind": "diameter" if m["kind"] == "diameter" else "distance",
+                          "anchors": [("", m["a"]), ("", m["b"])], "key": k})
+            for p in (m["a"], m["b"]):
+                box.Add(gp_Pnt(*p))
+        marks = self.show_me_marks
+        marks.items = {n: self.items[n] for n in keep_items if n in self.items}
+        marks.data = {"dimensions": drawn}
+        marks.draw()
+        self.show_me_state = {"faded": faded, "keep": sorted(keep), "measured": measured, "missing": missing}
+        if redraw:
+            self.redraw()
+        return {"box": None if box.IsVoid() else box, "measured": measured, "missing": missing}
+
+    def clear_show_me(self, redraw: bool = True) -> bool:
+        """Put back what ``show_me`` changed; False when no Show me was on."""
+        state = self.show_me_state
+        if state is None:
+            return False
+        self.show_me_state = None
+        for ais, was in state["faded"]:
+            self.context.SetTransparency(ais, was, False)
+        self.clear_highlight(redraw=False)
+        self.show_me_marks.clear()
+        self.diff_callouts.clear()
+        if redraw:
+            self.redraw()
+        return True
 
     def fit_to(self, names: list[str], redraw: bool = True) -> None:
         """Fit the view around the named items (or all when none are given)."""

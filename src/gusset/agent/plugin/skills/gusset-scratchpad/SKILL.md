@@ -1,67 +1,69 @@
 ---
 name: gusset-scratchpad
-description: How a Gusset agent shows the user research, proposals, comparisons or anything else that fits nowhere else - its conversation's scratchpad, a 3D model in the viewport that links in its replies move the camera around. Use whenever you would otherwise describe options, a design idea, research findings or a comparison only in words, and before asking the user to choose between options.
+description: How a Gusset agent shows the user what it staged or found - its conversation's scratchpad (a task's staged changes shown as a diff in the viewport) and the Show me's that explain it with text and measured dimensions on the real geometry. Use whenever you would otherwise describe a change, an option, research findings or a comparison only in words, and before asking the user to choose.
 ---
 
 # The scratchpad
 
-Every agent conversation in Gusset has at most one **scratchpad**: a 3D model in Gusset's viewport, with the points
-of interest you define. `scratchpad(title, model, views, proposals)` writes it, and a new call replaces it. The
-scratchpad has no words of its own: **your reply is its explanation**, with links that move the camera (see "Your
-reply"). Your final reply of the turn explains it, even when you also start or propose a task.
-The user opens it with **Show scratchpad** in your conversation; it never opens by itself. A task's scratchpad is
-released when the user approves or rejects the task; the main agent's when it writes another or the user starts a
-new chat. The user decides from what they see, so show it in the model, don't only describe it.
+Every agent conversation in Gusset has one **scratchpad** in its viewport.
 
-## When
+- **A task agent's scratchpad is what it staged.** Gusset shows your task's staged model as a diff against the
+  project: **green** added, **red** removed, **orange** changed or moved, each change numbered in a list beside
+  the viewport. It updates as you stage with your ordinary tools (`new_part`, `edit_part`, `place`, `add_joint`...),
+  before you propose and after. Stage anything that helps you show an idea: a mock, a part that is not joined yet,
+  an option you want the user to see. Approve still holds the task to Gusset's rules, so tidy it before you
+  propose.
+- **The main agent's scratchpad shows the project as applied.** The main agent never stages: it points at things
+  for research or questions, and anything to change is a task.
 
-- Options for the user to choose between (two hole sizes, a rib or a flange, three makers' prices).
-- Research: what you found about a bought part, a maker or a load case, next to the part it is for.
-- A proposal you are not staging yet, or a change you want to explain before you stage it.
+`scratchpad(title, views)` gives it a title and your **Show me's**, and a new call replaces them. The user opens
+it with **Scratchpad** on the task card or **▣ Show scratchpad** in your conversation; it never opens by itself.
+Approve or Reject releases a task's; the main agent's goes when it writes another or the user starts a new chat.
 
-Don't use it for what has its own place: a staged change is the task card (`propose_task`), a part's DFM fixes are
-its part card (`show_part_options`), a bridge is `propose_bridge`.
+## Show me's
 
-## The model
+A Show me is a point of interest that explains one thing. Each one is a blue **Show me** pill in your conversation
+and in the scratchpad's list. A click glides the camera there, turns every part it does not name see-through (a
+staged change keeps its green, red or orange), draws the faces and edges it names on top of everything, and puts
+its notes and dimensions on the geometry until Esc. Never ask the user to look for something: give a Show me.
 
-Every scratchpad shows a model; pick the one it is about with `model`:
+```json
+{"id": "rib", "label": "Why a rib", "text": "The 3 mm rib cuts the plate's deflection 4x for +38 g.",
+ "parts": ["bracket"],
+ "refs": [{"component": "bracket", "topology": "face", "index": 14}],
+ "notes": [{"text": "Welded along this face (6 mm fillet)", "at": {"component": "bracket", "topology": "face", "index": 14}}],
+ "dimensions": [{"between": [{"component": "bracket", "topology": "face", "index": 3},
+                             {"component": "bracket", "topology": "face", "index": 9}], "label": "rib height"},
+                {"of": {"component": "bracket", "topology": "edge", "index": 22}}],
+ "direction": "iso"}
+```
 
-- `"staged"`: your task's staged model (a task agent's default); `"project"`: the project as applied (the main
-  agent's default).
-- `{"diff": "<part>"}` or `{"diff": "T-n"}`: a part's diff, or a proposed task's whole diff.
-- A **proposal's id**. A proposal is `{id, label, calls: [{tool, args}]}`: the tool calls that would make it
-  (`new_part`, `edit_part`, `set_maker`, `set_material`, `add_component`, `place`, `add_joint`, `edit_joint`,
-  `set_joint_value`, `fasten`, `remove`), each with that tool's own arguments (`edit_part`: `name` with `code`, or
-  `find` and `replace`). Gusset runs them on a scratch copy of your model, never on the project or
-  your task, and checks it as Approve would: each part it adds or changes is a made part with a process, maker and
-  material (`PART = made(by=..., process=...(material=...))`) that builds without new DFM or assembly errors, and
-  each part or component it adds is in the assembly and joined (a rigid joint says how it is held). Mocks are not
-  proposals. A call that fails or a broken rule fails the whole `scratchpad` call with the reason: fix it and call
-  again. Up to 4 proposals; the result gives each one's parts (process, maker, material, mass, DFM) and joins.
-  Try uncertain code with `try_part` first.
-
-When the user picks a proposal, stage the same calls in your task (the main agent: `start_task` with them in the
-brief) and propose it as usual.
-
-## Views
-
-Define points of interest in `views`: one for each place you talk about, such as where each option goes. The card
-in your conversation lists them, and clicking one glides the camera there and highlights it.
-
-- `{id, label, parts: [...]}`: parts, components or assembly instances; or `refs: [{component, topology:
-  face|edge|body, index}]` (as `get_selection` gives them); or `point: [x, y, z]` with `size` (mm, world
-  coordinates).
+- What it is about: `parts` (parts, components or assembly instances), `refs` (`{component, topology:
+  face|edge|body, index}`, as `get_selection` gives them), or `point: [x, y, z]` with `size` (mm, world
+  coordinates). Everything a note or dimension names stays solid too.
+- `text`: one or two sentences, shown in the list when the Show me is open.
+- `notes`: up to 6 `{text, at}` balloons with a leader to `at` (a ref or a point). Short: a few words each.
+- `dimensions`: up to 6. **Gusset measures every one; you never write the number.** `{"between": [a, b]}` is the
+  shortest distance between two refs or points; `{"of": ref}` is a circular edge's or a cylinder's diameter, or a
+  straight edge's length. Add a `label` ("clearance", "rib height") when it helps. The result gives each
+  measured value: use those numbers in your reply.
 - `direction`: `iso`, `front`, `back`, `top`, `bottom`, `left`, `right` or `[dx, dy, dz]` toward the eye.
-- `model`: the model the view is in (a proposal's id, `staged` or `project`); the link switches to it first.
-- `highlight: false` moves the camera without highlighting.
+- Up to 24 Show me's. A ref that is not in the model, or a dimension Gusset cannot measure, fails the call with
+  the reason: fix it and call again.
+
+The staged changes in the list are Show me's of their own: each one frames its change and writes its note (your
+`propose_task` note, else Gusset's measurement) beside it. Add your own for the why: the load path, a clearance,
+the option you did not pick.
+
+## Options
+
+To compare options, stage the one you recommend and explain the others with Show me's and the numbers that
+decide (`try_part` checks an option's code without staging it). When the user picks another, stage that instead.
+A part's DFM fixes are its part card (`show_part_options`), a bridge is `propose_bridge`.
 
 ## Your reply
 
-In your final reply of the turn, explain it briefly, as a reviewer's note: what each option is, the numbers that decide
-it, what you recommend and why. Use Gusset's measured numbers (the proposals' results, `dfm`, `regen`,
-`maker_quote`, `bridge_context`), never "see the results", and say which are estimates. A small Markdown table is
-fine for a comparison.
-
-**Link the model** in your text: `[the bend line](gusset:view/<id>)` moves the camera to a view, and
-`[option B](gusset:model/<id>)` shows a model (`staged`, `project` or a proposal's id). The link opens the
-scratchpad if it is closed. Every link must name a view or model you defined.
+In your final reply of the turn, explain the scratchpad briefly, as a reviewer's note: what you staged, the
+numbers that decide it (Gusset's measured ones: the dimensions above, `dfm`, `regen`, `maker_quote`,
+`bridge_context`; say which are estimates), what you recommend and why. Link each Show me where you talk about it:
+`[why a rib](gusset:view/rib)` shows as a pill. Every link must name a Show me you defined.

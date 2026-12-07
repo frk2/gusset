@@ -206,7 +206,7 @@ def test_tool_calls_share_a_live_count_and_one_disclosure(qtbot, tmp_path, evide
     assert "✗ joint_frames(component='<unknown>')" in transcript()
     assert "No instance named <unknown>." in transcript()
     assert "I’ll check the mounting frames next." in transcript()
-    assert set(review_buttons(panel)) == {"preview"}
+    assert set(review_buttons(panel)) == {"preview", "taskdiff"}  # its scratchpad, while the agent works
     assert transcript().lstrip().startswith("T-1 · Check mounting clearance")  # the card opens the conversation
 
     panel.on_event(AgentEvent("tool_result", "No DFM findings.", {"id": "a"}), "T-1")
@@ -399,7 +399,7 @@ def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
     browser.show()
     qtbot.waitExposed(browser)
     actions = [("approve", "Approve"), ("reject", "Reject"),
-               ("taskdiff", "Diff"), ("preview", "Preview")]
+               ("taskdiff", "Scratchpad"), ("preview", "Preview")]
     browser.set_report_html("<p>Earlier chat</p>" * 20 + "<p>" + browser.review_buttons("T-1", actions) + "</p>")
     bar = browser.verticalScrollBar()
     bar.setValue(bar.maximum())

@@ -224,10 +224,11 @@ def test_select_and_hover_datums_dimensions_and_joints(qtbot, tmp_path, evidence
         qtbot.waitUntil(lambda: bool(chips()), timeout=5000)
         assert label in chips()[0]
         qtbot.waitUntil(chip_shown, timeout=5000)
-        if key.startswith("joint:"):
-            assert core.annotations.picked == [] and {r for r, _ in core.highlights} == {"swingarm/body", "axle/body"}
+        if key.startswith("joint:"):  # Show me its two components; the joint stays selected
+            assert core.annotations.picked == [] and w.showing_me is not None
+            assert core.show_me_state["keep"] == ["axle", "swingarm"]
         else:
-            assert core.annotations.picked == [key] and not core.highlights  # the joint's highlight went
+            assert core.annotations.picked == [key] and w.showing_me is None  # the joint's Show me went
         qtbot.wait(500)  # the message box grows to take the chip with a short transition: the picture shows it done
         capture_window(w, w.viewer, evidence_dir / f"select-tree-{key.split(':')[0]}.png")
     ref = w.controller.selection[0]

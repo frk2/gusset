@@ -393,7 +393,7 @@ class AssemblyToolsMixin:
         joints = []
         for j in asm["joints"]:
             joints.append({k: j[k] for k in ("name", "type", "dof", "values", "limits", "status", "join",
-                                             "join_exempt", "join_error") if k in j}
+                                             "join_exempt", "join_error", "join_warning") if k in j}
                           | {"a": j["a"].get("label"), "b": j["b"].get("label"),
                              **({"error": j["error"]} if j.get("error") else {}),
                              **({"loop": j["loop"]} if j.get("loop") else {})})

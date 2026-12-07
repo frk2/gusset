@@ -13,6 +13,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QLabel, QStyle, QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem, QWidget
 
 from .scene import TAG_COLORS, tag_group
+from .showme import PILL_ROW, SHOW_ME_COLUMN, add_show_me
 from .theme import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, ERROR, MUTE, OK, WARN
 from .turns import next_turn
 
@@ -508,10 +509,10 @@ class ModelTree(QTreeWidget):
     def _set_joints(self, joints: list[dict[str, Any]]) -> None:
         for j in joints:
             kind = "FASTEN" if j.get("fasten") else JOINT_LABELS.get(j["type"], j["type"].upper())
-            join, join_error = j.get("join"), j.get("join_error")
+            join, join_error, join_warning = j.get("join"), j.get("join_error"), j.get("join_warning")
             if j["type"] == "rigid" and not j.get("fasten"):
                 kind += f" · {join['kind'].upper()}" if join else " · NOT HELD" if join_error else ""
-            color = ERROR_COLOR if join_error else ACCENT if j.get("dof") else MUTE
+            color = ERROR_COLOR if join_error else WARN if join_warning else ACCENT if j.get("dof") else MUTE
             head = (f'<b>{html.escape(j["name"])}</b>&nbsp;&nbsp;<span style="color:{color}; font-size:10px; '
                     f'font-weight:700; letter-spacing:1px">{kind}</span>')
             if j.get("dof"):
@@ -521,6 +522,8 @@ class ModelTree(QTreeWidget):
                 tail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape((j.get("error") or "error")[:60])}</span>'
             elif join_error:
                 tail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape(join_error[:90])}</span>'
+            elif join_warning:
+                tail = f'<span style="color:{WARN}">⚠ {html.escape(join_warning[:90])}</span>'
             else:
                 note = {"loop": " · ✗ loop mismatch", "loop_ok": " · closes a loop", "unreached": " · not grounded"}
                 tail = (f'<span style="color:{MUTE}">{html.escape(joint_sides_text(j))} · '
@@ -530,6 +533,8 @@ class ModelTree(QTreeWidget):
                 tip += f"\n{j['join_label']}"
             if join_error:
                 tip += f"\n✗ {join_error}"
+            elif join_warning:
+                tip += f"\n⚠ {join_warning}"
             self.joint_rows[j["name"]], self.joint_labels[j["name"]] = self._add_row(
                 self.joints_root, j["name"], "joint", f"{head}<br>{tail}", tip)
         self.joints_root.setText(0, f"JOINTS  ({len(joints)})")
@@ -714,8 +719,8 @@ class DfmPanel(QWidget):
         layout.addWidget(self.header)
         self.findings = QTreeWidget()
         self.findings.setObjectName("dfmFindings")
-        self.findings.setColumnCount(3)
-        self.findings.setHeaderLabels(["Rule", "Result", "Measured / limit"])
+        self.findings.setColumnCount(4)
+        self.findings.setHeaderLabels([*["Rule", "Result", "Measured / limit"], ""])
         self.findings.setRootIsDecorated(False)
         self.findings.setUniformRowHeights(True)
         self.findings.setAlternatingRowColors(False)
@@ -725,6 +730,8 @@ class DfmPanel(QWidget):
 
         self.findings.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.findings.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.findings.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.findings.setColumnWidth(3, SHOW_ME_COLUMN)
         self.findings.itemClicked.connect(self._on_clicked)
         self.findings.itemActivated.connect(self._on_clicked)
         layout.addWidget(self.findings, 1)
@@ -809,7 +816,10 @@ class DfmPanel(QWidget):
             row.setToolTip(1, f"{f.get('title', '')}: {f['message']}" + (f"\n{refs} face(s)/edge(s): click to show"
                                                                           if refs else ""))
             row.setData(0, Qt.ItemDataRole.UserRole, len(self.rows))
+            row.setSizeHint(3, PILL_ROW)  # every row as tall as a pill: the table's rows are one height
             self.findings.addTopLevelItem(row)
+            if refs:
+                add_show_me(self.findings, row, lambda f=f: self.findingActivated.emit(f))
             self.rows.append(f)
         if item.get("ok") and prov.get("process"):
             from ..processes.rules import rules_for

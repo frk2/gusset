@@ -56,36 +56,44 @@ def test_check_cases(case_project, kernel, evidence_dir):
 
 
 RIGID_JOIN = [
-    # (join code, the message it fires with, or None when it holds)
-    ('welded(edge("block", 24, type="line", center=(0, -5, 0)))', None),
-    ('welded(edge("block", 8, type="line", center=(0, -5, 10)))', "strays 10.00 mm from plate"),
-    ('welded(edge("block", 10, type="line", center=(-7, -5, 5)))', "strays 10.00 mm from plate"),
-    ("pressed()", "neither plate nor block is a press-in part"),
-    ('clamped("block")', "clamp block is one of the two clamped components"),
-    ('clamped("ghost")', "clamp ghost is not a component of the assembly"),
-    ('clamped("spare")', "clamp spare is not joined to the assembly"),
-    ("clamped()", "is clamped but names no clamp"),
-    ('fastened("spare")', "screw spare is not fastened into a hole"),
-    ("fastened()", "is fastened but names no screws"),
+    # (join code, the message it fires with, or None when it holds, and its severity)
+    ('welded(edge("block", 24, type="line", center=(0, -5, 0)))', None, None),
+    # a weld's fit-up (the edge strays from the other part) is a warning: the weld still holds the joint
+    ('welded(edge("block", 8, type="line", center=(0, -5, 10)))', "strays 10.00 mm from plate", "warning"),
+    ('welded(edge("block", 10, type="line", center=(-7, -5, 5)))', "strays 10.00 mm from plate", "warning"),
+    ("pressed()", "neither plate nor block is a press-in part", "error"),
+    ('clamped("block")', "clamp block is one of the two clamped components", "error"),
+    ('clamped("ghost")', "clamp ghost is not a component of the assembly", "error"),
+    ('clamped("spare")', "clamp spare is not joined to the assembly", "error"),
+    ("clamped()", "is clamped but names no clamp", "error"),
+    ('fastened("spare")', "screw spare is not fastened into a hole", "error"),
+    ("fastened()", "is fastened but names no screws", "error"),
 ]
 
 
 def test_rigid_join_holds_up(case_project, kernel):
     """Each join's own test: a weld edge that does not lie along the other part, a press fit
     without a press-in part, a clamp that is a side, missing or floating, screws that are not there."""
-    for join, message in RIGID_JOIN:
+    for join, message, severity in RIGID_JOIN:
         body = ('ASSEMBLY.add("block", "stop_block")\nASSEMBLY.add("spare", "stop_block", at=(80, 0, 0))\n'
                 f'ASSEMBLY.rigid("seat", frame("plate", "block_seat"), origin("block"), join={join})\n')
         (case_project / "assembly.py").write_text(HEAD + body, encoding="utf-8")
         asm = kernel.build(case_project, parts=[], components=False)["assembly"]
         assert asm["ok"], asm.get("error")
-        hits = [f["message"] for f in _fired(asm, "assembly.rigid_join")]
+        fired = _fired(asm, "assembly.rigid_join")
+        hits = [f["message"] for f in fired]
         seat = next(j for j in asm["joints"] if j["name"] == "seat")
         if message is None:
             assert hits == [] and seat["join_ok"], (join, hits)
+            continue
+        assert len(hits) == 1 and message in hits[0] and fired[0]["severity"] == severity, (join, fired)
+        if severity == "error":
+            assert not seat["join_ok"] and message in seat["join_error"] and "join_warning" not in seat
         else:
-            assert len(hits) == 1 and message in hits[0], (join, hits)
-            assert not seat["join_ok"] and message in seat["join_error"]
+            assert seat["join_ok"] and message in seat["join_warning"] and "join_error" not in seat
+            assert fired[0]["measured"] == 10.0 and fired[0]["unit"] == "mm"
+            assert [r["id"] for r in fired[0]["refs"]] == [f"block/edge/{seat['join']['edge']['index']}"]
+            assert asm["summary"]["errors"] == 0, asm["findings"]
     # a mock part, or hardware on a side, needs no join
     (case_project / "assembly.py").write_text(
         HEAD + 'ASSEMBLY.add("sensor", "sensor_mock")\n'

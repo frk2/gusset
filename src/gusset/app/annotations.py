@@ -56,6 +56,8 @@ log = logging.getLogger(__name__)
 
 COLORS = CURRENT.annotation
 GLYPHS = "∥⊥◎≡⌀≠±°"  # what the tags write beyond plain Latin
+EMPTY_SCENE = 200.0  # mm: the scene's size with no part (an empty project), so the primary planes are 25 mm half size
+ORIGIN_ARM = 0.18  # the origin's cross, each arm a share of a primary plane's half size
 _font: str | None = None
 
 
@@ -291,7 +293,17 @@ class Annotations:
 
     # -------------------------------------------------------------- drawing
     def _scene_size(self) -> float:
-        return max(_diag(self._boxes(self.items)), 1.0)
+        """The model's size (its diagonal), what datums, references and the primary planes are drawn to. With no
+        part (an empty project), what the reference geometry spans from the origin, never under ``EMPTY_SCENE``: the
+        primary planes, the origin and a first point show at a size to work at."""
+        box = self._boxes(self.items)
+        if not box.IsVoid():
+            return max(_diag(box), 1.0)
+        pts = [[0.0, 0.0, 0.0]]
+        for r in self.data.get("references") or []:
+            pts += [p for p in [r.get("origin"), *(r.get("ends") or [])] if p]
+        span = max((math.dist(p, q) for p in pts for q in pts), default=0.0)
+        return max(span, EMPTY_SCENE)
 
     def _show(self, ais, *, wire: bool = True, instance: str | None = None) -> None:
         # lines on the topmost layer (over the parts); tags above them on the OSD layer, so no line crosses a value
@@ -689,7 +701,8 @@ class Annotations:
 
     def _primary(self, h: float) -> None:
         """The primary planes at the origin: a faint square each, behind the parts (depth-tested, not on top), with
-        a small dim name."""
+        a small dim name; and the origin, a small cross where they meet with its name (the Dimension tool picks it,
+        ``ref:origin``)."""
         from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
         from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit
 
@@ -723,3 +736,25 @@ class Annotations:
             self.context.Deactivate(name)
             self.ais.append(name)
             self.drawn["primary"].append(on)
+        self._origin(h)
+
+    def _origin(self, h: float) -> None:
+        """The origin: a cross along X, Y and Z over everything (it is under the planes' faces), in the primary
+        planes' colour and a little stronger, its name beside it."""
+        from ..assembly.references import AXES, ORIGIN
+
+        arm = ORIGIN_ARM * h
+        o = [0.0, 0.0, 0.0]
+        edges = [_segment(_mul(d, -arm), _mul(d, arm)) for d in AXES.values()]
+        self._lines(edges, COLORS["primary_text"], DATUM_WIDTH)
+        name = AIS_TextLabel()
+        name.SetText(TCollection_ExtendedString("Origin", True))
+        name.SetPosition(_pnt(_add(o, _mul(_unit([1.0, -1.0, -1.0]), 1.4 * arm))))
+        name.SetHeight(max(10.0, 11.0 * self.scale))
+        name.SetFont(label_font())
+        name.SetColor(_color(COLORS["primary_text"]))
+        name.SetZLayer(Graphic3d_ZLayerId_TopOSD)
+        self.context.Display(name, 0, -1, False)
+        self.context.Deactivate(name)
+        self.ais.append(name)
+        self.drawn["primary"].append(ORIGIN)

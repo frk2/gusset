@@ -45,6 +45,7 @@ from ..agent.prompt import (
     task_note,
 )
 from ..assembly import joins, pose
+from ..assembly.references import BUILTIN
 from ..assembly.suggest import suggest
 from ..history import HistoryError
 from ..project import PROJECT_FILE
@@ -725,13 +726,15 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------- dimensions by hand
     def set_dimension_tool(self, on: bool) -> None:
         """The Dimension tool: the user picks what to dimension or constrain. Adding one is direct, one undoable
-        step (a dimension never changes geometry); only a driving dimension's new value goes to the agent."""
-        if on and not (self.assembly and self.assembly.get("ok")):
+        step (a dimension never changes geometry); only a driving dimension's new value goes to the agent. It needs
+        no part: in an empty project it dimensions the reference geometry (the origin, the primary planes and the
+        user's own points, axes, planes and lines)."""
+        refused = self._annotation_refusal("Dimensions") if on else None
+        if refused:
             self.act_dimension.blockSignals(True)
             self.act_dimension.setChecked(False)
             self.act_dimension.blockSignals(False)
-            self.statusBar().showMessage("Dimensions are between components of the assembly: add a part to it first",
-                                         8000)
+            self.statusBar().showMessage(refused, 8000)
             return
         if on:
             self.set_reference_tool(None)
@@ -747,12 +750,13 @@ class MainWindow(QMainWindow):
 
     def set_measure_tool(self, on: bool) -> None:
         """The Measure tool: the Dimension tool's picks, and what they measure in the Measure bar and the viewport.
-        It saves nothing, so it needs no assembly: it measures whatever the viewport shows."""
-        if on and (self.viewer.core is None or not self.viewer.core.items):
+        It saves nothing, so it needs no assembly: it measures whatever the viewport shows, also only the reference
+        geometry of an empty project."""
+        if on and (self.viewer.core is None or self.controller.service is None):
             self.act_measure.blockSignals(True)
             self.act_measure.setChecked(False)
             self.act_measure.blockSignals(False)
-            self.statusBar().showMessage("Nothing to measure: open a project with a part first", 8000)
+            self.statusBar().showMessage("Nothing to measure: open or start a project first", 8000)
             return
         if on:
             if self.act_dimension.isChecked():
@@ -794,7 +798,7 @@ class MainWindow(QMainWindow):
         ann = asm.get("annotations") or {}
         return ({i["name"] for i in asm.get("instances", [])} | {j["name"] for j in asm.get("joints", [])}
                 | {d["name"] for d in ann.get("dimensions") or []} | {c["name"] for c in ann.get("constraints") or []}
-                | {r["name"] for r in ann.get("references") or []} | {"top", "front", "right"})
+                | {r["name"] for r in ann.get("references") or []} | set(BUILTIN))
 
     def _on_dimension_pick(self, target: dict[str, Any]) -> None:
         from .dimension_tool import fmt, offer, tolerances
@@ -1036,8 +1040,9 @@ class MainWindow(QMainWindow):
         actions = getattr(self, "reference_actions", {})
         if kind is None and toggled is not None and toggled != self.reference_kind:
             return  # another tool's action unchecked as this one turned on
-        if kind is not None and not (self.assembly and self.assembly.get("ok")):
-            self.statusBar().showMessage("Reference geometry belongs to the assembly: add a part to it first", 8000)
+        refused = self._annotation_refusal("Reference geometry") if kind is not None else None
+        if refused:
+            self.statusBar().showMessage(refused, 8000)
             kind = None
         was, self.reference_kind = getattr(self, "reference_kind", None), kind
         for k, act in actions.items():
@@ -1060,6 +1065,17 @@ class MainWindow(QMainWindow):
             self.reference_bar.hide()
         if kind != was and (self.viewer.core is not None or kind is not None):  # off when off keeps the selection
             self.viewer.set_reference_mode(kind)
+
+    def _annotation_refusal(self, what: str) -> str | None:
+        """Why the Dimension, Point, Axis, Plane or Line tool cannot start, or None. A project with no part (no
+        assembly.py yet) can: the first one added creates assembly.py. Only an assembly.py that does not run stops
+        them, since every addition re-solves it."""
+        if self.controller.service is None:
+            return f"{what}: open or start a project first"
+        asm = self.assembly
+        if asm and not asm.get("ok"):
+            return f"{what}: assembly.py does not run; fix it first ({(asm.get('error') or '').splitlines()[0][:80]})"
+        return None
 
     def _on_reference_pick(self, spec: dict[str, Any]) -> None:
         """A primary plane picked (or a new position on it): the bar shows its values; the viewport previews it."""

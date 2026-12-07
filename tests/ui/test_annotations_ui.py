@@ -50,7 +50,7 @@ def test_annotations_in_the_window(qtbot, tmp_path, evidence_dir):
     w.annotations_button.click()
     assert core.annotations.drawn["datums"] and core.annotations.drawn["dimensions"]
     # Reference hides the datums and the primary planes, remembered
-    assert sorted(core.annotations.drawn["primary"]) == ["front", "right", "top"]
+    assert sorted(core.annotations.drawn["primary"]) == ["front", "origin", "right", "top"]
     w.references_button.click()
     assert not core.annotations.datum_ais and not core.annotations.drawn["primary"]
     assert core.annotations.drawn["dimensions"]

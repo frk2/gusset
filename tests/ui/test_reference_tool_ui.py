@@ -104,8 +104,8 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     qtbot.wait(200)
     ann, tool = core.annotations, core.reftool
 
-    # the primary planes are drawn at the origin, small beside the model
-    assert sorted(ann.drawn["primary"]) == ["front", "right", "top"]
+    # the primary planes are drawn at the origin, small beside the model, and the origin where they meet
+    assert sorted(ann.drawn["primary"]) == ["front", "origin", "right", "top"]
     h = ann.primary_half
     assert 10 <= h < ann._scene_size() / 4
     # Point, Axis, Plane and Line on the main toolbar, after Undo and Redo

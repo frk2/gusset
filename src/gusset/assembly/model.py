@@ -267,8 +267,8 @@ def origin(component: Any) -> Ref:
 
 
 def reference(name: str, at: str | None = None) -> Ref:
-    """A point, axis, plane or line of the assembly itself (``ASSEMBLY.point/axis/plane/line``), or a primary plane:
-    ``"top"`` (XY), ``"front"`` (XZ) or ``"right"`` (YZ). ``at`` picks a point of a line: ``"start"``, ``"mid"`` or
+    """A point, axis, plane or line of the assembly itself (``ASSEMBLY.point/axis/plane/line``), a primary plane:
+    ``"top"`` (XY), ``"front"`` (XZ) or ``"right"`` (YZ), or ``"origin"``, the point where they meet. ``at`` picks a point of a line: ``"start"``, ``"mid"`` or
     ``"end"``. For dimensions and constraints; joints connect components only."""
     from .references import ENDS
 
@@ -721,11 +721,12 @@ class Assembly:
         return self._reference(name, "line", on, near=near, offset=offset)
 
     def _reference(self, name: str, kind: str, on: Any, **kw: Any) -> Reference:
-        from .references import PRIMARY, GeometryError, check
+        from .references import BUILTIN, GeometryError, check
 
         self._check_name(name, kind)
-        if name in PRIMARY:
-            raise AssemblyError(f"{kind}({name!r}): {name!r} is a primary plane's name; choose another")
+        if name in BUILTIN:
+            raise AssemblyError(f"{kind}({name!r}): {name!r} is a built-in reference's name (the primary planes and "
+                                "the origin); choose another")
         self._free(name, kind)
         try:
             a = check(kind, on, **kw)

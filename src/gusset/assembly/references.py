@@ -3,7 +3,10 @@ floating. Pure Python.
 
 The three **primary planes** are the assembly's (world) planes through the origin, Z up: **Top** (XY, normal +Z),
 **Front** (XZ, normal -Y: the front view looks along +Y) and **Right** (YZ, normal +X). Each has two in-plane axes,
-``u`` and ``v`` (Top: X and Y; Front: X and Z; Right: Y and Z), so a point on it is ``(u, v)``.
+``u`` and ``v`` (Top: X and Y; Front: X and Z; Right: Y and Z), so a point on it is ``(u, v)``. The **origin** is
+the assembly's point where the three meet (``reference("origin")``, ``"ref:origin"``): fixed, like the planes. The
+primary planes and the origin are built in: every project has them, also one with no part yet (decided with Faraz on
+2026-12-07: references and dimensions start in an empty project).
 
 A reference is placed on one of them (``ASSEMBLY.point/axis/plane/line`` in assembly.py, the toolbar's Point, Axis,
 Plane and Line in the app). The plane holds it; what the plane leaves free floats (decided with Faraz on
@@ -35,6 +38,8 @@ PRIMARY: dict[str, dict[str, Any]] = {
     "front": {"label": "Front", "plane": "XZ", "u": "x", "v": "z", "n": (0.0, -1.0, 0.0)},
     "right": {"label": "Right", "plane": "YZ", "u": "y", "v": "z", "n": (1.0, 0.0, 0.0)},
 }
+ORIGIN = "origin"  # the built-in point at (0, 0, 0), where the primary planes meet
+BUILTIN = (*PRIMARY, ORIGIN)  # names every assembly has: no reference of its own may use one
 DEFAULT_LINE = ((0.0, 0.0), (50.0, 0.0))
 
 
@@ -215,11 +220,20 @@ def end_point(fr: dict[str, Any], at: str) -> list[float]:
 
 
 def primary_frame(on: str) -> dict[str, Any]:
+    """A built-in reference in world coordinates: a primary plane through the origin, or the origin itself (a point,
+    its ``z`` up and ``x`` along X)."""
+    if on == ORIGIN:
+        return {"kind": "point", "origin": [0.0, 0.0, 0.0], "z": [0.0, 0.0, 1.0], "x": [1.0, 0.0, 0.0]}
     return place(check("plane", on, 0.0))
 
 
+def builtin_name(name: str) -> str:
+    """A built-in reference's name in words: ``Top plane``, ``Origin``."""
+    return "Origin" if name == ORIGIN else f"{PRIMARY[name]['label']} plane"
+
+
 def label(name: str, at: str | None = None) -> str:
-    """How a reference is named in words: a primary plane by its label (``Top plane``), else its name (and the end
-    of a line: ``line_1 start``)."""
-    base = f"{PRIMARY[name]['label']} plane" if name in PRIMARY else name
+    """How a reference is named in words: a primary plane by its label (``Top plane``), the origin as ``Origin``,
+    else its name (and the end of a line: ``line_1 start``)."""
+    base = builtin_name(name) if name in BUILTIN else name
     return f"{base} {at}" if at else base

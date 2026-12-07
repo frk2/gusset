@@ -540,8 +540,9 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         Right: y, z); a plane its offset (or [offset, tilt] with about); a line its two ends [[u, v], [u, v]]. An axis
         is square to the plane (along "normal") or lies in it (along one of its axes); a plane is parallel to it, or
         tilts about one of its axes (about). It never changes a part; add_dimension and add_constraint measure to it
-        as "ref:<name>" ("ref:top" a primary plane; a line's ends "ref:<name>/start", "/mid", "/end"; a dimension on
-        a line alone is its length). The same name replaces it; remove(name) deletes it and what measures to it."""
+        as "ref:<name>" ("ref:top" a primary plane, "ref:origin" the origin; a line's ends "ref:<name>/start", "/mid",
+        "/end"; a dimension on a line alone is its length). The same name replaces it; remove(name) deletes it and what
+        measures to it. It needs no part: in a project with none it creates assembly.py."""
         return call("add_reference", name=name, kind=kind, on=on, near=near, along=along, about=about)
 
     @server.tool(structured_output=True)

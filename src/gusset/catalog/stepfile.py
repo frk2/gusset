@@ -131,6 +131,7 @@ def load_step(path: str | Path, cache_dir: Path | None = None) -> tuple[Any, dic
     if cache_dir is not None:
         write_brep(shape, brep)
         meta.write_text(json.dumps(info), encoding="utf-8")
+        shape = read_brep(brep)  # as later builds read it: the same BREP and content hash (kernel/diskcache.py)
     info["cached"] = False
     return shape, info
 

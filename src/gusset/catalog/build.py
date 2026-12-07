@@ -116,4 +116,7 @@ def build(lib: LibrarySpec, cache_dir: Path | None = None) -> dict[str, Any]:
         write_brep(shape, path)
         meta.write_text(json.dumps({"generator": lib.generator, "size": lib.size, "params": lib.params,
                                     "frames": frames, "threads": threads}, default=str), encoding="utf-8")
+        # the shape as every later build reads it (a text BREP does not keep every bit of a coordinate): the same
+        # shape, so the same BREP and content hash, on the build that fills the cache (kernel/diskcache.py)
+        shape = read_brep(path)
     return {"shape": shape, "frames": frames, "threads": threads, "cached": False}

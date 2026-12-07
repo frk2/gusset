@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any
 
 from OCP.Bnd import Bnd_Box
@@ -30,7 +31,7 @@ from ..topology import edge_signature, face_signature
 from . import joins as joins_data
 from . import pose
 from .frames import TOPABS, FrameError, find, make_frame, ref_frame, seat_frame, signature
-from .interference import INTERFERENCE_MIN, VOLUME_PRECISION, PairResults
+from .interference import INTERFERENCE_MIN, VOLUME_PRECISION, PairResults, PairStore
 from .model import JOINT_TYPES, Assembly, Joint, Ref
 
 MAX_REFS = 8
@@ -368,7 +369,9 @@ def fmt_value(joint_type: str, values: dict[str, float]) -> str:
 
 
 def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
-          overrides: dict[str, dict[str, float]] | None = None) -> dict[str, Any]:
+          overrides: dict[str, dict[str, float]] | None = None, cache_dir: Path | None = None) -> dict[str, Any]:
+    """Place, check and sweep the assembly. With ``cache_dir`` (the project's cache folder), the interference
+    checks also keep their results on disk for sources whose build records a BREP content hash."""
     t0 = time.perf_counter()
     findings: list[dict[str, Any]] = []
     overrides = overrides or {}
@@ -604,7 +607,9 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
     interfering: set[tuple[str, str]] = set()
     engaged: dict[str, set[str]] = {}  # screw -> the components its thread engages
     t1 = time.perf_counter()
-    pairs = PairResults(shapes.values())
+    contents = {n: (sources[asm.instances[n].source].item or {}).get("brep_hash") for n in shapes}
+    pairs = PairResults([(shapes[n], contents[n]) for n in shapes],
+                        store=PairStore(cache_dir) if cache_dir is not None else None)
     located = {n: _located(shapes[n], placements[n]) for n in placements if n in shapes}
     boxes = {n: _bbox(s) for n, s in located.items()}
     names = sorted(located)
@@ -718,6 +723,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                     joint=jd["name"], measured=round(rec["volume"], 3), limit=0, unit="mm³",
                     components=[rec["moving"], rec["static"]], value=rec["at"],
                     values=rec["values"], refs=rec["refs"]))
+    pairs.save()
     from .annotations import measure
 
     annotations, more = measure(asm, sources, placements)

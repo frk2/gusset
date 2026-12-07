@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QSplitter,
+    QTabBar,
     QTabWidget,
     QToolBar,
     QToolButton,
@@ -66,7 +67,7 @@ from .panels import DfmPanel, ModelTree
 from .scene import flat_variant, loose_names
 from .settings import SETTING_QUICK, SETTING_READY, app_settings
 from .task_panel import TasksPanel, task_parts
-from .theme import CURRENT, MUTE, SETTING_DARK, Theme, qss
+from .theme import CURRENT, ERROR, MUTE, ON_ACCENT, SETTING_DARK, Theme, qss
 from .turns import next_turn
 from .viewer import OCCViewerWidget
 
@@ -324,6 +325,7 @@ class MainWindow(QMainWindow):
         self.bottom_tabs.addTab(self.makers_panel, "Manufacturers")
         self.bottom_tabs.addTab(self.assembly_panel, "Assembly checks")
         self.bottom_tabs.addTab(self.joints_panel, "Joints")
+        self._build_status_tab()
         motion.fade_tabs(self.bottom_tabs)
         self.center = QSplitter(Qt.Orientation.Vertical)
         self.center.addWidget(viewport)
@@ -1446,12 +1448,37 @@ class MainWindow(QMainWindow):
         mark = f"✗ {e}" if e else (f"⚠ {w}" if w else "✓")
         self.bottom_tabs.setTabText(idx, f"Assembly checks {mark}")
 
+    def _build_status_tab(self) -> None:
+        """The Status tab (app/status_panel.py): the running log, and a count of unseen errors on its tab."""
+        from .status_panel import StatusPanel
+
+        self.status_panel = StatusPanel()
+        index = self.bottom_tabs.addTab(self.status_panel, "Status")
+        self.status_badge = QLabel("")
+        self.status_badge.setObjectName("statusBadge")
+        self.status_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_badge.setStyleSheet(
+            f"background: {ERROR}; color: {ON_ACCENT}; border-radius: 7px; padding: 0 4px;"
+            " font-size: 10px; font-weight: bold;")
+        self.status_badge.setFixedHeight(14)
+        self.status_badge.setMinimumWidth(14)
+        self.status_badge.setToolTip("Errors since you last opened the Status tab")
+        self.bottom_tabs.tabBar().setTabButton(index, QTabBar.ButtonPosition.RightSide, self.status_badge)
+        self.status_badge.hide()  # the tab bar shows a tab's button: hidden until an error is unseen
+
+        def unseen(n: int) -> None:
+            self.status_badge.setText(str(n))
+            self.status_badge.setVisible(n > 0)
+
+        self.status_panel.unseenChanged.connect(unseen)
+        self.status_panel.verboseChanged.connect(lambda on: setattr(self.controller.kernel, "verbose", on))
+
     def _on_busy(self, busy: bool, message: str) -> None:
         self.kernel_label.setText(message if busy else "kernel ready")
 
     def _on_error(self, message: str) -> None:
         self.statusBar().showMessage(message.splitlines()[0], 15000)
-        self.agent.add_entry("error", message)
+        self.agent.add_entry("error", message, log_source="app")
 
     def _after_open(self) -> None:
         """Once the window is open (the view's first frame, or ``AFTER_OPEN_MS``): read the vendors' API status from

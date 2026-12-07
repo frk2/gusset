@@ -20,6 +20,7 @@ VENDOR = ("test_vendor_browser.py",)
 SCRATCHPAD = ("test_scratchpad_ui.py",)
 ANNOTATIONS = ("test_annotations_ui.py", "test_dimension_tool_ui.py")
 THREADS = ("test_threads_ui.py",)
+STATUS = ("test_status_ui.py",)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (window, controller, kernel, etc.) intentionally use the
@@ -48,6 +49,7 @@ SOURCE_AREAS = (
     (VENDOR, ("app/vendor_browser.py", "app/vendor_settings.py", "vendors/", "data/vendors.toml")),
     (FIRST_RUN, ("app/external.py",)),
     (SCRATCHPAD + TASKS, ("scratchpad.py", "app/scratchpad_view.py")),
+    (STATUS, ("app/status_panel.py", "activity.py")),
 )
 TEST_AREAS = {
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},

@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import topology
+from ..activity import LOG
 from ..agent.cli import ModelOption
 from ..agent.stream import AgentEvent, short_tool_name
 from ..scratchpad import link_target
@@ -782,8 +783,12 @@ class AgentPanel(QWidget):
         self.chips.refit()
 
     # ----------------------------------------------------------- transcript
-    def add_entry(self, role: str, text: str, conv: str | None = None, **extra: Any) -> None:
-        """Add an entry to a conversation (the shown one by default)."""
+    def add_entry(self, role: str, text: str, conv: str | None = None, log_source: str = "agent",
+                  **extra: Any) -> None:
+        """Add an entry to a conversation (the shown one by default). An error also goes to the Status tab's log
+        (``gusset.activity``), from ``log_source``."""
+        if role == "error":
+            LOG.error(log_source, text if not conv else f"{conv}: {text}")
         c = self.conversation(self.current if conv is None else conv)
         if role == "user" and not c.busy:
             c.first_tool = True

@@ -265,7 +265,6 @@ class Annotations:
         # selected: "datum:<instance>/<name>", "reference:<name>", "dimension:<name>", "constraint:<name>": pick colour
         self.picked: list[str] = []
         self.hovered: str | None = None  # the one under the cursor: hover colour
-        self.refresh: Any = self.draw  # draws again after a hover or pick (the viewer's: hidden in a diff)
 
     # ------------------------------------------------------------------ state
     def set_items(self, items: dict[str, Any]) -> None:
@@ -287,20 +286,24 @@ class Annotations:
 
     def select(self, key: str | None) -> None:
         """Draw this one alone (its key) in the pick colour; None: none."""
-        self.set_picked([key] if key else [])
+        if self.set_picked([key] if key else []):
+            self.draw()
 
-    def set_picked(self, keys: list[str]) -> None:
+    # The viewer draws again after these (hidden in a diff). No callback is kept here: one would tie this object and
+    # the viewer's core in a cycle, freed late by the garbage collector with another window's OpenGL context current.
+    def set_picked(self, keys: list[str]) -> bool:
+        """Draw these (their keys) in the pick colour at the next ``draw``; whether that changed anything."""
         keys = list(dict.fromkeys(k for k in keys if k))
-        if keys != self.picked:
-            self.picked = keys
-            self.refresh()
+        if keys == self.picked:
+            return False
+        self.picked = keys
+        return True
 
     def set_hover(self, key: str | None) -> bool:
-        """Draw this one (its key) in the hover colour; None: none. Whether that changed what is drawn."""
+        """Draw this one (its key) in the hover colour at the next ``draw``; None: none. Whether that changed it."""
         if key == self.hovered:
             return False
         self.hovered = key
-        self.refresh()
         return True
 
     def _state(self) -> str | None:

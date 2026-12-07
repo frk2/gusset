@@ -262,3 +262,14 @@ def test_select_and_hover_datums_dimensions_and_joints(qtbot, tmp_path, evidence
     _click(qtbot, w, tag, ctrl=True)
     assert selected()[-1] == "dimension:pivot_to_axle" and len(selected()) == 2
     w.close()
+
+
+@pytest.fixture(autouse=True)
+def _cursor_back():
+    """The real cursor goes back where it was before a test moved it: the next tests find the desktop as it was."""
+    from PySide6.QtGui import QCursor
+
+    was = QCursor.pos()
+    yield
+    if QCursor.pos() != was:
+        QCursor.setPos(was)

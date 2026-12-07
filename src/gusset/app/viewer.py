@@ -319,7 +319,6 @@ class ViewerCore:
         from .annotations import Annotations
 
         self.annotations = Annotations(self.context, scale)  # datums, dimensions and constraints (always drawn)
-        self.annotations.refresh = self._draw_annotations
         # Selected besides bodies (each a key: "datum:<instance>/<name>", "reference:<name>", "dimension:<name>",
         # "constraint:<name>" or "joint:<name>"), and the one under the cursor. The viewer finds them on the screen
         # (``mark_at``), before any part: they are drawn over the parts.
@@ -1244,7 +1243,8 @@ class ViewerCore:
         if key == self.mark_hover:
             return False
         old, self.mark_hover = self.mark_hover, key
-        self.annotations.set_hover(key if key and not key.startswith("joint:") else None)
+        if self.annotations.set_hover(key if key and not key.startswith("joint:") else None):
+            self._draw_annotations()
         for k in (old, key):
             if k and k.startswith("joint:"):
                 self._style_glyph(k.split(":", 1)[1])
@@ -1256,7 +1256,8 @@ class ViewerCore:
         if keys == self.marks:
             return
         old, self.marks = self.marks, keys
-        self.annotations.set_picked([k for k in keys if not k.startswith("joint:")])
+        if self.annotations.set_picked([k for k in keys if not k.startswith("joint:")]):
+            self._draw_annotations()
         for k in set(old) ^ set(keys):
             if k.startswith("joint:"):
                 self._style_glyph(k.split(":", 1)[1])

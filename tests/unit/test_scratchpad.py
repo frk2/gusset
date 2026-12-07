@@ -1,26 +1,14 @@
-"""Agent scratchpads: one per conversation, its model and views checked, proposals built on a scratch copy and held
-to Gusset's rules (a made part with process, maker and material, no new errors, joined), released with its task."""
+"""Agent scratchpads: one per conversation; a task's is what it staged, shown as a diff as it stages; its Show me's
+are checked against the model and their dimensions measured by Gusset; released with its task."""
 
 import pytest
 
-from gusset.scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key, link_target
+from gusset.scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key, link_target, view_names
 from gusset.service import ProjectService
+from gusset.taskdiff import change_items
 from gusset.tasks import TaskManager
 
-CAP = '''from build123d import *
-from gusset import Printed, made
-
-PART = made(by="homegrown", process=Printed(material="PETG", technology="FDM", layer_height=0.2, infill=0.4))
-
-p = PART.builder()
-p.solid(Cylinder(12, 4, align=(Align.CENTER, Align.CENTER, Align.MIN)))
-p.orient("+Z")
-result = p.part()
-'''
 HOLE = {"id": "hole", "label": "Cable hole", "parts": ["bracket"], "direction": "front"}
-BIGGER = {"id": "A", "label": "Ø10.5 cable hole", "calls": [
-    {"tool": "edit_part", "args": {"name": "bracket", "find": "sm.hole(8.5, at=(0, 18)",
-                                   "replace": "sm.hole(10.5, at=(0, 18)"}}]}
 
 
 @pytest.fixture
@@ -28,13 +16,30 @@ def setup(kernel, demo_project):
     service = ProjectService(demo_project, kernel)
     service.regen()
     tasks = TaskManager(service)
-    pads = Scratchpads(service, base=lambda agent: tasks.current(agent if agent != MAIN else None)
-                       if agent != MAIN else service)
+    pads = Scratchpads(service, base=lambda agent: tasks.current(agent) if agent != MAIN else service)
     return service, tasks, pads
 
 
+def _circle_edge(service, part: str, diameter: float) -> int:
+    """The index of a circular edge of ``diameter`` in ``part``'s build (as get_selection numbers edges)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopoDS import TopoDS
+
+    from gusset.geometry import indexed_map, read_brep
+
+    m = indexed_map(read_brep(service.results[part]["brep"]), TopAbs_EDGE)
+    for i in range(1, m.Extent() + 1):
+        c = BRepAdaptor_Curve(TopoDS.Edge(m.FindKey(i)))
+        if c.GetType() == GeomAbs_Circle and abs(2 * c.Circle().Radius() - diameter) < 1e-6:
+            return i
+    raise AssertionError(f"no Ø{diameter} edge in {part}")
+
+
 def test_links_in_the_agents_words():
-    assert link_target("gusset:view/bend") == ("view", "bend") and link_target("gusset:model/A#x") == ("model", "A")
+    assert link_target("gusset:view/bend") == ("view", "bend") and link_target("gusset:view/A#x") == ("view", "A")
+    assert link_target("gusset:model/A") is None  # one model: the scratchpad's
     assert link_target("https://x.org/view/a") is None and link_target("gusset:other/a") is None
     assert link_target("gusset:view/") is None
     assert agent_key("T-3") == "T-3" and agent_key("dispatcher") == MAIN and agent_key(None) == MAIN
@@ -45,89 +50,87 @@ def test_one_scratchpad_per_conversation_replaced_and_released(setup):
     seen = []
     pads.listeners.append(lambda agent, rec: seen.append((agent, rec and rec["title"])))
     out = pads.write(MAIN, "The bracket's cable hole", views=[HOLE])
-    assert out["model"] == {"show": "project"} and out["views"] == ["hole"]
+    assert out["shows"].startswith("the project") and out["views"] == ["hole"]
     assert pads.get(MAIN)["seq"] == 1 and pads.agents() == [MAIN]
     pads.write(MAIN, "Again", views=[HOLE])
     assert pads.get(MAIN)["title"] == "Again" and pads.get(MAIN)["seq"] == 2  # replaced, still one
     task = tasks.start("Bigger hole", "bigger hole")
     tasks.ensure_open(task["id"])
-    assert pads.write(task["id"], "Hole options", views=[HOLE])["model"] == {"show": "staged"}
+    assert pads.write(task["id"], "Hole options", views=[HOLE])["shows"].startswith("your task's staged model")
     assert pads.path(task["id"]).is_file() and pads.agents() == [MAIN, task["id"]]
     assert pads.release(task["id"]) and not pads.path(task["id"]).exists() and pads.get(task["id"]) is None
     assert not pads.release(task["id"])
     assert seen[-1] == (task["id"], None)
 
 
-def test_the_model_and_its_views_are_checked(setup):
+def test_show_mes_are_checked(setup):
     _service, _tasks, pads = setup
     with pytest.raises(ScratchpadError, match="title"):
         pads.write(MAIN, "")
-    with pytest.raises(ScratchpadError, match="no staged model"):
-        pads.write(MAIN, "t", model="staged")
     with pytest.raises(ScratchpadError, match="not in the project model"):
         pads.write(MAIN, "t", views=[{**HOLE, "parts": ["nope"]}])
     with pytest.raises(ScratchpadError, match="name what to show"):
         pads.write(MAIN, "t", views=[{"id": "v"}])
     with pytest.raises(ScratchpadError, match="index"):
         pads.write(MAIN, "t", views=[{"id": "v", "refs": [{"component": "bracket", "topology": "face"}]}])
-    with pytest.raises(ScratchpadError, match="no part 'nope' to diff"):
-        pads.write(MAIN, "t", model={"diff": "nope"})
+    with pytest.raises(ScratchpadError, match="a note is"):
+        pads.write(MAIN, "t", views=[{**HOLE, "notes": [{"text": "here"}]}])
+    with pytest.raises(ScratchpadError, match="never the number"):
+        pads.write(MAIN, "t", views=[{**HOLE, "dimensions": [{"value": 12}]}])
+    with pytest.raises(ScratchpadError, match="has no face 9999"):
+        pads.write(MAIN, "t", views=[{**HOLE, "notes": [{"text": "x", "at": {
+            "component": "bracket", "topology": "face", "index": 9999}}]}])
     point = {"id": "p", "point": [0, 0, 20], "size": 30, "direction": [1, -1, 1]}
-    out = pads.write(MAIN, "t", model={"diff": "bracket"}, views=[point])
-    assert out["model"] == {"diff": "bracket"} and pads.get(MAIN)["views"][0]["size"] == 30
-    assert pads.get(MAIN) is not None
+    pads.write(MAIN, "t", views=[point])
+    assert pads.get(MAIN)["views"][0]["size"] == 30
 
 
-def test_a_proposal_is_built_on_a_scratch_copy_and_never_reaches_the_project(setup, demo_project):
+def test_gusset_measures_every_dimension(setup):
     service, _tasks, pads = setup
-    out = pads.write(MAIN, "Cable hole", model="A", views=[{**HOLE, "model": "A"}], proposals=[BIGGER])
-    a = out["proposals"][0]
-    assert a["id"] == "A" and a["parts"][0]["name"] == "bracket" and a["parts"][0]["status"] == "modified"
-    assert a["parts"][0]["maker"] == "oshcut" and a["parts"][0]["material"] == "5052-H32"
-    assert {j["how"] for j in a["joins"]} and all(j["b"] for j in a["joins"])  # bolted to the plate
-    assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")  # project untouched
-    svc = pads.proposal_service(MAIN, "A")
-    assert "sm.hole(10.5" in svc.read_part("bracket")["source"] and svc.root != service.root
-    assert svc.root.is_relative_to(demo_project / ".gusset" / "staging" / "scratchpad" / MAIN)
-    pads._services.clear()  # as after a restart: rebuilt from its calls
-    assert "sm.hole(10.5" in pads.proposal_service(MAIN, "A").read_part("bracket")["source"]
-    pads.release(MAIN)
-    assert not (demo_project / ".gusset" / "staging" / "scratchpad" / MAIN).exists()
+    edge = _circle_edge(service, "bracket", 8.5)  # the cable hole: sm.hole(8.5, ...)
+    rim = {"component": "bracket", "topology": "edge", "index": edge}
+    view = {"id": "hole", "label": "Cable hole", "text": "An M8 gland needs Ø10.5.",
+            "notes": [{"text": "Cable gland goes here", "at": rim}],
+            "dimensions": [{"of": rim, "label": "now"},
+                           {"between": [[0, 0, 0], [0, 0, 25]], "label": "reach"}]}
+    out = pads.write(MAIN, "Cable hole", views=[view])
+    assert out["measured"] == [{"view": "hole", "dimensions": ["Ø8.5 mm (now)", "25 mm (reach)"]}]
+    saved = pads.get(MAIN)["views"][0]
+    assert saved["text"] == "An M8 gland needs Ø10.5." and "value" not in saved["dimensions"][0]
+    assert view_names(saved) == ["bracket"]  # what stays solid while the rest turns see-through
 
 
-def test_a_proposal_follows_gussets_rules(setup):
-    _service, _tasks, pads = setup
-    loose = {"id": "B", "calls": [{"tool": "new_part", "args": {"name": "cap", "code": CAP}}]}
-    with pytest.raises(ScratchpadError, match="cap is not in the assembly"):
-        pads.write(MAIN, "Cap", proposals=[loose])
-    floating = {"id": "B", "calls": [*loose["calls"], {"tool": "add_component", "args": {"source": "cap"}}]}
-    with pytest.raises(ScratchpadError, match="cap is not joined"):
-        pads.write(MAIN, "Cap", proposals=[floating])
-    unheld = {"id": "B", "calls": [*floating["calls"],
-                                   {"tool": "add_joint", "args": {"type": "rigid", "a": "knob", "b": "cap"}}]}
-    with pytest.raises(ScratchpadError, match="call 3 \\(add_joint\\)"):
-        pads.write(MAIN, "Cap", proposals=[unheld])  # a rigid joint says how it is held
-    mock = {"id": "M", "calls": [{"tool": "new_mock", "args": {"name": "m", "code": "", "attach": []}}]}
-    with pytest.raises(ScratchpadError, match="tool is one of"):
-        pads.write(MAIN, "Mock", proposals=[mock])
-    broken = {"id": "X", "calls": [{"tool": "edit_part", "args": {
-        "name": "bracket", "find": "sm.hole(8.5, at=(0, 18)", "replace": "sm.hole(80, at=(0, 18)"}}]}
-    with pytest.raises(ScratchpadError, match="proposal X does not meet Gusset's rules: bracket"):
-        pads.write(MAIN, "Huge", proposals=[broken])
-    wrong = {"id": "W", "calls": [{"tool": "edit_part", "args": {"name": "bracket", "old_string": "a"}}]}
-    with pytest.raises(ScratchpadError, match=r"call 1 \(edit_part\).*edit_part takes name, .*find, replace"):
-        pads.write(MAIN, "Wrong", proposals=[wrong])  # the agent learns the tool's own arguments
-    joined = {"id": "B", "label": "Clamped cap", "calls": [*floating["calls"], {"tool": "add_joint", "args": {
-        "type": "rigid", "a": "knob/face/28@end", "b": "cap", "offset": [0, 0, 20],
-        "join": {"kind": "clamped", "clamps": ["knob_set_screw"]}}}]}
-    out = pads.write(MAIN, "Cap", model="B", proposals=[joined])
-    cap = out["proposals"][0]
-    assert cap["parts"] == [{"name": "cap", "status": "added", "tag": cap["parts"][0]["tag"], "process": "printed",
-                             "maker": "homegrown", "material": "PETG", **{k: cap["parts"][0][k]
-                                                                          for k in ("mass_g", "dfm")
-                                                                          if k in cap["parts"][0]}}]
-    assert any(j["how"] and j["b"] for j in cap["joins"])
-    assert not (pads.root / "parts" / "cap.py").exists()
+def test_a_tasks_scratchpad_is_its_staged_changes(setup):
+    _service, tasks, _pads = setup
+    task = tasks.start("Bigger hole", "bigger hole")
+    sb = tasks.ensure_open(task["id"])
+    assert tasks.scratch_spec(task["id"]) is None  # nothing staged yet
+    sb.edit_part("bracket", find="sm.hole(8.5, at=(0, 18)", replace="sm.hole(10.5, at=(0, 18)")
+    spec = tasks.scratch_spec(task["id"])
+    assert spec["staged"] and not spec["proposed"] and spec["rev"] == 0
+    items = change_items(spec)
+    assert items and all(it["label"] != "?" for it in items)  # numbered, not grey: each change in its kind's colour
+    assert {it["kind"] for it in items} <= {"added", "removed", "changed"}
+    assert tasks.scratch_spec(task["id"]) is spec  # the same staged files: the same comparison
+    tasks.propose(changes=[{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5", "why": "M8 gland"}],
+                  task_id=task["id"])
+    proposed = tasks.scratch_spec(task["id"])
+    assert proposed["proposed"] and proposed["rev"] == 1
+    assert any(it["text"] == "Cable hole Ø8.5 → Ø10.5" for it in change_items(proposed))
+
+
+def test_a_ref_by_its_nearest_point_is_pinned_to_an_index(setup):
+    _service, tasks, pads = setup
+    task = tasks.start("Bigger hole", "bigger hole")
+    sb = tasks.ensure_open(task["id"])
+    sb.edit_part("bracket", find="sm.hole(8.5, at=(0, 18)", replace="sm.hole(10.5, at=(0, 18)")
+    at = tasks.staged_diff("bracket", task["id"])["changes"][0]["at"]  # on the hole's wall, part coordinates
+    rim = {"component": "bracket", "topology": "edge", "near": at}  # the nearest rim, never the wall's seam
+    wall = {"component": "bracket", "topology": "face", "near": at}
+    out = pads.write(task["id"], "Hole", views=[{"id": "h", "dimensions": [{"of": rim}, {"of": wall}]}])
+    assert out["measured"] == [{"view": "h", "dimensions": ["Ø10.5 mm", "Ø10.5 mm"]}]
+    saved = [d["of"] for d in pads.get(task["id"])["views"][0]["dimensions"]]
+    assert all("near" not in r and r["index"] >= 1 and r["id"].endswith(f"/{r['index']}") for r in saved)
 
 
 def test_every_agent_has_the_tool_and_the_skill_says_how():
@@ -144,10 +147,12 @@ def test_every_agent_has_the_tool_and_the_skill_says_how():
     for agent in ("dispatcher", "T-1"):
         tools = {t.name: t for t in asyncio.run(build_server(Backend(), agent=agent).list_tools())}
         assert "gusset:gusset-scratchpad" in tools["scratchpad"].description
-        assert "html" not in tools["scratchpad"].input_schema["properties"]  # the explanation is the agent's reply
+        props = tools["scratchpad"].input_schema["properties"]
+        assert set(props) == {"title", "views"}  # no proposals, no model: the scratchpad is what is staged
     assert not is_mutating("scratchpad")  # it never changes the project: no task opens for it
     skill = (cli.PLUGIN_DIR / "skills" / "gusset-scratchpad" / "SKILL.md").read_text(encoding="utf-8")
     assert skill.startswith("---\nname: gusset-scratchpad\n") and "gusset:view/" in skill
+    assert "never write the number" in skill
     assert "gusset:gusset-scratchpad" in (cli.PLUGIN_DIR / "skills" / "gusset-task" / "SKILL.md").read_text(encoding="utf-8")
     assert "scratchpad" not in cli.SYSTEM_PROMPT  # the prompt is near Windows' command line limit: the skill says it
     assert "gusset:gusset-scratchpad" in cli.DISPATCHER_PROMPT  # the main agent explains its scratchpad before start_task

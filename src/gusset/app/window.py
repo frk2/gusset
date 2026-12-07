@@ -49,7 +49,6 @@ from ..assembly.suggest import suggest
 from ..history import HistoryError
 from ..project import PROJECT_FILE
 from ..scratchpad import MAIN as SCRATCH_MAIN
-from ..taskdiff import TASK_ID
 from ..tasks import OPEN, TASKS_DIR, TaskError
 from ..vendors.base import ORIGIN_IN_APP, VendorError
 from ..versions import version_spec
@@ -283,13 +282,11 @@ class MainWindow(QMainWindow):
         vlayout = QVBoxLayout(viewport)
         vlayout.setContentsMargins(0, 0, 0, 0)
         vlayout.setSpacing(0)
-        # the scratchpad's bar: above the viewport while an agent's scratchpad is shown (gusset.scratchpad)
-        from .scratchpad_view import ScratchpadBar
-
-        self.scratch: dict[str, Any] | None = None  # the shown scratchpad: owner, model, whether it opened a diff
-        self.scratch_bar = ScratchpadBar()
-        self.scratch_bar.hide()
-        vlayout.addWidget(self.scratch_bar)
+        # the shown scratchpad (gusset.scratchpad): its owner, record and spec; it uses the diff's bar and list
+        self.scratch: dict[str, Any] | None = None
+        self.showing_me: dict[str, Any] | None = None  # the Show me on the model now (``show_me``), until Esc
+        self._scratch_timer = QTimer(self, singleShot=True, interval=700)
+        self._scratch_timer.timeout.connect(self.refresh_scratchpad)
         vlayout.addWidget(self.view_bar)
         self.task_banner = self._build_task_banner()
         vlayout.addWidget(self.task_banner)
@@ -466,8 +463,6 @@ class MainWindow(QMainWindow):
         c.scratchpadChanged.connect(self._on_scratchpad_changed)
         self.agent.scratchpadRequested.connect(lambda conv: self.show_scratchpad(conv or SCRATCH_MAIN))
         self.agent.scratchpadHideRequested.connect(self.hide_scratchpad)
-        self.scratch_bar.hideRequested.connect(self.hide_scratchpad)
-        self.scratch_bar.modelRequested.connect(self.show_scratchpad_model)
         self.agent.scratchpadLinkClicked.connect(
             lambda conv, kind, target: self.scratchpad_link(kind, target, conv or SCRATCH_MAIN))
         self.session.event.connect(lambda ev: self.agent.on_event(ev, ""))
@@ -1398,6 +1393,11 @@ class MainWindow(QMainWindow):
         self._display(fit=fit)
         self._first_load = False
         self._update_checks_tab()
+        scratch = self.scratch
+        if scratch is not None and not first and event.get("source") == f"task:{scratch['owner']}":
+            self._scratch_timer.start()  # its agent staged more: compare again once the builds settle
+        elif self.showing_me is not None and self.diff is None:
+            self.showing_me["redo"]()  # the same Show me on the new build
         errors = [i for i in event["items"] if not i.get("ok") and not i.get("missing_model")]
         if event.get("stock_changed") and not self.stock.running:
             QTimer.singleShot(0, self.controller.regen_async)  # built with stock older than what is here now
@@ -1508,6 +1508,7 @@ class MainWindow(QMainWindow):
         self.gl_info = info
 
     def _on_tree_activated(self, name: str) -> None:
+        self.end_show_me()
         self.viewer.clear_highlight()  # picking another row ends a joint's highlight
         if name in self.loose and name not in self.loose_shown:
             self.loose_shown = {name}  # open it beside the assembly
@@ -1521,6 +1522,8 @@ class MainWindow(QMainWindow):
     def _on_scene_clicked(self) -> None:
         if not self.viewer.selection():  # empty space: the tree's row goes too (a pick selects its own row)
             self.tree.clear_pick()
+            if self.showing_me is not None and self.showing_me.get("key") is None:
+                self.end_show_me()  # a joint's, check's or finding's Show me ends as its highlight did
 
     def _on_selection_changed(self, refs: list[dict[str, Any]]) -> None:
         n = len(refs)
@@ -1559,6 +1562,7 @@ class MainWindow(QMainWindow):
         self.selection_row.show()
 
     def _on_instance_activated(self, name: str) -> None:
+        self.end_show_me()
         self.viewer.clear_highlight()
         instance = self._instance_info(name)
         if instance is not None:
@@ -1574,11 +1578,17 @@ class MainWindow(QMainWindow):
             frame = self.joints_panel.frames.get(name)
             if frame is not None:
                 self.joints_panel.scroll.ensureWidgetVisible(frame)
-        refs = [{"component": j[s]["instance"], "topology": "body", "id": f"{j[s]['instance']}/body"}
-                for s in ("a", "b") if j[s].get("instance")]
-        self.viewer.clear_selection()
-        self.viewer.highlight(refs, "info")
-        self.statusBar().showMessage(f"{name}: {j['type']} {j['a'].get('label')} ↔ {j['b'].get('label')}", 8000)
+        self.show_joint(name)
+
+    def show_joint(self, name: str, glide: bool = False) -> bool:
+        """Show me a joint: its two components as they are, the rest see-through, and what it is on the model."""
+        j = self._joint(name)
+        if j is None:
+            return False
+        names = [j[s]["instance"] for s in ("a", "b") if (j.get(s) or {}).get("instance")]
+        what = f"{name}: {j['type']} {j['a'].get('label')} ↔ {j['b'].get('label')}"
+        notes = [{"text": what, "at": {"component": names[-1], "topology": "body"}}] if names else []
+        return self.show_me(name, names=names, notes=notes, glide=glide, text=what)
 
     # --------------------------------------------------------------- assembly
     def _joint(self, name: str) -> dict[str, Any] | None:
@@ -1744,11 +1754,35 @@ class MainWindow(QMainWindow):
             moving = {s["child"] for s in (self.assembly or {}).get("tree", [])
                       if (self._joint(s["joint"]) or {}).get("dof")}
             refs = [{"component": n, "topology": "body", "id": f"{n}/body"} for n in sorted(moving)]
-        self.viewer.clear_selection()
-        shown = self.viewer.highlight(refs, finding.get("severity", "error"))
+        return self._show_finding_refs(finding, refs)
+
+    def _show_finding_refs(self, finding: dict[str, Any], refs: list[dict[str, Any]]) -> int:
+        """Show me a DFM or assembly finding: what it is about as it is (the rest see-through), its faces and edges on
+        top in its severity's colour, its message on the model. Returns how many faces, edges and bodies it names
+        that are shown."""
+        from .theme import srgb_hex
+        from .viewer import HIGHLIGHT
+
+        core = self.viewer.ensure_core()
+        names = sorted({r["component"] for r in refs})
+        shown_names = [n for n in names if core.items_for(n)]
+        faces = [r for r in refs if r.get("topology") in ("face", "edge")]
+        rule = finding.get("rule", "")
         self.last_highlight = finding
-        self.statusBar().showMessage(f"{finding.get('rule', '')}: {shown} face(s)/component(s) highlighted", 8000)
-        return shown
+        if not shown_names:
+            self.end_show_me()
+            self.viewer.clear_highlight()
+            self.statusBar().showMessage(f"{rule}: applies to the whole part (nothing to show)" if not refs else
+                                         f"{rule}: {', '.join(names)} not in the view", 8000)
+            return 0
+        message = finding.get("message") or finding.get("title") or rule
+        at = faces[0] if faces else {"component": shown_names[0], "topology": "body"}
+        severity = finding.get("severity", "error")
+        color = srgb_hex(HIGHLIGHT.get(severity, HIGHLIGHT["error"]))
+        self.show_me(rule, names=shown_names, refs=faces, notes=[{"text": message, "at": at}], color=color,
+                     key=f"finding:{rule}", text=message)
+        return len(core.highlights) + sum(1 for r in refs if r.get("topology") == "body" and r["component"]
+                                          in shown_names)
 
     def _show_item(self, name: str | None, switch: bool = True) -> None:
         here = self.bottom_tabs.currentWidget()
@@ -2388,16 +2422,7 @@ class MainWindow(QMainWindow):
             self._display()
             if parts:
                 self._show_item(parts[0])
-        if refs:
-            self.viewer.clear_selection()  # the selection colour would hide the highlight
-        shown = self.viewer.highlight(refs, finding.get("severity", "error"))
-        self.last_highlight = finding
-        rule = finding.get("rule", "")
-        if shown:
-            self.statusBar().showMessage(f"{rule}: {shown} face(s)/edge(s) highlighted", 8000)
-        else:
-            self.statusBar().showMessage(f"{rule}: applies to the whole part (nothing to highlight)", 8000)
-        return shown
+        return self._show_finding_refs(finding, refs)
 
     # ------------------------------------------------------------------ agent
     def send_message(self, text: str) -> None:
@@ -2704,7 +2729,7 @@ class MainWindow(QMainWindow):
 
     def _on_preview_changed(self, on: bool) -> None:
         tid = self.controller.preview_id
-        if self.scratch is not None and not self.scratch.get("diff"):
+        if self.scratch is not None and self.scratch["owner"] != tid:
             self.hide_scratchpad()  # the user previews another model: the scratchpad's makes way
         if on and tid and self.agent.current != tid:  # previewing a task shows its agent's conversation
             self._ensure_chat(tid)
@@ -2740,6 +2765,11 @@ class MainWindow(QMainWindow):
             self.makers_refresh()  # a maker the user approved: compare again with it
         self._refresh_tasks(select=task["id"])
         self._update_task_banner()
+        if self.scratch is not None and self.scratch["owner"] == task["id"]:
+            if kind in ("applied", "rejected", "discarded"):
+                self.hide_scratchpad()  # the task's scratchpad goes with it
+            elif kind == "proposed":
+                self.refresh_scratchpad()  # numbered as its card now
         msg = {"opened": f"{task['id']}: staging the agent's changes in a copy of the project",
                "proposed": f"{task['id']} is ready for your review",
                "applied": (f"Applied {task['id']} as one step (Ctrl+Z undoes it)" if task.get("step") or not
@@ -2781,8 +2811,18 @@ class MainWindow(QMainWindow):
             self.tasks_panel.select(task_id)
         elif action == "chat":
             self.open_conversation(task_id)
-        elif action == "taskdiff":
-            self.show_task_diff(task_id)
+        elif action == "taskdiff":  # an open task's Scratchpad; a closed one's Changes
+            if tasks.is_open(task_id):
+                self.show_scratchpad(task_id)
+            else:
+                self.show_task_diff(task_id)
+        elif action == "showme" and "/" in task_id:  # a part's Show me on the task card
+            tid, part = task_id.split("/", 1)
+            then = lambda: self._focus_part(part)  # noqa: E731
+            if tasks.is_open(tid):
+                self.show_scratchpad(tid, then=then)
+            else:
+                self.show_task_diff(tid, then=then)
         elif action == "revert":
             self.revert_to_task(task_id)
         elif action in ("diff", "markup") and "/" in task_id:
@@ -2821,7 +2861,7 @@ class MainWindow(QMainWindow):
         return self._send_to_task(title, lambda task: compose_message(text, [], task=task), task_id=tid)
 
     def card_action(self, action: str, ref: str) -> None:
-        """A click on a task agent's card (``ref`` is ``T-n/part/k``): View diff opens that option's diff in the
+        """A click on a task agent's card (``ref`` is ``T-n/part/k``): Show me opens that option's changes in the
         viewport; Use (an option) and a material are shortcuts to the task's agent (Gusset has no manual edits)."""
         tasks = self.controller.tasks
         try:
@@ -2863,17 +2903,14 @@ class MainWindow(QMainWindow):
         """A row in Tasks was clicked: highlight every part, component and instance it touched."""
         if self.viewer.core is None or self.diff is not None:
             return
-        refs = [{"component": n, "topology": "body", "id": f"{n}/body"} for n in names]
-        self.viewer.clear_selection()
-        shown = self.viewer.highlight(refs, "info") if refs else 0
-        if not refs:
-            self.viewer.clear_highlight()
+        seen = [n for n in names if self.viewer.core.items_for(n)]
+        if not names:
+            self.end_show_me()
             self.statusBar().showMessage(f"{label} changed no parts", 6000)
-        elif not shown:
+        elif not seen:
             self.statusBar().showMessage(f"{label}: {', '.join(names)} not in the view", 6000)
         else:
-            seen = [n for n in names if self.viewer.core.items_for(n)]
-            self.statusBar().showMessage(f"{label}: {', '.join(seen)} highlighted", 8000)
+            self.show_me(label, names=seen, key=f"task:{label}", text=", ".join(seen))
 
     def highlight_task(self, task_id: str) -> None:
         tasks = self.controller.tasks
@@ -3091,30 +3128,33 @@ class MainWindow(QMainWindow):
         bar.contextChanged.connect(self._set_diff_context)
         bar.versionsPicked.connect(lambda a, b: self.diff and self.show_part_diff(self.diff["part"], a=a, b=b))
         bar.markupRequested.connect(self._diff_markup)
-        bar.exitRequested.connect(self.exit_diff)
-        self.diff_list.picked.connect(self.focus_change)
+        bar.exitRequested.connect(self._leave_bar)
+        self.diff_list.picked.connect(self._list_picked)
         flip = QShortcut(QKeySequence(Qt.Key.Key_Space), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         flip.activated.connect(self.flip_diff)
         for key, by in ((Qt.Key.Key_Down, 1), (Qt.Key.Key_Up, -1)):
             step = QShortcut(QKeySequence(key), self.viewer, context=Qt.ShortcutContext.WidgetShortcut)
-            step.activated.connect(lambda by=by: self.diff is not None and self.diff_list.step(by))
+            step.activated.connect(lambda by=by: (self.diff is not None or self.scratch is not None)
+                                   and self.diff_list.step(by))
         leave = QShortcut(QKeySequence(Qt.Key.Key_Escape), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         leave.activated.connect(self._escape)
 
     def _escape(self) -> None:
-        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave Mark up or the scratchpad,
-        else end Point, Axis or Plane, else clear the Dimension tool's picks, else go from one change of a diff back
-        to all of them, else leave the diff, else clear the selection."""
+        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave Mark up, else end a
+        Show me, else end Point, Axis or Plane, else clear the Dimension tool's picks, else go from one change of a
+        diff back to all of them, else hide the scratchpad or leave the changes, else clear the selection."""
         if self.markup_active():
             self.cancel_markup()
-        elif self.scratch is not None:
-            self.hide_scratchpad()
+        elif self.end_show_me():
+            pass
         elif self.reference_kind:
             self.set_reference_tool(None)
         elif self.viewer.core is not None and self.viewer.core.dimension_mode and self.viewer.core.snapper.picks:
             self.clear_dimension_picks()
         elif self.diff and self.diff.get("focus") is not None:
             self.focus_change(None)
+        elif self.scratch is not None:
+            self.hide_scratchpad()
         elif self.diff:
             self.exit_diff()
         elif self.viewer.core is not None and self.viewer.core.dimension_mode:
@@ -3153,7 +3193,7 @@ class MainWindow(QMainWindow):
             what = "the project → staged" if open_task else "before → after"
             title = (f"<b>New part · {html_escape(part)}</b> · {task} rev {spec.get('rev')}"
                      if spec.get("additions_only") else
-                     f"<b>Diff {html_escape(part)}</b> · {task} rev {spec.get('rev')}: {what}")
+                     f"<b>Changes to {html_escape(part)}</b> · {task} rev {spec.get('rev')}: {what}")
             self._enter_diff({"part": part, "task": task, "rev": spec.get("rev"), "a": None, "b": None,
                               "scope": "part"}, spec, title, [], then)
             return
@@ -3167,7 +3207,7 @@ class MainWindow(QMainWindow):
         def done(raw: dict[str, Any]) -> None:
             spec = version_spec(raw, provenance)
             va, vb = raw["before"], raw["after"]
-            title = f"<b>Diff {html_escape(part)}</b>"
+            title = f"<b>Changes to {html_escape(part)}</b>"
             if not spec["groups"]:
                 title += " · No shape change"
             self._enter_diff({"part": part, "task": None, "rev": None, "a": va["v"], "b": vb["v"]}, spec, title,
@@ -3194,16 +3234,18 @@ class MainWindow(QMainWindow):
             self.controller.set_preview(task)
         n = len(spec["parts"])
         extra = sum(1 for g in spec["groups"] if g.get("part") == "assembly")
-        label = "Additions · " if spec["additions_only"] else "Diff "
+        label = "Additions · " if spec["additions_only"] else "Changes · "
         what = f"{n} part{'s' if n != 1 else ''}" + (f", {extra} in assembly" if extra else "")
         self._enter_diff({"part": None, "task": task, "rev": spec["rev"], "a": None, "b": None, "scope": "task"},
                          spec, f"<b>{label}{html_escape(task)}</b> rev {spec['rev']} · {what}", [], then)
 
     def _enter_diff(self, state: dict[str, Any], spec: dict[str, Any], title: str,
-                    timeline: list[dict[str, Any]], then=None) -> None:
+                    timeline: list[dict[str, Any]], then=None, views: list[dict[str, Any]] | None = None,
+                    refit: bool = True) -> None:
         core = self.viewer.core
         if core is None:
             return
+        self.showing_me = None  # set_diff puts the look back
         first = self.diff is None
         if first:
             self._diff_camera = core.camera()
@@ -3218,17 +3260,21 @@ class MainWindow(QMainWindow):
         self.diff = dict(state, mode=mode, context=context, spec=spec, focus=None)
         from ..taskdiff import change_items
 
-        self.diff_list.set_items(change_items(spec))
-        self.diff_list.setVisible(bool(self.diff_list.items))
+        self.diff_list.set_items(change_items(spec), views=views)
+        self.diff_list.setVisible(bool(self.diff_list.rows))
+        self.diff_bar.set_scratchpad(bool(state.get("scratch")), compare=True)
         self.diff_bar.set_title(title)
         self.diff_bar.set_mode(mode)
         self.diff_bar.set_whole_task(state.get("scope") == "task", additions_only=new_only)
         self.diff_bar.set_versions(timeline, state.get("a"), state.get("b"))
         self.diff_bar.show()
         self.viewer.clear_selection()
-        self._apply_diff(fit=True)
-        self.statusBar().showMessage("Review: Esc or Exit review returns to the model" if new_only else
-                                     "Diff: Space flips before and after, Esc or Exit diff returns to the model", 6000)
+        self._apply_diff(fit=refit)
+        if state.get("scratch"):
+            self.statusBar().showMessage("Scratchpad: Show me on a change or the agent's notes; Esc hides it", 6000)
+        else:
+            self.statusBar().showMessage("Review: Esc or Exit review returns to the model" if new_only else
+                                         "Changes: Space flips before and after, Esc returns to the model", 6000)
         if then is not None:
             QTimer.singleShot(150, then)
 
@@ -3248,7 +3294,10 @@ class MainWindow(QMainWindow):
         the instances it is about in its colour, no bubbles. None: every change again, numbered, the whole diff in
         view."""
         core = self.viewer.core
-        if core is None or self.diff is None or self.diff.get("focus") == key:
+        if core is None or self.diff is None:
+            return
+        self.end_show_me()
+        if self.diff.get("focus") == key:
             return
         self.diff["focus"] = key
         self.diff_list.set_focus(key)
@@ -3287,17 +3336,18 @@ class MainWindow(QMainWindow):
         if self.diff is not None:
             self.exit_diff()
 
-    def exit_diff(self) -> None:
+    def exit_diff(self, keep_camera: bool = False) -> None:
         if self.markup_active():
             self.cancel_markup()  # the marks marked the diff's view
         core = self.viewer.core
+        self.showing_me = None
         self.diff = None
         self.diff_bar.hide()
         self.diff_list.hide()
         if core is not None:
             core.set_diff(None, redraw=False)
             cam = getattr(self, "_diff_camera", None)
-            if cam is not None:
+            if cam is not None and not keep_camera:
                 core.view.Camera().Copy(cam)
             core.redraw()
 
@@ -3310,65 +3360,95 @@ class MainWindow(QMainWindow):
                                   views=record.get("views") if record else None)
         if self.scratch is None or self.scratch["owner"] != owner:
             return
-        if record is None:
+        if record is None and owner == SCRATCH_MAIN:
             self.hide_scratchpad()
-            self.statusBar().showMessage(f"{owner}'s scratchpad was released with its task" if owner != SCRATCH_MAIN
-                                         else "The main agent's scratchpad was released", 8000)
+            self.statusBar().showMessage("The main agent's scratchpad was released", 8000)
         else:
-            self.show_scratchpad(owner)
+            self.refresh_scratchpad()
 
-    def show_scratchpad(self, owner: str, model: str | None = None, then=None) -> None:
-        """Show an agent's scratchpad: its model in the viewport, its bar above."""
+    def scratchpad_record(self, owner: str) -> dict[str, Any]:
+        """A scratchpad's title and Show me's (a task's scratchpad shows its staged model with or without them)."""
         pads = self.controller.scratchpads
-        record = pads.get(owner) if pads is not None else None
-        if record is None:
-            self.statusBar().showMessage("That conversation has no scratchpad", 6000)
+        return (pads.get(owner) if pads is not None else None) or {}
+
+    def has_scratchpad(self, owner: str) -> bool:
+        tasks = self.controller.tasks
+        if owner == SCRATCH_MAIN:
+            return bool(self.scratchpad_record(owner))
+        return tasks is not None and tasks.is_open(owner)
+
+    def show_scratchpad(self, owner: str, then=None) -> None:
+        """Show an agent's scratchpad: a task's staged changes coloured as a diff (green added, red removed, orange
+        changed) with the rest of its staged model around them, or the project for the main agent's; the Show me's
+        of both in the list beside the viewport. ``then`` runs once it is shown."""
+        if not self.has_scratchpad(owner):
+            self.statusBar().showMessage("That task is closed: its scratchpad went with it" if owner != SCRATCH_MAIN
+                                         else "The main agent has no scratchpad", 6000)
             return
-        shown = record.get("model") or {}
-        model = model or (f"diff:{shown['diff']}" if shown.get("diff") else shown.get("show") or "project")
         if self.scratch is None and self.diff is not None:
             self.exit_diff()
-        self.scratch = {"owner": owner, "model": None, "seq": record.get("seq"),
-                        "diff": bool(self.scratch and self.scratch.get("diff"))}
-        self.scratch_bar.show()
+        self.end_show_me()
+        scratch = {"owner": owner, "record": self.scratchpad_record(owner), "spec": None}
+        self.scratch = scratch
         self.agent.set_scratchpad_shown("" if owner == SCRATCH_MAIN else owner)
-        self.show_scratchpad_model(model, then=then)
+        if owner == SCRATCH_MAIN:
+            self.controller.show_source("project")
+            self._show_scratch(scratch, None, then)
+            return
+        if self.controller.preview_id != owner:
+            self.controller.set_preview(owner)
+        self.controller.run_async(self.controller.scratch_spec, owner, busy=f"Comparing what {owner} staged…",
+                                  on_done=lambda spec: self._show_scratch(scratch, spec, then))
 
-    def show_scratchpad_model(self, model: str, then=None) -> None:
-        """Put one of the shown scratchpad's models in the viewport: staged, project, a proposal or diff:<target>."""
+    def refresh_scratchpad(self) -> None:
+        """The shown scratchpad again (its agent staged more, wrote its Show me's again, or proposed), keeping the
+        mode and the change or Show me that was open."""
         scratch = self.scratch
-        pads = self.controller.scratchpads
-        if scratch is None or pads is None:
+        if scratch is None:
             return
         owner = scratch["owner"]
-        record = pads.get(owner) or {}
-        scratch["model"] = model
-        self.scratch_bar.set_record(owner, record, model)
-        self.viewer.clear_highlight()
-        if model.startswith("diff:"):
-            target = model[5:]
-            scratch["diff"] = True
-            self.controller.show_source(None)
-            if TASK_ID.match(target):
-                self.show_task_diff(target, then=then)
-            else:
-                tasks = self.controller.tasks
-                task = owner if owner != SCRATCH_MAIN and tasks is not None and tasks.is_open(owner) else None
-                self.show_part_diff(target, task=task, then=then)
+        if not self.has_scratchpad(owner):
+            self.hide_scratchpad()
             return
-        if scratch.get("diff"):
-            scratch["diff"] = False
-            self.exit_diff()
+        scratch["record"] = self.scratchpad_record(owner)
+        keep = (self.showing_me or {}).get("key") or (self.diff or {}).get("focus")
 
-        def shown(source: str) -> None:
-            if self.scratch is not scratch or scratch["model"] != model:
-                return  # the user moved on while it built
-            self.controller.show_source(source)
-            if then is not None:
-                QTimer.singleShot(0, then)
+        def again() -> None:
+            if keep and keep in self.diff_list.keys():
+                self.diff_list.set_focus(None)
+                self._list_picked(keep)
 
-        busy = "Building the proposal…" if model not in ("staged", "project") else "Loading the scratchpad's model…"
-        self.controller.run_async(self.controller.scratchpad_source, owner, model, busy=busy, on_done=shown)
+        if owner == SCRATCH_MAIN:
+            self._show_scratch(scratch, None, again, refit=False)
+            return
+        self.controller.run_async(self.controller.scratch_spec, owner, busy=f"Comparing what {owner} staged…",
+                                  on_done=lambda spec: self._show_scratch(scratch, spec, again, refit=False))
+
+    def _show_scratch(self, scratch: dict[str, Any], spec: dict[str, Any] | None, then=None,
+                      refit: bool = True) -> None:
+        if self.scratch is not scratch:
+            return  # hidden, or another one opened while it compared
+        owner, record = scratch["owner"], scratch["record"]
+        scratch["spec"] = spec
+        views = record.get("views") or []
+        title = html_escape(record.get("title") or (self._task(owner) or {}).get("title") or owner)
+        who = "the main agent · the project" if owner == SCRATCH_MAIN else owner
+        if spec is not None:
+            what = "proposed" if spec.get("proposed") else "staged, not proposed"
+            state = {"part": None, "task": owner, "rev": spec.get("rev"), "a": None, "b": None, "scope": "task",
+                     "scratch": True}
+            self._enter_diff(state, spec, f"<b>{title}</b> · {who} · {what}", [], then, views=views, refit=refit)
+            return
+        if self.diff is not None:
+            self.exit_diff(keep_camera=True)
+        self.diff_bar.set_scratchpad(True, compare=False)
+        self.diff_bar.set_title(f"<b>{title}</b> · {who}" + ("" if owner == SCRATCH_MAIN else " · nothing staged yet"))
+        self.diff_bar.set_versions([], None, None)
+        self.diff_bar.show()
+        self.diff_list.set_items([], views=views)
+        self.diff_list.setVisible(bool(views))
+        if then is not None:
+            QTimer.singleShot(0, then)
 
     def hide_scratchpad(self) -> None:
         """Back to what the viewport showed before (the previewed task or the project)."""
@@ -3376,63 +3456,117 @@ class MainWindow(QMainWindow):
         if scratch is None:
             return
         self.scratch = None
-        self.scratch_bar.hide()
+        self.end_show_me()
         self.agent.set_scratchpad_shown(None)
-        self.viewer.clear_highlight()
-        if scratch.get("diff") and self.diff is not None:
+        if self.diff is not None:
             self.exit_diff()
+        self.diff_bar.set_scratchpad(False)
+        self.diff_bar.hide()
+        self.diff_list.hide()
         self.controller.show_source(None)
 
+    def _leave_bar(self) -> None:
+        """The bar's Hide scratchpad or Exit changes."""
+        if self.scratch is not None:
+            self.hide_scratchpad()
+        else:
+            self.exit_diff()
+
     def scratchpad_link(self, kind: str, target: str, owner: str | None = None) -> None:
-        """A scratchpad link in an agent's conversation (``owner``'s; default: the shown scratchpad's):
-        gusset:model/<id> shows that model, gusset:view/<id> glides to that point of interest (in its model) and
-        highlights it. Shows the scratchpad first when it is not shown."""
-        pads = self.controller.scratchpads
+        """A Show me link in an agent's conversation (``owner``'s; default: the shown scratchpad's):
+        ``gusset:view/<id>`` shows the scratchpad if it is not shown, then that Show me."""
         owner = owner or (self.scratch or {}).get("owner")
-        record = pads.get(owner) if pads is not None and owner else None
-        if record is None:
+        if not owner or not self.has_scratchpad(owner):
             self.statusBar().showMessage("That scratchpad was released", 6000)
             return
-        shown = self.scratch if self.scratch is not None and self.scratch["owner"] == owner else None
-        if kind == "model":
-            models = {"project", *(["staged"] if owner != SCRATCH_MAIN else []),
-                      *(p["id"] for p in record.get("proposals") or [])}
-            diff = (record.get("model") or {}).get("diff")
-            if target not in models and not (diff and target == f"diff:{diff}"):
-                self.statusBar().showMessage(f"The scratchpad has no model {target!r}", 6000)
-            elif shown is None:
-                self.show_scratchpad(owner, model=target)
-            else:
-                self.show_scratchpad_model(target)
-            return
-        view = next((v for v in record.get("views") or [] if v["id"] == target), None)
+        view = next((v for v in self.scratchpad_record(owner).get("views") or [] if v["id"] == target), None)
         if kind != "view" or view is None:
-            self.statusBar().showMessage(f"The scratchpad has no {kind} {target!r}", 6000)
+            self.statusBar().showMessage(f"The scratchpad has no Show me {target!r}", 6000)
             return
-        if shown is None:
-            self.show_scratchpad(owner, model=view.get("model"), then=lambda: self.focus_view(view))
-        elif view.get("model") and view["model"] != shown["model"]:
-            self.show_scratchpad_model(view["model"], then=lambda: self.focus_view(view))
+        if self.scratch is None or self.scratch["owner"] != owner:
+            self.show_scratchpad(owner, then=lambda: self._list_picked(f"view:{target}"))
         else:
-            self.focus_view(view)
+            self._list_picked(f"view:{target}")
+
+    def _focus_part(self, part: str) -> None:
+        """Show me one part of the shown changes: its first change in the list, else the part itself."""
+        spec = (self.diff or {}).get("spec") or {}
+        bodies = spec.get("bodies") or []
+        for key, it in ((i["key"], i) for i in self.diff_list.items):
+            if any(b < len(bodies) and bodies[b].get("part") == part for b in it.get("bodies") or []):
+                self.diff_list.set_focus(None)
+                self._list_picked(key)
+                return
+        self.show_me(part, names=[part], text=f"{part} in this task")
+
+    def _list_picked(self, key: str | None) -> None:
+        """A row (or its Show me pill) in the list beside the viewport: a change, or one of the agent's Show me's."""
+        if key and key.startswith("view:"):
+            view = next((v for v in ((self.scratch or {}).get("record") or {}).get("views") or []
+                         if f"view:{v['id']}" == key), None)
+            if view is not None:
+                self.focus_view(view)
+            return
+        self.focus_change(key)
 
     def focus_view(self, view: dict[str, Any]) -> bool:
-        """Glide the camera to a scratchpad view's point of interest and highlight its parts, faces and edges."""
+        """Show me one of the agent's points of interest: the camera glides there, everything it does not name turns
+        see-through (a staged change keeps its colour), its faces and edges are drawn on top, and its notes and
+        measured dimensions sit on the geometry."""
+        key = f"view:{view['id']}"
+        if self.diff is not None and self.diff.get("focus") is not None:
+            self.diff["focus"] = None
+            self._apply_diff()
+        shown = self.show_me(view.get("label") or view["id"], names=view.get("parts") or [],
+                             refs=view.get("refs") or [], notes=view.get("notes") or [],
+                             dimensions=view.get("dimensions") or [], point=view.get("point"), size=view.get("size"),
+                             direction=view.get("direction"), key=key, text=view.get("text") or "")
+        if shown:
+            self.diff_list.set_focus(key)
+        return shown
+
+    # ----------------------------------------------------------------- Show me
+    def show_me(self, label: str, names=(), refs=(), notes=(), dimensions=(), point=None, size=None,
+                direction=None, key: str | None = None, text: str = "", color: str | None = None,
+                glide: bool = True) -> bool:
+        """Show me (``app/showme.py``), the same from every pill: glide the camera to what it names, the other parts
+        see-through, its faces and edges on top (``color``: a finding's severity, else the Show me blue), its notes
+        and measured dimensions on the geometry. Esc, or the next Show me, puts the view back."""
         core = self.viewer.ensure_core()
-        box = core.focus_box(view.get("parts") or [], view.get("refs") or [], view.get("point"), view.get("size"))
+        self.viewer.clear_selection()  # the selection colour would hide what it points at
+        result = core.show_me(list(names), list(refs), list(notes), list(dimensions), point, size, redraw=False,
+                              color=color)
+        box = result["box"]
         if box is None:
-            self.statusBar().showMessage(f"{view.get('label') or view['id']}: not in the model shown", 6000)
+            core.clear_show_me()
+            self.statusBar().showMessage(f"{label}: not in the model shown", 6000)
             return False
-        direction = view.get("direction")
-        self.viewer.glide(lambda c: c.focus(box, direction, redraw=False))
-        if view.get("highlight", True):
-            refs = list(view.get("refs") or [])
-            refs += [{"component": n, "topology": "body", "id": f"{n}/body"} for n in view.get("parts") or []]
-            if refs:
-                self.viewer.highlight(refs, "info")
+        self.showing_me = {"key": key, "label": label, "redo": lambda: self.show_me(
+            label, names, refs, notes, dimensions, point, size, None, key, text, color, glide=False)}
+        if glide:
+            self.viewer.glide(lambda c: c.focus(box, direction, redraw=False))
         else:
-            self.viewer.clear_highlight()
-        self.statusBar().showMessage(f"Scratchpad: {view.get('label') or view['id']}", 6000)
+            core.redraw()
+        bits = [label] + ([text] if text else []) + [m["text"] + (f" {m['label']}" if m["label"] else "")
+                                                     for m in result["measured"]]
+        if result["missing"]:
+            bits.append("not shown: " + "; ".join(result["missing"]))
+        self.statusBar().showMessage(" · ".join(bits), 10000)
+        return True
+
+    def end_show_me(self) -> bool:
+        """Esc on a Show me: the parts' own look again (a diff's numbered bubbles too); the camera stays."""
+        if self.showing_me is None:
+            return False
+        key = self.showing_me.get("key")
+        self.showing_me = None
+        core = self.viewer.core
+        if core is not None:
+            core.clear_show_me(redraw=self.diff is None)
+            if self.diff is not None:
+                self._apply_diff()
+        if key and self.diff_list.focus == key:
+            self.diff_list.set_focus(None)
         return True
 
     def _save_import_rebuild(self, on: bool) -> None:

@@ -399,7 +399,7 @@ def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
     browser.show()
     qtbot.waitExposed(browser)
     actions = [("approve", "Approve"), ("reject", "Reject"),
-               ("taskdiff", "Diff"), ("preview", "Preview")]
+               ("taskdiff", "Scratchpad"), ("preview", "Preview")]
     browser.set_report_html("<p>Earlier chat</p>" * 20 + "<p>" + browser.review_buttons("T-1", actions) + "</p>")
     bar = browser.verticalScrollBar()
     bar.setValue(bar.maximum())

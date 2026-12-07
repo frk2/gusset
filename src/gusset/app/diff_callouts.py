@@ -339,7 +339,8 @@ class DiffCallouts:
             available = min(cap * scale, width * fraction - 26 * scale)
             captions = [
                 tuple(line for label, text in sorted(notes, key=lambda n: int(n[0]) if n[0].isdigit() else float("inf"))
-                      for line in wrap_caption(f"{label} · {text}" if text else label, size, available))
+                      for line in wrap_caption(f"{label} · {text}" if text and label else text or label, size,
+                                                       available))
                 for _, notes, _ in visible
             ]
             sizes = [(max(_width(line, size) for line in lines) + 18 * scale,

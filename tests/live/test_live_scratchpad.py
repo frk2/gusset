@@ -1,8 +1,9 @@
 """Opt-in (``--live``): the real agent fills its scratchpad over the user's Claude Code subscription.
 
-A task agent compares options in its scratchpad (proposals built on a scratch copy) and explains them in its reply with
-links that move the camera; the user shows it, follows a link from the reply, and Approve releases it; a second
-task's scratchpad goes with Reject.
+A task agent stages the option it recommends (its scratchpad shows the staged change as a diff) and explains it with
+Show me's: pills in its reply that glide the camera, fade the other parts and draw its notes and Gusset's measured
+dimensions; the user shows it, follows a pill from the reply, and Approve releases it; a second task's goes with
+Reject.
 """
 
 import json
@@ -18,10 +19,10 @@ from tests.ui.helpers import open_window
 pytestmark = [pytest.mark.live, pytest.mark.gl]
 
 STIFFEN = ("compare two ways to stiffen the bracket's upright: a welded or bolted gusset rib, or a return flange "
-           "along its free edge. Show both as proposals in your scratchpad, with links to where each goes, then stage "
-           "the one you recommend and propose it.")
-HOLE = ("compare a Ø10.5 and a Ø12.5 cable hole in the bracket for M8 and M10 glands in your scratchpad, then stage "
-        "the one you would pick and propose it.")
+           "along its free edge. Stage the one you recommend, explain both in your scratchpad with Show me's (a note "
+           "and a dimension where each goes), then propose it.")
+HOLE = ("compare a Ø10.5 and a Ø12.5 cable hole in the bracket for M8 and M10 glands: stage the one you would "
+        "pick, show the hole and its measured diameter in your scratchpad, and propose it.")
 
 
 def turn(qtbot, w, text: str) -> None:
@@ -33,8 +34,7 @@ def turn(qtbot, w, text: str) -> None:
 
 
 def shown(qtbot, w, owner: str, evidence_dir, name: str) -> dict:
-    """Show ``owner``'s scratchpad with its button, wait for its model, click the first view link in the agent's
-    reply."""
+    """Show ``owner``'s scratchpad with its button, wait for it, click the first Show me pill in the agent's reply."""
     pads = w.controller.scratchpads
     record = pads.get(owner)
     assert record is not None, w.agent.transcript_text("*")
@@ -43,9 +43,8 @@ def shown(qtbot, w, owner: str, evidence_dir, name: str) -> dict:
     w.agent.show_conversation(conv)
     assert w.agent.scratch_button.isVisible()
     w.agent.scratch_button.click()
-    qtbot.waitUntil(lambda: w.scratch is not None and bool(w.controller.scratch_source or w.scratch.get("diff")),
-                    timeout=600000)
-    qtbot.wait(2000)  # the proposal's build
+    qtbot.waitUntil(lambda: w.scratch is not None and (owner == "main" or w.diff is not None), timeout=600000)
+    qtbot.wait(2000)
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / f"{name}-shown.png")
     words = "\n".join(e["text"] for e in w.agent.conversation(conv).entries if e["role"] == "assistant")
@@ -55,8 +54,9 @@ def shown(qtbot, w, owner: str, evidence_dir, name: str) -> dict:
     before = (eye.X(), eye.Y(), eye.Z())
     assert f'href="{links[0]}"' in w.agent.transcript.toHtml()
     w.agent.transcript.anchorClicked.emit(QUrl(links[0]))
-    qtbot.waitUntil(lambda: not w.viewer.gliding and w.statusBar().currentMessage().startswith("Scratchpad"),
-                    timeout=120000)
+    qtbot.waitUntil(lambda: not w.viewer.gliding and w.showing_me is not None
+                    and w.viewer.core.show_me_state is not None, timeout=120000)
+    assert w.viewer.core.show_me_state["faded"]  # the other parts see-through
     qtbot.wait(1500)
     eye = w.viewer.core.view.Camera().Eye()
     assert (eye.X(), eye.Y(), eye.Z()) != before
@@ -81,7 +81,7 @@ def test_live_scratchpad_released_on_approve_and_reject(qtbot, demo_project, evi
         assert owners, w.agent.transcript_text("*")
         owner = owners[-1]
         record = shown(qtbot, w, owner, evidence_dir, name)
-        assert record["model"] and record["views"]
+        assert record["views"]
         tid = tasks.open_ids()[0] if owner == "main" else owner
         qtbot.waitUntil(lambda tid=tid: tasks.get(tid)["status"] == "proposed" and not tasks.in_turn(tid),
                         timeout=300000)

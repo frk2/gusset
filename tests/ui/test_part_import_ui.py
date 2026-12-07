@@ -325,7 +325,7 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     assert all(p["changes"][0]["why"] for p in calls[-1]["result"]["parts"])
 
     additions = review_buttons(w.agent)["taskdiff"]
-    assert additions.text() == "View additions"
+    assert additions.text() == "Scratchpad"  # an open task's additions, in its scratchpad
     additions.click()
     assert w.diff["scope"] == "task" and w.diff["mode"] == "after"
     assert "Additions" in w.diff_bar.title.text()

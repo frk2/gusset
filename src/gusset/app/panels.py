@@ -13,6 +13,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QLabel, QStyle, QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem, QWidget
 
 from .scene import TAG_COLORS, tag_group
+from .showme import PILL_ROW, SHOW_ME_COLUMN, add_show_me
 from .theme import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, ERROR, MUTE, OK, WARN
 from .turns import next_turn
 
@@ -709,8 +710,8 @@ class DfmPanel(QWidget):
         layout.addWidget(self.header)
         self.findings = QTreeWidget()
         self.findings.setObjectName("dfmFindings")
-        self.findings.setColumnCount(3)
-        self.findings.setHeaderLabels(["Rule", "Result", "Measured / limit"])
+        self.findings.setColumnCount(4)
+        self.findings.setHeaderLabels([*["Rule", "Result", "Measured / limit"], ""])
         self.findings.setRootIsDecorated(False)
         self.findings.setUniformRowHeights(True)
         self.findings.setAlternatingRowColors(False)
@@ -720,6 +721,8 @@ class DfmPanel(QWidget):
 
         self.findings.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.findings.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.findings.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.findings.setColumnWidth(3, SHOW_ME_COLUMN)
         self.findings.itemClicked.connect(self._on_clicked)
         self.findings.itemActivated.connect(self._on_clicked)
         layout.addWidget(self.findings, 1)
@@ -804,7 +807,10 @@ class DfmPanel(QWidget):
             row.setToolTip(1, f"{f.get('title', '')}: {f['message']}" + (f"\n{refs} face(s)/edge(s): click to show"
                                                                           if refs else ""))
             row.setData(0, Qt.ItemDataRole.UserRole, len(self.rows))
+            row.setSizeHint(3, PILL_ROW)  # every row as tall as a pill: the table's rows are one height
             self.findings.addTopLevelItem(row)
+            if refs:
+                add_show_me(self.findings, row, lambda f=f: self.findingActivated.emit(f))
             self.rows.append(f)
         if item.get("ok") and prov.get("process"):
             from ..processes.rules import rules_for

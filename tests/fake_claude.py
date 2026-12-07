@@ -208,8 +208,10 @@ async def dispatch(call, prompt: str) -> str:
     if low.endswith("?") or low.startswith(("hello", "hi ")):
         if "scratchpad" in low:
             ok, out = await call("scratchpad", {
-                "title": "Where the bracket is held", "model": "project",
-                "views": [{"id": "screws", "label": "M5 screws", "parts": ["screw_1", "screw_2"], "direction": "top"}]})
+                "title": "Where the bracket is held",
+                "views": [{"id": "screws", "label": "M5 screws", "parts": ["screw_1", "screw_2"], "direction": "top",
+                           "notes": [{"text": "Two M5 screws into the plate",
+                                      "at": {"component": "screw_1", "topology": "body"}}]}]})
             return ("Two [M5 screws](gusset:view/screws) hold the bracket; it is in the scratchpad." if ok
                     else f"scratchpad failed: {out}")
         if "selection" in low:
@@ -470,39 +472,44 @@ async def cable_hole_task(call) -> str:
             "what to change.")
 
 
-SCRATCH_REPLY = ("I compared two cable hole sizes in the scratchpad ({sizes}) and staged A. The bracket's "
-                 "[cable hole](gusset:view/hole) is Ø8.5 now. An M8 gland needs Ø10.5 ([proposal A](gusset:model/A)); "
-                 "an M10 gland needs Ø12.5 ([proposal B](gusset:model/B)). Both keep the "
-                 "[two M5 screws](gusset:view/screws) as they are.")
-
-
-def _hole(size: float) -> dict:
-    return {"tool": "edit_part", "args": {"name": "bracket", "find": "sm.hole(8.5, at=(0, 18)",
-                                          "replace": f"sm.hole({size}, at=(0, 18)"}}
+SCRATCH_REPLY = ("I staged a Ø10.5 cable hole for an M8 gland: [cable hole](gusset:view/hole) measures {hole}. "
+                 "An M10 gland would need Ø12.5, which leaves too little edge. The "
+                 "[two M5 screws](gusset:view/screws) stay as they are.")
 
 
 async def scratchpad_task(call) -> str:
-    """Scratchpads: a task agent compares two proposals in its scratchpad, stages the one it recommends and
+    """Scratchpads: a task agent stages the cable hole it recommends (its scratchpad shows the change as a diff),
+    explains it with two Show me's (a note and Gusset's measured diameter on the hole, the screws' spacing) and
     proposes the task."""
-    ok, pad = await call("scratchpad", {
-        "title": "Two cable hole sizes", "model": "A",
-        "views": [{"id": "hole", "label": "Cable hole", "parts": ["bracket"], "direction": "left"},
-                  {"id": "screws", "label": "M5 screws", "parts": ["screw_1", "screw_2"], "direction": "top",
-                   "model": "project"}],
-        "proposals": [{"id": "A", "label": "Ø10.5 for M8", "calls": [_hole(10.5)]},
-                      {"id": "B", "label": "Ø12.5 for M10", "calls": [_hole(12.5)]}]})
-    if not ok:
-        return f"scratchpad failed: {pad}"
-    ok, out = await call("edit_part", _hole(10.5)["args"])
+    ok, out = await call("edit_part", {"name": "bracket", "find": "sm.hole(8.5, at=(0, 18)",
+                                       "replace": "sm.hole(10.5, at=(0, 18)"})
     if not ok:
         return f"edit_part failed: {out}"
+    ok, diff = await call("part_diff", {"part": "bracket"})
+    if not ok:
+        return f"part_diff failed: {diff}"
+    at = next((c["at"] for c in diff.get("found") or diff.get("changes") or [] if c.get("at")), None)
+    if at is None:
+        return f"part_diff found no change: {diff}"
+    wall = {"component": "bracket", "topology": "face", "near": at}  # the hole's wall: Gusset measures its Ø
+    ok, pad = await call("scratchpad", {
+        "title": "Cable hole for an M8 gland",
+        "views": [{"id": "hole", "label": "Cable hole", "text": "Ø10.5 fits an M8 gland; Ø12.5 for M10 leaves too "
+                   "little edge.", "parts": ["bracket"], "refs": [wall],
+                   "notes": [{"text": "M8 cable gland goes here", "at": wall}],
+                   "dimensions": [{"of": wall, "label": "gland hole"}], "direction": "left"},
+                  {"id": "screws", "label": "M5 screws", "parts": ["screw_1", "screw_2"], "direction": "top",
+                   "dimensions": [{"between": [{"component": "screw_1", "topology": "body"},
+                                               {"component": "screw_2", "topology": "body"}], "label": "apart"}]}]})
+    if not ok:
+        return f"scratchpad failed: {pad}"
     ok, rep = await call("propose_task", {
         "title": "Bigger cable hole in the bracket", "summary": "Ø10.5 for an M8 gland.",
         "changes": [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5", "why": "fits an M8 gland"}]})
     if not ok:
         return f"propose_task failed: {rep}"
-    sizes = ", ".join(f"{p['id']}: {p['parts'][0]['maker']} {p['parts'][0]['material']}" for p in pad["proposals"])
-    return SCRATCH_REPLY.format(sizes=sizes)
+    hole = next((m["dimensions"][0] for m in pad["measured"] if m["view"] == "hole"), "?")
+    return SCRATCH_REPLY.format(hole=hole)
 
 
 async def whole_task(call) -> str:

@@ -4,6 +4,7 @@ panel under it, agent panel docked right."""
 from __future__ import annotations
 
 import tomllib
+from collections.abc import Callable
 from html import escape as html_escape
 from pathlib import Path
 from typing import Any
@@ -218,6 +219,14 @@ SETTING_REFERENCES = "view/references"  # the view bar's Reference toggle (datum
 AFTER_OPEN_MS = 3000  # the window's background reads start by then if the view has not started (``_after_open``)
 
 
+def _builtin_or_end(key: str) -> bool:
+    """A primary plane, the Origin or a line's end: selected like a reference, but neither renamed nor deleted."""
+    from ..assembly.references import BUILTIN
+
+    kind, _, name = key.partition(":")
+    return kind == "reference" and (name in BUILTIN or "/" in name)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, controller: AppController | None = None):
         super().__init__()
@@ -225,6 +234,7 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(STYLE)
         self.resize(1480, 900)
         self.controller = controller or AppController(self)
+        self.pair: dict[str, Any] | None = None  # two references selected: what the selection bar relates (constrain.py)
         # the main agent (the dispatcher): its process stays between turns while agents are kept ready
         self.session = AgentSession(self, keep_alive=app_settings().value(SETTING_READY, True, type=bool))
         self._spare: AgentSession | None = None  # a task agent started ahead of the next new task
@@ -413,6 +423,8 @@ class MainWindow(QMainWindow):
         self.process_panel.rebuildRequested.connect(self.start_rebuild)
         self.selection_bar.mateRequested.connect(lambda: self.mate(self.mate_bar.combo.currentData()))
         self.selection_bar.askRequested.connect(lambda: self.agent.input.setFocus())
+        self.selection_bar.constrainRequested.connect(self.constrain_pair)
+        self.selection_bar.dimensionRequested.connect(self.dimension_pair)
         c.bridgeProposed.connect(self._on_bridge_proposed)
         c.bridgeApplied.connect(self._on_bridge_applied)
         c.bridgeState.connect(self._on_bridge_state)
@@ -866,7 +878,7 @@ class MainWindow(QMainWindow):
             core.redraw()
             self._on_dimension_pick(target)
 
-    def add_dimension(self, spec: dict[str, Any]) -> None:
+    def add_dimension(self, spec: dict[str, Any], after: Callable[[], None] | None = None) -> None:
         """The Dimension bar's Add: the dimension into assembly.py, one undoable step (no agent: no geometry
         changes)."""
         service = self.controller.service
@@ -882,6 +894,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Added {what} dimension {spec['name']}: {d.get('text', '?')} (right-click its "
                                          "tag to change or delete it)", 8000)
             self.clear_dimension_picks()
+            if after is not None:
+                after()
 
         self.controller.run_async(service.add_dimension, spec["name"], spec["a"], spec.get("b"), kind=kind,
                                   value=spec.get("value"), tol=spec.get("tol"), busy="Adding the dimension…",
@@ -904,6 +918,47 @@ class MainWindow(QMainWindow):
         self.controller.run_async(service.add_constraint, name, kind, a, b, busy="Adding the constraint…",
                                   on_done=done)
 
+    def constrain_pair(self, kind: str, name: str) -> None:
+        """A constraint from the selection bar between the two selected references: straight into assembly.py, one
+        undoable step and no agent (the Dimension tool's way); the solver moves the reference so it holds, and one
+        that over-defines it is refused and undone."""
+        service = self.controller.service
+        pair = self.pair
+        if service is None or not pair or len(pair["refs"]) != 2:
+            return
+        a, b = pair["refs"]
+        label = next((c["label"] for c in (pair.get("offer") or {}).get("constraints") or [] if c["kind"] == kind),
+                     kind)
+        keep = [r["id"] for r in self.selection_bar.refs]
+
+        def done(out: dict[str, Any]) -> None:
+            self.show_annotations("the new constraint")
+            self.statusBar().showMessage(f"Added constraint {name}: {pair['names'][0]} {label.lower()} "
+                                         f"{pair['names'][1]} (Undo, Ctrl+Z, takes it back)", 8000)
+            self._reselect(keep)
+
+        self.controller.run_async(service.add_constraint, name, kind, a, b, busy="Adding the constraint…",
+                                  on_done=done)
+
+    def dimension_pair(self, spec: dict[str, Any]) -> None:
+        """A driving distance or angle from the selection bar between the two selected references: the value places
+        the reference (no agent, one undoable step)."""
+        pair = self.pair
+        if not pair or len(pair["refs"]) != 2:
+            return
+        keep = [r["id"] for r in self.selection_bar.refs]
+        self.add_dimension({"name": spec["name"], "kind": spec["kind"], "a": pair["refs"][0], "b": pair["refs"][1],
+                            "value": spec["value"], "tol": None}, after=lambda: self._reselect(keep))
+
+    def _reselect(self, keys: list[str]) -> None:
+        """After an add from the selection bar: while the pair is still what is selected, show it again with what the
+        new solve says (the constraint now added, where the references moved). A selection made meanwhile stays."""
+        core = self.viewer.core
+        if core is None or core.marks != keys:
+            return
+        self.viewer._sync_marks()
+        self.viewer.selectionChanged.emit(core.selection())
+
     def _annotation(self, table: str, name: str) -> dict[str, Any] | None:
         ann = (self.assembly or {}).get("annotations") or {}
         return next((x for x in ann.get(table) or [] if x["name"] == name), None)
@@ -915,7 +970,7 @@ class MainWindow(QMainWindow):
         shortcut to the agent."""
         kind, _, name = key.partition(":")
         service = self.controller.service
-        if service is None or kind not in ("dimension", "constraint", "reference", "datum"):
+        if service is None or kind not in ("dimension", "constraint", "reference", "datum") or _builtin_or_end(key):
             return None
         menu = QMenu(self)
         menu.setObjectName("annotationMenu")
@@ -1029,10 +1084,19 @@ class MainWindow(QMainWindow):
         if kind == "joint":
             self._show_joint(name)
             return
+        if self.pair is not None and len(self.pair["names"]) == 2:
+            self.statusBar().showMessage(f"{' and '.join(self.pair['names'])}: pick a constraint in the bar below; "
+                                         "a click on empty space clears", 8000)
+            return
         if kind == "datum":
             inst, _, datum = name.partition("/")
             self.statusBar().showMessage(f"Datum {datum} of {inst}: selected for the agent; right-click to rename or "
-                                         "delete it", 8000)
+                                         "delete it; click a reference to constrain them", 8000)
+            return
+        if _builtin_or_end(key):
+            self.tree.select_annotation(key.split("/", 1)[0])
+            self.statusBar().showMessage(f"{(self.pair or {}).get('names', [name])[0]}: selected; click another "
+                                         "reference, datum, plane or the Origin to constrain them", 8000)
             return
         self.statusBar().showMessage(f"{kind.capitalize()} {name}: selected for the agent; Delete deletes it, "
                                      "right-click for more", 8000)
@@ -1057,6 +1121,11 @@ class MainWindow(QMainWindow):
                                {"part": d["source"], "name": d["name"]}, "datum")
             return
         if kind not in ("dimension", "constraint", "reference"):
+            return
+        if _builtin_or_end(key):
+            self.statusBar().showMessage(f"{name.replace('/', ' ')} cannot be deleted: "
+                                         + ("select the line to delete it" if "/" in name else
+                                            "the Origin and the primary planes are built in"), 8000)
             return
 
         def done(_out: dict[str, Any]) -> None:
@@ -1554,6 +1623,8 @@ class MainWindow(QMainWindow):
         keep = [r for r in sel if kept(r)]
         if len(keep) != len(sel):
             self.controller.set_selection(keep)
+        if self.pair is not None and core is not None:  # two references selected: the bar shows the new solve
+            self._update_selection_bar(core.selection())
         if self.mate_bar.isVisible() and any(r.get("component") not in names for r in self.mate_bar.refs):
             self.mate_bar.hide()
 
@@ -1660,10 +1731,23 @@ class MainWindow(QMainWindow):
     def _update_selection_bar(self, refs: list[dict[str, Any]]) -> None:
         """'N selected · Bridge · Mate · Ask…' while something is selected; Bridge needs two or more
         components of the assembly (bodies, or faces or edges of them)."""
+        self.pair = None
         if not refs:
             self.selection_row.hide()
             self.selection_bar.hide()
             return
+        from .constrain import is_pair, offer
+
+        core = self.viewer.core
+        if is_pair(refs) and core is not None:  # reference geometry: what relates two of them
+            ann = (self.assembly or {}).get("annotations") or {}
+            got = offer(core, refs, ann)
+            if got is not None:
+                self.pair = got
+                self.selection_bar.show_pair(refs, got["names"], got["offer"], got["existing"],
+                                             self._annotation_names())
+                self.selection_row.show()
+                return
         # a dimension, constraint, reference or joint is no component: Bridge and Mock take only the components'
         comps = {r["component"] for r in refs if r.get("component")}
         asm_ok = bool(self.assembly and self.assembly.get("ok"))

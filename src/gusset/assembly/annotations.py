@@ -31,12 +31,25 @@ from OCP.TopoDS import TopoDS
 
 from . import pose
 from .frames import FrameError, find, ref_frame
+from .measure import (
+    SYMBOLS,
+    _add,
+    _cross,
+    _dot,
+    _len,
+    _line_angle,
+    _mul,
+    _sub,
+    _unit,
+    angle,
+    distance,
+    ends_of,
+    relation,
+)
 from .measure import MeasureError as _Fail
-from .measure import _add, _cross, _dot, _line_angle, _mul, _sub, _unit, angle, distance, relation
 from .model import Assembly, Constraint, Dimension, Ref
 
 RULE = "assembly.constraint"
-SYMBOLS = {"parallel": "∥", "perpendicular": "⊥", "coaxial": "◎", "coincident": "≡"}
 
 
 def tolerances() -> dict[str, float]:
@@ -54,6 +67,7 @@ class Element:
     def __init__(self, ref: Ref, kind: str, p, d, trsf, radius: float | None = None, label: str = ""):
         self.ref, self.kind, self.p, self.d, self.trsf, self.radius = ref, kind, p, _unit(d), trsf, radius
         self.label = label or ref.label()
+        self.ends: list | None = None  # a reference line's two ends (midpoint, equal)
 
     @property
     def instance(self) -> str:
@@ -145,6 +159,7 @@ def _reference_element(ref: Ref, asm: Assembly) -> Element:
         return Element(ref, "point", end_point(fr, ref.at), fr["z"], gp_Trsf())
     el = Element(ref, "axis" if fr["kind"] == "line" else fr["kind"], fr["origin"], fr["z"], gp_Trsf())
     el.line = fr if fr["kind"] == "line" else None
+    el.ends = [list(p) for p in fr["ends"]] if fr["kind"] == "line" else None
     return el
 
 
@@ -178,7 +193,8 @@ def _simple(ref: Ref, fr: dict[str, Any]):
 
     if isinstance(ref.at, str):
         return Simple("point", end_point(fr, ref.at), fr["z"], ref.label())
-    return Simple("axis" if fr["kind"] == "line" else fr["kind"], fr["origin"], fr["z"], ref.label())
+    ends = [list(p) for p in fr["ends"]] if fr["kind"] == "line" else None
+    return Simple("axis" if fr["kind"] == "line" else fr["kind"], fr["origin"], fr["z"], ref.label(), ends)
 
 
 def _residual(kind: str, refs: tuple[Any, ...], fixed: dict[int, Any], asm: Assembly, target: float | None,
@@ -222,6 +238,13 @@ def _held(kind: str, a, b) -> list[float] | None:
     (a point on a point takes three, two parallel directions two), so the solver counts what is left right.
     None where ``relation``'s own numbers do."""
     da, db = a.d, b.d
+    if kind == "midpoint":
+        pt, line = (a, b) if a.kind == "point" else (b, a)
+        ends = ends_of(line)
+        return _sub(pt.p, _mul(_add(ends[0], ends[1]), 0.5)) if pt.kind == "point" and ends else None
+    if kind == "equal":
+        ea, eb = ends_of(a), ends_of(b)
+        return [_len(_sub(ea[1], ea[0])) - _len(_sub(eb[1], eb[0]))] if ea and eb else None
     if kind == "parallel" and "point" not in (a.kind, b.kind):
         return _cross(da, db) if a.kind == b.kind else [_dot(da, db)]
     if kind == "perpendicular" and "point" not in (a.kind, b.kind):

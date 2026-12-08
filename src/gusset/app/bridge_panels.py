@@ -1,6 +1,7 @@
-"""Bridge UI: the selection bar ("2 selected · Bridge · Mate · Ask…") and the variant cards the
-agent panel shows after ``propose_bridge`` (letter, process, description, mass, flex; hover or
-click shows the ghost, Use asks the agent to apply it in a task)."""
+"""Bridge UI: the selection bar ("2 selected · Bridge · Mate · Ask…"; for two references "line_1 ↔ Top plane ·
+∥ Parallel · ⊥ Perpendicular · ≡ In plane · ↔ Distance… · Ask…") and the variant cards the agent panel shows after
+``propose_bridge`` (letter, process, description, mass, flex; hover or click shows the ghost, Use asks the agent to
+apply it in a task)."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ import html
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from . import motion
 from .panels import ERROR_COLOR, MUTE, tag_html
@@ -20,12 +21,16 @@ PROCESS_NAMES = {"sheet_metal": "Sheet metal", "machined": "Machined", "printed"
 
 
 class SelectionBar(QFrame):
-    """Shown while something is selected: how many, and Bridge / Mate / Mock… / Ask… for it."""
+    """Shown while something is selected: how many, and Bridge / Mate / Mock… / Ask… for it. For reference geometry
+    (the assembly's references, a line's end, a primary plane, the Origin, a part's datum) it offers what relates two
+    of them instead: their constraints and a distance or angle (``show_pair``)."""
 
     bridgeRequested = Signal()
     mockRequested = Signal()
     mateRequested = Signal()
     askRequested = Signal()
+    constrainRequested = Signal(str, str)  # kind, name
+    dimensionRequested = Signal(dict)  # {"name", "kind", "value"}
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -61,6 +66,31 @@ class SelectionBar(QFrame):
         self.ask.clicked.connect(self.askRequested)
         for b in (self.bridge, self.mate, self.mock, self.ask):
             layout.addWidget(b)
+        # two references: a button per constraint of the pair, a distance or angle (its value typed in), and Ask…
+        self.pair_box = QWidget()
+        self.pair_box.setObjectName("pairBox")
+        self.pair_row = QHBoxLayout(self.pair_box)
+        self.pair_row.setContentsMargins(0, 0, 0, 0)
+        self.pair_row.setSpacing(4)
+        layout.insertWidget(1, self.pair_box)
+        self.value = QLineEdit()
+        self.value.setObjectName("pairValue")
+        self.value.setFixedWidth(72)
+        self.value.returnPressed.connect(self._add_dimension)
+        self.add = QPushButton("Add")
+        self.add.setObjectName("pairAdd")
+        self.add.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; "
+                               "font-weight:600; }")
+        self.add.clicked.connect(self._add_dimension)
+        self.unit = QLabel()
+        self.unit.setObjectName("pairUnit")
+        layout.insertWidget(2, self.value)
+        layout.insertWidget(3, self.unit)
+        layout.insertWidget(4, self.add)
+        self.pair_buttons: dict[str, QPushButton] = {}
+        self.pair: dict[str, Any] | None = None  # what show_pair shows
+        self.dimension: dict[str, Any] | None = None  # the distance or angle being typed
+        self.used: set[str] = set()
         self.why = QLabel()
         self.why.setStyleSheet(f"color:{MUTE}; font-size:11px")
         layout.addWidget(self.why, 1)
@@ -72,6 +102,7 @@ class SelectionBar(QFrame):
     def show_for(self, refs: list[dict[str, Any]], can_bridge: bool, why: str, can_mate: bool,
                  can_mock: bool = False) -> None:
         self.refs = list(refs)
+        self._pair_mode(False)
         if not refs:
             self.hide()
             return
@@ -79,6 +110,92 @@ class SelectionBar(QFrame):
         self.can = (can_bridge, why, can_mate, can_mock)
         self._apply()
         self.show()
+
+    def show_pair(self, refs: list[dict[str, Any]], names: list[str], offer: dict[str, Any] | None,
+                  existing: dict[str, str], used: set[str], why: str = "") -> None:
+        """Reference geometry selected: one (``offer`` None) says to pick a second; two offer the constraints of the
+        pair (``measure.pair_offer``: a tick where one holds now; one already in assembly.py, ``existing`` kind ->
+        its name, shown as added) and a distance or angle. ``names`` are the picks in words."""
+        self.refs, self.used = list(refs), set(used)
+        self.pair = {"names": list(names), "offer": offer, "existing": dict(existing)}
+        self._pair_mode(True)
+        for b in self.pair_buttons.values():
+            b.deleteLater()
+        self.pair_buttons = {}
+        self.dimension = None
+        for w in (self.value, self.unit, self.add):
+            w.hide()
+        if offer is None:
+            self.count.setText(f"<b>{html.escape(names[0])}</b>")
+            self.why.setText(html.escape(why or "selected · click another reference, datum, plane or the Origin to "
+                                                "constrain them"))
+            self.show()
+            return
+        self.count.setText(f"<b>{html.escape(names[0])} ↔ {html.escape(names[1])}</b>")
+        for opt in offer.get("constraints") or []:
+            kind = opt["kind"]
+            done = existing.get(kind)
+            text = f"{opt['symbol']} {opt['label']}"
+            b = QPushButton(f"{opt['symbol']} {done}" if done else text + (" ✓" if opt.get("holds") else ""))
+            b.setObjectName(f"pair_{kind}")
+            if done:
+                b.setEnabled(False)
+                b.setToolTip(f"{done} already holds them {opt['label'].lower()}")
+                b.setStyleSheet(f"QPushButton:disabled {{ color:{OK}; border-color:{OK}; }}")
+            else:
+                b.setToolTip(f"Add a {opt['label'].lower()} constraint ({kind}): the reference moves so it holds"
+                             + (" (it holds now)" if opt.get("holds") else ""))
+                if opt.get("holds"):
+                    b.setStyleSheet(f"QPushButton {{ border-color:{OK}; }}")
+                b.clicked.connect(lambda _=False, k=kind: self.constrainRequested.emit(k, _next_name(k, self.used)))
+            self.pair_row.addWidget(b)
+            self.pair_buttons[kind] = b
+        for dim in offer.get("dimensions") or []:
+            kind = dim["kind"]
+            b = QPushButton("↔ Distance…" if kind == "distance" else "∠ Angle…")
+            b.setObjectName(f"pair_{kind}")
+            b.setToolTip(f"A driving {kind}: type its value, Add places the reference")
+            b.clicked.connect(lambda _=False, d=dim: self.start_dimension(d))
+            self.pair_row.addWidget(b)
+            self.pair_buttons[kind] = b
+        if not self.pair_buttons:
+            self.why.setText(html.escape(why or "both are fixed: nothing to constrain"))
+        else:
+            self.why.setText(html.escape(why))
+        self.show()
+
+    def start_dimension(self, dim: dict[str, Any]) -> None:
+        """Distance… or Angle…: its value (the measured one) to type, and Add."""
+        self.dimension = dict(dim)
+        for kind, b in self.pair_buttons.items():
+            b.setVisible(kind == dim["kind"])
+        self.value.setText(f"{dim['value']:.3f}".rstrip("0").rstrip("."))
+        self.unit.setText("mm" if dim["kind"] == "distance" else "°")
+        for w in (self.value, self.unit, self.add):
+            w.show()
+        self.why.setText("")
+        self.value.setFocus()
+        self.value.selectAll()
+
+    def _add_dimension(self) -> None:
+        if self.dimension is None:
+            return
+        try:
+            value = float(self.value.text())
+        except ValueError:
+            self.value.setFocus()
+            return
+        kind = self.dimension["kind"]
+        self.dimensionRequested.emit({"name": _next_name(kind, self.used), "kind": kind, "value": value})
+
+    def _pair_mode(self, on: bool) -> None:
+        self.pair_box.setVisible(on)
+        for b in (self.bridge, self.mate, self.mock):
+            b.setVisible(not on)
+        if not on:
+            self.pair = None
+            for w in (self.value, self.unit, self.add):
+                w.hide()
 
     def set_agent(self, ok: bool, why: str = "") -> None:
         """Bridge, Mate and Mock… go to the agent: off, with the reason, while it cannot take a request."""
@@ -90,12 +207,24 @@ class SelectionBar(QFrame):
         self.bridge.setEnabled(can_bridge and self.agent_ok)
         self.mate.setEnabled(can_mate and self.agent_ok)
         self.mock.setEnabled(can_mock and self.agent_ok)
+        if self.pair is not None:  # two references: their constraints act directly, no agent
+            return
         shown = why if self.agent_ok or not (can_bridge or can_mate or can_mock) else self.agent_why
         self.why.setText(html.escape(shown))
 
     def text(self) -> str:
+        if self.pair is not None:
+            return " · ".join([self.count.text(), *(b.text() for b in self.pair_buttons.values() if b.isVisible()),
+                               "Ask…", self.why.text()])
         return (f"{self.count.text()} · Bridge{'' if self.bridge.isEnabled() else ' (off)'} · Mate · "
                 f"Mock…{'' if self.mock.isEnabled() else ' (off)'} · Ask… {self.why.text()}")
+
+
+def _next_name(prefix: str, used: set[str]) -> str:
+    n = 1
+    while f"{prefix}_{n}" in used:
+        n += 1
+    return f"{prefix}_{n}"
 
 
 def _fmt_mass(g: float | None) -> str:

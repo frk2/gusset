@@ -20,6 +20,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Viewport look | Bodies look like what they are made of, and their form and edges read at a glance as in other CAD: physically based (PBR) shading lit by a smooth studio Gusset makes itself (a bright sky overhead falling off to a mid-grey floor, a little brighter to the front left; image-based lighting baked once per view; the background stays the plain gradient), plus a camera-relative key light, 8x MSAA. A metal shades by what it reflects, so the top, front and side of a box read as three tones and a tube shades light to dark across its diameter; the studio has no softboxes or walls, so a turning part shows no hard light and dark bands. Metals are a little rough (bare steel 0.44). Every body traces its edges in 1.6 px lines of the theme's edge colour (a lighter one on a near-black finish such as black oxide) and, on a GPU, its outline (OCCT's silhouette pass; not on a see-through mock). The dark theme's viewport is a mid-dark grey (not near black), so black parts stand out from it. On a hardware GPU (the "high" tier, `look.quality`) an overhead light casts shadow maps onto a ground disc under the scene that fades into the background, and curved faces mesh finer; software OpenGL (llvmpipe: CI, virtual displays, VMs) gets the "low" tier, the same lighting and edges without ground, shadow, outline or the finer mesh, at its old frame rate. `GUSSET_VIEW_QUALITY=high|low` overrides. A made part takes the finish of its material's family (aluminium, stainless, steel, brass, plastic …), a bought part the finish of its catalog family (black oxide screws, polished bearing steel, anodized extrusion, a painted motor can); finishes live in `data/appearance.toml`. Process stays visible as the tag in the tree; a bridge ghost keeps its process colour. Drivers without PBR fall back to Phong with the same finishes. |
 | Viewport hover | Hover highlights for bodies, faces and edges use the scene's depth, so opaque geometry in front hides the covered portions. Datums, references, dimensions, constraints and joint glyphs, drawn over the parts, take the hover and the click before the part behind them. |
 | Selecting design intent | A datum, reference, dimension, constraint or joint is selected like a part: a click on it in the viewport or on its model tree row draws it in the pick colour, selects its row, and puts it in the agent's selection (a chip; `topology` datum, reference, dimension, constraint or joint). Hovering it in the viewport draws it in the hover colour, as a part. Asked for by Faraz on 2026-12-07; see "Datums, dimensions and constraints". |
+| Constraining two references | The Origin, the primary planes and a line's ends are selected like references; with one selected, a plain click on another reference, datum, plane or the Origin adds it, and the selection bar offers that pair's CAD constraints (Coincident, On line, Midpoint, Parallel, Perpendicular, Concentric, Collinear, In plane, Equal length) and a distance or angle, added directly and solved. Decided with Faraz on 2026-12-07; see "Reference geometry". |
 | Viewport highlights | A highlighted body (a joint's two components, an assembly check's, a task's or a view's parts) is tinted in the scene's depth, so nearer parts still cover it; a finding's faces and edges draw over everything, since they can sit inside a part or behind another. A click in the scene (a pick or empty space, not the view cube), another row in the tree, or Clear dismisses a highlight; an empty click also deselects the tree, so the same joint can be clicked again. |
 | UI look | On Linux the Ubuntu theme (Yaru-like: orange `#E95420` accent, neutral greys, Ubuntu Sans), elsewhere the classic blue on warm grey. Both come dark (the default: near-black panels, a charcoal viewport, a floor, edge lines and view cube to match) or light; Settings ▸ Dark mode switches from the next start. `GUSSET_THEME` overrides family, mode or both (`ubuntu`, `light`, `classic-dark`). All colours come from `app/theme.py`. View changes glide (eased camera), bars and tabs fade in; `GUSSET_REDUCED_MOTION=1` makes them instant. |
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
@@ -509,7 +510,9 @@ Ctrl+Shift+R, hides datums and all reference geometry; both remembered).
   plane to any of them; two parallel axes or planes their spacing), one round face or edge its diameter (or
   radius), `kind="angle"` the angle between two directions. With `value` it is a target held to `tol` (default
   from `data/annotations.toml`); without, a reference dimension, drawn in brackets.
-- **Constraints**: `ASSEMBLY.constrain(name, "parallel"|"perpendicular"|"coaxial"|"coincident", a, b, tol=None)`.
+- **Constraints**: `ASSEMBLY.constrain(name, "parallel"|"perpendicular"|"coaxial"|"coincident", a, b, tol=None)`;
+  between reference geometry also `"midpoint"` (a point at a reference line's middle) and `"equal"` (two reference
+  lines of one length).
 - The kernel measures both on every solve (`assembly/annotations.py`) at the solved pose and returns
   `annotations` = {datums, dimensions, constraints} with each value, status (reference, ok, off, error) and anchor
   points in the components' own coordinates, so the viewer carries them along with a joint slider. A missed target,
@@ -680,6 +683,22 @@ solves them on every change.
   or row selects it (the pick colour) and the Delete key deletes it, as for a dimension. The agent has
   `add_reference(name, kind, on, near, along, about)`; `list_assembly` says how many degrees of freedom each has left;
   the whole-task diff lists references added, removed or moved.
+- **Two references selected** (decided with Faraz on 2026-12-07, Scratchpad mockup "Constrain two references", all
+  three answers A; `app/constrain.py`). The primary planes (their name or outline), the Origin (its cross or name) and
+  a line's start or end (`reference:line_1/end`) are selected like a reference; none is renamed or deleted. With one
+  reference, datum, plane or the Origin selected, a plain click on another adds it (Ctrl still adds or takes away; a
+  third click starts a new pair; empty space or Esc clears). For reference geometry the selection bar offers, in
+  place of Bridge, Mate and Mock, what a CAD sketch offers for the pair (`measure.pair_offer`): point ↔ point
+  **Coincident**; point ↔ axis **On axis**; point ↔ line **On line**, **Midpoint**; point ↔ plane **On plane**;
+  two axes **Parallel**, **Perpendicular**, **Concentric** (`coaxial`); lines **Parallel**, **Perpendicular**,
+  **Collinear** (`coincident`), two lines **Equal length**; axis or line ↔ plane **Parallel**, **Perpendicular**,
+  **In plane**; two planes **Parallel**, **Perpendicular**, **Coincident**; and **Distance…** (where there is one)
+  and **Angle…** (two directions), whose typed value is a driving dimension. A tick marks one that holds now, and one
+  already in assembly.py shows as added. Every one is offered when the solver can move a side (the assembly's own
+  reference); between two fixed things (the Origin, the primary planes, parts' datums) only what holds now. A click
+  adds it directly (`add_constraint`, one undoable step, no agent); the solver moves the reference so it holds, and
+  one that over-defines it is refused and undone. The Dimension bar offers the same constraints for two reference
+  picks. Symmetric (three picks) is for later.
 - **Reference** (the view bar, Ctrl+Shift+R, remembered) shows or hides all reference geometry: the parts' datums,
   the assembly's points, axes, planes and lines and the primary planes. **Dimensions** shows or hides dimensions and
   constraints. Turning on Point, Axis, Plane or Line turns Reference on.

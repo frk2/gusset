@@ -129,6 +129,8 @@ def reference_target(name: str, fr: dict[str, Any], at: str | None = None) -> di
            "element": {"kind": kind, "p": list(fr["origin"]), "d": list(fr["z"])}}
     if fr["kind"] == "line" and fr.get("length") is not None:
         out["length"] = fr["length"]
+    if fr["kind"] == "line" and fr.get("ends"):
+        out["element"]["ends"] = [list(p) for p in fr["ends"]]  # for midpoint and equal
     return out
 
 

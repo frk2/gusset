@@ -9,6 +9,7 @@ of bodies, faces and edges are pickable.
 from __future__ import annotations
 
 import ctypes
+import math
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -224,6 +225,12 @@ def release_qt_gl() -> None:
     ctx = QOpenGLContext.currentContext()
     if ctx is not None:
         ctx.doneCurrent()
+
+
+def is_geometry(key: str | None) -> bool:
+    """Whether a mark's key is reference geometry a constraint can take: the assembly's reference (or a line's end),
+    a primary plane, the Origin, or a part's datum."""
+    return bool(key) and key.split(":", 1)[0] in ("reference", "datum")
 
 
 class ViewerCore:
@@ -1263,7 +1270,32 @@ class ViewerCore:
         nearest of their lines within ``MARK_SLOP``. They are drawn over the parts, so they come first."""
         slop = MARK_SLOP * self.scale
         found = [h for h in (self.annotations.hit(self.view, x, y, slop), self._glyph_hit(x, y, slop)) if h]
-        return min(found)[1] if found else None
+        if not found and self.annotations.behind and not self._part_at(x, y):
+            found = [h for h in (self.annotations.hit_behind(self.view, x, y, slop),) if h]
+        key = min(found)[1] if found else None
+        return self._line_end(key, x, y, 1.5 * slop) if key else None
+
+    def _part_at(self, x: float, y: float) -> bool:
+        """Whether a part is under (x, y): a primary plane's outline behind it takes no click there."""
+        self.context.MoveTo(int(x), int(y), self.view, False)
+        detected = self.context.DetectedInteractive() if self.context.HasDetected() else None
+        return detected is not None and self._name_of(detected) is not None
+
+    def _line_end(self, key: str, x: float, y: float, slop: float) -> str:
+        """A reference line's start or end under (x, y) on its own (``reference:line_1/end``: a point a constraint
+        can take, as a sketch's end point), else ``key`` as it is."""
+        kind, _, name = key.partition(":")
+        if kind != "reference":
+            return key
+        r = next((r for r in self.annotations.data.get("references") or [] if r.get("name") == name), None)
+        if r is None or r.get("kind") != "line" or not r.get("ends"):
+            return key
+        best = None
+        for at, p in zip(("start", "end"), r["ends"], strict=True):
+            d = math.dist(self.view.Convert(*[float(v) for v in p]), (x, y))
+            if d <= slop and (best is None or d < best[0]):
+                best = (d, at)
+        return f"{key}/{best[1]}" if best else key
 
     def set_mark_hover(self, key: str | None) -> bool:
         """Draw this one in the hover colour (None: none); whether that changed anything."""
@@ -1289,6 +1321,16 @@ class ViewerCore:
             if k.startswith("joint:"):
                 self._style_glyph(k.split(":", 1)[1])
 
+    def pairs_with(self, key: str) -> bool:
+        """Whether a plain click on ``key`` adds it to the selection as the second of a pair to constrain: it is
+        reference geometry (a reference, a line's end, a primary plane, the Origin, a part's datum) and so is the one
+        thing selected now (decided with Faraz on 2026-12-07, Scratchpad mockup "Constrain two references", Q1). A
+        third click starts a new pair; Ctrl still adds or takes away."""
+        if not is_geometry(key) or len(self.marks) != 1 or key in self.marks or not is_geometry(self.marks[0]):
+            return False
+        self.context.InitSelected()
+        return not self.context.MoreSelected()
+
     def select_mark(self, key: str, toggle: bool = False) -> None:
         """Select a datum, reference, dimension, constraint or joint: alone (the bodies' selection goes), or with
         ``toggle`` added to (or taken from) what is selected."""
@@ -1304,6 +1346,21 @@ class ViewerCore:
         it is gone)."""
         kind, _, name = key.partition(":")
         ann = self.annotations.data or {}
+        if kind == "reference":
+            from ..assembly.references import BUILTIN, primary_frame
+
+            base, _, at = name.partition("/")
+            if base in BUILTIN:  # the Origin or a primary plane: built in, fixed
+                if not self.annotations.primary_planes:
+                    return None
+                return {"id": key, "component": "", "topology": "reference", "name": base,
+                        "kind": primary_frame(base)["kind"], "builtin": True, "status": "fixed"}
+            if at:  # a line's start or end: a point
+                d = next((x for x in ann.get("references") or [] if x.get("name") == base), None)
+                if d is None or d.get("kind") != "line":
+                    return None
+                return {"id": key, "component": "", "topology": "reference", "name": base, "at": at, "kind": "point",
+                        "of": "line", **{f: d[f] for f in ("status", "free") if d.get(f) is not None}}
         if kind in ("dimension", "constraint", "reference"):
             d = next((x for x in ann.get(kind + "s") or [] if x.get("name") == name), None)
             if d is None:
@@ -1932,7 +1989,7 @@ class ViewerCore:
         key = self.mark_at(x, y)
         if key is not None:  # a datum, dimension or joint glyph, over whatever part is behind it
             self.context.MoveTo(-10000, -10000, self.view, False)
-            self.select_mark(key, toggle)
+            self.select_mark(key, toggle or self.pairs_with(key))
             return False
         scheme = AIS_SelectionScheme.AIS_SelectionScheme_XOR if toggle else AIS_SelectionScheme.AIS_SelectionScheme_Replace
         self.context.SelectDetected(scheme)

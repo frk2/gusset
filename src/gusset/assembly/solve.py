@@ -55,7 +55,7 @@ RULES = {
                             "fastened (screws into nuts or tapped threads), clamped (by a part), welded (along an "
                             "edge where the two meet) or pressed (a press-in part)"),
     "assembly.constraint": ("Dimensions and constraints hold", "each dimension with a target is within its "
-                            "tolerance and each constraint (parallel, perpendicular, coaxial, coincident) holds at the "
+                            "tolerance and each constraint (parallel, perpendicular, coaxial, coincident, midpoint, equal) holds at the "
                             "current pose"),
     "assembly.mock_unattached": ("Mock parts attached", "every mock part (source not decided yet) is joined to the "
                                  "assembly at one of its attach points at least"),

@@ -73,7 +73,7 @@ AT_WORDS = ("start", "mid", "end", "center")
 JOIN_KINDS = ("fastened", "clamped", "welded", "pressed")
 # what ASSEMBLY.dimension measures and ASSEMBLY.constrain holds (assembly/annotations.py measures them)
 DIMENSION_KINDS = ("distance", "angle", "diameter", "radius", "length")
-CONSTRAINT_KINDS = ("parallel", "perpendicular", "coaxial", "coincident")
+CONSTRAINT_KINDS = ("parallel", "perpendicular", "coaxial", "coincident", "midpoint", "equal")
 
 
 class AssemblyError(ValueError):
@@ -458,8 +458,9 @@ class Dimension:
 
 @dataclass
 class Constraint:
-    """A relation two refs must keep: ``parallel``, ``perpendicular``, ``coaxial`` (two axes on one line) or
-    ``coincident`` (a point on a point, axis or plane; two planes in one). Checked on every solve within ``tol``
+    """A relation two refs must keep: ``parallel``, ``perpendicular``, ``coaxial`` (two axes on one line),
+    ``coincident`` (a point on a point, axis or plane; two planes in one), ``midpoint`` (a point at a reference
+    line's middle) or ``equal`` (two reference lines of one length). Checked on every solve within ``tol``
     (mm and degrees; default from data/annotations.toml), ``assembly.constraint``."""
 
     name: str
@@ -681,7 +682,7 @@ class Assembly:
 
     def constrain(self, name: str, kind: str, a: Any, b: Any, *, tol: float | None = None) -> Constraint:
         """A relation the design keeps, drawn as a symbol between ``a`` and ``b``: ``parallel``, ``perpendicular``,
-        ``coaxial`` or ``coincident``. Checked on every solve (``tol``: mm and degrees)."""
+        ``coaxial``, ``coincident``, ``midpoint`` or ``equal``. Checked on every solve (``tol``: mm and degrees)."""
         self._check_name(name, "constraint")
         self._free(name, "constraint")
         if kind not in CONSTRAINT_KINDS:

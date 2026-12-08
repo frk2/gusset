@@ -265,6 +265,8 @@ class Annotations:
         self.tags: list[dict[str, Any]] = []  # each datum's, reference's, dimension's and constraint's tag
         # each one's lines on the screen's terms: world segments, which ``hit`` projects
         self.segments: dict[str, list[tuple[tuple[float, float, float], tuple[float, float, float]]]] = {}
+        # the primary planes' outlines, drawn behind the parts: they take a click only where no part is (``hit_behind``)
+        self.behind: dict[str, list[tuple[tuple[float, float, float], tuple[float, float, float]]]] = {}
         self._key: str | None = None  # the datum, reference, dimension or constraint being drawn
         # selected: "datum:<instance>/<name>", "reference:<name>", "dimension:<name>", "constraint:<name>": pick colour
         self.picked: list[str] = []
@@ -336,6 +338,7 @@ class Annotations:
         self.drawn = {"datums": [], "references": [], "primary": [], "dimensions": [], "constraints": [], "anchors": []}
         self.tags = []
         self.segments = {}
+        self.behind = {}
 
     def draw(self, hidden: bool = False) -> None:
         """Draw everything again (``hidden``: a diff is showing, draw nothing)."""
@@ -446,6 +449,17 @@ class Annotations:
             return 0.0, key
         best: tuple[float, str] | None = None
         for key, segments in self.segments.items():
+            for a, b in segments:
+                d = segment_distance(view.Convert(*a), view.Convert(*b), (x, y))
+                if d <= slop and (best is None or d < best[0]):
+                    best = (d, key)
+        return best
+
+    def hit_behind(self, view, x: float, y: float, slop: float) -> tuple[float, str] | None:
+        """A primary plane's outline near (x, y): asked only where no part is under the cursor (they are drawn
+        behind the parts)."""
+        best: tuple[float, str] | None = None
+        for key, segments in self.behind.items():
             for a, b in segments:
                 d = segment_distance(view.Convert(*a), view.Convert(*b), (x, y))
                 if d <= slop and (best is None or d < best[0]):
@@ -783,7 +797,8 @@ class Annotations:
             edges = [_segment(_add(p, _mul(x, -tick)), _add(p, _mul(x, tick))) for p in (a, b)]
             if _len(_sub(b, a)) > 1e-9:
                 edges.insert(0, _segment(a, b))
-            return edges, Aspect_TOL_SOLID, _mul(_add(a, b), 0.5)
+            # its tag two thirds along: a point held at its middle (``midpoint``) keeps its own tag in view
+            return edges, Aspect_TOL_SOLID, _add(a, _mul(_sub(b, a), 2.0 / 3.0))
         edges = [_segment(_add(o, _mul(d, -h)), _add(o, _mul(d, h))) for d in (x, y, z)]
         return edges, Aspect_TOL_SOLID, _add(o, _mul(_unit(_add(x, y)), h))
 
@@ -801,63 +816,106 @@ class Annotations:
         if r.get("status") in ("free", "fixed"):
             text += f" · {r.get('free')} DOF" if floating else " · fixed"
         self._tag(text, at, fg, bg)
+        if r.get("kind") == "line" and r.get("ends"):
+            self._line_ends(r, size)
+
+    def _line_ends(self, r: dict[str, Any], size: float) -> None:
+        """A line's start or end selected on its own (``reference:line_1/end``, a point a constraint can take), or
+        under the cursor: a small square there in the pick or hover colour."""
+        key = self._key
+        x = _unit(_vec(r.get("x") or _perp(_vec(r["z"]))))
+        y = _unit(_cross(_unit(_vec(r["z"])), x))
+        h = 0.012 * size
+        try:
+            for at, p in zip(("start", "end"), r["ends"], strict=True):
+                self._key = f"{key}/{at}"
+                if self._state() is None:
+                    continue
+                o = _vec(p)
+                corners = [_add(o, _add(_mul(x, sx * h), _mul(y, sy * h))) for sx, sy in
+                           ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+                edges = [_segment(corners[i], corners[(i + 1) % 4]) for i in range(4)]
+                color, _fg, _bg = self._accent(COLORS["datum"], COLORS["datum_text"], COLORS["datum_fill"])
+                self._lines(edges, color, DATUM_WIDTH + 1.0)
+        finally:
+            self._key = key
 
     def _primary(self, h: float) -> None:
         """The primary planes at the origin: a faint square each, behind the parts (depth-tested, not on top), with
         a small dim name; and the origin, a small cross where they meet with its name (the Dimension tool picks it,
-        ``ref:origin``)."""
+        ``ref:origin``). Each is selected like a reference (``reference:top``, ``reference:origin``): by its name or
+        its outline (the cross), drawn over the parts in the pick or hover colour."""
         from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
         from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit
 
         from ..assembly.references import AXES, PRIMARY
 
-        color = _color(COLORS["primary"])
         for on, p in PRIMARY.items():
-            u, v = AXES[p["u"]], AXES[p["v"]]
-            pts = [_add(_mul(u, su * h), _mul(v, sv * h)) for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-            poly = BRepBuilderAPI_MakePolygon()
-            for q in pts:
-                poly.Add(_pnt(q))
-            poly.Close()
-            face = AIS_Shape(BRepBuilderAPI_MakeFace(poly.Wire(), True).Face())
-            face.SetColor(color)  # makes the shading aspect
-            drawer = face.Attributes()
-            drawer.SetFaceBoundaryDraw(True)
-            drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, 1.0))
-            drawer.ShadingAspect().Aspect().SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)
-            face.SetTransparency(0.82)
-            self.context.Display(face, AIS_DisplayMode.AIS_Shaded.value, -1, False)
-            self.context.Deactivate(face)
-            self.ais.append(face)
-            name = AIS_TextLabel()
-            name.SetText(TCollection_ExtendedString(p["label"], True))
-            name.SetPosition(_pnt(_add(pts[2], _mul(_unit(_add(u, v)), 0.04 * h))))
-            name.SetHeight(max(10.0, 11.0 * self.scale))
-            name.SetFont(label_font())
-            name.SetColor(_color(COLORS["primary_text"]))
-            self.context.Display(name, 0, -1, False)
-            self.context.Deactivate(name)
-            self.ais.append(name)
+            self._key = f"reference:{on}"
+            try:
+                state = self._state()
+                line, text, _bg = self._accent(COLORS["primary"], COLORS["primary_text"], None)
+                color = _color(line)
+                u, v = AXES[p["u"]], AXES[p["v"]]
+                pts = [_add(_mul(u, su * h), _mul(v, sv * h)) for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+                poly = BRepBuilderAPI_MakePolygon()
+                for q in pts:
+                    poly.Add(_pnt(q))
+                poly.Close()
+                face = AIS_Shape(BRepBuilderAPI_MakeFace(poly.Wire(), True).Face())
+                face.SetColor(color)  # makes the shading aspect
+                drawer = face.Attributes()
+                drawer.SetFaceBoundaryDraw(True)
+                drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, 1.0))
+                drawer.ShadingAspect().Aspect().SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)
+                face.SetTransparency(0.82 if state is None else 0.7)
+                self.context.Display(face, AIS_DisplayMode.AIS_Shaded.value, -1, False)
+                self.context.Deactivate(face)
+                self.ais.append(face)
+                if state is None:  # its outline, behind the parts, is where a click on no part selects it
+                    self.behind[self._key] = wire_segments(poly.Wire(), None)
+                else:  # selected or under the cursor: its outline over the parts too
+                    self._lines([poly.Wire()], line, DATUM_WIDTH)
+                at = _add(pts[2], _mul(_unit(_add(u, v)), 0.04 * h))
+                height = max(10.0, 11.0 * self.scale)
+                self._label(p["label"], at, text, height)
+                self.tags.append({"key": self._key, "at": list(at), "text": p["label"], "centre": False,
+                                  "height": height})
+            finally:
+                self._key = None
             self.drawn["primary"].append(on)
         self._origin(h)
+
+    def _label(self, text: str, at, color: str, height: float, top: bool = False) -> None:
+        """A plain name (no box), as the primary planes and the origin are named."""
+        name = AIS_TextLabel()
+        name.SetText(TCollection_ExtendedString(text, True))
+        name.SetPosition(_pnt(at))
+        name.SetHeight(height)
+        name.SetFont(label_font())
+        name.SetColor(_color(color))
+        if top:
+            name.SetZLayer(Graphic3d_ZLayerId_TopOSD)
+        self.context.Display(name, 0, -1, False)
+        self.context.Deactivate(name)
+        self.ais.append(name)
 
     def _origin(self, h: float) -> None:
         """The origin: a cross along X, Y and Z over everything (it is under the planes' faces), in the primary
         planes' colour and a little stronger, its name beside it."""
         from ..assembly.references import AXES, ORIGIN
 
-        arm = ORIGIN_ARM * h
-        o = [0.0, 0.0, 0.0]
-        edges = [_segment(_mul(d, -arm), _mul(d, arm)) for d in AXES.values()]
-        self._lines(edges, COLORS["primary_text"], DATUM_WIDTH)
-        name = AIS_TextLabel()
-        name.SetText(TCollection_ExtendedString("Origin", True))
-        name.SetPosition(_pnt(_add(o, _mul(_unit([1.0, -1.0, -1.0]), 1.4 * arm))))
-        name.SetHeight(max(10.0, 11.0 * self.scale))
-        name.SetFont(label_font())
-        name.SetColor(_color(COLORS["primary_text"]))
-        name.SetZLayer(Graphic3d_ZLayerId_TopOSD)
-        self.context.Display(name, 0, -1, False)
-        self.context.Deactivate(name)
-        self.ais.append(name)
+        self._key = f"reference:{ORIGIN}"
+        try:
+            line, text, _bg = self._accent(COLORS["primary_text"], COLORS["primary_text"], None)
+            arm = ORIGIN_ARM * h
+            o = [0.0, 0.0, 0.0]
+            edges = [_segment(_mul(d, -arm), _mul(d, arm)) for d in AXES.values()]
+            self._lines(edges, line, DATUM_WIDTH + (1.0 if self._state() == "pick" else 0.0))
+            at = _add(o, _mul(_unit([1.0, -1.0, -1.0]), 1.4 * arm))
+            height = max(10.0, 11.0 * self.scale)
+            self._label("Origin", at, text, height, top=True)
+            self.tags.append({"key": self._key, "at": list(at), "text": "Origin", "centre": False, "height": height})
+        finally:
+            self._key = None
         self.drawn["primary"].append(ORIGIN)

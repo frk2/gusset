@@ -1270,8 +1270,16 @@ class ViewerCore:
         nearest of their lines within ``MARK_SLOP``. They are drawn over the parts, so they come first."""
         slop = MARK_SLOP * self.scale
         found = [h for h in (self.annotations.hit(self.view, x, y, slop), self._glyph_hit(x, y, slop)) if h]
+        if not found and self.annotations.behind and not self._part_at(x, y):
+            found = [h for h in (self.annotations.hit_behind(self.view, x, y, slop),) if h]
         key = min(found)[1] if found else None
         return self._line_end(key, x, y, 1.5 * slop) if key else None
+
+    def _part_at(self, x: float, y: float) -> bool:
+        """Whether a part is under (x, y): a primary plane's outline behind it takes no click there."""
+        self.context.MoveTo(int(x), int(y), self.view, False)
+        detected = self.context.DetectedInteractive() if self.context.HasDetected() else None
+        return detected is not None and self._name_of(detected) is not None
 
     def _line_end(self, key: str, x: float, y: float, slop: float) -> str:
         """A reference line's start or end under (x, y) on its own (``reference:line_1/end``: a point a constraint

@@ -265,6 +265,8 @@ class Annotations:
         self.tags: list[dict[str, Any]] = []  # each datum's, reference's, dimension's and constraint's tag
         # each one's lines on the screen's terms: world segments, which ``hit`` projects
         self.segments: dict[str, list[tuple[tuple[float, float, float], tuple[float, float, float]]]] = {}
+        # the primary planes' outlines, drawn behind the parts: they take a click only where no part is (``hit_behind``)
+        self.behind: dict[str, list[tuple[tuple[float, float, float], tuple[float, float, float]]]] = {}
         self._key: str | None = None  # the datum, reference, dimension or constraint being drawn
         # selected: "datum:<instance>/<name>", "reference:<name>", "dimension:<name>", "constraint:<name>": pick colour
         self.picked: list[str] = []
@@ -336,6 +338,7 @@ class Annotations:
         self.drawn = {"datums": [], "references": [], "primary": [], "dimensions": [], "constraints": [], "anchors": []}
         self.tags = []
         self.segments = {}
+        self.behind = {}
 
     def draw(self, hidden: bool = False) -> None:
         """Draw everything again (``hidden``: a diff is showing, draw nothing)."""
@@ -446,6 +449,17 @@ class Annotations:
             return 0.0, key
         best: tuple[float, str] | None = None
         for key, segments in self.segments.items():
+            for a, b in segments:
+                d = segment_distance(view.Convert(*a), view.Convert(*b), (x, y))
+                if d <= slop and (best is None or d < best[0]):
+                    best = (d, key)
+        return best
+
+    def hit_behind(self, view, x: float, y: float, slop: float) -> tuple[float, str] | None:
+        """A primary plane's outline near (x, y): asked only where no part is under the cursor (they are drawn
+        behind the parts)."""
+        best: tuple[float, str] | None = None
+        for key, segments in self.behind.items():
             for a, b in segments:
                 d = segment_distance(view.Convert(*a), view.Convert(*b), (x, y))
                 if d <= slop and (best is None or d < best[0]):
@@ -858,8 +872,8 @@ class Annotations:
                 self.context.Display(face, AIS_DisplayMode.AIS_Shaded.value, -1, False)
                 self.context.Deactivate(face)
                 self.ais.append(face)
-                if state is None:
-                    self._record([poly.Wire()], None)  # its outline is where a click selects it
+                if state is None:  # its outline, behind the parts, is where a click on no part selects it
+                    self.behind[self._key] = wire_segments(poly.Wire(), None)
                 else:  # selected or under the cursor: its outline over the parts too
                     self._lines([poly.Wire()], line, DATUM_WIDTH)
                 at = _add(pts[2], _mul(_unit(_add(u, v)), 0.04 * h))

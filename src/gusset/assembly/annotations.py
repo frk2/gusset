@@ -459,6 +459,8 @@ def measure_dimension(dim: Dimension, sources, asm, placements, tol: dict[str, f
 def check_constraint(con: Constraint, sources, asm, placements, tol: dict[str, float]) -> dict[str, Any]:
     out: dict[str, Any] = {"name": con.name, "kind": con.kind, "line": con.line, "symbol": SYMBOLS[con.kind],
                            "refs": [r.label() if isinstance(r, Ref) else str(r) for r in (con.a, con.b)]}
+    # what it relates, as references (the mirror last): the viewport lights them while it is selected
+    out["targets"] = [r.to_dict() for r in (con.a, con.b, con.about) if isinstance(r, Ref)]
     if con.about is not None:
         out["about"] = con.about.label() if isinstance(con.about, Ref) else str(con.about)
     tol_mm = con.tol if con.tol is not None else tol["constraint_distance"]

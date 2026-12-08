@@ -404,7 +404,7 @@ def test_reference_display(qtbot, tmp_path, evidence_dir):
     assert "reference:pivot" in tags and "reference:point_1" not in tags
     assert not any(k.startswith("reference:line") for k in tags)
     assert "reference:line_1" in ann.segments and "reference:line_3" not in ann.segments
-    # the tree: one REFERENCES section, one row for the chain, the unnamed by kind
+    # the tree: the REFERENCES section, one row for the chain, the unnamed by kind
     assert w.tree.dims_root.text(0).startswith("REFERENCES  (3 references")
     keys = [w.tree.dims_root.child(i).data(0, Qt.ItemDataRole.UserRole) for i in range(w.tree.dims_root.childCount())]
     assert keys == ["reference:point_1", "reference:pivot", "reference:line_1"], keys  # its joints: in the row

@@ -864,9 +864,10 @@ class MainWindow(QMainWindow):
         self.measure_bar.show_for(picks, what)
 
     def _on_annotation_activated(self, key: str) -> None:
-        """A row of the model tree's REFERENCES section: its datum, reference, dimension or constraint is selected, as
-        a click on it in the viewport selects it (drawn in the pick colour, in the agent's selection; Delete deletes a
-        dimension, constraint or reference); with the Dimension tool on, a datum or reference is a pick."""
+        """A row of the model tree's REFERENCES, DIMENSIONS or CONSTRAINTS section: its datum, reference, dimension or
+        constraint is selected, as a click on it in the viewport selects it (drawn in the pick colour, in the agent's
+        selection; Delete deletes a dimension, constraint or reference; a constraint lights what it relates); with the
+        Dimension tool on, a datum or reference is a pick."""
         core = self.viewer.core
         if core is None:
             return

@@ -409,6 +409,7 @@ class ViewerCore:
         self._diff_placed: list = []  # where each diff body's pins are
         self._diff_swapped: dict[str, tuple[Any, Any]] = {}  # instance -> the scene's own (item, presentation)
         self.diff_owner: dict[int, str] = {}  # id(a diff presentation) -> the instance or part it shows (Show me)
+        self.gear = None  # the busy gears in the corner (app/busy_gear.py: GearOverlay), made when they first show
 
     def _material(self, provenance: dict[str, Any]) -> Graphic3d_MaterialAspect:
         name = look.finish_name(provenance)
@@ -2240,7 +2241,8 @@ class ViewerCore:
             self._project_callouts(width, height, self.scale * (factor if rescale else 1.0))
             if self.ground is not None:
                 self.ground.update(self.view)
-            ok = self.view.ToPixMap(image, width, height, Graphic3d_BufferType.Graphic3d_BT_RGB)
+            with self.gear.hidden() if self.gear is not None else nullcontext():  # the busy gears are the app's
+                ok = self.view.ToPixMap(image, width, height, Graphic3d_BufferType.Graphic3d_BT_RGB)
         finally:
             if rescale:
                 self._scale_cube(self.scale)
@@ -2346,6 +2348,16 @@ class OCCViewerWidget(QWidget):
     # --------------------------------------------------------------- lifecycle
     def paintEngine(self):  # noqa: N802 - Qt API; OCCT paints this window itself
         return None
+
+    @property
+    def view_started(self) -> bool:
+        """The view exists and drew its first frame."""
+        return self.core is not None and self._started
+
+    def redraw_overlay(self) -> None:
+        """Draw the immediate layers again (the busy gears, app/busy_gear.py) over the last frame of the model."""
+        if self.view_started and not self.core.closed:
+            self.core.view.RedrawImmediate()
 
     def ensure_core(self) -> ViewerCore:
         """The view, made now if it is not there yet, with the scene it was given meanwhile shown."""

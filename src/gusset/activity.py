@@ -100,6 +100,12 @@ class ActivityLog:
                 self._started += 1
                 self._now[key] = (what, time.monotonic(), self._started)
 
+    def running(self, key: str) -> str | None:
+        """What runs under ``key`` now (the kernel's request: ``KERNEL``), or None."""
+        with self._lock:
+            entry = self._now.get(key)
+        return entry[0] if entry else None
+
     def now(self) -> tuple[str, float] | None:
         """What runs now and for how many seconds: the kernel's request first, else the latest started."""
         with self._lock:

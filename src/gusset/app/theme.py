@@ -64,6 +64,8 @@ class Theme:
     cube: tuple[tuple[float, float, float], tuple[float, float, float]]  # the view cube: box and label colours
     # datums, dimensions and constraints in the viewport (app/annotations.py), as sRGB hex: lines, tag text and fill
     annotation: dict[str, str]
+    # the busy gears in the viewport's corner (app/busy_gear.py), as sRGB hex: the kernel's and the agents'
+    gear: tuple[str, str]
 
 
 # Datums are one cyan in each mode; dimensions are near-white on the dark viewport and near-black on the light one;
@@ -185,6 +187,7 @@ CLASSIC = Theme(
     edge_on_dark=(0.32, 0.32, 0.33),
     cube=((0.97, 0.97, 0.96), (0.0, 0.0, 0.0)),
     annotation=ANNOTATION_LIGHT,
+    gear=("#d9661f", "#2f6fde"),
 )
 
 # Yaru (Ubuntu's GTK theme): Ubuntu orange #E95420, aubergine #77216F, neutral greys. Warnings
@@ -230,6 +233,7 @@ UBUNTU = Theme(
     edge_on_dark=(0.32, 0.32, 0.33),
     cube=((0.97, 0.97, 0.96), (0.0, 0.0, 0.0)),
     annotation=ANNOTATION_LIGHT,
+    gear=("#e95420", "#2f6fde"),
 )
 
 # The dark themes keep each family's accent and selection; panels are near-black greys (warm for classic, neutral
@@ -277,6 +281,7 @@ CLASSIC_DARK = Theme(
     edge_on_dark=(0.26, 0.26, 0.27),
     cube=((0.30, 0.30, 0.30), (0.92, 0.92, 0.92)),
     annotation=ANNOTATION_DARK,
+    gear=("#f07c35", "#3d85f0"),
 )
 
 UBUNTU_DARK = Theme(
@@ -320,6 +325,7 @@ UBUNTU_DARK = Theme(
     edge_on_dark=(0.26, 0.26, 0.27),
     cube=((0.30, 0.30, 0.30), (0.92, 0.92, 0.92)),
     annotation=ANNOTATION_DARK,
+    gear=("#e95420", "#3d85f0"),
 )
 
 THEMES = {t.name: t for t in (CLASSIC_DARK, CLASSIC, UBUNTU_DARK, UBUNTU)}

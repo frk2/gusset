@@ -28,6 +28,7 @@ REBUILD = ("test_rebuild_ui.py",)
 WELD_DIFF = ("test_weld_diff_ui.py",)
 RENDER = ("test_render_view_screen.py",)
 VISIBILITY = ("test_visibility_ui.py",)
+BUSY_GEAR = ("test_busy_gear_ui.py",)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -76,7 +77,9 @@ SOURCE_AREAS = (
     (VENDOR, ("app/vendor_browser.py", "app/vendor_settings.py", "vendors/", "data/vendors.toml")),
     (FIRST_RUN, ("app/external.py",)),
     (SCRATCHPAD + TASKS, ("scratchpad.py", "app/scratchpad_view.py")),
-    (STATUS, ("app/status_panel.py", "activity.py")),
+    (STATUS, ("app/status_panel.py",)),
+    (STATUS + BUSY_GEAR, ("activity.py",)),
+    (BUSY_GEAR, ("app/busy_gear.py",)),
 )
 TEST_AREAS = {
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},

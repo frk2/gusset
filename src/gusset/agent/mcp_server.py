@@ -552,7 +552,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def add_reference(name: str, kind: str, on: str, near: Any = None, along: str | None = None,
-                      about: str | None = None) -> dict[str, Any]:
+                      about: str | None = None, joins: list[Any] | None = None) -> dict[str, Any]:
         """Add a reference point, axis, plane or line of the assembly (kind), placed on a primary plane (on: "top"
         XY, "front" XZ, "right" YZ) and left floating: the driving dimensions and constraints on it place it, solved
         on every change. near is only where it starts: a point or axis [u, v] on the plane (Top: x, y; Front: x, z;
@@ -561,8 +561,10 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         tilts about one of its axes (about). It never changes a part; add_dimension and add_constraint measure to it
         as "ref:<name>" ("ref:top" a primary plane, "ref:origin" the origin; a line's ends "ref:<name>/start", "/mid",
         "/end"; a dimension on a line alone is its length). The same name replaces it; remove(name) deletes it and what
-        measures to it. It needs no part: in a project with none it creates assembly.py."""
-        return call("add_reference", name=name, kind=kind, on=on, near=near, along=along, about=about)
+        measures to it. It needs no part: in a project with none it creates assembly.py. joins hold it coincident with
+        each ref, in the same step (["ref:origin"]: a point there, or an axis through it; an axis can also lie along
+        an axis square to its plane or in a plane square to it)."""
+        return call("add_reference", name=name, kind=kind, on=on, near=near, along=along, about=about, joins=joins)
 
     @server.tool(structured_output=True)
     def add_polyline(on: str, points: list[Any], joins: list[dict[str, Any]] | None = None,

@@ -182,6 +182,7 @@ that must hold.
   `add_reference("point_1", "point", "top", near=[40, 10])`, `add_reference("axis_1", "axis", "top", near=[40, 10])`
   (square to Top; `along="x"` lies in it), `add_reference("plane_1", "plane", "front", near=12)` (parallel; with
   `about="x"` it also tilts, `near=[12, 0]`), `add_reference("line_1", "line", "top", near=[[0, 0], [60, 20]])`.
+  `joins=["ref:origin"]` holds it coincident with a ref in the same step (a point there, an axis through it).
   A chain of lines, as the Line tool draws one: `add_polyline("front", [[0, 20], [40, 0], [70, 40]], joins=[{"at": 1,
   "to": "plate/edge/12"}])` (each end coincident with the next start; `joins` hold a vertex on a part's edge, face,
   vertex, datum or `"ref:<name>"`, or `{"vertex": 0}` to close it).

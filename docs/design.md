@@ -20,6 +20,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Viewport look | Bodies look like what they are made of, and their form and edges read at a glance as in other CAD: physically based (PBR) shading lit by a smooth studio Gusset makes itself (a bright sky overhead falling off to a mid-grey floor, a little brighter to the front left; image-based lighting baked once per view; the background stays the plain gradient), plus a camera-relative key light, 8x MSAA. A metal shades by what it reflects, so the top, front and side of a box read as three tones and a tube shades light to dark across its diameter; the studio has no softboxes or walls, so a turning part shows no hard light and dark bands. Metals are a little rough (bare steel 0.44). Every body traces its edges in 1.6 px lines of the theme's edge colour (a lighter one on a near-black finish such as black oxide) and, on a GPU, its outline (OCCT's silhouette pass; not on a see-through mock). The dark theme's viewport is a mid-dark grey (not near black), so black parts stand out from it. On a hardware GPU (the "high" tier, `look.quality`) an overhead light casts shadow maps onto a ground disc under the scene that fades into the background, and curved faces mesh finer; software OpenGL (llvmpipe: CI, virtual displays, VMs) gets the "low" tier, the same lighting and edges without ground, shadow, outline or the finer mesh, at its old frame rate. `GUSSET_VIEW_QUALITY=high|low` overrides. A made part takes the finish of its material's family (aluminium, stainless, steel, brass, plastic …), a bought part the finish of its catalog family (black oxide screws, polished bearing steel, anodized extrusion, a painted motor can); finishes live in `data/appearance.toml`. Process stays visible as the tag in the tree; a bridge ghost keeps its process colour. Drivers without PBR fall back to Phong with the same finishes. |
 | Viewport hover | Hover highlights for bodies, faces and edges use the scene's depth, so opaque geometry in front hides the covered portions. Datums, references, dimensions, constraints and joint glyphs, drawn over the parts, take the hover and the click before the part behind them. Every hover, snap and pick keeps the colour of what it lights, a little brighter, never a colour of its own: a part's finish lifted toward white (a small step under the cursor, a larger one selected); a datum's, reference's, dimension's, constraint's or joint glyph's lines and tag a step away from the viewport (toward white on the dark theme, toward black on the light one), and a little wider; the Dimension, Measure, Point, Axis, Plane and Line tools' snaps and picks in the colour of the part (or datum) they are on. Findings, Show me and diffs keep their own colours, which say what they mean. The amounts live in `app/theme.py` (`HOVER_LIFT`, `PICK_LIFT`, `SNAP_LIFT`, ...). Asked for by Faraz on 2026-12-08 ("the yellow is too much"). |
 | Selecting design intent | A datum, reference, dimension, constraint or joint is selected like a part: a click on it in the viewport or on its model tree row draws it in the pick colour, selects its row, and puts it in the agent's selection (a chip; `topology` datum, reference, dimension, constraint or joint). Hovering it in the viewport draws it in the hover colour, as a part. Asked for by Faraz on 2026-12-07; see "Datums, dimensions and constraints". |
+| Sketch on a picked plane | With Point, Axis or Line the first click picks a primary plane and locks it: the other primary planes hide (their traces stay, dotted), the view glides square to it, and every click after adds on it (Point and Axis one at each click, at once, unnamed; Line its chain), snapped to what crosses the plane, the origin included, and held coincident with it. The three tools share the plane; Esc ends a chain, then leaves the plane (the view glides back), then ends the tool; the bar's plane chip leaves too. Plane picks its plane and hides the others but keeps the 3D view. Requested by Faraz on 2026-12-08 (Scratchpad mockup "Sketch on a picked plane", all four answers A); see "Reference geometry". |
 | Constraining two references | The Origin, the primary planes and a line's ends are selected like references; with one selected, a plain click on another reference, datum, plane or the Origin adds it, and the selection bar offers that pair's CAD constraints (Coincident, On line, Midpoint, Parallel, Perpendicular, Concentric, Collinear, In plane, Equal length) and a distance or angle, added directly and solved. **Symmetric** takes three: two of one kind and the plane, axis or line they mirror about (the pair's ⇋ Symmetric…, then a click on the mirror). Decided with Faraz on 2026-12-07 and 2026-12-08; see "Reference geometry". |
 | Constraints and dimensions apart | The model tree lists REFERENCES (datums and reference geometry), DIMENSIONS and CONSTRAINTS as three sections. In the viewport a constraint is a badge just beside what it relates, with no leader; one nobody named (`parallel_2`, `constraint_4`) shows its symbol alone. A click on a constraint (its badge or its row) lights the elements it relates. Reference lines are solid, never dotted, whether they float or not. Asked for by Faraz on 2026-12-08. |
 | Viewport highlights | A highlighted body (a joint's two components, an assembly check's, a task's or a view's parts) is tinted in the scene's depth, so nearer parts still cover it; a finding's faces and edges draw over everything, since they can sit inside a part or behind another. A click in the scene (a pick or empty space, not the view cube), another row in the tree, or Clear dismisses a highlight; an empty click also deselects the tree, so the same joint can be clicked again. |
@@ -647,25 +648,41 @@ solves them on every change.
   **line** is a segment on the plane (4 free: each end's position); a dimension on the line alone is its **length**,
   and its `start`, `mid` and `end` are points a dimension can pick (`reference("line_1", "end")`,
   `"ref:line_1/end"`).
-- **The tools.** Each starts with a primary plane: hovering one lights it (its own colour a little stronger), a click
-  picks it (a step stronger again). Where the click meets it is where the new point or axis starts, in whole millimetres (a plane starts
-  a round distance off); another click on that plane moves it. **Line** draws a chain instead (below). The **Reference
-  bar** shows the plane, how it holds the reference (Square to / In the plane along X or Y for an axis; Parallel to /
-  Tilts about X or Y for a plane), **N DOF free: dimensions place it**, and the name. Nothing else is typed: no
-  position, offset or tilt. The viewport previews it (dashed, in the datum colour). **Add** (or Enter) writes it; the
-  tool stays on for the next one, and Esc or the bar's ✕ ends it. One tool at a time with Dimension, Measure and Mark
-  up.
+- **The tools.** Each starts with a primary plane: hovering one lights it (its own colour a little stronger), and the
+  first click picks it (a step stronger again) and **locks** it, as a sketch plane (requested by Faraz on 2026-12-08;
+  Scratchpad mockup "Sketch on a picked plane", all four answers A). The other primary planes hide, leaving only their
+  traces on it, dotted and named; with Point, Axis and Line the view glides square to the plane (Top looks down −Z,
+  Front along +Y, Right along −X) and fits the model. From then on every click lands on that plane, wherever the
+  cursor is: **Point** and **Axis** add one at each click, at once (one undoable step each, unnamed, `add_reference`
+  with `joins`), where the cursor snaps (below), previewed dashed under the cursor; the bar offers Axis's hold
+  (Square to / In the plane along X or Y) for the next clicks. **Line** draws a chain (below). Point, Axis and Line
+  share the locked plane: switching between them keeps it. **Esc** steps back: it ends a Line chain, then leaves the
+  plane (the planes come back and the view glides back to where it was), then ends the tool; the bar's **plane chip**
+  (`Top (XY) ✕`) leaves it too, and the bar's ✕ ends the tool. **Plane** picks its plane and hides the others but
+  keeps the 3D view (a parallel plane seen square-on would lie over its own): the **Reference bar** shows how it holds
+  the plane (Parallel to / Tilts about X or Y), **N DOF free: dimensions place it**, and the name, and **Add** (or
+  Enter) writes it, a round distance off. Nothing else is typed: no position, offset or tilt. One tool at a time with
+  Dimension, Measure and Mark up.
+- **Snaps on the locked plane** (Point, Axis and Line alike, `line_chain.find_snap`), nearest first: a vertex on the
+  plane (the origin, a reference point, a reference line's start, middle or end, a part's vertex or point datum), an
+  axis that pierces it (a part's axis datum, a reference axis or line), a part's straight edge or round face that
+  crosses it, a **plane that cuts it** (a reference plane, or a hidden primary plane: its trace; the point slides along
+  it), else a part's flat face that cuts it; else the cursor's spot in whole millimetres. A point is held coincident
+  with what it snapped to. An axis is held only where one constraint says it: through a point (coincident), along an
+  axis square to its plane (collinear), or, square to its plane, in a plane square to it; at a slanted axis's pierce
+  point it starts there, unheld, and the bar says so.
 - **Line draws a chain**, as a SolidWorks sketch does (requested by Faraz on 2026-12-08; Scratchpad mockup "Polyline
-  Line tool", all three answers A; `app/line_chain.py`). The first click picks the plane and places the first point
-  (on a primary plane's square, or on a reference point or a reference line's end drawn anywhere); each click after it
-  adds a point and the line to it, and the next line follows the cursor, dashed. Every point stays on that plane,
-  whatever is under the cursor. A **double-click** ends the chain at its last point; so does Esc (a second Esc ends
-  the tool), the bar's ✕, or a click on the chain's own first point, which closes it. While placing a point the
+  Line tool", all three answers A; `app/line_chain.py`). The first click picks the plane (on a primary plane's square,
+  or on a reference point or a reference line's end drawn anywhere) and locks it; the next places the first point;
+  each click after it adds a point and the line to it, and the next line follows the cursor, dashed. Every point stays on that plane,
+  whatever is under the cursor. A **double-click** ends the chain at its last point; so does Esc (a second Esc leaves
+  the plane, a third ends the tool), the bar's ✕, or a click on the chain's own first point, which closes it. While placing a point the
   cursor snaps, nearest first, to a **vertex on the plane** (the origin, a reference point, a reference line's start,
   middle or end, a part's vertex or point datum lying on the plane), an **axis that crosses it** (a part's axis datum,
   a reference axis or line: where it pierces the plane), a part's **straight edge** that crosses it (where it
-  pierces it), or a part's **face** that crosses it (a round face's axis where it pierces the plane; a flat face on
-  the line where it cuts the plane). One lying in the plane gives its nearest point instead, and the point slides
+  pierces it), a **plane that cuts it** (a reference plane or a hidden primary plane, on its trace), or a part's
+  **face** that crosses it (a round face's axis where it pierces the plane; a flat face on the line where it cuts the
+  plane), as "Snaps on the locked plane" orders them. One lying in the plane gives its nearest point instead, and the point slides
   along it. What it snaps to lights up (the part's colour a little brighter), with a marker at the point; the bar says **≡ coincident
   with** it, and the click holds the point **coincident** with it. A curved edge is not offered (a circle edge is
   measured as its axis). When the chain ends it is written at once as one undoable step (`add_polyline`; no Add, no
@@ -711,7 +728,8 @@ solves them on every change.
   a reference acts directly (the reference moves, no part changes, no agent). A right-click on its tag or row:
   **Rename…** (its dimensions and constraints follow) and **Delete** (with what measures to it); a click on its tag
   or row selects it (the pick colour) and the Delete key deletes it, as for a dimension. The agent has
-  `add_reference(name, kind, on, near, along, about)` and `add_polyline(on, points, joins, names)` (the Line tool's
+  `add_reference(name, kind, on, near, along, about, joins)` (`joins` holds it coincident with each ref, in the same
+  step) and `add_polyline(on, points, joins, names)` (the Line tool's
   chain: `joins` hold a vertex coincident with a ref, or with the chain's own vertex `{"vertex": j}`, `0` closing it;
   while drawing, the chain's own points snap: its first closes the chain, another joins it there and the chain goes
   on); `list_assembly` says how many degrees of freedom each has left;

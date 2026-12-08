@@ -1653,8 +1653,8 @@ class ViewerCore:
             self.context.Deactivate(ais)
             if self.diff_spec is not None and not self.context.IsDisplayed(ais):
                 continue  # a diff hides it (the build it shows of it takes its place)
-            if (self.dimension_mode or self.reftool.kind == "line") and not self.items[name].flat:
-                # the Dimension tool snaps on faces and edges, and so does the Line tool's chain
+            if (self.dimension_mode or self.reftool.kind in ("point", "axis", "line")) and not self.items[name].flat:
+                # the Dimension tool snaps on faces and edges, and so do Point, Axis and Line
                 self._style_highlights(name, local=True)
                 self.context.Activate(ais, MODE_FACE, False)
                 self.context.Activate(ais, MODE_EDGE, False)
@@ -2061,17 +2061,24 @@ class ViewerCore:
             self._draw_annotations()
         self.redraw()
 
-    def set_reference_mode(self, kind: str | None) -> None:
-        """The Point, Axis or Plane tool on (``kind``) or off: hover lights a primary plane, a click picks it."""
+    def set_reference_mode(self, kind: str | None, keep_plane: bool = False) -> None:
+        """The Point, Axis, Plane or Line tool on (``kind``) or off: hover lights a primary plane, a click picks it.
+        ``keep_plane``: switching between Point, Axis and Line keeps the locked plane."""
         self.context.ClearSelected(False)
         self.context.MoveTo(-10000, -10000, self.view, False)
         self.set_mark_hover(None)
         self.set_marks([])
-        self.reftool.set_kind(kind)
-        self.apply_filters()  # Line snaps on the parts' faces and edges
-        if self.diff_spec is not None:
-            self._draw_annotations()
+        self.reftool.set_kind(kind, keep_plane=keep_plane)
+        self.show_sketch_plane()
+        self.apply_filters()  # Point, Axis and Line snap on the parts' faces and edges
         self.redraw()
+
+    def show_sketch_plane(self) -> None:
+        """The primary planes as the tool's locked plane says: only it (the others' traces on it), or all three."""
+        on = self.reftool.plane
+        if self.annotations.primary_only != on:
+            self.annotations.primary_only = on
+            self._draw_annotations()
 
     def set_markup_mode(self, on: bool) -> None:
         """Mark up on or off: on, nothing under the cursor lights up; off, the marks go."""
@@ -2292,7 +2299,8 @@ class OCCViewerWidget(QWidget):
     ready = Signal()
     dimensionPicked = Signal(dict)  # the Dimension tool's pick (app/dimension_tool.py)
     dimensionCancelled = Signal()  # Esc with the Dimension tool on
-    referencePicked = Signal(dict)  # Point, Axis or Plane: a primary plane picked (or a new position on it)
+    referencePicked = Signal(dict)  # a primary plane picked and locked (Plane: its values)
+    referencePlaced = Signal(dict)  # Point or Axis: a click on the locked plane adds one
     referenceCancelled = Signal()  # Esc with Point, Axis or Plane on
     referenceHovered = Signal()  # Line: what the cursor snaps to changed
     lineFinished = Signal(dict)  # Line: the chain ended (a double-click, or its first point clicked again)
@@ -2596,8 +2604,12 @@ class OCCViewerWidget(QWidget):
         self._sync_marks()
         self.selectionChanged.emit([])
 
-    def set_reference_mode(self, kind: str | None) -> None:
-        self.ensure_core().set_reference_mode(kind)
+    def set_reference_mode(self, kind: str | None, keep_plane: bool = False) -> None:
+        core = self.ensure_core()
+        locked = core.reftool.plane is not None
+        core.set_reference_mode(kind, keep_plane=keep_plane)
+        if locked and core.reftool.plane is None:
+            self.restore_sketch_view()  # the tool ended or changed: the view from before its plane was locked
         self._sync_marks()
         self.selectionChanged.emit([])
 
@@ -2614,11 +2626,40 @@ class OCCViewerWidget(QWidget):
                 self._glide_from(start)
             return
         spec = core.reftool.click(x, y)
+        if spec is not None and spec.get("lock"):
+            self.lock_plane(spec["kind"] != "plane")
         core.redraw()
         if spec is not None and spec.get("done"):
-            self.lineFinished.emit(spec)
+            (self.lineFinished if spec["kind"] == "line" else self.referencePlaced).emit(spec)
         elif spec is not None:
             self.referencePicked.emit(spec)
+
+    def lock_plane(self, turn: bool = True) -> None:
+        """The tool's plane is locked: the other primary planes hide and (``turn``) the view glides square to it,
+        fitting the model; the view before is kept for ``leave_plane``."""
+        core = self.ensure_core()
+        core.show_sketch_plane()
+        if turn and core.reftool.plane is not None:
+            self._sketch_camera = core.camera()
+            self.glide(lambda c: c.set_view(c.reftool.plane, redraw=False))
+
+    def leave_plane(self) -> bool:
+        """Leave the locked plane (Esc, the bar's chip): the planes come back and the view glides back to where it
+        was. Whether one was locked."""
+        core = self.core
+        if core is None or not core.reftool.leave():
+            return False
+        core.show_sketch_plane()
+        self.restore_sketch_view()
+        core.redraw()
+        self.referenceHovered.emit()
+        return True
+
+    def restore_sketch_view(self) -> None:
+        """The view from before the plane was locked, gliding back (once)."""
+        saved, self._sketch_camera = getattr(self, "_sketch_camera", None), None
+        if saved is not None and self.core is not None:
+            self.glide(lambda c: c.view.Camera().Copy(saved))
 
     def finish_line(self) -> bool:
         """End the Line tool's chain (a double-click, Esc): emits it when it has a line. Whether one was drawing."""
@@ -2642,7 +2683,7 @@ class OCCViewerWidget(QWidget):
     def _hover(self, x: int, y: int) -> None:
         """Hover at (x, y) (physical pixels); Line tells the window when its snap changed."""
         self.core.hover(x, y)
-        if self.core.reftool.kind == "line" and self.core.reftool.take_snap_changed():
+        if self.core.reftool.kind and self.core.reftool.take_snap_changed():
             self.referenceHovered.emit()
 
     def _dimension_click(self, x: int, y: int) -> None:

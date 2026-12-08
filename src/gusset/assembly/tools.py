@@ -942,8 +942,8 @@ class AssemblyToolsMixin:
             return {"part": part, "datum": new_name or name, "renamed_from": name if new_name else None,
                     "removed": new_name is None, "file": where, "seconds": out.get("seconds")}
 
-    def add_reference(self, name: str, kind: str, on: str, near: Any = None, along: str | None = None,
-                      about: str | None = None) -> dict[str, Any]:
+    def add_reference(self, name: str | None, kind: str, on: str, near: Any = None, along: str | None = None,
+                      about: str | None = None, joins: Any = None) -> dict[str, Any]:
         """Add (or, under the name of an existing one, replace) a reference point, axis, plane or line of the
         assembly, placed on the primary plane ``on`` (top XY, front XZ, right YZ) and left floating: a point on it, an
         axis square to it (``along="normal"``) or in it (``along`` one of its axes), a plane parallel to it (or
@@ -951,10 +951,17 @@ class AssemblyToolsMixin:
         dimensions and constraints on it place it (the kernel solves them on every change). It never changes a part;
         dimensions and constraints measure to it as ``ref:<name>`` (a line's ends ``ref:<name>/start``, ``/mid``,
         ``/end``). A project with no assembly.py yet (no part added) gets one: references and dimensions start before
-        any part."""
+        any part. With no ``name`` it gets the next id of its kind (``point_3``), which reads as unnamed. ``joins``
+        holds it coincident with each ref there (a point on a point, axis, plane, edge or face; an axis through a point,
+        or lying in a plane or along an axis), as the Point and Axis tools' snaps do: one undoable step, undone whole
+        when a join cannot be measured or over-defines it."""
         from .references import BUILTIN
 
         with self._lock:
+            if not name:
+                text = self._source_text()
+                name = _next_name(kind if kind in ("point", "axis", "plane", "line") else "reference",
+                                  {st.name for st in src.statements(text)} | set(BUILTIN))
             if name in BUILTIN:
                 raise self._error(f"{name!r} is a built-in reference's name (the primary planes and the origin); "
                                   "choose another")
@@ -969,10 +976,34 @@ class AssemblyToolsMixin:
             if stmt is not None and stmt.kind != "reference":
                 raise self._error(f"the name {name!r} is already used in assembly.py by {stmt.method}")
             text = src.replace(text, name, line) if stmt is not None else src.insert(text, line, "reference")
-            self._write(text, f"{kind} {name}")
+            if joins is not None and not isinstance(joins, (list, tuple)):
+                raise self._error(f"joins: a list of refs to hold it coincident with, got {joins!r}")
+            taken = {st.name for st in src.statements(text)} | set(BUILTIN)
+            constraints, code = [], [line]
+            for to in joins or []:
+                cname = _next_name("coincident", taken)
+                taken.add(cname)
+                try:
+                    c = src.constraint_code(cname, "coincident", {"instance": "", "kind": "reference", "name": name},
+                                            self._ref(to, what="ref to join"))
+                except src.SourceError as exc:
+                    raise self._error(str(exc)) from exc
+                text = src.insert(text, c, "annotation")
+                constraints.append(cname)
+                code.append(c)
+
+            def refused(asm: dict[str, Any]) -> str | None:
+                for c in constraints:
+                    problem = _refused(asm, c, "constraints")
+                    if problem:
+                        return f"{c}: {problem}"
+                return None
+
+            self._write(text, f"{kind} {name}", check=refused if constraints else None)
             asm = self.assembly or {}
             found = next((x for x in (asm.get("annotations") or {}).get("references", []) if x["name"] == name), None)
-            return {"changed": [name], "code": [line], "reference": found, "summary": asm.get("summary")}
+            return {"changed": [name, *constraints], "code": code, "reference": found, "constraints": constraints,
+                    "name": name, "summary": asm.get("summary")}
 
     def add_polyline(self, on: str, points: Any, joins: Any = None, names: Any = None) -> dict[str, Any]:
         """Add a chain of reference lines on the primary plane ``on``, as the Line tool draws it: ``points`` are its

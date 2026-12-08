@@ -512,7 +512,10 @@ class MainWindow(QMainWindow):
         self.reference_bar.changed.connect(self._on_reference_edited)
         self.reference_bar.addRequested.connect(self.add_reference)
         self.reference_bar.dismissed.connect(self._reference_dismissed)
+        self.reference_bar.leaveRequested.connect(self.leave_reference_plane)
+        self.reference_bar.alongChanged.connect(self._on_reference_along)
         self.viewer.referencePicked.connect(self._on_reference_pick)
+        self.viewer.referencePlaced.connect(self.place_reference)
         self.viewer.referenceCancelled.connect(self._reference_escape)
         self.viewer.referenceHovered.connect(self._on_line_hover)
         self.viewer.lineFinished.connect(self.add_line_chain)
@@ -1606,15 +1609,15 @@ class MainWindow(QMainWindow):
         from a primary plane (app/reference_tool.py)."""
         bar.addSeparator()
         self.reference_actions: dict[str, QAction] = {}
-        tips = {"point": "Add a reference point: click on a primary plane where it starts; it floats on the plane "
-                         "until dimensions place it",
-                "axis": "Add a reference axis: click on a primary plane where it starts, square to it or in it; "
-                        "dimensions place it",
+        tips = {"point": "Add reference points: pick a primary plane (the view turns square to it), then each click "
+                         "adds a point, snapped to what crosses the plane; they float on it until dimensions place them",
+                "axis": "Add reference axes: pick a primary plane (the view turns square to it), then each click adds "
+                        "an axis square to it or in it, snapped to what crosses the plane; dimensions place them",
                 "plane": "Add a reference plane: pick a primary plane; it floats parallel to it (or tilting) until "
                          "dimensions place it",
-                "line": "Draw reference lines: click point after point on a primary plane, each click a line to "
-                        "the next; a point snaps to a vertex on the plane or to a part's edge or face that crosses it "
-                        "and stays joined to it; double-click ends. Dimensions place the lines"}
+                "line": "Draw reference lines: pick a primary plane (the view turns square to it), then click point "
+                        "after point, each click a line to the next; a point snaps to what crosses the plane and "
+                        "stays joined to it; double-click ends. Dimensions place the lines"}
         for kind in ("point", "axis", "plane", "line"):
             act = QAction(action_icon(kind), kind.capitalize(), self, checkable=True)
             act.setObjectName(f"reference_{kind}")
@@ -1637,6 +1640,10 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(refused, 8000)
             kind = None
         was, self.reference_kind = getattr(self, "reference_kind", None), kind
+        from .reference_tool import SKETCH
+
+        core = self.viewer.core
+        keep = (kind in SKETCH and was in SKETCH and core is not None and core.reftool.plane is not None)
         for k, act in actions.items():
             if act.isChecked() != (k == kind):
                 act.blockSignals(True)
@@ -1655,11 +1662,66 @@ class MainWindow(QMainWindow):
             for shown in ("primary", REFERENCE_KIND[kind]):  # and the kind it adds shows as it is added
                 if not self.reference_kind_actions[shown].isChecked():
                     self.reference_kind_actions[shown].setChecked(True)
-            self.reference_bar.show_hint(kind, self._annotation_names())
         else:
             self.reference_bar.hide()
         if kind != was and (self.viewer.core is not None or kind is not None):  # off when off keeps the selection
-            self.viewer.set_reference_mode(kind)
+            if was == "line":
+                self.viewer.finish_line()  # a chain being drawn is written before the tool changes
+            self.viewer.set_reference_mode(kind, keep_plane=keep)
+        if kind is not None:
+            self._show_reference_state()
+
+    def _show_reference_state(self) -> None:
+        """The Reference bar as the tool stands: what to pick, or what a click does on the locked plane."""
+        kind, core = self.reference_kind, self.viewer.core
+        tool = core.reftool if core is not None else None
+        if kind is None:
+            return
+        if tool is None or tool.plane is None:
+            self.reference_bar.show_hint(kind, self._annotation_names())
+        elif kind == "line":
+            self.reference_bar.show_chain(tool.spec, tool.snap, tool.plane)
+        elif kind in ("point", "axis"):
+            from .reference_tool import held_join
+
+            snap = tool.snap
+            held = snap is None or held_join(kind, tool.along, tool.plane, snap) is not None
+            self.reference_bar.show_place(kind, tool.plane, tool.along, snap, held)
+
+    def leave_reference_plane(self) -> bool:
+        """Leave the locked plane (Esc, the bar's chip): a chain being drawn is written first; the planes come back,
+        the view turns back, and the tool picks a plane again. Whether one was locked."""
+        self.viewer.finish_line()
+        left = self.viewer.leave_plane()
+        if left:
+            self._show_reference_state()
+            self.viewer.setFocus()
+        return left
+
+    def _on_reference_along(self, along: str) -> None:
+        core = self.viewer.core
+        if core is not None:
+            core.reftool.along = along
+            core.reftool.draw()
+            core.redraw()
+            self._show_reference_state()
+
+    def place_reference(self, spec: dict[str, Any]) -> None:
+        """A click with Point or Axis on the locked plane: one more, unnamed, held coincident with what it snapped
+        to, into assembly.py as one undoable step (``add_reference``; no agent: it never changes a part). The tool
+        and its plane stay."""
+        service = self.controller.service
+        if service is None:
+            return
+        kind, on = spec["kind"], spec["on"]
+
+        def done(out: dict[str, Any]) -> None:
+            held = f", coincident with {spec['label']}" if out.get("constraints") else ""
+            self.statusBar().showMessage(f"Added {kind} {out.get('name')} on the {on} plane{held}: add dimensions to "
+                                         "place it", 8000)
+
+        self.controller.run_async(service.add_reference, None, kind, on, near=spec["near"], along=spec.get("along"),
+                                  joins=spec.get("joins") or None, busy=f"Adding a {kind}…", on_done=done)
 
     def _annotation_refusal(self, what: str) -> str | None:
         """Why the Dimension, Point, Axis, Plane or Line tool cannot start, or None. A project with no part (no
@@ -1673,8 +1735,11 @@ class MainWindow(QMainWindow):
         return None
 
     def _reference_escape(self) -> None:
-        """Esc in the viewport: Line ends the chain it is drawing (written when it has a line); else the tool ends."""
-        if not self.viewer.finish_line():
+        """Esc in the viewport steps back: Line ends the chain it is drawing (written when it has a line); else the
+        locked plane is left (the view turns back); else the tool ends."""
+        if self.viewer.finish_line():
+            return
+        if not self.leave_reference_plane():
             self.set_reference_tool(None)
 
     def _reference_dismissed(self) -> None:
@@ -1683,9 +1748,10 @@ class MainWindow(QMainWindow):
         self.set_reference_tool(None)
 
     def _on_line_hover(self) -> None:
+        """What the cursor snaps to changed (Point, Axis, Line on the locked plane): the bar says it."""
         core = self.viewer.core
-        if core is not None and core.reftool.kind == "line" and self.reference_bar.isVisible():
-            self.reference_bar.show_chain(core.reftool.spec, core.reftool.snap)
+        if (core is not None and core.reftool.kind in ("point", "axis", "line") and self.reference_bar.isVisible()):
+            self._show_reference_state()
 
     def add_line_chain(self, spec: dict[str, Any]) -> None:
         """Line's chain ended: its lines, each end joined to the next start and each point held where it snapped,
@@ -1709,11 +1775,10 @@ class MainWindow(QMainWindow):
                                   busy=f"Adding {n} line{'s' if n != 1 else ''}…", on_done=done)
 
     def _on_reference_pick(self, spec: dict[str, Any]) -> None:
-        """A primary plane picked (or a new position on it): the bar shows its values; the viewport previews it.
-        Line: the chain's next point."""
-        if spec["kind"] == "line":
-            core = self.viewer.core
-            self.reference_bar.show_chain(spec, core.reftool.snap if core is not None else None)
+        """A primary plane picked and locked: Plane's values in the bar (the viewport previews it); Point, Axis and
+        Line say what a click does now. Line: the chain's next point."""
+        if spec["kind"] != "plane":
+            self._show_reference_state()
             return
         self.reference_bar.show_for(spec, self._annotation_names())
         self._on_reference_edited(self.reference_bar.values() or spec, self.reference_bar.name.text().strip())
@@ -1742,7 +1807,8 @@ class MainWindow(QMainWindow):
             if self.reference_kind:
                 core = self.viewer.core
                 if core is not None:
-                    core.reftool.clear()
+                    core.reftool.clear()  # Plane leaves its plane: the next pick starts again
+                    core.show_sketch_plane()
                     core.redraw()
                 self.reference_bar.show_hint(self.reference_kind, self._annotation_names() | {name})
                 focus = self.focusWidget()

@@ -128,6 +128,12 @@ def test_hide_and_show_anything(qtbot, tmp_path, evidence_dir):
     assert not ann.drawn["dimensions"]
     assert not ann.drawn["constraints"]  # axle_on_axis is on the hidden axle: it goes with it
     assert "top" not in dict(shown_references(core))  # no tool picks or snaps to a hidden plane
+    # a locked sketch plane only hides more: Top, hidden by the user, leaves no trace on Front
+    core.reftool.plane = "front"
+    core.show_sketch_plane()
+    assert "trace:right" in ann.drawn["primary"] and "trace:top" not in ann.drawn["primary"]
+    core.reftool.plane = None
+    core.show_sketch_plane()
     tree.scrollToTop()
     capture_window(w, w.viewer, evidence_dir / "hide-3-eye-in-each-section.png")
     _click_eye(w, qtbot, "part:axle")

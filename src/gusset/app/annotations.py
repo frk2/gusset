@@ -40,6 +40,7 @@ from OCP.AIS import AIS_DisplayMode, AIS_InteractiveContext, AIS_Point, AIS_Shap
 from OCP.Aspect import (
     Aspect_TODT_SUBTITLE,
     Aspect_TOL_DASH,
+    Aspect_TOL_DOT,
     Aspect_TOL_DOTDASH,
     Aspect_TOL_SOLID,
 )
@@ -298,6 +299,7 @@ class Annotations:
         self.primary_planes = False  # the primary planes: the app's viewport draws them, render_view does not
         self.hidden: set[str] = set()  # what the user hid one at a time (their keys, ``app/visibility.py``)
         self.primary_half = 0.0  # a primary plane's half size as drawn (the tools pick within the same squares)
+        self.primary_only: str | None = None  # the Point, Axis, Plane or Line tool's locked plane: the others hide
         self.items: dict[str, Any] = {}
         self.data: dict[str, Any] = {}
         self.datum_ais: list[tuple[str, Any]] = []  # (instance, presentation): moved with their instance
@@ -812,7 +814,7 @@ class Annotations:
         mid = _mul(_add(a, b), 0.5)
         insts = {x[0] for x in c.get("anchors") or []}
         span = _sub(b, a)
-        u = self._offset_dir(a, b, {}, insts) if _len(span) > 1e-6 else [0.0, 0.0, 1.0]
+        u = self._offset_dir(a, b, {}, insts) if _len(span) > 1e-6 else self._beside()
         on = self._anchor(c["mirror"]) if c.get("mirror") else None
         # a symmetric one sits on its mirror, between the two it mirrors; the others just beside their two refs, with
         # no leader: a click on it lights the two (``related``, ``_targets``)
@@ -821,6 +823,17 @@ class Annotations:
             self._targets(c, anchors, color)
         self._tag(label("constraint", c), badge, fg, bg, centre=True)
         return True
+
+    def _beside(self) -> list[float]:
+        """Where a badge goes from a point that both its refs share (a coincident): up and to the side in the locked
+        sketch plane, seen square-on; otherwise along (1, 1, 1), which no primary view looks straight down, so the
+        badge never sits over the point's dot."""
+        from ..assembly.references import AXES, PRIMARY
+
+        if self.primary_only in PRIMARY:
+            p = PRIMARY[self.primary_only]
+            return _unit(_add(AXES[p["u"]], AXES[p["v"]]))
+        return _unit([1.0, 1.0, 1.0])
 
     def _targets(self, c: dict[str, Any], anchors: list[list[float]], color) -> None:
         """A selected constraint's elements on its parts, in its colour (its references and datums are lit as
@@ -1033,6 +1046,9 @@ class Annotations:
 
         for on, p in PRIMARY.items():
             if f"reference:{on}" in self.hidden:
+                continue  # the user hid it: no plane, and no trace on a locked one either
+            if self.primary_only in PRIMARY and on != self.primary_only:
+                self._trace(on, h)  # hidden while a tool's plane is locked: only its trace on that plane
                 continue
             self._key = f"reference:{on}"
             try:
@@ -1071,6 +1087,20 @@ class Annotations:
                 self._key = None
             self.drawn["primary"].append(on)
         self._origin(h)
+
+    def _trace(self, on: str, h: float) -> None:
+        """A primary plane hidden while another is locked (a tool's sketch plane): the line where it cuts the
+        locked one, dotted and dim across the locked square, its name at the end. The tools snap to it."""
+        from ..assembly.references import AXES, PRIMARY
+
+        locked = PRIMARY[self.primary_only]
+        common = next(a for a in (locked["u"], locked["v"]) if a in (PRIMARY[on]["u"], PRIMARY[on]["v"]))
+        d = AXES[common]
+        a, b = _mul(d, -1.25 * h), _mul(d, 1.25 * h)
+        self._lines([_segment(a, b)], COLORS["primary_text"], 1.0, Aspect_TOL_DOT)
+        self._label(PRIMARY[on]["label"], _add(b, _mul(d, 0.04 * h)), COLORS["primary_text"],
+                    max(10.0, 11.0 * self.scale))
+        self.drawn["primary"].append(f"trace:{on}")
 
     def _label(self, text: str, at, color: str, height: float, top: bool = False) -> None:
         """A plain name (no box), as the primary planes and the origin are named."""

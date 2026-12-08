@@ -15,20 +15,33 @@ FIRST_RUN = ("test_first_run.py",)
 MAKERS = ("test_makers_ui.py",)
 MOCK = ("test_mock_ui.py",)
 PART_IMPORT = ("test_part_import_ui.py",)
-TASKS = ("test_task_panel_ui.py", *AGENT, *DIFF)
+TASKS = ("test_task_panel_ui.py", "test_tasks_ui.py", "test_task_diff_ui.py", *AGENT, *DIFF)
 VENDOR = ("test_vendor_browser.py",)
 SCRATCHPAD = ("test_scratchpad_ui.py",)
 ANNOTATIONS = ("test_annotations_ui.py", "test_dimension_tool_ui.py", "test_reference_tool_ui.py",
                "test_empty_project_references.py", "test_constrain_pair_ui.py", "test_symmetric_ui.py")
 THREADS = ("test_threads_ui.py",)
 STATUS = ("test_status_ui.py",)
+LINE_CHAIN = ("test_line_chain_ui.py",)
+MARKUP = ("test_markup_ui.py",)
+REBUILD = ("test_rebuild_ui.py",)
+WELD_DIFF = ("test_weld_diff_ui.py",)
+RENDER = ("test_render_view_screen.py",)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
-# Shared entry points (window, controller, kernel, etc.) intentionally use the
-# conservative fallback below.
+# Shared entry points (the window, controller, theme, kernel, project model) select
+# the viewport probes, which open the window, build a project and pick in it: a
+# change there that breaks one feature shows in that feature's probes only when
+# the feature's own files change too. A file in no area (a new one) selects all probes.
 SOURCE_AREAS = (
+    (VIEWPORT, ("__init__.py", "app/__init__.py", "app/window.py", "app/controller.py", "app/main.py",
+                "app/theme.py", "app/icons.py", "app/gusset.svg", "app/settings.py", "app/stall.py", "app/heap.py",
+                "app/turns.py", "app/capture.py", "app/scripted.py", "kernel/", "geometry.py", "runtime.py",
+                "provenance.py", "data/__init__.py", "verify/")),
+    (VIEWPORT + ANNOTATIONS, ("topology.py",)),
+    (VIEWPORT + TASKS, ("service.py", "project.py", "history.py")),
     (VIEWPORT + DIFF + ANNOTATIONS + THREADS, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
-    (VIEWPORT + ASSEMBLY + THREADS, ("app/cosmetics.py", "data/welds.toml")),
+    (VIEWPORT + ASSEMBLY + THREADS + WELD_DIFF, ("app/cosmetics.py", "data/welds.toml")),
     (THREADS, ("threads.py",)),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
     (AGENT + FIRST_RUN + TASKS, ("app/agent_session.py", "agent/")),
@@ -41,13 +54,23 @@ SOURCE_AREAS = (
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
     (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS, ("app/panels.py",)),
-    (ANNOTATIONS, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py", "app/constrain.py",
-                   "data/annotations.toml")),
+    (ANNOTATIONS + LINE_CHAIN, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py",
+                                "app/constrain.py", "app/line_chain.py", "data/annotations.toml")),
     (DFM + MAKERS + PART_IMPORT + THREADS, ("processes/", "makers/")),
+    (DFM + MAKERS, ("data/casting.toml", "data/jlccnc.toml", "data/machines.toml", "data/machining.toml",
+                    "data/makers.toml", "data/materials.toml", "data/pem.toml", "data/printing.toml",
+                    "data/sheet_metal.toml", "data/threads.toml", "data/tube.toml", "data/turning.toml")),
+    (ASSEMBLY, ("data/interference.toml",)),
+    (REBUILD, ("processes/rebuild.py", "data/rebuild.toml")),
+    (PART_IMPORT + REBUILD, ("import_review.py",)),
     (MAKERS + FIRST_RUN, ("app/maker_dialog.py", "app/stock.py")),
     (MOCK, ("app/mock_dialog.py", "mocks.py")),
     (TASKS, ("app/task_panel.py", "app/task_report.py", "app/task_buttons.py", "tasks.py", "taskdiff.py")),
-    (DIFF, ("app/diff_view.py", "app/markup.py", "partdiff.py", "versions.py")),
+    (DIFF, ("app/diff_view.py", "app/diff_callouts.py", "partdiff.py", "versions.py")),
+    (DIFF + MARKUP, ("app/markup.py",)),
+    (DIFF + WELD_DIFF, ("cosmeticdiff.py",)),
+    (SCRATCHPAD, ("app/showme.py", "showme_geometry.py")),
+    (RENDER, ("render.py",)),
     (VENDOR, ("app/vendor_browser.py", "app/vendor_settings.py", "vendors/", "data/vendors.toml")),
     (FIRST_RUN, ("app/external.py",)),
     (SCRATCHPAD + TASKS, ("scratchpad.py", "app/scratchpad_view.py")),
@@ -55,9 +78,10 @@ SOURCE_AREAS = (
 )
 TEST_AREAS = {
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},
-    "test_tasks_ui.py": TASKS,
-    "test_task_diff_ui.py": TASKS,
+    "test_ui_responsive.py": VIEWPORT,  # no short probe of its own
 }
+# files no UI probe covers: the frozen build's smoke test and the provenance CLI
+NO_PROBES = ("smoke.py", "validate.py")
 
 
 def ui_probes(path: str) -> frozenset[str]:
@@ -74,6 +98,8 @@ def ui_probes(path: str) -> frozenset[str]:
     if not path.startswith("src/gusset/"):
         return frozenset()
     relative = path.removeprefix("src/gusset/")
+    if relative in NO_PROBES:
+        return frozenset()
     selected = frozenset(
         target for targets, paths in SOURCE_AREAS
         if any(relative.startswith(p) if p.endswith("/") else relative == p for p in paths)

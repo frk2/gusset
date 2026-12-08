@@ -68,6 +68,16 @@ class PathsTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(path_scope(path), expected)
 
+    def test_every_ui_test_module_with_probes_routes_to_probes(self):
+        """Editing one UI test module never selects all probes, and every module with probes can be selected."""
+        ui = Path(__file__).resolve().parents[2] / "tests" / "ui"
+        targets = set().union(*TEST_AREAS.values())
+        for module in sorted(ui.glob("test_*.py")):
+            with self.subTest(module=module.name):
+                self.assertIn(module.name, TEST_AREAS)
+                if "mark.pr_ui" in module.read_text(encoding="utf-8"):
+                    self.assertIn(module.name, targets)
+
     def test_ui_route_targets_exist(self):
         ui = Path(__file__).resolve().parents[2] / "tests" / "ui"
         for name, targets in TEST_AREAS.items():
@@ -222,16 +232,23 @@ class GitEventTest(unittest.TestCase):
         self.commit("src/gusset/scratchpad.py", "src/gusset/app/scratchpad_view.py")
         self.assertEqual(self.pr(), PR_SHARED)
         self.assertEqual(self.ui_targets, dict.fromkeys(
-            VERIFY_RUNNERS, "test_agent_panel.py,test_diff_ui.py,test_scratchpad_ui.py,test_task_panel_ui.py"))
+            VERIFY_RUNNERS, "test_agent_panel.py,test_diff_ui.py,test_scratchpad_ui.py,test_task_diff_ui.py,"
+            "test_task_panel_ui.py,test_tasks_ui.py"))
 
-    def test_long_task_test_routes_to_short_task_probes(self):
+    def test_long_task_test_routes_to_its_own_probe(self):
         self.commit("tests/ui/test_task_diff_ui.py")
         self.assertEqual(self.pr(), PR_SHARED)
-        self.assertEqual(self.ui_targets, dict.fromkeys(
-            VERIFY_RUNNERS, "test_agent_panel.py,test_diff_ui.py,test_task_panel_ui.py"))
+        self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "test_task_diff_ui.py"))
 
-    def test_shared_ui_edit_expands_only_to_all_probes(self):
+    def test_shared_ui_edit_adds_the_viewport_probes(self):
         self.commit("src/gusset/app/mock_dialog.py", "src/gusset/app/controller.py")
+        self.assertEqual(self.pr(), PR_SHARED)
+        self.assertEqual(self.ui_targets, dict.fromkeys(
+            VERIFY_RUNNERS, "test_gl_contexts.py,test_hover.py,test_mock_ui.py,test_render_view_screen.py,"
+            "test_view_glide.py,test_window.py"))
+
+    def test_an_unmapped_source_file_uses_all_probes(self):
+        self.commit("src/gusset/new_module.py")
         self.assertEqual(self.pr(), PR_SHARED)
         self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "*"))
 

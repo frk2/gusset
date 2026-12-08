@@ -145,8 +145,10 @@ are listed in `docs/platform-test-backlog.md`. The rules below are the full rout
   the PyInstaller spec or release workflow select both platforms.
 - **PR UI checks** select the short `pr_ui` cases in the test modules mapped to each affected feature in
   `.github/ci/ui_scope.py`, even when no test file was edited. For example, a change to the mock dialog runs
-  its request-building check, without starting the agent or building the mock demo. Shared UI and test code,
-  dependency changes, and an unavailable Git diff run all short probes on both platforms. Main and manual CI
+  its request-building check, without starting the agent or building the mock demo. The shared entry points (the
+  window, controller, theme, kernel and project model) run the viewport probes, which open the window, build a
+  project and pick in it. Shared test code, a source file in no area, dependency changes, and an unavailable Git
+  diff run all short probes on both platforms. Main and manual CI
   run the entire UI suite, including the longer agent, assembly, browser, and undo/redo journeys. A regression
   that only appears when those pieces interact may therefore first show up after merge or in a manual run.
 - **Pushes to `main`** run full checkout verification for affected platforms and the full installer checks

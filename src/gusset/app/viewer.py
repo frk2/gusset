@@ -1443,6 +1443,14 @@ class ViewerCore:
         if redraw:
             self.redraw()
 
+    def set_reference_kind_visible(self, kind: str, on: bool, redraw: bool = True) -> None:
+        """One kind of reference geometry (``annotations.REFERENCE_KINDS``: the view bar's Reference ▾ menu), drawn
+        while Reference is on."""
+        self.annotations.reference_kinds[kind] = bool(on)
+        self._draw_annotations()
+        if redraw:
+            self.redraw()
+
     def _draw_annotations(self) -> None:
         """Datums, references, dimensions and the primary planes: a diff shows the change, not these, except the
         datums, references and primary planes while the Dimension, Measure, Point, Axis or Plane tool is on (they

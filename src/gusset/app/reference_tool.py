@@ -145,12 +145,13 @@ def reference_target(name: str, fr: dict[str, Any], at: str | None = None) -> di
 
 def shown_references(core) -> list[tuple[str, dict[str, Any]]]:
     """The reference geometry the viewport draws now, as (name, world frame): the assembly's own, then the built-in
-    ones, the primary planes and the origin (while drawn)."""
+    ones, the primary planes and the origin (while drawn: the view bar's Reference and its menu's items)."""
     ann = core.annotations
     if not ann.references_visible:
         return []
-    out = [(r["name"], r) for r in (ann.data.get("references") or []) if r.get("origin") and r.get("z")]
-    if ann.primary_planes:
+    out = [(r["name"], r) for r in (ann.data.get("references") or [])
+           if r.get("origin") and r.get("z") and ann.shows(r.get("kind", ""))]
+    if ann.primary_planes and ann.shows("primary"):
         from ..assembly.references import primary_frame
 
         out += [(on, primary_frame(on)) for on in BUILTIN]

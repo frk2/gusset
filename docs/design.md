@@ -766,8 +766,15 @@ solves them on every change.
   again). Among three fixed things it is added only when it holds now. Drawn as a ⇋ badge on the mirror between
   the two, with no leaders (selected, it lights the two and the mirror).
 - **Reference** (the view bar, Ctrl+Shift+R, remembered) shows or hides all reference geometry: the parts' datums,
-  the assembly's points, axes, planes and lines and the primary planes. **Dimensions** shows or hides dimensions and
-  constraints. Turning on Point, Axis, Plane or Line turns Reference on.
+  the assembly's points, axes, planes and lines and the primary planes. Its **▾** menu shows or hides each kind on
+  its own (each remembered): **Primary planes** (Top, Front, Right and the Origin), **Planes**, **Axes**, **Points
+  and lines** (the user's own) and **Part datums**; the menu stays open for several clicks, and its items grey out
+  while Reference is off, keeping their own state. A hidden kind is not picked either. **Dimensions** shows or
+  hides dimensions and constraints. Turning on Point, Axis, Plane or Line turns Reference on, with the primary
+  planes and the kind it adds. Every view bar pill has a line icon beside its name, in the accent colour while it
+  is on; when the viewport is too narrow for every name, pills show only their icon (named in the tooltip), the
+  least used first (Clear, Flat pattern, Joint axes, Cosmetics, Edges, Faces, Bodies), so the bar never holds the
+  window wider than the screen (decided with Faraz on 2026-12-08).
 
 `examples/swingarm` is a bent-tube swing arm with pivot, axle and centre-plane datums, a 420 ±0.5 mm
 pivot-to-axle dimension and the axle held parallel and coaxial; `examples/assembly_problems` fires

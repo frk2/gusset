@@ -40,6 +40,12 @@ def _hover(w, xyz, dx=0, dy=0):
     return w.viewer.core.reftool.snap
 
 
+def _shot(qtbot, w, path):
+    """A picture once the bar has laid out its new text (a longer snap label widens it on the next event)."""
+    qtbot.wait(50)
+    capture_window(w, w.viewer, path)
+
+
 def _add(qtbot, w, xyz, name, dx=0, dy=0):
     """A click (where the last hover snapped) adds ``name`` at once."""
     w.viewer.click_at(*_px(w, xyz, dx, dy))
@@ -84,7 +90,7 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     assert "pick a primary plane" in bar.label.text() and not bar.plane_chip.isVisible()
     w.viewer.hover_at(*_px(w, (0.5 * h, 0.7 * h, 0)))
     assert tool.hover == "top" and "hover:top" in tool.drawn
-    capture_window(w, w.viewer, out / "point-1-pick-top.png")
+    _shot(qtbot, w, out / "point-1-pick-top.png")
     _lock(w, (0.5 * h, 0.7 * h, 0), "top")
     assert _looks_along(w) == [0, 0, -1]
     assert sorted(ann.drawn["primary"]) == ["origin", "top", "trace:front", "trace:right"]
@@ -92,13 +98,13 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     # axis_1 (square to Top, seen end-on) and line_1 cross it: each crossing is marked
     assert sorted(tool.crossings()) == [pytest.approx([-35, 0, 0], abs=1e-6), pytest.approx([30, 20, 0], abs=1e-6)]
     assert tool.drawn.count("crossing") == 2
-    capture_window(w, w.viewer, out / "point-2-locked-square-on.png")
+    _shot(qtbot, w, out / "point-2-locked-square-on.png")
 
     # the origin: a click adds a point held there
     snap = _hover(w, (0, 0, 0), 3, -2)
     assert snap["marker"] == "vertex" and snap["join"] == {"reference": "origin"}, snap
     assert "coincident with <b>Origin" in bar.label.text() and "snap:vertex" in tool.drawn
-    capture_window(w, w.viewer, out / "point-3-snap-origin.png")
+    _shot(qtbot, w, out / "point-3-snap-origin.png")
     p = _add(qtbot, w, (0, 0, 0), "point_1", 3, -2)
     assert p["origin"] == pytest.approx([0, 0, 0], abs=1e-6)
     assert 'ASSEMBLY.constrain("coincident_1", "coincident", reference("point_1"), reference("origin"))' in _text(root)
@@ -106,14 +112,14 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     # an axis that pierces Top (square to it, seen end-on): where it pierces
     snap = _hover(w, (30, 20, 0), 2, 2)
     assert snap["marker"] == "axis" and snap["join"] == {"reference": "axis_1"} and snap["uv"] == (30.0, 20.0), snap
-    capture_window(w, w.viewer, out / "point-4-snap-axis.png")
+    _shot(qtbot, w, out / "point-4-snap-axis.png")
     p = _add(qtbot, w, (30, 20, 0), "point_2", 2, 2)
     assert p["origin"] == pytest.approx([30, 20, 0], abs=1e-6)
 
     # a line on Front that crosses Top: where it pierces it
     snap = _hover(w, (-35, 0, 0), 2, -3)
     assert snap["marker"] == "axis" and snap["join"] == {"reference": "line_1"} and snap["uv"] == (-35.0, 0.0), snap
-    capture_window(w, w.viewer, out / "point-5-snap-line.png")
+    _shot(qtbot, w, out / "point-5-snap-line.png")
     p = _add(qtbot, w, (-35, 0, 0), "point_3", 2, -3)
     assert p["origin"] == pytest.approx([-35, 0, 0], abs=1e-6)
 
@@ -121,7 +127,7 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     snap = _hover(w, (40, -20, 0), 3, 0)
     assert snap["marker"] == "trace" and snap["join"] == {"reference": "plane_1"} and snap["free"] == 1, snap
     assert snap["uv"] == (40.0, -20.0) and "slides along it" in bar.label.text()
-    capture_window(w, w.viewer, out / "point-6-snap-plane-trace.png")
+    _shot(qtbot, w, out / "point-6-snap-plane-trace.png")
     p = _add(qtbot, w, (40, -20, 0), "point_4", 3, 0)
     assert p["origin"][0] == pytest.approx(40, abs=1e-6)
 
@@ -142,16 +148,16 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     assert snap["join"] in ({"reference": "origin"}, {"reference": "point_1"}), snap
     assert "coincident with <b>" in bar.label.text()
     assert "preview:axis" in tool.drawn
-    capture_window(w, w.viewer, out / "axis-1-snap-origin.png")
+    _shot(qtbot, w, out / "axis-1-snap-origin.png")
     a = _add(qtbot, w, (0, 0, 0), "axis_2", -3, 2)
     assert a["origin"][:2] == pytest.approx([0, 0], abs=1e-6) and a["status"] == "fixed"
     _hover(w, (30, 20, 0), -2, -2)
-    capture_window(w, w.viewer, out / "axis-2-snap-axis.png")
+    _shot(qtbot, w, out / "axis-2-snap-axis.png")
     a = _add(qtbot, w, (30, 20, 0), "axis_3", -2, -2)
     assert a["origin"][:2] == pytest.approx([30, 20], abs=1e-6)
     snap = _hover(w, (40, 8, 0), -3, 0)  # (40, 25) is under the view cube, over the fitted view's corner
     assert snap["marker"] == "trace" and snap["join"] == {"reference": "plane_1"}, snap
-    capture_window(w, w.viewer, out / "axis-3-snap-plane-trace.png")
+    _shot(qtbot, w, out / "axis-3-snap-plane-trace.png")
     a = _add(qtbot, w, (40, 8, 0), "axis_4", -3, 0)
     assert a["origin"][0] == pytest.approx(40, abs=1e-6)
     cons = _cons(w)
@@ -165,7 +171,7 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     assert 'ASSEMBLY.axis("axis_5", "top", along="x"' in _text(root)
     bar.direction["normal"].click()
     w.viewer.hover_at(5, 5)
-    capture_window(w, w.viewer, out / "axis-4-added.png")
+    _shot(qtbot, w, out / "axis-4-added.png")
 
     # Line shares it too: a chain from the origin to point_2, ended by a double-click
     w.reference_actions["line"].trigger()
@@ -176,7 +182,8 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     assert snap["join"] is not None
     w.viewer.click_at(*_px(w, (30, 20, 0), 2, 2))
     snap = _hover(w, (40, 0, 0), 2, 2)  # where plane_1 and Front cut Top: the first of the two
-    capture_window(w, w.viewer, out / "line-1-chain.png")
+    assert "coincident with <b>" in bar.label.text(), (bar.label.text(), snap)
+    _shot(qtbot, w, out / "line-1-chain.png")
     w.viewer.double_click_at(*_px(w, (40, 0, 0), 2, 2))
     qtbot.waitUntil(lambda: "line_3" in _refs(w), timeout=60000)
 
@@ -192,9 +199,13 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     w.reference_actions["plane"].trigger()
     _lock(w, (-0.5 * h, 0, 0.6 * h), "front")
     assert _looks_along(w) == iso and sorted(ann.drawn["primary"]) == ["front", "origin", "trace:right", "trace:top"]
-    capture_window(w, w.viewer, out / "plane-1-front-picked.png")
+    _shot(qtbot, w, out / "plane-1-front-picked.png")
     bar.add.click()
     qtbot.waitUntil(lambda: "plane_2" in _refs(w), timeout=60000)
     qtbot.waitUntil(lambda: sorted(ann.drawn["primary"]) == ["front", "origin", "right", "top"], timeout=10000)
     w.set_reference_tool(None)
+    from gusset.activity import LOG
+
+    errors = [f"{e.message}\n{e.detail}" for e in LOG.entries() if e.level == "error"]
+    assert not errors, errors
     w.close()

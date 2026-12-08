@@ -964,6 +964,92 @@ class AssemblyToolsMixin:
             found = next((x for x in (asm.get("annotations") or {}).get("references", []) if x["name"] == name), None)
             return {"changed": [name], "code": [line], "reference": found, "summary": asm.get("summary")}
 
+    def add_polyline(self, on: str, points: Any, joins: Any = None, names: Any = None) -> dict[str, Any]:
+        """Add a chain of reference lines on the primary plane ``on``, as the Line tool draws it: ``points`` are its
+        vertices [u, v] in order, one line from each to the next (``line_1``, ``line_2``... unless ``names``), each
+        end joined to the next line's start by a coincident constraint, as in a sketch. ``joins`` adds more: each
+        ``{"at": i, "to": ref}`` holds vertex ``i`` coincident with ``ref`` (a part's edge, face or vertex, a datum,
+        another reference or a line's end), or with this chain's own vertex ``{"vertex": j}`` (closing it). Every
+        line floats on its plane as add_reference's does; one undoable step, undone whole when a join cannot be
+        measured."""
+        from .references import BUILTIN, PRIMARY
+
+        with self._lock:
+            if not isinstance(on, str) or on.lower() not in PRIMARY:
+                raise self._error(f"on must be a primary plane, {', '.join(map(repr, PRIMARY))}, got {on!r}")
+            on = on.lower()
+            if not isinstance(points, (list, tuple)) or len(points) < 2:
+                raise self._error("points: a chain needs at least two vertices [u, v]")
+            pts = []
+            for p in points:
+                if not (isinstance(p, (list, tuple)) and len(p) == 2
+                        and all(isinstance(v, (int, float)) and math.isfinite(v) for v in p)):
+                    raise self._error(f"points: each vertex is [u, v] on the plane, got {p!r}")
+                pts.append((float(p[0]), float(p[1])))
+            if any(math.dist(a, b) < 1e-6 for a, b in zip(pts, pts[1:], strict=False)):
+                raise self._error("points: two vertices in a row are the same point (a line has length)")
+            text = self._source_text()
+            used = {s.name for s in src.statements(text)} | set(BUILTIN)
+            count = len(pts) - 1
+            if names is None:
+                names = []
+                for _ in range(count):
+                    names.append(_next_name("line", used | set(names)))
+            if not (isinstance(names, (list, tuple)) and len(names) == count):
+                raise self._error(f"names: one per line, {count}, got {names!r}")
+            for n in names:
+                if not isinstance(n, str) or not NAME_RE.match(n):
+                    raise self._error(f"invalid name {n!r}: lowercase letters, digits and _, starting with a letter")
+                if n in used:
+                    raise self._error(f"the name {n!r} is already used in assembly.py")
+            if len(set(names)) != count:
+                raise self._error("names: each line needs its own name")
+
+            def vertex(i: Any) -> dict[str, Any]:
+                if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i <= count:
+                    raise self._error(f"joins: a vertex is 0 to {count}, got {i!r}")
+                return {"instance": "", "kind": "reference", "name": names[0] if i == 0 else names[i - 1],
+                        "at": "start" if i == 0 else "end"}
+
+            pairs = [(vertex(i), {**vertex(i), "name": names[i], "at": "start"}) for i in range(1, count)]
+            for j in joins or []:
+                if not isinstance(j, dict) or "at" not in j or "to" not in j:
+                    raise self._error(f"joins: each is {{\"at\": vertex, \"to\": ref}}, got {j!r}")
+                to = j["to"]
+                own = isinstance(to, dict) and set(to) == {"vertex"}
+                other = vertex(to["vertex"]) if own else self._ref(to, what="ref to")
+                pairs.append((vertex(j["at"]), other))
+            lines = [src.reference_code(n, "line", on, (pts[i], pts[i + 1])) for i, n in enumerate(names)]
+            for code in lines:
+                text = src.insert(text, code, "reference")
+            taken = used | set(names)
+            constraints = []
+            for a, b in pairs:
+                cname = _next_name("coincident", taken)
+                taken.add(cname)
+                try:
+                    code = src.constraint_code(cname, "coincident", a, b)
+                except src.SourceError as exc:
+                    raise self._error(str(exc)) from exc
+                text = src.insert(text, code, "annotation")
+                constraints.append(cname)
+                lines.append(code)
+
+            def refused(asm: dict[str, Any]) -> str | None:
+                for c in constraints:
+                    problem = _refused(asm, c, "constraints")
+                    if problem:
+                        return f"{c}: {problem}"
+                return None
+
+            self._write(text, f"{count} line{'s' if count > 1 else ''} on {on}", check=refused)
+            asm = self.assembly or {}
+            ann = asm.get("annotations") or {}
+            refs = {x["name"]: x for x in ann.get("references", []) if x["name"] in names}
+            held = {x["name"]: x.get("status") for x in ann.get("constraints", []) if x["name"] in constraints}
+            return {"changed": [*names, *constraints], "code": lines, "lines": names, "constraints": constraints,
+                    "references": [refs.get(n) for n in names], "held": held, "summary": asm.get("summary")}
+
     def _annotation_text(self, name: str, line: str) -> str:
         if not NAME_RE.match(name or ""):
             raise self._error(f"invalid name {name!r}: lowercase letters, digits and _, starting with a letter")
@@ -996,6 +1082,13 @@ class AssemblyToolsMixin:
             out["not_decided"] = mocks
             out["note"] = f"{len(mocks)} mock part(s) not decided yet: lock them down before ordering"
         return out
+
+
+def _next_name(prefix: str, used: set[str]) -> str:
+    n = 1
+    while f"{prefix}_{n}" in used:
+        n += 1
+    return f"{prefix}_{n}"
 
 
 def _refused(asm: dict[str, Any], name: str, table: str) -> str | None:

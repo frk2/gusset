@@ -1592,8 +1592,9 @@ class ViewerCore:
             self.context.Deactivate(ais)
             if self.diff_spec is not None and not self.context.IsDisplayed(ais):
                 continue  # a diff hides it (the build it shows of it takes its place)
-            if self.dimension_mode and not self.items[name].flat:
-                self.context.Activate(ais, MODE_FACE, False)  # the Dimension tool snaps on faces and edges
+            if (self.dimension_mode or self.reftool.kind == "line") and not self.items[name].flat:
+                # the Dimension tool snaps on faces and edges, and so does the Line tool's chain
+                self.context.Activate(ais, MODE_FACE, False)
                 self.context.Activate(ais, MODE_EDGE, False)
                 continue
             if self.filters["body"] or self.items[name].flat:
@@ -1964,6 +1965,7 @@ class ViewerCore:
         self.set_mark_hover(None)
         self.set_marks([])
         self.reftool.set_kind(kind)
+        self.apply_filters()  # Line snaps on the parts' faces and edges
         if self.diff_spec is not None:
             self._draw_annotations()
         self.redraw()
@@ -2189,6 +2191,8 @@ class OCCViewerWidget(QWidget):
     dimensionCancelled = Signal()  # Esc with the Dimension tool on
     referencePicked = Signal(dict)  # Point, Axis or Plane: a primary plane picked (or a new position on it)
     referenceCancelled = Signal()  # Esc with Point, Axis or Plane on
+    referenceHovered = Signal()  # Line: what the cursor snaps to changed
+    lineFinished = Signal(dict)  # Line: the chain ended (a double-click, or its first point clicked again)
     annotationMenuRequested = Signal(str, object)  # right-click on a datum, reference, dimension or constraint: key, pos
     # a click on a datum, reference, dimension, constraint or joint glyph (its key), or elsewhere after one (None)
     annotationClicked = Signal(object)
@@ -2507,8 +2511,35 @@ class OCCViewerWidget(QWidget):
             return
         spec = core.reftool.click(x, y)
         core.redraw()
-        if spec is not None:
+        if spec is not None and spec.get("done"):
+            self.lineFinished.emit(spec)
+        elif spec is not None:
             self.referencePicked.emit(spec)
+
+    def finish_line(self) -> bool:
+        """End the Line tool's chain (a double-click, Esc): emits it when it has a line. Whether one was drawing."""
+        core = self.core
+        if core is None or core.reftool.kind != "line" or core.reftool.spec is None:
+            return False
+        spec = core.reftool.finish()
+        core.redraw()
+        if spec is not None:
+            self.lineFinished.emit(spec)
+        else:
+            self.referenceHovered.emit()
+        return True
+
+    def double_click_at(self, x: int, y: int) -> None:
+        """Programmatic double-click in logical pixels (tests): the click, then the double-click."""
+        self.click_at(x, y)
+        if self.core is not None and self.core.reftool.kind == "line":
+            self.finish_line()
+
+    def _hover(self, x: int, y: int) -> None:
+        """Hover at (x, y) (physical pixels); Line tells the window when its snap changed."""
+        self.core.hover(x, y)
+        if self.core.reftool.kind == "line" and self.core.reftool.take_snap_changed():
+            self.referenceHovered.emit()
 
     def _dimension_click(self, x: int, y: int) -> None:
         """A click with the Dimension tool on: pick what the cursor snaps to (physical pixels)."""
@@ -2535,7 +2566,8 @@ class OCCViewerWidget(QWidget):
     def hover_at(self, x: int, y: int) -> None:
         """Programmatic hover in logical pixels (tests)."""
         r = self.devicePixelRatioF()
-        self.ensure_core().hover(int(x * r), int(y * r))
+        self.ensure_core()
+        self._hover(int(x * r), int(y * r))
 
     def tag_to_widget(self, key: str) -> QPoint | None:
         """Logical widget position of a dimension's or constraint's tag (tests)."""
@@ -2578,7 +2610,7 @@ class OCCViewerWidget(QWidget):
         core = self.ensure_core()
         r = self.devicePixelRatioF()
         if core.reftool.kind:
-            core.hover(int(x * r), int(y * r))
+            self._hover(int(x * r), int(y * r))
             self._reference_click(int(x * r), int(y * r))
             return
         if core.dimension_mode:
@@ -2626,7 +2658,7 @@ class OCCViewerWidget(QWidget):
         pos = event.position().toPoint()
         x, y = self._px(pos)
         if self._press is None:
-            self.core.hover(x, y)
+            self._hover(x, y)
             return
         if not self._dragging and (pos - self._press).manhattanLength() > CLICK_SLOP:
             self._dragging = True
@@ -2668,6 +2700,15 @@ class OCCViewerWidget(QWidget):
         self._press = None
         self._dragging = False
         self._button = Qt.MouseButton.NoButton
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        # the first click of the two added the point: the double-click ends the Line tool's chain there
+        if (self.core is not None and event.button() == Qt.MouseButton.LeftButton and self.core.reftool.kind == "line"
+                and self.core.reftool.spec is not None):
+            self._press, self._dragging, self._button = None, False, Qt.MouseButton.NoButton
+            self.finish_line()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         if self.core is None or self.markup_held():

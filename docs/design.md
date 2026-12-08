@@ -644,13 +644,30 @@ solves them on every change.
   and its `start`, `mid` and `end` are points a dimension can pick (`reference("line_1", "end")`,
   `"ref:line_1/end"`).
 - **The tools.** Each starts with a primary plane: hovering one lights it (the snap colour), a click picks it (the
-  pick colour). Where the click meets it is where the new point or axis starts, in whole millimetres (a line takes
-  two clicks, its ends; a plane starts a round distance off); another click on that plane moves it. The **Reference
+  pick colour). Where the click meets it is where the new point or axis starts, in whole millimetres (a plane starts
+  a round distance off); another click on that plane moves it. **Line** draws a chain instead (below). The **Reference
   bar** shows the plane, how it holds the reference (Square to / In the plane along X or Y for an axis; Parallel to /
   Tilts about X or Y for a plane), **N DOF free: dimensions place it**, and the name. Nothing else is typed: no
   position, offset or tilt. The viewport previews it (dashed, in the datum colour). **Add** (or Enter) writes it; the
   tool stays on for the next one, and Esc or the bar's ✕ ends it. One tool at a time with Dimension, Measure and Mark
   up.
+- **Line draws a chain**, as a SolidWorks sketch does (requested by Faraz on 2026-12-08; Scratchpad mockup "Polyline
+  Line tool", all three answers A; `app/line_chain.py`). The first click picks the plane and places the first point
+  (on a primary plane's square, or on a reference point or a reference line's end drawn anywhere); each click after it
+  adds a point and the line to it, and the next line follows the cursor, dashed. Every point stays on that plane,
+  whatever is under the cursor. A **double-click** ends the chain at its last point; so does Esc (a second Esc ends
+  the tool), the bar's ✕, or a click on the chain's own first point, which closes it. While placing a point the
+  cursor snaps, nearest first, to a **vertex on the plane** (the origin, a reference point, a reference line's start,
+  middle or end, a part's vertex or point datum lying on the plane), an **axis that crosses it** (a part's axis datum,
+  a reference axis or line: where it pierces the plane), a part's **straight edge** that crosses it (where it
+  pierces it), or a part's **face** that crosses it (a round face's axis where it pierces the plane; a flat face on
+  the line where it cuts the plane). One lying in the plane gives its nearest point instead, and the point slides
+  along it. What it snaps to lights up in the snap colour, with a marker at the point; the bar says **≡ coincident
+  with** it, and the click holds the point **coincident** with it. A curved edge is not offered (a circle edge is
+  measured as its axis). When the chain ends it is written at once as one undoable step (`add_polyline`; no Add, no
+  names to type): one reference line per segment (`line_1`, `line_2`...), each end coincident with the next line's
+  start (`coincident_1`...), and a coincident constraint for each point that joined something. Each line floats on
+  its plane as before, but for where it is joined.
 - **The solver** (`assembly/refsolve.py`, run by `assembly/annotations.py` before anything is measured). Each
   reference's free values are unknowns that start where it was clicked (`near`); each driving dimension (a value) and
   each constraint that touches a reference is an equation, built from `measure.py`'s math so the solver holds
@@ -681,7 +698,8 @@ solves them on every change.
   a reference acts directly (the reference moves, no part changes, no agent). A right-click on its tag or row:
   **Rename…** (its dimensions and constraints follow) and **Delete** (with what measures to it); a click on its tag
   or row selects it (the pick colour) and the Delete key deletes it, as for a dimension. The agent has
-  `add_reference(name, kind, on, near, along, about)`; `list_assembly` says how many degrees of freedom each has left;
+  `add_reference(name, kind, on, near, along, about)` and `add_polyline(on, points, joins, names)` (the Line tool's
+  chain: `joins` hold a vertex coincident with a ref, or `{"vertex": 0}` to close it); `list_assembly` says how many degrees of freedom each has left;
   the whole-task diff lists references added, removed or moved.
 - **Two references selected** (decided with Faraz on 2026-12-07, Scratchpad mockup "Constrain two references", all
   three answers A; `app/constrain.py`). The primary planes (their name or outline), the Origin (its cross or name) and

@@ -171,14 +171,15 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     qtbot.waitUntil(lambda: "point_1" in _refs(w), timeout=60000)
     assert _refs(w)["point_1"]["free"] == 2
 
-    # Line on Top: two clicks, its ends
+    # Line on Top: a click at each end, a double-click on the last ends it (app/line_chain.py; test_line_chain_ui)
     w.reference_actions["line"].trigger()
     _world_click(w, (0.6 * h, 0.78 * h, 0))
-    assert tool.spec["on"] == "top" and tool.spec.get("pending")
-    assert "click its other end" in bar.label.text() and not bar.add.isVisible()
-    _world_click(w, (0.95 * h, 0.95 * h, 0))
-    assert not tool.spec.get("pending") and "4 DOF free" in bar.dof.text() and "preview:line" in tool.drawn
-    bar.add.click()
+    assert tool.spec["on"] == "top" and len(tool.spec["points"]) == 1
+    assert "Line on Top (XY)</b>: first point" in bar.label.text() and not bar.add.isVisible()
+    end = w.viewer.point_to_widget("", (0.95 * h, 0.95 * h, 0))
+    w.viewer.hover_at(end.x(), end.y())
+    w.viewer.double_click_at(end.x(), end.y())
+    assert tool.spec is None
     qtbot.waitUntil(lambda: "line_1" in _refs(w), timeout=60000)
     assert 'ASSEMBLY.line("line_1", "top", near=((' in _text(root) and _refs(w)["line_1"]["free"] == 4
     qtbot.waitUntil(lambda: "line_1" in ann.drawn["references"], timeout=10000)

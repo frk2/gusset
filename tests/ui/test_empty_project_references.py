@@ -75,13 +75,13 @@ def test_references_in_an_empty_project(qtbot, tmp_path, evidence_dir):
     qtbot.waitUntil(lambda: "plane_1" in _refs(w), timeout=60000)
     _added(qtbot, w, tool)
 
-    # Line on Front: two clicks, its ends
+    # Line on Front: a click at each end, a double-click on the last ends it
     w.reference_actions["line"].trigger()
     _world_click(w, (0.2 * h, 0, 0.3 * h))
-    assert tool.spec["on"] == "front" and tool.spec.get("pending")
-    _world_click(w, (0.8 * h, 0, 0.7 * h))
-    assert not tool.spec.get("pending")
-    w.reference_bar.add.click()
+    assert tool.spec["on"] == "front" and len(tool.spec["points"]) == 1
+    end = w.viewer.point_to_widget("", (0.8 * h, 0, 0.7 * h))
+    w.viewer.hover_at(end.x(), end.y())
+    w.viewer.double_click_at(end.x(), end.y())
     qtbot.waitUntil(lambda: "line_1" in _refs(w), timeout=60000)
     w.set_reference_tool(None)
     refs = _refs(w)

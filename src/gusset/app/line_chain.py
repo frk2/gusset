@@ -18,9 +18,9 @@ While placing a point the cursor snaps, nearest first, to:
   where it cuts the plane (the point slides along it);
 * else the cursor's spot, in whole millimetres.
 
-What it snaps to lights up (an edge or face outlined, an axis drawn, a marker at the point, in the snap colour) and
-the click holds that point coincident with it. A curved edge is not offered: Gusset measures a circle edge as its
-axis, so "on the edge" would hold the wrong thing.
+What it snaps to lights up (an edge or face outlined, an axis drawn, a marker at the point, in the part's own colour a
+little brighter) and the click holds that point coincident with it. A curved edge is not offered: Gusset measures a
+circle edge as its axis, so "on the edge" would hold the wrong thing.
 """
 
 from __future__ import annotations

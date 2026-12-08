@@ -101,6 +101,38 @@ def test_no_colour_literals_outside_the_theme():
     assert not found, found
 
 
+def _luma(c) -> float:
+    if isinstance(c, str):
+        c = [int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    else:
+        c = [theme._encode(v) for v in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def test_highlights_are_the_colour_a_little_brighter():
+    """A highlight is never a colour of its own (the yellow snap was "too much"): a part's finish lifted a little
+    toward white, a pick a little more; lines step away from the viewport, toward white on dark and black on light."""
+    aluminum, steel = (0.88, 0.89, 0.89), (0.52, 0.53, 0.54)
+    for base in (aluminum, steel, (0.80, 0.42, 0.10)):
+        hover, pick = theme.lift(base, theme.HOVER_LIFT), theme.lift(base, theme.PICK_LIFT)
+        assert _luma(base) < _luma(hover) < _luma(pick) < 0.99, (base, hover, pick)
+        # still the same hue family: each channel keeps its order
+        assert sorted(range(3), key=lambda i: base[i]) == sorted(range(3), key=lambda i: hover[i])
+    # a step, not a jump to white: a hover lifts less than halfway (the shading shows about half of that)
+    assert _luma(theme.lift(steel, theme.HOVER_LIFT)) - _luma(steel) <= 0.5 * (1 - _luma(steel)) + 1e-9
+    assert theme.lift("#000000", 0.5) == "#808080" and theme.lift("#3ec6e0", 0.0) == "#3ec6e0"
+    datum_dark, datum_light = theme.ANNOTATION_DARK["datum"], theme.ANNOTATION_LIGHT["datum"]
+    assert _luma(theme.stronger(datum_dark, theme.LINE_HOVER, dark=True)) > _luma(datum_dark)
+    assert _luma(theme.stronger(datum_light, theme.LINE_HOVER, dark=False)) < _luma(datum_light)
+    assert theme.LINE_HOVER < theme.LINE_PICK and theme.FILL_HOVER < theme.FILL_PICK
+    assert theme.HOVER_LIFT < theme.PICK_LIFT and theme.SNAP_LIFT < theme.SNAP_PICK_LIFT < 1.0
+    for hover, pick in theme.PART_LIFT.values():
+        assert 0 < hover < pick < 0.7
+    assert theme.PART_LIFT["light"][1] < theme.PART_LIFT["dark"][1]  # on near white, a selected part keeps clear of it
+    for table in (theme.ANNOTATION_DARK, theme.ANNOTATION_LIGHT):  # no snap, pick or hover colour of their own
+        assert not {"snap", "pick", "pick_fill", "hover_text"} & set(table)
+
+
 def test_camera_blend_ends_where_it_should():
     from OCP.gp import gp_Dir, gp_Pnt
     from OCP.Graphic3d import Graphic3d_Camera

@@ -45,7 +45,7 @@ from OCP.Graphic3d import (
 )
 from OCP.Image import Image_AlienPixMap
 from OCP.OpenGl import OpenGl_GraphicDriver
-from OCP.Prs3d import Prs3d_LineAspect, Prs3d_TypeOfHighlight
+from OCP.Prs3d import Prs3d_Drawer, Prs3d_LineAspect, Prs3d_TypeOfHighlight
 from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_AsciiString
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
@@ -58,8 +58,18 @@ from .. import topology
 from ..geometry import indexed_map
 from . import look, motion
 from .diff_callouts import DiffCallouts
-from .scene import ACCENT, BODY_COLORS, HOVER, SceneItem, arrange, tag_group
-from .theme import CURRENT
+from .scene import BODY_COLORS, SceneItem, arrange, tag_group
+from .theme import (
+    CURRENT,
+    HOVER_LIFT,
+    HOVER_WIDTH,
+    LINE_HOVER,
+    LINE_PICK,
+    PICK_LIFT,
+    PICK_WIDTH,
+    lift,
+    stronger,
+)
 from .turns import next_turn
 
 VIEWS = {
@@ -79,6 +89,7 @@ MARK_SLOP = 6  # how near (pixels) the cursor must come to a datum's, dimension'
 MARKS = ("datum", "reference", "dimension", "constraint", "joint")  # what the viewer selects besides bodies
 COSMETIC_CACHE = 64  # weld presentations kept for models not shown now (the project, open tasks)
 HIGHLIGHT = CURRENT.highlight
+NEUTRAL = (0.62, 0.61, 0.58)  # what lights up a body without a finish of its own (the highlight styles' fallback)
 BEND_LINE = (0.80, 0.20, 0.15)
 BACKGROUND = (CURRENT.view_top, CURRENT.view_bottom)  # gradient, top to bottom (the theme's)
 GHOST_FASTENER = (0.42, 0.41, 0.38)
@@ -95,6 +106,7 @@ GLYPH_COLORS = {
     "cylindrical": (0.10, 0.52, 0.56),
     "ball": (0.55, 0.30, 0.70),
 }
+GLYPH_WIDTH = 3.5
 
 
 @lru_cache(maxsize=64)
@@ -297,23 +309,26 @@ class ViewerCore:
         self.ground = look.Ground(self.context) if self.quality == "high" else None
         self.context.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value, False)
         self.context.SetAutoActivateSelection(False)
+        # The highlight styles' shape (layer, mode, see-through); each body gets their colour from its own finish,
+        # a little brighter (``_style_highlights``), and anything else lit falls back on a neutral grey lifted alike.
         dyn = self.context.HighlightStyle(Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_LocalDynamic)
         # Match whole-body hover: redraw immediately without clearing the scene's depth buffer.
         dyn.SetZLayer(Graphic3d_ZLayerId_Top)
-        dyn.SetColor(_color(HOVER))
+        dyn.SetColor(_color(lift(NEUTRAL, HOVER_LIFT)))
         dyn.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value)
         dyn.SetTransparency(0.4)
         dyn2 = self.context.HighlightStyle(Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_Dynamic)
-        dyn2.SetColor(_color(HOVER))
+        dyn2.SetColor(_color(lift(NEUTRAL, HOVER_LIFT)))
         dyn2.SetTransparency(0.3)
         for kind in (
             Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_LocalSelected,
             Prs3d_TypeOfHighlight.Prs3d_TypeOfHighlight_Selected,
         ):
             sel = self.context.HighlightStyle(kind)
-            sel.SetColor(_color(ACCENT))
+            sel.SetColor(_color(lift(NEUTRAL, PICK_LIFT)))
             sel.SetDisplayMode(AIS_DisplayMode.AIS_Shaded.value)
             sel.SetTransparency(0.0)
+        self._hilight_drawers: dict[tuple[str, bool, bool], Prs3d_Drawer] = {}
         self._materials: dict[str, Graphic3d_MaterialAspect] = {}
         self.scale = scale
         self.cube = AIS_ViewCube()
@@ -1209,23 +1224,20 @@ class ViewerCore:
         self._place_glyphs()
 
     def _style_glyph(self, name: str, joint_type: str | None = None, redisplay: bool = True) -> None:
-        """A joint's glyph in its type's colour, or the pick colour (selected) or hover colour (under the cursor),
-        drawn thicker."""
-        from .annotations import COLORS
-        from .annotations import _color as annotation_color
-
+        """A joint's glyph in its type's colour; selected or under the cursor, that colour a little stronger
+        (``theme.stronger``) and the glyph a little wider."""
         ais = self.glyphs.get(name)
         if ais is None:
             return
         if joint_type is None:
             joint_type = next((j["type"] for j in self.glyph_joints if j["name"] == name), "rigid")
         key = f"joint:{name}"
+        base, width = GLYPH_COLORS.get(joint_type, GLYPH_COLORS["rigid"]), GLYPH_WIDTH
         if key in self.marks:
-            color, width = annotation_color(COLORS["pick"]), 5.0
+            base, width = stronger(base, LINE_PICK), width + PICK_WIDTH
         elif key == self.mark_hover:
-            color, width = _color(HOVER), 5.0
-        else:
-            color, width = _color(GLYPH_COLORS.get(joint_type, GLYPH_COLORS["rigid"])), 3.5
+            base, width = stronger(base, LINE_HOVER), width + HOVER_WIDTH
+        color = _color(base)
         ais.SetColor(color)
         ais.SetWidth(width)
         ais.Attributes().SetWireAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, width))
@@ -1611,9 +1623,11 @@ class ViewerCore:
                 continue  # a diff hides it (the build it shows of it takes its place)
             if (self.dimension_mode or self.reftool.kind == "line") and not self.items[name].flat:
                 # the Dimension tool snaps on faces and edges, and so does the Line tool's chain
+                self._style_highlights(name, local=True)
                 self.context.Activate(ais, MODE_FACE, False)
                 self.context.Activate(ais, MODE_EDGE, False)
                 continue
+            self._style_highlights(name, local=not (self.filters["body"] or self.items[name].flat))
             if self.filters["body"] or self.items[name].flat:
                 self.context.Activate(ais, MODE_BODY, False)
             if self.items[name].flat:
@@ -1622,6 +1636,41 @@ class ViewerCore:
                 self.context.Activate(ais, MODE_FACE, False)
             if self.filters["edge"]:
                 self.context.Activate(ais, MODE_EDGE, False)
+
+    def base_color(self, name: str) -> tuple[float, float, float] | None:
+        """The finish colour (linear RGB) of the scene instance ``name``: what its highlights brighten."""
+        item = self.items.get(name)
+        return None if item is None else tuple(float(c) for c in look.finish(item.provenance)["color"])
+
+    def _hilight_drawer(self, kind, color) -> Prs3d_Drawer:
+        """A copy of the context's highlight style ``kind`` in ``color``."""
+        style = self.context.HighlightStyle(kind)
+        drawer = Prs3d_Drawer()
+        drawer.SetLink(self.context.DefaultDrawer())
+        drawer.SetMethod(style.Method())
+        drawer.SetDisplayMode(style.DisplayMode())
+        drawer.SetZLayer(style.ZLayer())
+        drawer.SetTransparency(style.Transparency())
+        drawer.SetColor(_color(color))
+        return drawer
+
+    def _style_highlights(self, name: str, local: bool) -> None:
+        """Body ``name`` lit in its own finish, a little brighter: under the cursor a small step, selected a larger
+        one (``local``: its faces and edges are what light up, else the whole body). One drawer per finish."""
+        finish = look.finish_name(self.items[name].provenance)
+        base = self.base_color(name) or NEUTRAL
+        ais = self.ais[name]
+        T = Prs3d_TypeOfHighlight
+        drawers = []
+        for pick in (False, True):
+            key = (finish, local, pick)
+            if key not in self._hilight_drawers:
+                kind = ((T.Prs3d_TypeOfHighlight_LocalSelected if local else T.Prs3d_TypeOfHighlight_Selected) if pick
+                        else (T.Prs3d_TypeOfHighlight_LocalDynamic if local else T.Prs3d_TypeOfHighlight_Dynamic))
+                self._hilight_drawers[key] = self._hilight_drawer(kind, lift(base, PICK_LIFT if pick else HOVER_LIFT))
+            drawers.append(self._hilight_drawers[key])
+        ais.SetDynamicHilightAttributes(drawers[0])
+        ais.SetHilightAttributes(drawers[1])
 
     def fit(self, redraw: bool = True) -> None:
         if self.diff_box is not None:

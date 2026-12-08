@@ -14,7 +14,6 @@ from OCP.gp import gp_Trsf, gp_Vec
 from OCP.TopoDS import TopoDS_Shape
 
 from ..geometry import bbox
-from .theme import CURRENT
 
 # Tag colours follow the design mockups (Scratchpad "Gusset — design & mockups").
 TAG_COLORS = {
@@ -38,8 +37,6 @@ BODY_COLORS = {
     "BOUGHT": (0.62, 0.61, 0.58),
     "MOCK": (0.62, 0.64, 0.82),
 }
-ACCENT = CURRENT.select  # selected bodies, faces and edges
-HOVER = CURRENT.hover
 LAYOUT_GAP = 15.0
 SHAPE_CACHE_BYTES = 192 * 2**20  # BREP files' bytes whose shapes ``read_shape`` keeps (the newest always)
 

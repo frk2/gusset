@@ -51,8 +51,7 @@ class Theme:
     # viewport (0-1 RGB; the background is linear: the view draws into an sRGB buffer, so 0.025 shows as #2b2b2b)
     view_top: tuple[float, float, float]
     view_bottom: tuple[float, float, float]
-    select: tuple[float, float, float]
-    hover: tuple[float, float, float]
+    select: tuple[float, float, float]  # the selection's colour where it is not a highlight (a diff's pins)
     highlight: dict[str, tuple[float, float, float]]  # DFM / check severity -> colour
     diff: dict[str, tuple[float, float, float]]  # a diff: added and removed material, an unexplained pin, a
     # whole-task diff's outline around each part it touched; the change list's kinds: added, removed, changed (amber,
@@ -68,21 +67,72 @@ class Theme:
 
 
 # Datums are one cyan in each mode; dimensions are near-white on the dark viewport and near-black on the light one;
-# a constraint that holds is green, and a missed target or broken constraint red. The Dimension tool's snap (what the
-# cursor would pick: a vertex, midpoint, centre or axis) is yellow, its picks and live preview the accent. One under the
-# cursor is drawn in the theme's ``hover`` (as a part is), its tag filled with it and lettered in ``hover_text``.
-ANNOTATION_DARK = {"snap": "#ffd24a", "pick": "#ff8a4c", "pick_fill": "#4a2a1c",
-                   "datum": "#3ec6e0", "datum_text": "#c4f1f9", "datum_fill": "#173a42",
+# a constraint that holds is green, and a missed target or broken constraint red. Under the cursor or selected, each
+# keeps its own colours a little stronger (``stronger``, below).
+ANNOTATION_DARK = {"datum": "#3ec6e0", "datum_text": "#c4f1f9", "datum_fill": "#173a42",
                    "primary": "#9aa4ad", "primary_text": "#8d969e",
                    "dimension": "#f2f2f2", "dimension_text": "#f4f4f4", "dimension_fill": "#2b2b2b",
                    "ok": "#9fdc9a", "ok_text": "#c9f0c6", "off": "#ff6b6b", "off_text": "#ffd6d6", "off_fill": "#4d1c1c",
-                   "anchor_text": "#ffd98a", "anchor_fill": "#3d2f12", "hover_text": "#1b1b1b"}
-ANNOTATION_LIGHT = {"snap": "#b8860b", "pick": "#d9481a", "pick_fill": "#fde8de",
-                    "datum": "#00839b", "datum_text": "#004a59", "datum_fill": "#dcf3f7",
+                   "anchor_text": "#ffd98a", "anchor_fill": "#3d2f12"}
+ANNOTATION_LIGHT = {"datum": "#00839b", "datum_text": "#004a59", "datum_fill": "#dcf3f7",
                     "primary": "#6b7680", "primary_text": "#6b7680",
                     "dimension": "#262626", "dimension_text": "#1d1d1d", "dimension_fill": "#fbfbfb",
                     "ok": "#0e8420", "ok_text": "#0b5e18", "off": "#c7162b", "off_text": "#8f0d1d", "off_fill": "#fde3e3",
-                    "anchor_text": "#7a4b00", "anchor_fill": "#fdf0d2", "hover_text": "#1b1b1b"}
+                    "anchor_text": "#7a4b00", "anchor_fill": "#fdf0d2"}
+
+# Highlights: whatever lights up (a part, face or edge under the cursor or selected; a datum, reference, dimension,
+# constraint or joint glyph; the snaps and picks of the Dimension, Measure, Point, Axis, Plane and Line tools) keeps its
+# own colour, a little brighter, never a colour of its own. A part's (and a snap's or pick's on a part) is its finish
+# lifted toward white (``lift``); an annotation's lines and tag step away from the viewport (``stronger``: toward white
+# on the dark one, toward black on the light one, where white would fade them into the background). Hover is a small
+# step, a pick (selected) a larger one; lines are also drawn a little wider. A finding's, Show me's and a diff's colours
+# say what they mean, so they keep their own (``highlight``, ``show``, ``diff``).
+# A part under the cursor, and selected: its finish this far toward white, on the dark viewport and the light one. A
+# body is lit and shaded as its finish is, so its highlight shows about half its lift: on the dark one a steel face
+# goes from 187 (of 255) to 205 under the cursor and 228 selected. The light viewport is near white, so a part lifts
+# less there, or selected it would fade into the background.
+PART_LIFT = {"dark": (0.50, 0.65), "light": (0.40, 0.55)}
+SNAP_LIFT = 0.45  # a tool's snap outline and marker on a part (a thin line: a little more than a body's hover)
+SNAP_PICK_LIFT = 0.70  # and its picks
+LINE_HOVER = 0.35  # an annotation's lines under the cursor, toward white (dark) or black (light)
+LINE_PICK = 0.6
+FILL_HOVER = 0.10  # its tag's fill
+FILL_PICK = 0.20
+LIGHT_STEP = 0.6  # on the light viewport a step toward black is this much of one toward white on the dark (black
+# comes on faster: a full step would turn the datums' teal nearly black)
+HOVER_WIDTH = 1.0  # px added to a line under the cursor
+PICK_WIDTH = 1.5  # and to a selected one
+
+
+def _encode(v: float) -> float:
+    v = min(max(v, 0.0), 1.0)
+    return 12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+
+
+def _decode(v: float) -> float:
+    v = min(max(v, 0.0), 1.0)
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def _mix(color: str | tuple[float, float, float], toward: float, t: float):
+    """``color`` (sRGB ``#rrggbb``, or linear 0–1 RGB as the viewport takes it) moved ``t`` of the way to white (1) or
+    black (0) as the eye sees it (in sRGB), returned in the same form."""
+    if isinstance(color, str):
+        rgb = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        return "#{:02x}{:02x}{:02x}".format(*(round(255 * (c + (toward - c) * t)) for c in rgb))
+    return tuple(_decode(c + (toward - c) * t) for c in (_encode(v) for v in color))
+
+
+def lift(color, t: float):
+    """A highlight of something with its own colour (a part's finish): that colour ``t`` of the way to white."""
+    return _mix(color, 1.0, t)
+
+
+def stronger(color, t: float, dark: bool | None = None):
+    """A highlight of a line or tag on the viewport: its colour ``t`` of the way from the viewport's background (to
+    white on a dark theme, to black on a light one)."""
+    dark = CURRENT.dark if dark is None else dark
+    return _mix(color, 1.0, t) if dark else _mix(color, 0.0, LIGHT_STEP * t)
 
 # Material removed in a diff uses the same cool red in both themes, distinct from the orange
 # accent, warning highlights and unexplained pins even when the removed material is translucent.
@@ -127,7 +177,6 @@ CLASSIC = Theme(
     view_top=(0.984, 0.984, 0.980),
     view_bottom=(0.900, 0.898, 0.882),
     select=(0.184, 0.435, 0.871),
-    hover=(0.48, 0.66, 0.98),
     highlight={"error": (0.86, 0.16, 0.12), "warning": (0.96, 0.55, 0.10), "info": (0.18, 0.44, 0.87)},
     diff={"added": (0.20, 0.66, 0.28), "removed": DIFF_REMOVED, "unexplained": (0.79, 0.44, 0.11),
           "outline": (0.30, 0.33, 0.40), "changed": (0.85, 0.52, 0.05), "unlisted": (0.45, 0.45, 0.45)},
@@ -173,7 +222,6 @@ UBUNTU = Theme(
     view_top=(0.988, 0.988, 0.988),
     view_bottom=(0.886, 0.878, 0.871),
     select=(0.914, 0.329, 0.125),
-    hover=(0.98, 0.67, 0.52),
     highlight={"error": (0.78, 0.09, 0.17), "warning": (0.90, 0.65, 0.04), "info": (0.47, 0.13, 0.44)},
     diff={"added": (0.06, 0.60, 0.20), "removed": DIFF_REMOVED, "unexplained": (0.61, 0.43, 0.01),
           "outline": (0.33, 0.31, 0.33), "changed": (0.86, 0.56, 0.02), "unlisted": (0.45, 0.45, 0.45)},
@@ -221,7 +269,6 @@ CLASSIC_DARK = Theme(
     view_top=(0.165, 0.163, 0.157),
     view_bottom=(0.072, 0.071, 0.068),
     select=(0.298, 0.553, 1.0),
-    hover=(0.52, 0.70, 1.0),
     highlight={"error": (0.94, 0.27, 0.22), "warning": (0.98, 0.62, 0.18), "info": (0.35, 0.60, 1.0)},
     diff={"added": (0.30, 0.78, 0.38), "removed": DIFF_REMOVED, "unexplained": (0.90, 0.56, 0.20),
           "outline": (0.70, 0.73, 0.80), "changed": (0.96, 0.65, 0.14), "unlisted": (0.54, 0.54, 0.54)},
@@ -265,7 +312,6 @@ UBUNTU_DARK = Theme(
     view_top=(0.165, 0.165, 0.165),
     view_bottom=(0.072, 0.072, 0.072),
     select=(0.914, 0.329, 0.125),
-    hover=(0.98, 0.60, 0.42),
     highlight={"error": (0.94, 0.20, 0.25), "warning": (0.95, 0.72, 0.15), "info": (0.75, 0.45, 0.72)},
     diff={"added": (0.20, 0.76, 0.34), "removed": DIFF_REMOVED, "unexplained": (0.85, 0.62, 0.12),
           "outline": (0.74, 0.72, 0.74), "changed": (0.96, 0.65, 0.14), "unlisted": (0.54, 0.54, 0.54)},
@@ -309,6 +355,7 @@ def choose(platform: str | None = None, env: dict[str, str] | None = None, dark:
 
 
 CURRENT = choose(dark=saved_dark())
+HOVER_LIFT, PICK_LIFT = PART_LIFT["dark" if CURRENT.dark else "light"]
 
 WINDOW = CURRENT.window
 CHROME = CURRENT.chrome

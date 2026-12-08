@@ -4,7 +4,7 @@
   axis as a chain line a little past the part, a plane as a dashed square with a faint fill, a point as a dot (the
   same size on screen at any zoom), each with its name on a tag. It moves with its component.
 * A **reference** point, axis, plane or line of the assembly (``ASSEMBLY.point/axis/plane/line``) is drawn like a
-  datum, in world coordinates; a line's ends are dots. Only a reference the user named has a tag (one left unnamed,
+  datum, in world coordinates, a line solid (floating or fixed: never dotted); a line's ends are dots. Only a reference the user named has a tag (one left unnamed,
   ``point_3``, shows none: ``references.named``). Lines joined end to end (a chain the Line tool drew, ``chain``) are
   one line: one tag, lit and selected whole (``reference:<first line>``). The three **primary planes** (Top, Front,
   Right) are drawn at the origin small and dimmed, behind the parts, for the Point, Axis and Plane tools to pick, and
@@ -14,8 +14,10 @@
   extension lines, a dimension line with an arrow at each end and a tag with its value over its name: a distance
   beside the components it measures, a diameter across its circle, an angle as an arc. A target that holds shows
   its tolerance; one that does not turns red and shows the target.
-* A **constraint** (``ASSEMBLY.constrain``) is a tag with its symbol (∥ ⊥ ◎ ≡ ⇋) and name, with dotted leaders to
-  the two things it relates: green while it holds, red when it does not.
+* A **constraint** (``ASSEMBLY.constrain``) is a tag with its symbol (∥ ⊥ ◎ ≡ ⇋) and name just beside the two things
+  it relates, with no leader: green while it holds, red when it does not. One nobody named (``parallel_2``,
+  ``constraint_4``: ``model.constraint_named``) shows its symbol alone. Selected, it lights the two (and a symmetric
+  one's mirror): a reference or datum as if selected, a part's face or edge over the part, a point of a part as a dot.
 * An **anchor** (⚓) tags each component held at a position rather than by a joint: the grounded one (``⚓ name ·
   grounded``) and any the user allowed to be fixed (``ASSEMBLY.add(..., fixed=True)``, ``⚓ name · fixed``), over the
   top of its box. Shown with the dimensions.
@@ -38,7 +40,6 @@ from OCP.AIS import AIS_DisplayMode, AIS_InteractiveContext, AIS_Point, AIS_Shap
 from OCP.Aspect import (
     Aspect_TODT_SUBTITLE,
     Aspect_TOL_DASH,
-    Aspect_TOL_DOT,
     Aspect_TOL_DOTDASH,
     Aspect_TOL_SOLID,
 )
@@ -61,7 +62,7 @@ from OCP.Graphic3d import (
 from OCP.Prs3d import Prs3d_LineAspect, Prs3d_PointAspect
 from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_ExtendedString
-from OCP.TopAbs import TopAbs_EDGE
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound
@@ -249,9 +250,12 @@ def disc(size: int, ring: bool = False) -> HArray1_uint8_t:
 
 def label(kind: str, d: dict[str, Any]) -> str:
     """A dimension's or constraint's tag: the value (a reference dimension in brackets, a target's tolerance, a
-    missed target with what it should be) or a constraint's symbol and name."""
+    missed target with what it should be) or a constraint's symbol and name (an unnamed one's symbol alone)."""
     if kind == "constraint":
-        text = f"{d.get('symbol', '')} {d['name']}"
+        from ..assembly.model import constraint_named
+
+        symbol = d.get("symbol", "")
+        text = f"{symbol} {d['name']}" if constraint_named(d["name"]) or not symbol else symbol
         if d.get("status") == "off":
             off = d.get("off") or {}
             bits = ([f"{off['mm']:.3g} mm"] if "mm" in off else []) + ([f"{off['deg']:.3g}°"] if "deg" in off else [])
@@ -293,7 +297,7 @@ class Annotations:
         self.datum_ais: list[tuple[str, Any]] = []  # (instance, presentation): moved with their instance
         self.ais: list[Any] = []  # dimensions and constraints: rebuilt when a component moves
         self.drawn: dict[str, list[str]] = {"datums": [], "references": [], "primary": [], "dimensions": [],
-                                            "constraints": [], "anchors": []}  # for tests
+                                            "constraints": [], "anchors": [], "targets": []}  # for tests
         self.tags: list[dict[str, Any]] = []  # each datum's, reference's, dimension's and constraint's tag
         # each one's lines on the screen's terms: world segments, which ``hit`` projects
         self.segments: dict[str, list[tuple[tuple[float, float, float], tuple[float, float, float]]]] = {}
@@ -303,6 +307,7 @@ class Annotations:
         # selected: "datum:<instance>/<name>", "reference:<name>", "dimension:<name>", "constraint:<name>": pick colour
         self.picked: list[str] = []
         self.hovered: str | None = None  # the one under the cursor: hover colour
+        self._related: set[str] = set()  # the datums and references a selected constraint relates: pick colour too
 
     # ------------------------------------------------------------------ state
     def set_items(self, items: dict[str, Any]) -> None:
@@ -350,6 +355,8 @@ class Annotations:
             return None
         if self._key in self.picked or self._key in {self.chain_key(k) for k in self.picked}:
             return "pick"
+        if self._key in self._related:  # what a selected constraint relates
+            return "pick"
         return "hover" if self._key in (self.hovered, self.chain_key(self.hovered)) else None
 
     def _accent(self, color, fg, bg) -> tuple:
@@ -367,7 +374,8 @@ class Annotations:
         for ais in self.ais:
             self.context.Remove(ais, False)
         self.datum_ais, self.ais = [], []
-        self.drawn = {"datums": [], "references": [], "primary": [], "dimensions": [], "constraints": [], "anchors": []}
+        self.drawn = {"datums": [], "references": [], "primary": [], "dimensions": [], "constraints": [], "anchors": [],
+                      "targets": []}
         self.tags = []
         self.segments = {}
         self.behind = {}
@@ -377,6 +385,7 @@ class Annotations:
         self.clear()
         if hidden:
             return
+        self._related = self.related()
         size = self._scene_size()
         self._spots = []  # where tags are: a dimension or badge placed later keeps clear of them
         if self.references_visible:
@@ -788,13 +797,85 @@ class Annotations:
         span = _sub(b, a)
         u = self._offset_dir(a, b, {}, insts) if _len(span) > 1e-6 else [0.0, 0.0, 1.0]
         on = self._anchor(c["mirror"]) if c.get("mirror") else None
-        # a symmetric one sits on its mirror, between the two it mirrors; the others beside their two refs
-        badge = self._spot(on if on is not None else _add(mid, _mul(u, 0.12 * size)), u, size)
-        edges = [_segment(badge, p) for p in (a, b) if _len(_sub(badge, p)) > 1e-6]
-        if edges:
-            self._lines(edges, color, 1.0, Aspect_TOL_DOT)
+        # a symmetric one sits on its mirror, between the two it mirrors; the others just beside their two refs, with
+        # no leader: a click on it lights the two (``related``, ``_targets``)
+        badge = self._spot(on if on is not None else _add(mid, _mul(u, 0.03 * size)), u, size)
+        if self._state() == "pick":
+            self._targets(c, anchors, color)
         self._tag(label("constraint", c), badge, fg, bg, centre=True)
         return True
+
+    def _targets(self, c: dict[str, Any], anchors: list[list[float]], color) -> None:
+        """A selected constraint's elements on its parts, in its colour (its references and datums are lit as
+        selected: ``related``): a face as a tint over its part, an edge as a wide line, and a point of a part (a
+        vertex, a point of an edge, a frame or origin) as a dot where the constraint takes it."""
+        from ..geometry import indexed_map
+
+        key, self._key = self._key, None  # drawn only: no click lands on them
+        try:
+            for i, t in enumerate(c.get("targets") or []):
+                inst, kind = t.get("instance") or "", t.get("kind")
+                item = self.items.get(inst)
+                if kind == "reference" or item is None or self._annotation_key(t) is not None:
+                    continue
+                if kind in ("face", "edge") and not t.get("point") and item.shape is not None:
+                    m = indexed_map(item.shape, TopAbs_FACE if kind == "face" else TopAbs_EDGE)
+                    index = int(t.get("index") or 0)
+                    if 1 <= index <= m.Extent():
+                        self._overlay(m.FindKey(index), item, color, face=kind == "face")
+                        self.drawn["targets"].append(f"{inst}/{kind}/{index}")
+                        continue
+                p = anchors[i] if i < len(anchors) else None
+                if p is not None:
+                    self._vertex(p, color, DOT_PX + 2)
+                    self.drawn["targets"].append(f"{inst}/{kind}" + (f"/{t['name']}" if t.get("name") else ""))
+        finally:
+            self._key = key
+
+    def _overlay(self, shape, item, color, face: bool) -> None:
+        """A face or edge of a part drawn over everything in ``color``: a face tinted, an edge wide."""
+        from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit
+
+        ais = AIS_Shape(shape)
+        ais.SetLocalTransformation(item.trsf())
+        c = _color(color)
+        ais.SetColor(c)
+        if face:
+            drawer = ais.Attributes()
+            drawer.ShadingAspect().Aspect().SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)
+            drawer.ShadingAspect().SetColor(c)
+            drawer.SetFaceBoundaryDraw(True)
+            drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(c, Aspect_TOL_SOLID, DATUM_WIDTH))
+            ais.SetTransparency(0.55)
+        else:
+            ais.SetWidth(DATUM_WIDTH + PICK_WIDTH + 1.0)
+            ais.Attributes().SetWireAspect(Prs3d_LineAspect(c, Aspect_TOL_SOLID, DATUM_WIDTH + PICK_WIDTH + 1.0))
+        ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
+        self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value if face else AIS_DisplayMode.AIS_WireFrame.value,
+                             -1, False)
+        self.context.Deactivate(ais)
+        self.ais.append(ais)
+
+    def _annotation_key(self, t: dict[str, Any]) -> str | None:
+        """The key the viewport draws a constraint's element under, if it draws it: a reference (a line's start or
+        end its own; a line's middle the line), a primary plane, the origin, or a component's datum."""
+        kind, name = t.get("kind"), t.get("name") or ""
+        if kind == "reference" and name:
+            at = t.get("at")
+            return self.chain_key(f"reference:{name}" + (f"/{at}" if at in ("start", "end") else ""))
+        if kind == "frame" and name:
+            item = self.items.get(t.get("instance") or "")
+            if name in (getattr(item, "datums", None) or {}):
+                return f"datum:{t['instance']}/{name}"
+        return None
+
+    def related(self) -> set[str]:
+        """The datums and references the selected constraints relate: drawn as selected too."""
+        out: set[str] = set()
+        for c in self.data.get("constraints") or []:
+            if f"constraint:{c.get('name')}" in self.picked:
+                out.update(k for k in map(self._annotation_key, c.get("targets") or []) if k)
+        return out
 
     # ------------------------------------------------- reference geometry
     def primary_size(self, size: float | None = None) -> float:
@@ -878,17 +959,16 @@ class Annotations:
         return [], Aspect_TOL_SOLID, _add(o, _mul(_unit(_add(x, y)), 0.015 * size))
 
     def _reference_group(self, group: list[dict[str, Any]], size: float) -> None:
-        """A reference (or a chain of lines, as one) where the solver put it: in its own line style once dimensions
-        fix it, dotted while it still floats; a point and a line's ends as dots. A named one has a tag saying how
-        many degrees of freedom are left (``pivot · 2 DOF``) or ``fixed``; an unnamed one has none."""
+        """A reference (or a chain of lines, as one) where the solver put it, in its own line style whether it floats
+        or not (a line solid, never dotted; an axis dot-dash, a plane dashed); a point and a line's ends as dots. A
+        named one has a tag saying how many degrees of freedom are left (``pivot · 2 DOF``) or ``fixed``; an unnamed
+        one has none."""
         from ..assembly.references import named
 
         color, fg, bg = self._accent(COLORS["datum"], COLORS["datum_text"], COLORS["datum_fill"])
         at = None
         for r in group:
             edges, style, spot = self.reference_edges(r, size)
-            if r.get("status") == "free":
-                style = Aspect_TOL_DOT
             if edges:
                 self._lines(edges, color, LINE_WIDTH if r.get("kind") == "plane" else DATUM_WIDTH, style)
             if r.get("kind") == "point":

@@ -410,9 +410,9 @@ class ModelTree(QTreeWidget):
                              f"{sum(float(g.get('length') or 0.0) for g in group):.4g}")
             elif r.get("length") is not None:
                 where.append(f"length {r['length']:.4g}")
-            free = sum(int(g.get("free") or 0) for g in group)
+            free = int((r.get("chain_free", r.get("free")) if len(group) > 1 else r.get("free")) or 0)
             driven = [d for g in group for d in g.get("driven_by") or []]
-            if all(g.get("status") == "fixed" for g in group):
+            if not free and all(g.get("status") == "fixed" for g in group):
                 where.append("fixed by " + ", ".join(dict.fromkeys(driven)) if driven else "fixed")
             elif any(g.get("free") is not None for g in group):
                 where.append(f"{free} DOF free")

@@ -405,6 +405,8 @@ def test_reference_display(qtbot, tmp_path, evidence_dir):
     qtbot.waitUntil(lambda: "rail" in _refs(w), timeout=60000)
     qtbot.waitUntil(lambda: any(t["key"] == "reference:rail" for t in ann.tags), timeout=10000)
     assert [t["key"] for t in ann.tags].count("reference:rail") == 1
+    rail = next(t for t in ann.tags if t["key"] == "reference:rail")
+    assert "rail · 10 DOF" in rail["text"]  # 5 vertices on Top, 2 free each: the chain's, not 4 per line
     assert "<b>rail</b>" in w.tree.dimension_text("reference:rail")
     capture_window(w, w.viewer, evidence_dir / "display-4-chain-named.png")
 

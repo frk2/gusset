@@ -302,7 +302,8 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
             continue  # measured as an error after
         equations.append(Equation(f"{what}:{item.name}", names, _residual(
             item.kind, refs, fixed, asm, item.value if what == "dimension" else None, tol, what == "constraint")))
-    result = solve(unknowns, equations)
+    groups = {g[0]: g for g in chains(asm).values()}
+    result = solve(unknowns, equations, groups)
     asm.solved_references = result.frames
     drives: dict[str, list[str]] = {}
     for eq in equations:
@@ -310,7 +311,8 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
             for n in eq.names:
                 drives.setdefault(n, []).append(eq.key.split(":", 1)[1])
     return {"free": result.free, "values": result.values, "conflicts": result.conflicts, "errors": result.errors,
-            "drives": drives, "equations": {eq.key: list(eq.names) for eq in equations}}
+            "drives": drives, "equations": {eq.key: list(eq.names) for eq in equations},
+            "chain_free": result.group_free}
 
 
 def references(asm: Assembly, solved: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -333,6 +335,9 @@ def references(asm: Assembly, solved: dict[str, Any] | None = None) -> list[dict
     for item in out:
         if item["name"] in groups:
             item["chain"] = groups[item["name"]]
+            first = groups[item["name"]][0]
+            item["chain_free"] = (solved.get("chain_free") or {}).get(
+                first, sum(total(r.spec) for r in asm.references.values() if r.name in groups[first]))
     return out
 
 

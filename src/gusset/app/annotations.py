@@ -899,10 +899,11 @@ class Annotations:
             at = at or spot
         name = next((r["name"] for r in group if named(r.get("name", ""))), None)
         if name is not None:
-            free = sum(int(r.get("free") or 0) for r in group)
+            free = group[0].get("chain_free", group[0].get("free")) if len(group) > 1 else group[0].get("free")
+            free = int(free or 0)
             text = name.replace("_", " ")
             if all(r.get("status") in ("free", "fixed") for r in group):
-                text += f" · {free} DOF" if free else " · fixed"
+                text += f" · {free} DOF" if free else " · fixed"  # a chain's: its lines' freedom together
             self._tag(text, at, fg, bg)
         if any(r.get("kind") == "line" and r.get("ends") for r in group):
             self._line_ends(group)

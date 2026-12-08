@@ -608,6 +608,10 @@ def test_a_chain_is_one_line(tmp_path, kernel):
     refs = {r["name"]: r for r in ann["references"]}
     assert [refs[n].get("chain") for n in ("line_1", "line_2", "line_3")] == [["line_1", "line_2", "line_3"]] * 3
     assert "chain" not in refs["line_4"] and "chain" not in refs["pivot"]
+    # its freedom counted together: 2 per distinct vertex (3: the last of 4 points is held on the second), not 4 per
+    # line
+    assert [refs[n]["free"] for n in ("line_1", "line_2", "line_3")] == [4, 4, 4]
+    assert refs["line_1"]["chain_free"] == 6
     cons = {c["name"]: c for c in ann["constraints"]}
     assert all(c.get("joins_chain") for c in cons.values()), cons  # 2 in the chain, one closing a loop on itself
     s.add_constraint("on_pivot", "coincident", "ref:line_4/start", "ref:pivot")

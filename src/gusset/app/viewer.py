@@ -1385,7 +1385,7 @@ class ViewerCore:
             if kind == "reference" and len(d.get("chain") or []) > 1:  # a chain of lines, selected as one
                 lines = self.annotations.chain_lines(key)
                 ref.update(kind="chain", lines=[x["name"] for x in lines],
-                           free=sum(int(x.get("free") or 0) for x in lines),
+                           free=int(d.get("chain_free", sum(int(x.get("free") or 0) for x in lines))),
                            length=round(sum(float(x.get("length") or 0.0) for x in lines), 6))
             return ref
         if kind == "datum":

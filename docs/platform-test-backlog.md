@@ -10,3 +10,4 @@ installers or packaging when they changed).
 | PR | Title | Try on Windows and macOS |
 |---|---|---|
 | #121 | Development mode: local Linux checks only, no CI, no Windows or macOS | Nothing in the app changed (workflow triggers, docs, `scripts/pr_checks.py`). On Windows: `uv run python scripts/pr_checks.py --plan` prints the plan. |
+| #122 | References: dots for points, a chain as one line, the chain's own vertices snap, a REFERENCES tree section, unnamed references untagged | Points, line ends and part point datums draw as dots and the Origin as a ringed dot (a user-defined OCCT marker bitmap: check it shows, round, on Windows' and macOS' OpenGL). Draw a Line chain that clicks one of its own earlier points (it snaps and joins); click a segment: the whole chain lights and its one tree row selects; Delete removes it whole, Undo brings it back. Add a Point with an empty name: no tag; Name… gives it one. |

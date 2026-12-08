@@ -53,6 +53,7 @@ class Result:
     held: list[str] = field(default_factory=list)  # the equations that hold
     conflicts: dict[str, str] = field(default_factory=dict)  # the equations left out, and why
     errors: dict[str, str] = field(default_factory=dict)  # equations that cannot be measured at the start
+    group_free: dict[str, int] = field(default_factory=dict)  # the freedom left to each group's references together
 
 
 class _System:
@@ -115,28 +116,36 @@ def _newton(system: _System, x: np.ndarray, equations: list[Equation]) -> tuple[
     return x, r
 
 
-def _free(system: _System, x: np.ndarray, equations: list[Equation]) -> dict[str, int]:
-    """The degrees of freedom each reference has left: the rank of the Jacobian's null space on its own values."""
+def _free(system: _System, x: np.ndarray, equations: list[Equation],
+          groups: dict[str, list[str]] | None = None) -> tuple[dict[str, int], dict[str, int]]:
+    """The degrees of freedom each reference has left (the rank of the Jacobian's null space on its own values), and
+    each group's (on all its references' values together: a chain of lines joined end to end moves as one)."""
+    groups = {k: [n for n in v if n in system.slices] for k, v in (groups or {}).items()}
     if not equations:
-        return {u.name: len(u.x0) for u in system.unknowns}
+        own = {u.name: len(u.x0) for u in system.unknowns}
+        return own, {k: sum(own[n] for n in v) for k, v in groups.items()}
     try:
         r = system.residuals(x, equations)
         jac = system.jacobian(x, equations, r)
     except (ValueError, ArithmeticError):
-        return {u.name: len(u.x0) for u in system.unknowns}
+        own = {u.name: len(u.x0) for u in system.unknowns}
+        return own, {k: sum(own[n] for n in v) for k, v in groups.items()}
     _, s, vt = np.linalg.svd(jac) if jac.size else (None, np.zeros(0), np.eye(system.size))
     tol = 1e-6 * max(1.0, float(s[0]) if len(s) else 0.0)
     rank = int(np.sum(s > tol))
     null = vt[rank:].T  # (size, size - rank)
-    out = {}
-    for u in system.unknowns:
-        block = null[system.slices[u.name], :]
-        out[u.name] = int(np.linalg.matrix_rank(block, tol=1e-6)) if block.size else 0
-    return out
+
+    def left(names: list[str]) -> int:
+        rows = [i for n in names for i in range(system.size)[system.slices[n]]]
+        block = null[rows, :]
+        return int(np.linalg.matrix_rank(block, tol=1e-6)) if block.size else 0
+
+    return {u.name: left([u.name]) for u in system.unknowns}, {k: left(v) for k, v in groups.items()}
 
 
-def solve(unknowns: list[Unknown], equations: list[Equation]) -> Result:
-    """Place the references so the equations hold, adding them one at a time (see the module's text)."""
+def solve(unknowns: list[Unknown], equations: list[Equation], groups: dict[str, list[str]] | None = None) -> Result:
+    """Place the references so the equations hold, adding them one at a time (see the module's text). ``groups``:
+    references whose freedom is also counted together (``Result.group_free``)."""
     system = _System(unknowns)
     x = np.array([v for u in unknowns for v in u.x0], dtype=float)
     held: list[Equation] = []
@@ -157,6 +166,7 @@ def solve(unknowns: list[Unknown], equations: list[Equation]) -> Result:
             continue
         x = trial
         held.append(eq)
+    free, group_free = _free(system, x, held, groups)
     return Result(frames=system.frames(x), values={u.name: [round(float(v), 9) + 0.0 for v in x[system.slices[u.name]]]
                                                    for u in unknowns},
-                  free=_free(system, x, held), held=[e.key for e in held], conflicts=conflicts, errors=errors)
+                  free=free, held=[e.key for e in held], conflicts=conflicts, errors=errors, group_free=group_free)

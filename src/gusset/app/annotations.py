@@ -1,12 +1,14 @@
 """Datums, dimensions and constraints drawn in the viewport. OCP only, no kernel code.
 
 * A **datum** (a part's ``DATUMS``, a component's ``[datums]``) is drawn on its component in the datum colour: an
-  axis as a chain line a little past the part, a plane as a dashed square with a faint fill, a point as a small
-  cross, each with its name on a tag. It moves with its component.
-* A **reference** point, axis or plane of the assembly (``ASSEMBLY.point/axis/plane``) is drawn like a datum, in
-  world coordinates, with its name on a tag (a right-click opens its menu). The three **primary planes** (Top, Front,
-  Right) are drawn at the origin small and dimmed, behind the parts, for the Point, Axis and Plane tools to pick
-  (the app's viewport only: ``render_view`` leaves them out). The view bar's **Reference** toggle shows or hides
+  axis as a chain line a little past the part, a plane as a dashed square with a faint fill, a point as a dot (the
+  same size on screen at any zoom), each with its name on a tag. It moves with its component.
+* A **reference** point, axis, plane or line of the assembly (``ASSEMBLY.point/axis/plane/line``) is drawn like a
+  datum, in world coordinates; a line's ends are dots. Only a reference the user named has a tag (one left unnamed,
+  ``point_3``, shows none: ``references.named``). Lines joined end to end (a chain the Line tool drew, ``chain``) are
+  one line: one tag, lit and selected whole (``reference:<first line>``). The three **primary planes** (Top, Front,
+  Right) are drawn at the origin small and dimmed, behind the parts, for the Point, Axis and Plane tools to pick, and
+  the origin as a ringed dot (the app's viewport only: ``render_view`` leaves them out). The view bar's **Reference** toggle shows or hides
   datums, references and the primary planes; **Dimensions** shows or hides dimensions and constraints.
 * A **dimension** (``ASSEMBLY.dimension``, measured by the kernel's ``assembly/annotations.py``) is drawn as
   extension lines, a dimension line with an arrow at each end and a tag with its value over its name: a distance
@@ -32,14 +34,22 @@ import math
 import sys
 from typing import Any
 
-from OCP.AIS import AIS_DisplayMode, AIS_InteractiveContext, AIS_Shape, AIS_TextLabel
-from OCP.Aspect import Aspect_TODT_SUBTITLE, Aspect_TOL_DASH, Aspect_TOL_DOT, Aspect_TOL_DOTDASH, Aspect_TOL_SOLID
+from OCP.AIS import AIS_DisplayMode, AIS_InteractiveContext, AIS_Point, AIS_Shape, AIS_TextLabel
+from OCP.Aspect import (
+    Aspect_TODT_SUBTITLE,
+    Aspect_TOL_DASH,
+    Aspect_TOL_DOT,
+    Aspect_TOL_DOTDASH,
+    Aspect_TOL_SOLID,
+)
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Builder
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakePolygon
+from OCP.collections import HArray1_uint8_t
 from OCP.Font import Font_FA_Bold
+from OCP.Geom import Geom_CartesianPoint
 from OCP.GeomAbs import GeomAbs_Line
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf
 from OCP.Graphic3d import (
@@ -48,7 +58,7 @@ from OCP.Graphic3d import (
     Graphic3d_ZLayerId_Topmost,
     Graphic3d_ZLayerId_TopOSD,
 )
-from OCP.Prs3d import Prs3d_LineAspect
+from OCP.Prs3d import Prs3d_LineAspect, Prs3d_PointAspect
 from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TopAbs import TopAbs_EDGE
@@ -64,7 +74,8 @@ COLORS = CURRENT.annotation
 HOVER = CURRENT.hover  # what is under the cursor: the same colour as a part's hover
 GLYPHS = "∥⊥◎≡⌀≠±°"  # what the tags write beyond plain Latin
 EMPTY_SCENE = 200.0  # mm: the scene's size with no part (an empty project), so the primary planes are 25 mm half size
-ORIGIN_ARM = 0.18  # the origin's cross, each arm a share of a primary plane's half size
+DOT_PX = 11  # a point's dot (a reference point, a line's ends, a datum point), in pixels at scale 1
+ORIGIN_PX = 15  # the origin's ringed dot
 _font: str | None = None
 
 
@@ -215,6 +226,28 @@ def segment_distance(a, b, p) -> float:
     return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy))
 
 
+_DISCS: dict[tuple[int, bool], HArray1_uint8_t] = {}
+
+
+def disc(size: int, ring: bool = False) -> HArray1_uint8_t:
+    """A marker's bitmap, ``size`` pixels square: a filled disc, or (``ring``) a circle round a smaller disc, as
+    OCCT's user-defined marker takes it (rows of bits, the first bit the leftmost)."""
+    key = (size, ring)
+    if key not in _DISCS:
+        row = (size + 7) // 8
+        bits = HArray1_uint8_t(0, row * size - 1, 0)
+        c, r = (size - 1) / 2.0, size / 2.0
+        for y in range(size):
+            for x in range(size):
+                d = math.hypot(x - c, y - c)
+                on = (r - 2.4 <= d <= r - 0.6 or d <= 0.3 * r) if ring else d <= r - 0.3
+                if on:
+                    i = y * row + x // 8
+                    bits.SetValue(i, bits.Value(i) | (0x80 >> (x % 8)))
+        _DISCS[key] = bits
+    return _DISCS[key]
+
+
 def label(kind: str, d: dict[str, Any]) -> str:
     """A dimension's or constraint's tag: the value (a reference dimension in brackets, a target's tolerance, a
     missed target with what it should be) or a constraint's symbol and name."""
@@ -316,9 +349,9 @@ class Annotations:
         """How the one being drawn shows: "pick" (selected), "hover" (under the cursor) or None."""
         if self._key is None:
             return None
-        if self._key in self.picked:
+        if self._key in self.picked or self._key in {self.chain_key(k) for k in self.picked}:
             return "pick"
-        return "hover" if self._key == self.hovered else None
+        return "hover" if self._key in (self.hovered, self.chain_key(self.hovered)) else None
 
     def _accent(self, color, fg, bg) -> tuple:
         """The colours of the one being drawn: its own, or the pick or hover colour."""
@@ -409,6 +442,22 @@ class Annotations:
         ais.SetColor(c)
         ais.SetWidth(width)
         ais.Attributes().SetWireAspect(Prs3d_LineAspect(c, style, width))
+        self._show(ais, instance=instance)
+        return ais
+
+    def _vertex(self, p, color, size: float = DOT_PX, instance: str | None = None, ring: bool = False):
+        """A point as a dot (``ring``: a ringed dot), the same size on screen at any zoom, over the parts. It takes a
+        click near it like a line does (``hit``)."""
+        if self._key:
+            item = self.items.get(instance) if instance else None
+            w = _world(item.trsf(), _vec(p)) if item is not None else _vec(p)
+            self.segments.setdefault(self._key, []).append((tuple(w), tuple(w)))
+            if self._state() == "hover":
+                size += 2
+        px = max(5, int(round(size * self.scale)))
+        px += 1 - px % 2  # odd: the dot sits on its pixel
+        ais = AIS_Point(Geom_CartesianPoint(_pnt(p)))
+        ais.Attributes().SetPointAspect(Prs3d_PointAspect(_color(color), px, px, disc(px, ring)))
         self._show(ais, instance=instance)
         return ais
 
@@ -546,12 +595,10 @@ class Annotations:
             at = _world(item.trsf(), pts[2])
             self._spots.append(at)
             self._tag(text, at, fg, bg)
-        else:  # a point
-            h = 0.03 * diag
-            y = _unit(_cross(z, x))
-            edges = [_segment(_add(o, _mul(d, -h)), _add(o, _mul(d, h))) for d in (x, y, z)]
-            self._lines(edges, color, DATUM_WIDTH, Aspect_TOL_SOLID, instance)
-            at = _world(item.trsf(), _add(o, _mul(_unit(_add(x, y)), h)))
+        else:  # a point: a dot
+            h = 0.015 * diag
+            self._vertex(o, color, instance=instance)
+            at = _world(item.trsf(), _add(o, _mul(_unit(_add(x, _unit(_cross(z, x)))), h)))
             self._spots.append(at)
             self._tag(text, at, fg, bg)
 
@@ -599,6 +646,8 @@ class Annotations:
             except Exception:  # noqa: BLE001 - drawn only
                 log.warning("cannot draw dimension %s", d.get("name"), exc_info=True)
         for c in self.data.get("constraints") or []:
+            if c.get("joins_chain") and c.get("status") == "ok":
+                continue  # a chain's own joint: the chain is drawn as one line (one that fails still shows)
             self._key = f"constraint:{c.get('name')}"
             try:
                 if self._constraint(c, size):
@@ -754,24 +803,54 @@ class Annotations:
         return max(0.125 * (self._scene_size() if size is None else size), 10.0)
 
     def _references(self, size: float) -> None:
-        """The assembly's own points, axes and planes (world coordinates), and the primary planes."""
-        for r in self.data.get("references") or []:
-            self._key = f"reference:{r.get('name')}"
+        """The assembly's own points, axes, planes and lines (world coordinates), each chain of lines as one, and
+        the primary planes."""
+        refs = self.data.get("references") or []
+        by_name = {r.get("name"): r for r in refs}
+        done: set[str] = set()
+        for r in refs:
+            name = r.get("name")
+            if name in done:
+                continue
+            group = [by_name[n] for n in r.get("chain") or [name] if n in by_name] or [r]
+            done.update(g.get("name") for g in group)
+            self._key = f"reference:{group[0].get('name')}"
             try:
-                self._reference(r, size)
+                self._reference_group(group, size)
             except Exception:  # noqa: BLE001 - drawn only
-                log.warning("cannot draw reference %s", r.get("name"), exc_info=True)
+                log.warning("cannot draw reference %s", name, exc_info=True)
                 continue
             finally:
                 self._key = None
-            self.drawn["references"].append(r["name"])
+            self.drawn["references"].extend(g["name"] for g in group)
         self.primary_half = self.primary_size(size)
         if self.primary_planes:
             self._primary(self.primary_half)
 
+    def chain_key(self, key: str | None) -> str | None:
+        """A reference line's key as the viewport selects it: its chain's (``reference:<first line>``), else as it
+        is. A line's end (``reference:line_2/end``) stays its own."""
+        if not key or not key.startswith("reference:") or "/" in key:
+            return key
+        name = key.split(":", 1)[1]
+        r = next((r for r in self.data.get("references") or [] if r.get("name") == name), None)
+        chain = (r or {}).get("chain")
+        return f"reference:{chain[0]}" if chain else key
+
+    def chain_lines(self, key: str) -> list[dict[str, Any]]:
+        """The reference lines of a chain's key (one line's alone)."""
+        name = (self.chain_key(key) or "").split(":", 1)[-1]
+        refs = self.data.get("references") or []
+        r = next((r for r in refs if r.get("name") == name), None)
+        if r is None:
+            return []
+        names = r.get("chain") or [name]
+        return [x for n in names for x in refs if x.get("name") == n]
+
     def reference_edges(self, fr: dict[str, Any], size: float) -> tuple[list[Any], Any, list[float]]:
         """How a reference is drawn: its edges, their line style and where its tag goes (world). An axis runs across
-        the model's extent along it, a plane is a square the size of a primary plane, a point a small cross."""
+        the model's extent along it, a plane is a square the size of a primary plane, a line its segment; a point has
+        no edges (it is a dot, as a line's ends are)."""
         o, z = _vec(fr["origin"]), _unit(_vec(fr["z"]))
         x = _unit(_vec(fr.get("x") or _perp(z)))
         y = _unit(_cross(z, x))
@@ -792,61 +871,63 @@ class Annotations:
                 poly.Add(_pnt(p))
             poly.Close()
             return [poly.Wire()], Aspect_TOL_DASH, pts[2]
-        h = 0.03 * size
         if kind == "line" and fr.get("ends"):
             a, b = _vec(fr["ends"][0]), _vec(fr["ends"][1])
-            tick = 0.012 * size  # a short stroke across each end, square to the line in its plane
-            edges = [_segment(_add(p, _mul(x, -tick)), _add(p, _mul(x, tick))) for p in (a, b)]
-            if _len(_sub(b, a)) > 1e-9:
-                edges.insert(0, _segment(a, b))
+            edges = [_segment(a, b)] if _len(_sub(b, a)) > 1e-9 else []
             # its tag two thirds along: a point held at its middle (``midpoint``) keeps its own tag in view
             return edges, Aspect_TOL_SOLID, _add(a, _mul(_sub(b, a), 2.0 / 3.0))
-        edges = [_segment(_add(o, _mul(d, -h)), _add(o, _mul(d, h))) for d in (x, y, z)]
-        return edges, Aspect_TOL_SOLID, _add(o, _mul(_unit(_add(x, y)), h))
+        return [], Aspect_TOL_SOLID, _add(o, _mul(_unit(_add(x, y)), 0.015 * size))
 
-    def _reference(self, r: dict[str, Any], size: float) -> None:
-        """A reference where the solver put it: in its own line style once dimensions fix it, dotted while it still
-        floats, its tag saying how many degrees of freedom are left (``point 1 · 2 DOF``) or ``fixed``."""
-        edges, style, at = self.reference_edges(r, size)
-        floating = r.get("status") == "free"
-        if floating:
-            style = Aspect_TOL_DOT
-        width = LINE_WIDTH if r.get("kind") == "plane" else DATUM_WIDTH
+    def _reference_group(self, group: list[dict[str, Any]], size: float) -> None:
+        """A reference (or a chain of lines, as one) where the solver put it: in its own line style once dimensions
+        fix it, dotted while it still floats; a point and a line's ends as dots. A named one has a tag saying how
+        many degrees of freedom are left (``pivot · 2 DOF``) or ``fixed``; an unnamed one has none."""
+        from ..assembly.references import named
+
         color, fg, bg = self._accent(COLORS["datum"], COLORS["datum_text"], COLORS["datum_fill"])
-        self._lines(edges, color, width, style)
-        text = r["name"].replace("_", " ")
-        if r.get("status") in ("free", "fixed"):
-            text += f" · {r.get('free')} DOF" if floating else " · fixed"
-        self._tag(text, at, fg, bg)
-        if r.get("kind") == "line" and r.get("ends"):
-            self._line_ends(r, size)
+        at = None
+        for r in group:
+            edges, style, spot = self.reference_edges(r, size)
+            if r.get("status") == "free":
+                style = Aspect_TOL_DOT
+            if edges:
+                self._lines(edges, color, LINE_WIDTH if r.get("kind") == "plane" else DATUM_WIDTH, style)
+            if r.get("kind") == "point":
+                self._vertex(r["origin"], color)
+            for p in r.get("ends") or [] if r.get("kind") == "line" else []:
+                self._vertex(p, color)
+            at = at or spot
+        name = next((r["name"] for r in group if named(r.get("name", ""))), None)
+        if name is not None:
+            free = group[0].get("chain_free", group[0].get("free")) if len(group) > 1 else group[0].get("free")
+            free = int(free or 0)
+            text = name.replace("_", " ")
+            if all(r.get("status") in ("free", "fixed") for r in group):
+                text += f" · {free} DOF" if free else " · fixed"  # a chain's: its lines' freedom together
+            self._tag(text, at, fg, bg)
+        if any(r.get("kind") == "line" and r.get("ends") for r in group):
+            self._line_ends(group)
 
-    def _line_ends(self, r: dict[str, Any], size: float) -> None:
+    def _line_ends(self, group: list[dict[str, Any]]) -> None:
         """A line's start or end selected on its own (``reference:line_1/end``, a point a constraint can take), or
-        under the cursor: a small square there in the pick or hover colour."""
+        under the cursor: its dot, larger, in the pick or hover colour."""
         key = self._key
-        x = _unit(_vec(r.get("x") or _perp(_vec(r["z"]))))
-        y = _unit(_cross(_unit(_vec(r["z"])), x))
-        h = 0.012 * size
         try:
-            for at, p in zip(("start", "end"), r["ends"], strict=True):
-                self._key = f"{key}/{at}"
-                if self._state() is None:
-                    continue
-                o = _vec(p)
-                corners = [_add(o, _add(_mul(x, sx * h), _mul(y, sy * h))) for sx, sy in
-                           ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-                edges = [_segment(corners[i], corners[(i + 1) % 4]) for i in range(4)]
-                color, _fg, _bg = self._accent(COLORS["datum"], COLORS["datum_text"], COLORS["datum_fill"])
-                self._lines(edges, color, DATUM_WIDTH + 1.0)
+            for r in group:
+                for at, p in zip(("start", "end"), r.get("ends") or [], strict=False):
+                    self._key = f"reference:{r['name']}/{at}"
+                    if self._state() is None:
+                        continue
+                    color, _fg, _bg = self._accent(COLORS["datum"], COLORS["datum_text"], COLORS["datum_fill"])
+                    self._vertex(p, color, DOT_PX + 4)
         finally:
             self._key = key
 
     def _primary(self, h: float) -> None:
         """The primary planes at the origin: a faint square each, behind the parts (depth-tested, not on top), with
-        a small dim name; and the origin, a small cross where they meet with its name (the Dimension tool picks it,
+        a small dim name; and the origin, a ringed dot where they meet with its name (the Dimension tool picks it,
         ``ref:origin``). Each is selected like a reference (``reference:top``, ``reference:origin``): by its name or
-        its outline (the cross), drawn over the parts in the pick or hover colour."""
+        its outline (the dot), drawn over the parts in the pick or hover colour."""
         from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
         from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit
 
@@ -903,18 +984,15 @@ class Annotations:
         self.ais.append(name)
 
     def _origin(self, h: float) -> None:
-        """The origin: a cross along X, Y and Z over everything (it is under the planes' faces), in the primary
-        planes' colour and a little stronger, its name beside it."""
-        from ..assembly.references import AXES, ORIGIN
+        """The origin: a ringed dot over everything (it is under the planes' faces), in the primary planes' colour
+        and a little stronger, its name beside it."""
+        from ..assembly.references import ORIGIN
 
         self._key = f"reference:{ORIGIN}"
         try:
             line, text, _bg = self._accent(COLORS["primary_text"], COLORS["primary_text"], None)
-            arm = ORIGIN_ARM * h
-            o = [0.0, 0.0, 0.0]
-            edges = [_segment(_mul(d, -arm), _mul(d, arm)) for d in AXES.values()]
-            self._lines(edges, line, DATUM_WIDTH + (1.0 if self._state() == "pick" else 0.0))
-            at = _add(o, _mul(_unit([1.0, -1.0, -1.0]), 1.4 * arm))
+            self._vertex([0.0, 0.0, 0.0], line, ORIGIN_PX, ring=True)
+            at = _mul(_unit([1.0, -1.0, -1.0]), 0.25 * h)
             height = max(10.0, 11.0 * self.scale)
             self._label("Origin", at, text, height, top=True)
             self.tags.append({"key": self._key, "at": list(at), "text": "Origin", "centre": False, "height": height})

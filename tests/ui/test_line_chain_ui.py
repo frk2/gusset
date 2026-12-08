@@ -203,7 +203,13 @@ def test_line_chain(qtbot, tmp_path, evidence_dir):
     assert tool.spec is None
     _wait(qtbot, w, lambda: "line_5" in _refs(w))
     assert "line_6" not in _text(root)
-    w.viewer.setFocus()
-    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
+
+    # the viewport's Esc shortcut (which takes the key before the viewer on Windows) does the same: a chain of one
+    # point is dropped and the tool stays on; the next Esc ends the tool
+    w.viewer.click_at(*_px(w, (-0.5 * h, 0, 0.5 * h)))
+    assert tool.spec is not None
+    w._escape()
+    assert tool.spec is None and tool.kind == "line" and "line_6" not in _text(root)
+    w._escape()
     assert tool.kind is None and not bar.isVisible()
     w.close()

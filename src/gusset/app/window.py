@@ -3315,14 +3315,14 @@ class MainWindow(QMainWindow):
 
     def _escape(self) -> None:
         """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave Mark up, else end a
-        Show me, else end Point, Axis or Plane, else clear the Dimension tool's picks, else go from one change of a
+        Show me, else end Line's chain, else end Point, Axis, Plane or Line, else clear the Dimension tool's picks, else go from one change of a
         diff back to all of them, else hide the scratchpad or leave the changes, else clear the selection."""
         if self.markup_active():
             self.cancel_markup()
         elif self.end_show_me():
             pass
         elif self.reference_kind:
-            self.set_reference_tool(None)
+            self._reference_escape()
         elif self.viewer.core is not None and self.viewer.core.dimension_mode and self.viewer.core.snapper.picks:
             self.clear_dimension_picks()
         elif self.diff and self.diff.get("focus") is not None:

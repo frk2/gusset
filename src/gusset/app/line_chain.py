@@ -356,11 +356,17 @@ def find_snap(core, tool, on: str, x: int, y: int, points: list[list[float]]) ->
     if best is not None:
         t = best[2]
         marker = "chain" if t.get("marker") == "chain" else "vertex"
-        return out(best[1], t, marker, 0)
+        return _unlit(core, out(best[1], t, marker, 0))
     axis = _axes(core, on, x, y, cursor, radius)
     if axis is not None:
-        return out(axis[1], axis[3], "axis", axis[2])
+        return _unlit(core, out(axis[1], axis[3], "axis", axis[2]))
     part = _part(core, tool, on, x, y, cursor)
     if part is not None:
         return out(part[0], part[2], part[2]["marker"], part[1])
-    return out([float(round(c)) for c in cursor], None, None, 2)  # whole millimetres
+    return _unlit(core, out([float(round(c)) for c in cursor], None, None, 2))  # whole millimetres
+
+
+def _unlit(core, snap: dict[str, Any]) -> dict[str, Any]:
+    """A snap that is not on a part's face or edge: no part stays lit from an earlier hover."""
+    core.context.MoveTo(-10000, -10000, core.view, False)
+    return snap

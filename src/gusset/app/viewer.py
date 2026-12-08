@@ -337,6 +337,7 @@ class ViewerCore:
         # "constraint:<name>" or "joint:<name>"), and the one under the cursor. The viewer finds them on the screen
         # (``mark_at``), before any part: they are drawn over the parts.
         self.marks: list[str] = []
+        self.mirror_pick = False  # the pair's Symmetric…: a plain click on a plane, axis or line adds it as the third
         self.mark_hover: str | None = None
         # Show me (``show_me``): the measured dimensions it draws, and the presentations it faded with what they were
         self.show_me_marks = Annotations(self.context, scale)
@@ -1325,8 +1326,14 @@ class ViewerCore:
         """Whether a plain click on ``key`` adds it to the selection as the second of a pair to constrain: it is
         reference geometry (a reference, a line's end, a primary plane, the Origin, a part's datum) and so is the one
         thing selected now (decided with Faraz on 2026-12-07, Scratchpad mockup "Constrain two references", Q1). A
-        third click starts a new pair; Ctrl still adds or takes away."""
-        if not is_geometry(key) or len(self.marks) != 1 or key in self.marks or not is_geometry(self.marks[0]):
+        third click starts a new pair; Ctrl still adds or takes away. After the pair's Symmetric… (``mirror_pick``) a
+        plane, axis or line is the third: the mirror (Scratchpad mockup "Symmetric constraint", Q2 A)."""
+        if self.mirror_pick and len(self.marks) == 2 and is_geometry(key) and key not in self.marks and all(
+                is_geometry(k) for k in self.marks):
+            ref = self.mark_ref(key)
+            if ref is None or ref.get("kind") not in ("plane", "axis", "line"):
+                return False
+        elif not is_geometry(key) or len(self.marks) != 1 or key in self.marks or not is_geometry(self.marks[0]):
             return False
         self.context.InitSelected()
         return not self.context.MoreSelected()

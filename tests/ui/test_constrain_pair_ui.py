@@ -157,7 +157,7 @@ def test_two_references_offer_their_constraints(qtbot, tmp_path, evidence_dir, k
     _shot(w, out / "pair-0-one-selected.png")
 
     # point and the Origin: Coincident (and a distance); the point goes to the origin
-    _pair(w, qtbot, "reference:point_1", "reference:origin", ["coincident", "distance"], out / "pair-1-point-origin.png")
+    _pair(w, qtbot, "reference:point_1", "reference:origin", ["coincident", "symmetric", "distance"], out / "pair-1-point-origin.png")
     _apply(w, qtbot, "coincident")
     assert _refs(w)["point_1"]["origin"] == pytest.approx([0, 0, 0], abs=1e-6)
     assert _refs(w)["point_1"]["status"] == "fixed"
@@ -175,7 +175,7 @@ def test_two_references_offer_their_constraints(qtbot, tmp_path, evidence_dir, k
 
     # two lines: Parallel, Perpendicular, Collinear, Equal length, and an angle
     _pair(w, qtbot, "reference:line_1", "reference:line_2", ["parallel", "perpendicular", "coincident", "equal",
-                                                             "angle"], out / "pair-3-line-line.png")
+                                                             "symmetric", "angle"], out / "pair-3-line-line.png")
     _apply(w, qtbot, "equal")
     refs = _refs(w)
     assert refs["line_1"]["length"] == pytest.approx(refs["line_2"]["length"], abs=1e-6)
@@ -190,7 +190,7 @@ def test_two_references_offer_their_constraints(qtbot, tmp_path, evidence_dir, k
 
     # two lines again: Perpendicular
     _pair(w, qtbot, "reference:line_3", "reference:line_2", ["parallel", "perpendicular", "coincident", "equal",
-                                                             "angle"])
+                                                             "symmetric", "angle"])
     _apply(w, qtbot, "perpendicular")
     refs = _refs(w)
     assert sum(a * b for a, b in zip(_dir(refs["line_3"]), _dir(refs["line_2"]), strict=True)) == pytest.approx(
@@ -198,22 +198,23 @@ def test_two_references_offer_their_constraints(qtbot, tmp_path, evidence_dir, k
     _shot(w, out / "pair-5-perpendicular-applied.png")
 
     # two axes: Concentric
-    _pair(w, qtbot, "reference:axis_1", "reference:axis_2", ["parallel", "perpendicular", "coaxial", "distance",
-                                                             "angle"], out / "pair-6-axis-axis.png")
+    _pair(w, qtbot, "reference:axis_1", "reference:axis_2", ["parallel", "perpendicular", "coaxial", "symmetric",
+                                                             "distance", "angle"], out / "pair-6-axis-axis.png")
     _apply(w, qtbot, "coaxial")
     refs = _refs(w)
     assert refs["axis_1"]["origin"][:2] == pytest.approx(refs["axis_2"]["origin"][:2], abs=1e-6)
     _shot(w, out / "pair-6-concentric-applied.png")
 
     # a tilting plane and the Front plane: Parallel turns it upright
-    _pair(w, qtbot, "reference:plane_1", "reference:front", ["parallel", "perpendicular", "coincident", "angle"],
+    _pair(w, qtbot, "reference:plane_1", "reference:front", ["parallel", "perpendicular", "coincident", "symmetric",
+                                                          "angle"],
           out / "pair-7-plane-front.png")
     _apply(w, qtbot, "parallel")
     assert abs(_refs(w)["plane_1"]["z"][1]) == pytest.approx(1, abs=1e-6)
     _shot(w, out / "pair-7-plane-parallel-applied.png")
 
     # a line's end and the Origin: the end is a point (Coincident)
-    _pair(w, qtbot, "reference:line_1/end", "reference:origin", ["coincident", "distance"],
+    _pair(w, qtbot, "reference:line_1/end", "reference:origin", ["coincident", "symmetric", "distance"],
           out / "pair-8-line-end-origin.png")
     _apply(w, qtbot, "coincident")
     assert _refs(w)["line_1"]["ends"][1] == pytest.approx([0, 0, 0], abs=1e-6)

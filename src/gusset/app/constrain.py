@@ -7,13 +7,18 @@ offers what a CAD sketch offers for that pair (``assembly.measure.pair_offer``):
 line, Midpoint, Parallel, Perpendicular, Concentric, Collinear, In plane, Equal length) and a distance or angle. One
 click adds the constraint straight into assembly.py, one undoable step and no agent (as the Dimension tool's Add),
 and the kernel's solver moves the reference so it holds; one that over-defines it is refused and undone.
+
+**Symmetric** takes three (decided with Faraz on 2026-12-08, Scratchpad mockup "Symmetric constraint", both answers
+A): two of one kind (points, axes or lines, planes) and the plane, axis or line they mirror about. The pair's
+**⌯ Symmetric…** waits for a click on the mirror (``ViewerCore.mirror_pick``) and adds it at once; three selected
+with Ctrl offer it too (``offer`` with three, the mirror last).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from ..assembly.measure import pair_offer
+from ..assembly.measure import SYMBOLS, MeasureError, can_mirror, mirror_of, pair_offer, symmetric_pair, symmetry
 from ..assembly.references import BUILTIN, label, primary_frame
 from .dimension_tool import element, ref_of, tolerances
 from .reference_tool import reference_target
@@ -49,21 +54,65 @@ def movable(ref: dict[str, Any]) -> bool:
     return ref.get("topology") == "reference" and ref.get("name") not in BUILTIN
 
 
+MIRRORS = ("plane", "axis", "line")  # what two can be symmetric about
+
+
+def _kind(ref: dict[str, Any]) -> str:
+    """A selected reference's or datum's kind as the math measures it: a line is an axis."""
+    kind = ref.get("kind") or ""
+    return "axis" if kind == "line" else kind
+
+
+def is_mirror_triple(refs: list[dict[str, Any]]) -> bool:
+    """Three selected: two of one kind and a plane, axis or line among them to mirror them about."""
+    if len(refs) != 3:
+        return False
+    for i in (2, 1, 0):
+        rest = [r for j, r in enumerate(refs) if j != i]
+        if refs[i].get("kind") in MIRRORS and _kind(rest[0]) == _kind(rest[1]) and _kind(rest[0]):
+            return True
+    return False
+
+
 def is_pair(refs: list[dict[str, Any]]) -> bool:
     """Whether the selection is reference geometry the bar relates: one or two of the assembly's references, the
-    Origin, primary planes, a line's ends and parts' datums, with a reference among them (two datums alone too)."""
-    if not 1 <= len(refs) <= 2 or any(r.get("topology") not in ("reference", "datum") for r in refs):
+    Origin, primary planes, a line's ends and parts' datums, with a reference among them (two datums alone too); or
+    three that can be symmetric (two of one kind and a plane, axis or line)."""
+    if not 1 <= len(refs) <= 3 or any(r.get("topology") not in ("reference", "datum") for r in refs):
         return False
+    if len(refs) == 3:
+        return is_mirror_triple(refs)
     return any(r.get("topology") == "reference" for r in refs) or len(refs) == 2
 
 
+def symmetric_offer(a, b, m, movable: bool) -> dict[str, Any] | None:
+    """Symmetric for two picks and their mirror (the math's elements): ``{"kind", "label", "symbol", "holds"}``, or
+    None when they cannot be (not two of one kind, a mirror that is no plane, axis or line) or when nothing can move
+    and they are not symmetric now."""
+    if not (symmetric_pair(a, b) and can_mirror(m)):
+        return None
+    tol = tolerances()
+    try:
+        deg, mm, _ = symmetry(a, b, m)
+    except (MeasureError, ZeroDivisionError):
+        return None
+    holds = (deg is None or deg <= tol["constraint_angle"] + 1e-9) and (mm is None or mm <= tol["constraint_distance"]
+                                                                       + 1e-9)
+    if not (movable or holds):
+        return None
+    return {"kind": "symmetric", "label": "Symmetric", "symbol": SYMBOLS["symmetric"], "holds": holds}
+
+
 def offer(core, refs: list[dict[str, Any]], annotations: dict[str, Any]) -> dict[str, Any] | None:
-    """What the bar shows for the selection: ``names``, and for two, the ``offer`` (constraints, dimensions), the
-    constraints already between them (``existing``: kind -> name), the picks (``targets``) and the refs
-    ``add_constraint`` takes (``refs``). None: a pick that is gone."""
+    """What the bar shows for the selection: ``names``, and for two, the ``offer`` (constraints, dimensions, and
+    ``symmetric`` where the two can mirror about a third), the constraints already between them (``existing``: kind
+    -> name), the picks (``targets``) and the refs ``add_constraint`` takes (``refs``); for three, Symmetric with the
+    mirror last. None: a pick that is gone, or three that cannot be symmetric."""
     targets = [target(core, r) for r in refs]
     if any(t is None for t in targets):
         return None
+    if len(refs) == 3:
+        return _triple(refs, targets, annotations)
     names = [words(r) for r in refs]
     out: dict[str, Any] = {"names": names, "targets": targets, "refs": [ref_of(t) for t in targets], "offer": None,
                            "existing": {}}
@@ -79,4 +128,23 @@ def offer(core, refs: list[dict[str, Any]], annotations: dict[str, Any]) -> dict
     for c in annotations.get("constraints") or []:
         if set(c.get("refs") or []) == pair and len(pair) == 2:
             out["existing"].setdefault(c["kind"], c["name"])
+    return out
+
+
+def _triple(refs: list[dict[str, Any]], targets: list[dict[str, Any]], annotations: dict[str, Any]
+            ) -> dict[str, Any] | None:
+    """Three selected: Symmetric, the mirror last (``names``, ``targets`` and ``refs`` reordered so)."""
+    els = [element(t) for t in targets]
+    i = mirror_of(els)
+    if i is None:
+        return None
+    order = [j for j in range(3) if j != i] + [i]
+    refs, targets, els = [refs[j] for j in order], [targets[j] for j in order], [els[j] for j in order]
+    names = [words(r) for r in refs]
+    sym = symmetric_offer(*els, any(movable(r) for r in refs))
+    out: dict[str, Any] = {"names": names, "targets": targets, "refs": [ref_of(t) for t in targets], "existing": {},
+                           "offer": {"constraints": [sym] if sym else [], "dimensions": []}, "ordered": refs}
+    for c in annotations.get("constraints") or []:
+        if c.get("kind") == "symmetric" and set(c.get("refs") or []) == set(names[:2]) and c.get("about") == names[2]:
+            out["existing"]["symmetric"] = c["name"]
     return out

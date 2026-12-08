@@ -4,6 +4,9 @@ viewer's Dimension tool (its live value before the kernel measures the added dim
 An element is anything with ``kind`` (``point``, ``axis`` or ``plane``), ``p`` (a point on it), ``d`` (a unit
 direction: an axis' direction, a plane's normal) and ``label``, in one coordinate system; a reference line is an axis
 with ``ends`` (its two end points), which ``midpoint`` and ``equal`` need.
+
+``symmetric`` relates three: two elements of one kind mirrored about a plane, or about an axis or line (a half turn
+about it, which is a sketch's centreline mirror when all three lie in one plane): ``symmetry``.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from dataclasses import dataclass
 
 # each constraint kind's badge (``ASSEMBLY.constrain``)
 SYMBOLS = {"parallel": "∥", "perpendicular": "⊥", "coaxial": "◎", "coincident": "≡", "midpoint": "⊙",
-           "equal": "="}
+           "equal": "=", "symmetric": "⌯"}
 
 
 class MeasureError(ValueError):
@@ -225,6 +228,97 @@ def what_fits(a, b, parallel_deg: float, tol_mm: float, tol_deg: float) -> dict:
     return out
 
 
+# ------------------------------------------------------------------------------------------ symmetric
+def _mirror_point(p, m) -> list[float]:
+    """``p`` mirrored about the plane or axis ``m``."""
+    if m.kind == "plane":
+        return _sub(p, _mul(m.d, 2 * _dot(_sub(p, m.p), m.d)))
+    return _sub(_mul(_foot_on_line(p, m.p, m.d), 2.0), p)
+
+
+def _mirror_dir(d, m) -> list[float]:
+    if m.kind == "plane":
+        return _sub(d, _mul(m.d, 2 * _dot(d, m.d)))
+    return _sub(_mul(m.d, 2 * _dot(d, m.d)), d)
+
+
+def symmetric_pair(a, b) -> bool:
+    """Whether two elements can be symmetric: two points, two axes (or lines) or two planes."""
+    return a.kind == b.kind
+
+
+def can_mirror(m) -> bool:
+    """Whether an element is one two others can be symmetric about: a plane, an axis or a line."""
+    return m.kind in ("plane", "axis")
+
+
+def _check_symmetric(a, b, m) -> None:
+    if not can_mirror(m):
+        raise MeasureError(f"symmetric is about a plane, axis or line, not a {m.kind} ({m.label})")
+    if not symmetric_pair(a, b):
+        raise MeasureError(f"symmetric relates two of one kind (two points, two axes or lines, two planes), not a "
+                           f"{a.kind} and a {b.kind}")
+
+
+def _line_ends(a, b, m) -> tuple[list, list] | None:
+    """Two reference lines: a's ends mirrored, matched to b's ends the nearer way round."""
+    ea, eb = ends_of(a), ends_of(b)
+    if not ea or not eb:
+        return None
+    ma = [_mirror_point(p, m) for p in ea]
+    if _len(_sub(ma[0], eb[1])) + _len(_sub(ma[1], eb[0])) < _len(_sub(ma[0], eb[0])) + _len(_sub(ma[1], eb[1])):
+        ma = ma[::-1]
+    return ma, eb
+
+
+def symmetric_residual(a, b, m) -> list[float]:
+    """Smooth residuals, zero where ``b`` is ``a`` mirrored about ``m`` (the solver's equation): a vector per point,
+    so the solver counts the freedom it takes."""
+    _check_symmetric(a, b, m)
+    if a.kind == "point":
+        return _sub(b.p, _mirror_point(a.p, m))
+    lines = _line_ends(a, b, m)
+    if lines is not None:
+        ma, eb = lines
+        return _sub(eb[0], ma[0]) + _sub(eb[1], ma[1])
+    pa, da = _mirror_point(a.p, m), _mirror_dir(a.d, m)
+    if a.kind == "axis":
+        return _cross(da, b.d) + _sub(pa, _foot_on_line(pa, b.p, b.d))
+    return _cross(da, b.d) + [_dot(_sub(pa, b.p), b.d)]
+
+
+def symmetry(a, b, m) -> tuple[float | None, float | None, tuple]:
+    """How far ``a`` and ``b`` are from symmetric about ``m``: (degrees off or None, mm off, the two points to draw
+    it between: a's and b's, their middle on the mirror)."""
+    _check_symmetric(a, b, m)
+    deg = None
+    if a.kind == "point":
+        mm = _len(_sub(b.p, _mirror_point(a.p, m)))
+        return deg, mm, (a.p, b.p)
+    lines = _line_ends(a, b, m)
+    if lines is not None:
+        ma, eb = lines
+        mm = max(_len(_sub(eb[0], ma[0])), _len(_sub(eb[1], ma[1])))
+        return deg, mm, (_mid(ends_of(a)), _mid(ends_of(b)))
+    pa, da = _mirror_point(a.p, m), _mirror_dir(a.d, m)
+    deg = _line_angle(da, b.d)
+    if a.kind == "axis":
+        mm = _len(_sub(pa, _foot_on_line(pa, b.p, b.d)))
+        return deg, mm, (a.p, _foot_on_line(pa, b.p, b.d))
+    mm = abs(_dot(_sub(pa, b.p), b.d))
+    return deg, mm, (a.p, _foot_on_plane(pa, b.p, b.d))
+
+
+def mirror_of(refs: list) -> int | None:
+    """Of three elements, the index of the one the other two can be symmetric about (the last that fits), or
+    None."""
+    for i in (2, 1, 0):
+        rest = [e for j, e in enumerate(refs) if j != i]
+        if can_mirror(refs[i]) and symmetric_pair(*rest):
+            return i
+    return None
+
+
 # --------------------------------------------------------------------------------- two references
 def _line(e) -> bool:
     return e.kind == "axis" and bool(ends_of(e))
@@ -285,4 +379,7 @@ def pair_offer(a, b, parallel_deg: float, tol_mm: float, tol_deg: float, movable
         pass
     if "point" not in (a.kind, b.kind):
         dims.append({"kind": "angle", "value": angle(a, b), "unit": "deg"})
-    return {"constraints": options, "dimensions": dims}
+    out = {"constraints": options, "dimensions": dims}
+    if symmetric_pair(a, b):  # three picks: the mirror is picked after (Symmetric…)
+        out["symmetric"] = {"kind": "symmetric", "label": "Symmetric…", "symbol": SYMBOLS["symmetric"]}
+    return out

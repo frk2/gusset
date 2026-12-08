@@ -1285,18 +1285,17 @@ class ViewerCore:
     def _line_end(self, key: str, x: float, y: float, slop: float) -> str:
         """A reference line's start or end under (x, y) on its own (``reference:line_1/end``: a point a constraint
         can take, as a sketch's end point), else ``key`` as it is."""
-        kind, _, name = key.partition(":")
-        if kind != "reference":
-            return key
-        r = next((r for r in self.annotations.data.get("references") or [] if r.get("name") == name), None)
-        if r is None or r.get("kind") != "line" or not r.get("ends"):
+        if not key.startswith("reference:"):
             return key
         best = None
-        for at, p in zip(("start", "end"), r["ends"], strict=True):
-            d = math.dist(self.view.Convert(*[float(v) for v in p]), (x, y))
-            if d <= slop and (best is None or d < best[0]):
-                best = (d, at)
-        return f"{key}/{best[1]}" if best else key
+        for r in self.annotations.chain_lines(key):  # a chain's: each of its lines' ends
+            if r.get("kind") != "line" or not r.get("ends"):
+                continue
+            for at, p in zip(("start", "end"), r["ends"], strict=True):
+                d = math.dist(self.view.Convert(*[float(v) for v in p]), (x, y))
+                if d <= slop and (best is None or d < best[0] - 1e-9):
+                    best = (d, f"reference:{r['name']}/{at}")
+        return best[1] if best else key
 
     def set_mark_hover(self, key: str | None) -> bool:
         """Draw this one in the hover colour (None: none); whether that changed anything."""
@@ -1383,6 +1382,11 @@ class ViewerCore:
                       "constraint": ("status", "refs"),
                       "reference": ("on", "status", "free", "driven_by", "length")}[kind]
             ref.update({f: d[f] for f in fields if d.get(f) is not None})
+            if kind == "reference" and len(d.get("chain") or []) > 1:  # a chain of lines, selected as one
+                lines = self.annotations.chain_lines(key)
+                ref.update(kind="chain", lines=[x["name"] for x in lines],
+                           free=int(d.get("chain_free", sum(int(x.get("free") or 0) for x in lines))),
+                           length=round(sum(float(x.get("length") or 0.0) for x in lines), 6))
             return ref
         if kind == "datum":
             inst, _, datum = name.partition("/")

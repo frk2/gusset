@@ -861,7 +861,7 @@ class MainWindow(QMainWindow):
         self.measure_bar.show_for(picks, what)
 
     def _on_annotation_activated(self, key: str) -> None:
-        """A row of the model tree's DIMENSIONS section: its datum, reference, dimension or constraint is selected, as
+        """A row of the model tree's REFERENCES section: its datum, reference, dimension or constraint is selected, as
         a click on it in the viewport selects it (drawn in the pick colour, in the agent's selection; Delete deletes a
         dimension, constraint or reference); with the Dimension tool on, a datum or reference is a pick."""
         core = self.viewer.core
@@ -1069,7 +1069,10 @@ class MainWindow(QMainWindow):
                 menu.addAction("Make variable (display only)",
                                lambda: self.controller.run_async(service.set_dimension, name, variable=True,
                                                                  busy="Making it variable…"))
-        menu.addAction("Rename…", lambda: self.rename_annotation(name))
+        from ..assembly.references import named
+
+        unnamed = kind == "reference" and not named(name)
+        menu.addAction("Name…" if unnamed else "Rename…", lambda: self.rename_annotation(name))
         delete = menu.addAction("Delete", lambda: self.delete_annotation(key))
         delete.setShortcut(QKeySequence.StandardKey.Delete)  # shown in the menu; the tree and the viewport take the key
         delete.setShortcutVisibleInContextMenu(True)
@@ -1178,8 +1181,19 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{(self.pair or {}).get('names', [name])[0]}: selected; click another "
                                          "reference, datum, plane or the Origin to constrain them", 8000)
             return
-        self.statusBar().showMessage(f"{kind.capitalize()} {name}: selected for the agent; Delete deletes it, "
-                                     "right-click for more", 8000)
+        what = f"{kind.capitalize()} {name}"
+        if kind == "reference":
+            from ..assembly.references import named, title
+
+            lines = core.annotations.chain_lines(key) if (core := self.viewer.core) is not None else []
+            ref = self._annotation("references", name) or {}
+            label = name if named(name) else None
+            if len(lines) > 1:
+                what = f"Line {label or ''} of {len(lines)} segments".replace("  ", " ")
+            elif label is None:
+                what = f"{title(ref.get('kind', 'reference'))} ({name})"
+        self.statusBar().showMessage(f"{what}: selected for the agent; Delete deletes it, right-click for more",
+                                     8000)
 
     def delete_annotation(self, key: str) -> None:
         """Delete a dimension, constraint or reference point, axis or plane (with what measures to it), the user's or the
@@ -1208,12 +1222,19 @@ class MainWindow(QMainWindow):
                                             "the Origin and the primary planes are built in"), 8000)
             return
 
+        names = [name]
+        core = self.viewer.core
+        if kind == "reference" and core is not None:  # a chain of lines: all of them, one undoable step
+            names = [r["name"] for r in core.annotations.chain_lines(key)] or [name]
+        what = f"the line of {len(names)} segments" if len(names) > 1 else f"{kind} {name}"
+
         def done(_out: dict[str, Any]) -> None:
             if self.viewer.selected_annotation == key:
                 self.select_annotation(None)
-            self.statusBar().showMessage(f"Deleted {kind} {name} (Undo, Ctrl+Z, brings it back)", 8000)
+            self.statusBar().showMessage(f"Deleted {what} (Undo, Ctrl+Z, brings it back)", 8000)
 
-        self.controller.run_async(service.remove, name, busy=f"Deleting {name}…", on_done=done)
+        self.controller.run_async(service.remove, names if len(names) > 1 else name, busy=f"Deleting {name}…",
+                                  on_done=done)
 
     def edit_dimension_value(self, name: str, value: float | None = None) -> bool:
         """A driving dimension's new value. On one that places the assembly's reference geometry (its ``drives``),
@@ -1247,7 +1268,14 @@ class MainWindow(QMainWindow):
         if service is None:
             return
         if new_name is None:
-            new_name, ok = QInputDialog.getText(self, f"Rename {name}", "New name:", text=name)
+            from ..assembly.references import named
+
+            ref = self._annotation("references", name)
+            if ref is not None and not named(name):  # an unnamed reference: its name box starts empty
+                what = "line" if ref.get("chain") else ref.get("kind", "reference")
+                new_name, ok = QInputDialog.getText(self, f"Name this {what}", "Name (shown in the viewport):")
+            else:
+                new_name, ok = QInputDialog.getText(self, f"Rename {name}", "New name:", text=name)
             if not ok or not new_name.strip() or new_name.strip() == name:
                 return
         self.controller.run_async(service.rename_annotation, name, new_name.strip(), busy="Renaming…")

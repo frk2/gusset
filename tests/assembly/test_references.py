@@ -580,3 +580,47 @@ def test_a_polyline_is_lines_joined_end_to_end(tmp_path, kernel):
         s.add_polyline("front", [[0, 0], [0, 0]])
     with pytest.raises(ServiceError, match="a vertex is 0 to 1"):
         s.add_polyline("front", [[0, 0], [5, 0]], joins=[{"at": 2, "to": "ref:origin"}])
+
+
+def test_unnamed_references():
+    """A reference left unnamed gets an id of its kind and a number, and the viewport draws no tag for it."""
+    from gusset.assembly.references import named, title
+
+    assert not any(named(n) for n in ("point_1", "axis_2", "plane_10", "line_3", "origin", "top", ""))
+    assert all(named(n) for n in ("pivot", "point_a", "line", "rail_2", "points_1"))
+    assert title("line") == "Line"
+
+
+def test_a_chain_is_one_line(tmp_path, kernel):
+    """Lines joined end to end are one chain (each line's ``chain``); its own joints are marked so the viewer shows
+    the chain as one line; ``remove`` takes the whole chain in one step."""
+    from gusset.service import ProjectService
+
+    root = tmp_path / "chain"
+    root.mkdir()
+    (root / "gusset.toml").write_text('[project]\nname = "chain"\nunits = "mm"\n', encoding="utf-8")
+    (root / "parts").mkdir()
+    s = ProjectService(root, kernel)
+    s.add_reference("pivot", "point", "top", near=[-30, 0])
+    s.add_polyline("top", [[0, 0], [20, 0], [20, 20], [0, 20]], joins=[{"at": 3, "to": {"vertex": 1}}])
+    s.add_polyline("top", [[50, 0], [60, 0]])
+    ann = s.assembly["annotations"]
+    refs = {r["name"]: r for r in ann["references"]}
+    assert [refs[n].get("chain") for n in ("line_1", "line_2", "line_3")] == [["line_1", "line_2", "line_3"]] * 3
+    assert "chain" not in refs["line_4"] and "chain" not in refs["pivot"]
+    # its freedom counted together: 2 per distinct vertex (3: the last of 4 points is held on the second), not 4 per
+    # line
+    assert [refs[n]["free"] for n in ("line_1", "line_2", "line_3")] == [4, 4, 4]
+    assert refs["line_1"]["chain_free"] == 6
+    cons = {c["name"]: c for c in ann["constraints"]}
+    assert all(c.get("joins_chain") for c in cons.values()), cons  # 2 in the chain, one closing a loop on itself
+    s.add_constraint("on_pivot", "coincident", "ref:line_4/start", "ref:pivot")
+    assert not {c["name"]: c for c in s.assembly["annotations"]["constraints"]}["on_pivot"].get("joins_chain")
+    steps = len(s.history.steps())
+    out = s.remove(["line_1", "line_2", "line_3"])
+    assert {"line_1", "line_2", "line_3", "coincident_1", "coincident_3"} <= set(out["changed"])
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert "line_1" not in text and "line_3" not in text and "coincident_" not in text and "line_4" in text
+    assert len(s.history.steps()) == steps + 1
+    s.history.undo()
+    assert "line_3" in (root / "assembly.py").read_text(encoding="utf-8")

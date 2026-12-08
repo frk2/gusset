@@ -690,25 +690,32 @@ class AssemblyToolsMixin:
         return self.edit_joint(name, angle=values.get("angle"), position=values.get("position"),
                                angles=[values[k] for k in ("rx", "ry", "rz")] if t == "ball" else None)
 
-    def remove(self, name: str) -> dict[str, Any]:
+    def remove(self, name: str | list[str]) -> dict[str, Any]:
         """Remove an instance (and the joints, dimensions and constraints that reference it), a joint, a reference
-        point, axis or plane (and the dimensions and constraints to it), a dimension or a constraint from
-        assembly.py."""
+        point, axis, plane or line (and the dimensions and constraints to it), a dimension or a constraint from
+        assembly.py. Several names (a chain of lines) go in one undoable step."""
+        names = [name] if isinstance(name, str) else list(name)
         with self._lock:
             text = self._source_text()
-            stmt = src.find(text, name)
-            if stmt is None:
-                raise self._error(f"assembly.py has no instance, joint, reference, dimension or constraint named "
-                                  f"{name!r}")
-            removed = [name]
-            if stmt.kind in ("add", "reference"):
-                for s in src.statements(text):
-                    if s.kind in ("joint", "annotation") and src.references(s, name):
-                        removed.append(s.name)
+            removed: list[str] = []
+            added: set[str] = set()
+            for n in names:
+                stmt = src.find(text, n)
+                if stmt is None:
+                    raise self._error(f"assembly.py has no instance, joint, reference, dimension or constraint named "
+                                      f"{n!r}")
+                if n not in removed:
+                    removed.append(n)
+                if stmt.kind == "add":
+                    added.add(n)
+                if stmt.kind in ("add", "reference"):
+                    for s in src.statements(text):
+                        if s.kind in ("joint", "annotation") and src.references(s, n) and s.name not in removed:
+                            removed.append(s.name)
             for n in removed:
                 text = src.remove(text, n)
-            if stmt.kind == "add":
-                text = self._drop_from_joins(text, {name})
+            if added:
+                text = self._drop_from_joins(text, added)
             self._write(text, f"remove {', '.join(removed)}")
             return self._result(removed, [])
 

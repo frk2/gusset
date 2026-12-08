@@ -78,8 +78,9 @@ def is_pair(refs: list[dict[str, Any]]) -> bool:
     """Whether the selection is reference geometry the bar relates: one or two of the assembly's references, the
     Origin, primary planes, a line's ends and parts' datums, with a reference among them (two datums alone too); or
     three that can be symmetric (two of one kind and a plane, axis or line)."""
-    if not 1 <= len(refs) <= 3 or any(r.get("topology") not in ("reference", "datum") for r in refs):
-        return False
+    if not 1 <= len(refs) <= 3 or any(r.get("topology") not in ("reference", "datum") or r.get("kind") == "chain"
+                                       for r in refs):
+        return False  # a chain of lines is no one line: its lines' ends or the Dimension tool's picks relate
     if len(refs) == 3:
         return is_mirror_triple(refs)
     return any(r.get("topology") == "reference" for r in refs) or len(refs) == 2

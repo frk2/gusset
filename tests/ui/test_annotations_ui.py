@@ -1,5 +1,5 @@
 """Datums, dimensions and constraints in the window: drawn in the viewport on open, listed in the model tree's
-DIMENSIONS section, carried along when a component moves, hidden by the view bar's toggle (remembered) and in a
+REFERENCES section, carried along when a component moves, hidden by the view bar's toggle (remembered) and in a
 diff."""
 
 import shutil
@@ -30,7 +30,7 @@ def test_annotations_in_the_window(qtbot, tmp_path, evidence_dir):
     assert "420.0" in w.tree.dimension_text("dimension:pivot_to_axle")
     assert "holds" in w.tree.dimension_text("constraint:axle_parallel")
     assert "DATUM" in w.tree.dimension_text("datum:swingarm/pivot")
-    assert w.tree.dims_root.text(0).startswith("DIMENSIONS  (3")
+    assert w.tree.dims_root.text(0) == "REFERENCES  (3 datums · 1 dimension · 2 constraints)"
     capture_window(w, w.viewer, evidence_dir / "annotations-window.png")
 
     # a component moved (a slider preview): everything is drawn again where it is now

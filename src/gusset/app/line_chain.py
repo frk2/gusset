@@ -9,7 +9,8 @@ line per segment, each end coincident with the next one's start (decided with Fa
 While placing a point the cursor snaps, nearest first, to:
 
 * a **vertex on the plane**: the origin, a reference point, a reference line's start, middle or end, a part's vertex
-  or point datum that lies on the plane, or the chain's own first point (which closes the chain and ends it);
+  or point datum that lies on the plane, or one of the chain's own points: its first closes the chain and ends it,
+  another joins the new point to it and the chain goes on;
 * an **axis that crosses the plane**: a part's axis datum, a reference axis or line, where it pierces the plane (one
   lying in the plane: its nearest point, the point slides along it);
 * a part's **straight edge** that crosses the plane, where it pierces it (one lying in the plane: its nearest point);
@@ -338,24 +339,32 @@ def find_snap(core, tool, on: str, x: int, y: int, points: list[list[float]]) ->
         if target is None:
             return {"on": on, "uv": uv, "world": world, "join": None, "target": None, "label": "", "marker": None,
                     "free": 2}
-        own = marker == "chain"
-        return {"on": on, "uv": uv, "world": world, "join": {"vertex": 0} if own else ref_of(target),
-                "target": target, "label": "the chain's first point" if own else describe(target), "marker": marker,
-                "free": free}
+        if marker in ("chain", "own"):  # the chain's own vertex: its first closes it, another joins it there
+            j = target["vertex"]
+            return {"on": on, "uv": uv, "world": world, "join": {"vertex": j}, "target": target,
+                    "label": "the chain's first point" if j == 0 else f"the chain's point {j + 1}", "marker": marker,
+                    "free": free}
+        return {"on": on, "uv": uv, "world": world, "join": ref_of(target), "target": target,
+                "label": describe(target), "marker": marker, "free": free}
 
     # a vertex on the plane, nearest on the screen
     best = None
-    cands = _vertices(core, tool, on)
-    if len(points) >= 3:  # its own first point closes it
-        first = world_of(on, points[0])
-        cands.insert(0, (first, {"marker": "chain", "world": first}))
+    cands = []
+    # the chain's own vertices first: its first point closes it (from the third point on); any other but the last
+    # (where the next line starts) joins it there and the chain goes on
+    for j, p in enumerate(points[:-1]):
+        if j == 0 and len(points) < 3:
+            continue
+        w = world_of(on, p)
+        cands.append((w, {"marker": "chain" if j == 0 else "own", "vertex": j, "world": w}))
+    cands += _vertices(core, tool, on)
     for w, t in cands:
         d = math.dist(_px(core, w), (x, y))
         if d <= radius and (best is None or d < best[0] - 1e-9):
             best = (d, w, t)
     if best is not None:
         t = best[2]
-        marker = "chain" if t.get("marker") == "chain" else "vertex"
+        marker = t["marker"] if t.get("marker") in ("chain", "own") else "vertex"
         return _unlit(core, out(best[1], t, marker, 0))
     axis = _axes(core, on, x, y, cursor, radius)
     if axis is not None:

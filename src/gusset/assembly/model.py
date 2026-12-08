@@ -74,6 +74,15 @@ JOIN_KINDS = ("fastened", "clamped", "welded", "pressed")
 # what ASSEMBLY.dimension measures and ASSEMBLY.constrain holds (assembly/annotations.py measures them)
 DIMENSION_KINDS = ("distance", "angle", "diameter", "radius", "length")
 CONSTRAINT_KINDS = ("parallel", "perpendicular", "coaxial", "coincident", "midpoint", "equal", "symmetric")
+# a constraint nobody named: the id a tool or the agent gives it, its kind or "constraint" and a number
+AUTO_CONSTRAINT = re.compile(rf"({'|'.join(('constraint', *CONSTRAINT_KINDS))})_[0-9]+")
+
+
+def constraint_named(name: str) -> bool:
+    """Whether a constraint carries a name the user gave it. One left blank (``parallel_2``, ``constraint_4``) is
+    unnamed: the viewport shows its symbol alone (decided with Faraz on 2026-12-08), as an unnamed reference shows no
+    tag (``references.named``)."""
+    return bool(name) and AUTO_CONSTRAINT.fullmatch(name) is None
 
 
 class AssemblyError(ValueError):

@@ -21,6 +21,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Viewport hover | Hover highlights for bodies, faces and edges use the scene's depth, so opaque geometry in front hides the covered portions. Datums, references, dimensions, constraints and joint glyphs, drawn over the parts, take the hover and the click before the part behind them. Every hover, snap and pick keeps the colour of what it lights, a little brighter, never a colour of its own: a part's finish lifted toward white (a small step under the cursor, a larger one selected); a datum's, reference's, dimension's, constraint's or joint glyph's lines and tag a step away from the viewport (toward white on the dark theme, toward black on the light one), and a little wider; the Dimension, Measure, Point, Axis, Plane and Line tools' snaps and picks in the colour of the part (or datum) they are on. Findings, Show me and diffs keep their own colours, which say what they mean. The amounts live in `app/theme.py` (`HOVER_LIFT`, `PICK_LIFT`, `SNAP_LIFT`, ...). Asked for by Faraz on 2026-12-08 ("the yellow is too much"). |
 | Selecting design intent | A datum, reference, dimension, constraint or joint is selected like a part: a click on it in the viewport or on its model tree row draws it in the pick colour, selects its row, and puts it in the agent's selection (a chip; `topology` datum, reference, dimension, constraint or joint). Hovering it in the viewport draws it in the hover colour, as a part. Asked for by Faraz on 2026-12-07; see "Datums, dimensions and constraints". |
 | Constraining two references | The Origin, the primary planes and a line's ends are selected like references; with one selected, a plain click on another reference, datum, plane or the Origin adds it, and the selection bar offers that pair's CAD constraints (Coincident, On line, Midpoint, Parallel, Perpendicular, Concentric, Collinear, In plane, Equal length) and a distance or angle, added directly and solved. **Symmetric** takes three: two of one kind and the plane, axis or line they mirror about (the pair's ⇋ Symmetric…, then a click on the mirror). Decided with Faraz on 2026-12-07 and 2026-12-08; see "Reference geometry". |
+| Constraints and dimensions apart | The model tree lists REFERENCES (datums and reference geometry), DIMENSIONS and CONSTRAINTS as three sections. In the viewport a constraint is a badge just beside what it relates, with no leader; one nobody named (`parallel_2`, `constraint_4`) shows its symbol alone. A click on a constraint (its badge or its row) lights the elements it relates. Reference lines are solid, never dotted, whether they float or not. Asked for by Faraz on 2026-12-08. |
 | Viewport highlights | A highlighted body (a joint's two components, an assembly check's, a task's or a view's parts) is tinted in the scene's depth, so nearer parts still cover it; a finding's faces and edges draw over everything, since they can sit inside a part or behind another. A click in the scene (a pick or empty space, not the view cube), another row in the tree, or Clear dismisses a highlight; an empty click also deselects the tree, so the same joint can be clicked again. |
 | UI look | On Linux the Ubuntu theme (Yaru-like: orange `#E95420` accent, neutral greys, Ubuntu Sans), elsewhere the classic blue on warm grey. Both come dark (the default: near-black panels, a charcoal viewport, a floor, edge lines and view cube to match) or light; Settings ▸ Dark mode switches from the next start. `GUSSET_THEME` overrides family, mode or both (`ubuntu`, `light`, `classic-dark`). All colours come from `app/theme.py`. View changes glide (eased camera), bars and tabs fade in; `GUSSET_REDUCED_MOTION=1` makes them instant. |
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
@@ -523,10 +524,11 @@ Ctrl+Shift+R, hides datums and all reference geometry; both remembered).
 - The viewer (`app/annotations.py`) draws them with OCCT on the topmost layer, never pickable by OCCT: datums in the datum
   colour with their name on a tag; a distance as extension lines, a dimension line with filled zoom-persistent
   arrowheads and a tag that breaks the line with its value over its name (every dimension's tag names it); a
-  diameter across its circle; an angle as an arc; a constraint as a badge with dotted leaders, green while it holds and red when not. A second dimension or
+  diameter across its circle; an angle as an arc; a constraint as a badge just beside the two things it relates, with no leader (one nobody named, `parallel_2` or `constraint_4`, shows its symbol alone; selected, it lights the two), green while it holds and red when not. A second dimension or
   badge on the same things moves out so tags never stack. Colours come from the theme's `annotation` table. A diff
   hides them; `render_view` and `gusset.render` draw them (`--no-annotations` leaves them out). The model tree's
-  REFERENCES section lists datums, references, dimensions with their values and constraints with whether they hold.
+  REFERENCES section lists datums and references, DIMENSIONS the dimensions with their values and CONSTRAINTS the
+  constraints with whether they hold (each section hidden while empty).
 - **Selected like parts.** The viewer finds a datum, reference, dimension or constraint (its tag, or within a few
   pixels of one of its lines) and a joint glyph (`ViewerCore.mark_at`) on the screen before any part, since they are
   drawn over the parts: the one under the cursor is drawn in the hover colour (the part behind it does not light up),
@@ -691,8 +693,8 @@ solves them on every change.
   references floated (`at=`, `offset=`, `tilt=`) reads as the same start (Q4); a point's, axis's or line's `offset`
   moves the plane that holds it. Names `point_1`, `axis_1`, `plane_1`, `line_1`; `top`, `front` and `right` are the
   primary planes'. A joint never uses one: joints connect components only.
-- **Use.** Drawn like a datum, in world coordinates where the solver put it, dotted while it floats and in its own
-  line style once dimensions fix it. A point, a line's ends and a part's point datum are dots (the same size on screen
+- **Use.** Drawn like a datum, in world coordinates where the solver put it, in its own line style whether it floats or
+  dimensions fix it (a line solid, never dotted; the tag and the tree say how free it is). A point, a line's ends and a part's point datum are dots (the same size on screen
   at any zoom), the Origin a ringed dot. Only a named reference has a tag (`· N DOF` while it floats, `· fixed`): one
   left unnamed (the Reference bar's name box starts empty; Add gives it an id of its kind, `point_3`, which
   `references.named` reads as unnamed) shows none, and its tree row says its kind (**Name…** in its menu names it).
@@ -744,7 +746,7 @@ solves them on every change.
   (two of one kind and a plane, axis or line) offer **⇋ Symmetric** about the one that can mirror. The Dimension
   bar's **⇋ Symmetric…** chip makes the third pick the mirror (a pick that cannot mirror is dropped and it asks
   again). Among three fixed things it is added only when it holds now. Drawn as a ⇋ badge on the mirror between
-  the two, dotted leaders to each.
+  the two, with no leaders (selected, it lights the two and the mirror).
 - **Reference** (the view bar, Ctrl+Shift+R, remembered) shows or hides all reference geometry: the parts' datums,
   the assembly's points, axes, planes and lines and the primary planes. Its **▾** menu shows or hides each kind on
   its own (each remembered): **Primary planes** (Top, Front, Right and the Origin), **Planes**, **Axes**, **Points

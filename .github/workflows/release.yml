@@ -7,12 +7,12 @@ name: Release
 #
 # A v* tag runs everything and creates the draft release. A manual run builds and tests on any
 # branch and keeps the installers on the run; it creates a draft release only with draft_release.
-# Pushes to main build and test affected installers, without creating a draft release.
+# Pushes to main build and test affected installers, without creating a draft release (off in development mode).
 # Pull requests use the wheel build and source checks in ci.yml.
 
+# Development mode (AGENTS.md): pushes to main build nothing; restore `branches: [main]` when the mode ends.
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:

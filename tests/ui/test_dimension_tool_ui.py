@@ -299,12 +299,11 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
     qtbot.wait(200)
     assert not w.annotations_button.isChecked()
 
-    # the tool is on the main toolbar (and Insert), not in the view bar
+    # the tool is on the main toolbar, not in the view bar
     from PySide6.QtWidgets import QToolButton
 
     assert w.dimension_button.parent() is w.findChild(type(w.dimension_button.parent()), "mainToolbar")
     assert not [b for b in w.view_bar.findChildren(QToolButton) if b.text().endswith("Dimension")]
-    assert w.act_dimension in w.menuBar().actions()[2].menu().actions()  # Insert
     assert w.act_dimension.shortcut().toString() == "D"
 
     # on: the Dimensions display comes on with it (else a new dimension is saved but never drawn), the bar says
@@ -492,14 +491,13 @@ def test_measure_as_the_user_does_it(qtbot, tmp_path, evidence_dir):
     before = _project_files(root)
     undo_before = (w.act_undo.isEnabled(), w.act_undo.text())
 
-    # on the main toolbar, after Dimension, and in Insert, with R (M is Mark up's)
+    # on the main toolbar, after Dimension, with R (M is Mark up's)
     from PySide6.QtWidgets import QToolBar
 
     bar = w.findChild(QToolBar, "mainToolbar")
     actions = [a for a in bar.actions() if not a.isSeparator()]
     assert actions.index(w.act_measure) == actions.index(w.act_dimension) + 1
     assert w.measure_button.parent() is bar
-    assert w.act_measure in w.menuBar().actions()[2].menu().actions()  # Insert
     assert w.act_measure.shortcut().toString() == "R"
 
     qtbot.mouseClick(w.measure_button, Qt.MouseButton.LeftButton)

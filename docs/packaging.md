@@ -219,7 +219,7 @@ was available. On a Windows 11 PC with a GPU:
 3. File ▸ Open example ▸ catalog_demo: it builds (10 items, 1 DOF), the viewer rotates smoothly, faces select.
 4. Within a minute of the first start the status bar says the OSH Cut stock list was updated; the sheet bracket's
    DFM panel shows the OSH Cut gauge.
-5. Insert ▸ Search McMaster-Carr in Gusset opens mcmaster.com in the in-app browser; a STEP download imports.
+5. Components ▸ McMaster-Carr's Search in Gusset ↗ opens mcmaster.com in the in-app browser; a STEP download imports.
 6. Without Claude Code installed, the agent panel shows the install and sign-in steps; the links open in the
    default browser. After installing (`irm https://claude.ai/install.ps1 | iex`) and `claude auth login`,
    Check again, then ask the agent for a part: it works (the MCP server is `gusset-cli.exe`).

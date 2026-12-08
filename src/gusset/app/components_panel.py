@@ -1123,6 +1123,7 @@ class ComponentsPanel(QWidget):
         self.far = False
         self.results: list[dict[str, Any]] = []
         self.project_rows: dict[str, QFrame] = {}
+        self.project_root: Path | None = None  # where Import STEP's file picker opens (the window sets it)
         self.library_rows: dict[str, QFrame] = {}
         self.opened_urls: list[str] = []  # what "Search in Gusset" opened (tests read it)
         self.vendor_sections: dict[str, VendorSection] = {}
@@ -1800,7 +1801,9 @@ class ComponentsPanel(QWidget):
 
     # ------------------------------------------------------------------ files
     def _choose_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Import a STEP file", str(Path.home()), "STEP (*.step *.stp *.STEP *.STP)")
+        """The STEP file picker, opened in the project's root folder every time (never the last folder used)."""
+        start = self.project_root if self.project_root is not None and self.project_root.is_dir() else Path.home()
+        path, _ = QFileDialog.getOpenFileName(self, "Import a STEP file", str(start), "STEP (*.step *.stp *.STEP *.STP)")
         if path:
             self.importRequested.emit(path)
 

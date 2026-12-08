@@ -9,3 +9,4 @@ installers or packaging when they changed).
 
 | PR | Title | Try on Windows and macOS |
 |---|---|---|
+| #121 | Development mode: lint and focused UI tests per PR, no Windows or macOS | Nothing in the app changed (CI routing, docs, `scripts/pr_checks.py`). On Windows: `uv run python scripts/pr_checks.py --plan` prints the plan. |

@@ -487,6 +487,24 @@ def test_reference_menu_shows_each_kind(qtbot, tmp_path, evidence_dir):
         assert acts["primary"].isChecked() and acts["planes"].isChecked()
         assert drawn()["primary"] and "plane_1" in drawn()["references"]
         w.set_reference_tool(None)
+
+        # a narrow window: pills drop their names (kept in their tooltips), the least used first, and the bar never
+        # holds the window wider than asked
+        bar = w.view_bar
+        assert all(b.text() in b.toolTip() for b in bar.pills)
+        named = Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        for width in (1900, 1300, 1150):
+            w.resize(width, w.height())
+            qtbot.waitUntil(lambda width=width: w.width() == width, timeout=5000)
+            qtbot.wait(50)
+            dropped = [b.toolButtonStyle() != named for b in bar.order()]
+            assert dropped == sorted(dropped, reverse=True)  # a prefix of the drop order
+            assert bar.layout().sizeHint().width() <= bar.width() or all(dropped)
+            if width == 1900:
+                assert not any(dropped)
+            if width == 1300:
+                assert any(dropped) and w.references_button.toolButtonStyle() == named
+                capture_window(w, w.viewer, evidence_dir / "view-bar-narrow.png")
     finally:
         for kind in ("primary", "planes", "axes", "points", "datums"):
             app_settings().setValue(f"view/references/{kind}", True)

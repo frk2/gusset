@@ -9,7 +9,7 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -228,6 +228,71 @@ SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (di
 SETTING_REFERENCES = "view/references"  # the view bar's Reference toggle (datums, reference geometry, primary planes)
 # and its ▾ menu's items, each "view/references/<kind>" (annotations.REFERENCE_KINDS), with their icons
 REFERENCE_ICONS = {"primary": "primary", "planes": "plane", "axes": "axis", "points": "points", "datums": "datums"}
+
+
+class ViewBar(QWidget):
+    """The view bar: its pills show their icon beside their name. When the viewport is too narrow for every name,
+    pills show only their icon (named in its tooltip), one at a time in ``drop`` order (the least used first) and
+    only as many as it takes, so the bar never makes the window wider than the screen."""
+
+    def __init__(self):
+        super().__init__()
+        self.pills: list[QToolButton] = []
+        self.drop: list[QToolButton] = []  # which pills lose their name first (the rest after, in bar order)
+        self._widths: tuple[int, int, dict[int, int]] | None = None  # (names, icons only, each pill's saving)
+
+    @staticmethod
+    def _named(btn: QToolButton, on: bool) -> None:
+        style = Qt.ToolButtonStyle.ToolButtonTextBesideIcon if on else Qt.ToolButtonStyle.ToolButtonIconOnly
+        if btn.toolButtonStyle() != style:
+            btn.setToolButtonStyle(style)
+
+    def order(self) -> list[QToolButton]:
+        return self.drop + [b for b in self.pills if b not in self.drop]
+
+    def widths(self) -> tuple[int, int, dict[int, int]]:
+        """The bar's width with every name and with icons only, and what each pill saves without its name (its
+        layout's, at the current style and font)."""
+        if self._widths is None:
+            self.ensurePolished()
+            shown = {id(b): b.toolButtonStyle() for b in self.pills}
+            saving = {}
+            for btn in self.pills:
+                self._named(btn, True)
+                full = btn.sizeHint().width()
+                self._named(btn, False)
+                saving[id(btn)] = max(full - btn.sizeHint().width(), 0)
+                self._named(btn, True)
+            self.layout().invalidate()
+            names = self.layout().sizeHint().width()
+            self._widths = (names, names - sum(saving.values()), saving)
+            for btn in self.pills:
+                btn.setToolButtonStyle(shown[id(btn)])
+        return self._widths
+
+    def fit(self, width: int) -> None:
+        """Drop names, least used first, until the bar fits ``width``; the rest keep theirs."""
+        names, _icons, saving = self.widths()
+        short = names - width
+        for btn in self.order():
+            self._named(btn, short <= 0)
+            short -= saving[id(btn)]
+        self.layout().invalidate()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt's name
+        return QSize(self.widths()[1], super().minimumSizeHint().height())
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt's name
+        return QSize(self.widths()[0], super().sizeHint().height())
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        if event.type() in (QEvent.Type.StyleChange, QEvent.Type.FontChange):
+            self._widths = None  # measured again at the next layout
+        super().changeEvent(event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        self.fit(event.size().width())
+        super().resizeEvent(event)
 
 
 class MenuCheck(QCheckBox):
@@ -682,7 +747,7 @@ class MainWindow(QMainWindow):
                                      else f"Gusset is in {now} mode", 8000)
 
     def _build_view_bar(self) -> QWidget:
-        bar = QWidget()
+        bar = ViewBar()
         bar.setObjectName("viewBar")
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(8, 4, 8, 4)
@@ -694,6 +759,7 @@ class MainWindow(QMainWindow):
             btn.setIcon(action_icon(icon, checked=checkable))
             btn.setIconSize(QSize(14, 14))
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            bar.pills.append(btn)
             return btn
 
         for kind, label, icon in (("body", "Bodies", "bodies"), ("face", "Faces", "faces"), ("edge", "Edges", "edges")):
@@ -768,6 +834,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.references_button)
         layout.addSpacing(10)
         layout.addStretch(1)
+        bar.drop = [clear, self.flat_button, self.glyph_button, self.cosmetics_button, self.filter_buttons["edge"],
+                    self.filter_buttons["face"], self.filter_buttons["body"]]
+        for btn in bar.pills:  # named in its tooltip, for when the bar is too narrow for the names
+            btn.setToolTip(f"{btn.text()}: {btn.toolTip()}" if btn.toolTip() else btn.text())
         return bar
 
     def set_cosmetics_visible(self, on: bool) -> None:

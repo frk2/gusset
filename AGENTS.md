@@ -12,9 +12,12 @@ Gusset is in development mode: pull requests should be fast. Per PR:
 - Run only lint and very focused UI tests: `xvfb-run -a -s "-screen 0 1920x1080x24" uv run python
   scripts/pr_checks.py` runs `ruff check .`, the short `pr_ui` probes of the UI modules mapped to the files the
   branch changes (the same routing as PR CI, `.github/ci/ui_scope.py`), the test files the branch itself adds or
-  edits, and the CI routing tests when `.github/` changes (`--plan` prints the commands). Add or mark a `pr_ui`
-  probe for the behaviour you changed. A full `gusset-verify`, other suites and geometry goldens are not per-PR
-  checks now: run them only when the change is in their area and a probe cannot show it, or when asked.
+  edits, and the CI routing tests when `.github/` changes (`--plan` prints the commands). The window, controller,
+  theme, kernel and project model select only the viewport probes; `--all-probes` runs every probe. After a
+  failure, `--failed` repeats lint and only what failed (by name); run the whole checks once more before you push.
+  Add or mark a `pr_ui` probe for the behaviour you changed, and map a new module in `ui_scope.py`. A full
+  `gusset-verify`, other suites and geometry goldens are not per-PR checks now: run them only when the change is
+  in their area and a probe cannot show it, or when asked.
 - Only local Linux checks: no GitHub CI. The CI workflow runs only when started by hand and the Release workflow
   only on a `v*` tag or by hand, so nothing runs on a pull request or a push to `main`. Don't start a workflow
   (`gh workflow run`) or wait for `gh pr checks`; keep `[skip ci]` in the PR title and every commit.

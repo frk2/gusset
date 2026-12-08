@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import QEventLoop, QObject, QProcess, QProcessEnvironment, QRunnable, QThreadPool, QTimer, Signal
 
 from ..agent.cli import CliStatus, check_cli, cli_command, cli_env, mcp_config, turn_args, user_message
@@ -219,6 +220,8 @@ class AgentSession(QObject):
             self._stderr = (self._stderr + bytes(proc.readAllStandardError()))[-8000:]
 
     def _on_finished(self, proc: QProcess, code: int) -> None:
+        if not shiboken6.isValid(proc):
+            return  # Qt destroys it (its parent went while it ran): QProcess's destructor ends it and says so
         if proc is not self._proc:
             proc.deleteLater()
             return

@@ -23,6 +23,20 @@ def test_single_part_project_connects_tree_selection_to_viewer(qtbot, plate_proj
     assert "MACHINED" in w.process_panel.header.text()
 
 
+@pytest.mark.pr_ui
+def test_a_cli_status_after_close_starts_no_agent(qtbot, plate_project, fake_cli):
+    """The CLI's status is checked in the background and can arrive after the window closed. It starts no agent then:
+    a process started in a closed window outlived it, and Qt ended it in a later test ("QProcess already deleted")."""
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    status = w.session.status
+    w.close()
+    assert not w.session.started and w._spare is None
+    w.session._status_ready.emit(status)  # the check started at open answers now
+    qtbot.wait(200)  # the prewarm it schedules runs
+    assert not w.session.started and w._spare is None
+
+
 def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
     w = open_window(qtbot, demo_project)
     tree_area = w.dockWidgetArea(w.tree_dock)

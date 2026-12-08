@@ -69,13 +69,17 @@ def plane_uv(on: str, world) -> tuple[float, float]:
     return (sum(world[i] * AXES[u][i] for i in range(3)), sum(world[i] * AXES[v][i] for i in range(3)))
 
 
-def primary_hit(view, x: int, y: int, half: float, keep: str | None = None) -> dict[str, Any] | None:
+def primary_hit(view, x: int, y: int, half: float, keep: str | None = None,
+                hidden: set[str] | frozenset[str] = frozenset()) -> dict[str, Any] | None:
     """The primary plane under (x, y) (physical pixels), the nearest along the line of sight within its drawn
     square (``half``: its half size), with where the line meets it. ``keep``: with no square under the cursor, where
-    the line meets that plane (it is picked already)."""
+    the line meets that plane (it is picked already). A plane the user hid (``reference:<plane>`` in ``hidden``) is
+    never picked."""
     origin, direction = _ray(view, x, y)
     best = None
     for on in PRIMARY:
+        if f"reference:{on}" in hidden:
+            continue
         hit = _hit(origin, direction, on)
         if hit is None:
             continue
@@ -147,16 +151,18 @@ def reference_target(name: str, fr: dict[str, Any], at: str | None = None) -> di
 
 def shown_references(core) -> list[tuple[str, dict[str, Any]]]:
     """The reference geometry the viewport draws now, as (name, world frame): the assembly's own, then the built-in
-    ones, the primary planes and the origin (while drawn: the view bar's Reference and its menu's items)."""
+    ones, the primary planes and the origin (while drawn: the view bar's Reference and its menu's items, and not
+    hidden one at a time: ``app/visibility.py``)."""
     ann = core.annotations
     if not ann.references_visible:
         return []
     out = [(r["name"], r) for r in (ann.data.get("references") or [])
-           if r.get("origin") and r.get("z") and ann.shows(r.get("kind", ""))]
+           if r.get("origin") and r.get("z") and ann.shows(r.get("kind", ""))
+           and ann.chain_key(f"reference:{r['name']}") not in ann.hidden]
     if ann.primary_planes and ann.shows("primary"):
         from ..assembly.references import primary_frame
 
-        out += [(on, primary_frame(on)) for on in BUILTIN]
+        out += [(on, primary_frame(on)) for on in BUILTIN if f"reference:{on}" not in ann.hidden]
     return out
 
 
@@ -294,12 +300,12 @@ class ReferenceTool:
         self.draw()
 
     def at(self, x: int, y: int) -> dict[str, Any] | None:
-        return primary_hit(self.core.view, x, y, self.half, keep=self.plane)
+        return primary_hit(self.core.view, x, y, self.half, keep=self.plane, hidden=self.core.annotations.hidden)
 
     def pick_plane(self, x: int, y: int) -> str | None:
         """The primary plane a click at (x, y) picks: the one whose square is under it, else (Point, Axis, Line) the
         plane of a reference point or a line's end drawn near it."""
-        hit = primary_hit(self.core.view, x, y, self.half)
+        hit = primary_hit(self.core.view, x, y, self.half, hidden=self.core.annotations.hidden)
         if hit is not None:
             return hit["on"]
         if self.kind in SKETCH:

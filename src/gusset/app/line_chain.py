@@ -155,7 +155,7 @@ def _vertices(core, tool, on: str) -> list[tuple[list[float], dict[str, Any]]]:
                 p = end_point(fr, at)
                 if on_plane(on, p):
                     out.append((p, reference_target(name, fr, at)))
-    if not seen_origin:  # the origin is on every primary plane, drawn or not
+    if not seen_origin and "reference:origin" not in core.annotations.hidden:  # on every primary plane, drawn or not
         out.append(([0.0, 0.0, 0.0], reference_target("origin", primary_frame("origin"))))
     from .dimension_tool import world_frame
 
@@ -280,13 +280,14 @@ def _flat(core, tool, on: str, x: int, y: int, cursor, radius: float):
 def _traces(core, on: str, x: int, y: int, cursor, radius: float):
     """A reference plane, or another primary plane, that cuts the plane ``on`` on a line passing near (x, y): (pixels,
     the point on the line nearest the cursor, target). The primary planes count while hidden: the locked plane hides
-    them, and their traces are its axes."""
+    them, and their traces are its axes; one the user hid (``app/visibility.py``) does not."""
     from ..assembly.references import BUILTIN, ORIGIN
     from .reference_tool import reference_target, shown_references
 
     planes = [(name, fr) for name, fr in shown_references(core) if fr["kind"] == "plane" and name != on]
     names = {name for name, _fr in planes}
-    planes += [(b, primary_frame(b)) for b in BUILTIN if b not in (on, ORIGIN) and b not in names]
+    planes += [(b, primary_frame(b)) for b in BUILTIN if b not in (on, ORIGIN) and b not in names
+               and f"reference:{b}" not in core.annotations.hidden]
     reach = 0.6 * core.annotations._scene_size() + core.annotations.primary_size()
     best = None
     for name, fr in planes:

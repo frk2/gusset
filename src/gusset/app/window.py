@@ -56,7 +56,7 @@ from ..scratchpad import MAIN as SCRATCH_MAIN
 from ..tasks import OPEN, TASKS_DIR, TaskError
 from ..vendors.base import ORIGIN_IN_APP, VendorError
 from ..versions import version_spec
-from . import motion
+from . import motion, visibility
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
 from .annotations import REFERENCE_KIND, REFERENCE_KINDS
@@ -344,6 +344,7 @@ class MainWindow(QMainWindow):
         self.preview: dict[str, dict[str, float]] = {}  # joint values shown but not yet in assembly.py
         self.loose: set[str] = set()  # parts and components not instanced in the assembly
         self.loose_shown: set[str] = set()  # the ones shown beside the assembly (the one being worked on)
+        self.hidden: set[str] = set()  # what the user hid one at a time (``visibility``), from .gusset/view.json
         self.last_bridge: dict[str, Any] | None = None
         self.controller.preview_overrides = self.preview
         self.animator = Animator(self._animate_step)
@@ -496,6 +497,14 @@ class MainWindow(QMainWindow):
         self.viewer.dimensionCancelled.connect(lambda: self._tool_bar().show_hint())
         self.tree.annotationMenuRequested.connect(self.annotation_menu)
         self.viewer.annotationMenuRequested.connect(self.annotation_menu)
+        self.tree.sceneMenuRequested.connect(self.scene_menu)
+        self.viewer.sceneMenuRequested.connect(self.scene_menu)
+        self.tree.visibilityToggled.connect(self.toggle_visibility)
+        # H hides the selection, in the viewport and the tree only (never typed into the agent's message box)
+        self.act_hide = QAction("Hide selection", self, shortcut=QKeySequence("H"), triggered=self.hide_selection)
+        self.act_hide.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.viewer.addAction(self.act_hide)
+        self.tree.addAction(self.act_hide)
         self.tree.annotationDeleteRequested.connect(self.delete_annotation)
         self.viewer.annotationDeleteRequested.connect(self.delete_annotation)
         self.viewer.annotationClicked.connect(self._on_mark_clicked)
@@ -791,6 +800,7 @@ class MainWindow(QMainWindow):
         self.glyph_button.setObjectName("glyph_toggle")
         self.glyph_button.setToolTip("Draw each joint's axis and frame")
         self.glyph_button.toggled.connect(lambda on: self.viewer.core and self.viewer.core.set_glyphs_visible(on))
+        self.glyph_button.toggled.connect(lambda _on: self.refresh_eyes())
         layout.addWidget(self.glyph_button)
         self.cosmetics_button = pill("Cosmetics", "cosmetics")
         self.cosmetics_button.setObjectName("cosmetics_toggle")
@@ -856,6 +866,7 @@ class MainWindow(QMainWindow):
         self._grey_reference_kinds(on)
         if self.viewer.core is not None:
             self.viewer.core.set_references_visible(on)
+        self.refresh_eyes()
 
     def _grey_reference_kinds(self, on: bool) -> None:
         """The Reference ▾ menu's items: greyed out while Reference is off (each keeps its own on or off)."""
@@ -868,12 +879,14 @@ class MainWindow(QMainWindow):
         app_settings().setValue(f"{SETTING_REFERENCES}/{kind}", bool(on))
         if self.viewer.core is not None:
             self.viewer.core.set_reference_kind_visible(kind, on)
+        self.refresh_eyes()
 
     def set_annotations_visible(self, on: bool) -> None:
         """Show or hide datums, dimensions and constraints; remembered across sessions."""
         app_settings().setValue(SETTING_ANNOTATIONS, bool(on))
         if self.viewer.core is not None:
             self.viewer.core.set_annotations_visible(on)
+        self.refresh_eyes()
 
     # ------------------------------------------------------- dimensions by hand
     def set_dimension_tool(self, on: bool) -> None:
@@ -1186,10 +1199,16 @@ class MainWindow(QMainWindow):
         shortcut to the agent."""
         kind, _, name = key.partition(":")
         service = self.controller.service
-        if service is None or kind not in ("dimension", "constraint", "reference", "datum") or _builtin_or_end(key):
+        if service is None or kind not in ("dimension", "constraint", "reference", "datum"):
             return None
         menu = QMenu(self)
         menu.setObjectName("annotationMenu")
+        self._hide_action(menu, key)
+        if _builtin_or_end(key):  # the Origin, a primary plane, a line's end: Hide, nothing else
+            if pos is not None:
+                menu.popup(pos)
+            return menu
+        menu.addSeparator()
         if kind == "datum":
             return self._datum_menu(menu, key, pos)
         if kind == "dimension":
@@ -1215,6 +1234,174 @@ class MainWindow(QMainWindow):
         if pos is not None:
             menu.popup(pos)
         return menu
+
+    # ------------------------------------------------------------------ hide and show
+    def _hidden_marks(self) -> set[str]:
+        """The hidden keys the viewer draws itself (datums, references, dimensions, constraints, joint glyphs)."""
+        return {k for k in self.hidden if not k.startswith(("part:", "section:"))}
+
+    def _hidden_parts(self) -> bool:
+        return any(k.startswith("part:") or k == visibility.PARTS for k in self.hidden)
+
+    def _view_root(self) -> Path | None:
+        service = self.controller.project_service  # the project's, also while a task's sandbox is open
+        return service.root if service is not None else None
+
+    def hide_key(self, key: str) -> str:
+        """What hiding ``key`` hides: a reference line's end or segment, its line (its chain's row)."""
+        if key.startswith("reference:") and "/" in key:
+            key = key.split("/", 1)[0]
+        core = self.viewer.core
+        return (core.annotations.chain_key(key) or key) if core is not None else key
+
+    def hide_label(self, key: str) -> str:
+        """A hidden thing's name as menus say it: "bracket", "pivot", "Top"."""
+        from ..assembly.references import PRIMARY
+
+        kind, _, name = self.hide_key(key).partition(":")
+        if kind == "reference" and name in PRIMARY:
+            return PRIMARY[name]["label"]
+        if kind == "reference" and name == "origin":
+            return "Origin"
+        return name.split("/", 1)[-1] if kind == "datum" else name
+
+    def set_hidden(self, keys: set[str]) -> None:
+        """Hide exactly ``keys`` (``visibility``'s): saved in the project's .gusset/view.json, the viewport and the
+        tree's eyes updated. Never a project change: no undo step, nothing sent to the agent."""
+        keys = set(keys)
+        if keys == self.hidden:
+            return
+        parts = any(k.startswith("part:") or k == visibility.PARTS for k in keys ^ self.hidden)
+        self.hidden = keys
+        visibility.save(self._view_root(), keys)
+        core = self.viewer.core
+        if core is not None:
+            core.set_hidden(self._hidden_marks(), redraw=False)
+            if parts and self.diff is None:
+                self._display()  # the parts left out of the scene, or back in it
+            else:
+                core.redraw()
+            self.viewer._sync_marks()
+            self.viewer.selectionChanged.emit(core.selection())
+        self.refresh_eyes()
+
+    def hide(self, keys) -> None:
+        self.set_hidden(self.hidden | {self.hide_key(k) for k in keys})
+
+    def show_hidden(self, keys) -> None:
+        self.set_hidden(self.hidden - {self.hide_key(k) for k in keys})
+
+    def show_all_hidden(self) -> None:
+        """Everything hidden one at a time comes back (the view-bar pills stay as they are)."""
+        self.set_hidden(set())
+
+    def hidden_count(self) -> int:
+        """How many things in the model are hidden one at a time (the PARTS section's eye counts as one)."""
+        return len(self.hidden & set(self.tree.eye_rows()))
+
+    def isolate(self, name: str) -> None:
+        """Only this part shows: every other part is hidden (Show all hidden brings them back)."""
+        others = {k for k in self.tree.eye_rows() if k.startswith("part:") and k != f"part:{name}"}
+        self.set_hidden((self.hidden - {f"part:{name}", visibility.PARTS}) | others)
+        self.statusBar().showMessage(f"{name} isolated: {len(others)} other part{'s' if len(others) != 1 else ''} "
+                                     "hidden (right-click → Show all hidden)", 8000)
+
+    def toggle_visibility(self, key: str) -> None:
+        """A click on a tree row's eye: hide or show it. A section's eye is its view-bar pill (JOINTS: Joint axes,
+        REFERENCES: Reference, DIMENSIONS and CONSTRAINTS: Dimensions), the big switch: each thing hidden under it
+        stays hidden when it comes back. PARTS has no pill: its eye hides every part the same way."""
+        pills = {"section:joints": self.glyph_button, "section:references": self.references_button,
+                 "section:dimensions": self.annotations_button, "section:constraints": self.annotations_button}
+        if key in pills:
+            pills[key].toggle()
+            return
+        if key in self.hidden:
+            self.show_hidden([key])
+        else:
+            self.hide([key])
+
+    def hide_selection(self) -> None:
+        """H: hide what is selected (the parts of the picked bodies, faces and edges, and the picked datums,
+        references, dimensions, constraints and joint glyphs)."""
+        core = self.viewer.core
+        if core is None:
+            return
+        keys = {f"part:{r['component']}" for r in core.selection()
+                if r.get("topology") not in MARKS and r.get("component")} | set(core.marks)
+        if keys:
+            self.hide(keys)
+            names = ", ".join(sorted(self.hide_label(k) for k in keys))
+            self.statusBar().showMessage(f"Hidden: {names} (right-click → Show all hidden, or the tree's eye)", 6000)
+
+    def _hide_action(self, menu: QMenu, key: str) -> None:
+        act = menu.addAction(action_icon("hide"), f"Hide {self.hide_label(key)}", lambda: self.hide([key]))
+        act.setShortcut(QKeySequence("H"))  # shown in the menu; the viewport and the tree take the key
+        act.setShortcutVisibleInContextMenu(True)
+
+    def scene_menu(self, key: str, pos) -> QMenu | None:
+        """Right-click on a part or a joint's glyph (in the viewport or its tree row): Hide, Isolate (a part), Show all
+        hidden; on nothing: Show all hidden, when something is."""
+        menu = QMenu(self)
+        menu.setObjectName("sceneMenu")
+        kind, _, name = key.partition(":")
+        if kind in ("part", "joint") and name:
+            self._hide_action(menu, key)
+            if kind == "part":
+                menu.addAction(action_icon("isolate"), f"Isolate {name}", lambda: self.isolate(name))
+            menu.addSeparator()
+        n = self.hidden_count()
+        if not n and menu.isEmpty():
+            menu.deleteLater()
+            return None
+        show = menu.addAction(action_icon("show"), f"Show all hidden ({n})", self.show_all_hidden)
+        show.setEnabled(bool(n))
+        if pos is not None:
+            menu.popup(pos)
+        return menu
+
+    def refresh_eyes(self) -> None:
+        """Each tree row's eye: crossed out when hidden, greyed while its view-bar pill (or Reference ▾ kind, or the
+        PARTS eye) hides its whole kind."""
+        if not hasattr(self, "references_button"):  # the view bar is not made yet
+            return
+        refs = {r["name"]: r for r in ((self.assembly or {}).get("annotations") or {}).get("references") or []}
+        pills = {"joint": (self.glyph_button, "Joint axes"), "dimension": (self.annotations_button, "Dimensions"),
+                 "constraint": (self.annotations_button, "Dimensions"),
+                 "datum": (self.references_button, "Reference"), "reference": (self.references_button, "Reference")}
+        sections = {"section:joints": pills["joint"], "section:references": pills["reference"],
+                    "section:dimensions": pills["dimension"], "section:constraints": pills["constraint"]}
+        for key in self.tree.eye_rows():
+            kind, _, name = key.partition(":")
+            if kind == "section":
+                pill, label = sections.get(key, (None, ""))
+                if pill is None:
+                    hidden = key in self.hidden
+                    tip = "Show every part (each keeps its own eye)" if hidden else "Hide every part"
+                else:
+                    hidden = not pill.isChecked()
+                    tip = (f"{label} in the view bar: {'off' if hidden else 'on'}. Click to turn it "
+                           f"{'on' if hidden else 'off'} (each row keeps its own eye)")
+                self.tree.set_eye(key, hidden, False, tip)
+                continue
+            hidden = key in self.hidden
+            off, why = False, ""
+            if kind == "part" and visibility.PARTS in self.hidden:
+                off, why = True, "PARTS is hidden (its eye)"
+            elif kind in pills:
+                pill, label = pills[kind]
+                kind_item = ("primary" if name in BUILTIN else
+                             "datums" if kind == "datum" else
+                             REFERENCE_KIND.get((refs.get(name) or {}).get("kind", ""), "") if kind == "reference"
+                             else "")
+                box = self.reference_kind_actions.get(kind_item)
+                if not pill.isChecked():
+                    off, why = True, f"{label} is off in the view bar"
+                elif box is not None and not box.isChecked():
+                    off, why = True, f"{box.text()} is off in Reference ▾"
+            verb = "Show" if hidden else "Hide"
+            tip = f"{verb} {self.hide_label(key)} in the viewport" + (f" ({why}: it shows when that is on)" if off
+                                                                        else "")
+            self.tree.set_eye(key, hidden, off, tip)
 
     def _datum(self, key: str) -> dict[str, Any] | None:
         """A datum's entry (``datum:<instance>/<name>``): its instance, source part or component, name and kind."""
@@ -1849,6 +2036,9 @@ class MainWindow(QMainWindow):
         if self.diff is not None:
             self.exit_diff()
         self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name} · {service.root}")
+        self.hidden = visibility.load(service.root)
+        if self.viewer.core is not None:
+            self.viewer.core.set_hidden(self._hidden_marks(), redraw=False)
         self.session.project_root = service.root
         self.session.reset()
         self.session.shutdown()  # its process ran in the old project
@@ -1866,6 +2056,7 @@ class MainWindow(QMainWindow):
         self.agent.scratchpads = {"" if a == SCRATCH_MAIN else a for a in (pads.agents() if pads else [])}
         self.agent.current = ""
         self.tree.set_model([], None)
+        self.refresh_eyes()
         self.flat_view.clear()
         self.process_panel.show_item(None)
         self.makers_panel.cache.clear()
@@ -1905,6 +2096,7 @@ class MainWindow(QMainWindow):
         self.loose_shown &= self.loose
         self.assembly = event.get("assembly")
         self.tree.set_model(event["items"], self.assembly)
+        self.refresh_eyes()
         self.components.set_project_components(event["items"])
         self._vendor_state(first=self._first_load)
         self._refresh_history()
@@ -2042,6 +2234,7 @@ class MainWindow(QMainWindow):
             core.set_cosmetics_visible(self.cosmetics_button.isChecked(), redraw=False)
             core.set_annotations_visible(self.annotations_button.isChecked(), redraw=False)
             core.annotations.primary_planes = True  # the app's viewport draws them, for Point, Axis and Plane
+            core.annotations.hidden = self._hidden_marks()
             for kind, act in self.reference_kind_actions.items():
                 core.annotations.reference_kinds[kind] = act.isChecked()
             core.set_references_visible(self.references_button.isChecked(), redraw=False)
@@ -2964,8 +3157,9 @@ class MainWindow(QMainWindow):
     def _display(self, fit: bool | list[str] = False) -> None:
         """Show the build in the viewport in one pass (``fit``: everything, or the named items)."""
         hidden = self.loose - self.loose_shown
+        mine = self.hidden if self.diff is None else set()  # a diff shows every part a task touched
         items = [flat_variant(i, self.items[i.source]) if i.source in self.flat_view else i for i in self.scene_items
-                 if not (i.placement is None and i.name in hidden)]
+                 if not (i.placement is None and i.name in hidden) and not visibility.part_hidden(mine, i.name)]
         asm = self.assembly if (self.assembly or {}).get("ok") else {}
         self.viewer.set_scene(items, joints=asm.get("joints", []), cosmetics=asm.get("cosmetics", []),
                               annotations=asm.get("annotations"), fit=fit)
@@ -3836,6 +4030,8 @@ class MainWindow(QMainWindow):
             mode = "overlay"  # side by side is for one part
         context = (self.diff or {}).get("context", 1.0 - self.diff_bar.context.value() / 100.0)
         self.diff = dict(state, mode=mode, context=context, spec=spec, focus=None)
+        if first and self._hidden_parts():
+            self._display()  # the parts the user hid are back for the diff
         from ..taskdiff import change_items
 
         self.diff_list.set_items(change_items(spec), views=views)
@@ -3924,6 +4120,8 @@ class MainWindow(QMainWindow):
         self.diff_list.hide()
         if core is not None:
             core.set_diff(None, redraw=False)
+            if self._hidden_parts():
+                self._display()  # hidden again, as before the diff
             cam = getattr(self, "_diff_camera", None)
             if cam is not None and not keep_camera:
                 core.view.Camera().Copy(cam)

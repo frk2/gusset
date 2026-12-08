@@ -27,6 +27,7 @@ MARKUP = ("test_markup_ui.py",)
 REBUILD = ("test_rebuild_ui.py",)
 WELD_DIFF = ("test_weld_diff_ui.py",)
 RENDER = ("test_render_view_screen.py",)
+VISIBILITY = ("test_visibility_ui.py",)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -40,7 +41,7 @@ SOURCE_AREAS = (
                 "provenance.py", "data/__init__.py", "verify/")),
     (VIEWPORT + ANNOTATIONS, ("topology.py",)),
     (VIEWPORT + TASKS, ("service.py", "project.py", "history.py")),
-    (VIEWPORT + DIFF + ANNOTATIONS + THREADS, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
+    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
     (VIEWPORT + ASSEMBLY + THREADS + WELD_DIFF, ("app/cosmetics.py", "data/welds.toml")),
     (THREADS, ("threads.py",)),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
@@ -53,8 +54,9 @@ SOURCE_AREAS = (
     (CATALOG + THREADS, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
-    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS, ("app/panels.py",)),
-    (ANNOTATIONS + LINE_CHAIN, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py",
+    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY, ("app/panels.py",)),
+    (VISIBILITY, ("app/visibility.py",)),
+    (ANNOTATIONS + LINE_CHAIN + VISIBILITY, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py",
                                 "app/constrain.py", "app/line_chain.py", "data/annotations.toml")),
     (DFM + MAKERS + PART_IMPORT + THREADS, ("processes/", "makers/")),
     (DFM + MAKERS, ("data/casting.toml", "data/jlccnc.toml", "data/machines.toml", "data/machining.toml",

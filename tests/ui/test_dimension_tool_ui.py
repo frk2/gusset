@@ -121,7 +121,7 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     assert asked == ["dimension:axle_length"]
     qtbot.waitUntil(lambda: isinstance(QApplication.activePopupWidget(), QMenu), timeout=5000)
     popup = QApplication.activePopupWidget()
-    assert popup.objectName() == "annotationMenu" and popup.actions()[0].text().startswith("Edit value")
+    assert popup.objectName() == "annotationMenu" and popup.actions()[2].text().startswith("Edit value")
     capture_window(w, w.viewer, evidence_dir / "dimension-tag-menu.png")
     popup.grab().save(str(evidence_dir / "dimension-tag-menu-popup.png"))
     popup.close()
@@ -138,7 +138,8 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     assert sent == [("Set axle_length to 410 mm: change the model so it holds", "set_dimension",
                      {"name": "axle_length", "value": 410.0})]
     menu = w.annotation_menu("dimension:axle_length", None)
-    assert [a.text() for a in menu.actions()] == ["Edit value…", "Make variable (display only)", "Rename…", "Delete"]
+    assert [a.text() for a in menu.actions()] == ["Hide axle_length", "", "Edit value…", "Make variable (display only)",
+                                                 "Rename…", "Delete"]
 
     # one round face: its axis on hover, its diameter in the bar (driving by default)
     hover = _hover(w, "axle", (0, -6, 150))
@@ -410,7 +411,7 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
     qtbot.keyClick(w.tree, Qt.Key.Key_Delete)
     qtbot.waitUntil(lambda: _gone(w, root, "angle_1"), timeout=60000)
     menu = w.annotation_menu("constraint:perpendicular_1", None)
-    assert [a.text() for a in menu.actions()] == ["Rename…", "Delete"]
+    assert [a.text() for a in menu.actions()] == ["Hide perpendicular_1", "", "Rename…", "Delete"]
     next(a for a in menu.actions() if a.text() == "Delete").trigger()
     qtbot.waitUntil(lambda: _gone(w, root, "perpendicular_1", "constraints"), timeout=60000)
     assert "perpendicular_1" not in _assembly_text(root)

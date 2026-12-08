@@ -261,10 +261,10 @@ def test_two_references_offer_their_constraints(qtbot, tmp_path, evidence_dir, k
     _pair(w, qtbot, "reference:origin", "reference:top", ["coincident"], out / "pair-11-origin-top.png")
     assert "✓" in w.selection_bar.pair_buttons["coincident"].text()
 
-    # neither the Origin nor a line's end is deleted or renamed
+    # neither the Origin nor a line's end is deleted or renamed: their menus only hide them (a line's end, its line)
     w.delete_annotation("reference:origin")
-    assert w.annotation_menu("reference:origin", None) is None
-    assert w.annotation_menu("reference:line_1/end", None) is None
+    assert [a.text() for a in w.annotation_menu("reference:origin", None).actions()] == ["Hide Origin"]
+    assert [a.text() for a in w.annotation_menu("reference:line_1/end", None).actions()] == ["Hide line_1"]
 
     # a third click starts a new pair
     _click_mark(w, qtbot, "reference:point_2")

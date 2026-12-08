@@ -26,6 +26,12 @@ QUICK_STEPS = frozenset({"unit", "geometry", "provenance"})
 # subscription and frozen-build tests keep their existing opt-in behavior.
 PR_TEST_STEPS = frozenset({"unit", "geometry", "dfm", "assembly", "bridge", "catalog", "makers", "stock",
                            "vendors", "render", "agent"})
+# Development mode (AGENTS.md, "Development mode"): a pull request runs lint and its focused UI probes on
+# Linux only, and a push to main checks and builds Linux only. Windows (and macOS, which CI never runs) waits
+# for the PRs listed in docs/platform-test-backlog.md. Tags and manual runs stay full.
+# GUSSET_CI_DEVELOPMENT_MODE=0 or 1 overrides it (the routing tests check both modes).
+DEVELOPMENT_MODE = True
+FOCUSED_PR_STEPS = frozenset({"ui"})
 
 
 class CheckPlan(NamedTuple):
@@ -189,15 +195,37 @@ def event_scope(event: str, payload: dict) -> CheckPlan:
     return CheckPlan(frozenset().union(*(path_scope(path) for path in paths)), {}, {})
 
 
+def development_mode() -> bool:
+    override = os.environ.get("GUSSET_CI_DEVELOPMENT_MODE", "")
+    return DEVELOPMENT_MODE if override == "" else override == "1"
+
+
+def focused_scope(event: str, payload: dict, plan: CheckPlan) -> CheckPlan:
+    """Development mode: drop Windows and every PR step but the focused UI probes."""
+    if event == "pull_request":
+        steps = {runner: wanted & FOCUSED_PR_STEPS for runner, wanted in plan.steps.items()
+                 if runner != WINDOWS_RUNNER}
+        ui = {runner: probes for runner, probes in plan.ui.items()
+              if runner != WINDOWS_RUNNER and "ui" in steps.get(runner, ())}
+        return CheckPlan(plan.jobs - {WINDOWS_RUNNER}, steps, ui)
+    if event == "push" and payload.get("ref") == "refs/heads/main":
+        return plan._replace(jobs=plan.jobs - {WINDOWS_RUNNER} - WINDOWS)
+    return plan  # tags, manual and release runs check every platform
+
+
 def main() -> None:
     event = os.environ["GITHUB_EVENT_NAME"]
     try:
         payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         print("GitHub event payload unreadable. Checking all platforms for this event.")
-        scope, steps, ui = fallback_scope(event)
+        payload = {}
+        plan = fallback_scope(event)
     else:
-        scope, steps, ui = event_scope(event, payload)
+        plan = event_scope(event, payload)
+    if development_mode():
+        plan = focused_scope(event, payload, plan)
+    scope, steps, ui = plan
     outputs = "".join(f"{job}={str(job in scope).lower()}\n" for job in sorted(LINT | INSTALLERS | BUILD_WHEEL))
     matrix = [{"os": runner, "pr_steps": ",".join(sorted(steps.get(runner, ()))),
                "pr_ui": ",".join(sorted(ui.get(runner, ())))}

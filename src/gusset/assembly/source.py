@@ -481,10 +481,17 @@ def dimension_code(name: str, refs: list[dict[str, Any]], kind: str | None = Non
     return f"{VAR}.dimension({', '.join(args)})"
 
 
-def constraint_code(name: str, kind: str, a: dict[str, Any], b: dict[str, Any], tol: float | None = None) -> str:
+def constraint_code(name: str, kind: str, a: dict[str, Any], b: dict[str, Any], tol: float | None = None,
+                    about: dict[str, Any] | None = None) -> str:
+    """``ASSEMBLY.constrain("name", "kind", a, b)``; a symmetric one with ``about=`` (its mirror)."""
     if kind not in CONSTRAINT_KINDS:
         raise SourceError(f"a constraint's kind is one of {', '.join(CONSTRAINT_KINDS)}, got {kind!r}")
+    if (kind == "symmetric") != (about is not None):
+        raise SourceError("symmetric needs about, the plane, axis or line the two mirror about" if about is None
+                          else "about is for a symmetric constraint")
     args = [q(name), q(kind), ref_code(a), ref_code(b)]
+    if about is not None:
+        args.append(f"about={ref_code(about)}")
     if tol is not None:
         args.append(f"tol={num(tol)}")
     return f"{VAR}.constrain({', '.join(args)})"

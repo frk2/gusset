@@ -73,7 +73,7 @@ AT_WORDS = ("start", "mid", "end", "center")
 JOIN_KINDS = ("fastened", "clamped", "welded", "pressed")
 # what ASSEMBLY.dimension measures and ASSEMBLY.constrain holds (assembly/annotations.py measures them)
 DIMENSION_KINDS = ("distance", "angle", "diameter", "radius", "length")
-CONSTRAINT_KINDS = ("parallel", "perpendicular", "coaxial", "coincident", "midpoint", "equal")
+CONSTRAINT_KINDS = ("parallel", "perpendicular", "coaxial", "coincident", "midpoint", "equal", "symmetric")
 
 
 class AssemblyError(ValueError):
@@ -460,8 +460,9 @@ class Dimension:
 class Constraint:
     """A relation two refs must keep: ``parallel``, ``perpendicular``, ``coaxial`` (two axes on one line),
     ``coincident`` (a point on a point, axis or plane; two planes in one), ``midpoint`` (a point at a reference
-    line's middle) or ``equal`` (two reference lines of one length). Checked on every solve within ``tol``
-    (mm and degrees; default from data/annotations.toml), ``assembly.constraint``."""
+    line's middle), ``equal`` (two reference lines of one length) or ``symmetric`` (``a`` and ``b`` mirror images
+    ``about`` a plane, axis or line). Checked on every solve within ``tol`` (mm and degrees; default from
+    data/annotations.toml), ``assembly.constraint``."""
 
     name: str
     kind: str
@@ -470,9 +471,17 @@ class Constraint:
     tol: float | None = None
     error: str | None = None
     line: int | None = None
+    about: Any = None  # symmetric: the plane, axis or line a and b mirror about
+
+    @property
+    def refs(self) -> tuple[Any, ...]:
+        """Its two refs, and the mirror of a symmetric one."""
+        return (self.a, self.b) if self.about is None else (self.a, self.b, self.about)
 
     def to_dict(self) -> dict[str, Any]:
         out = {"name": self.name, "kind": self.kind, "a": _side(self.a), "b": _side(self.b), "line": self.line}
+        if self.about is not None:
+            out["about"] = _side(self.about)
         for key in ("tol", "error"):
             if getattr(self, key) is not None:
                 out[key] = getattr(self, key)
@@ -680,9 +689,11 @@ class Assembly:
         self.dimensions[name] = dim
         return dim
 
-    def constrain(self, name: str, kind: str, a: Any, b: Any, *, tol: float | None = None) -> Constraint:
+    def constrain(self, name: str, kind: str, a: Any, b: Any, *, about: Any = None,
+                  tol: float | None = None) -> Constraint:
         """A relation the design keeps, drawn as a symbol between ``a`` and ``b``: ``parallel``, ``perpendicular``,
-        ``coaxial``, ``coincident``, ``midpoint`` or ``equal``. Checked on every solve (``tol``: mm and degrees)."""
+        ``coaxial``, ``coincident``, ``midpoint``, ``equal``, or ``symmetric`` ``about`` a plane, axis or line.
+        Checked on every solve (``tol``: mm and degrees)."""
         self._check_name(name, "constraint")
         self._free(name, "constraint")
         if kind not in CONSTRAINT_KINDS:
@@ -690,8 +701,12 @@ class Assembly:
                                 f"got {kind!r}")
         if tol is not None and not (_num(tol) and tol >= 0):
             raise AssemblyError(f"constrain({name!r}): tol must be a number >= 0, got {tol!r}")
-        con = Constraint(name, kind, a, b, None if tol is None else float(tol), line=_caller_line())
-        con.error = _refs_error(f"constraint {name!r}", (a, b))
+        if (kind == "symmetric") != (about is not None):
+            raise AssemblyError(f"constrain({name!r}): " + ("symmetric needs about=, the plane, axis or line the two "
+                                                            "mirror about" if about is None else
+                                                            "about= is for a symmetric constraint"))
+        con = Constraint(name, kind, a, b, None if tol is None else float(tol), line=_caller_line(), about=about)
+        con.error = _refs_error(f"constraint {name!r}", con.refs)
         self.constraints[name] = con
         return con
 

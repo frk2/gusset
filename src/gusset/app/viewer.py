@@ -337,6 +337,7 @@ class ViewerCore:
         # "constraint:<name>" or "joint:<name>"), and the one under the cursor. The viewer finds them on the screen
         # (``mark_at``), before any part: they are drawn over the parts.
         self.marks: list[str] = []
+        self.mirror_pick = False  # the pair's Symmetric…: a plain click on a plane, axis or line adds it as the third
         self.mark_hover: str | None = None
         # Show me (``show_me``): the measured dimensions it draws, and the presentations it faded with what they were
         self.show_me_marks = Annotations(self.context, scale)
@@ -1325,11 +1326,23 @@ class ViewerCore:
         """Whether a plain click on ``key`` adds it to the selection as the second of a pair to constrain: it is
         reference geometry (a reference, a line's end, a primary plane, the Origin, a part's datum) and so is the one
         thing selected now (decided with Faraz on 2026-12-07, Scratchpad mockup "Constrain two references", Q1). A
-        third click starts a new pair; Ctrl still adds or takes away."""
-        if not is_geometry(key) or len(self.marks) != 1 or key in self.marks or not is_geometry(self.marks[0]):
+        third click starts a new pair; Ctrl still adds or takes away. After the pair's Symmetric… (``mirror_pick``) a
+        plane, axis or line is the third: the mirror (Scratchpad mockup "Symmetric constraint", Q2 A)."""
+        if self.mirror_pick and len(self.marks) == 2 and is_geometry(key) and key not in self.marks and all(
+                is_geometry(k) for k in self.marks):
+            if not self.can_mirror(key):
+                return False
+        elif not is_geometry(key) or len(self.marks) != 1 or key in self.marks or not is_geometry(self.marks[0]):
             return False
         self.context.InitSelected()
         return not self.context.MoreSelected()
+
+    def can_mirror(self, key: str) -> bool:
+        """Whether a mark is reference geometry two others can be symmetric about: a plane, an axis or a line."""
+        if not is_geometry(key):
+            return False
+        ref = self.mark_ref(key)
+        return ref is not None and ref.get("kind") in ("plane", "axis", "line")
 
     def select_mark(self, key: str, toggle: bool = False) -> None:
         """Select a datum, reference, dimension, constraint or joint: alone (the bodies' selection goes), or with
@@ -1934,6 +1947,11 @@ class ViewerCore:
             self.redraw()
             return
         key = self.mark_at(x, y)
+        if self.mirror_pick:  # Symmetric…: only what the two can mirror about lights up, never a part
+            key = key if key and key not in self.marks and self.can_mirror(key) else None
+            if self.set_mark_hover(key):
+                self.redraw()
+            return
         changed = self.set_mark_hover(key)
         if key is not None:  # over a datum, dimension or joint glyph: the part behind it does not light up
             if changed:

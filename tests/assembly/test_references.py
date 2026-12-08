@@ -174,6 +174,101 @@ def test_midpoint_and_equal_place_lines_and_points():
     assert "constraint:bad" in out["errors"] and "two reference lines" in out["errors"]["constraint:bad"]
 
 
+def test_symmetric_mirrors_two_references_about_a_plane_or_axis():
+    """Two points, two lines, two axes, two planes mirrored about a plane, an axis or a line (decided with Faraz on
+    2026-12-08, Scratchpad mockup "Symmetric constraint", Q1 A)."""
+    asm = model.Assembly("t")
+    asm.point("p", "top", near=(-30, 12))
+    asm.point("q", "top", near=(25, 5))
+    asm.constrain("sym", "symmetric", model.reference("p"), model.reference("q"), about=model.reference("right"))
+    out, refs = _solve(asm)
+    assert not out["conflicts"] and not out["errors"]
+    p, q = refs["p"]["origin"], refs["q"]["origin"]
+    assert q == pytest.approx([-p[0], p[1], 0], abs=1e-6)
+    assert refs["q"]["driven_by"] == ["sym"]
+    # fixing p fixes q
+    asm.dimension("px", model.reference("p"), model.reference("right"), value=40)
+    asm.dimension("py", model.reference("p"), model.reference("front"), value=10)
+    out, refs = _solve(asm)
+    assert refs["q"]["free"] == 0 and refs["q"]["origin"] == pytest.approx([40, 10, 0], abs=1e-6)
+    assert refs["p"]["origin"] == pytest.approx([-40, 10, 0], abs=1e-6)
+
+    # two lines about a reference axis lying in the Top plane: each end mirrors an end (the nearer way round)
+    asm = model.Assembly("t")
+    asm.axis("c", "top", near=(0, 0), along="y")
+    asm.line("l", "top", near=((-50, 0), (-10, 30)))
+    asm.line("r", "top", near=((12, 28), (45, 2)))
+    asm.constrain("sym", "symmetric", model.reference("l"), model.reference("r"), about=model.reference("c"))
+    out, refs = _solve(asm)
+    assert not out["conflicts"] and not out["errors"]
+    (l0, l1), (r0, r1) = refs["l"]["ends"], refs["r"]["ends"]
+    ax = refs["c"]
+    def mirror(pt):  # a half turn about the axis
+        o, d = ax["origin"], ax["z"]
+        t = sum((pt[i] - o[i]) * d[i] for i in range(3))
+        return [2 * (o[i] + t * d[i]) - pt[i] for i in range(3)]
+    got, want = sorted([r0, r1]), sorted([mirror(l0), mirror(l1)])
+    assert got[0] + got[1] == pytest.approx(want[0] + want[1], abs=1e-6)
+
+    # two planes about a third: a floating plane between two fixed ones lands in the middle
+    asm = model.Assembly("t")
+    asm.plane("a", "front", near=10)
+    asm.plane("b", "front", near=50)
+    asm.plane("mid", "front", near=20)
+    asm.dimension("a_at", model.reference("a"), model.reference("front"), value=10)
+    asm.dimension("b_at", model.reference("b"), model.reference("front"), value=50)
+    asm.constrain("sym", "symmetric", model.reference("a"), model.reference("b"), about=model.reference("mid"))
+    out, refs = _solve(asm)
+    assert not out["conflicts"] and refs["mid"]["origin"] == pytest.approx([0, -30, 0], abs=1e-6)
+    assert refs["mid"]["free"] == 0
+
+    # two axes square to Top, about the Front plane
+    asm = model.Assembly("t")
+    asm.axis("u", "top", near=(10, 20))
+    asm.axis("v", "top", near=(14, -15))
+    asm.constrain("sym", "symmetric", model.reference("u"), model.reference("v"), about=model.reference("front"))
+    out, refs = _solve(asm)
+    u, v = refs["u"]["origin"], refs["v"]["origin"]
+    assert not out["conflicts"] and v[:2] == pytest.approx([u[0], -u[1]], abs=1e-6)
+
+    # a point and a plane cannot be symmetric; nor two points about a point; about= only with symmetric
+    asm.point("pt", "top", near=(1, 1))
+    asm.constrain("bad", "symmetric", model.reference("pt"), model.reference("top"), about=model.reference("u"))
+    asm.constrain("bad2", "symmetric", model.reference("pt"), model.reference("origin"),
+                  about=model.reference("origin"))
+    out, _ = _solve(asm)
+    assert "two of one kind" in out["errors"]["constraint:bad"]
+    assert "about a plane, axis or line" in out["errors"]["constraint:bad2"]
+    with pytest.raises(model.AssemblyError, match="needs about"):
+        asm.constrain("x", "symmetric", model.reference("u"), model.reference("v"))
+    with pytest.raises(model.AssemblyError, match="about= is for a symmetric"):
+        asm.constrain("y", "parallel", model.reference("u"), model.reference("v"), about=model.reference("top"))
+
+
+def test_symmetric_in_assembly_py_and_its_badge():
+    def ref(n):
+        return {"kind": "reference", "name": n}
+
+    code = src.constraint_code("symmetric_1", "symmetric", ref("p"), ref("q"), about=ref("right"))
+    assert code == ('ASSEMBLY.constrain("symmetric_1", "symmetric", reference("p"), reference("q"), '
+                    'about=reference("right"))')
+    with pytest.raises(src.SourceError, match="needs about"):
+        src.constraint_code("s", "symmetric", ref("p"), ref("q"))
+    # the kernel's check: measured off, then holding, with the badge's place on the mirror
+    from gusset.assembly.annotations import measure
+
+    asm = model.Assembly("t")
+    asm.point("p", "top", near=(-30, 12))
+    asm.point("q", "top", near=(25, 5))
+    asm.constrain("symmetric_1", "symmetric", model.reference("p"), model.reference("q"),
+                  about=model.reference("right"))
+    ann, findings = measure(asm, {}, {})
+    c = ann["constraints"][0]
+    assert c["status"] == "ok" and c["symbol"] == "⇋" and c["about"] == "Right plane"
+    assert c["mirror"][1][0] == pytest.approx(0, abs=1e-6)  # on the Right plane
+    assert asm.constraints["symmetric_1"].to_dict()["about"]["name"] == "right"
+
+
 @pytest.mark.parametrize("a, b, offered", [
     (("point", "top", (5, 5)), "origin", ["coincident:Coincident"]),
     (("point", "top", (5, 5)), "top", ["coincident:On plane"]),
@@ -353,6 +448,20 @@ def test_tools_place_references(service, swingarm):
     assert "pivot_top" in {x["name"] for x in service.assembly["annotations"]["dimensions"]}
     service.undo()
     assert "ground" in {r["name"] for r in service.assembly["annotations"]["references"]}
+
+    # symmetric: two points about the axis, its mirror given as about=; it follows a rename and goes with the axis
+    service.add_reference("p1", "point", "front", near=[10, 30])
+    service.add_reference("p2", "point", "front", near=[25, -20])
+    c = service.add_constraint("symmetric_1", "symmetric", "ref:p1", "ref:p2", about="ref:centre")["constraint"]
+    assert c["status"] == "ok" and c["about"] == "centre"
+    text = (swingarm / "assembly.py").read_text(encoding="utf-8")
+    assert ('ASSEMBLY.constrain("symmetric_1", "symmetric", reference("p1"), reference("p2"), '
+            'about=reference("centre"))') in text
+    with pytest.raises(ServiceError, match="needs about"):
+        service.add_constraint("bad", "symmetric", "ref:p1", "ref:p2")
+    service.rename_annotation("centre", "mid")
+    assert 'about=reference("mid")' in (swingarm / "assembly.py").read_text(encoding="utf-8")
+    assert set(service.remove("mid")["changed"]) == {"mid", "symmetric_1"}
 
 
 def test_task_diff_lists_references():

@@ -58,7 +58,7 @@ from PySide6.QtWidgets import (
 from .. import topology
 from ..assembly import pose
 from ..assembly.frames import FrameError, ref_frame
-from ..assembly.measure import SYMBOLS, Simple, pair_offer, what_fits
+from ..assembly.measure import SYMBOLS, Simple, pair_offer, symmetric_pair, what_fits
 from ..geometry import indexed_map
 from .annotations import COLORS, _color, _compound, _pnt, label_font
 from .theme import ACCENT, ACCENT_TINT, MUTE, ON_ACCENT
@@ -219,6 +219,8 @@ def offer(picks: list[dict[str, Any]], tol: dict[str, float]) -> dict[str, Any]:
         # a reference the solver moves: every constraint of the pair, as the selection bar offers them
         out["options"] = pair_offer(a, b, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"],
                                     True)["constraints"]
+    if symmetric_pair(a, b):  # Symmetric…: a third pick, the plane, axis or line they mirror about
+        out["symmetric"] = {"kind": "symmetric", "label": "Symmetric…", "symbol": SYMBOLS["symmetric"]}
     return out
 
 
@@ -245,6 +247,7 @@ class Snapper:
         self.hover: dict[str, Any] | None = None
         self.hover_at: tuple[int, int] | None = None  # where the hover was found (physical pixels)
         self.picks: list[dict[str, Any]] = []
+        self.mirror = False  # Symmetric…: the next pick is a third, the mirror
         self.preview: dict[str, Any] | None = None  # {"points": [pa, pb], "text"}
         self._maps: dict[int, tuple[Any, dict[str, Any]]] = {}  # id(shape) -> (shape, its maps): hover is per move
 
@@ -388,7 +391,13 @@ class Snapper:
         return self.hover if math.dist(self.hover_at, (x, y)) <= slop else None
 
     def pick(self, target: dict[str, Any]) -> list[dict[str, Any]]:
-        """Add a pick: a third pick starts over with it."""
+        """Add a pick: a third pick starts over with it, except after Symmetric… (``mirror``): then it is the
+        mirror."""
+        if self.mirror and len(self.picks) == 2:
+            if not any(_same(p, target) for p in self.picks):
+                self.picks.append(target)
+                self.mirror = False
+            return list(self.picks)
         if len(self.picks) >= 2:
             self.picks = []
         if self.picks and _same(self.picks[0], target):
@@ -397,7 +406,7 @@ class Snapper:
         return list(self.picks)
 
     def clear(self) -> None:
-        self.hover, self.hover_at, self.picks, self.preview = None, None, [], None
+        self.hover, self.hover_at, self.picks, self.preview, self.mirror = None, None, [], None, False
         self.draw()
 
     def draw(self) -> None:
@@ -517,6 +526,7 @@ class DimensionBar(QFrame):
 
     addDimension = Signal(dict)  # {"name", "kind", "a", "b", "value", "tol"} (value None: variable)
     addConstraint = Signal(str, str)  # kind, name
+    symmetricRequested = Signal()  # Symmetric…: the next pick is the mirror
     dismissed = Signal()
 
     def __init__(self, parent: QWidget | None = None):
@@ -639,9 +649,28 @@ class DimensionBar(QFrame):
             chip.clicked.connect(lambda _=False, k=kind: self.addConstraint.emit(k, next_name(k, self.used)))
             self.chips.addWidget(chip)
             self.chip_buttons[kind] = chip
+        sym = offer.get("symmetric")
+        if sym and len(picks) == 2:
+            chip = QToolButton(text=f"{sym['symbol']} {sym['label']}")
+            chip.setObjectName("constraint_symmetric")
+            chip.setToolTip("Symmetric: then pick the plane, axis or line the two mirror about (it is added at once)")
+            chip.clicked.connect(self.symmetricRequested)
+            self.chips.addWidget(chip)
+            self.chip_buttons["symmetric"] = chip
         self.chips_box.setVisible(bool(self.chip_buttons))
         self._sync()
         self.show()
+
+    def show_mirror_prompt(self) -> None:
+        """Symmetric… clicked: the bar asks for the third pick, the mirror."""
+        what = " ↔ ".join(f"<b>{describe(p)}</b>" for p in self.picks)
+        for w in (self.driving, self.variable, self.value, self.tol, self.name, self.add, *self.field_labels):
+            w.setVisible(False)
+        for kind, b in self.chip_buttons.items():
+            b.setVisible(kind == "symmetric")
+            b.setEnabled(kind != "symmetric")
+        self.label.setText(f"{what}: <b>{SYMBOLS['symmetric']} Symmetric</b> about: pick a plane, axis or line "
+                           f'<span style="color:{MUTE}">(Esc cancels)</span>')
 
     def _sync(self) -> None:
         driving = self.driving.isChecked()

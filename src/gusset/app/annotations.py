@@ -12,7 +12,7 @@
   extension lines, a dimension line with an arrow at each end and a tag with its value over its name: a distance
   beside the components it measures, a diameter across its circle, an angle as an arc. A target that holds shows
   its tolerance; one that does not turns red and shows the target.
-* A **constraint** (``ASSEMBLY.constrain``) is a tag with its symbol (∥ ⊥ ◎ ≡) and name, with dotted leaders to
+* A **constraint** (``ASSEMBLY.constrain``) is a tag with its symbol (∥ ⊥ ◎ ≡ ⇋) and name, with dotted leaders to
   the two things it relates: green while it holds, red when it does not.
 * An **anchor** (⚓) tags each component held at a position rather than by a joint: the grounded one (``⚓ name ·
   grounded``) and any the user allowed to be fixed (``ASSEMBLY.add(..., fixed=True)``, ``⚓ name · fixed``), over the
@@ -739,7 +739,9 @@ class Annotations:
         insts = {x[0] for x in c.get("anchors") or []}
         span = _sub(b, a)
         u = self._offset_dir(a, b, {}, insts) if _len(span) > 1e-6 else [0.0, 0.0, 1.0]
-        badge = self._spot(_add(mid, _mul(u, 0.12 * size)), u, size)
+        on = self._anchor(c["mirror"]) if c.get("mirror") else None
+        # a symmetric one sits on its mirror, between the two it mirrors; the others beside their two refs
+        badge = self._spot(on if on is not None else _add(mid, _mul(u, 0.12 * size)), u, size)
         edges = [_segment(badge, p) for p in (a, b) if _len(_sub(badge, p)) > 1e-6]
         if edges:
             self._lines(edges, color, 1.0, Aspect_TOL_DOT)

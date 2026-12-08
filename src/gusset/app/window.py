@@ -235,6 +235,7 @@ class MainWindow(QMainWindow):
         self.resize(1480, 900)
         self.controller = controller or AppController(self)
         self.pair: dict[str, Any] | None = None  # two references selected: what the selection bar relates (constrain.py)
+        self.symmetric_pending = False  # the pair's Symmetric…: the next click on a plane, axis or line adds it
         # the main agent (the dispatcher): its process stays between turns while agents are kept ready
         self.session = AgentSession(self, keep_alive=app_settings().value(SETTING_READY, True, type=bool))
         self._spare: AgentSession | None = None  # a task agent started ahead of the next new task
@@ -400,6 +401,7 @@ class MainWindow(QMainWindow):
         self.mate_bar.mateRequested.connect(self.mate)
         self.dimension_bar.addDimension.connect(self.add_dimension)
         self.dimension_bar.addConstraint.connect(self.add_constraint)
+        self.dimension_bar.symmetricRequested.connect(self.start_symmetric_pick)
         self.dimension_bar.dismissed.connect(lambda: self.act_dimension.setChecked(False))
         self.measure_bar.dismissed.connect(lambda: self.act_measure.setChecked(False))
         self.viewer.dimensionPicked.connect(self._on_dimension_pick)
@@ -426,6 +428,7 @@ class MainWindow(QMainWindow):
         self.selection_bar.mateRequested.connect(lambda: self.mate(self.mate_bar.combo.currentData()))
         self.selection_bar.askRequested.connect(lambda: self.agent.input.setFocus())
         self.selection_bar.constrainRequested.connect(self.constrain_pair)
+        self.selection_bar.symmetricRequested.connect(self.start_symmetric)
         self.selection_bar.dimensionRequested.connect(self.dimension_pair)
         c.bridgeProposed.connect(self._on_bridge_proposed)
         c.bridgeApplied.connect(self._on_bridge_applied)
@@ -831,6 +834,9 @@ class MainWindow(QMainWindow):
                                          "components", 8000)
             return
         picks = list(core.snapper.picks)
+        if len(picks) == 3:  # Symmetric…'s third pick: the mirror
+            self._add_symmetric_picks(picks)
+            return
         tol = tolerances()
         what = offer(picks, tol)
         dim = what.get("dimension") or {}
@@ -920,27 +926,99 @@ class MainWindow(QMainWindow):
         self.controller.run_async(service.add_constraint, name, kind, a, b, busy="Adding the constraint…",
                                   on_done=done)
 
+    def start_symmetric_pick(self) -> None:
+        """The Dimension bar's Symmetric…: the next pick is the plane, axis or line the two picks mirror about."""
+        core = self.viewer.core
+        if core is None or len(core.snapper.picks) != 2:
+            return
+        core.snapper.mirror = True
+        core.snapper.preview = None
+        core.snapper.draw()
+        core.redraw()
+        self.dimension_bar.show_mirror_prompt()
+
+    def _add_symmetric_picks(self, picks: list[dict[str, Any]]) -> None:
+        """Two picks and their mirror: the symmetric constraint straight into assembly.py (one undoable step). A
+        third pick that is no plane, axis or line is dropped and the bar asks again."""
+        from ..assembly.references import BUILTIN
+        from .constrain import symmetric_offer
+        from .dimension_tool import element, next_name, ref_of
+
+        core = self.viewer.core
+        service = self.controller.service
+        els = [element(p) for p in picks]
+        movable = any(p["topology"] == "reference" and p.get("name") not in BUILTIN for p in picks)
+        got = symmetric_offer(*els, movable)
+        if got is None or service is None:
+            core.snapper.picks = picks[:2]
+            core.snapper.mirror = True
+            core.snapper.draw()
+            core.redraw()
+            self.dimension_bar.show_mirror_prompt()
+            why = ("pick a plane, axis or line to mirror about" if els[2].kind not in ("plane", "axis")
+                   else "they are not symmetric about it, and none of them can move")
+            self.statusBar().showMessage(f"Symmetric: {why}", 8000)
+            return
+        name = next_name("symmetric", self._annotation_names())
+        a, b, about = (ref_of(p) for p in picks)
+
+        def done(out: dict[str, Any]) -> None:
+            self.show_annotations("the new constraint")
+            self.statusBar().showMessage(f"Added constraint {name}: symmetric (Undo, Ctrl+Z, takes it back)", 8000)
+            self.clear_dimension_picks()
+
+        self.controller.run_async(service.add_constraint, name, "symmetric", a, b, about=about,
+                                  busy="Adding the constraint…", on_done=done)
+
     def constrain_pair(self, kind: str, name: str) -> None:
-        """A constraint from the selection bar between the two selected references: straight into assembly.py, one
-        undoable step and no agent (the Dimension tool's way); the solver moves the reference so it holds, and one
-        that over-defines it is refused and undone."""
+        """A constraint from the selection bar between the two selected references (a symmetric one: the two and
+        their mirror, three selected): straight into assembly.py, one undoable step and no agent (the Dimension tool's
+        way); the solver moves the reference so it holds, and one that over-defines it is refused and undone."""
         service = self.controller.service
         pair = self.pair
-        if service is None or not pair or len(pair["refs"]) != 2:
+        if service is None or not pair or len(pair["refs"]) != (3 if kind == "symmetric" else 2):
             return
-        a, b = pair["refs"]
+        a, b = pair["refs"][:2]
+        about = pair["refs"][2] if kind == "symmetric" else None
         label = next((c["label"] for c in (pair.get("offer") or {}).get("constraints") or [] if c["kind"] == kind),
                      kind)
         keep = [r["id"] for r in self.selection_bar.refs]
+        what = f" about {pair['names'][2]}" if about is not None else ""
 
         def done(out: dict[str, Any]) -> None:
             self.show_annotations("the new constraint")
             self.statusBar().showMessage(f"Added constraint {name}: {pair['names'][0]} {label.lower()} "
-                                         f"{pair['names'][1]} (Undo, Ctrl+Z, takes it back)", 8000)
+                                         f"{pair['names'][1]}{what} (Undo, Ctrl+Z, takes it back)", 8000)
             self._reselect(keep)
 
-        self.controller.run_async(service.add_constraint, name, kind, a, b, busy="Adding the constraint…",
-                                  on_done=done)
+        self.controller.run_async(service.add_constraint, name, kind, a, b, about=about,
+                                  busy="Adding the constraint…", on_done=done)
+
+    def start_symmetric(self) -> None:
+        """The pair's Symmetric…: the next click on a plane, axis or line (a primary plane, a reference, a part's
+        datum) is the mirror, and the constraint is added at once (Scratchpad mockup "Symmetric constraint", Q2 A).
+        Esc, or a click on anything else, cancels."""
+        core = self.viewer.core
+        if core is None or not self.pair or len(self.pair["refs"]) != 2:
+            return
+        self.symmetric_pending = True
+        core.mirror_pick = True
+        core.set_mark_hover(None)
+        core.context.MoveTo(-10000, -10000, core.view, False)
+        core.redraw()
+        self.selection_bar.show_mirror_prompt()
+
+    def _add_symmetric(self, got: dict[str, Any]) -> None:
+        from .bridge_panels import _next_name
+
+        if got["existing"].get("symmetric"):
+            self.statusBar().showMessage(f"{got['existing']['symmetric']} already holds them symmetric about "
+                                         f"{got['names'][2]}", 8000)
+        elif not (got.get("offer") or {}).get("constraints"):
+            self.statusBar().showMessage(f"{got['names'][0]} and {got['names'][1]} are not symmetric about "
+                                         f"{got['names'][2]}, and none of them can move", 8000)
+        else:
+            self.constrain_pair("symmetric", _next_name("symmetric", self._annotation_names()))
 
     def dimension_pair(self, spec: dict[str, Any]) -> None:
         """A driving distance or angle from the selection bar between the two selected references: the value places
@@ -1667,7 +1745,7 @@ class MainWindow(QMainWindow):
         keep = [r for r in sel if kept(r)]
         if len(keep) != len(sel):
             self.controller.set_selection(keep)
-        if self.pair is not None and core is not None:  # two references selected: the bar shows the new solve
+        if self.pair is not None and core is not None and not self.symmetric_pending:  # the bar shows the new solve
             self._update_selection_bar(core.selection())
         if self.mate_bar.isVisible() and any(r.get("component") not in names for r in self.mate_bar.refs):
             self.mate_bar.hide()
@@ -1776,22 +1854,31 @@ class MainWindow(QMainWindow):
         """'N selected · Bridge · Mate · Ask…' while something is selected; Bridge needs two or more
         components of the assembly (bodies, or faces or edges of them)."""
         self.pair = None
+        pending, self.symmetric_pending = self.symmetric_pending, False
+        core = self.viewer.core
+        if core is not None:
+            core.mirror_pick = False
         if not refs:
             self.selection_row.hide()
             self.selection_bar.hide()
             return
         from .constrain import is_pair, offer
 
-        core = self.viewer.core
-        if is_pair(refs) and core is not None:  # reference geometry: what relates two of them
+        if is_pair(refs) and core is not None:  # reference geometry: what relates two of them (or three: symmetric)
             ann = (self.assembly or {}).get("annotations") or {}
             got = offer(core, refs, ann)
             if got is not None:
                 self.pair = got
-                self.selection_bar.show_pair(refs, got["names"], got["offer"], got["existing"],
+                shown = got.get("ordered") or refs
+                self.selection_bar.show_pair(shown, got["names"], got["offer"], got["existing"],
                                              self._annotation_names())
                 self.selection_row.show()
+                if pending and len(refs) == 3:  # Symmetric…'s mirror clicked: add it at once
+                    self._add_symmetric(got)
                 return
+            if pending and len(refs) == 3:
+                self.statusBar().showMessage("Not symmetric: nothing of the three can move, and they are not "
+                                             "symmetric now", 8000)
         # a dimension, constraint, reference or joint is no component: Bridge and Mock take only the components'
         comps = {r["component"] for r in refs if r.get("component")}
         asm_ok = bool(self.assembly and self.assembly.get("ok"))

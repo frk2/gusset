@@ -45,6 +45,8 @@ from .measure import (
     distance,
     ends_of,
     relation,
+    symmetric_residual,
+    symmetry,
 )
 from .measure import MeasureError as _Fail
 from .model import Assembly, Constraint, Dimension, Ref
@@ -211,6 +213,8 @@ def _residual(kind: str, refs: tuple[Any, ...], fixed: dict[int, Any], asm: Asse
 
     def residual(frames):
         e = els(frames)
+        if constraint and kind == "symmetric":
+            return symmetric_residual(e[0], e[1], e[2])
         if constraint:
             exact = _held(kind, e[0], e[1])
             if exact is not None:
@@ -286,7 +290,7 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
     items += [(c.line or 0, "constraint", c) for c in asm.constraints.values()]
     equations = []
     for _line, what, item in sorted(items, key=lambda t: t[0]):
-        refs = tuple(item.refs) if what == "dimension" else (item.a, item.b)
+        refs = tuple(item.refs)
         if item.error or (what == "dimension" and (item.value is None or item.kind in ("diameter", "radius"))):
             continue
         names = tuple(sorted({n for n in (_floating(r, asm) for r in refs) if n}))
@@ -415,6 +419,8 @@ def measure_dimension(dim: Dimension, sources, asm, placements, tol: dict[str, f
 def check_constraint(con: Constraint, sources, asm, placements, tol: dict[str, float]) -> dict[str, Any]:
     out: dict[str, Any] = {"name": con.name, "kind": con.kind, "line": con.line, "symbol": SYMBOLS[con.kind],
                            "refs": [r.label() if isinstance(r, Ref) else str(r) for r in (con.a, con.b)]}
+    if con.about is not None:
+        out["about"] = con.about.label() if isinstance(con.about, Ref) else str(con.about)
     tol_mm = con.tol if con.tol is not None else tol["constraint_distance"]
     tol_deg = con.tol if con.tol is not None else tol["constraint_angle"]
     out["tol"] = {"mm": tol_mm, "deg": tol_deg}
@@ -425,7 +431,16 @@ def check_constraint(con: Constraint, sources, asm, placements, tol: dict[str, f
         a = element(con.a, sources, asm, placements)
         b = element(con.b, sources, asm, placements)
         out["anchors"] = [a.anchor(a.p), b.anchor(b.p)]
-        deg, mm, anchors = relation(con.kind, a, b, tol["parallel"])
+        if con.kind == "symmetric":
+            m = element(con.about, sources, asm, placements)
+            deg, mm, anchors = symmetry(a, b, m)
+            # where the badge goes: on the mirror, between the two (the foot of their middle on it)
+            mid = _mul(_add(anchors[0], anchors[1]), 0.5)
+            on = (_sub(mid, _mul(m.d, _dot(_sub(mid, m.p), m.d))) if m.kind == "plane"
+                  else _add(m.p, _mul(m.d, _dot(_sub(mid, m.p), m.d))))
+            out["mirror"] = m.anchor(on)
+        else:
+            deg, mm, anchors = relation(con.kind, a, b, tol["parallel"])
         if anchors is not None:
             out["anchors"] = [a.anchor(anchors[0]), b.anchor(anchors[1])]
     except _Fail as exc:
@@ -493,7 +508,8 @@ def measure(asm: Assembly, sources: dict[str, Any],
             findings.append(_finding("error", c["error"], constraint=c["name"], components=comps))
         elif c["status"] == "off":
             findings.append(_finding(
-                "error", f"constraint {c['name']!r}: {c['refs'][0]} and {c['refs'][1]} are not {c['kind']} "
+                "error", f"constraint {c['name']!r}: {c['refs'][0]} and {c['refs'][1]} are not {c['kind']}"
+                + (f" about {c['about']}" if c.get("about") else "") + " "
                 f"(off by {_off_text(c['off'])}; holds within {c['tol']['mm']:g} mm and {c['tol']['deg']:g}°)",
                 constraint=c["name"], components=comps, measured=c["off"]))
     refs = references(asm, solved)
@@ -532,7 +548,7 @@ def _refs_of(asm: Assembly) -> list[Ref]:
     for d in asm.dimensions.values():
         out += [r for r in d.refs if isinstance(r, Ref)]
     for c in asm.constraints.values():
-        out += [r for r in (c.a, c.b) if isinstance(r, Ref)]
+        out += [r for r in c.refs if isinstance(r, Ref)]
     return out
 
 
@@ -592,7 +608,8 @@ def redundant(asm: Assembly, sources: dict[str, Any], annotations: dict[str, Any
     status = {c["name"]: c.get("status") for c in annotations.get("constraints") or []}
     holding = {j["name"] for j in joints if j.get("status") in ("ok", "loop_ok")}
     for c in asm.constraints.values():
-        if c.error or status.get(c.name) != "ok" or not (isinstance(c.a, Ref) and isinstance(c.b, Ref)):
+        if (c.error or status.get(c.name) != "ok" or not (isinstance(c.a, Ref) and isinstance(c.b, Ref))
+                or c.about is not None):
             continue
         if c.a.kind != "reference" and c.b.kind != "reference" and c.a.instance == c.b.instance:
             out.append({"what": "constraint", "name": c.name,

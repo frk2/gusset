@@ -30,6 +30,7 @@ class SelectionBar(QFrame):
     mateRequested = Signal()
     askRequested = Signal()
     constrainRequested = Signal(str, str)  # kind, name
+    symmetricRequested = Signal()  # Symmetric…: the next click picks the mirror
     dimensionRequested = Signal(dict)  # {"name", "kind", "value"}
 
     def __init__(self, parent: QWidget | None = None):
@@ -131,7 +132,8 @@ class SelectionBar(QFrame):
                                                 "constrain them"))
             self.show()
             return
-        self.count.setText(f"<b>{html.escape(names[0])} ↔ {html.escape(names[1])}</b>")
+        about = f" about {html.escape(names[2])}" if len(names) > 2 else ""
+        self.count.setText(f"<b>{html.escape(names[0])} ↔ {html.escape(names[1])}{about}</b>")
         for opt in offer.get("constraints") or []:
             kind = opt["kind"]
             done = existing.get(kind)
@@ -150,6 +152,14 @@ class SelectionBar(QFrame):
                 b.clicked.connect(lambda _=False, k=kind: self.constrainRequested.emit(k, _next_name(k, self.used)))
             self.pair_row.addWidget(b)
             self.pair_buttons[kind] = b
+        sym = offer.get("symmetric")
+        if sym and len(names) == 2:  # three picks: the mirror is clicked after
+            b = QPushButton(f"{sym['symbol']} {sym['label']}")
+            b.setObjectName("pair_symmetric")
+            b.setToolTip("Symmetric: then click the plane, axis or line the two mirror about (it is added at once)")
+            b.clicked.connect(self.symmetricRequested)
+            self.pair_row.addWidget(b)
+            self.pair_buttons["symmetric"] = b
         for dim in offer.get("dimensions") or []:
             kind = dim["kind"]
             b = QPushButton("↔ Distance…" if kind == "distance" else "∠ Angle…")
@@ -163,6 +173,19 @@ class SelectionBar(QFrame):
         else:
             self.why.setText(html.escape(why))
         self.show()
+
+    def show_mirror_prompt(self) -> None:
+        """Symmetric… clicked: the pair's other buttons go, and the bar asks for the mirror."""
+        for kind, b in self.pair_buttons.items():
+            b.setVisible(kind == "symmetric")
+            if kind == "symmetric":
+                b.setEnabled(False)
+                b.setText(f"{b.text().rstrip('…')}")
+                b.setStyleSheet(f"QPushButton:disabled {{ border-color:{ACCENT}; color:{ON_ACCENT}; "
+                                f"background:{ACCENT}; }}")
+        for w in (self.value, self.unit, self.add):
+            w.hide()
+        self.why.setText("about: click a plane, axis or line (Esc cancels)")
 
     def start_dimension(self, dim: dict[str, Any]) -> None:
         """Distance… or Angle…: its value (the measured one) to type, and Add."""

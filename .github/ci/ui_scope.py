@@ -19,7 +19,7 @@ TASKS = ("test_task_panel_ui.py", *AGENT, *DIFF)
 VENDOR = ("test_vendor_browser.py",)
 SCRATCHPAD = ("test_scratchpad_ui.py",)
 ANNOTATIONS = ("test_annotations_ui.py", "test_dimension_tool_ui.py", "test_reference_tool_ui.py",
-               "test_empty_project_references.py")
+               "test_empty_project_references.py", "test_constrain_pair_ui.py", "test_symmetric_ui.py")
 THREADS = ("test_threads_ui.py",)
 STATUS = ("test_status_ui.py",)
 
@@ -41,7 +41,8 @@ SOURCE_AREAS = (
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
     (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS, ("app/panels.py",)),
-    (ANNOTATIONS, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py", "data/annotations.toml")),
+    (ANNOTATIONS, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py", "app/constrain.py",
+                   "data/annotations.toml")),
     (DFM + MAKERS + PART_IMPORT + THREADS, ("processes/", "makers/")),
     (MAKERS + FIRST_RUN, ("app/maker_dialog.py", "app/stock.py")),
     (MOCK, ("app/mock_dialog.py", "mocks.py")),

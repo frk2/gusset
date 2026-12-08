@@ -802,13 +802,16 @@ class AssemblyToolsMixin:
             self._write(text, f"dimension {name}", check=lambda asm: _refused(asm, name, "dimensions"))
             return self._annotation_result(name, line, "dimensions")
 
-    def add_constraint(self, name: str, kind: str, a: Any, b: Any, tol: float | None = None) -> dict[str, Any]:
-        """Add (or replace) a constraint in assembly.py: ``a`` and ``b`` parallel, perpendicular, coaxial or
-        coincident. The viewport draws its symbol; every solve checks it. Returns whether it holds."""
+    def add_constraint(self, name: str, kind: str, a: Any, b: Any, tol: float | None = None,
+                       about: Any = None) -> dict[str, Any]:
+        """Add (or replace) a constraint in assembly.py: ``a`` and ``b`` parallel, perpendicular, coaxial,
+        coincident, midpoint, equal, or symmetric ``about`` a plane, axis or line. The viewport draws its symbol;
+        every solve checks it. Returns whether it holds."""
         with self._lock:
             ra, rb = self._ref(a, what="ref a"), self._ref(b, what="ref b")
+            rm = self._ref(about, what="ref about") if about is not None else None
             try:
-                line = src.constraint_code(name, kind, ra, rb, tol)
+                line = src.constraint_code(name, kind, ra, rb, tol, about=rm)
             except src.SourceError as exc:
                 raise self._error(str(exc)) from exc
             text = self._annotation_text(name, line)
@@ -1099,7 +1102,7 @@ def _refused(asm: dict[str, Any], name: str, table: str) -> str | None:
 
 
 def _brief(x: dict[str, Any]) -> dict[str, Any]:
-    keep = ("name", "kind", "refs", "text", "value", "unit", "target", "tol", "off", "status", "error", "note", "drives")
+    keep = ("name", "kind", "refs", "about", "text", "value", "unit", "target", "tol", "off", "status", "error", "note", "drives")
     return {k: x[k] for k in keep if k in x}
 
 

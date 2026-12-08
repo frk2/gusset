@@ -10,3 +10,4 @@ installers or packaging when they changed).
 | PR | Title | Try on Windows and macOS |
 |---|---|---|
 | #121 | Development mode: local Linux checks only, no CI, no Windows or macOS | Nothing in the app changed (workflow triggers, docs, `scripts/pr_checks.py`). On Windows: `uv run python scripts/pr_checks.py --plan` prints the plan. |
+| #123 | Subtle highlights: hover, snap and pick in the thing's own colour, a little brighter | In both themes: hover a part, a face and an edge (Faces/Edges filters), select a part; hover and click a datum, reference, dimension, constraint and joint glyph; in the Dimension and Measure tools hover a vertex, centre and face and pick two; in Point/Axis/Plane hover and pick a primary plane; in Line, snap to a vertex and an edge. Each should light in its own colour a little brighter, never yellow or orange, and a selected part must stay visible against the light viewport. On a GPU (PBR) check a face hover is still visible. |

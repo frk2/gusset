@@ -1516,8 +1516,9 @@ class MainWindow(QMainWindow):
     def _prewarm_agents(self) -> None:
         """With Keep agents ready on: the main agent's process started before the user's next message, and one task
         agent started for the next new task (``_turn_session`` gives it to that task). Each needs the CLI signed in
-        and a project open; a process that exits waits for the next message."""
-        if not self.act_agents_ready.isChecked() or self.controller.service is None:
+        and a project open; a process that exits waits for the next message. Never after the window closed: the CLI's
+        status can arrive late, and a process started then would outlive the window."""
+        if self.controller.closed or not self.act_agents_ready.isChecked() or self.controller.service is None:
             return
         self.session.prestart()
         if self._spare is not None and not self._spare.started:

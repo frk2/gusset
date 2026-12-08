@@ -15,12 +15,15 @@ Gusset is in development mode: pull requests should be fast. Per PR:
   edits, and the CI routing tests when `.github/` changes (`--plan` prints the commands). Add or mark a `pr_ui`
   probe for the behaviour you changed. A full `gusset-verify`, other suites and geometry goldens are not per-PR
   checks now: run them only when the change is in their area and a probe cannot show it, or when asked.
+- Only local Linux checks: no GitHub CI. The CI workflow runs only when started by hand and the Release workflow
+  only on a `v*` tag or by hand, so nothing runs on a pull request or a push to `main`. Don't start a workflow
+  (`gh workflow run`) or wait for `gh pr checks`; keep `[skip ci]` in the PR title and every commit.
 - No Windows or macOS builds, runs or tests of any kind: no `toastty-win-run`, no Tiger VM, no toastty-mini,
-  no installers. PR CI routes Linux only (`DEVELOPMENT_MODE` in `.github/ci/scope.py`); a push to `main`
-  checks and builds Linux only; tags and manual release runs still build both installers.
+  no installers.
 - Every PR adds its line to `docs/platform-test-backlog.md` (number, title, what to try on Windows and macOS),
   so the skipped platform testing can be done later. Leaving development mode means running those checks,
-  clearing the list, and setting `DEVELOPMENT_MODE = False`.
+  clearing the list, and restoring the `push` and `pull_request` triggers in `.github/workflows/ci.yml` and
+  `release.yml` (their comments say what).
 
 The rest of this file describes the full checks; where it says what a PR runs, development mode wins.
 
@@ -68,8 +71,8 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 - Geometry goldens live in `tests/golden/`; after an intended change regenerate with
   `GUSSET_UPDATE_GOLDEN=1 uv run pytest tests/geometry` and say so in the PR.
 - `uv run python scripts/pr_checks.py` - a PR's checks in development mode (above).
-- PR CI runs focused tests from the checkout for app or test changes on the affected platforms (Linux only in
-  development mode).
+- PR CI (off in development mode) runs focused tests from the checkout for app or test changes on the affected
+  platforms.
   It builds a Python wheel only when dependency inputs change and never builds installers.
   Full `gusset-verify` and affected installer builds run on `main`; tags and manual release runs always build both
   installers. See `docs/packaging.md` for the routing. Run

@@ -1,9 +1,10 @@
 name: CI
 
+# Development mode (AGENTS.md): no CI on pull requests or pushes to main; every check runs locally on Linux.
+# Only a manual run (gh workflow run ci.yml --ref <branch>) starts it. When the mode ends, restore:
+#   push: {branches: [main]}
+#   pull_request:
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:

@@ -9,7 +9,6 @@ from pathlib import Path
 from scope import (
     ALL,
     BUILD_WHEEL,
-    DEVELOPMENT_MODE,
     INSTALLERS,
     LINT,
     LINUX,
@@ -77,9 +76,7 @@ class PathsTest(unittest.TestCase):
                 self.assertTrue(all((ui / target).is_file() for target in targets))
 
 
-class GitRepoCase(unittest.TestCase):
-    development = "0"  # the full routing; DevelopmentModeTest checks the focused one
-
+class GitEventTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.git("init", "-q", "-b", "main")
@@ -109,8 +106,7 @@ class GitRepoCase(unittest.TestCase):
         event_file.write_text(json.dumps(payload), encoding="utf-8")
         output_file.write_text("", encoding="utf-8")
         cmd = [sys.executable, str(Path(__file__).with_name("scope.py").resolve())]
-        env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file),
-                   GUSSET_CI_DEVELOPMENT_MODE=self.development)
+        env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_EVENT_PATH=str(event_file), GITHUB_OUTPUT=str(output_file))
         subprocess.check_output(cmd, cwd=self.root, env=env, text=True)
         outputs = dict(line.split("=", 1) for line in output_file.read_text(encoding="utf-8").splitlines())
         self.assertEqual(outputs.keys(), LINT | INSTALLERS | BUILD_WHEEL | {"verify_matrix"})
@@ -135,8 +131,6 @@ class GitRepoCase(unittest.TestCase):
     def push(self, before=None):
         return self.select("push", {"ref": "refs/heads/main", "before": before or self.base})
 
-
-class GitEventTest(GitRepoCase):
     def test_pr_uses_the_test_merge_base_even_when_the_event_base_is_stale(self):
         self.git("switch", "-qc", "topic")
         pr_head = self.commit("README.md", "docs/a note\nwith newline.md", "packaging/windows/gusset.iss")
@@ -287,46 +281,3 @@ class GitEventTest(GitRepoCase):
 
     def test_no_changed_files(self):
         self.assertEqual(self.push(), set())
-
-
-class DevelopmentModeTest(GitRepoCase):
-    """Development mode: Linux only, lint and the focused UI probes per PR; tags and manual runs stay full."""
-
-    development = "1"
-
-    def test_the_mode_is_on_in_the_repository(self):
-        self.assertTrue(DEVELOPMENT_MODE)
-
-    def test_app_change_runs_only_its_ui_probes_on_linux(self):
-        self.commit("src/gusset/app/mock_dialog.py")
-        self.assertEqual(self.pr(), (LINT | {UBUNTU}, {UBUNTU: "ui"}))
-        self.assertEqual(self.ui_targets, {UBUNTU: "test_mock_ui.py"})
-
-    def test_shared_change_runs_all_probes_on_linux_and_never_builds_windows(self):
-        self.commit("src/gusset/app/controller.py")
-        self.assertEqual(self.pr(), (LINT | {UBUNTU}, {UBUNTU: "ui"}))
-        self.assertEqual(self.ui_targets, {UBUNTU: "*"})
-        self.assertEqual(self.push(), LINT | {UBUNTU} | LINUX)
-
-    def test_non_ui_test_edit_is_lint_only(self):
-        self.commit("tests/unit/test_history.py")
-        self.assertEqual(self.pr(), (LINT | {UBUNTU}, {UBUNTU: ""}))
-        self.assertFalse(self.ui_targets)
-
-    def test_windows_packaging_change_runs_nothing_on_windows(self):
-        self.commit("packaging/windows/gusset.iss")
-        self.assertEqual(self.pr(), (LINT, {}))
-        self.assertEqual(self.push(), LINT)
-
-    def test_dependency_change_still_builds_the_wheel_on_linux(self):
-        self.commit("uv.lock")
-        self.assertEqual(self.pr(), (LINT | {UBUNTU} | BUILD_WHEEL, {UBUNTU: "ui"}))
-
-    def test_missing_baseline_falls_back_to_linux_probes(self):
-        self.assertEqual(self.pr("bogus"), (LINT | {UBUNTU}, {UBUNTU: "ui"}))
-        self.assertEqual(self.ui_targets, {UBUNTU: "*"})
-        self.assertEqual(self.push("0" * 40), ALL - {WINDOWS_RUNNER} - WINDOWS)
-
-    def test_tags_and_manual_runs_check_every_platform(self):
-        self.assertEqual(self.select("push", {"ref": "refs/tags/v0.6.0"}), ALL)
-        self.assertEqual(self.select("workflow_dispatch", {}), ALL)

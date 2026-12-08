@@ -129,9 +129,9 @@ runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
 
 `.github/ci/scope.py` selects the affected platforms from the tested Git diff.
 
-**Development mode** (`DEVELOPMENT_MODE` in `scope.py`, AGENTS.md): a pull request runs lint and its focused UI
-probes on Ubuntu only (no Windows job, no other suites), and a push to `main` checks and builds Linux only. Tags,
-manual CI and manual Release runs still check and build both platforms. The PRs that skipped Windows and macOS
+**Development mode** (AGENTS.md): CI runs neither on pull requests nor on pushes to `main`; each PR is checked
+locally on Linux with `scripts/pr_checks.py` (lint and the focused UI probes this routing selects). A manual CI run,
+a manual Release run and a `v*` tag still check and build both platforms. The PRs that skipped Windows and macOS
 are listed in `docs/platform-test-backlog.md`. The rules below are the full routing, used again when the mode ends.
 
 - **Pull requests** run checks on Ubuntu, Windows, or both. App and test changes run a checkout smoke test

@@ -951,12 +951,11 @@ class MainWindow(QMainWindow):
                             "value": spec["value"], "tol": None}, after=lambda: self._reselect(keep))
 
     def _reselect(self, keys: list[str]) -> None:
-        """Select these marks again after the assembly was solved anew (the bar then shows where they are now)."""
+        """After an add from the selection bar: while the pair is still what is selected, show it again with what the
+        new solve says (the constraint now added, where the references moved). A selection made meanwhile stays."""
         core = self.viewer.core
-        if core is None:
+        if core is None or core.marks != keys:
             return
-        core.set_marks(keys)
-        core.redraw()
         self.viewer._sync_marks()
         self.viewer.selectionChanged.emit(core.selection())
 
@@ -1624,6 +1623,8 @@ class MainWindow(QMainWindow):
         keep = [r for r in sel if kept(r)]
         if len(keep) != len(sel):
             self.controller.set_selection(keep)
+        if self.pair is not None and core is not None:  # two references selected: the bar shows the new solve
+            self._update_selection_bar(core.selection())
         if self.mate_bar.isVisible() and any(r.get("component") not in names for r in self.mate_bar.refs):
             self.mate_bar.hide()
 

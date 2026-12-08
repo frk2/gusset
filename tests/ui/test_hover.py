@@ -78,9 +78,9 @@ def test_hover_highlight_stays_behind_nearer_part(qtbot, evidence_dir, mode):
         return max(channel[1] for channel in ImageChops.difference(before.crop(patch), after.crop(patch)).getextrema())
 
     # Whole-body hover uses the outline. The near box crosses both the rear face and its edge. A face lights only a
-    # little (its own finish a little brighter, about 18 of 255 on this steel).
+    # little (its own finish a little brighter: about 18 of 255 on this steel on the dark theme, less on the light).
     y = 0 if mode == "face" else 30
-    assert delta((-30, y, 4)) > 10, "the visible rear geometry should still highlight"
+    assert delta((-30, y, 4)) > 6, "the visible rear geometry should still highlight"
     assert delta((0, y, 4)) <= 2, "the opaque part in front should not change colour"
 
 
@@ -159,6 +159,6 @@ def test_part_highlights_are_its_own_colour_a_little_brighter(qtbot, evidence_di
     def tint(c):  # how far the colour is from the idle one's hue: its channels' spread against the idle spread
         return max(abs((c[i] - c[j]) - (idle[i] - idle[j])) for i, j in ((0, 1), (1, 2), (0, 2)))
 
-    assert 10 < lift(hover) < 40, (idle, hover)
+    assert 6 < lift(hover) < 40, (idle, hover)
     assert lift(hover) < lift(picked) < 60, (idle, hover, picked)
     assert tint(hover) <= 6 and tint(picked) <= 6, (idle, hover, picked)

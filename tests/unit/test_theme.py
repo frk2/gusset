@@ -126,6 +126,9 @@ def test_highlights_are_the_colour_a_little_brighter():
     assert _luma(theme.stronger(datum_light, theme.LINE_HOVER, dark=False)) < _luma(datum_light)
     assert theme.LINE_HOVER < theme.LINE_PICK and theme.FILL_HOVER < theme.FILL_PICK
     assert theme.HOVER_LIFT < theme.PICK_LIFT and theme.SNAP_LIFT < theme.SNAP_PICK_LIFT < 1.0
+    for hover, pick in theme.PART_LIFT.values():
+        assert 0 < hover < pick < 0.7
+    assert theme.PART_LIFT["light"][1] < theme.PART_LIFT["dark"][1]  # on near white, a selected part keeps clear of it
     for table in (theme.ANNOTATION_DARK, theme.ANNOTATION_LIGHT):  # no snap, pick or hover colour of their own
         assert not {"snap", "pick", "pick_fill", "hover_text"} & set(table)
 

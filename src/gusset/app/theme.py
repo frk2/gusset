@@ -87,10 +87,11 @@ ANNOTATION_LIGHT = {"datum": "#00839b", "datum_text": "#004a59", "datum_fill": "
 # on the dark one, toward black on the light one, where white would fade them into the background). Hover is a small
 # step, a pick (selected) a larger one; lines are also drawn a little wider. A finding's, Show me's and a diff's colours
 # say what they mean, so they keep their own (``highlight``, ``show``, ``diff``).
-# A body is lit and shaded as its finish is, so its highlight shows about half its lift: 0.5 takes a steel face from
-# 187 to 205 (of 255) on screen, 0.65 to about 215.
-HOVER_LIFT = 0.50  # a part under the cursor: its finish this far toward white
-PICK_LIFT = 0.65  # a selected part
+# A part under the cursor, and selected: its finish this far toward white, on the dark viewport and the light one. A
+# body is lit and shaded as its finish is, so its highlight shows about half its lift: on the dark one a steel face
+# goes from 187 (of 255) to 205 under the cursor and 228 selected. The light viewport is near white, so a part lifts
+# less there, or selected it would fade into the background.
+PART_LIFT = {"dark": (0.50, 0.65), "light": (0.40, 0.55)}
 SNAP_LIFT = 0.45  # a tool's snap outline and marker on a part (a thin line: a little more than a body's hover)
 SNAP_PICK_LIFT = 0.70  # and its picks
 LINE_HOVER = 0.35  # an annotation's lines under the cursor, toward white (dark) or black (light)
@@ -354,6 +355,7 @@ def choose(platform: str | None = None, env: dict[str, str] | None = None, dark:
 
 
 CURRENT = choose(dark=saved_dark())
+HOVER_LIFT, PICK_LIFT = PART_LIFT["dark" if CURRENT.dark else "light"]
 
 WINDOW = CURRENT.window
 CHROME = CURRENT.chrome

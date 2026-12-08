@@ -7,7 +7,7 @@
 distance = 0.01        # mm
 angle = 0.01           # degrees
 # A constraint with no tol of its own: parallel and perpendicular within `angle`; coaxial and coincident within
-# `distance` and `angle`.
+# `distance` and `angle`; midpoint and equal (reference lines) within `distance`.
 constraint_distance = 0.01   # mm
 constraint_angle = 0.01      # degrees
 # Two axes or planes closer to parallel than this measure a distance between them (else their nearest approach).

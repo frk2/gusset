@@ -13,6 +13,9 @@ def test_chip_labels_name_what_is_selected():
     assert topology.label({"component": "", "topology": "constraint", "name": "axle_parallel"}) == (
         "constraint axle_parallel")
     assert topology.label({"component": "", "topology": "reference", "name": "point_1"}) == "reference point_1"
+    assert topology.label({"component": "", "topology": "reference", "name": "origin", "builtin": True}) == "Origin"
+    assert topology.label({"component": "", "topology": "reference", "name": "top", "builtin": True}) == "Top plane"
+    assert topology.label({"component": "", "topology": "reference", "name": "line_1", "at": "end"}) == "line_1 end"
     assert topology.label({"component": "", "topology": "joint", "name": "axle_spin",
                            "type": "revolute"}) == "joint axle_spin (revolute)"
     assert topology.label({"component": "swingarm", "topology": "datum", "name": "pivot"}) == "swingarm · pivot"

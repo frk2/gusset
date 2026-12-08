@@ -58,7 +58,7 @@ from PySide6.QtWidgets import (
 from .. import topology
 from ..assembly import pose
 from ..assembly.frames import FrameError, ref_frame
-from ..assembly.measure import Simple, what_fits
+from ..assembly.measure import SYMBOLS, Simple, pair_offer, what_fits
 from ..geometry import indexed_map
 from .annotations import COLORS, _color, _compound, _pnt, label_font
 from .theme import ACCENT, ACCENT_TINT, MUTE, ON_ACCENT
@@ -66,7 +66,7 @@ from .theme import ACCENT, ACCENT_TINT, MUTE, ON_ACCENT
 SNAP_PX = 12  # how near (logical pixels) the cursor must be to a vertex, midpoint, centre or datum to snap to it
 MARK_PX = 7.0  # a snap marker's half size, in logical pixels
 PRIORITY = {"vertex": 0, "center": 1, "datum": 1, "mid": 2}  # among points equally near
-SYMBOL = {"parallel": "∥", "perpendicular": "⊥", "coaxial": "◎", "coincident": "≡"}
+SYMBOL = SYMBOLS
 TOPABS = {"face": TopAbs_FACE, "edge": TopAbs_EDGE, "vertex": TopAbs_VERTEX}
 
 
@@ -191,7 +191,7 @@ def ref_of(target: dict[str, Any]) -> dict[str, Any]:
 
 def element(target: dict[str, Any]) -> Simple:
     el = target["element"]
-    return Simple(el["kind"], list(el["p"]), list(el["d"]), describe(target))
+    return Simple(el["kind"], list(el["p"]), list(el["d"]), describe(target), el.get("ends"))
 
 
 def next_name(prefix: str, used: set[str]) -> str:
@@ -212,7 +212,14 @@ def offer(picks: list[dict[str, Any]], tol: dict[str, float]) -> dict[str, Any]:
             return {"dimension": {"kind": "length", "value": picks[0]["length"], "unit": "mm"}, "constraints": []}
         return {}
     a, b = element(picks[0]), element(picks[1])
-    return what_fits(a, b, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"])
+    out = what_fits(a, b, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"])
+    from ..assembly.references import BUILTIN
+
+    if any(p["topology"] == "reference" and p["name"] not in BUILTIN for p in picks):
+        # a reference the solver moves: every constraint of the pair, as the selection bar offers them
+        out["options"] = pair_offer(a, b, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"],
+                                    True)["constraints"]
+    return out
 
 
 def tolerances() -> dict[str, float]:
@@ -619,10 +626,16 @@ class DimensionBar(QFrame):
                                f'<span style="color:{MUTE}">(Esc clears)</span>')
         else:
             self.label.setText(f"{what}: {offer.get('error') or 'nothing to measure between these'}")
-        for kind in offer.get("constraints") or []:
-            chip = QToolButton(text=f"{SYMBOL[kind]} {kind}")
+        options = offer.get("options")
+        if options is None:
+            options = [{"kind": k, "label": k, "symbol": SYMBOL[k], "holds": True} for k in offer.get("constraints") or []]
+        for opt in options:
+            kind = opt["kind"]
+            chip = QToolButton(text=f"{opt['symbol']} {opt['label']}" + (" ✓" if opt["holds"] and "options" in offer
+                                                                        else ""))
             chip.setObjectName(f"constraint_{kind}")
-            chip.setToolTip(f"Add a {kind} constraint: every model change must keep it")
+            chip.setToolTip(f"Add a {opt['label'].lower()} constraint ({kind}): every model change must keep it"
+                            + ("" if opt["holds"] else "; the reference moves so it holds"))
             chip.clicked.connect(lambda _=False, k=kind: self.addConstraint.emit(k, next_name(k, self.used)))
             self.chips.addWidget(chip)
             self.chip_buttons[kind] = chip

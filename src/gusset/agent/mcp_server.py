@@ -516,7 +516,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def add_constraint(name: str, kind: str, a: Any, b: Any, tol: float | None = None) -> dict[str, Any]:
         """Add a constraint to assembly.py, drawn as a symbol between its two refs at all times: kind "parallel",
         "perpendicular" (axes and planes), "coaxial" (two axes on one line) or "coincident" (a point on a point,
-        axis or plane; an axis in a plane; two planes in one). Every solve checks it at the current pose within
+        axis or plane; an axis in a plane; two planes in one), "midpoint" (a point at a reference line's middle) or
+        "equal" (two reference lines of one length). Every solve checks it at the current pose within
         tol (mm and degrees); one that does not hold is an assembly.constraint error. Refs as for add_dimension.
         The same name replaces it; remove(name) deletes it. Returns whether it holds and how far off."""
         return call("add_constraint", name=name, kind=kind, a=a, b=b, tol=tol)

@@ -2,13 +2,18 @@
 viewer's Dimension tool (its live value before the kernel measures the added dimension).
 
 An element is anything with ``kind`` (``point``, ``axis`` or ``plane``), ``p`` (a point on it), ``d`` (a unit
-direction: an axis' direction, a plane's normal) and ``label``, in one coordinate system.
+direction: an axis' direction, a plane's normal) and ``label``, in one coordinate system; a reference line is an axis
+with ``ends`` (its two end points), which ``midpoint`` and ``equal`` need.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+
+# each constraint kind's badge (``ASSEMBLY.constrain``)
+SYMBOLS = {"parallel": "∥", "perpendicular": "⊥", "coaxial": "◎", "coincident": "≡", "midpoint": "⊙",
+           "equal": "="}
 
 
 class MeasureError(ValueError):
@@ -72,6 +77,17 @@ class Simple:
     p: list[float]
     d: list[float]
     label: str = ""
+    ends: list | None = None  # a reference line's two ends
+
+
+def ends_of(e) -> list | None:
+    """A reference line's two ends, or None (anything else)."""
+    ends = getattr(e, "ends", None)
+    return [list(ends[0]), list(ends[1])] if ends else None
+
+
+def _mid(ends) -> list[float]:
+    return _mul(_add(ends[0], ends[1]), 0.5)
 
 
 # ------------------------------------------------------------------------------------- measurement
@@ -126,10 +142,26 @@ def angle(a, b) -> float:
 
 
 def relation(kind: str, a, b, parallel_deg: float) -> tuple[float | None, float | None, tuple | None]:
-    """How far ``a`` and ``b`` are from the constraint ``kind`` (parallel, perpendicular, coaxial, coincident):
-    (degrees off or None, mm off or None, the two points to draw it between or None for the elements' own)."""
+    """How far ``a`` and ``b`` are from the constraint ``kind`` (parallel, perpendicular, coaxial, coincident,
+    midpoint, equal): (degrees off or None, mm off or None, the two points to draw it between or None for the
+    elements' own)."""
     deg = mm = anchors = None
     kinds = {a.kind, b.kind}
+    if kind == "midpoint":
+        pt, line = (a, b) if a.kind == "point" else (b, a)
+        ends = ends_of(line)
+        if pt.kind != "point" or not ends:
+            raise MeasureError("midpoint needs a point and a reference line (the point at the line's middle)")
+        mid = _mid(ends)
+        mm = _len(_sub(pt.p, mid))
+        anchors = (pt.p, mid) if pt is a else (mid, pt.p)
+        return deg, mm, anchors
+    if kind == "equal":
+        ea, eb = ends_of(a), ends_of(b)
+        if not ea or not eb:
+            raise MeasureError("equal needs two reference lines (equal length)")
+        mm = abs(_len(_sub(ea[1], ea[0])) - _len(_sub(eb[1], eb[0])))
+        return deg, mm, (_mid(ea), _mid(eb))
     if kind in ("parallel", "perpendicular"):
         if "point" in kinds:
             raise MeasureError(f"{kind} relates axes and planes, not a point")
@@ -178,7 +210,7 @@ def what_fits(a, b, parallel_deg: float, tol_mm: float, tol_deg: float) -> dict:
     except (MeasureError, ZeroDivisionError) as exc:
         out["error"] = str(exc)
     held = []
-    for kind in ("parallel", "perpendicular", "coaxial", "coincident"):
+    for kind in ("parallel", "perpendicular", "coaxial", "coincident", "midpoint", "equal"):
         try:
             deg, mm, _ = relation(kind, a, b, parallel_deg)
         except MeasureError:
@@ -191,3 +223,66 @@ def what_fits(a, b, parallel_deg: float, tol_mm: float, tol_deg: float) -> dict:
         held.remove("coaxial")
     out["constraints"] = held
     return out
+
+
+# --------------------------------------------------------------------------------- two references
+def _line(e) -> bool:
+    return e.kind == "axis" and bool(ends_of(e))
+
+
+def constraint_options(a, b) -> list[dict]:
+    """The constraints that relate these two elements, as a CAD sketch offers them for a pair (decided with Faraz on
+    2026-12-07, Scratchpad mockup "Constrain two references"): each ``{"kind", "label", "symbol"}``, ``kind`` the
+    constraint written (``ASSEMBLY.constrain``) and ``label`` its name for this pair (two axes on one line are
+    Concentric, two lines Collinear, a point on a plane On plane)."""
+    pa, pb = a.kind == "point", b.kind == "point"
+    out: list[tuple[str, str]] = []
+    if pa and pb:
+        out = [("coincident", "Coincident")]
+    elif pa or pb:
+        other = b if pa else a
+        if other.kind == "plane":
+            out = [("coincident", "On plane")]
+        elif _line(other):
+            out = [("coincident", "On line"), ("midpoint", "Midpoint")]
+        else:
+            out = [("coincident", "On axis")]
+    elif a.kind == "plane" and b.kind == "plane":
+        out = [("parallel", "Parallel"), ("perpendicular", "Perpendicular"), ("coincident", "Coincident")]
+    elif "plane" in (a.kind, b.kind):
+        out = [("parallel", "Parallel"), ("perpendicular", "Perpendicular"), ("coincident", "In plane")]
+    else:
+        lines = _line(a) or _line(b)
+        out = [("parallel", "Parallel"), ("perpendicular", "Perpendicular"),
+               ("coincident", "Collinear") if lines else ("coaxial", "Concentric")]
+        if _line(a) and _line(b):
+            out.append(("equal", "Equal length"))
+    return [{"kind": k, "label": label, "symbol": SYMBOLS[k]} for k, label in out]
+
+
+
+def pair_offer(a, b, parallel_deg: float, tol_mm: float, tol_deg: float, movable: bool) -> dict:
+    """What the selection bar offers for two selected references (or a reference and a datum, a primary plane or
+    the Origin): ``constraints``, each with whether it ``holds`` now, and ``dimensions`` (a distance where there is
+    one, an angle between two directions), each with its value now. ``movable``: one of them is the assembly's own
+    reference, which the solver moves, so every constraint of the pair is offered; between two fixed things (the
+    Origin, the primary planes, parts' datums) only the ones that hold now (a target the parts must keep)."""
+    options = []
+    for opt in constraint_options(a, b):
+        try:
+            deg, mm, _ = relation(opt["kind"], a, b, parallel_deg)
+        except (MeasureError, ZeroDivisionError):
+            continue
+        holds = (deg is None or deg <= tol_deg + 1e-9) and (mm is None or mm <= tol_mm + 1e-9)
+        if movable or holds:
+            options.append({**opt, "holds": holds})
+    dims = []
+    try:
+        value, pa, pb, note = distance(a, b, parallel_deg)
+        if not note:  # skew axes: their nearest approach is no dimension to place them by
+            dims.append({"kind": "distance", "value": value, "unit": "mm", "points": [pa, pb]})
+    except (MeasureError, ZeroDivisionError):
+        pass
+    if "point" not in (a.kind, b.kind):
+        dims.append({"kind": "angle", "value": angle(a, b), "unit": "deg"})
+    return {"constraints": options, "dimensions": dims}

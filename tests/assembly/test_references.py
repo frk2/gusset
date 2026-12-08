@@ -146,6 +146,71 @@ def test_axis_plane_and_line_float_and_are_placed():
     assert asm.dimensions["len"].kind == "length"
 
 
+def test_midpoint_and_equal_place_lines_and_points():
+    """The two constraint kinds that only reference geometry has: a point at a line's middle, two lines of one
+    length (Scratchpad mockup "Constrain two references")."""
+    asm = model.Assembly("t")
+    asm.line("a", "top", near=((0, 0), (60, 0)))
+    asm.line("b", "top", near=((0, 20), (30, 30)))
+    asm.point("p", "top", near=(10, 40))
+    asm.constrain("same", "equal", model.reference("a"), model.reference("b"))
+    asm.constrain("middle", "midpoint", model.reference("p"), model.reference("a"))
+    out, refs = _solve(asm)
+    assert not out["conflicts"] and not out["errors"]
+    assert refs["a"]["length"] == pytest.approx(refs["b"]["length"], abs=1e-6)
+    a0, a1 = refs["a"]["ends"]
+    assert refs["p"]["origin"] == pytest.approx([(a0[i] + a1[i]) / 2 for i in range(3)], abs=1e-6)
+    # the point goes where line a goes: fixing a's ends fixes it
+    asm.dimension("a_start", model.reference("a", "start"), model.reference("origin"), value=0)
+    asm.constrain("a_end", "coincident", model.reference("a", "end"), model.reference("front"))
+    asm.dimension("a_len", model.reference("a"), value=50)
+    asm.constrain("a_level", "parallel", model.reference("a"), model.reference("front"))
+    out, refs = _solve(asm)
+    assert refs["p"]["origin"] == pytest.approx([25, 0, 0], abs=1e-6) and refs["p"]["free"] == 0
+    assert refs["b"]["length"] == pytest.approx(50, abs=1e-6)
+    # midpoint and equal are for reference lines: on a primary plane they cannot be measured
+    asm.constrain("bad", "equal", model.reference("a"), model.reference("top"))
+    out, _ = _solve(asm)
+    assert "constraint:bad" in out["errors"] and "two reference lines" in out["errors"]["constraint:bad"]
+
+
+@pytest.mark.parametrize("a, b, offered", [
+    (("point", "top", (5, 5)), "origin", ["coincident:Coincident"]),
+    (("point", "top", (5, 5)), "top", ["coincident:On plane"]),
+    (("point", "front", (5, 5)), ("line", "top", ((0, 0), (40, 0))), ["coincident:On line", "midpoint:Midpoint"]),
+    (("point", "top", (5, 5)), ("axis", "top", (0, 0)), ["coincident:On axis"]),
+    (("axis", "top", (5, 5)), ("axis", "top", (0, 0)),
+     ["parallel:Parallel", "perpendicular:Perpendicular", "coaxial:Concentric"]),
+    (("line", "top", ((0, 0), (10, 10))), ("line", "top", ((0, 5), (20, 0))),
+     ["parallel:Parallel", "perpendicular:Perpendicular", "coincident:Collinear", "equal:Equal length"]),
+    (("line", "top", ((0, 0), (10, 10))), "front", ["parallel:Parallel", "perpendicular:Perpendicular",
+                                                     "coincident:In plane"]),
+    (("plane", "front", 12), "right", ["parallel:Parallel", "perpendicular:Perpendicular", "coincident:Coincident"]),
+])
+def test_what_two_references_offer(a, b, offered):
+    from gusset.assembly.measure import pair_offer
+
+    asm = model.Assembly("t")
+    names = []
+    for i, side in enumerate((a, b)):
+        if isinstance(side, str):
+            names.append(side)
+            continue
+        kind, on, near = side
+        getattr(asm, kind)(f"r{i}", on, near=near)
+        names.append(f"r{i}")
+    from gusset.assembly.annotations import _simple, reference_frame
+
+    els = [_simple(model.reference(n), reference_frame(model.reference(n), asm)) for n in names]
+    tol = tolerances()
+    got = pair_offer(els[0], els[1], tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], True)
+    assert [f"{c['kind']}:{c['label']}" for c in got["constraints"]] == offered
+    # two fixed things (the Origin and a primary plane): only what holds now
+    fixed = [_simple(model.reference(n), reference_frame(model.reference(n), asm)) for n in ("origin", "top")]
+    got = pair_offer(*fixed, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False)
+    assert [c["label"] for c in got["constraints"]] == ["On plane"] and got["constraints"][0]["holds"]
+
+
 def test_a_reference_follows_a_part_that_changes(service, swingarm):
     """A dimension from a floating plane to a part's datum keeps holding when the part changes."""
     service.add_reference("rear", "plane", "right", near=-300)

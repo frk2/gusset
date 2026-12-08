@@ -163,6 +163,10 @@ def label(ref: dict[str, Any]) -> str:
         return f"dimension {ref.get('name')}" + (f" ({ref['text']})" if ref.get("text") else "")
     if ref["topology"] == "joint":
         return f"joint {ref.get('name')}" + (f" ({ref['type']})" if ref.get("type") else "")
+    if ref["topology"] == "reference" and (ref.get("builtin") or ref.get("at")):  # the Origin, Top plane, line_1 end
+        from .assembly.references import label as ref_label
+
+        return ref_label(ref.get("name") or "", ref.get("at"))
     if ref["topology"] in ("constraint", "reference"):
         return f"{ref['topology']} {ref.get('name')}"
     if ref.get("point"):

@@ -172,7 +172,8 @@ that must hold.
   centre distance, an angle): a **driving** dimension; the check `assembly.constraint` then fails when it drifts.
   Without `value` it is a **variable** (reference) dimension, display only, shown in brackets.
 - **Constraints** relate two of them: `add_constraint(name, "parallel"|"perpendicular"|"coaxial"|"coincident",
-  a, b)`. One that no longer holds is an error that blocks the task.
+  a, b)`; between reference geometry also `"midpoint"` (a point at a line's middle) and `"equal"` (two lines of one
+  length). One that no longer holds is an error that blocks the task.
 - **Reference geometry** is the assembly's own point, axis, plane or line, placed on a primary plane (top XY,
   front XZ, right YZ) and left **floating**: the plane holds it, and the driving dimensions and constraints on it
   place it (the kernel solves them on every change, so they keep holding when the model changes).

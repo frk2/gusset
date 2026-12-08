@@ -10,3 +10,4 @@ installers or packaging when they changed).
 | PR | Title | Try on Windows and macOS |
 |---|---|---|
 | #121 | Development mode: local Linux checks only, no CI, no Windows or macOS | Nothing in the app changed (workflow triggers, docs, `scripts/pr_checks.py`). On Windows: `uv run python scripts/pr_checks.py --plan` prints the plan. |
+| #124 | Faster PR checks: narrower routing, a spare kernel worker in tests, `--failed` reruns | Nothing in the app changed (test fixtures, CI routing, `scripts/pr_checks.py`). On Windows and macOS: run a few UI probes with the spare worker (`uv run pytest tests/ui/test_window.py -m pr_ui`), and with `GUSSET_TEST_SPARE_KERNEL=0`; `uv run python scripts/pr_checks.py --plan`. |

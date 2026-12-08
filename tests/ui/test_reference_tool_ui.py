@@ -318,6 +318,9 @@ def test_reference_display(qtbot, tmp_path, evidence_dir):
     core.fit()
     qtbot.wait(300)
     h = ann.primary_half
+    from gusset.activity import LOG
+
+    seq0 = LOG.seq
 
     # a point left unnamed: the name box starts empty, Add gives it an id and no tag
     w.reference_actions["point"].trigger()
@@ -418,4 +421,8 @@ def test_reference_display(qtbot, tmp_path, evidence_dir):
     assert "coincident" not in _text(root) and "pivot" in _refs(w)
     w.act_undo.trigger()
     qtbot.waitUntil(lambda: all(n in _refs(w) for n in ["rail", *lines[1:]]), timeout=60000)
+    from gusset.activity import LOG
+
+    errors = [f"{e.message}\n{e.detail}" for e in LOG.entries() if e.level == "error" and e.seq > seq0]
+    assert not errors, errors
     w.close()

@@ -215,7 +215,7 @@ ATTACH_SLICE = 0.02  # seconds of the model tree's labels put in per turn of the
 _SECTION_GLYPHS = {
     "JOINTS": "M10 10l4 4 M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
     "PARTS": "M12 4l7 4v8l-7 4-7-4V8z M5 8l7 4 7-4 M12 12v8",
-    "DIMENSIONS": "M4 7v10 M20 7v10 M4 12h16 M7 9.5L4 12l3 2.5 M17 9.5l3 2.5-3 2.5",
+    "REFERENCES": "M3 17l4-9h14l-4 9z M13.5 12.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z",
 }
 
 
@@ -255,7 +255,7 @@ class ModelTree(QTreeWidget):
         self.setObjectName("modelTree")
         self.parts_root = QTreeWidgetItem(["PARTS"])
         self.joints_root = QTreeWidgetItem(["JOINTS"])
-        self.dims_root = QTreeWidgetItem(["DIMENSIONS"])  # datums, dimensions and constraints
+        self.dims_root = QTreeWidgetItem(["REFERENCES"])  # datums, references, dimensions and constraints
         heading = QFont(self.font())
         heading.setPixelSize(12)
         heading.setBold(True)
@@ -276,6 +276,7 @@ class ModelTree(QTreeWidget):
         self.joint_rows: dict[str, QTreeWidgetItem] = {}
         self.joint_labels: dict[str, QLabel] = {}
         self.dim_labels: dict[str, QLabel] = {}  # "datum:<instance>/<name>", "dimension:<name>", "constraint:<name>"
+        self.chain_rows: dict[str, str] = {}  # a chain's other lines' keys -> its row's key (its first line's)
         # rows whose label is made but not yet in the tree (``_attach_labels``)
         self._unattached: list[tuple[QTreeWidgetItem, QLabel]] = []
         self.itemSelectionChanged.connect(self._on_selection)
@@ -333,6 +334,7 @@ class ModelTree(QTreeWidget):
         for root in (self.parts_root, self.joints_root, self.dims_root):
             root.takeChildren()
         self.dim_labels.clear()
+        self.chain_rows.clear()
         self.rows.clear()
         self.labels.clear()
         self.instance_rows.clear()
@@ -382,8 +384,18 @@ class ModelTree(QTreeWidget):
                     f'font-weight:700; letter-spacing:1px">DATUM · {html.escape(str(kind or "").upper())}</span>')
             self._dim_row(f"datum:{inst}/{name}", f'{head}<br><span style="color:{MUTE}">{html.escape(inst)}</span>',
                           f"{inst}'s datum {name} ({kind})")
+        from ..assembly.references import named, title
+
         refs = ann.get("references") or []
+        by_name = {r["name"]: r for r in refs}
+        shown = 0
         for r in refs:
+            chain = [by_name[n] for n in r.get("chain") or [] if n in by_name]
+            if chain and chain[0]["name"] != r["name"]:
+                self.chain_rows[f"reference:{r['name']}"] = f"reference:{chain[0]['name']}"
+                continue  # one row for the chain, its first line's
+            group = chain or [r]
+            shown += 1
             on = {"top": "Top", "front": "Front", "right": "Right"}.get(r.get("on"), r.get("on"))
             kind = r.get("kind")
             if kind == "axis":
@@ -393,17 +405,27 @@ class ModelTree(QTreeWidget):
                          f"on {on}, tilts about {str(r['about']).upper()}"]
             else:
                 where = [f"on {on}"]
-            if r.get("length") is not None:
+            if len(group) > 1:
+                where.append(f"{len(group)} segments · length "
+                             f"{sum(float(g.get('length') or 0.0) for g in group):.4g}")
+            elif r.get("length") is not None:
                 where.append(f"length {r['length']:.4g}")
-            if r.get("status") == "fixed":
-                where.append("fixed by " + ", ".join(r.get("driven_by") or []) if r.get("driven_by") else "fixed")
-            elif r.get("free") is not None:
-                where.append(f"{r['free']} DOF free")
-            head = (f'<b>{html.escape(r["name"])}</b>&nbsp;&nbsp;<span style="color:{MUTE}; font-size:10px; '
-                    f'font-weight:700; letter-spacing:1px">REFERENCE · {html.escape(str(r.get("kind")).upper())}</span>')
+            free = int((r.get("chain_free", r.get("free")) if len(group) > 1 else r.get("free")) or 0)
+            driven = [d for g in group for d in g.get("driven_by") or []]
+            if not free and all(g.get("status") == "fixed" for g in group):
+                where.append("fixed by " + ", ".join(dict.fromkeys(driven)) if driven else "fixed")
+            elif any(g.get("free") is not None for g in group):
+                where.append(f"{free} DOF free")
+            name = next((g["name"] for g in group if named(g["name"])), None)
+            what = f"{len(group)} SEGMENTS" if len(group) > 1 else str(kind).upper()
+            shown_name = (f"<b>{html.escape(name)}</b>" if name else
+                          f'<b style="color:{MUTE}">{html.escape(title(kind))}</b>')
+            head = (f'{shown_name}&nbsp;&nbsp;<span style="color:{MUTE}; font-size:10px; '
+                    f'font-weight:700; letter-spacing:1px">REFERENCE · {html.escape(what)}</span>')
+            ids = ", ".join(g["name"] for g in group)
             self._dim_row(f"reference:{r['name']}", f'{head}<br><span style="color:{MUTE}">'
-                          f'{html.escape(" · ".join(where))}</span>', f"the assembly's reference {r.get('kind')} "
-                          f"{r['name']}: " + ", ".join(where))
+                          f'{html.escape(" · ".join(where))}</span>', f"the assembly's reference {kind} "
+                          f"{name or '(unnamed)'} ({ids}): " + ", ".join(where))
         for d in ann.get("dimensions") or []:
             status = d.get("status")
             color = ERROR_COLOR if status in ("off", "error") else OK if status == "ok" else MUTE
@@ -420,8 +442,12 @@ class ModelTree(QTreeWidget):
             tail = d.get("error") or " → ".join(d.get("refs") or [])
             self._dim_row(f"dimension:{d['name']}", f'{head}<br><span style="color:{MUTE}">{html.escape(tail[:90])}'
                           '</span>', d.get("error") or f"{d['kind']}: " + " to ".join(d.get("refs") or []))
+        hidden = 0
         for c in ann.get("constraints") or []:
             held = c.get("status") == "ok"
+            if held and c.get("joins_chain"):  # a chain's own joint: the chain's row stands for it
+                hidden += 1
+                continue
             mark = "✓ holds" if held else "✗ " + ("error" if c.get("status") == "error" else "off")
             head = (f'<b>{html.escape(c.get("symbol", ""))} {html.escape(c["name"])}</b>&nbsp;&nbsp;'
                     f'<span style="color:{OK if held else ERROR_COLOR}; font-weight:700">{c["kind"]} {mark}</span>')
@@ -430,8 +456,10 @@ class ModelTree(QTreeWidget):
                           '</span>', c.get("error") or f"{c['kind']}: " + " and ".join(c.get("refs") or []))
         count = len(ann.get("dimensions") or []) + len(ann.get("constraints") or [])
         self.dims_root.setHidden(not (count or datums or refs))
-        self.dims_root.setText(0, f"DIMENSIONS  ({count}" + (f" · {len(datums)} datums" if datums else "")
-                               + (f" · {len(refs)} references" if refs else "") + ")")
+        parts = [f"{n} {what}{'s' if n != 1 else ''}" for n, what in
+                 ((shown, "reference"), (len(datums), "datum"), (len(ann.get("dimensions") or []), "dimension"),
+                  (len(ann.get("constraints") or []) - hidden, "constraint")) if n]
+        self.dims_root.setText(0, f"REFERENCES  ({' · '.join(parts)})")
 
     def _dim_row(self, key: str, text: str, tip: str) -> None:
         self.dim_labels[key] = self._add_row(self.dims_root, key, "annotation", text, tip)[1]
@@ -466,7 +494,10 @@ class ModelTree(QTreeWidget):
             self.viewport().update()
 
     def dims_row(self, key: str) -> QTreeWidgetItem | None:
-        """The DIMENSIONS section's row of a datum, reference, dimension or constraint (its key)."""
+        """The REFERENCES section's row of a datum, reference, dimension or constraint (its key); a line of a chain
+        and a line's end: the chain's, the line's."""
+        key = key.split("/", 1)[0] if key.startswith("reference:") else key
+        key = self.chain_rows.get(key, key)
         return next((self.dims_root.child(i) for i in range(self.dims_root.childCount())
                      if self.dims_root.child(i).data(0, Qt.ItemDataRole.UserRole) == key), None)
 

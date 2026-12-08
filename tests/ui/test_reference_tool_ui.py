@@ -128,7 +128,7 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     bar = w.reference_bar
     assert "Plane on Right" in bar.label.text() and "parallel to Right" in bar.label.text()
     assert bar.direction["normal"].isChecked() and bar.direction["normal"].text() == "Parallel to Right"
-    assert "1 DOF free" in bar.dof.text() and bar.name.text() == "plane_1"
+    assert "1 DOF free" in bar.dof.text() and bar.name.text() == ""  # unnamed unless a name is typed
     start = tool.spec["near"]
     capture_window(w, w.viewer, evidence_dir / "reference-plane-preview.png")
     bar.add.click()
@@ -261,7 +261,7 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
 
     # a reference's tag opens its menu: Rename (its dimensions follow) and Remove
     menu = w.annotation_menu("reference:point_1", None)
-    assert [a.text() for a in menu.actions()] == ["Rename…", "Delete"]
+    assert [a.text() for a in menu.actions()] == ["Name…", "Delete"]  # point_1: unnamed
     w.rename_annotation("plane_1", "rear_plane")
     qtbot.waitUntil(lambda: "rear_plane" in _refs(w), timeout=60000)
     assert 'reference("rear_plane")' in _text(root)
@@ -288,4 +288,141 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     assert w.references_button.isChecked() and ann.drawn["primary"]
     w.set_reference_tool(None)
     settings.setValue("view/references", True)
+    w.close()
+
+
+@pytest.mark.pr_ui
+def test_reference_display(qtbot, tmp_path, evidence_dir):
+    """Points and line ends are dots; a reference left unnamed has no tag in the viewport, a named one does; the Line
+    tool snaps to the chain's own points; a chain is one line (one row in the tree's REFERENCES section, one click
+    lights and selects it whole, Delete deletes it whole). Decided with Faraz on 2026-12-08, Scratchpad mockup
+    "References: dots, one-line chains, no auto names"."""
+    from tests.ui.test_empty_project_references import _empty_project
+
+    root = _empty_project(tmp_path / "empty")
+    settings = app_settings()
+    settings.setValue("view/annotations", True)
+    settings.setValue("view/references", True)
+    from gusset.app.window import MainWindow
+
+    w = MainWindow()
+    qtbot.addWidget(w)
+    w.show()
+    qtbot.waitExposed(w)
+    w.open_project(root)
+    qtbot.waitUntil(lambda: w.controller.service is not None and w.viewer.core is not None, timeout=60000)
+    core = w.viewer.core
+    ann, tool, bar = core.annotations, core.reftool, w.reference_bar
+    qtbot.waitUntil(lambda: "origin" in ann.drawn["primary"] and not w._first_load, timeout=60000)
+    w.resize(1500, 950)
+    core.fit()
+    qtbot.wait(300)
+    h = ann.primary_half
+    from gusset.activity import LOG
+
+    seq0 = LOG.seq
+
+    # a point left unnamed: the name box starts empty, Add gives it an id and no tag
+    w.reference_actions["point"].trigger()
+    _world_click(w, (0.6 * h, -0.6 * h, 0))
+    assert bar.name.text() == "" and bar.name.placeholderText() == "optional"
+    bar.add.click()
+    qtbot.waitUntil(lambda: "point_1" in _refs(w), timeout=60000)
+    _added(qtbot, w, tool)
+    # a named one: its tag shows
+    _world_click(w, (-0.6 * h, -0.6 * h, 0))
+    _set(qtbot, bar.name, "pivot")
+    bar.add.click()
+    qtbot.waitUntil(lambda: "pivot" in _refs(w), timeout=60000)
+    _added(qtbot, w, tool)
+    w.set_reference_tool(None)
+
+    # Line on Top, seen from above: A, B, C, D, then B again (the chain's own point snaps, and joins), then E with a
+    # double-click
+    core.set_view("top")
+    core.fit()
+    qtbot.wait(200)
+    w.reference_actions["line"].trigger()
+    pts = {"a": (-0.6 * h, 0.2 * h, 0), "b": (-0.2 * h, 0.8 * h, 0), "c": (0.2 * h, 0.2 * h, 0),
+           "d": (0.6 * h, 0.8 * h, 0), "e": (0.0, 0.95 * h, 0)}
+    for k in "abcd":
+        _world_click(w, pts[k])
+    assert len(tool.spec["points"]) == 4 and "chain:3" in tool.drawn
+    pt = w.viewer.point_to_widget("", pts["b"])
+    w.viewer.hover_at(pt.x() + 3, pt.y() - 2)
+    snap = tool.snap
+    assert snap["marker"] == "own" and snap["join"] == {"vertex": 1} and snap["label"] == "the chain's point 2", snap
+    assert "coincident with <b>the chain's point 2" in bar.label.text() and "snap:own" in tool.drawn
+    capture_window(w, w.viewer, evidence_dir / "display-1-snap-own-vertex.png")
+    w.viewer.click_at(pt.x() + 3, pt.y() - 2)
+    assert tool.spec["points"][-1] == tool.spec["points"][1] and len(tool.spec["points"]) == 5
+    end = w.viewer.point_to_widget("", pts["e"])
+    w.viewer.hover_at(end.x(), end.y())
+    w.viewer.double_click_at(end.x(), end.y())
+    qtbot.waitUntil(lambda: "line_5" in _refs(w), timeout=60000)
+    text = _text(root)
+    assert 'reference("line_4", "end"), reference("line_1", "end"))' in text
+    lines = [f"line_{i}" for i in range(1, 6)]
+    refs = _refs(w)
+    assert all(refs[n]["chain"] == lines for n in lines), refs["line_1"]
+    w._escape()
+    w._escape()
+    assert tool.kind is None
+    qtbot.waitUntil(lambda: all(n in ann.drawn["references"] for n in lines), timeout=10000)
+
+    # dots, one line, tags only for the named
+    tags = {t["key"] for t in ann.tags}
+    assert "reference:pivot" in tags and "reference:point_1" not in tags
+    assert not any(k.startswith("reference:line") for k in tags)
+    assert "reference:line_1" in ann.segments and "reference:line_3" not in ann.segments
+    # the tree: one REFERENCES section, one row for the chain, the unnamed by kind
+    assert w.tree.dims_root.text(0).startswith("REFERENCES  (3 references")
+    keys = [w.tree.dims_root.child(i).data(0, Qt.ItemDataRole.UserRole) for i in range(w.tree.dims_root.childCount())]
+    assert keys == ["reference:point_1", "reference:pivot", "reference:line_1"], keys  # its joints: in the row
+    assert not any(n.startswith("coincident") for n in ann.drawn["constraints"])
+    assert ">Point</b>" in w.tree.dimension_text("reference:point_1")
+    assert "5 SEGMENTS" in w.tree.dimension_text("reference:line_1")
+    _zoom(w, qtbot, ["pivot", "point_1", *lines], margin=6.0)
+    capture_window(w, w.viewer, evidence_dir / "display-2-dots-chain-unnamed.png")
+
+    # a click on one segment (line_3, its middle) selects and lights the whole chain, and its tree row
+    a, b = refs["line_3"]["ends"]
+    mid = w.viewer.point_to_widget("", [(a[i] + b[i]) / 2 for i in range(3)])
+    w.viewer.hover_at(mid.x(), mid.y())
+    assert core.mark_hover == "reference:line_1"
+    w.viewer.click_at(mid.x(), mid.y())
+    assert w.viewer.selected_annotation == "reference:line_1" and ann.picked == ["reference:line_1"]
+    assert w.tree.currentItem() is w.tree.dims_row("reference:line_1")
+    assert core.mark_ref("reference:line_1")["lines"] == lines
+    w.viewer.hover_at(5, 5)
+    capture_window(w, w.viewer, evidence_dir / "display-3-chain-selected.png")
+    # its vertex is still a point of its own
+    v = w.viewer.point_to_widget("", refs["line_3"]["ends"][1])
+    w.viewer.hover_at(v.x(), v.y())
+    assert core.mark_hover in ("reference:line_3/end", "reference:line_4/start")
+
+    # named, the chain gets one tag
+    menu = w.annotation_menu("reference:line_1", None)
+    assert [x.text() for x in menu.actions()] == ["Name…", "Delete"]
+    w.rename_annotation("line_1", "rail")
+    qtbot.waitUntil(lambda: "rail" in _refs(w), timeout=60000)
+    qtbot.waitUntil(lambda: any(t["key"] == "reference:rail" for t in ann.tags), timeout=10000)
+    assert [t["key"] for t in ann.tags].count("reference:rail") == 1
+    rail = next(t for t in ann.tags if t["key"] == "reference:rail")
+    assert "rail · 10 DOF" in rail["text"]  # 5 vertices on Top, 2 free each: the chain's, not 4 per line
+    assert "<b>rail</b>" in w.tree.dimension_text("reference:rail")
+    capture_window(w, w.viewer, evidence_dir / "display-4-chain-named.png")
+
+    # Delete deletes the whole chain, in one step; Undo brings it all back
+    w._on_annotation_activated("reference:rail")
+    w.viewer.setFocus()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Delete)
+    qtbot.waitUntil(lambda: not any(n in _refs(w) for n in ["rail", *lines[1:]]), timeout=60000)
+    assert "coincident" not in _text(root) and "pivot" in _refs(w)
+    w.act_undo.trigger()
+    qtbot.waitUntil(lambda: all(n in _refs(w) for n in ["rail", *lines[1:]]), timeout=60000)
+    from gusset.activity import LOG
+
+    errors = [f"{e.message}\n{e.detail}" for e in LOG.entries() if e.level == "error" and e.seq > seq0]
+    assert not errors, errors
     w.close()

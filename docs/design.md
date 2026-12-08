@@ -526,7 +526,7 @@ Ctrl+Shift+R, hides datums and all reference geometry; both remembered).
   diameter across its circle; an angle as an arc; a constraint as a badge with dotted leaders, green while it holds and red when not. A second dimension or
   badge on the same things moves out so tags never stack. Colours come from the theme's `annotation` table. A diff
   hides them; `render_view` and `gusset.render` draw them (`--no-annotations` leaves them out). The model tree's
-  DIMENSIONS section lists datums, dimensions with their values and constraints with whether they hold.
+  REFERENCES section lists datums, references, dimensions with their values and constraints with whether they hold.
 - **Selected like parts.** The viewer finds a datum, reference, dimension or constraint (its tag, or within a few
   pixels of one of its lines) and a joint glyph (`ViewerCore.mark_at`) on the screen before any part, since they are
   drawn over the parts: the one under the cursor is drawn in the hover colour (the part behind it does not light up),
@@ -691,9 +691,18 @@ solves them on every change.
   references floated (`at=`, `offset=`, `tilt=`) reads as the same start (Q4); a point's, axis's or line's `offset`
   moves the plane that holds it. Names `point_1`, `axis_1`, `plane_1`, `line_1`; `top`, `front` and `right` are the
   primary planes'. A joint never uses one: joints connect components only.
-- **Use.** Drawn like a datum, in world coordinates where the solver put it, dotted with its tag saying `· N DOF`
-  while it floats and in its own line style, `· fixed`, once dimensions fix it; listed in the model tree's DIMENSIONS
-  section (REFERENCE · KIND, how its plane holds it, `N DOF free` or `fixed by` its dimensions). The Dimension tool
+- **Use.** Drawn like a datum, in world coordinates where the solver put it, dotted while it floats and in its own
+  line style once dimensions fix it. A point, a line's ends and a part's point datum are dots (the same size on screen
+  at any zoom), the Origin a ringed dot. Only a named reference has a tag (`· N DOF` while it floats, `· fixed`): one
+  left unnamed (the Reference bar's name box starts empty; Add gives it an id of its kind, `point_3`, which
+  `references.named` reads as unnamed) shows none, and its tree row says its kind (**Name…** in its menu names it).
+  Lines joined end to end by coincident constraints (a chain the Line tool drew; the kernel lists each line's `chain`)
+  are one line: one tree row (`REFERENCE · N SEGMENTS`), one tag if named, a click on any segment lights and selects
+  the whole chain (`reference:<first line>`; its ends are still points of their own), Delete deletes it whole in one
+  step (`remove` takes several names), and the coincident constraints that join it (`joins_chain`) are neither drawn
+  nor listed while they hold (decided with Faraz on 2026-12-08, Scratchpad mockup "References: dots, one-line
+  chains, no auto names"). Listed in the model tree's REFERENCES section (REFERENCE · KIND, how its plane holds it,
+  `N DOF free` or `fixed by` its dimensions). The Dimension tool
   picks a reference axis, line, a line's ends and middle, or a point near the cursor, and a reference or primary
   plane where the cursor is on no part (or any of them from the tree); one line alone offers its length. A driving
   dimension's value typed in the Dimension bar places the reference at Add; **Edit value…** on a dimension that places
@@ -701,11 +710,14 @@ solves them on every change.
   **Rename…** (its dimensions and constraints follow) and **Delete** (with what measures to it); a click on its tag
   or row selects it (the pick colour) and the Delete key deletes it, as for a dimension. The agent has
   `add_reference(name, kind, on, near, along, about)` and `add_polyline(on, points, joins, names)` (the Line tool's
-  chain: `joins` hold a vertex coincident with a ref, or `{"vertex": 0}` to close it); `list_assembly` says how many degrees of freedom each has left;
+  chain: `joins` hold a vertex coincident with a ref, or with the chain's own vertex `{"vertex": j}`, `0` closing it;
+  while drawing, the chain's own points snap: its first closes the chain, another joins it there and the chain goes
+  on); `list_assembly` says how many degrees of freedom each has left;
   the whole-task diff lists references added, removed or moved.
 - **Two references selected** (decided with Faraz on 2026-12-07, Scratchpad mockup "Constrain two references", all
-  three answers A; `app/constrain.py`). The primary planes (their name or outline), the Origin (its cross or name) and
-  a line's start or end (`reference:line_1/end`) are selected like a reference; none is renamed or deleted. With one
+  three answers A; `app/constrain.py`). The primary planes (their name or outline), the Origin (its ringed dot or name) and
+  a line's start or end (`reference:line_1/end`) are selected like a reference (a chain of several lines is not one of
+  a pair: its ends or the Dimension tool's picks relate it); none is renamed or deleted. With one
   reference, datum, plane or the Origin selected, a plain click on another adds it (Ctrl still adds or takes away; a
   third click starts a new pair; empty space or Esc clears). For reference geometry the selection bar offers, in
   place of Bridge, Mate and Mock, what a CAD sketch offers for the pair (`measure.pair_offer`): point ↔ point

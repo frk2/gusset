@@ -3,7 +3,7 @@
 With the tool on (the main toolbar's **Dimension**, D), the cursor snaps to what it is near on the face or edge
 under it: a **vertex**, an edge's **midpoint**, a circle's **centre**, or a cylinder's or circle's **axis**, besides
 the face or edge itself and the components' datums (an axis or point datum near the cursor; any datum from the model
-tree's DIMENSIONS section). The snap shows as a marker, and the face or edge it is on as an outline, in the part's own
+tree's REFERENCES section). The snap shows as a marker, and the face or edge it is on as an outline, in the part's own
 colour a little brighter (a datum's in its own). The first pick stays (a little brighter still, and wider); with the
 second, the Dimension bar shows what the two measure now (a
 distance, or an angle), the constraints that hold between them, a Driving / Variable switch, the value, tolerance and

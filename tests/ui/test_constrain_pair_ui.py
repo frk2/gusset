@@ -32,13 +32,21 @@ def _cons(w):
 
 
 def _click_mark(w, qtbot, key):
-    """A click on a reference's tag (or a line's end, the Origin's name) in the viewport, as the user clicks it."""
+    """A click on a reference's tag (or a line's end, the Origin's name; an unnamed one's dot or line) in the viewport,
+    as the user clicks it."""
     core = w.viewer.core
     base, _, at = key.partition("/")
     if at:
         r = _refs(w)[base.split(":", 1)[1]]
         xyz = r["ends"][0 if at == "start" else 1]
         pt = w.viewer.point_to_widget("", xyz)
+    elif not any(t["key"] == key for t in core.annotations.tags):  # unnamed: no tag, a click on its dot or line,
+        # where nothing else drawn (a point at its middle, a constraint's badge) is nearer
+        r = w.viewer.devicePixelRatioF()
+        spots = [[a[i] + f * (b[i] - a[i]) for i in range(3)] for a, b in core.annotations.segments[key]
+                 for f in (0.3, 0.15, 0.45, 0.6, 0.75, 0.9)]
+        pts = [w.viewer.point_to_widget("", p) for p in spots]
+        pt = next((q for q in pts if core.mark_at(round(q.x() * r), round(q.y() * r)) == key), pts[0])
     else:
         tag = next(t for t in core.annotations.tags if t["key"] == key)
         x, y = core.view.Convert(*[float(v) for v in tag["at"]])

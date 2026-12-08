@@ -10,11 +10,20 @@ from typing import Any
 from PySide6.QtCore import QModelIndex, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QLabel, QStyle, QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem, QWidget
+from PySide6.QtWidgets import (
+    QGraphicsOpacityEffect,
+    QHeaderView,
+    QLabel,
+    QStyle,
+    QStyleOptionViewItem,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QWidget,
+)
 
 from .scene import TAG_COLORS, tag_group
 from .showme import PILL_ROW, SHOW_ME_COLUMN, add_show_me
-from .theme import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, ERROR, MUTE, OK, WARN
+from .theme import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, DISABLED, ERROR, MUTE, OK, WARN
 from .turns import next_turn
 
 ERROR_COLOR = ERROR
@@ -221,6 +230,36 @@ _SECTION_GLYPHS = {
 }
 
 
+EYE_COLUMN = 1  # the model tree's eye: shown or hidden in the viewport (``app/visibility.py``)
+EYE_WIDTH = 30
+HIDDEN_OPACITY = 0.45  # a hidden row's label
+_EYE = "M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
+_EYE_OFF = _EYE + " M4 4l16 16"
+# Each section's eye: PARTS its own (``visibility.PARTS``); the others are their view-bar pills
+SECTION_KEYS = {"PARTS": "section:parts", "JOINTS": "section:joints", "REFERENCES": "section:references",
+                "DIMENSIONS": "section:dimensions", "CONSTRAINTS": "section:constraints"}
+_eye_icons: dict[tuple[bool, str], QIcon] = {}
+
+
+def eye_icon(shown: bool, color: str) -> QIcon:
+    """The tree's eye (``shown``) or crossed-out eye, in ``color``."""
+    key = (shown, color)
+    if key not in _eye_icons:
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{_EYE if shown else _EYE_OFF}" '
+               f'fill="none" stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+        icon = QIcon()
+        renderer = QSvgRenderer(svg.encode())
+        for ratio in (1, 2):
+            pixmap = QPixmap(16 * ratio, 16 * ratio)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            with QPainter(pixmap) as painter:
+                renderer.render(painter)
+            pixmap.setDevicePixelRatio(ratio)
+            icon.addPixmap(pixmap)
+        _eye_icons[key] = icon
+    return _eye_icons[key]
+
+
 def _section_icon(glyph: str) -> QIcon:
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
            f'<rect x="1" y="1" width="22" height="22" rx="5" fill="{ACCENT_SOFT}"/>'
@@ -246,11 +285,19 @@ class ModelTree(QTreeWidget):
     # "constraint:<name>"
     annotationMenuRequested = Signal(str, object)  # the same key and the global position of a right-click
     annotationDeleteRequested = Signal(str)  # Delete (or Backspace) on a dimension's or constraint's row: its key
+    sceneMenuRequested = Signal(str, object)  # right-click on a part's or joint's row: its key, the global position
+    visibilityToggled = Signal(str)  # a click on a row's eye: its key (``part:<name>``, ``joint:<name>``, an
+    # annotation's, ``section:<section>``)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setHeaderHidden(True)
-        self.setColumnCount(1)
+        self.setColumnCount(2)
+        header = self.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(EYE_COLUMN, QHeaderView.ResizeMode.Fixed)
+        header.resizeSection(EYE_COLUMN, EYE_WIDTH)
         self.setIndentation(12)
         self.setIconSize(QSize(_SECTION_ICON_SIZE, _SECTION_ICON_SIZE))
         self.setMouseTracking(True)
@@ -268,6 +315,7 @@ class ModelTree(QTreeWidget):
             root.setFlags(Qt.ItemFlag.ItemIsEnabled)
             root.setFont(0, heading)
             root.setIcon(0, _section_icon(_SECTION_GLYPHS[root.text(0)]))
+            root.setData(EYE_COLUMN, Qt.ItemDataRole.UserRole, SECTION_KEYS[root.text(0)])
             root.setSizeHint(0, QSize(0, 44))
             self.addTopLevelItem(root)
             root.setExpanded(True)
@@ -284,6 +332,9 @@ class ModelTree(QTreeWidget):
         self.chain_rows: dict[str, str] = {}  # a chain's other lines' keys -> its row's key (its first line's)
         # rows whose label is made but not yet in the tree (``_attach_labels``)
         self._unattached: list[tuple[QTreeWidgetItem, QLabel]] = []
+        # each row's eye: "shown", "hidden" (its own eye) or "off" (shown, but its view-bar pill or kind is off), and
+        # "hidden off"; set by the window (``set_eye``) after every model
+        self.eyes: dict[str, str] = {}
         self.itemSelectionChanged.connect(self._on_selection)
 
     def _roots(self) -> tuple[QTreeWidgetItem, ...]:
@@ -315,6 +366,10 @@ class ModelTree(QTreeWidget):
         row = QTreeWidgetItem([""])
         row.setData(0, Qt.ItemDataRole.UserRole, name)
         row.setData(0, Qt.ItemDataRole.UserRole + 1, kind)
+        eye = {"instance": f"part:{name}", "part": f"part:{name}", "joint": f"joint:{name}",
+               "annotation": name}.get(kind) if name else None
+        if eye:
+            row.setData(EYE_COLUMN, Qt.ItemDataRole.UserRole, eye)
         parent.addChild(row)
         label = QLabel(html_text)
         label.setTextFormat(Qt.TextFormat.RichText)
@@ -387,6 +442,7 @@ class ModelTree(QTreeWidget):
         """Datums (each instance's, or each part's without an assembly), dimensions with their measured value, and
         constraints, held or not."""
         ann = ann or {}
+        self._primary_rows()
         datums = [(d["instance"], d["name"], d.get("kind")) for d in ann.get("datums") or []]
         if not ann:
             datums = [(i["name"], k, v.get("kind")) for i in items for k, v in sorted((i.get("frames") or {}).items())
@@ -474,13 +530,25 @@ class ModelTree(QTreeWidget):
         dims, cons = len(ann.get("dimensions") or []), len(ann.get("constraints") or []) - hidden
         parts = [f"{n} {what}{'s' if n != 1 else ''}" for n, what in ((shown, "reference"), (len(datums), "datum"))
                  if n]
-        self.dims_root.setHidden(not parts)
-        self.dims_root.setText(0, f"REFERENCES  ({' · '.join(parts)})")
+        self.dims_root.setHidden(False)  # the Origin and the primary planes are always there
+        self.dims_root.setText(0, f"REFERENCES  ({' · '.join(parts)})" if parts else "REFERENCES")
         self.measures_root.setHidden(not dims)
         self.measures_root.setText(0, f"DIMENSIONS  ({dims})")
         # a chain's own joints are hidden: a section of only those stays hidden too
         self.constraints_root.setHidden(not cons)
         self.constraints_root.setText(0, f"CONSTRAINTS  ({cons})")
+
+    def _primary_rows(self) -> None:
+        """The Origin and the three primary planes, first in REFERENCES: built in, each with its eye."""
+        from ..assembly.references import PRIMARY
+
+        tag = f'<span style="color:{MUTE}; font-size:10px; font-weight:700; letter-spacing:1px">'
+        self._dim_row("reference:origin", f"<b>Origin</b>&nbsp;&nbsp;{tag}POINT</span><br>"
+                      f'<span style="color:{MUTE}">where the primary planes meet</span>', "the origin, (0, 0, 0)")
+        for on, p in PRIMARY.items():
+            self._dim_row(f"reference:{on}", f"<b>{p['label']}</b>&nbsp;&nbsp;{tag}PRIMARY PLANE</span><br>"
+                          f'<span style="color:{MUTE}">{p["plane"]} through the origin</span>',
+                          f"the primary plane {p['label']} ({p['plane']})")
 
     def _dim_row(self, key: str, text: str, tip: str) -> None:
         """A datum's or reference's row in REFERENCES, a dimension's in DIMENSIONS, a constraint's in CONSTRAINTS."""
@@ -488,11 +556,66 @@ class ModelTree(QTreeWidget):
         root = {"dimension": self.measures_root, "constraint": self.constraints_root}.get(kind, self.dims_root)
         self.dim_labels[key] = self._add_row(root, key, "annotation", text, tip)[1]
 
+    # ------------------------------------------------------------------ eyes
+    def eye_rows(self) -> dict[str, QTreeWidgetItem]:
+        """Every row with an eye, sections included, by its key."""
+        out: dict[str, QTreeWidgetItem] = {}
+        for root in self._roots():
+            out[root.data(EYE_COLUMN, Qt.ItemDataRole.UserRole)] = root
+            for i in range(root.childCount()):
+                key = root.child(i).data(EYE_COLUMN, Qt.ItemDataRole.UserRole)
+                if key:
+                    out[key] = root.child(i)
+        return out
+
+    def set_eye(self, key: str, hidden: bool, off: bool, tip: str) -> None:
+        """A row's eye: crossed out when the row is ``hidden`` (its own eye), greyed when it is ``off`` (its section's
+        view-bar pill, or its kind in Reference ▾, hides all of them); a hidden row's label is dimmed."""
+        row = self.eye_rows().get(key)
+        if row is None:
+            return
+        self.eyes[key] = ("hidden" if hidden else "shown") + (" off" if off else "")
+        row.setIcon(EYE_COLUMN, eye_icon(not hidden, DISABLED if off else ACCENT if hidden else MUTE))
+        row.setToolTip(EYE_COLUMN, tip)
+        label = next((lb for r, lb in self._unattached if r is row), None) or self.itemWidget(row, 0)
+        if isinstance(label, QLabel):
+            if hidden:
+                effect = QGraphicsOpacityEffect(label)
+                effect.setOpacity(HIDDEN_OPACITY)
+                label.setGraphicsEffect(effect)
+            elif label.graphicsEffect() is not None:
+                label.setGraphicsEffect(None)
+
+    def eye_at(self, pos) -> str | None:
+        """The key of the eye under ``pos`` (viewport coordinates), if any."""
+        index = self.indexAt(pos)
+        if not index.isValid() or index.column() != EYE_COLUMN:
+            return None
+        row = self.itemFromIndex(index)
+        return row.data(EYE_COLUMN, Qt.ItemDataRole.UserRole) if row is not None else None
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        key = self.eye_at(event.position().toPoint()) if event.button() == Qt.MouseButton.LeftButton else None
+        if key:  # the eye shows or hides; it neither selects the row nor folds its section
+            self.visibilityToggled.emit(key)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self.eye_at(event.position().toPoint()):  # a quick second click on an eye: toggle again, never fold
+            self.mousePressEvent(event)
+            return
+        super().mouseDoubleClickEvent(event)
+
     def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt API
         row = self.itemAt(event.pos())
         key = row.data(0, Qt.ItemDataRole.UserRole) if row else None
         if key and row.data(0, Qt.ItemDataRole.UserRole + 1) == "annotation":
             self.annotationMenuRequested.emit(key, event.globalPos())
+            return
+        if row is not None and row.data(0, Qt.ItemDataRole.UserRole + 1) in ("instance", "part", "joint"):
+            self.sceneMenuRequested.emit(row.data(EYE_COLUMN, Qt.ItemDataRole.UserRole), event.globalPos())
             return
         super().contextMenuEvent(event)
 

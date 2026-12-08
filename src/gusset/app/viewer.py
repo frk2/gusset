@@ -1212,7 +1212,7 @@ class ViewerCore:
         size = self._glyph_size()
         for j in self.glyph_joints:
             a = j["a"].get("instance")
-            if a not in self.items or self.items[a].placement is None:
+            if a not in self.items or self.items[a].placement is None or f"joint:{j['name']}" in self.hidden:
                 continue
             shape = glyph_shape(j["type"], size)
             ais = AIS_Shape(shape)
@@ -1465,6 +1465,30 @@ class ViewerCore:
             self.annotations.draw()
         finally:
             self.annotations.visible = shown
+
+    @property
+    def hidden(self) -> set[str]:
+        """What the user hid one at a time (``app/visibility.py``'s keys): datums, references, dimensions,
+        constraints and joint glyphs are not drawn, picked or snapped to. Hidden parts are not in the scene at all
+        (the window leaves them out of ``set_scene``)."""
+        return self.annotations.hidden
+
+    def set_hidden(self, keys: set[str], redraw: bool = True) -> None:
+        if set(keys) == self.annotations.hidden:
+            return
+        self.annotations.hidden = set(keys)
+        self.set_marks([k for k in self.marks if k not in self.annotations.hidden])
+        self._draw_glyphs()
+        self._draw_annotations()
+        if redraw:
+            self.redraw()
+
+    def part_at(self, x: float, y: float) -> str | None:
+        """The scene instance under (x, y), physical pixels, or None."""
+        self.ensure_selection()
+        self.context.MoveTo(int(x), int(y), self.view, False)
+        detected = self.context.DetectedInteractive() if self.context.HasDetected() else None
+        return None if detected is None else self._name_of(detected)
 
     def set_glyphs_visible(self, on: bool, redraw: bool = True) -> None:
         self.show_glyphs = on
@@ -2273,6 +2297,7 @@ class OCCViewerWidget(QWidget):
     referenceHovered = Signal()  # Line: what the cursor snaps to changed
     lineFinished = Signal(dict)  # Line: the chain ended (a double-click, or its first point clicked again)
     annotationMenuRequested = Signal(str, object)  # right-click on a datum, reference, dimension or constraint: key, pos
+    sceneMenuRequested = Signal(str, object)  # right-click on a part ("part:<name>"), a joint glyph or nothing (""): pos
     # a click on a datum, reference, dimension, constraint or joint glyph (its key), or elsewhere after one (None)
     annotationClicked = Signal(object)
     annotationDeleteRequested = Signal(str)  # Delete with a dimension, constraint or reference selected: its key
@@ -2661,14 +2686,20 @@ class OCCViewerWidget(QWidget):
 
     def right_click_at(self, x: int, y: int) -> str | None:
         """A right-click in logical pixels: on a datum, reference, dimension or constraint (its tag or its lines),
-        ask for its menu (returns its key)."""
+        ask for its menu; on a joint's glyph, a part or nothing, for the scene's (Hide, Isolate, Show all hidden).
+        Returns the key: the mark's, ``part:<name>``, or "" for nothing."""
         core = self.ensure_core()
         r = self.devicePixelRatioF()
         hit = core.mark_at(x * r, y * r)
-        key = hit if hit and not hit.startswith("joint:") else None
-        if key:
-            self.annotationMenuRequested.emit(key, self.mapToGlobal(QPoint(x, y)))
-        return key
+        at = self.mapToGlobal(QPoint(x, y))
+        if hit and not hit.startswith("joint:"):
+            self.annotationMenuRequested.emit(hit, at)
+            return hit
+        if hit is None:
+            name = core.part_at(x * r, y * r)
+            hit = f"part:{name}" if name else ""
+        self.sceneMenuRequested.emit(hit, at)
+        return hit
 
     def _scene_click(self, x: int, y: int, toggle: bool) -> None:
         """A left click (physical pixels) outside the tools: the view cube turns the view; else select what is

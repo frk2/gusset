@@ -336,7 +336,8 @@ def test_right_click_renames_or_deletes_a_datum_nothing_uses(qtbot, tmp_path, ev
 
     # in use: what uses it, and no Rename or Delete
     menu = open_menu("datum:swingarm/pivot")
-    assert items(menu) == {"Used by pivot_to_axle, axle_parallel": False, "Rename…": False, "Delete": False}
+    assert items(menu) == {"Hide pivot": True, "Used by pivot_to_axle, axle_parallel": False, "Rename…": False,
+                           "Delete": False}
     _menu_picture(w, menu, evidence_dir / "datum-menu-in-use.png")
     menu.close()
     w.delete_annotation("datum:swingarm/pivot")  # the Delete key: refused, says why
@@ -344,7 +345,7 @@ def test_right_click_renames_or_deletes_a_datum_nothing_uses(qtbot, tmp_path, ev
 
     # nothing uses it: Rename and Delete, each sent to the agent as its exact tool call
     menu = open_menu("datum:swingarm/centre_plane")
-    assert items(menu) == {"Rename…": True, "Delete": True}
+    assert items(menu) == {"Hide centre_plane": True, "Rename…": True, "Delete": True}
     _menu_picture(w, menu, evidence_dir / "datum-menu-unused.png")
     next(a for a in menu.actions() if a.text() == "Delete").trigger()
     menu.close()
@@ -361,7 +362,7 @@ def test_right_click_renames_or_deletes_a_datum_nothing_uses(qtbot, tmp_path, ev
                 if core.mark_at(px, py) == "datum:swingarm/centre_plane")
     assert w.viewer.right_click_at(x, y) == "datum:swingarm/centre_plane"
     menu = shown_menu()
-    assert items(menu) == {"Rename…": True, "Delete": True}
+    assert items(menu) == {"Hide centre_plane": True, "Rename…": True, "Delete": True}
     _menu_picture(w, menu, evidence_dir / "datum-menu-viewport.png")
     menu.close()
     w.close()

@@ -296,6 +296,7 @@ class Annotations:
         self.references_visible = True  # datums, reference geometry and the primary planes (the view bar's Reference)
         self.reference_kinds = dict.fromkeys(REFERENCE_KINDS, True)  # each kind of them (the Reference ▾ menu)
         self.primary_planes = False  # the primary planes: the app's viewport draws them, render_view does not
+        self.hidden: set[str] = set()  # what the user hid one at a time (their keys, ``app/visibility.py``)
         self.primary_half = 0.0  # a primary plane's half size as drawn (the tools pick within the same squares)
         self.items: dict[str, Any] = {}
         self.data: dict[str, Any] = {}
@@ -401,6 +402,8 @@ class Annotations:
         if self.references_visible:
             for name, item in self.items.items() if self.shows("datums") else ():
                 for dname, fr in sorted((getattr(item, "datums", None) or {}).items()):
+                    if f"datum:{name}/{dname}" in self.hidden:
+                        continue
                     self._key = f"datum:{name}/{dname}"
                     try:
                         self._datum(name, item, dname, fr)
@@ -658,6 +661,8 @@ class Annotations:
     def _relations(self, size: float) -> None:
         for d in self.data.get("dimensions") or []:
             self._key = f"dimension:{d.get('name')}"
+            if self._key in self.hidden:
+                continue
             try:
                 if self._dimension(d, size):
                     self.drawn["dimensions"].append(d["name"])
@@ -667,6 +672,8 @@ class Annotations:
             if c.get("joins_chain") and c.get("status") == "ok":
                 continue  # a chain's own joint: the chain is drawn as one line (one that fails still shows)
             self._key = f"constraint:{c.get('name')}"
+            if self._key in self.hidden:
+                continue
             try:
                 if self._constraint(c, size):
                     self.drawn["constraints"].append(c["name"])
@@ -904,6 +911,8 @@ class Annotations:
                 continue
             group = [by_name[n] for n in r.get("chain") or [name] if n in by_name] or [r]
             done.update(g.get("name") for g in group)
+            if f"reference:{group[0].get('name')}" in self.hidden:
+                continue
             self._key = f"reference:{group[0].get('name')}"
             try:
                 self._reference_group(group, size)
@@ -1023,6 +1032,8 @@ class Annotations:
         from ..assembly.references import AXES, PRIMARY
 
         for on, p in PRIMARY.items():
+            if f"reference:{on}" in self.hidden:
+                continue
             self._key = f"reference:{on}"
             try:
                 state = self._state()
@@ -1080,6 +1091,8 @@ class Annotations:
         and a little stronger, its name beside it."""
         from ..assembly.references import ORIGIN
 
+        if f"reference:{ORIGIN}" in self.hidden:
+            return
         self._key = f"reference:{ORIGIN}"
         try:
             line, text, _bg = self._accent(COLORS["primary_text"], COLORS["primary_text"], None)

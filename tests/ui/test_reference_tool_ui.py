@@ -261,7 +261,7 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
 
     # a reference's tag opens its menu: Rename (its dimensions follow) and Remove
     menu = w.annotation_menu("reference:point_1", None)
-    assert [a.text() for a in menu.actions()] == ["Name…", "Delete"]  # point_1: unnamed
+    assert [a.text() for a in menu.actions()] == ["Hide point_1", "", "Name…", "Delete"]  # point_1: unnamed
     w.rename_annotation("plane_1", "rear_plane")
     qtbot.waitUntil(lambda: "rear_plane" in _refs(w), timeout=60000)
     assert 'reference("rear_plane")' in _text(root)
@@ -378,7 +378,8 @@ def test_reference_display(qtbot, tmp_path, evidence_dir):
     # the tree: the REFERENCES section, one row for the chain, the unnamed by kind
     assert w.tree.dims_root.text(0).startswith("REFERENCES  (3 references")
     keys = [w.tree.dims_root.child(i).data(0, Qt.ItemDataRole.UserRole) for i in range(w.tree.dims_root.childCount())]
-    assert keys == ["reference:point_1", "reference:pivot", "reference:line_1"], keys  # its joints: in the row
+    assert keys == ["reference:origin", "reference:top", "reference:front", "reference:right",  # built in, first
+                    "reference:point_1", "reference:pivot", "reference:line_1"], keys  # its joints: in the row
     assert not any(n.startswith("coincident") for n in ann.drawn["constraints"])
     assert ">Point</b>" in w.tree.dimension_text("reference:point_1")
     assert "5 SEGMENTS" in w.tree.dimension_text("reference:line_1")
@@ -403,7 +404,7 @@ def test_reference_display(qtbot, tmp_path, evidence_dir):
 
     # named, the chain gets one tag
     menu = w.annotation_menu("reference:line_1", None)
-    assert [x.text() for x in menu.actions()] == ["Name…", "Delete"]
+    assert [x.text() for x in menu.actions()] == ["Hide line_1", "", "Name…", "Delete"]
     w.rename_annotation("line_1", "rail")
     qtbot.waitUntil(lambda: "rail" in _refs(w), timeout=60000)
     qtbot.waitUntil(lambda: any(t["key"] == "reference:rail" for t in ann.tags), timeout=10000)

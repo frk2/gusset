@@ -5,6 +5,8 @@ once, snapped to what crosses the plane (the origin, an axis or line that pierce
 coincident with it. Point, Axis and Line share the plane; Esc ends a chain, then leaves the plane (the view turns
 back), then ends the tool. Plane picks its plane and hides the others but keeps the 3D view."""
 
+import math
+
 import pytest
 
 from gusset.app.capture import capture_window
@@ -62,6 +64,9 @@ def _add(qtbot, w, xyz, name, dx=0, dy=0):
 
 @pytest.mark.pr_ui
 def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
+    from gusset.activity import LOG
+
+    start = LOG.seq  # earlier tests in the same run leave their own errors in the log
     root = _empty_project(tmp_path / "sketch")
     (root / "assembly.py").write_text(ASSEMBLY, encoding="utf-8")
     settings = app_settings()
@@ -139,6 +144,14 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     assert p["origin"][1] == pytest.approx(0, abs=1e-6) and p["free"] == 1
     cons = _cons(w)
     assert len(cons) == 5 and all(c["status"] == "ok" for c in cons.values()), cons
+    # each coincident's ≡ badge sits beside its point, up and to the side on screen, never over the dot
+    spots = w.viewer.core.annotations._spots
+    assert len(spots) == 5, spots
+    for name in ("point_1", "point_2", "point_3", "point_4", "point_5"):
+        dot = w.viewer.point_to_widget("", _refs(w)[name]["origin"])
+        near = min(spots, key=lambda q: math.dist(q, _refs(w)[name]["origin"]))
+        badge = w.viewer.point_to_widget("", near)
+        assert badge.x() - dot.x() >= 8 and dot.y() - badge.y() >= 8, (name, dot, badge)
 
     # Axis shares the locked plane: square to Top, through the origin; along axis_1 (square to Top too); in plane_1
     w.reference_actions["axis"].trigger()
@@ -204,8 +217,6 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     qtbot.waitUntil(lambda: "plane_2" in _refs(w), timeout=60000)
     qtbot.waitUntil(lambda: sorted(ann.drawn["primary"]) == ["front", "origin", "right", "top"], timeout=10000)
     w.set_reference_tool(None)
-    from gusset.activity import LOG
-
-    errors = [f"{e.message}\n{e.detail}" for e in LOG.entries() if e.level == "error"]
+    errors = [f"{e.message}\n{e.detail}" for e in LOG.since(start) if e.level == "error"]
     assert not errors, errors
     w.close()

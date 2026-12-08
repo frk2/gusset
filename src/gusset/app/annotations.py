@@ -797,7 +797,7 @@ class Annotations:
         mid = _mul(_add(a, b), 0.5)
         insts = {x[0] for x in c.get("anchors") or []}
         span = _sub(b, a)
-        u = self._offset_dir(a, b, {}, insts) if _len(span) > 1e-6 else [0.0, 0.0, 1.0]
+        u = self._offset_dir(a, b, {}, insts) if _len(span) > 1e-6 else self._beside()
         on = self._anchor(c["mirror"]) if c.get("mirror") else None
         # a symmetric one sits on its mirror, between the two it mirrors; the others just beside their two refs, with
         # no leader: a click on it lights the two (``related``, ``_targets``)
@@ -806,6 +806,17 @@ class Annotations:
             self._targets(c, anchors, color)
         self._tag(label("constraint", c), badge, fg, bg, centre=True)
         return True
+
+    def _beside(self) -> list[float]:
+        """Where a badge goes from a point that both its refs share (a coincident): up and to the side in the locked
+        sketch plane, seen square-on; otherwise along (1, 1, 1), which no primary view looks straight down, so the
+        badge never sits over the point's dot."""
+        from ..assembly.references import AXES, PRIMARY
+
+        if self.primary_only in PRIMARY:
+            p = PRIMARY[self.primary_only]
+            return _unit(_add(AXES[p["u"]], AXES[p["v"]]))
+        return _unit([1.0, 1.0, 1.0])
 
     def _targets(self, c: dict[str, Any], anchors: list[list[float]], color) -> None:
         """A selected constraint's elements on its parts, in its colour (its references and datums are lit as

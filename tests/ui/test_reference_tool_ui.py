@@ -24,6 +24,18 @@ def _world_click(w, xyz):
     w.viewer.click_at(pt.x(), pt.y())
 
 
+def _lock(w, xyz, on):
+    """The first click with a tool picks the primary plane at ``xyz`` and locks it."""
+    _world_click(w, xyz)
+    assert w.viewer.core.reftool.plane == on, w.reference_bar.label.text()
+
+
+def _looks_along(w):
+    """The view's direction (from the eye into the scene), rounded."""
+    d = w.viewer.core.view.Camera().Direction()
+    return [round(d.X(), 6) + 0.0, round(d.Y(), 6) + 0.0, round(d.Z(), 6) + 0.0]
+
+
 def _refs(w):
     return {r["name"]: r for r in (w.assembly or {}).get("annotations", {}).get("references", [])}
 
@@ -123,9 +135,14 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     pt = w.viewer.point_to_widget("", (0, 0.6 * h, 0.6 * h))
     w.viewer.hover_at(pt.x(), pt.y())
     assert tool.hover == "right" and "hover:right" in tool.drawn
+    iso = _looks_along(w)
     w.viewer.click_at(pt.x(), pt.y())
     assert tool.spec["on"] == "right" and "pick:right" in tool.drawn and "preview:plane" in tool.drawn
+    # Right is locked: Top and Front hide (their traces on it stay); the view stays 3D for Plane
+    assert sorted(ann.drawn["primary"]) == ["origin", "right", "trace:front", "trace:top"]
+    assert _looks_along(w) == iso
     bar = w.reference_bar
+    assert bar.plane_chip.isVisible() and bar.plane_chip.text().startswith("Right (YZ)")
     assert "Plane on Right" in bar.label.text() and "parallel to Right" in bar.label.text()
     assert bar.direction["normal"].isChecked() and bar.direction["normal"].text() == "Parallel to Right"
     assert "1 DOF free" in bar.dof.text() and bar.name.text() == ""  # unnamed unless a name is typed
@@ -138,53 +155,67 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     qtbot.waitUntil(lambda: "plane_1" in ann.drawn["references"], timeout=10000)
     assert "1 DOF free" in w.tree.dimension_text("reference:plane_1")
     _added(qtbot, w, tool)
-    assert tool.kind == "plane"
+    assert tool.kind == "plane" and tool.plane is None and sorted(ann.drawn["primary"]) == [
+        "front", "origin", "right", "top"]
 
-    # Axis: Plane turns off; it starts where the click is on Top, square to it
+    # Axis: Plane turns off; the first click picks Top, the view turns square to it, and each click after adds an
+    # axis square to it, at once (no Add)
     w.reference_actions["axis"].trigger()
     assert tool.kind == "axis" and not w.reference_actions["plane"].isChecked()
-    _world_click(w, (0.3 * h, 0.8 * h, 0))  # where nothing nearer (Front) covers Top in the iso view
-    assert tool.spec["on"] == "top"
-    near = tool.spec["near"]
-    # the click lands on a whole pixel (one is up to 1.5 mm on Top in this iso view) and rounds to whole millimetres
-    assert abs(near[0] - 0.3 * h) <= 2.5 and abs(near[1] - 0.8 * h) <= 2.5
+    _lock(w, (0.3 * h, 0.8 * h, 0), "top")  # where nothing nearer (Front) covers Top in the iso view
+    assert _looks_along(w) == [0, 0, -1] and sorted(ann.drawn["primary"]) == ["origin", "top", "trace:front",
+                                                                                "trace:right"]
     assert bar.direction["normal"].isChecked() and bar.direction["y"].isVisible() and not bar.direction["z"].isVisible()
-    assert bar.direction["x"].text() == "In Top, along X" and "2 DOF free" in bar.dof.text()
-    qtbot.keyClick(bar.name, Qt.Key.Key_Return)
+    assert bar.direction["x"].text() == "Along X" and not bar.add.isVisible() and not bar.name.isVisible()
+    assert "click to add one" in bar.label.text() and bar.plane_chip.text().startswith("Top (XY)")
+    pt = w.viewer.point_to_widget("", (40, 30, 0))
+    w.viewer.hover_at(pt.x(), pt.y())
+    assert tool.snap["join"] is None and "preview:axis" in tool.drawn, tool.snap  # nothing here to join
+    w.viewer.click_at(pt.x(), pt.y())
     qtbot.waitUntil(lambda: "axis_1" in _refs(w), timeout=60000)
-    assert f'ASSEMBLY.axis("axis_1", "top", near=({near[0]:g}, {near[1]:g}))' in _text(root)
+    # where the click was, in whole millimetres (a pixel is about a millimetre here)
+    assert _refs(w)["axis_1"]["origin"][:2] == pytest.approx([40, 30], abs=1.5) and "coincident" not in _text(root)
 
-    # Esc while typing in the bar ends the tool too
-    _added(qtbot, w, tool)
-    assert tool.kind == "axis" and w.reference_actions["axis"].isChecked()
-    _world_click(w, (0.3 * h, 0.8 * h, 0))
-    assert tool.spec["on"] == "top" and bar.name.isVisible()
-    qtbot.keyClick(bar.name, Qt.Key.Key_Escape)
+    # Esc leaves the plane (the planes come back, the view turns back); Esc again ends the tool
+    w.viewer.setFocus()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
+    assert tool.kind == "axis" and tool.plane is None and _looks_along(w) == iso
+    assert sorted(ann.drawn["primary"]) == ["front", "origin", "right", "top"] and not bar.plane_chip.isVisible()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
     assert tool.kind is None and not bar.isVisible() and not w.reference_actions["axis"].isChecked()
 
-    # Point on Front
+    # Point on Front: picked, then a click adds it
     w.reference_actions["point"].trigger()
-    _world_click(w, (0.5 * h, 0, 0.5 * h))
-    assert tool.spec["on"] == "front" and not any(b.isVisible() for b in bar.direction.values())
-    assert "2 DOF free" in bar.dof.text()
-    bar.add.click()
+    _lock(w, (0.5 * h, 0, 0.5 * h), "front")
+    assert _looks_along(w) == [0, 1, 0] and not any(b.isVisible() for b in bar.direction.values())
+    pt = w.viewer.point_to_widget("", (0.5 * h, 0, 0.5 * h))
+    w.viewer.hover_at(pt.x(), pt.y())
+    assert tool.snap["join"] is None and "preview:point" in tool.drawn, tool.snap  # nothing here to join
+    u, v = tool.snap["uv"]
+    w.viewer.click_at(pt.x(), pt.y())
     qtbot.waitUntil(lambda: "point_1" in _refs(w), timeout=60000)
-    assert _refs(w)["point_1"]["free"] == 2
+    assert _refs(w)["point_1"]["free"] == 2 and f'ASSEMBLY.point("point_1", "front", near=({u:g}, {v:g}))' in _text(root)
 
-    # Line on Top: a click at each end, a double-click on the last ends it (app/line_chain.py; test_line_chain_ui)
+    # Line shares the locked plane (Front); its chip leaves it, and the next click picks Top: a click at each end,
+    # a double-click on the last ends it (app/line_chain.py; test_line_chain_ui)
     w.reference_actions["line"].trigger()
+    assert tool.kind == "line" and tool.plane == "front" and bar.plane_chip.isVisible()
+    bar.plane_chip.click()
+    assert tool.plane is None and _looks_along(w) == iso
+    _lock(w, (0.3 * h, 0.8 * h, 0), "top")
     _world_click(w, (0.6 * h, 0.78 * h, 0))
     assert tool.spec["on"] == "top" and len(tool.spec["points"]) == 1
     assert "Line on Top (XY)</b>: first point" in bar.label.text() and not bar.add.isVisible()
-    end = w.viewer.point_to_widget("", (0.95 * h, 0.95 * h, 0))
+    end = w.viewer.point_to_widget("", (0.8 * h, 0.95 * h, 0))  # clear of plane_1's trace (x = 80): it would snap
     w.viewer.hover_at(end.x(), end.y())
     w.viewer.double_click_at(end.x(), end.y())
     assert tool.spec is None
     qtbot.waitUntil(lambda: "line_1" in _refs(w), timeout=60000)
-    assert 'ASSEMBLY.line("line_1", "top", near=((' in _text(root) and _refs(w)["line_1"]["free"] == 4
+    assert 'ASSEMBLY.line("line_1", "top", near=((' in _text(root) and "coincident" not in _text(root)
     qtbot.waitUntil(lambda: "line_1" in ann.drawn["references"], timeout=10000)
     w.viewer.setFocus()
-    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)  # Esc ends the tool
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)  # Esc leaves Top, a second ends the tool
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
     assert tool.kind is None and not bar.isVisible() and not any(a.isChecked() for a in w.reference_actions.values())
     every = ("plane_1", "axis_1", "point_1", "line_1")
     _zoom(w, qtbot, every)
@@ -322,20 +353,17 @@ def test_reference_display(qtbot, tmp_path, evidence_dir):
 
     seq0 = LOG.seq
 
-    # a point left unnamed: the name box starts empty, Add gives it an id and no tag
+    # points added by a click are unnamed: an id and no tag
     w.reference_actions["point"].trigger()
+    _lock(w, (0.6 * h, -0.6 * h, 0), "top")
     _world_click(w, (0.6 * h, -0.6 * h, 0))
-    assert bar.name.text() == "" and bar.name.placeholderText() == "optional"
-    bar.add.click()
     qtbot.waitUntil(lambda: "point_1" in _refs(w), timeout=60000)
-    _added(qtbot, w, tool)
-    # a named one: its tag shows
     _world_click(w, (-0.6 * h, -0.6 * h, 0))
-    _set(qtbot, bar.name, "pivot")
-    bar.add.click()
-    qtbot.waitUntil(lambda: "pivot" in _refs(w), timeout=60000)
-    _added(qtbot, w, tool)
+    qtbot.waitUntil(lambda: "point_2" in _refs(w), timeout=60000)
     w.set_reference_tool(None)
+    # a named one: its tag shows
+    w.rename_annotation("point_2", "pivot")
+    qtbot.waitUntil(lambda: "pivot" in _refs(w), timeout=60000)
 
     # Line on Top, seen from above: A, B, C, D, then B again (the chain's own point snaps, and joins), then E with a
     # double-click
@@ -343,8 +371,9 @@ def test_reference_display(qtbot, tmp_path, evidence_dir):
     core.fit()
     qtbot.wait(200)
     w.reference_actions["line"].trigger()
+    _lock(w, (-0.6 * h, 0.2 * h, 0), "top")
     pts = {"a": (-0.6 * h, 0.2 * h, 0), "b": (-0.2 * h, 0.8 * h, 0), "c": (0.2 * h, 0.2 * h, 0),
-           "d": (0.6 * h, 0.8 * h, 0), "e": (0.0, 0.95 * h, 0)}
+           "d": (0.6 * h, 0.8 * h, 0), "e": (0.15 * h, 0.95 * h, 0)}  # e: off Right's trace (x = 0)
     for k in "abcd":
         _world_click(w, pts[k])
     assert len(tool.spec["points"]) == 4 and "chain:3" in tool.drawn

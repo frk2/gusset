@@ -288,6 +288,7 @@ class Annotations:
         self.references_visible = True  # datums, reference geometry and the primary planes (the view bar's Reference)
         self.primary_planes = False  # the primary planes: the app's viewport draws them, render_view does not
         self.primary_half = 0.0  # a primary plane's half size as drawn (the tools pick within the same squares)
+        self.primary_only: str | None = None  # the Point, Axis, Plane or Line tool's locked plane: the others hide
         self.items: dict[str, Any] = {}
         self.data: dict[str, Any] = {}
         self.datum_ais: list[tuple[str, Any]] = []  # (instance, presentation): moved with their instance
@@ -933,6 +934,9 @@ class Annotations:
         from ..assembly.references import AXES, PRIMARY
 
         for on, p in PRIMARY.items():
+            if self.primary_only in PRIMARY and on != self.primary_only:
+                self._trace(on, h)  # hidden while a tool's plane is locked: only its trace on that plane
+                continue
             self._key = f"reference:{on}"
             try:
                 state = self._state()
@@ -970,6 +974,20 @@ class Annotations:
                 self._key = None
             self.drawn["primary"].append(on)
         self._origin(h)
+
+    def _trace(self, on: str, h: float) -> None:
+        """A primary plane hidden while another is locked (a tool's sketch plane): the line where it cuts the
+        locked one, dotted and dim across the locked square, its name at the end. The tools snap to it."""
+        from ..assembly.references import AXES, PRIMARY
+
+        locked = PRIMARY[self.primary_only]
+        common = next(a for a in (locked["u"], locked["v"]) if a in (PRIMARY[on]["u"], PRIMARY[on]["v"]))
+        d = AXES[common]
+        a, b = _mul(d, -1.25 * h), _mul(d, 1.25 * h)
+        self._lines([_segment(a, b)], COLORS["primary_text"], 1.0, Aspect_TOL_DOT)
+        self._label(PRIMARY[on]["label"], _add(b, _mul(d, 0.04 * h)), COLORS["primary_text"],
+                    max(10.0, 11.0 * self.scale))
+        self.drawn["primary"].append(f"trace:{on}")
 
     def _label(self, text: str, at, color: str, height: float, top: bool = False) -> None:
         """A plain name (no box), as the primary planes and the origin are named."""

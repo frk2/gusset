@@ -582,6 +582,35 @@ def test_a_polyline_is_lines_joined_end_to_end(tmp_path, kernel):
         s.add_polyline("front", [[0, 0], [5, 0]], joins=[{"at": 2, "to": "ref:origin"}])
 
 
+def test_a_reference_joined_where_it_snapped(tmp_path, kernel):
+    """The Point and Axis tools' click: ``add_reference`` with no name takes the next id, and ``joins`` holds it
+    coincident with what it snapped to, in the same undoable step; one that cannot hold is undone whole."""
+    from gusset.service import ProjectService, ServiceError
+
+    root = tmp_path / "joins"
+    root.mkdir()
+    (root / "gusset.toml").write_text('[project]\nname = "joins"\nunits = "mm"\n', encoding="utf-8")
+    (root / "parts").mkdir()
+    s = ProjectService(root, kernel)
+    s.add_reference("plane_1", "plane", "right", near=40)
+    steps = len(s.history.steps())
+    out = s.add_reference(None, "point", "top", near=[1, 1], joins=["ref:origin"])
+    assert out["name"] == "point_1" and out["constraints"] == ["coincident_1"]
+    assert out["reference"]["origin"] == pytest.approx([0, 0, 0], abs=1e-6)
+    assert len(s.history.steps()) == steps + 1
+    out = s.add_reference(None, "axis", "top", near=[40, 1], joins=["ref:front"])  # square to Top, in Front
+    assert out["name"] == "axis_1" and out["reference"]["free"] == 1
+    assert out["reference"]["origin"][1] == pytest.approx(0, abs=1e-6)
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert 'ASSEMBLY.constrain("coincident_2", "coincident", reference("axis_1"), reference("front"))' in text
+    s.history.undo()
+    assert "axis_1" not in (root / "assembly.py").read_text(encoding="utf-8")
+    # a join that cannot be measured is refused, and nothing is written
+    with pytest.raises(ServiceError):
+        s.add_reference(None, "point", "top", near=[0, 0], joins=["ref:origin", "ref:nothing_here"])
+    assert "point_2" not in (root / "assembly.py").read_text(encoding="utf-8")
+
+
 def test_unnamed_references():
     """A reference left unnamed gets an id of its kind and a number, and the viewport draws no tag for it."""
     from gusset.assembly.references import named, title

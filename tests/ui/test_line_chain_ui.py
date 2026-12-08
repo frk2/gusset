@@ -112,13 +112,19 @@ def test_line_chain(qtbot, tmp_path, evidence_dir):
     h = core.annotations.primary_half
 
     w.reference_actions["line"].trigger()
-    assert tool.kind == "line" and "click its first point" in bar.label.text() and not bar.add.isVisible()
-    # the first point: anywhere on a primary plane's square picks it; nothing here to join
+    assert tool.kind == "line" and "pick a primary plane" in bar.label.text() and not bar.add.isVisible()
+    # the first click, anywhere on a primary plane's square, picks it and locks it: the view turns square to it
     first = (-0.6 * h, 0, 0.6 * h)
-    snap = _hover(w, first)
-    assert snap["on"] == "front" and snap["label"] == "" and "hover:front" in tool.drawn
+    _hover(w, first)
+    assert tool.hover == "front" and "hover:front" in tool.drawn
     w.viewer.click_at(*_px(w, first))
-    assert tool.spec["on"] == "front" and len(tool.spec["points"]) == 1 and "pick:front" in tool.drawn
+    assert tool.plane == "front" and tool.spec is None and "pick:front" in tool.drawn
+    assert "click its first point" in bar.label.text()
+    # the first point: nothing here to join
+    snap = _hover(w, first)
+    assert snap["on"] == "front" and snap["label"] == "", snap
+    w.viewer.click_at(*_px(w, first))
+    assert tool.spec["on"] == "front" and len(tool.spec["points"]) == 1
     assert "Line on Front (XZ)</b>: first point" in bar.label.text()
 
     # a part's edge that crosses Front: it lights up and the point goes where it pierces the plane
@@ -142,7 +148,7 @@ def test_line_chain(qtbot, tmp_path, evidence_dir):
     w.viewer.click_at(*_px(w, (70, 0, 40)))
 
     # a flat face that crosses the plane: the point slides on the cut
-    snap = _hover(w, (60, -15, 8))
+    snap = _hover(w, (40, -15, 8))  # the top face, clear of the bearing bore (x 47 to 73)
     assert snap["marker"] == "face" and snap["free"] == 1 and snap["uv"][1] == pytest.approx(8), snap
     assert "slides along it" in bar.label.text()
     # off the part, then the last point: a double-click there ends the chain
@@ -205,11 +211,13 @@ def test_line_chain(qtbot, tmp_path, evidence_dir):
     assert "line_6" not in _text(root)
 
     # the viewport's Esc shortcut (which takes the key before the viewer on Windows) does the same: a chain of one
-    # point is dropped and the tool stays on; the next Esc ends the tool
+    # point is dropped and the tool stays on; the next Esc leaves the plane, the one after ends the tool
     w.viewer.click_at(*_px(w, (-0.5 * h, 0, 0.5 * h)))
     assert tool.spec is not None
     w._escape()
-    assert tool.spec is None and tool.kind == "line" and "line_6" not in _text(root)
+    assert tool.spec is None and tool.kind == "line" and tool.plane == "front" and "line_6" not in _text(root)
+    w._escape()
+    assert tool.kind == "line" and tool.plane is None and "pick a primary plane" in bar.label.text()
     w._escape()
     assert tool.kind is None and not bar.isVisible()
     w.close()

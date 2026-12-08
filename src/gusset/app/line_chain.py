@@ -13,9 +13,13 @@ While placing a point the cursor snaps, nearest first, to:
   another joins the new point to it and the chain goes on;
 * an **axis that crosses the plane**: a part's axis datum, a reference axis or line, where it pierces the plane (one
   lying in the plane: its nearest point, the point slides along it);
-* a part's **straight edge** that crosses the plane, where it pierces it (one lying in the plane: its nearest point);
-* a part's **face** that crosses the plane: a round one's axis where it pierces the plane, a flat one on the line
-  where it cuts the plane (the point slides along it);
+* a part's **straight edge** that crosses the plane, where it pierces it, found from the part's geometry (seen
+  square-on such an edge is a dot behind a face); one lying in the plane: its nearest point, under the cursor;
+* a part's **round face** that crosses the plane, where its axis pierces the plane;
+* a **plane that cuts it**: a reference plane, or another primary plane (hidden while the plane is locked), on the
+  line where it cuts the plane (the point slides along it);
+* a part's **flat face** that crosses the plane, on the line where it cuts the plane (the point slides along it),
+  found from the part's geometry too;
 * else the cursor's spot, in whole millimetres.
 
 What it snaps to lights up (an edge or face outlined, an axis drawn, a marker at the point, in the part's own colour a
@@ -217,6 +221,89 @@ def _axes(core, on: str, x: int, y: int, cursor, radius: float):
     return best
 
 
+def _pierces(core, tool, on: str, x: int, y: int, radius: float):
+    """A part's straight edge or round face whose line crosses the plane ``on`` at a point drawn near (x, y): (pixels,
+    point, target). Found from the geometry, not the hover: seen square-on such an edge is a dot behind a face."""
+    from .dimension_tool import outline_edges
+
+    best = None
+    for name, item in core.items.items():
+        if not item.instance or item.flat:
+            continue
+        for world, topo, index, p, d in tool.part_pierces(item, on):
+            if world is None:
+                continue  # a flat face: _flat
+            dist = math.dist(_px(core, world), (x, y))
+            if dist > radius or (best is not None and dist >= best[0]):
+                continue
+            best = (dist, world, name, item, topo, index, p, d)
+    if best is None:
+        return None
+    _dist, world, name, item, topo, index, p, d = best
+    local = core.snapper.maps(item.shape)[topo].FindKey(index)
+    target = {"component": name, "topology": topo, "index": index, "point": None,
+              "marker": "edge" if topo == "edge" else "axis", "world": world,
+              "outline": outline_edges(local, topo, item.trsf()), "element": {"kind": "axis", "p": p, "d": d}}
+    return best[0], world, target
+
+
+def _flat(core, tool, on: str, x: int, y: int, cursor, radius: float):
+    """A part's flat face that cuts the plane ``on`` on a line passing near (x, y), the cursor's nearest point on it
+    lying on the face: (pixels, point, target)."""
+    from .dimension_tool import outline_edges
+
+    spot = [float(round(c)) for c in cursor]  # it slides in whole millimetres
+    best = None
+    for name, item in core.items.items():
+        if not item.instance or item.flat:
+            continue
+        for _w, topo, index, c, m in tool.part_pierces(item, on):
+            if topo != "flat":
+                continue
+            p = cut(on, c, m, cursor)
+            if p is None:
+                continue
+            dist = math.dist(_px(core, p), (x, y))
+            if dist > radius or (best is not None and dist >= best[0]):
+                continue
+            p = cut(on, c, m, spot) or p
+            local = core.snapper.maps(item.shape)["face"].FindKey(index)
+            q = gp_Pnt(*p).Transformed(item.trsf().Inverted())
+            if BRepClass_FaceClassifier(TopoDS.Face(local), q, 1e-4).State() not in (TopAbs_IN, TopAbs_ON):
+                continue
+            best = (dist, p, {"component": name, "topology": "face", "index": index, "point": None, "marker": "face",
+                              "world": p, "outline": outline_edges(local, "face", item.trsf()),
+                              "element": {"kind": "plane", "p": c, "d": m}})
+    return best
+
+
+def _traces(core, on: str, x: int, y: int, cursor, radius: float):
+    """A reference plane, or another primary plane, that cuts the plane ``on`` on a line passing near (x, y): (pixels,
+    the point on the line nearest the cursor, target). The primary planes count while hidden: the locked plane hides
+    them, and their traces are its axes."""
+    from ..assembly.references import BUILTIN, ORIGIN
+    from .reference_tool import reference_target, shown_references
+
+    planes = [(name, fr) for name, fr in shown_references(core) if fr["kind"] == "plane" and name != on]
+    names = {name for name, _fr in planes}
+    planes += [(b, primary_frame(b)) for b in BUILTIN if b not in (on, ORIGIN) and b not in names]
+    reach = 0.6 * core.annotations._scene_size() + core.annotations.primary_size()
+    best = None
+    for name, fr in planes:
+        p = cut(on, fr["origin"], fr["z"], cursor)
+        if p is None:
+            continue
+        dist = math.dist(_px(core, p), (x, y))
+        p = cut(on, fr["origin"], fr["z"], [float(round(c)) for c in cursor]) or p  # it slides in whole millimetres
+        if dist > radius or (best is not None and dist >= best[0]):
+            continue
+        d = _unit(_cross(PRIMARY[on]["n"], fr["z"]))
+        t = reference_target(name, fr)
+        best = (dist, p, {**t, "marker": "axis", "axis": [_add(p, d, -reach), _add(p, d, reach)], "trace": True,
+                          "world": p})
+    return best
+
+
 def _part(core, tool, on: str, x: int, y: int, cursor) -> tuple[list[float], int, dict[str, Any]] | None:
     """The part's edge or face under (x, y), where the chain's point goes on it and its freedom there."""
     from .dimension_tool import TOPABS, outline_edges, world_frame
@@ -369,7 +456,19 @@ def find_snap(core, tool, on: str, x: int, y: int, points: list[list[float]]) ->
     axis = _axes(core, on, x, y, cursor, radius)
     if axis is not None:
         return _unlit(core, out(axis[1], axis[3], "axis", axis[2]))
+    pin = _pierces(core, tool, on, x, y, radius)
+    if pin is not None:  # a part's edge or round face whose line pins the point
+        core.context.MoveTo(-10000, -10000, core.view, False)
+        return out(pin[1], pin[2], pin[2]["marker"], 0)
     part = _part(core, tool, on, x, y, cursor)
+    if part is not None and part[1] == 0:
+        return out(part[0], part[2], part[2]["marker"], part[1])
+    trace = _traces(core, on, x, y, cursor, radius)
+    if trace is not None:
+        return _unlit(core, out(trace[1], trace[2], "trace", 1))
+    face = _flat(core, tool, on, x, y, cursor, radius)
+    if face is not None:
+        return _unlit(core, out(face[1], face[2], "face", 1))
     if part is not None:
         return out(part[0], part[2], part[2]["marker"], part[1])
     return _unlit(core, out([float(round(c)) for c in cursor], None, None, 2))  # whole millimetres

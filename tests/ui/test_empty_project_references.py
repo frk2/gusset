@@ -6,7 +6,7 @@ import pytest
 
 from gusset.app.capture import capture_window
 from gusset.app.settings import app_settings
-from tests.ui.test_reference_tool_ui import _added, _dimension, _dims, _refs, _text, _world_click, _zoom
+from tests.ui.test_reference_tool_ui import _added, _dimension, _dims, _lock, _refs, _text, _world_click, _zoom
 
 pytestmark = pytest.mark.gl
 
@@ -51,24 +51,21 @@ def test_references_in_an_empty_project(qtbot, tmp_path, evidence_dir):
     # Point on Top: the tool starts (no "add a part first"); Add creates assembly.py
     w.reference_actions["point"].trigger()
     assert tool.kind == "point" and w.reference_bar.isVisible(), w.statusBar().currentMessage()
+    _lock(w, (0.6 * h, 0.8 * h, 0), "top")
     _world_click(w, (0.6 * h, 0.8 * h, 0))
-    assert tool.spec["on"] == "top"
-    w.reference_bar.add.click()
     qtbot.waitUntil(lambda: "point_1" in _refs(w), timeout=60000)
     assert (root / "assembly.py").is_file() and 'ASSEMBLY.point("point_1", "top"' in _text(root)
     assert w.assembly["ok"] and not w.assembly["instances"]
-    _added(qtbot, w, tool)
 
-    # Axis on Top, square to it
+    # Axis on Top (still locked: the sketch tools share it), square to it
     w.reference_actions["axis"].trigger()
+    assert tool.plane == "top"
     _world_click(w, (0.2 * h, 0.85 * h, 0))
-    assert tool.spec["on"] == "top"
-    w.reference_bar.add.click()
     qtbot.waitUntil(lambda: "axis_1" in _refs(w), timeout=60000)
-    _added(qtbot, w, tool)
 
-    # Plane parallel to Right
+    # Plane parallel to Right: Top is left, the view turns back
     w.reference_actions["plane"].trigger()
+    assert tool.plane is None
     _world_click(w, (0, 0.6 * h, 0.6 * h))
     assert tool.spec["on"] == "right"
     w.reference_bar.add.click()
@@ -77,6 +74,7 @@ def test_references_in_an_empty_project(qtbot, tmp_path, evidence_dir):
 
     # Line on Front: a click at each end, a double-click on the last ends it
     w.reference_actions["line"].trigger()
+    _lock(w, (0.2 * h, 0, 0.3 * h), "front")
     _world_click(w, (0.2 * h, 0, 0.3 * h))
     assert tool.spec["on"] == "front" and len(tool.spec["points"]) == 1
     end = w.viewer.point_to_widget("", (0.8 * h, 0, 0.7 * h))

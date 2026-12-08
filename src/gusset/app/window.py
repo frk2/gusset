@@ -632,6 +632,15 @@ class MainWindow(QMainWindow):
                                  triggered=lambda: self.controller.regen_async())
         for act in (self.act_open, self.act_new, self.act_regen):
             bar.addAction(act)
+        bar.addSeparator()
+        # Import STEP: a made or bought STEP file into the project (the Components panel's file picker, too)
+        self.act_import_step = QAction(action_icon("import"), "Import STEP…", self,
+                                       triggered=lambda: self.components._choose_file())
+        self.act_import_step.setObjectName("importStep")
+        self.act_import_step.setIconText("Import STEP")
+        self.act_import_step.setToolTip("Import a STEP file as made parts or a bought component")
+        bar.addAction(self.act_import_step)
+        bar.widgetForAction(self.act_import_step).setObjectName("import_step_button")
         file_menu = self.menuBar().addMenu("&File")
         file_menu.addAction(self.act_new)
         file_menu.addAction(self.act_open)
@@ -684,17 +693,10 @@ class MainWindow(QMainWindow):
         self.act_components = QAction(action_icon("components"), "Components", self, shortcut=QKeySequence("Ctrl+Shift+K"),
                                       triggered=self.show_components)
         self.act_components.setToolTip("Find a bought part in the catalog, McMaster or My library (Ctrl+Shift+K)")
-        insert_menu = self.menuBar().addMenu("&Insert")
-        insert_menu.addAction(self.act_components)
-        insert_menu.addAction(self.act_dimension)
-        insert_menu.addAction(self.act_measure)
-        self.act_import_step = QAction(action_icon("import"), "Import STEP…", self,
-                                       triggered=self.components._choose_file)
-        insert_menu.addAction(self.act_import_step)
-        self.act_mcmaster = QAction(action_icon("search"), "Search McMaster-Carr in Gusset", self,
-                                    triggered=lambda: self.open_vendor_browser("mcmaster"))
-        insert_menu.addAction(self.act_mcmaster)
-        self._build_reference_actions(bar, insert_menu)
+        # no Insert menu: everything it held is on the toolbar or in the Components panel; the window keeps the
+        # Components shortcut
+        self.addAction(self.act_components)
+        self._build_reference_actions(bar)
         settings_menu = self.menuBar().addMenu("&Settings")
         self.act_vendor_settings = QAction(action_icon("vendors"), "Vendors…", self,
                                            triggered=lambda: self.show_vendor_settings(None))
@@ -1604,8 +1606,8 @@ class MainWindow(QMainWindow):
         self.controller.run_async(service.rename_annotation, name, new_name.strip(), busy="Renaming…")
 
     # ------------------------------------------------------- reference geometry
-    def _build_reference_actions(self, bar: QToolBar, insert_menu: QMenu) -> None:
-        """Point, Axis and Plane on the main toolbar (and in Insert): the assembly's reference geometry, each placed
+    def _build_reference_actions(self, bar: QToolBar) -> None:
+        """Point, Axis, Plane and Line on the main toolbar: the assembly's reference geometry, each placed
         from a primary plane (app/reference_tool.py)."""
         bar.addSeparator()
         self.reference_actions: dict[str, QAction] = {}
@@ -1625,7 +1627,6 @@ class MainWindow(QMainWindow):
             act.toggled.connect(lambda on, k=kind: self.set_reference_tool(k if on else None, toggled=k))
             bar.addAction(act)
             bar.widgetForAction(act).setObjectName(f"reference_{kind}_button")
-            insert_menu.addAction(act)
             self.reference_actions[kind] = act
         self.reference_kind: str | None = None
 
@@ -2040,6 +2041,7 @@ class MainWindow(QMainWindow):
         if self.viewer.core is not None:
             self.viewer.core.set_hidden(self._hidden_marks(), redraw=False)
         self.session.project_root = service.root
+        self.components.project_root = service.root  # Import STEP's file picker opens here
         self.session.reset()
         self.session.shutdown()  # its process ran in the old project
         self._drop_spare()

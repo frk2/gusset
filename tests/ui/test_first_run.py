@@ -44,7 +44,7 @@ def test_dark_mode_is_the_default_and_a_setting(qtbot, monkeypatch):
     qtbot.addWidget(window)
     action = window.act_dark
     assert action.isCheckable() and action.isChecked() == theme.CURRENT.dark
-    assert action in window.menuBar().actions()[3].menu().actions()  # under Settings
+    assert action in window.menuBar().actions()[2].menu().actions()  # under Settings
     action.setChecked(not theme.CURRENT.dark)
     assert saved == {theme.SETTING_DARK: not theme.CURRENT.dark}
     assert "from the next start" in window.statusBar().currentMessage()
@@ -63,7 +63,7 @@ def test_settings_menu_shows_which_settings_are_on(qtbot, monkeypatch, evidence_
     monkeypatch.setenv("GUSSET_CLAUDE", "no-such-claude-binary")
     window = MainWindow()
     qtbot.addWidget(window)
-    menu = window.menuBar().actions()[3].menu()
+    menu = window.menuBar().actions()[2].menu()
     checkable = [a.text() for a in menu.actions() if a.isCheckable()]
     assert checkable == ["Dark mode", "Quick main agent", "Keep agents ready"]
     assert all(a.icon().isNull() for a in menu.actions() if a.isCheckable())

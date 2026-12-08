@@ -69,9 +69,11 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
     assert [label.text() for label in labels if label.text()] == ["GUSSET"]
     assert any(label.pixmap() and not label.pixmap().isNull() for label in labels)
     assert [a.iconText() for a in bar.actions() if not a.isSeparator() and a.text()] == [
-        "Open", "New project", "Regenerate", "Undo", "Redo", "Dimension", "Measure", "Point", "Axis", "Plane", "Line", "Mark up", "Versions",
+        "Open", "New project", "Regenerate", "Import STEP", "Undo", "Redo", "Dimension", "Measure", "Point", "Axis", "Plane", "Line", "Mark up", "Versions",
     ]
-    assert w.act_dimension.isCheckable() and w.act_dimension in w.menuBar().actions()[2].menu().actions()
+    assert w.act_dimension.isCheckable()
+    # no Insert menu: everything it held is on the toolbar or in the Components panel
+    assert [a.text() for a in w.menuBar().actions()] == ["&File", "&Edit", "&Settings", "&Help"]
     assert not any(w.tree.topLevelItem(i).text(0).startswith("HISTORY") for i in range(w.tree.topLevelItemCount()))
     assert not w.controller.tasks.tasks()
 
@@ -88,7 +90,7 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
         check_menu_icons(menu)
     for setting in (w.act_dark, w.act_quick_dispatch, w.act_agents_ready):  # the on/off settings: check marks
         assert setting.isCheckable() and setting.icon().isNull(), setting.text()
-    assert w.act_components in menus["&Insert"].actions()
+    assert w.act_components in w.actions()  # Ctrl+Shift+K without a menu
     w.activateWindow()
     qtbot.waitUntil(w.isActiveWindow)
     qtbot.keyClick(w, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)

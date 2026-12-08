@@ -223,6 +223,19 @@ class MemoryKeyring:
 
 
 @pytest.fixture(autouse=True)
+def spare_kernel(monkeypatch):
+    """A window's kernel takes a worker that started importing OCCT during the previous test
+    (tests/fixtures/spare_kernel.py); GUSSET_TEST_SPARE_KERNEL=0 turns it off."""
+    controller = sys.modules.get("gusset.app.controller")
+    if controller is not None:
+        from tests.fixtures import spare_kernel as spare
+
+        if spare.enabled():
+            monkeypatch.setattr(controller, "KernelClient", spare.SpareKernelClient)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def vendor_sandbox(tmp_path_factory, monkeypatch):
     """Every test: Gusset's config folder is temporary, the keyring is in memory, the vendors are
     discovered afresh, and any lookup of or connection to McMaster from this process fails."""

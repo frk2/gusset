@@ -81,6 +81,14 @@ VIEWS = {
     "right": V3d_TypeOfOrientation.V3d_Xpos,
     "left": V3d_TypeOfOrientation.V3d_Xneg,
 }
+
+
+def sketch_view(kind: str | None, plane: str) -> str:
+    """The view a tool takes of its locked primary plane: Point and Line see it square-on, to draw on it; Axis sees
+    it in the iso view, so an axis square to the plane shows as a line, not a dot (requested by Faraz on 2026-12-08)."""
+    return "iso" if kind == "axis" else plane
+
+
 MODE_BODY = 0
 MODE_FACE = AIS_Shape.SelectionMode_s(TopAbs_FACE)
 MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
@@ -2581,10 +2589,15 @@ class OCCViewerWidget(QWidget):
 
     def set_reference_mode(self, kind: str | None, keep_plane: bool = False) -> None:
         core = self.ensure_core()
-        locked = core.reftool.plane is not None
+        tool = core.reftool
+        locked = tool.plane is not None
+        was = sketch_view(tool.kind, tool.plane) if locked else None
         core.set_reference_mode(kind, keep_plane=keep_plane)
-        if locked and core.reftool.plane is None:
+        if locked and tool.plane is None:
             self.restore_sketch_view()  # the tool ended or changed: the view from before its plane was locked
+        elif locked and sketch_view(tool.kind, tool.plane) != was:  # Axis <-> Point or Line on the same plane
+            view = sketch_view(tool.kind, tool.plane)
+            self.glide(lambda c: c.set_view(view, redraw=False))
         self._sync_marks()
         self.selectionChanged.emit([])
 
@@ -2610,13 +2623,14 @@ class OCCViewerWidget(QWidget):
             self.referencePicked.emit(spec)
 
     def lock_plane(self, turn: bool = True) -> None:
-        """The tool's plane is locked: the other primary planes hide and (``turn``) the view glides square to it,
-        fitting the model; the view before is kept for ``leave_plane``."""
+        """The tool's plane is locked: the other primary planes hide and (``turn``) the view glides to the tool's
+        view of it (``sketch_view``), fitting the model; the view before is kept for ``leave_plane``."""
         core = self.ensure_core()
         core.show_sketch_plane()
         if turn and core.reftool.plane is not None:
             self._sketch_camera = core.camera()
-            self.glide(lambda c: c.set_view(c.reftool.plane, redraw=False))
+            view = sketch_view(core.reftool.kind, core.reftool.plane)
+            self.glide(lambda c: c.set_view(view, redraw=False))
 
     def leave_plane(self) -> bool:
         """Leave the locked plane (Esc, the bar's chip): the planes come back and the view glides back to where it

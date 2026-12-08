@@ -101,6 +101,8 @@ def _apply(w, qtbot, kind):
     bar.pair_buttons[kind].click()
     qtbot.waitUntil(lambda: len(set(_cons(w)) - before) == 1, timeout=60000)
     name = (set(_cons(w)) - before).pop()
+    # the add's callback selects the pair again: its button then shows the constraint added
+    qtbot.waitUntil(lambda: kind in bar.pair_buttons and not bar.pair_buttons[kind].isEnabled(), timeout=10000)
     c = _cons(w)[name]
     assert c["kind"] == kind and c["status"] == "ok", c
     return c
@@ -226,6 +228,7 @@ def test_two_references_offer_their_constraints(qtbot, tmp_path, evidence_dir, k
     bar.value.setText("12")
     _shot(w, out / "pair-9-distance-typed.png")
     bar.add.click()
+    qtbot.waitUntil(lambda: not bar.value.isVisible(), timeout=60000)  # added: the pair is selected again
     qtbot.waitUntil(lambda: any(d["name"] == "distance_1" for d in w.assembly["annotations"]["dimensions"]),
                     timeout=60000)
     refs = _refs(w)
@@ -237,6 +240,7 @@ def test_two_references_offer_their_constraints(qtbot, tmp_path, evidence_dir, k
     bar.pair_buttons["angle"].click()
     bar.value.setText("30")
     bar.add.click()
+    qtbot.waitUntil(lambda: not bar.value.isVisible(), timeout=60000)  # added: the pair is selected again
     qtbot.waitUntil(lambda: any(d["name"] == "angle_1" for d in w.assembly["annotations"]["dimensions"]),
                     timeout=60000)
     d = next(d for d in w.assembly["annotations"]["dimensions"] if d["name"] == "angle_1")

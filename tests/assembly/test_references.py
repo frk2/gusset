@@ -343,3 +343,66 @@ def test_an_empty_project_dimension_before_any_reference(tmp_path, kernel):
     s = ProjectService(root, kernel)
     d = s.add_dimension("check", "ref:origin", "ref:top")["dimension"]
     assert d["value"] == pytest.approx(0) and (root / "assembly.py").is_file()
+
+
+def _edge_along_y(shape, x, z):
+    """The index of the straight edge of ``shape`` along Y through (x, *, z)."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+
+    from gusset.geometry import indexed_map
+
+    m = indexed_map(shape, TopAbs_EDGE)
+    for i in range(1, m.Extent() + 1):
+        e = TopoDS.Edge(m.FindKey(i))
+        a, b = (BRep_Tool.Pnt_s(v) for v in (TopExp.FirstVertex_s(e), TopExp.LastVertex_s(e)))
+        if all(abs(p.X() - x) < 1e-6 and abs(p.Z() - z) < 1e-6 for p in (a, b)) and abs(a.Y() - b.Y()) > 1:
+            return i
+    raise AssertionError(f"no edge along Y at x={x}, z={z}")
+
+
+def test_a_polyline_is_lines_joined_end_to_end(tmp_path, kernel):
+    """The Line tool's chain: one line per segment, each end coincident with the next start, a vertex held on a
+    part's edge where it crosses the plane and one on an existing point, the last closing on the first; one step."""
+    from gusset.service import ProjectService, ServiceError
+
+    root = tmp_path / "bracket"
+    shutil.copytree(REPO / "examples" / "demo_bracket", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    s = ProjectService(root, kernel)
+    s.regen()
+    s.add_reference("point_1", "point", "front", near=[-10, 20])
+    edge = _edge_along_y(s._source_shape("base_plate"), 40, 0)  # the plate's +X bottom edge pierces Front at (40, 0)
+    steps = len(s.history.steps())
+    out = s.add_polyline("front", [[0, 20], [40, 0], [-10, 20], [-20, -10]],
+                         joins=[{"at": 1, "to": f"base_plate/edge/{edge}"}, {"at": 2, "to": "ref:point_1"},
+                                {"at": 3, "to": {"vertex": 0}}])
+    assert out["lines"] == ["line_1", "line_2", "line_3"]
+    assert out["constraints"] == [f"coincident_{i}" for i in range(1, 6)]
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert 'ASSEMBLY.line("line_2", "front", near=((40, 0), (-10, 20)))' in text
+    assert ('ASSEMBLY.constrain("coincident_1", "coincident", reference("line_1", "end"), '
+            'reference("line_2", "start"))') in text
+    assert f'reference("line_1", "end"), edge("base_plate", {edge}' in text
+    assert 'reference("line_2", "end"), reference("point_1"))' in text
+    assert 'reference("line_3", "end"), reference("line_1", "start"))' in text
+    cons = {c["name"]: c for c in s.assembly["annotations"]["constraints"]}
+    assert all(cons[n]["status"] == "ok" for n in out["constraints"]), cons
+    refs = {r["name"]: r for r in s.assembly["annotations"]["references"]}
+    # the vertex on the edge is pinned there: line_1's end and line_2's start do not move
+    assert refs["line_1"]["ends"][1] == pytest.approx([40, 0, 0])
+    assert refs["line_2"]["ends"][0] == pytest.approx([40, 0, 0])
+    assert refs["line_3"]["ends"][1] == pytest.approx(refs["line_1"]["ends"][0])
+    # left free: the first vertex (line_1's start, line_3's end) and the one on point_1 (line_2's end, line_3's start)
+    assert [refs[n]["free"] for n in ("line_1", "line_2", "line_3", "point_1")] == [2, 2, 4, 2]
+    assert len(s.history.steps()) == steps + 1
+    s.history.undo()  # one step: every line and join goes
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert "line_1" not in text and "coincident_" not in text and "point_1" in text
+    with pytest.raises(ServiceError, match="at least two"):
+        s.add_polyline("front", [[0, 0]])
+    with pytest.raises(ServiceError, match="same point"):
+        s.add_polyline("front", [[0, 0], [0, 0]])
+    with pytest.raises(ServiceError, match="a vertex is 0 to 1"):
+        s.add_polyline("front", [[0, 0], [5, 0]], joins=[{"at": 2, "to": "ref:origin"}])

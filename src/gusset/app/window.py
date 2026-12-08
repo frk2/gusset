@@ -402,9 +402,11 @@ class MainWindow(QMainWindow):
         self.tree.annotationActivated.connect(self._on_annotation_activated)
         self.reference_bar.changed.connect(self._on_reference_edited)
         self.reference_bar.addRequested.connect(self.add_reference)
-        self.reference_bar.dismissed.connect(lambda: self.set_reference_tool(None))
+        self.reference_bar.dismissed.connect(self._reference_dismissed)
         self.viewer.referencePicked.connect(self._on_reference_pick)
-        self.viewer.referenceCancelled.connect(lambda: self.set_reference_tool(None))
+        self.viewer.referenceCancelled.connect(self._reference_escape)
+        self.viewer.referenceHovered.connect(self._on_line_hover)
+        self.viewer.lineFinished.connect(self.add_line_chain)
         self.selection_bar.bridgeRequested.connect(self.request_bridge)
         self.selection_bar.mockRequested.connect(self.request_mock)
         self.process_panel.mockLockRequested.connect(self.show_lock_down)
@@ -1115,8 +1117,9 @@ class MainWindow(QMainWindow):
                         "dimensions place it",
                 "plane": "Add a reference plane: pick a primary plane; it floats parallel to it (or tilting) until "
                          "dimensions place it",
-                "line": "Add a reference line: click its two ends on a primary plane; dimensions place it and set "
-                        "its length"}
+                "line": "Draw reference lines: click point after point on a primary plane, each click a line to "
+                        "the next; a point snaps to a vertex on the plane or to a part's edge or face that crosses it "
+                        "and stays joined to it; double-click ends. Dimensions place the lines"}
         for kind in ("point", "axis", "plane", "line"):
             act = QAction(action_icon(kind), kind.capitalize(), self, checkable=True)
             act.setObjectName(f"reference_{kind}")
@@ -1171,8 +1174,49 @@ class MainWindow(QMainWindow):
             return f"{what}: assembly.py does not run; fix it first ({(asm.get('error') or '').splitlines()[0][:80]})"
         return None
 
+    def _reference_escape(self) -> None:
+        """Esc in the viewport: Line ends the chain it is drawing (written when it has a line); else the tool ends."""
+        if not self.viewer.finish_line():
+            self.set_reference_tool(None)
+
+    def _reference_dismissed(self) -> None:
+        """The bar's ✕ (or Esc in it): Line's chain is written first, then the tool ends."""
+        self.viewer.finish_line()
+        self.set_reference_tool(None)
+
+    def _on_line_hover(self) -> None:
+        core = self.viewer.core
+        if core is not None and core.reftool.kind == "line" and self.reference_bar.isVisible():
+            self.reference_bar.show_chain(core.reftool.spec, core.reftool.snap)
+
+    def add_line_chain(self, spec: dict[str, Any]) -> None:
+        """Line's chain ended: its lines, each end joined to the next start and each point held where it snapped,
+        into assembly.py as one undoable step (``add_polyline``; no agent: it never changes a part). The tool stays
+        on for the next chain."""
+        service = self.controller.service
+        self._on_line_hover()
+        if service is None:
+            return
+        joins = [{"at": j["at"], "to": j["to"]} for j in spec.get("joins") or []]
+        n = len(spec["points"]) - 1
+        on = spec["on"]
+
+        def done(out: dict[str, Any]) -> None:
+            held = len(out.get("constraints") or []) - (n - 1)
+            joined = f", {held} point{'s' if held != 1 else ''} joined" if held else ""
+            self.statusBar().showMessage(f"Added {', '.join(out.get('lines') or [])} on the {on} plane{joined}: "
+                                         "add dimensions to place them", 8000)
+
+        self.controller.run_async(service.add_polyline, on, spec["points"], joins=joins,
+                                  busy=f"Adding {n} line{'s' if n != 1 else ''}…", on_done=done)
+
     def _on_reference_pick(self, spec: dict[str, Any]) -> None:
-        """A primary plane picked (or a new position on it): the bar shows its values; the viewport previews it."""
+        """A primary plane picked (or a new position on it): the bar shows its values; the viewport previews it.
+        Line: the chain's next point."""
+        if spec["kind"] == "line":
+            core = self.viewer.core
+            self.reference_bar.show_chain(spec, core.reftool.snap if core is not None else None)
+            return
         self.reference_bar.show_for(spec, self._annotation_names())
         self._on_reference_edited(self.reference_bar.values() or spec, self.reference_bar.name.text().strip())
 

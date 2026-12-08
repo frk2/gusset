@@ -561,6 +561,17 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("add_reference", name=name, kind=kind, on=on, near=near, along=along, about=about)
 
     @server.tool(structured_output=True)
+    def add_polyline(on: str, points: list[Any], joins: list[dict[str, Any]] | None = None,
+                     names: list[str] | None = None) -> dict[str, Any]:
+        """Add a chain of reference lines on a primary plane (on: "top", "front", "right"), as the Line tool draws
+        one: points are its vertices [u, v] in order; each line runs from one to the next (line_1, line_2... or
+        names), and each end is held coincident with the next line's start. joins hold a vertex coincident with
+        something else: [{"at": 2, "to": "bracket/edge/12"}] (a part's straight edge crossing the plane pins it
+        there; a face, vertex, datum or "ref:<name>" as for add_constraint), or {"at": 3, "to": {"vertex": 0}} to
+        close the chain. Each line floats on its plane like add_reference's line. One undoable step."""
+        return call("add_polyline", on=on, points=points, joins=joins, names=names)
+
+    @server.tool(structured_output=True)
     def export_bom(kind: str = "all") -> dict[str, Any]:
         """Write the bill of materials to exports/bom.csv and exports/bom.md (kind: all, csv, md):
         one line per part or component with its quantity (instances); made parts with process and

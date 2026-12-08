@@ -126,7 +126,8 @@ scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's
                     dimensions and constraints (annotations.py; the view bar's Dimensions toggle), the Dimension tool
                     (dimension_tool.py: on the main toolbar; hover snaps, picks, the Dimension bar; the Measure tool and its bar,
                     which save nothing), the Point, Axis, Plane and Line tools (reference_tool.py: a primary plane picked, the
-                    Reference bar; the view bar's Reference toggle), in-app vendor browser
+                    Reference bar; the view bar's Reference toggle; line_chain.py: Line's chain, what its points snap
+                    to and join), in-app vendor browser
                     (Qt WebEngine), the Show me pill every "show me" uses (showme.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,

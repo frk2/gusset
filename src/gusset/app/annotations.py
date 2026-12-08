@@ -73,6 +73,10 @@ log = logging.getLogger(__name__)
 COLORS = CURRENT.annotation
 GLYPHS = "∥⊥◎≡⌀≠±°"  # what the tags write beyond plain Latin
 EMPTY_SCENE = 200.0  # mm: the scene's size with no part (an empty project), so the primary planes are 25 mm half size
+# the kinds of reference geometry the view bar's Reference ▾ menu shows or hides, each with its menu item
+REFERENCE_KINDS = {"primary": "Primary planes", "planes": "Planes", "axes": "Axes", "points": "Points and lines",
+                   "datums": "Part datums"}
+REFERENCE_KIND = {"plane": "planes", "axis": "axes", "point": "points", "line": "points"}  # a reference's kind's item
 DOT_PX = 11  # a point's dot (a reference point, a line's ends, a datum point), in pixels at scale 1
 ORIGIN_PX = 15  # the origin's ringed dot
 _font: str | None = None
@@ -286,6 +290,7 @@ class Annotations:
         self.scale = scale
         self.visible = True  # dimensions and constraints (the view bar's Dimensions)
         self.references_visible = True  # datums, reference geometry and the primary planes (the view bar's Reference)
+        self.reference_kinds = dict.fromkeys(REFERENCE_KINDS, True)  # each kind of them (the Reference ▾ menu)
         self.primary_planes = False  # the primary planes: the app's viewport draws them, render_view does not
         self.primary_half = 0.0  # a primary plane's half size as drawn (the tools pick within the same squares)
         self.items: dict[str, Any] = {}
@@ -312,6 +317,11 @@ class Annotations:
     def set_data(self, data: dict[str, Any] | None) -> None:
         self.data = data or {}
         self.draw()
+
+    def shows(self, kind: str) -> bool:
+        """Whether reference geometry of this kind is drawn (and picked): the view bar's Reference and its menu's
+        item for the kind. ``kind``: a ``REFERENCE_KINDS`` key or a reference's own kind (point, axis, plane, line)."""
+        return self.references_visible and self.reference_kinds.get(REFERENCE_KIND.get(kind, kind), True)
 
     def set_visible(self, on: bool) -> None:
         self.visible = on
@@ -380,7 +390,7 @@ class Annotations:
         size = self._scene_size()
         self._spots = []  # where tags are: a dimension or badge placed later keeps clear of them
         if self.references_visible:
-            for name, item in self.items.items():
+            for name, item in self.items.items() if self.shows("datums") else ():
                 for dname, fr in sorted((getattr(item, "datums", None) or {}).items()):
                     self._key = f"datum:{name}/{dname}"
                     try:
@@ -809,7 +819,7 @@ class Annotations:
         done: set[str] = set()
         for r in refs:
             name = r.get("name")
-            if name in done:
+            if name in done or not self.shows(r.get("kind", "")):
                 continue
             group = [by_name[n] for n in r.get("chain") or [name] if n in by_name] or [r]
             done.update(g.get("name") for g in group)
@@ -823,7 +833,7 @@ class Annotations:
                 self._key = None
             self.drawn["references"].extend(g["name"] for g in group)
         self.primary_half = self.primary_size(size)
-        if self.primary_planes:
+        if self.primary_planes and self.shows("primary"):
             self._primary(self.primary_half)
 
     def chain_key(self, key: str | None) -> str | None:

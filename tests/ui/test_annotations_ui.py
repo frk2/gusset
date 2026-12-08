@@ -375,3 +375,118 @@ def _cursor_back():
     yield
     if QCursor.pos() != was:
         QCursor.setPos(was)
+
+
+def _capture_with_menu(w, path) -> None:
+    """The window, with the Reference ▾ menu drawn where it is open (a popup is its own window: grab it too)."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QPainter, QPixmap
+
+    capture_window(w, w.viewer, path)
+    menu = w.references_menu
+    if menu.isVisible():
+        shot = QPixmap(str(path))
+        painter = QPainter(shot)
+        painter.drawPixmap(w.mapFromGlobal(menu.mapToGlobal(QPoint(0, 0))), menu.grab())
+        painter.end()
+        shot.save(str(path))
+
+
+@pytest.mark.pr_ui
+def test_reference_menu_shows_each_kind(qtbot, tmp_path, evidence_dir):
+    """The view bar's Reference ▾ menu shows or hides each kind of reference geometry on its own: the primary
+    planes (and the origin), the user's planes, axes, points and lines, and the parts' datums; remembered. Its check
+    boxes grey out while Reference is off, keeping their own state; a reference tool turns on the primary planes and the
+    kind it adds."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    root = tmp_path / "swingarm"
+    shutil.copytree(REPO / "examples" / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    with (root / "assembly.py").open("a", encoding="utf-8") as f:
+        f.write('\n# reference geometry\nASSEMBLY.plane("plane_1", "front", near=60)\n'
+                'ASSEMBLY.axis("axis_1", "top", near=(-120, 60))\n'
+                'ASSEMBLY.point("point_1", "top", near=(-300, -60))\n'
+                'ASSEMBLY.line("line_1", "top", near=((-60, -80), (-260, -80)))\n')
+    app_settings().setValue("view/annotations", True)
+    app_settings().setValue("view/references", True)
+    for kind in ("primary", "planes", "axes", "points", "datums"):
+        app_settings().setValue(f"view/references/{kind}", True)
+    w = open_window(qtbot, root, count=2)
+    try:
+        qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
+        core = w.viewer.core
+        ann = core.annotations
+        qtbot.waitUntil(lambda: len(ann.drawn["references"]) == 4, timeout=10000)
+        core.set_view("iso")
+        core.fit()
+        acts = w.reference_kind_actions
+        assert list(acts) == ["primary", "planes", "axes", "points", "datums"]
+        assert [a.defaultWidget().text() for a in w.references_menu.actions()] == [
+            "Primary planes", "Planes", "Axes", "Points and lines", "Part datums"]
+        assert all(a.isChecked() and a.isEnabled() for a in acts.values())
+        assert not w.references_button.icon().isNull() and not w.annotations_button.icon().isNull()
+
+        def drawn():
+            return {"primary": sorted(ann.drawn["primary"]), "references": sorted(ann.drawn["references"]),
+                    "datums": sorted(ann.drawn["datums"])}
+
+        everything = drawn()
+        assert everything == {"primary": ["front", "origin", "right", "top"],
+                              "references": ["axis_1", "line_1", "plane_1", "point_1"],
+                              "datums": ["swingarm/axle", "swingarm/centre_plane", "swingarm/pivot"]}
+        menu = w.references_menu
+        menu.popup(w.references_button.mapToGlobal(w.references_button.rect().bottomLeft()))
+        qtbot.waitExposed(menu)
+        _capture_with_menu(w, evidence_dir / "reference-kinds-all-on.png")
+
+        # a real click on an item's row (past its name) turns it off, and the menu stays open for the next
+        row = acts["primary"]
+        pos = row.rect().center() + QPoint(row.width() // 3, 0)
+        QTest.mouseMove(row, pos)
+        QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=pos)
+        assert not acts["primary"].isChecked() and menu.isVisible()
+        assert drawn() == {**everything, "primary": []}
+        assert app_settings().value("view/references/primary", type=bool) is False
+        _capture_with_menu(w, evidence_dir / "reference-kinds-primary-off.png")
+        acts["primary"].click()
+        assert drawn() == everything
+
+        hides = {"planes": ["plane_1"], "axes": ["axis_1"], "points": ["line_1", "point_1"]}
+        for kind, names in hides.items():
+            acts[kind].click()
+            assert drawn() == {**everything, "references": [n for n in everything["references"] if n not in names]}
+            # a hidden kind is not picked either (the tools pick what shows)
+            from gusset.app.reference_tool import shown_references
+
+            assert not {n for n, _ in shown_references(core)} & set(names)
+            _capture_with_menu(w, evidence_dir / f"reference-kinds-{kind}-off.png")
+            acts[kind].click()
+        acts["datums"].click()
+        assert drawn() == {**everything, "datums": []} and not ann.datum_ais
+        _capture_with_menu(w, evidence_dir / "reference-kinds-datums-off.png")
+        acts["datums"].click()
+        assert drawn() == everything
+
+        # Reference off: nothing drawn, every item greyed out and keeping its own state
+        acts["planes"].click()
+        w.references_button.click()
+        assert drawn() == {"primary": [], "references": [], "datums": []}
+        assert not any(a.isEnabled() for a in acts.values())
+        assert [a.isChecked() for a in acts.values()] == [True, False, True, True, True]
+        _capture_with_menu(w, evidence_dir / "reference-kinds-reference-off.png")
+        menu.hide()
+        w.references_button.click()
+        assert all(a.isEnabled() for a in acts.values())
+        assert drawn() == {**everything, "references": ["axis_1", "line_1", "point_1"]}
+
+        # the Plane tool turns on what it needs: the primary planes (its first pick) and the planes it adds
+        acts["primary"].click()
+        w.set_reference_tool("plane")
+        assert acts["primary"].isChecked() and acts["planes"].isChecked()
+        assert drawn()["primary"] and "plane_1" in drawn()["references"]
+        w.set_reference_tool(None)
+    finally:
+        for kind in ("primary", "planes", "axes", "points", "datums"):
+            app_settings().setValue(f"view/references/{kind}", True)
+        w.close()

@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
-from .theme import DISABLED, MUTE
+from .theme import ACCENT, DISABLED, MUTE
 
 _GLYPHS = {
     "new": "M13 3H6v18h12V8z M13 3v5h5 M9 14h6 M12 11v6",
@@ -33,6 +33,19 @@ _GLYPHS = {
     "about": "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M12 11v6 M12 7v.2",
     "dimension": "M4 7v10 M20 7v10 M4 12h16 M7 9.5L4 12l3 2.5 M17 9.5l3 2.5-3 2.5",
     "measure": "M3 15.5L15.5 3 21 8.5 8.5 21z M7 11.5l2 2 M10 8.5l2 2 M13 5.5l2 2",
+    # the view bar's toggles and the Reference menu's kinds
+    "bodies": "M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9",
+    "faces": "M3 18l4-12h14l-4 12z M9 15l5-6 M12 16l5-6",
+    "edges": "M6 18L18 6 M3.5 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z M15.5 6a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
+    "clear": "M6 6l12 12 M18 6L6 18",
+    "flat": "M3 7h18v10H3z M12 7v2.5 M12 11v2 M12 14.5V17",
+    "joints": "M12 21V3 M9 6l3-3 3 3 M5 14a7 3 0 0 0 14 0 M17 11.5l2 2.5-2.5 1",
+    "cosmetics": "M3 15c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0 3 4 4.5 0 M3 9h18",
+    "reference": "M12 3v18 M3 12h18 M9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0z",
+    "primary": "M12 12V3l7 3.5v9 M12 12l7 3.5 M12 12l-7 3.5 7 3.5 7-3.5 M12 3L5 6.5v9",
+    "points": "M4 19L20 5 M2.5 19a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0z M18.5 5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0z "
+              "M4 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0z",
+    "datums": "M6 21h12l-6-8z M12 13V3 M8 3h8",
 }
 
 
@@ -40,9 +53,14 @@ def brand_icon() -> QIcon:
     return QIcon(str(Path(__file__).with_name("gusset.svg")))
 
 
-def action_icon(name: str) -> QIcon:
+def action_icon(name: str, checked: bool = False) -> QIcon:
+    """A line icon in the muted text colour (greyed when disabled); ``checked``: in the accent colour while its
+    button or action is checked, as a checked view bar pill's text is."""
     icon = QIcon()
-    for color, mode in ((MUTE, QIcon.Mode.Normal), (DISABLED, QIcon.Mode.Disabled)):
+    states = [(MUTE, QIcon.Mode.Normal, QIcon.State.Off), (DISABLED, QIcon.Mode.Disabled, QIcon.State.Off)]
+    if checked:
+        states += [(ACCENT, QIcon.Mode.Normal, QIcon.State.On), (DISABLED, QIcon.Mode.Disabled, QIcon.State.On)]
+    for color, mode, state in states:
         svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
                f'<path d="{_GLYPHS[name]}" fill="none" stroke="{color}" stroke-width="1.8" '
                f'stroke-linecap="round" stroke-linejoin="round"/></svg>')
@@ -55,5 +73,5 @@ def action_icon(name: str) -> QIcon:
                 with QPainter(pixmap) as painter:
                     renderer.render(painter)
                 pixmap.setDevicePixelRatio(ratio)
-                icon.addPixmap(pixmap, mode)
+                icon.addPixmap(pixmap, mode, state)
     return icon

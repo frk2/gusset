@@ -9,9 +9,10 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDockWidget,
     QFileDialog,
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
     QToolButton,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from .. import runtime, vendors
@@ -57,6 +59,7 @@ from ..versions import version_spec
 from . import motion
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
+from .annotations import REFERENCE_KIND, REFERENCE_KINDS
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar, pairs_text
 from .bridge_panels import SelectionBar
 from .components_panel import ComponentsPanel, DropZone, ImportDialog
@@ -120,6 +123,13 @@ QFrame#taskReviewBar QLabel { background: transparent; font-size: 11px; }
 QWidget#viewBar { background: $surface_alt; border-bottom: 1px solid $border; }
 QWidget#viewBar QToolButton { font-size: 11px; padding: 1px 7px; border: 1px solid $border; background: $surface; }
 QWidget#viewBar QToolButton:checked { border-color: $accent; color: $accent; }
+QWidget#viewBar QToolButton#references_toggle { padding-right: 17px; }
+QMenu#referencesMenu { padding: 4px 0; }
+QMenu#referencesMenu QCheckBox { background: transparent; padding: 5px 16px 5px 10px; spacing: 8px; }
+QMenu#referencesMenu QCheckBox:hover { background: $accent_tint; }
+QMenu#referencesMenu QCheckBox:disabled { color: $disabled; }
+QWidget#viewBar QToolButton#references_toggle::menu-button { border-left: 1px solid $border; width: 15px; }
+QWidget#viewBar QToolButton#references_toggle:checked::menu-button { border-left-color: $accent; }
 QWidget#taskBanner { background: $accent_tint; border-bottom: 1px solid $accent_soft; }
 QWidget#taskBanner[previewing="true"] { background: $notice_bg; border-bottom: 1px solid $notice_border; }
 QWidget#taskBanner QLabel { background: transparent; font-size: 12px; }
@@ -216,6 +226,84 @@ STYLE = style_sheet()
 SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld beads, threads)
 SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (dimensions, constraints)
 SETTING_REFERENCES = "view/references"  # the view bar's Reference toggle (datums, reference geometry, primary planes)
+# and its ▾ menu's items, each "view/references/<kind>" (annotations.REFERENCE_KINDS), with their icons
+REFERENCE_ICONS = {"primary": "primary", "planes": "plane", "axes": "axis", "points": "points", "datums": "datums"}
+
+
+class ViewBar(QWidget):
+    """The view bar: its pills show their icon beside their name. When the viewport is too narrow for every name,
+    pills show only their icon (named in its tooltip), one at a time in ``drop`` order (the least used first) and
+    only as many as it takes, so the bar never makes the window wider than the screen."""
+
+    def __init__(self):
+        super().__init__()
+        self.pills: list[QToolButton] = []
+        self.drop: list[QToolButton] = []  # which pills lose their name first (the rest after, in bar order)
+        self._widths: tuple[int, int, dict[int, int]] | None = None  # (names, icons only, each pill's saving)
+
+    @staticmethod
+    def _named(btn: QToolButton, on: bool) -> None:
+        style = Qt.ToolButtonStyle.ToolButtonTextBesideIcon if on else Qt.ToolButtonStyle.ToolButtonIconOnly
+        if btn.toolButtonStyle() != style:
+            btn.setToolButtonStyle(style)
+
+    def order(self) -> list[QToolButton]:
+        return self.drop + [b for b in self.pills if b not in self.drop]
+
+    def widths(self) -> tuple[int, int, dict[int, int]]:
+        """The bar's width with every name and with icons only, and what each pill saves without its name (its
+        layout's, at the current style and font)."""
+        if self._widths is None:
+            self.ensurePolished()
+            shown = {id(b): b.toolButtonStyle() for b in self.pills}
+            saving = {}
+            for btn in self.pills:
+                self._named(btn, True)
+                full = btn.sizeHint().width()
+                self._named(btn, False)
+                saving[id(btn)] = max(full - btn.sizeHint().width(), 0)
+                self._named(btn, True)
+            self.layout().invalidate()
+            names = self.layout().sizeHint().width()
+            self._widths = (names, names - sum(saving.values()), saving)
+            for btn in self.pills:
+                btn.setToolButtonStyle(shown[id(btn)])
+        return self._widths
+
+    def fit(self, width: int) -> None:
+        """Drop names, least used first, until the bar fits ``width``; the rest keep theirs."""
+        names, _icons, saving = self.widths()
+        short = names - width
+        for btn in self.order():
+            self._named(btn, short <= 0)
+            short -= saving[id(btn)]
+        self.layout().invalidate()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt's name
+        return QSize(self.widths()[1], super().minimumSizeHint().height())
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt's name
+        return QSize(self.widths()[0], super().sizeHint().height())
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        if event.type() in (QEvent.Type.StyleChange, QEvent.Type.FontChange):
+            self._widths = None  # measured again at the next layout
+        super().changeEvent(event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        self.fit(event.size().width())
+        super().resizeEvent(event)
+
+
+class MenuCheck(QCheckBox):
+    """A check box that is a whole menu row (the Reference ▾ menu's items): its box shows whether it is on (a
+    menu item with an icon draws no check mark), a click anywhere on the row toggles it, and the menu stays open
+    for the next."""
+
+    def hitButton(self, pos) -> bool:  # noqa: N802 - Qt's name
+        return self.rect().contains(pos)
+
+
 AFTER_OPEN_MS = 3000  # the window's background reads start by then if the view has not started (``_after_open``)
 
 
@@ -659,14 +747,23 @@ class MainWindow(QMainWindow):
                                      else f"Gusset is in {now} mode", 8000)
 
     def _build_view_bar(self) -> QWidget:
-        bar = QWidget()
+        bar = ViewBar()
         bar.setObjectName("viewBar")
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(8, 4, 8, 4)
         layout.setSpacing(4)
         self.filter_buttons: dict[str, QToolButton] = {}
-        for kind, label in (("body", "Bodies"), ("face", "Faces"), ("edge", "Edges")):
-            btn = QToolButton(text=label, checkable=True)
+        def pill(text: str, icon: str, checkable: bool = True) -> QToolButton:
+            """A view bar pill: its icon beside its name, the icon in the accent colour while it is on."""
+            btn = QToolButton(text=text, checkable=checkable)
+            btn.setIcon(action_icon(icon, checked=checkable))
+            btn.setIconSize(QSize(14, 14))
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            bar.pills.append(btn)
+            return btn
+
+        for kind, label, icon in (("body", "Bodies", "bodies"), ("face", "Faces", "faces"), ("edge", "Edges", "edges")):
+            btn = pill(label, icon)
             btn.setObjectName(f"filter_{kind}")
             btn.setChecked(self.viewer.core.filters[kind] if self.viewer.core else kind != "edge")
             btn.toggled.connect(lambda on, k=kind: self.viewer.set_filter(k, on))
@@ -676,23 +773,23 @@ class MainWindow(QMainWindow):
         self.selection_label.setStyleSheet(f"color:{MUTE}; font-size:11px; padding-left:8px")
         self.selection_label.setMinimumWidth(self.selection_label.fontMetrics().horizontalAdvance("99 selected") + 16)
         layout.addWidget(self.selection_label)
-        clear = QToolButton(text="Clear")
+        clear = pill("Clear", "clear", checkable=False)
         clear.clicked.connect(self.viewer.clear_selection)
         clear.clicked.connect(self.viewer.clear_highlight)
         layout.addWidget(clear)
         layout.addSpacing(10)
-        self.flat_button = QToolButton(text="Flat pattern", checkable=True)
+        self.flat_button = pill("Flat pattern", "flat")
         self.flat_button.setObjectName("flat_toggle")
         self.flat_button.setToolTip("Show the selected sheet metal part as its flat blank with bend lines")
         self.flat_button.setEnabled(False)
         self.flat_button.toggled.connect(self.set_flat_view)
         layout.addWidget(self.flat_button)
-        self.glyph_button = QToolButton(text="Joint axes", checkable=True)
+        self.glyph_button = pill("Joint axes", "joints")
         self.glyph_button.setObjectName("glyph_toggle")
         self.glyph_button.setToolTip("Draw each joint's axis and frame")
         self.glyph_button.toggled.connect(lambda on: self.viewer.core and self.viewer.core.set_glyphs_visible(on))
         layout.addWidget(self.glyph_button)
-        self.cosmetics_button = QToolButton(text="Cosmetics", checkable=True)
+        self.cosmetics_button = pill("Cosmetics", "cosmetics")
         self.cosmetics_button.setObjectName("cosmetics_toggle")
         self.cosmetics_button.setToolTip("Draw cosmetics: weld beads on welded joints and threads on tapped holes, "
                                          "screws and nuts (only drawn: never part of a part, its checks or its "
@@ -701,7 +798,7 @@ class MainWindow(QMainWindow):
         self.cosmetics_button.setChecked(app_settings().value(SETTING_COSMETICS, True, type=bool))
         self.cosmetics_button.toggled.connect(self.set_cosmetics_visible)
         layout.addWidget(self.cosmetics_button)
-        self.annotations_button = QToolButton(text="Dimensions", checkable=True)
+        self.annotations_button = pill("Dimensions", "dimension")
         self.annotations_button.setObjectName("annotations_toggle")
         self.annotations_button.setToolTip("Draw dimensions and constraints (a target or constraint that no longer "
                                            "holds turns red) (Ctrl+Shift+D)")
@@ -709,16 +806,38 @@ class MainWindow(QMainWindow):
         self.annotations_button.setChecked(app_settings().value(SETTING_ANNOTATIONS, True, type=bool))
         self.annotations_button.toggled.connect(self.set_annotations_visible)
         layout.addWidget(self.annotations_button)
-        self.references_button = QToolButton(text="Reference", checkable=True)
+        self.references_button = pill("Reference", "reference")
         self.references_button.setObjectName("references_toggle")
         self.references_button.setToolTip("Draw reference geometry: points, axes and planes (yours and the parts' "
-                                          "datums) and the primary planes at the origin (Ctrl+Shift+R)")
+                                          "datums) and the primary planes at the origin (Ctrl+Shift+R); ▾ picks "
+                                          "which kinds")
         self.references_button.setShortcut(QKeySequence("Ctrl+Shift+R"))
         self.references_button.setChecked(app_settings().value(SETTING_REFERENCES, True, type=bool))
         self.references_button.toggled.connect(self.set_references_visible)
+        # ▾: each kind of reference geometry on its own, greyed out while Reference is off
+        self.references_menu = QMenu(self.references_button)
+        self.references_menu.setObjectName("referencesMenu")
+        self.reference_kind_actions: dict[str, MenuCheck] = {}
+        for kind, label in REFERENCE_KINDS.items():
+            box = MenuCheck(label)
+            box.setObjectName(f"reference_kind_{kind}")
+            box.setIcon(action_icon(REFERENCE_ICONS[kind]))
+            box.setChecked(app_settings().value(f"{SETTING_REFERENCES}/{kind}", True, type=bool))
+            box.toggled.connect(lambda on, k=kind: self.set_reference_kind_visible(k, on))
+            row = QWidgetAction(self.references_menu)
+            row.setDefaultWidget(box)
+            self.references_menu.addAction(row)
+            self.reference_kind_actions[kind] = box
+        self.references_button.setMenu(self.references_menu)
+        self.references_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self._grey_reference_kinds(self.references_button.isChecked())
         layout.addWidget(self.references_button)
         layout.addSpacing(10)
         layout.addStretch(1)
+        bar.drop = [clear, self.flat_button, self.glyph_button, self.cosmetics_button, self.filter_buttons["edge"],
+                    self.filter_buttons["face"], self.filter_buttons["body"]]
+        for btn in bar.pills:  # named in its tooltip, for when the bar is too narrow for the names
+            btn.setToolTip(f"{btn.text()}: {btn.toolTip()}" if btn.toolTip() else btn.text())
         return bar
 
     def set_cosmetics_visible(self, on: bool) -> None:
@@ -731,8 +850,21 @@ class MainWindow(QMainWindow):
         """Show or hide reference geometry: datums, the assembly's points, axes and planes and the primary planes;
         remembered across sessions."""
         app_settings().setValue(SETTING_REFERENCES, bool(on))
+        self._grey_reference_kinds(on)
         if self.viewer.core is not None:
             self.viewer.core.set_references_visible(on)
+
+    def _grey_reference_kinds(self, on: bool) -> None:
+        """The Reference ▾ menu's items: greyed out while Reference is off (each keeps its own on or off)."""
+        for act in self.reference_kind_actions.values():
+            act.setEnabled(bool(on))
+
+    def set_reference_kind_visible(self, kind: str, on: bool) -> None:
+        """Show or hide one kind of reference geometry (the Reference ▾ menu: primary planes, planes, axes, points
+        and lines, part datums); remembered across sessions."""
+        app_settings().setValue(f"{SETTING_REFERENCES}/{kind}", bool(on))
+        if self.viewer.core is not None:
+            self.viewer.core.set_reference_kind_visible(kind, on)
 
     def set_annotations_visible(self, on: bool) -> None:
         """Show or hide datums, dimensions and constraints; remembered across sessions."""
@@ -1333,6 +1465,9 @@ class MainWindow(QMainWindow):
             self.selection_row.hide()
             if not self.references_button.isChecked():
                 self.references_button.setChecked(True)  # the primary planes are the first pick
+            for shown in ("primary", REFERENCE_KIND[kind]):  # and the kind it adds shows as it is added
+                if not self.reference_kind_actions[shown].isChecked():
+                    self.reference_kind_actions[shown].setChecked(True)
             self.reference_bar.show_hint(kind, self._annotation_names())
         else:
             self.reference_bar.hide()
@@ -1841,6 +1976,8 @@ class MainWindow(QMainWindow):
             core.set_cosmetics_visible(self.cosmetics_button.isChecked(), redraw=False)
             core.set_annotations_visible(self.annotations_button.isChecked(), redraw=False)
             core.annotations.primary_planes = True  # the app's viewport draws them, for Point, Axis and Plane
+            for kind, act in self.reference_kind_actions.items():
+                core.annotations.reference_kinds[kind] = act.isChecked()
             core.set_references_visible(self.references_button.isChecked(), redraw=False)
             self.viewer.update()  # one redraw for the four, at the next paint (each redrew the view as it opened)
         info = core.gl_info() if core else {}

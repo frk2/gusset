@@ -82,8 +82,11 @@ class SelectionBar(QFrame):
         self.add.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; "
                                "font-weight:600; }")
         self.add.clicked.connect(self._add_dimension)
+        self.unit = QLabel()
+        self.unit.setObjectName("pairUnit")
         layout.insertWidget(2, self.value)
-        layout.insertWidget(3, self.add)
+        layout.insertWidget(3, self.unit)
+        layout.insertWidget(4, self.add)
         self.pair_buttons: dict[str, QPushButton] = {}
         self.pair: dict[str, Any] | None = None  # what show_pair shows
         self.dimension: dict[str, Any] | None = None  # the distance or angle being typed
@@ -120,8 +123,8 @@ class SelectionBar(QFrame):
             b.deleteLater()
         self.pair_buttons = {}
         self.dimension = None
-        self.value.hide()
-        self.add.hide()
+        for w in (self.value, self.unit, self.add):
+            w.hide()
         if offer is None:
             self.count.setText(f"<b>{html.escape(names[0])}</b>")
             self.why.setText(html.escape(why or "selected · click another reference, datum, plane or the Origin to "
@@ -167,9 +170,10 @@ class SelectionBar(QFrame):
         for kind, b in self.pair_buttons.items():
             b.setVisible(kind == dim["kind"])
         self.value.setText(f"{dim['value']:.3f}".rstrip("0").rstrip("."))
-        self.value.show()
-        self.add.show()
-        self.why.setText("mm" if dim["kind"] == "distance" else "°")
+        self.unit.setText("mm" if dim["kind"] == "distance" else "°")
+        for w in (self.value, self.unit, self.add):
+            w.show()
+        self.why.setText("")
         self.value.setFocus()
         self.value.selectAll()
 
@@ -190,8 +194,8 @@ class SelectionBar(QFrame):
             b.setVisible(not on)
         if not on:
             self.pair = None
-            self.value.hide()
-            self.add.hide()
+            for w in (self.value, self.unit, self.add):
+                w.hide()
 
     def set_agent(self, ok: bool, why: str = "") -> None:
         """Bridge, Mate and Mock… go to the agent: off, with the reason, while it cannot take a request."""

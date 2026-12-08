@@ -157,7 +157,7 @@ not floating; `fix_position(component, release=True)` takes the position away be
 ## Datums, dimensions and constraints
 
 Gusset draws these in the viewport at all times (the view bar's **Dimensions** toggle hides them), in render_view
-and in the model tree's DIMENSIONS section. They record the design intent: what the part is *for*, and the numbers
+and in the model tree's REFERENCES section. They record the design intent: what the part is *for*, and the numbers
 that must hold.
 
 - **Datums** name a part's important elements: a swing arm's pivot axis and axle axis, a bore, a shaft's axis, a

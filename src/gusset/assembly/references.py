@@ -28,6 +28,7 @@ line's ``offset`` moves the plane that holds it.
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 KINDS = ("point", "axis", "plane", "line")
@@ -230,6 +231,21 @@ def primary_frame(on: str) -> dict[str, Any]:
 def builtin_name(name: str) -> str:
     """A built-in reference's name in words: ``Top plane``, ``Origin``."""
     return "Origin" if name == ORIGIN else f"{PRIMARY[name]['label']} plane"
+
+
+AUTO_NAME = re.compile(r"(point|axis|plane|line)_[0-9]+")
+
+
+def named(name: str) -> bool:
+    """Whether a reference carries a name the user gave it. One left blank gets an id of its kind and a number
+    (``point_3``, ``line_12``): it is unnamed, so the viewport draws no tag for it (decided with Faraz on 2026-12-08,
+    Scratchpad mockup "References: dots, one-line chains, no auto names")."""
+    return bool(name) and name not in BUILTIN and AUTO_NAME.fullmatch(name) is None
+
+
+def title(kind: str) -> str:
+    """An unnamed reference's name in words: ``Point``, ``Line``."""
+    return str(kind or "reference").capitalize()
 
 
 def label(name: str, at: str | None = None) -> str:

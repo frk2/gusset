@@ -326,6 +326,15 @@ class ReferenceTool:
                 points.append(list(points[0]))
                 self.spec["joins"].append({"at": len(points) - 1, "to": {"vertex": 0}, "label": snap["label"]})
                 return self.finish()
+            if snap["marker"] == "own":  # another of its own points: joined there, and the chain goes on
+                if math.dist(points[-1], uv) < 1e-6:
+                    return None
+                points.append(uv)
+                self.spec["joins"].append({"at": len(points) - 1, "to": snap["join"], "label": snap["label"]})
+                self.hover = None
+                self.snap_changed = True
+                self.draw()
+                return dict(self.spec)
             if math.dist(points[-1], uv) < 1e-6:
                 return None  # the same point again (the second click of a double-click)
             points.append(uv)
@@ -430,13 +439,15 @@ class ReferenceTool:
             return
         ann = self.core.annotations
         edges, _style, at = ann.reference_edges(fr, ann._scene_size())
-        style = Aspect_TOL_DASH
-        ais = AIS_Shape(_compound(edges))
         c = _color(COLORS["datum"])
-        ais.SetColor(c)
-        ais.SetWidth(2.5)
-        ais.Attributes().SetWireAspect(Prs3d_LineAspect(c, style, 2.5))
-        self._show(ais, AIS_DisplayMode.AIS_WireFrame.value)
+        if edges:
+            ais = AIS_Shape(_compound(edges))
+            ais.SetColor(c)
+            ais.SetWidth(2.5)
+            ais.Attributes().SetWireAspect(Prs3d_LineAspect(c, Aspect_TOL_DASH, 2.5))
+            self._show(ais, AIS_DisplayMode.AIS_WireFrame.value)
+        if fr["kind"] == "point":
+            self._dots([fr["origin"]], COLORS["datum"])
         if self.name:
             tag = AIS_TextLabel()
             tag.SetText(TCollection_ExtendedString(f" {self.name.replace('_', ' ')} ", True))
@@ -479,15 +490,31 @@ class ReferenceTool:
         if pts and snap is not None and math.dist(pts[-1], snap["world"]) > 1e-6:
             lines([BRepBuilderAPI_MakeEdge(_pnt(pts[-1]), _pnt(snap["world"])).Edge()], Aspect_TOL_DASH, 2.0)
             self.drawn.append("band")
+        self._dots(pts, COLORS["datum"])  # its vertices, as the drawn lines' ends
         for j in spec.get("joins") or []:
             self.layer._glyph("datum", pts[j["at"]], COLORS["datum"])
         if snap is not None and snap.get("target") is not None:
             t = snap["target"]
             if t.get("outline") or (t.get("marker") == "axis" and t.get("axis")):
                 self.layer._target(t, COLORS["snap"], "snap")
-            self.layer._glyph("vertex" if snap["marker"] in ("vertex", "chain") else "center", snap["world"],
+            self.layer._glyph("vertex" if snap["marker"] in ("vertex", "chain", "own") else "center", snap["world"],
                               COLORS["snap"])
             self.drawn.append(f"snap:{snap['marker']}")
+
+    def _dots(self, points, color: str) -> None:
+        """Points as dots (a reference point, the chain's vertices), as the viewport draws them."""
+        from OCP.AIS import AIS_Point
+        from OCP.Geom import Geom_CartesianPoint
+        from OCP.Prs3d import Prs3d_PointAspect
+
+        from .annotations import DOT_PX, disc
+
+        px = max(5, int(round(DOT_PX * self.core.scale)))
+        px += 1 - px % 2
+        for p in points:
+            ais = AIS_Point(Geom_CartesianPoint(_pnt(p)))
+            ais.Attributes().SetPointAspect(Prs3d_PointAspect(_color(color), px, px, disc(px)))
+            self._show(ais, 0)
 
     def _show(self, ais, mode: int) -> None:
         ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
@@ -548,6 +575,8 @@ class ReferenceBar(QFrame):
         layout.addWidget(self.name_label)
         self.name = QLineEdit()
         self.name.setObjectName("reference_name")
+        self.name.setPlaceholderText("optional")
+        self.name.setToolTip("A name shows on its tag in the viewport; left empty, the reference has no tag")
         self.name.setFixedWidth(100)
         self.name.textEdited.connect(self._edited)
         self.name.returnPressed.connect(self._add)
@@ -642,8 +671,8 @@ class ReferenceBar(QFrame):
             self.direction[current].setChecked(True)
         for w in (self.dof, self.name_label, self.name, self.add):
             w.setVisible(True)
-        if not same or not self.name.text().strip():
-            self.name.setText(next_name(kind, self.used))
+        if not same:
+            self.name.clear()  # a new reference starts unnamed: no tag in the viewport until it has a name
         self._describe()
         self.show()
 
@@ -689,9 +718,8 @@ class ReferenceBar(QFrame):
             spec_check(spec)
         except GeometryError:
             return
-        if not name:
-            self.name.setFocus()
-            return
+        if not name:  # unnamed: an id of its kind (point_3), which draws no tag
+            name = next_name(spec["kind"], self.used)
         self.addRequested.emit({"name": name, **{k: spec.get(k) for k in ("kind", "on", "near", "along", "about")}})
 
 

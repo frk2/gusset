@@ -329,7 +329,42 @@ def references(asm: Assembly, solved: dict[str, Any] | None = None) -> list[dict
         if fr["kind"] == "line":
             item.update(ends=fr["ends"], length=fr["length"])
         out.append(item)
+    groups = chains(asm)
+    for item in out:
+        if item["name"] in groups:
+            item["chain"] = groups[item["name"]]
     return out
+
+
+def chains(asm: Assembly) -> dict[str, list[str]]:
+    """The reference lines joined end to end by coincident constraints (one end of each on one end of the other),
+    as the Line tool writes a chain: each such line's chain, its lines in file order. A line joined to no other
+    line is in none. The viewer draws, selects and lists a chain as one line."""
+    lines = [r.name for r in asm.references.values() if r.spec.get("kind") == "line"]
+    parent = {n: n for n in lines}
+
+    def root(n: str) -> str:
+        while parent[n] != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+
+    def end(ref: Any) -> str | None:
+        if (isinstance(ref, Ref) and ref.kind == "reference" and ref.name in parent
+                and ref.at in ("start", "end")):
+            return ref.name
+        return None
+
+    for con in asm.constraints.values():
+        if con.kind != "coincident" or con.error:
+            continue
+        a, b = end(con.a), end(con.b)
+        if a and b and a != b:
+            parent[root(a)] = root(b)
+    groups: dict[str, list[str]] = {}
+    for n in lines:
+        groups.setdefault(root(n), []).append(n)
+    return {n: g for g in groups.values() if len(g) > 1 for n in g}
 
 
 # ------------------------------------------------------------------------------------- measurement
@@ -513,6 +548,13 @@ def measure(asm: Assembly, sources: dict[str, Any],
                 f"(off by {_off_text(c['off'])}; holds within {c['tol']['mm']:g} mm and {c['tol']['deg']:g}°)",
                 constraint=c["name"], components=comps, measured=c["off"]))
     refs = references(asm, solved)
+    groups = chains(asm)
+    for c in cons:  # a coincident that joins two lines of one chain: the viewer shows the chain as one line
+        con = asm.constraints.get(c["name"])
+        ends = [r.name for r in (con.a, con.b) if isinstance(r, Ref) and r.kind == "reference"
+                and r.at in ("start", "end") and r.name in groups] if con is not None and con.kind == "coincident" else []
+        if len(ends) == 2 and ends[1] in groups[ends[0]]:
+            c["joins_chain"] = True
     held = sum(1 for x in dims + cons if x["status"] in ("ok", "reference"))
     if dims or cons:
         findings.append(_finding("info", f"{held} of {len(dims) + len(cons)} dimensions and constraints hold"

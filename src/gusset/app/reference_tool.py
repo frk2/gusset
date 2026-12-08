@@ -10,7 +10,7 @@ sketch does: each click adds a point and the line to it, snapping to what it can
 A reference is never locked where it is clicked: its plane holds it and the rest floats (``assembly/references.py``;
 decided with Faraz on 2026-12-06, Scratchpad mockup "Floating references"). The **Reference bar** shows the plane,
 the choice of how the plane holds it (an axis square to it or in it, a plane parallel to it or tilting about one of
-its axes), how many degrees of freedom it has and the name. The viewport previews it, dotted, and **Add** writes it
+its axes), how many degrees of freedom it has and the name. The viewport previews it, dashed, and **Add** writes it
 into assembly.py as one undoable step (``add_reference``). Driving dimensions then place it (the kernel's solver):
 reference geometry never changes a part.
 """

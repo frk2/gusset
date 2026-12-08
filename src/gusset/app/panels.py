@@ -216,6 +216,8 @@ _SECTION_GLYPHS = {
     "JOINTS": "M10 10l4 4 M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
     "PARTS": "M12 4l7 4v8l-7 4-7-4V8z M5 8l7 4 7-4 M12 12v8",
     "REFERENCES": "M3 17l4-9h14l-4 9z M13.5 12.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z",
+    "DIMENSIONS": "M4 8v8 M20 8v8 M4 12h16 M7 10l-3 2 3 2 M17 10l3 2-3 2",
+    "CONSTRAINTS": "M9 5L5 19 M15 5l-4 14 M14 13h6 M14 17h6",
 }
 
 
@@ -255,12 +257,14 @@ class ModelTree(QTreeWidget):
         self.setObjectName("modelTree")
         self.parts_root = QTreeWidgetItem(["PARTS"])
         self.joints_root = QTreeWidgetItem(["JOINTS"])
-        self.dims_root = QTreeWidgetItem(["REFERENCES"])  # datums, references, dimensions and constraints
+        self.dims_root = QTreeWidgetItem(["REFERENCES"])  # datums and reference geometry
+        self.measures_root = QTreeWidgetItem(["DIMENSIONS"])
+        self.constraints_root = QTreeWidgetItem(["CONSTRAINTS"])
         heading = QFont(self.font())
         heading.setPixelSize(12)
         heading.setBold(True)
         heading.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.7)
-        for root in (self.parts_root, self.joints_root, self.dims_root):
+        for root in self._roots():
             root.setFlags(Qt.ItemFlag.ItemIsEnabled)
             root.setFont(0, heading)
             root.setIcon(0, _section_icon(_SECTION_GLYPHS[root.text(0)]))
@@ -268,7 +272,8 @@ class ModelTree(QTreeWidget):
             self.addTopLevelItem(root)
             root.setExpanded(True)
         self.joints_root.setHidden(True)
-        self.dims_root.setHidden(True)
+        for root in self._annotation_roots():
+            root.setHidden(True)
         self.rows: dict[str, QTreeWidgetItem] = {}
         self.labels: dict[str, QLabel] = {}
         self.instance_rows: dict[str, QTreeWidgetItem] = {}
@@ -280,6 +285,13 @@ class ModelTree(QTreeWidget):
         # rows whose label is made but not yet in the tree (``_attach_labels``)
         self._unattached: list[tuple[QTreeWidgetItem, QLabel]] = []
         self.itemSelectionChanged.connect(self._on_selection)
+
+    def _roots(self) -> tuple[QTreeWidgetItem, ...]:
+        return (self.parts_root, self.joints_root, *self._annotation_roots())
+
+    def _annotation_roots(self) -> tuple[QTreeWidgetItem, ...]:
+        """The sections of design intent: REFERENCES (datums, reference geometry), DIMENSIONS and CONSTRAINTS."""
+        return (self.dims_root, self.measures_root, self.constraints_root)
 
     def drawRow(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         # Paint across the viewport, including the branch gutter. The rich-text labels
@@ -331,7 +343,7 @@ class ModelTree(QTreeWidget):
         for _row, label in self._unattached:
             label.deleteLater()
         self._unattached.clear()
-        for root in (self.parts_root, self.joints_root, self.dims_root):
+        for root in self._roots():
             root.takeChildren()
         self.dim_labels.clear()
         self.chain_rows.clear()
@@ -384,6 +396,7 @@ class ModelTree(QTreeWidget):
                     f'font-weight:700; letter-spacing:1px">DATUM · {html.escape(str(kind or "").upper())}</span>')
             self._dim_row(f"datum:{inst}/{name}", f'{head}<br><span style="color:{MUTE}">{html.escape(inst)}</span>',
                           f"{inst}'s datum {name} ({kind})")
+        from ..assembly.model import constraint_named
         from ..assembly.references import named, title
 
         refs = ann.get("references") or []
@@ -449,20 +462,31 @@ class ModelTree(QTreeWidget):
                 hidden += 1
                 continue
             mark = "✓ holds" if held else "✗ " + ("error" if c.get("status") == "error" else "off")
-            head = (f'<b>{html.escape(c.get("symbol", ""))} {html.escape(c["name"])}</b>&nbsp;&nbsp;'
+            symbol = html.escape(c.get("symbol", ""))
+            # one nobody named: its symbol and kind in words, muted, as an unnamed reference's row says its kind
+            shown_name = (f"<b>{symbol} {html.escape(c['name'])}</b>" if constraint_named(c["name"]) else
+                          f'<b>{symbol}</b> <b style="color:{MUTE}">{html.escape(str(c["kind"]).capitalize())}</b>')
+            head = (f'{shown_name}&nbsp;&nbsp;'
                     f'<span style="color:{OK if held else ERROR_COLOR}; font-weight:700">{c["kind"]} {mark}</span>')
             tail = c.get("error") or " ↔ ".join(c.get("refs") or [])
             self._dim_row(f"constraint:{c['name']}", f'{head}<br><span style="color:{MUTE}">{html.escape(tail[:90])}'
                           '</span>', c.get("error") or f"{c['kind']}: " + " and ".join(c.get("refs") or []))
-        count = len(ann.get("dimensions") or []) + len(ann.get("constraints") or [])
-        self.dims_root.setHidden(not (count or datums or refs))
-        parts = [f"{n} {what}{'s' if n != 1 else ''}" for n, what in
-                 ((shown, "reference"), (len(datums), "datum"), (len(ann.get("dimensions") or []), "dimension"),
-                  (len(ann.get("constraints") or []) - hidden, "constraint")) if n]
+        dims, cons = len(ann.get("dimensions") or []), len(ann.get("constraints") or []) - hidden
+        parts = [f"{n} {what}{'s' if n != 1 else ''}" for n, what in ((shown, "reference"), (len(datums), "datum"))
+                 if n]
+        self.dims_root.setHidden(not parts)
         self.dims_root.setText(0, f"REFERENCES  ({' · '.join(parts)})")
+        self.measures_root.setHidden(not dims)
+        self.measures_root.setText(0, f"DIMENSIONS  ({dims})")
+        # a chain's own joints are hidden: a section of only those stays hidden too
+        self.constraints_root.setHidden(not cons)
+        self.constraints_root.setText(0, f"CONSTRAINTS  ({cons})")
 
     def _dim_row(self, key: str, text: str, tip: str) -> None:
-        self.dim_labels[key] = self._add_row(self.dims_root, key, "annotation", text, tip)[1]
+        """A datum's or reference's row in REFERENCES, a dimension's in DIMENSIONS, a constraint's in CONSTRAINTS."""
+        kind = key.split(":", 1)[0]
+        root = {"dimension": self.measures_root, "constraint": self.constraints_root}.get(kind, self.dims_root)
+        self.dim_labels[key] = self._add_row(root, key, "annotation", text, tip)[1]
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt API
         row = self.itemAt(event.pos())
@@ -494,12 +518,12 @@ class ModelTree(QTreeWidget):
             self.viewport().update()
 
     def dims_row(self, key: str) -> QTreeWidgetItem | None:
-        """The REFERENCES section's row of a datum, reference, dimension or constraint (its key); a line of a chain
-        and a line's end: the chain's, the line's."""
+        """The row of a datum, reference, dimension or constraint (its key), in its section; a line of a chain and a
+        line's end: the chain's, the line's."""
         key = key.split("/", 1)[0] if key.startswith("reference:") else key
         key = self.chain_rows.get(key, key)
-        return next((self.dims_root.child(i) for i in range(self.dims_root.childCount())
-                     if self.dims_root.child(i).data(0, Qt.ItemDataRole.UserRole) == key), None)
+        return next((root.child(i) for root in self._annotation_roots() for i in range(root.childCount())
+                     if root.child(i).data(0, Qt.ItemDataRole.UserRole) == key), None)
 
     def dimension_text(self, key: str) -> str:
         label = self.dim_labels.get(key)

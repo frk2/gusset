@@ -1,6 +1,6 @@
 """Datums, dimensions and constraints in the window: drawn in the viewport on open, listed in the model tree's
-REFERENCES section, carried along when a component moves, hidden by the view bar's toggle (remembered) and in a
-diff."""
+REFERENCES, DIMENSIONS and CONSTRAINTS sections, carried along when a component moves, hidden by the view bar's toggle
+(remembered) and in a diff."""
 
 import shutil
 
@@ -30,7 +30,8 @@ def test_annotations_in_the_window(qtbot, tmp_path, evidence_dir):
     assert "420.0" in w.tree.dimension_text("dimension:pivot_to_axle")
     assert "holds" in w.tree.dimension_text("constraint:axle_parallel")
     assert "DATUM" in w.tree.dimension_text("datum:swingarm/pivot")
-    assert w.tree.dims_root.text(0) == "REFERENCES  (3 datums · 1 dimension · 2 constraints)"
+    assert w.tree.dims_root.text(0) == "REFERENCES  (3 datums)"
+    assert w.tree.measures_root.text(0) == "DIMENSIONS  (1)" and w.tree.constraints_root.text(0) == "CONSTRAINTS  (2)"
     capture_window(w, w.viewer, evidence_dir / "annotations-window.png")
 
     # a component moved (a slider preview): everything is drawn again where it is now
@@ -375,3 +376,81 @@ def _cursor_back():
     yield
     if QCursor.pos() != was:
         QCursor.setPos(was)
+
+
+@pytest.mark.pr_ui
+def test_constraints_apart_symbols_and_what_they_relate(qtbot, tmp_path, evidence_dir):
+    """The model tree lists REFERENCES, DIMENSIONS and CONSTRAINTS as three sections. In the viewport a constraint is a
+    badge with no leader, an unnamed one (``parallel_1``) its symbol alone; a click on one (its badge or its row) lights
+    what it relates. Reference lines are never dotted, a floating one included."""
+    from OCP.AIS import AIS_Shape
+    from OCP.Aspect import Aspect_TOL_DOT
+
+    root = tmp_path / "swingarm"
+    shutil.copytree(REPO / "examples" / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    with (root / "assembly.py").open("a") as f:
+        f.write('ASSEMBLY.line("line_1", "top", near=((-150, -60), (-150, 60)))\n'
+                'ASSEMBLY.constrain("parallel_1", "parallel", reference("line_1"), datum("swingarm", "pivot"))\n'
+                'ASSEMBLY.constrain("coaxial_1", "coaxial", face("axle", 1), datum("swingarm", "axle"))\n')
+    app_settings().setValue("view/annotations", True)
+    app_settings().setValue("view/references", True)
+    w = open_window(qtbot, root, count=2)
+    qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
+    core = w.viewer.core
+    ann = core.annotations
+    qtbot.waitUntil(lambda: "parallel_1" in ann.drawn["constraints"], timeout=10000)
+    line = next(r for r in w.assembly["annotations"]["references"] if r["name"] == "line_1")
+    assert line["status"] == "free", line  # it floats: drawn solid all the same
+
+    # three sections, each row in its own
+    tree = w.tree
+    assert tree.dims_root.text(0) == "REFERENCES  (1 reference · 3 datums)"
+    assert tree.measures_root.text(0) == "DIMENSIONS  (1)"
+    assert tree.constraints_root.text(0) == "CONSTRAINTS  (4)"
+
+    def keys(section):
+        return [section.child(i).data(0, 0x0100) for i in range(section.childCount())]
+
+    assert keys(tree.measures_root) == ["dimension:pivot_to_axle"]
+    assert sorted(keys(tree.constraints_root)) == ["constraint:axle_on_axis", "constraint:axle_parallel",
+                                                   "constraint:coaxial_1", "constraint:parallel_1"]
+    assert not any(k.startswith(("dimension:", "constraint:")) for k in keys(tree.dims_root))
+    assert tree.dims_row("constraint:parallel_1").parent() is tree.constraints_root
+    assert ">Parallel</b>" in tree.dimension_text("constraint:parallel_1")
+
+    # the unnamed one's badge is its symbol alone, the named one's its symbol and name; no leaders
+    tags = {t["key"]: t["text"].strip() for t in ann.tags}
+    assert tags["constraint:parallel_1"] == "∥"
+    assert tags["constraint:axle_parallel"] == "∥ axle_parallel"
+    assert not any(k.startswith("constraint:") for k in ann.segments)
+    # nothing is dotted: the floating line is solid
+    dotted = [a for a in ann.ais + [a for _i, a in ann.datum_ais] if isinstance(a, AIS_Shape)
+              and a.Attributes().WireAspect().Aspect().Type() == Aspect_TOL_DOT]
+    assert not dotted
+    core.set_view("iso")
+    core.fit()
+    capture_window(w, w.viewer, evidence_dir / "constraints-1-sections-and-symbols.png")
+
+    # a click on the unnamed badge selects it and lights the line and the datum it relates
+    pt = w.viewer.tag_to_widget("constraint:parallel_1")
+    assert pt is not None
+    _click(qtbot, w, pt)
+    qtbot.waitUntil(lambda: core.marks == ["constraint:parallel_1"], timeout=5000)
+    assert ann.related() == {"reference:line_1", "datum:swingarm/pivot"}
+    assert tree.currentItem() is tree.dims_row("constraint:parallel_1")
+    capture_window(w, w.viewer, evidence_dir / "constraints-2-click-lights-line-and-datum.png")
+
+    # its row does the same for a constraint on a part's frame: the datum lit, the frame's point a dot
+    _tree_click(qtbot, w, tree.dims_row("constraint:axle_on_axis"))
+    qtbot.waitUntil(lambda: core.marks == ["constraint:axle_on_axis"], timeout=5000)
+    assert ann.related() == {"datum:swingarm/axle"}
+    assert ann.drawn["targets"] == ["axle/frame/axis"]
+    capture_window(w, w.viewer, evidence_dir / "constraints-3-row-lights-datum-and-frame.png")
+    # and on a part's face: the face tinted over its part
+    _tree_click(qtbot, w, tree.dims_row("constraint:coaxial_1"))
+    qtbot.waitUntil(lambda: core.marks == ["constraint:coaxial_1"], timeout=5000)
+    assert ann.related() == {"datum:swingarm/axle"} and ann.drawn["targets"] == ["axle/face/1"]
+    capture_window(w, w.viewer, evidence_dir / "constraints-4-row-lights-a-face.png")
+    w.viewer.clear_selection()
+    assert not ann.related() and not ann.drawn["targets"]
+    w.close()

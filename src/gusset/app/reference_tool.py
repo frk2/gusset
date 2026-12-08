@@ -24,7 +24,7 @@ from typing import Any
 from OCP.AIS import AIS_DisplayMode, AIS_Shape, AIS_TextLabel
 from OCP.Aspect import Aspect_TODT_SUBTITLE, Aspect_TOL_DASH, Aspect_TOL_SOLID
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
-from OCP.Graphic3d import Graphic3d_ZLayerId_Topmost, Graphic3d_ZLayerId_TopOSD
+from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit, Graphic3d_ZLayerId_Topmost, Graphic3d_ZLayerId_TopOSD
 from OCP.Prs3d import Prs3d_LineAspect
 from OCP.TCollection import TCollection_ExtendedString
 from PySide6.QtCore import Qt, Signal
@@ -32,7 +32,7 @@ from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEd
 
 from ..assembly.references import AXES, BUILTIN, PRIMARY, GeometryError, check, end_point, free, in_plane, place
 from .annotations import COLORS, _color, _compound, _pnt, label_font
-from .theme import ACCENT, ACCENT_TINT, MUTE, ON_ACCENT
+from .theme import ACCENT, ACCENT_TINT, LINE_HOVER, LINE_PICK, MUTE, ON_ACCENT, lift, stronger
 
 KINDS = ("point", "axis", "plane", "line")
 TITLE = {"point": "Point", "axis": "Axis", "plane": "Plane", "line": "Line"}
@@ -232,9 +232,9 @@ class ReferenceTool:
         self.snap_at: tuple[int, int] | None = None
         self.snap_changed = False
         self._vertices: dict[str, tuple[Any, tuple, str, list]] = {}  # item -> (shape, placement, plane, vertices)
-        from .dimension_tool import SnapLayer
+        from .dimension_tool import SnapLayer, base_of
 
-        self.layer = SnapLayer(core.context, core.scale)  # the snap's outline and marker
+        self.layer = SnapLayer(core.context, core.scale, base_of(core))  # the snap's outline and marker
 
     @property
     def core(self):
@@ -385,11 +385,11 @@ class ReferenceTool:
         if self.kind is None:
             return
         picked = (self.spec or {}).get("on")
-        if self.hover and self.hover != picked:
-            self._square(self.hover, COLORS["snap"], 0.7)
+        if self.hover and self.hover != picked:  # a primary plane lit: its own colour, a little brighter
+            self._square(self.hover, LINE_HOVER, 0.75)
             self.drawn.append(f"hover:{self.hover}")
         if picked:
-            self._square(picked, COLORS["pick"], 0.85)
+            self._square(picked, LINE_PICK, 0.85)
             self.drawn.append(f"pick:{picked}")
             if self.kind == "line":
                 self._chain()
@@ -398,8 +398,10 @@ class ReferenceTool:
         elif self.kind == "line" and self.snap is not None:
             self._chain()  # the first point's snap, before the plane is picked
 
-    def _square(self, on: str, color: str, transparency: float) -> None:
-        """A primary plane lit: its square filled in ``color`` behind the parts, and outlined over them."""
+    def _square(self, on: str, step: float, transparency: float) -> None:
+        """A primary plane lit ``step`` (``theme.LINE_HOVER`` or ``LINE_PICK``): its square filled behind the parts in its
+        colour lifted toward white (a fill toward black would blot out the light viewport), and outlined over them in
+        its colour a step stronger."""
         h = self.half
         p = PRIMARY[on]
         u, v = AXES[p["u"]], AXES[p["v"]]
@@ -407,11 +409,12 @@ class ReferenceTool:
         for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
             poly.Add(_pnt([su * h * u[i] + sv * h * v[i] for i in range(3)]))
         poly.Close()
-        c = _color(color)
+        c = _color(stronger(COLORS["primary"], step))
         face = AIS_Shape(BRepBuilderAPI_MakeFace(poly.Wire(), True).Face())
-        face.SetColor(c)
+        face.SetColor(_color(lift(COLORS["primary"], step)))  # makes the shading aspect
         face.SetTransparency(transparency)
         face.Attributes().SetFaceBoundaryDraw(False)
+        face.Attributes().ShadingAspect().Aspect().SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)  # as drawn
         self.core.context.Display(face, AIS_DisplayMode.AIS_Shaded.value, -1, False)  # depth-tested: parts in front
         self.core.context.Deactivate(face)
         self.ais.append(face)
@@ -454,7 +457,7 @@ class ReferenceTool:
 
     def _chain(self) -> None:
         """The chain so far (solid), the next line to the cursor (dashed), the points it joins (diamonds) and what
-        the cursor snaps to (outlined in the snap colour, a marker at the point)."""
+        the cursor snaps to (outlined in its part's colour a little brighter, a marker at the point)."""
         from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
 
         from .line_chain import world_of
@@ -483,10 +486,10 @@ class ReferenceTool:
             self.layer._glyph("datum", pts[j["at"]], COLORS["datum"])
         if snap is not None and snap.get("target") is not None:
             t = snap["target"]
+            tone = self.layer.tone(t)
             if t.get("outline") or (t.get("marker") == "axis" and t.get("axis")):
-                self.layer._target(t, COLORS["snap"], "snap")
-            self.layer._glyph("vertex" if snap["marker"] in ("vertex", "chain") else "center", snap["world"],
-                              COLORS["snap"])
+                self.layer._target(t, tone, "snap")
+            self.layer._glyph("vertex" if snap["marker"] in ("vertex", "chain") else "center", snap["world"], tone)
             self.drawn.append(f"snap:{snap['marker']}")
 
     def _show(self, ais, mode: int) -> None:
@@ -607,7 +610,7 @@ class ReferenceBar(QFrame):
         if snap and snap.get("label"):
             slides = f" {mute}(slides along it)</span>" if snap.get("free") == 1 else ""
             closes = " (closes the chain)" if snap.get("marker") == "chain" else ""
-            text += (f' · <span style="color:{COLORS["snap"]}">≡</span> coincident with <b>{snap["label"]}</b>'
+            text += (f' · <span style="color:{COLORS["datum"]}">≡</span> coincident with <b>{snap["label"]}</b>'
                      f"{closes}{slides}")
         self.label.setText(text)
         self.show()

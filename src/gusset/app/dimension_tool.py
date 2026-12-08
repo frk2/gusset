@@ -3,8 +3,9 @@
 With the tool on (the main toolbar's **Dimension**, D), the cursor snaps to what it is near on the face or edge
 under it: a **vertex**, an edge's **midpoint**, a circle's **centre**, or a cylinder's or circle's **axis**, besides
 the face or edge itself and the components' datums (an axis or point datum near the cursor; any datum from the model
-tree's DIMENSIONS section). The snap shows as a yellow marker, and the face or edge it is on as a yellow outline. The
-first pick stays (in the accent colour); with the second, the Dimension bar shows what the two measure now (a
+tree's DIMENSIONS section). The snap shows as a marker, and the face or edge it is on as an outline, in the part's own
+colour a little brighter (a datum's in its own). The first pick stays (a little brighter still, and wider); with the
+second, the Dimension bar shows what the two measure now (a
 distance, or an angle), the constraints that hold between them, a Driving / Variable switch, the value, tolerance and
 name. One round face or edge gives its diameter. The bar stays while the tool is on (it says what to pick), so the
 viewport keeps its size between picks.
@@ -61,7 +62,20 @@ from ..assembly.frames import FrameError, ref_frame
 from ..assembly.measure import SYMBOLS, Simple, pair_offer, symmetric_pair, what_fits
 from ..geometry import indexed_map
 from .annotations import COLORS, _color, _compound, _pnt, label_font
-from .theme import ACCENT, ACCENT_TINT, MUTE, ON_ACCENT
+from .theme import (
+    ACCENT,
+    ACCENT_TINT,
+    FILL_PICK,
+    LINE_HOVER,
+    LINE_PICK,
+    MUTE,
+    ON_ACCENT,
+    PICK_WIDTH,
+    SNAP_LIFT,
+    SNAP_PICK_LIFT,
+    lift,
+    stronger,
+)
 
 SNAP_PX = 12  # how near (logical pixels) the cursor must be to a vertex, midpoint, centre or datum to snap to it
 MARK_PX = 7.0  # a snap marker's half size, in logical pixels
@@ -243,7 +257,7 @@ class Snapper:
         # a weak reference: the core owns the snapper, and a cycle would free the core's OpenGL view at the garbage
         # collector's whim (inside another window's redraw)
         self._core = weakref.ref(core)
-        self.layer = SnapLayer(core.context, core.scale)
+        self.layer = SnapLayer(core.context, core.scale, base_of(core))
         self.hover: dict[str, Any] | None = None
         self.hover_at: tuple[int, int] | None = None  # where the hover was found (physical pixels)
         self.picks: list[dict[str, Any]] = []
@@ -418,16 +432,39 @@ def _same(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return all(a.get(k) == b.get(k) for k in keys)
 
 
-class SnapLayer:
-    """The tool's markers on the topmost layer, never pickable: the snap (yellow) and the picks and live preview
-    (the accent). A point marker keeps its size and faces the screen: a vertex a square with a dot, a midpoint a
-    triangle, a centre a circle with a cross, a datum a diamond; an axis is a chain line along it."""
+def base_of(core):
+    """What a snap on a part brightens: the finish colour of a scene instance of ``core`` (a weak reference, as the
+    snapper holds its core)."""
+    ref = weakref.ref(core)
 
-    def __init__(self, context: AIS_InteractiveContext, scale: float = 1.0) -> None:
+    def color(name: str):
+        c = ref()
+        return None if c is None else c.base_color(name)
+
+    return color
+
+
+class SnapLayer:
+    """The tool's markers on the topmost layer, never pickable: the snap and the picks, each in the colour of what it
+    is on a little brighter (``tone``; a pick more so, and wider), and the live preview as the dimension will look. A
+    point marker keeps its size and faces the screen: a vertex a square with a dot, a midpoint a triangle, a centre a
+    circle with a cross, a datum a diamond; an axis is a chain line along it."""
+
+    def __init__(self, context: AIS_InteractiveContext, scale: float = 1.0, base=None) -> None:
         self.context = context
         self.scale = scale
+        self.base = base  # a scene instance's name -> its finish colour (``base_of``), or None
         self.ais: list[Any] = []
         self.drawn: list[str] = []  # for tests: "hover:vertex", "pick:axis", "preview"
+
+    def tone(self, t: dict[str, Any] | None, pick: bool = False):
+        """A snap's (or ``pick``'s) colour: the part it is on, lifted (``theme.lift``); a datum, or a point on no part
+        (the Line tool's on a primary plane), in the datum colour a little stronger."""
+        if t is not None and t.get("topology") != "datum" and t.get("component") and self.base is not None:
+            base = self.base(t["component"])
+            if base is not None:
+                return lift(base, SNAP_PICK_LIFT if pick else SNAP_LIFT)
+        return stronger(COLORS["datum"], LINE_PICK if pick else LINE_HOVER)
 
     def clear(self) -> None:
         for ais in self.ais:
@@ -437,26 +474,27 @@ class SnapLayer:
     def draw(self, hover, picks, preview) -> None:
         self.clear()
         for t in picks:
-            self._target(t, COLORS["pick"], "pick")
+            self._target(t, self.tone(t, pick=True), "pick", PICK_WIDTH)
         if hover is not None and not any(_same(hover, p) for p in picks):
-            self._target(hover, COLORS["snap"], "hover")
+            self._target(hover, self.tone(hover), "hover")
         if preview and preview.get("points"):
             pa, pb = preview["points"]
             if math.dist(pa, pb) > 1e-6:
-                self._lines([BRepBuilderAPI_MakeEdge(_pnt(pa), _pnt(pb)).Edge()], COLORS["pick"], 1.5, Aspect_TOL_DASH)
+                self._lines([BRepBuilderAPI_MakeEdge(_pnt(pa), _pnt(pb)).Edge()], COLORS["dimension"], 1.5,
+                            Aspect_TOL_DASH)
             self._tag(preview["text"], [(a + b) / 2 for a, b in zip(pa, pb, strict=True)])
             self.drawn.append("preview")
 
-    def _target(self, t: dict[str, Any], color: str, role: str) -> None:
+    def _target(self, t: dict[str, Any], color, role: str, wider: float = 0.0) -> None:
         marker = t.get("marker")
         if t.get("outline"):  # the face or edge the snap is on
-            self._lines(t["outline"], color, 3.0 if marker == "edge" else 2.0)
+            self._lines(t["outline"], color, (3.0 if marker == "edge" else 2.0) + wider)
             self.drawn.append(f"{role}-outline")
         if marker == "axis" and t.get("axis"):
             a, b = t["axis"]
-            self._lines([BRepBuilderAPI_MakeEdge(_pnt(a), _pnt(b)).Edge()], color, 2.5, Aspect_TOL_DOTDASH)
+            self._lines([BRepBuilderAPI_MakeEdge(_pnt(a), _pnt(b)).Edge()], color, 2.5 + wider, Aspect_TOL_DOTDASH)
         elif marker in ("vertex", "mid", "center", "datum"):
-            self._glyph(marker, t["world"], color)
+            self._glyph(marker, t["world"], color, wider)
         self.drawn.append(f"{role}:{marker}")
 
     def _lines(self, edges, color, width: float, style=Aspect_TOL_SOLID, pers=None):
@@ -473,7 +511,7 @@ class SnapLayer:
         self.ais.append(ais)
         return ais
 
-    def _glyph(self, marker: str, at, color: str) -> None:
+    def _glyph(self, marker: str, at, color, wider: float = 0.0) -> None:
         """A marker built about the origin in the screen's plane, kept facing the screen at a fixed size."""
         s = MARK_PX * self.scale
 
@@ -496,7 +534,7 @@ class SnapLayer:
                       BRepBuilderAPI_MakeEdge(gp_Pnt(0, -s * 1.4, 0), gp_Pnt(0, s * 1.4, 0)).Edge()]
         else:  # a datum
             edges.append(poly([(0, -s * 1.2), (s * 1.2, 0), (0, s * 1.2), (-s * 1.2, 0)]))
-        self._lines(edges, color, 2.0, pers=at)
+        self._lines(edges, color, 2.0 + wider, pers=at)
 
     def _tag(self, text: str, at) -> None:
         ais = AIS_TextLabel()
@@ -505,8 +543,8 @@ class SnapLayer:
         ais.SetHeight(max(12.0, 13.5 * self.scale))
         ais.SetFont(label_font())
         ais.SetDisplayType(Aspect_TODT_SUBTITLE)
-        ais.SetColor(_color(COLORS["pick"]))
-        ais.SetColorSubTitle(_color(COLORS["pick_fill"]))
+        ais.SetColor(_color(COLORS["dimension_text"]))
+        ais.SetColorSubTitle(_color(stronger(COLORS["dimension_fill"], FILL_PICK)))
         ais.SetZLayer(Graphic3d_ZLayerId_TopOSD)
         self.context.Display(ais, 0, -1, False)
         self.context.Deactivate(ais)

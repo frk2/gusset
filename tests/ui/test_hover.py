@@ -77,9 +77,10 @@ def test_hover_highlight_stays_behind_nearer_part(qtbot, evidence_dir, mode):
         patch = (x - 3, y - 3, x + 4, y + 4)
         return max(channel[1] for channel in ImageChops.difference(before.crop(patch), after.crop(patch)).getextrema())
 
-    # Whole-body hover uses the outline. The near box crosses both the rear face and its edge.
+    # Whole-body hover uses the outline. The near box crosses both the rear face and its edge. A face lights only a
+    # little (its own finish a little brighter, about 18 of 255 on this steel).
     y = 0 if mode == "face" else 30
-    assert delta((-30, y, 4)) > 15, "the visible rear geometry should still highlight"
+    assert delta((-30, y, 4)) > 10, "the visible rear geometry should still highlight"
     assert delta((0, y, 4)) <= 2, "the opaque part in front should not change colour"
 
 
@@ -123,3 +124,41 @@ def test_click_in_the_scene_clears_the_highlight(qtbot):
 def _widget(viewer, core, name, xyz):
     pt = viewer.point_to_widget(name, xyz)
     return pt.x(), pt.y()
+
+
+@pytest.mark.pr_ui
+def test_part_highlights_are_its_own_colour_a_little_brighter(qtbot, evidence_dir):
+    """A face under the cursor and a selected body keep their finish's colour, a little brighter: never a colour of
+    their own (the old peach hover and accent selection), never so bright they wash the part out."""
+    viewer, core = _two_boxes(qtbot)
+    at = (-30, 0, 4)
+
+    def pixel(label):
+        path = evidence_dir / f"ui-part-{label}.png"
+        core.render_png(path, *core.window.Size())
+        x, y = core.project("rear", at)
+        with Image.open(path) as img:
+            return img.convert("RGB").getpixel((x, y))
+
+    qtbot.mouseMove(viewer, QPoint(5, 5))
+    idle = pixel("idle")
+    core.filters = {kind: kind == "face" for kind in core.filters}
+    core.apply_filters()
+    _hover_to(qtbot, viewer, core, viewer.point_to_widget("rear", at))
+    hover = pixel("face-hover")
+    core.filters = {kind: kind == "body" for kind in core.filters}
+    core.apply_filters()
+    viewer.click_at(*_widget(viewer, core, "rear", at))
+    qtbot.mouseMove(viewer, QPoint(5, 5))
+    core.context.MoveTo(-10000, -10000, core.view, True)
+    picked = pixel("selected")
+
+    def lift(c):
+        return sum(c) / 3 - sum(idle) / 3
+
+    def tint(c):  # how far the colour is from the idle one's hue: its channels' spread against the idle spread
+        return max(abs((c[i] - c[j]) - (idle[i] - idle[j])) for i, j in ((0, 1), (1, 2), (0, 2)))
+
+    assert 10 < lift(hover) < 40, (idle, hover)
+    assert lift(hover) < lift(picked) < 60, (idle, hover, picked)
+    assert tint(hover) <= 6 and tint(picked) <= 6, (idle, hover, picked)

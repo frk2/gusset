@@ -56,12 +56,11 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound
 
-from .theme import CURRENT
+from .theme import CURRENT, FILL_HOVER, FILL_PICK, HOVER_WIDTH, LINE_HOVER, LINE_PICK, PICK_WIDTH, lift, stronger
 
 log = logging.getLogger(__name__)
 
 COLORS = CURRENT.annotation
-HOVER = CURRENT.hover  # what is under the cursor: the same colour as a part's hover
 GLYPHS = "∥⊥◎≡⌀≠±°"  # what the tags write beyond plain Latin
 EMPTY_SCENE = 200.0  # mm: the scene's size with no part (an empty project), so the primary planes are 25 mm half size
 ORIGIN_ARM = 0.18  # the origin's cross, each arm a share of a primary plane's half size
@@ -321,13 +320,13 @@ class Annotations:
         return "hover" if self._key == self.hovered else None
 
     def _accent(self, color, fg, bg) -> tuple:
-        """The colours of the one being drawn: its own, or the pick or hover colour."""
+        """The colours of the one being drawn (line, tag text, tag fill): its own, a little stronger when it is
+        selected or under the cursor (``theme.stronger``)."""
         state = self._state()
-        if state == "pick":
-            return COLORS["pick"], COLORS["pick"], COLORS["pick_fill"]
-        if state == "hover":
-            return HOVER, COLORS["hover_text"], HOVER
-        return color, fg, bg
+        if state is None:
+            return color, fg, bg
+        line, fill = (LINE_PICK, FILL_PICK) if state == "pick" else (LINE_HOVER, FILL_HOVER)
+        return stronger(color, line), stronger(fg, line), None if bg is None else stronger(bg, fill)
 
     def clear(self) -> None:
         for _inst, ais in self.datum_ais:
@@ -402,8 +401,8 @@ class Annotations:
     def _lines(self, edges, color, width: float = LINE_WIDTH, style=Aspect_TOL_SOLID, instance: str | None = None):
         if self._key:
             self._record(edges, instance)
-            if self._state() == "hover":
-                width += 1.0
+            state = self._state()
+            width += PICK_WIDTH if state == "pick" else HOVER_WIDTH if state == "hover" else 0.0
         ais = AIS_Shape(_compound(edges))
         c = _color(color)
         ais.SetColor(c)
@@ -865,7 +864,10 @@ class Annotations:
                     poly.Add(_pnt(q))
                 poly.Close()
                 face = AIS_Shape(BRepBuilderAPI_MakeFace(poly.Wire(), True).Face())
-                face.SetColor(color)  # makes the shading aspect
+                # lit, its fill is lifted toward white in both themes (toward black it would blot out the light one)
+                fill = COLORS["primary"] if state is None else lift(COLORS["primary"], LINE_PICK if state == "pick"
+                                                                    else LINE_HOVER)
+                face.SetColor(_color(fill))  # makes the shading aspect
                 drawer = face.Attributes()
                 drawer.SetFaceBoundaryDraw(True)
                 drawer.SetFaceBoundaryAspect(Prs3d_LineAspect(color, Aspect_TOL_SOLID, 1.0))
@@ -913,7 +915,7 @@ class Annotations:
             arm = ORIGIN_ARM * h
             o = [0.0, 0.0, 0.0]
             edges = [_segment(_mul(d, -arm), _mul(d, arm)) for d in AXES.values()]
-            self._lines(edges, line, DATUM_WIDTH + (1.0 if self._state() == "pick" else 0.0))
+            self._lines(edges, line, DATUM_WIDTH)
             at = _add(o, _mul(_unit([1.0, -1.0, -1.0]), 1.4 * arm))
             height = max(10.0, 11.0 * self.scale)
             self._label("Origin", at, text, height, top=True)

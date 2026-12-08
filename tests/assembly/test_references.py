@@ -264,7 +264,7 @@ def test_symmetric_in_assembly_py_and_its_badge():
                   about=model.reference("right"))
     ann, findings = measure(asm, {}, {})
     c = ann["constraints"][0]
-    assert c["status"] == "ok" and c["symbol"] == "⌯" and c["about"] == "Right plane"
+    assert c["status"] == "ok" and c["symbol"] == "⇋" and c["about"] == "Right plane"
     assert c["mirror"][1][0] == pytest.approx(0, abs=1e-6)  # on the Right plane
     assert asm.constraints["symmetric_1"].to_dict()["about"]["name"] == "right"
 

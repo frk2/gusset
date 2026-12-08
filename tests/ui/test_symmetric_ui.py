@@ -1,6 +1,6 @@
 """Symmetric: two references (points, lines, axes, planes) mirrored about a plane, axis or line, three picks
 (decided with Faraz on 2026-12-08, Scratchpad mockup "Symmetric constraint", both answers A). The selection bar's
-⌯ Symmetric… waits for a click on the mirror and adds it at once; three selected with Ctrl offer it too; the
+⇋ Symmetric… waits for a click on the mirror and adds it at once; three selected with Ctrl offer it too; the
 Dimension bar's chip makes the third pick the mirror. The solver moves the references so they mirror."""
 
 import math
@@ -24,6 +24,18 @@ START = [  # (name, kind, on, near, along/about)
     ("point_3", "point", "top", (-35, 45), {}),
     ("point_4", "point", "top", (-10, 30), {}),
 ]
+
+
+def _shot_top(w, path):
+    """The solved result seen from above (the references lie on the Top plane), then back to the iso view."""
+    from OCP.V3d import V3d_TypeOfOrientation
+
+    core = w.viewer.core
+    eye = core.view.Camera().Direction()
+    core.view.SetProj(V3d_TypeOfOrientation.V3d_Zpos)
+    _shot(w, path)
+    core.view.SetProj(-eye.X(), -eye.Y(), -eye.Z())
+    core.redraw()
 
 
 def _mirror_plane(p, o, n):
@@ -91,8 +103,9 @@ def _symmetric_by_bar(w, qtbot, a, b, mirror, out, stem):
     # the three stay selected: the bar shows it added
     qtbot.waitUntil(lambda: "symmetric" in bar.pair_buttons and not bar.pair_buttons["symmetric"].isEnabled(),
                     timeout=10000)
-    assert bar.pair_buttons["symmetric"].text() == f"⌯ {name}"
+    assert bar.pair_buttons["symmetric"].text() == f"⇋ {name}"
     _shot(w, out / f"{stem}-3-solved.png")
+    _shot_top(w, out / f"{stem}-4-solved-top.png")
     return c
 
 
@@ -162,6 +175,7 @@ def test_symmetric_three_picks(qtbot, tmp_path, evidence_dir, kernel):
     w.act_dimension.setChecked(False)
     w.viewer.clear_selection()
     _shot(w, out / "sym-3-dimension-solved.png")
+    _shot_top(w, out / "sym-3-dimension-solved-top.png")
 
     # every constraint holds
     assert all(c["status"] == "ok" for c in _cons(w).values())

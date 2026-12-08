@@ -1330,13 +1330,19 @@ class ViewerCore:
         plane, axis or line is the third: the mirror (Scratchpad mockup "Symmetric constraint", Q2 A)."""
         if self.mirror_pick and len(self.marks) == 2 and is_geometry(key) and key not in self.marks and all(
                 is_geometry(k) for k in self.marks):
-            ref = self.mark_ref(key)
-            if ref is None or ref.get("kind") not in ("plane", "axis", "line"):
+            if not self.can_mirror(key):
                 return False
         elif not is_geometry(key) or len(self.marks) != 1 or key in self.marks or not is_geometry(self.marks[0]):
             return False
         self.context.InitSelected()
         return not self.context.MoreSelected()
+
+    def can_mirror(self, key: str) -> bool:
+        """Whether a mark is reference geometry two others can be symmetric about: a plane, an axis or a line."""
+        if not is_geometry(key):
+            return False
+        ref = self.mark_ref(key)
+        return ref is not None and ref.get("kind") in ("plane", "axis", "line")
 
     def select_mark(self, key: str, toggle: bool = False) -> None:
         """Select a datum, reference, dimension, constraint or joint: alone (the bodies' selection goes), or with
@@ -1941,6 +1947,11 @@ class ViewerCore:
             self.redraw()
             return
         key = self.mark_at(x, y)
+        if self.mirror_pick:  # Symmetric…: only what the two can mirror about lights up, never a part
+            key = key if key and key not in self.marks and self.can_mirror(key) else None
+            if self.set_mark_hover(key):
+                self.redraw()
+            return
         changed = self.set_mark_hover(key)
         if key is not None:  # over a datum, dimension or joint glyph: the part behind it does not light up
             if changed:

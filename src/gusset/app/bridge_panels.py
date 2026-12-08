@@ -182,7 +182,7 @@ class SelectionBar(QFrame):
                 b.setEnabled(False)
                 b.setText(f"{b.text().rstrip('…')}")
                 b.setStyleSheet(f"QPushButton:disabled {{ border-color:{ACCENT}; color:{ON_ACCENT}; "
-                                f"background:{ACCENT}; font-weight:600; }}")
+                                f"background:{ACCENT}; }}")
         for w in (self.value, self.unit, self.add):
             w.hide()
         self.why.setText("about: click a plane, axis or line (Esc cancels)")

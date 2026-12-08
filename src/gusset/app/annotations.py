@@ -12,7 +12,7 @@
   extension lines, a dimension line with an arrow at each end and a tag with its value over its name: a distance
   beside the components it measures, a diameter across its circle, an angle as an arc. A target that holds shows
   its tolerance; one that does not turns red and shows the target.
-* A **constraint** (``ASSEMBLY.constrain``) is a tag with its symbol (∥ ⊥ ◎ ≡ ⌯) and name, with dotted leaders to
+* A **constraint** (``ASSEMBLY.constrain``) is a tag with its symbol (∥ ⊥ ◎ ≡ ⇋) and name, with dotted leaders to
   the two things it relates: green while it holds, red when it does not.
 * An **anchor** (⚓) tags each component held at a position rather than by a joint: the grounded one (``⚓ name ·
   grounded``) and any the user allowed to be fixed (``ASSEMBLY.add(..., fixed=True)``, ``⚓ name · fixed``), over the

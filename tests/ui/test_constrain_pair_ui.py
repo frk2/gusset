@@ -55,7 +55,7 @@ def _click_mark(w, qtbot, key):
 
 
 def _shot(w, path):
-    """The window, cropped to the selection bar and the viewport, framed on the references."""
+    """The window, cropped to the selection bar (or the Dimension bar) and the viewport, framed on the references."""
     _zoom(w, w._qtbot, [n for n, *_ in START], margin=4.0)
     core = w.viewer.core
     core.view.Camera().SetScale(core.view.Camera().Scale() / 2.0)  # closer than _zoom's framing: tags to read
@@ -66,8 +66,8 @@ def _shot(w, path):
 
     img = QImage(str(full))
     ratio = img.devicePixelRatio() or 1.0
-    top = w.selection_row.mapTo(w, w.selection_row.rect().topLeft()) if w.selection_row.isVisible() else \
-        w.viewer.mapTo(w, w.viewer.rect().topLeft())
+    above = next((b for b in (w.selection_row, w.dimension_bar) if b.isVisible()), w.viewer)  # the bar shown, if any
+    top = above.mapTo(w, above.rect().topLeft())
     bottom = w.viewer.mapTo(w, w.viewer.rect().bottomRight())
     left = w.viewer.mapTo(w, w.viewer.rect().topLeft()).x()
     rect = QRect(round(left * ratio), round(top.y() * ratio), round((bottom.x() - left) * ratio),

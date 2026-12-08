@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 # each constraint kind's badge (``ASSEMBLY.constrain``)
 SYMBOLS = {"parallel": "∥", "perpendicular": "⊥", "coaxial": "◎", "coincident": "≡", "midpoint": "⊙",
-           "equal": "=", "symmetric": "⌯"}
+           "equal": "=", "symmetric": "⇋"}
 
 
 class MeasureError(ValueError):

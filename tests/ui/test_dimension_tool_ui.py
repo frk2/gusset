@@ -159,7 +159,8 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
                                if w.tree.dims_root.child(i).data(0, 0x0100) == "datum:swingarm/pivot"))
     assert core.snapper.picks and core.snapper.picks[0]["topology"] == "datum"
     _pick(w, "axle", (0, -6, 150))
-    assert set(w.dimension_bar.chip_buttons) == {"parallel"}, w.dimension_bar.chip_buttons
+    # and Symmetric…: two of one kind (two axes) can mirror about a third pick
+    assert set(w.dimension_bar.chip_buttons) == {"parallel", "symmetric"}, w.dimension_bar.chip_buttons
     assert "Distance" in w.dimension_bar.label.text() and "420 mm" in w.dimension_bar.label.text()
     capture_window(w, w.viewer, evidence_dir / "dimension-datum-and-axis.png")
     w.dimension_bar.chip_buttons["parallel"].click()
@@ -371,7 +372,7 @@ def test_dimension_flows_as_the_user_does_them(qtbot, tmp_path, evidence_dir):
     pt, upright = _mouse_to(qtbot, w, "bracket", _plane_faces(w, "bracket", (1, 0, 0)))
     _click(qtbot, w, pt)
     assert "Angle" in w.dimension_bar.label.text() and "90°" in w.dimension_bar.label.text()
-    assert set(w.dimension_bar.chip_buttons) == {"perpendicular"}
+    assert set(w.dimension_bar.chip_buttons) == {"perpendicular", "symmetric"}
     w.dimension_bar.variable.click()
     qtbot.mouseClick(w.dimension_bar.add, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: "angle_1" in core.annotations.drawn["dimensions"], timeout=60000)

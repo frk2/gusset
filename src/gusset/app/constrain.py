@@ -10,7 +10,7 @@ and the kernel's solver moves the reference so it holds; one that over-defines i
 
 **Symmetric** takes three (decided with Faraz on 2026-12-08, Scratchpad mockup "Symmetric constraint", both answers
 A): two of one kind (points, axes or lines, planes) and the plane, axis or line they mirror about. The pair's
-**⌯ Symmetric…** waits for a click on the mirror (``ViewerCore.mirror_pick``) and adds it at once; three selected
+**⇋ Symmetric…** waits for a click on the mirror (``ViewerCore.mirror_pick``) and adds it at once; three selected
 with Ctrl offer it too (``offer`` with three, the mirror last).
 """
 

@@ -1003,6 +1003,9 @@ class MainWindow(QMainWindow):
             return
         self.symmetric_pending = True
         core.mirror_pick = True
+        core.set_mark_hover(None)
+        core.context.MoveTo(-10000, -10000, core.view, False)
+        core.redraw()
         self.selection_bar.show_mirror_prompt()
 
     def _add_symmetric(self, got: dict[str, Any]) -> None:

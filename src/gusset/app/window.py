@@ -1990,6 +1990,7 @@ class MainWindow(QMainWindow):
         self.agent.scratchpads = {"" if a == SCRATCH_MAIN else a for a in (pads.agents() if pads else [])}
         self.agent.current = ""
         self.tree.set_model([], None)
+        self.refresh_eyes()
         self.flat_view.clear()
         self.process_panel.show_item(None)
         self.makers_panel.cache.clear()

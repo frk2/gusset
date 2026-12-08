@@ -4,11 +4,13 @@ Each tool (the main toolbar's **Point**, **Axis**, **Plane** and **Line**) start
 Front (XZ) or Right (YZ), drawn at the origin small and dimmed (``app/annotations.py``). Hovering one lights it; the
 first click picks it and **locks** it, as a sketch plane (requested by Faraz on 2026-12-08, Scratchpad mockup "Sketch
 on a picked plane", all four answers A): the other primary planes hide (their traces on it stay, dotted) and, for
-Point, Axis and Line, the view glides square to it. From then on every click lands on that plane, wherever the
+Point and Line, the view glides square to it; for Axis it glides to the iso view, so an axis square to the plane
+shows as a line, not a dot (Faraz, 2026-12-08; ``viewer.sketch_view``). From then on every click lands on that plane, wherever the
 cursor is: **Point** and **Axis** add one at each click (``add_reference``, one undoable step each, unnamed), held
 coincident with what the click snapped to; **Line** draws a chain, as a SolidWorks sketch does: each click adds a point
 and the line to it, and a double-click ends it (``app/line_chain.py``); the chain is written at once, one line per
-segment. Point, Axis and Line share the locked plane: switching between them keeps it. Esc steps back: it ends a
+segment. Point, Axis and Line share the locked plane: switching between them keeps it (and turns the view to the new
+tool's). Esc steps back: it ends a
 chain, then leaves the plane (the planes come back and the view glides back to where it was), then ends the tool.
 **Plane** keeps the 3D view (a parallel plane seen square-on would lie over its own), and Add writes it.
 
@@ -227,7 +229,7 @@ def _snap_key(snap: dict[str, Any] | None):
     return None if snap is None else (snap["on"], snap["uv"], snap["label"])
 
 
-SKETCH = ("point", "axis", "line")  # the tools that draw on the locked plane, seen square-on, and share it
+SKETCH = ("point", "axis", "line")  # the tools that draw on the locked plane (Axis seen in iso) and share it
 
 
 def held_join(kind: str, along: str, on: str, snap: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -832,7 +834,8 @@ class ReferenceBar(QFrame):
         for w in self._fields:
             w.setVisible(False)
         self._chip(None)
-        what = "to draw on, seen square-on" if kind in SKETCH else "it starts from"
+        what = ("to add on, seen in iso" if kind == "axis" else "to draw on, seen square-on" if kind in SKETCH
+                else "it starts from")
         self.label.setText(f"<b>{TITLE[kind]}</b>: pick a primary plane, Top, Front or Right, {what} "
                            f'<span style="color:{MUTE}">(Esc ends)</span>')
         self.show()

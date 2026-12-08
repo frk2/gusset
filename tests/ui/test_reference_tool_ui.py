@@ -36,6 +36,10 @@ def _looks_along(w):
     return [round(d.X(), 6) + 0.0, round(d.Y(), 6) + 0.0, round(d.Z(), 6) + 0.0]
 
 
+ISO = [pytest.approx(-1 / 3 ** 0.5, abs=1e-5), pytest.approx(1 / 3 ** 0.5, abs=1e-5),
+       pytest.approx(-1 / 3 ** 0.5, abs=1e-5)]  # the iso view's direction, the Axis tool's view of its plane
+
+
 def _refs(w):
     return {r["name"]: r for r in (w.assembly or {}).get("annotations", {}).get("references", [])}
 
@@ -158,12 +162,12 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     assert tool.kind == "plane" and tool.plane is None and sorted(ann.drawn["primary"]) == [
         "front", "origin", "right", "top"]
 
-    # Axis: Plane turns off; the first click picks Top, the view turns square to it, and each click after adds an
-    # axis square to it, at once (no Add)
+    # Axis: Plane turns off; the first click picks Top, the view turns to iso (an axis square to Top is a line, not a
+    # dot), and each click after adds an axis square to it, at once (no Add)
     w.reference_actions["axis"].trigger()
     assert tool.kind == "axis" and not w.reference_actions["plane"].isChecked()
     _lock(w, (0.3 * h, 0.8 * h, 0), "top")  # where nothing nearer (Front) covers Top in the iso view
-    assert _looks_along(w) == [0, 0, -1] and sorted(ann.drawn["primary"]) == ["origin", "top", "trace:front",
+    assert _looks_along(w) == ISO and sorted(ann.drawn["primary"]) == ["origin", "top", "trace:front",
                                                                                 "trace:right"]
     assert bar.direction["normal"].isChecked() and bar.direction["y"].isVisible() and not bar.direction["z"].isVisible()
     assert bar.direction["x"].text() == "Along X" and not bar.add.isVisible() and not bar.name.isVisible()

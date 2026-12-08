@@ -1,6 +1,7 @@
 """Sketch on a picked plane (requested by Faraz on 2026-12-08, Scratchpad mockup "Sketch on a picked plane", all four
 answers A): with Point, Axis or Line the first click picks a primary plane and locks it; the other primary planes hide
-(their traces on it stay) and the view turns square to it. Every click after adds on that plane: a point or axis at
+(their traces on it stay) and the view turns square to it (Axis: to the iso view, so an axis square to the plane is a
+line, not a dot). Every click after adds on that plane: a point or axis at
 once, snapped to what crosses the plane (the origin, an axis or line that pierces it, a plane that cuts it) and held
 coincident with it. Point, Axis and Line share the plane; Esc ends a chain, then leaves the plane (the view turns
 back), then ends the tool. Plane picks its plane and hides the others but keeps the 3D view."""
@@ -12,7 +13,7 @@ import pytest
 from gusset.app.capture import capture_window
 from gusset.app.settings import app_settings
 from tests.ui.test_empty_project_references import _empty_project
-from tests.ui.test_reference_tool_ui import _lock, _looks_along, _refs, _text
+from tests.ui.test_reference_tool_ui import ISO, _lock, _looks_along, _refs, _text
 
 pytestmark = pytest.mark.gl
 RAISED: list[str] = []
@@ -153,9 +154,10 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
         badge = w.viewer.point_to_widget("", near)
         assert badge.x() - dot.x() >= 8 and dot.y() - badge.y() >= 8, (name, dot, badge)
 
-    # Axis shares the locked plane: square to Top, through the origin; along axis_1 (square to Top too); in plane_1
+    # Axis shares the locked plane, seen in iso: square to Top, through the origin; along axis_1 (square to Top too);
+    # in plane_1
     w.reference_actions["axis"].trigger()
-    assert tool.kind == "axis" and tool.plane == "top" and _looks_along(w) == [0, 0, -1]
+    assert tool.kind == "axis" and tool.plane == "top" and _looks_along(w) == ISO
     assert bar.direction["normal"].isChecked() and bar.direction["x"].isVisible()
     snap = _hover(w, (0, 0, 0), -3, 2)  # point_1 is there too: either holds it there
     assert snap["join"] in ({"reference": "origin"}, {"reference": "point_1"}), snap
@@ -168,10 +170,11 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     _shot(qtbot, w, out / "axis-2-snap-axis.png")
     a = _add(qtbot, w, (30, 20, 0), "axis_3", -2, -2)
     assert a["origin"][:2] == pytest.approx([30, 20], abs=1e-6)
-    snap = _hover(w, (40, 8, 0), -3, 0)  # (40, 25) is under the view cube, over the fitted view's corner
+    # on plane_1's trace, clear of the axes through (30, 20) and the origin, drawn upright in iso
+    snap = _hover(w, (40, -15, 0), -3, 0)
     assert snap["marker"] == "trace" and snap["join"] == {"reference": "plane_1"}, snap
     _shot(qtbot, w, out / "axis-3-snap-plane-trace.png")
-    a = _add(qtbot, w, (40, 8, 0), "axis_4", -3, 0)
+    a = _add(qtbot, w, (40, -15, 0), "axis_4", -3, 0)
     assert a["origin"][0] == pytest.approx(40, abs=1e-6)
     cons = _cons(w)
     assert len(cons) == 8 and all(c["status"] == "ok" for c in cons.values()), cons
@@ -186,9 +189,10 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     w.viewer.hover_at(5, 5)
     _shot(qtbot, w, out / "axis-4-added.png")
 
-    # Line shares it too: a chain from the origin to point_2, ended by a double-click
+    # Line shares it too, square-on again: a chain from the origin to point_2, ended by a double-click
     w.reference_actions["line"].trigger()
     assert tool.kind == "line" and tool.plane == "top" and "click its first point" in bar.label.text()
+    assert _looks_along(w) == [0, 0, -1]
     _hover(w, (0, 0, 0), 2, 2)
     w.viewer.click_at(*_px(w, (0, 0, 0), 2, 2))
     snap = _hover(w, (30, 20, 0), 2, 2)
@@ -217,6 +221,73 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
     qtbot.waitUntil(lambda: "plane_2" in _refs(w), timeout=60000)
     qtbot.waitUntil(lambda: sorted(ann.drawn["primary"]) == ["front", "origin", "right", "top"], timeout=10000)
     w.set_reference_tool(None)
+    errors = [f"{e.message}\n{e.detail}" for e in LOG.since(start) if e.level == "error"]
+    assert not errors, errors
+    w.close()
+
+
+@pytest.mark.pr_ui
+def test_axis_sees_its_plane_in_iso(qtbot, tmp_path, evidence_dir):
+    """Axis turns the view to iso on the plane it locks, Top, Front or Right, so an axis square to the plane is a line,
+    not a dot (requested by Faraz on 2026-12-08). Switching to Point or Line on the same plane turns it square-on, and
+    back to Axis turns it to iso again; Esc turns back to the view from before."""
+    from gusset.activity import LOG
+    from gusset.app.window import MainWindow
+
+    start = LOG.seq
+    root = _empty_project(tmp_path / "axis-iso")
+    (root / "assembly.py").write_text(ASSEMBLY, encoding="utf-8")
+    settings = app_settings()
+    settings.setValue("view/annotations", True)
+    settings.setValue("view/references", True)
+    w = MainWindow()
+    qtbot.addWidget(w)
+    w.show()
+    qtbot.waitExposed(w)
+    w.open_project(root)
+    qtbot.waitUntil(lambda: w.viewer.core is not None and "line_1" in _refs(w) and not w._first_load, timeout=60000)
+    w.resize(1500, 950)
+    core = w.viewer.core
+    core.fit()
+    qtbot.wait(300)
+    ann, tool, bar = core.annotations, core.reftool, w.reference_bar
+    h = ann.primary_half
+    before = _looks_along(w)
+    out = evidence_dir / "axis-iso"
+    w.reference_actions["axis"].trigger()
+    assert "pick a primary plane" in bar.label.text() and "seen in iso" in bar.label.text()
+    # (where the click picks the plane in the view before, where it adds the axis, where the next one previews)
+    for n, (on, pick, at, nxt) in enumerate((("top", (0.5 * h, 0.7 * h, 0), (-25, -25, 0), (-25, 25, 0)),
+                                             ("front", (-0.5 * h, 0, 0.6 * h), (20, 0, 25), (-20, 0, -25)),
+                                             ("right", (0, 0.6 * h, 0.6 * h), (0, -25, 25), (0, 25, -25))), start=2):
+        _lock(w, pick, on)
+        assert _looks_along(w) == ISO, on
+        assert sorted(ann.drawn["primary"]) == sorted(["origin", on] + [f"trace:{o}" for o in ("top", "front", "right")
+                                                                        if o != on])
+        snap = _hover(w, at)
+        assert snap["join"] is None and "preview:axis" in tool.drawn, (on, snap)
+        a = _add(qtbot, w, at, f"axis_{n}")
+        assert a["origin"] == pytest.approx(list(at), abs=1.5) and f'ASSEMBLY.axis("axis_{n}", "{on}"' in _text(root)
+        _hover(w, nxt)  # the next axis previewed beside it
+        assert "preview:axis" in tool.drawn
+        _shot(qtbot, w, out / f"axis-{on}.png")
+        if on != "right":
+            w.viewer.setFocus()
+            w._escape()  # leaves the plane: the view from before
+            assert tool.kind == "axis" and tool.plane is None and _looks_along(w) == before
+
+    # Right stays locked: Point turns the view square to it, Line keeps it square, Axis turns it to iso again
+    w.reference_actions["point"].trigger()
+    assert tool.kind == "point" and tool.plane == "right" and _looks_along(w) == [-1, 0, 0]
+    w.reference_actions["line"].trigger()
+    assert tool.kind == "line" and tool.plane == "right" and _looks_along(w) == [-1, 0, 0]
+    w.reference_actions["axis"].trigger()
+    assert tool.kind == "axis" and tool.plane == "right" and _looks_along(w) == ISO
+    w.viewer.setFocus()
+    w._escape()
+    assert tool.plane is None and _looks_along(w) == before
+    w._escape()
+    assert tool.kind is None and not bar.isVisible()
     errors = [f"{e.message}\n{e.detail}" for e in LOG.since(start) if e.level == "error"]
     assert not errors, errors
     w.close()

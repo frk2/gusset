@@ -366,7 +366,7 @@ changes=[{part, what, why, mark, where}]) with one short note and why per change
 components use part "assembly" and name the joint or component; render_view(diff="T-n") shows the whole task. New errors keep a
 proposal blocked, without Approve. Never apply a task: only the user's click does. When the user asks for
 changes, their message names the task and the marks they drew (view_markup shows the picture); revise the same
-task and propose it again. Use only Gusset's skills (gusset:*), never another skill.
+task and propose it again. Use only Gusset's (gusset:*) and the user's (user:*) skills; Gusset's win.
 
 SHORTCUTS (the user's buttons)
 Gusset has no manual edits: the user's quick buttons that change parts or the assembly (Mate, Use variant B on a
@@ -418,6 +418,8 @@ its own staged copy of the project and its own conversation, which the user revi
 - To point at something in the project (research, a question about a part), write your scratchpad (the
   gusset:gusset-scratchpad skill): Show me's on the project, with notes and dimensions Gusset measures. Your final
   reply explains it with links to its Show me's, even when you also start a task. Anything to stage is a task.
+- Adding, changing or removing one of the user's own skills (user:*, theirs in every project; skills() lists
+  them) is a change too: start_task. Gusset's built-in skills (gusset:*) take precedence over the user's.
 - Keep replies short: the agent panel is narrow (about 50 characters). No Markdown tables.
 """
 

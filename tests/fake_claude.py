@@ -120,6 +120,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return await made_step_import(call, prompt)
         if low.startswith("add manufacturer:"):
             return await add_maker(call, prompt)
+        if low.startswith("make a skill:"):
+            return await save_skill(call, prompt)
         if low.startswith("changes requested on task"):
             return await revise_task(call, prompt)
         if "gland, grip and knob" in low:
@@ -314,6 +316,21 @@ async def add_maker(call, prompt: str) -> str:
         "changes": [{"part": "project", "what": "Bay Area Laser: laser cut and bent 5052 sheet, 1.6 mm",
                      "why": "the user asked to add it"}]})
     return "Added Bay Area Laser: approve to save it for every project." if ok else f"propose_task failed: {prop}"
+
+
+async def save_skill(call, prompt: str) -> str:
+    """"Make a skill: <name>: <instruction>": save the user's skill (in the app: staged in the task), propose."""
+    rest = prompt.splitlines()[0].split(":", 1)[1]
+    name, _, instruction = (x.strip() for x in rest.partition(":"))
+    ok, out = await call("skill_save", {"name": name, "description": f"Use whenever {instruction[0].lower()}"
+                                        f"{instruction[1:].rstrip('.')}.",
+                                        "body": f"# {name}\n\n- {instruction}\n- Say so in the task's note."})
+    if not ok:
+        return f"skill_save failed: {out}"
+    ok, prop = await call("propose_task", {"title": f"Add skill: {name}", "summary": instruction,
+                                           "changes": [{"part": "project", "what": f"Skill {name}: {instruction}",
+                                                        "why": "the user asked for it"}]})
+    return f"Staged your skill {name}: approve to use it in every project." if ok else f"propose_task failed: {prop}"
 
 
 CHECK_AFTER = {"add_joint": "check_assembly", "fasten": "check_assembly", "set_joint_value": "check_assembly",

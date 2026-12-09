@@ -125,7 +125,7 @@ class DiffBar(QWidget):
     def set_whole_task(self, on: bool, *, additions_only: bool = False) -> None:
         for key, button in self.mode_buttons.items():
             button.setVisible(not additions_only and (key != "side" or not on))
-        if not self.tag.isVisible():
+        if self.tag.isHidden():  # not isVisible(): the bar itself may not be shown yet
             self.exit.setText("Exit review" if additions_only else "Exit changes")
 
     def set_scratchpad(self, on: bool, *, compare: bool = True, main: bool = False) -> None:

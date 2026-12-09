@@ -49,6 +49,7 @@ from ..agent.prompt import (
     task_note,
 )
 from ..assembly import joins, pose
+from ..assembly.holds import not_grounded_text
 from ..assembly.references import BUILTIN
 from ..assembly.suggest import suggest
 from ..history import HistoryError
@@ -60,7 +61,7 @@ from ..versions import version_spec
 from . import motion, visibility
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
-from .annotations import REFERENCE_KIND, REFERENCE_KINDS
+from .annotations import REFERENCE_KIND, REFERENCE_KINDS, related_keys
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar, pairs_text
 from .bridge_panels import SelectionBar
 from .components_panel import ComponentsPanel, DropZone, ImportDialog
@@ -69,6 +70,7 @@ from .diff_view import STYLE as DIFF_STYLE
 from .diff_view import DiffBar, DiffList
 from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree
+from .part_drag import PartDrag
 from .scene import flat_variant, loose_names
 from .settings import SETTING_QUICK, SETTING_READY, app_settings
 from .task_panel import TasksPanel, task_parts
@@ -114,7 +116,8 @@ QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: 
 QPushButton#taskReviewButton { border: 1px solid $border; border-radius: ${radius}px; padding: 3px 7px;
                                background: $surface; }
 QPushButton#taskReviewButton:hover, QPushButton#taskReviewButton:focus { border-color: $accent; }
-QPushButton#taskReviewButton:pressed { background: $accent_soft; }
+QPushButton#taskReviewButton:pressed, QPushButton#taskReviewButton:checked { background: $accent_soft;
+                                                                           border-color: $accent; }
 QPushButton#taskReviewButton[primary="true"] { border-color: $accent; color: $on_accent; background: $accent;
                                               font-weight: 600; }
 QPushButton#taskReviewButton[primary="true"]:hover, QPushButton#taskReviewButton[primary="true"]:focus,
@@ -136,16 +139,6 @@ QWidget#taskBanner[previewing="true"] { background: $notice_bg; border-bottom: 1
 QWidget#taskBanner QLabel { background: transparent; font-size: 12px; }
 QWidget#taskBanner QToolButton { font-size: 11px; padding: 1px 8px; border: 1px solid $accent; color: $accent;
                                  background: $surface; border-radius: ${radius_sm}px; }
-QWidget#scratchpadBar { background: $accent_tint; border-bottom: 1px solid $accent_soft; }
-QWidget#scratchpadBar QLabel { background: transparent; font-size: 12px; }
-QWidget#scratchpadBar QLabel#scratchpadTag { background: $accent; color: $on_accent; border-radius: ${radius_sm}px; padding: 1px 7px;
-                       font-weight: 600; }
-QWidget#scratchpadBar QToolButton { font-size: 11px; padding: 1px 8px; border: 1px solid $accent; color: $accent;
-                                    background: $surface; border-radius: ${radius_sm}px; }
-QWidget#scratchpadBar QToolButton:checked { background: $accent; color: $on_accent; }
-QToolButton#scratchpadButton { font-size: 11px; padding: 2px 8px; border: 1px solid $accent; color: $accent;
-                               background: $surface; border-radius: ${radius_sm}px; }
-QToolButton#scratchpadButton:hover { background: $accent_tint; }
 QWidget#tasksPanel { background: $agent_bg; }
 QTextBrowser#taskDetail { background: $agent_bg; border: 0; }
 QListWidget#taskList { background: $surface; border: 1px solid $border_soft; font-size: 13px; outline: 0; }
@@ -507,6 +500,11 @@ class MainWindow(QMainWindow):
         self.viewer.draftEntered.connect(self.add_draft)
         self.viewer.draftMenuRequested.connect(self.draft_menu)
         self.viewer.dimensionMoved.connect(self.move_dimension)
+        self.part_drag = PartDrag(self)  # Ctrl-drag a component through its degrees of freedom
+        self.viewer.componentDragStarted.connect(self.part_drag.start)
+        self.viewer.componentDragged.connect(self.part_drag.move)
+        self.viewer.componentDropped.connect(self.part_drag.drop)
+        self.viewer.componentDragCancelled.connect(self.part_drag.cancel)
         self.viewer.dimensionEditRequested.connect(self.start_value_edit)
         self.viewer.dimensionValueEntered.connect(self._value_entered)
         self.tree.annotationMenuRequested.connect(self.annotation_menu)
@@ -596,9 +594,17 @@ class MainWindow(QMainWindow):
         c.taskMessage.connect(self._on_task_message)
         c.scratchpadChanged.connect(self._on_scratchpad_changed)
         self.agent.scratchpadRequested.connect(lambda conv: self.show_scratchpad(conv or SCRATCH_MAIN))
-        self.agent.scratchpadHideRequested.connect(self.hide_scratchpad)
+        self.agent.diffHideRequested.connect(self._leave_bar)
         self.agent.scratchpadLinkClicked.connect(
             lambda conv, kind, target: self.scratchpad_link(kind, target, conv or SCRATCH_MAIN))
+        # the shown conversation's Show me links, checked against the model after each change: gray when gone
+        self._link_check = QTimer(self)
+        self._link_check.setSingleShot(True)
+        self._link_check.setInterval(300)
+        self._link_check.timeout.connect(self.check_show_me_links)
+        self.agent.conversationChanged.connect(lambda _c: self._link_check.start())
+        c.scratchpadChanged.connect(lambda *_a: self._link_check.start())
+        c.resultsReady.connect(lambda _ev: self._link_check.start())
         self.session.event.connect(lambda ev: self.agent.on_event(ev, ""))
         self.session.statusChanged.connect(self._on_cli_status)
         self.agent.setup.recheckRequested.connect(self.session.refresh_status)
@@ -720,6 +726,10 @@ class MainWindow(QMainWindow):
         self.act_maker_settings = QAction(action_icon("manufacturers"), "Manufacturers…", self,
                                           triggered=lambda: self.show_maker_settings(None))
         settings_menu.addAction(self.act_maker_settings)
+        self.act_skill_settings = QAction(action_icon("skills"), "Skills…", self, triggered=self.show_skill_settings)
+        self.act_skill_settings.setToolTip("Your own skills for Gusset's agent, in every project, and Gusset's "
+                                           "built-in ones")
+        settings_menu.addAction(self.act_skill_settings)
         from .stock import StockRefresher
 
         self.stock = StockRefresher(self, service_getter=lambda: self.controller.service)
@@ -2108,8 +2118,8 @@ class MainWindow(QMainWindow):
         for sess in self.task_sessions.values():
             sess.model, sess.effort = model, effort
         spare = self._spare
-        if spare is not None and (spare.model, spare.effort) != (model, effort):
-            self._drop_spare()
+        if spare is not None and ((spare.model, spare.effort) != (model, effort) or spare.stale_skills):
+            self._drop_spare()  # (or it loaded the user's skills before they changed)
         if not self.session.busy and self.session.started and not self.session.ready:
             self.session.shutdown()  # an idle main agent started with the old options
         QTimer.singleShot(0, self._prewarm_agents)
@@ -2461,6 +2471,7 @@ class MainWindow(QMainWindow):
         keep = [r for r in sel if kept(r)]
         if len(keep) != len(sel):
             self.controller.set_selection(keep)
+        self._update_related(keep)  # the rebuilt assembly's dimensions, constraints and references
         if self.pair is not None and core is not None and not self.symmetric_pending:  # the bar shows the new solve
             self._update_selection_bar(core.selection())
         if self.mate_bar.offered and any(r.get("component") not in names for r in self.mate_bar.refs):
@@ -2565,9 +2576,23 @@ class MainWindow(QMainWindow):
                 name = last["component"]
                 self._show_item(last.get("source", name))
                 self.tree.select_name(name)
+        self._update_related(refs)
         self._update_mate(refs)
         self._update_selection_bar(refs)
         self._update_drop_target(refs)
+
+    def _update_related(self, refs: list[dict[str, Any]]) -> None:
+        """A component selected (its row in the model tree, or a click on it in the viewport: its face, edge or vertex
+        counts too): what relates to it (its datums, the references on it, the dimensions and constraints with an end
+        on it and what they tie it to) lit in the viewport, one step stronger as under the cursor, and its rows tinted
+        light blue in the tree.
+        Only lit: none of it joins the agent's selection. Decided with Faraz on 2026-12-08 (Scratchpad mockup
+        "Related items for a clicked component": B; A in light blue; A)."""
+        names = [r["component"] for r in refs if r.get("component") and r.get("topology") not in MARKS
+                 and r.get("view") != "flat pattern"]
+        keys = related_keys((self.assembly or {}).get("annotations"), names) if names else []
+        self.tree.set_related(keys)
+        self.viewer.set_part_related(keys)
 
     def _update_selection_bar(self, refs: list[dict[str, Any]]) -> None:
         """'N selected · Bridge · Mate · Ask…' while something is selected; Bridge needs two or more
@@ -2960,8 +2985,7 @@ class MainWindow(QMainWindow):
             msg += f": {j['type']} — {j['why']}"
         asm = out.get("assembly") or {}
         if asm:
-            msg += (f" · {asm.get('dof')} DOF · "
-                    + ("nothing floating" if not asm.get("floating") else "floating: " + ", ".join(asm["floating"])))
+            msg += f" · {asm.get('dof')} DOF · {not_grounded_text(asm.get('floating') or [], asm.get('holds') or {})}"
         self.agent.add_entry("info", msg)
         self.statusBar().showMessage(msg, 12000)
 
@@ -3151,6 +3175,14 @@ class MainWindow(QMainWindow):
         self.maker_settings_dialog = dialog
         dialog.exec()
         self.makers_refresh()
+
+    def show_skill_settings(self) -> None:
+        from .skills_dialog import SkillSettingsDialog
+
+        dialog = SkillSettingsDialog(self)
+        self.skill_settings_dialog = dialog
+        dialog.exec()
+        self._apply_turn_options()  # a skill removed: agents load the rest from their next message
 
     def show_vendor_settings(self, vendor: str | None = None) -> None:
         from .vendor_settings import VendorSettingsDialog
@@ -3417,7 +3449,7 @@ class MainWindow(QMainWindow):
                  else f"Applied {report['applied']}")
         msg = (f"{where}: {report['part']} ({report.get('tag')}) · DFM {dfm.get('errors', 0)} error(s), "
                f"{dfm.get('warnings', 0)} warning(s) · {inter} interference · {c['dof']} DOF · "
-               f"{'nothing floating' if not c['floating'] else 'floating: ' + ', '.join(c['floating'])}")
+               f"{not_grounded_text(c['floating'], c.get('holds') or {})}")
         self.agent.add_entry("info", msg)
         self.statusBar().showMessage(msg, 15000)
 
@@ -3686,12 +3718,15 @@ class MainWindow(QMainWindow):
         self.agent.set_open_tasks([t for t in (self._task(tid) for tid in (tasks.open_ids if tasks else [])) if t])
 
     def _on_conversation(self, conv_id: str) -> None:
-        """The user opened a task's conversation: the viewport previews that task (while it is open)."""
+        """The user opened a task's conversation: the viewport previews that task (while it is open); the main
+        agent's: the viewport shows the project again."""
         tasks = self.controller.tasks
         if conv_id and tasks is not None:
             self._ensure_chat(conv_id)
             if tasks.is_open(conv_id) and self.controller.preview_id != conv_id:
                 self.controller.set_preview(conv_id)
+        elif not conv_id and self.controller.previewing:
+            self.controller.set_preview(None)
         self.act_markup.setEnabled(not self.session_for_current().busy)
         self._update_task_banner()
         self._update_shortcuts()
@@ -3775,21 +3810,12 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(10, 3, 10, 3)
         self.task_banner_label = QLabel("")
         self.task_banner_label.setObjectName("taskBannerLabel")
-        self.task_preview_button = QToolButton(objectName="taskPreviewToggle")
-        self.task_preview_button.clicked.connect(self._toggle_preview)
         self.task_review_button = QToolButton(text="Review", objectName="taskReview")
         self.task_review_button.clicked.connect(lambda: self.task_action("chat", (self._open_task() or {}).get("id", "")))
         layout.addWidget(self.task_banner_label, 1)
-        layout.addWidget(self.task_preview_button)
         layout.addWidget(self.task_review_button)
         bar.hide()
         return bar
-
-    def _toggle_preview(self) -> None:
-        if self.controller.previewing:
-            self.controller.set_preview(None)
-        elif (task := self._open_task()) is not None:
-            self.task_action("preview", task["id"])
 
     def _update_task_banner(self) -> None:
         task = self._open_task()
@@ -3808,7 +3834,6 @@ class MainWindow(QMainWindow):
         if others > 0:
             text += f" · {others} more open"
         self.task_banner_label.setText(text)
-        self.task_preview_button.setText("Show project" if previewing else f"Preview {task['id']}")
         self.task_banner.setProperty("previewing", previewing)
         self.task_banner.style().unpolish(self.task_banner)
         self.task_banner.style().polish(self.task_banner)
@@ -3850,6 +3875,8 @@ class MainWindow(QMainWindow):
             self._sync_variant_cards()
         if kind == "applied" and task.get("revisions") and task["revisions"][-1].get("makers"):
             self.makers_refresh()  # a maker the user approved: compare again with it
+        if kind == "applied" and task.get("revisions") and task["revisions"][-1].get("skills"):
+            self._apply_turn_options()  # the user's skills changed: agents load them from their next message
         self._refresh_tasks(select=task["id"])
         self._update_task_banner()
         if self.scratch is not None and self.scratch["owner"] == task["id"]:
@@ -3860,7 +3887,10 @@ class MainWindow(QMainWindow):
         msg = {"opened": f"{task['id']}: staging the agent's changes in a copy of the project",
                "proposed": f"{task['id']} is ready for your review",
                "applied": (f"Applied {task['id']} as one step (Ctrl+Z undoes it)" if task.get("step") or not
-                           (task.get("revisions") or [{}])[-1].get("makers") else
+                           ((task.get("revisions") or [{}])[-1].get("makers")
+                            or (task.get("revisions") or [{}])[-1].get("skills")) else
+                           f"Applied {task['id']}: your skills changed (Settings → Skills)" if
+                           (task.get("revisions") or [{}])[-1].get("skills") else
                            f"Applied {task['id']}: the manufacturer is saved for you (Settings → Manufacturers "
                            "removes it)"),
                "rejected": f"Rejected {task['id']}: the project did not change"}.get(kind)
@@ -3889,16 +3919,13 @@ class MainWindow(QMainWindow):
             self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…", on_done=self._on_task_approved)
         elif action == "reject":
             self.controller.run_async(tasks.reject, task_id, busy=f"Rejecting {task_id}…")
-        elif action == "preview":
-            self.controller.set_preview(task_id)
-            self.open_conversation(task_id)
         elif action == "show":
             self.tasks_dock.show()
             self.tasks_dock.raise_()
             self.tasks_panel.select(task_id)
         elif action == "chat":
             self.open_conversation(task_id)
-        elif action == "taskdiff":  # an open task's Scratchpad; a closed one's Changes
+        elif action == "taskdiff":  # an open task's Diff (what it stages); a closed one's Changes
             if tasks.is_open(task_id):
                 self.show_scratchpad(task_id)
             else:
@@ -4352,6 +4379,8 @@ class MainWindow(QMainWindow):
         self.diff_list.set_items(change_items(spec), views=views)
         self.diff_list.setVisible(bool(self.diff_list.rows))
         self.diff_bar.set_scratchpad(bool(state.get("scratch")), compare=True)
+        if state.get("scope") == "task" and state.get("task"):
+            self.agent.set_diff_shown(state["task"])  # the task's review bar: Hide diff
         self.diff_bar.set_title(title)
         self.diff_bar.set_mode(mode)
         self.diff_bar.set_whole_task(state.get("scope") == "task", additions_only=new_only)
@@ -4360,7 +4389,7 @@ class MainWindow(QMainWindow):
         self.viewer.clear_selection()
         self._apply_diff(fit=refit)
         if state.get("scratch"):
-            self.statusBar().showMessage("Scratchpad: Show me on a change or the agent's notes; Esc hides it", 6000)
+            self.statusBar().showMessage("Diff: Show me on a change or the agent's notes; Esc hides it", 6000)
         else:
             self.statusBar().showMessage("Review: Esc or Exit review returns to the model" if new_only else
                                          "Changes: Space flips before and after, Esc returns to the model", 6000)
@@ -4433,6 +4462,8 @@ class MainWindow(QMainWindow):
         self.diff = None
         self.diff_bar.hide()
         self.diff_list.hide()
+        if self.scratch is None:
+            self.agent.set_diff_shown(None)
         if core is not None:
             core.set_diff(None, redraw=False)
             if self._hidden_parts():
@@ -4453,7 +4484,7 @@ class MainWindow(QMainWindow):
             return
         if record is None and owner == SCRATCH_MAIN:
             self.hide_scratchpad()
-            self.statusBar().showMessage("The main agent's scratchpad was released", 8000)
+            self.statusBar().showMessage("The main agent's Show me's were released", 8000)
         else:
             self.refresh_scratchpad()
 
@@ -4473,15 +4504,15 @@ class MainWindow(QMainWindow):
         changed) with the rest of its staged model around them, or the project for the main agent's; the Show me's
         of both in the list beside the viewport. ``then`` runs once it is shown."""
         if not self.has_scratchpad(owner):
-            self.statusBar().showMessage("That task is closed: its scratchpad went with it" if owner != SCRATCH_MAIN
-                                         else "The main agent has no scratchpad", 6000)
+            self.statusBar().showMessage("That task is closed: its diff went with it" if owner != SCRATCH_MAIN
+                                         else "The main agent has no Show me's", 6000)
             return
         if self.scratch is None and self.diff is not None:
             self.exit_diff()
         self.end_show_me()
         scratch = {"owner": owner, "record": self.scratchpad_record(owner), "spec": None}
         self.scratch = scratch
-        self.agent.set_scratchpad_shown("" if owner == SCRATCH_MAIN else owner)
+        self.agent.set_diff_shown("" if owner == SCRATCH_MAIN else owner)
         if owner == SCRATCH_MAIN:
             self.controller.show_source("project")
             self._show_scratch(scratch, None, then)
@@ -4534,7 +4565,7 @@ class MainWindow(QMainWindow):
             return
         if self.diff is not None:
             self.exit_diff(keep_camera=True)
-        self.diff_bar.set_scratchpad(True, compare=False)
+        self.diff_bar.set_scratchpad(True, compare=False, main=owner == SCRATCH_MAIN)
         self.diff_bar.set_title(f"<b>{title}</b> · {who}" + ("" if owner == SCRATCH_MAIN else " · nothing staged yet"))
         self.diff_bar.set_versions([], None, None)
         self.diff_bar.show()
@@ -4550,7 +4581,7 @@ class MainWindow(QMainWindow):
             return
         self.scratch = None
         self.end_show_me()
-        self.agent.set_scratchpad_shown(None)
+        self.agent.set_diff_shown(None)
         if self.diff is not None:
             self.exit_diff()
         self.diff_bar.set_scratchpad(False)
@@ -4559,7 +4590,7 @@ class MainWindow(QMainWindow):
         self.controller.show_source(None)
 
     def _leave_bar(self) -> None:
-        """The bar's Hide scratchpad or Exit changes."""
+        """The bar's Hide diff or Exit changes, and the review bar's Hide diff."""
         if self.scratch is not None:
             self.hide_scratchpad()
         else:
@@ -4567,19 +4598,43 @@ class MainWindow(QMainWindow):
 
     def scratchpad_link(self, kind: str, target: str, owner: str | None = None) -> None:
         """A Show me link in an agent's conversation (``owner``'s; default: the shown scratchpad's):
-        ``gusset:view/<id>`` shows the scratchpad if it is not shown, then that Show me."""
+        ``gusset:view/<id>`` shows the scratchpad if it is not shown, then that Show me. A link in an older reply
+        finds its Show me too: one a later scratchpad dropped, on the scratchpad's model, or a released task's, on
+        the project; its faces and edges are found again on the model as it is now (``focus_view``)."""
         owner = owner or (self.scratch or {}).get("owner")
-        if not owner or not self.has_scratchpad(owner):
-            self.statusBar().showMessage("That scratchpad was released", 6000)
+        pads = self.controller.scratchpads
+        found = pads.find_view(owner, target) if owner and pads is not None and kind == "view" else None
+        if found is None:
+            self.statusBar().showMessage(f"No Show me {target!r} in this conversation", 6000)
             return
-        view = next((v for v in self.scratchpad_record(owner).get("views") or [] if v["id"] == target), None)
-        if kind != "view" or view is None:
-            self.statusBar().showMessage(f"The scratchpad has no Show me {target!r}", 6000)
+        view, _current = found
+        if self.has_scratchpad(owner):
+            if self.scratch is None or self.scratch["owner"] != owner:
+                self.show_scratchpad(owner, then=lambda: self.focus_view(view))
+            else:
+                self.focus_view(view)
             return
-        if self.scratch is None or self.scratch["owner"] != owner:
-            self.show_scratchpad(owner, then=lambda: self._list_picked(f"view:{target}"))
+        # its task was applied or rejected: the Show me on the project as it is now
+        if self.scratch is not None:
+            self.hide_scratchpad()
+        if self.diff is not None:
+            self.exit_diff()
+        if self.controller.preview_id is not None:
+            self.controller.set_preview(None)
+            QTimer.singleShot(0, lambda: self.focus_view(view))
         else:
-            self._list_picked(f"view:{target}")
+            self.focus_view(view)
+
+    def check_show_me_links(self) -> None:
+        """Check the shown conversation's Show me's against the model (off the UI thread): the pills of those whose
+        parts, faces or edges are gone turn gray (``AgentPanel.set_gone_links``)."""
+        pads = self.controller.scratchpads
+        conv = self.agent.current or ""
+        owner = conv or SCRATCH_MAIN
+        if pads is None or not pads.all_views(owner):
+            self.agent.set_gone_links(conv, {})
+            return
+        self.controller.run_quiet(pads.gone_links, owner, on_done=lambda gone: self.agent.set_gone_links(conv, gone))
 
     def _focus_part(self, part: str) -> None:
         """Show me one part of the shown changes: its first change in the list, else the part itself."""
@@ -4606,7 +4661,15 @@ class MainWindow(QMainWindow):
         """Show me one of the agent's points of interest: the camera glides there, everything it does not name turns
         see-through (a staged change keeps its colour), its faces and edges are drawn on top, and its notes and
         measured dimensions sit on the geometry."""
+        from ..scratchpad import refresh_view
+
         key = f"view:{view['id']}"
+        label = view.get("label") or view["id"]
+        view, gone = refresh_view(view, self.viewer.ensure_core().lookup)  # its faces found again after a rebuild
+        if gone:
+            self.statusBar().showMessage(f"{label}: no longer applies: {gone}", 8000)
+            self._link_check.start()  # its pill turns gray
+            return False
         if self.diff is not None and self.diff.get("focus") is not None:
             self.diff["focus"] = None
             self._apply_diff()

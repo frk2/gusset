@@ -23,10 +23,13 @@ Gusset is in development mode: pull requests should be fast. Per PR:
   (`gh workflow run`) or wait for `gh pr checks`; keep `[skip ci]` in the PR title and every commit.
 - No Windows or macOS builds, runs or tests of any kind: no `toastty-win-run`, no Tiger VM, no toastty-mini,
   no installers.
-- Every PR adds its line to `docs/platform-test-backlog.md` (number, title, what to try on Windows and macOS),
-  so the skipped platform testing can be done later. Leaving development mode means running those checks,
-  clearing the list, and restoring the `push` and `pull_request` triggers in `.github/workflows/ci.yml` and
-  `release.yml` (their comments say what).
+- Every PR adds its own file to the platform test backlog, `docs/platform-test-backlog/<PR number>.md`: first
+  line `# #<number> <title>`, then what to try on Windows and macOS (open the PR first to learn its number). Never
+  edit another PR's file or a shared list: one file per PR keeps PRs merged in a row from conflicting.
+  `python3 scripts/platform_backlog.py` prints the whole list (`--check` checks the entries; `pr_checks.py` runs it
+  when the branch adds one, and reminds you when it has none). Leaving development mode means running those
+  checks, deleting the entries, and restoring the `push` and `pull_request` triggers in `.github/workflows/ci.yml`
+  and `release.yml` (their comments say what).
 
 The rest of this file describes the full checks; where it says what a PR runs, development mode wins.
 
@@ -68,6 +71,10 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
   Add `--gpu` on a machine with a GPU and `--live` to run a real agent turn over the signed-in
   Claude Code subscription. See `.claude/skills/gusset-verify/SKILL.md`.
 - Linux without a display: `xvfb-run -a -s "-screen 0 1920x1080x24" uv run gusset-verify`.
+- Xvfb has no window manager, so nothing activates a shown window, and Qt runs a window's shortcuts only in the
+  active window. `tests/ui/helpers.py`'s `open_window` activates it (`activate`), so a probe's key press runs
+  the window's shortcuts as on a desktop: press the real key, never call its handler (`w._escape()`). Activate
+  again after another top-level window (a dialog) had the focus.
 - `uv run gusset-verify --only package --package` - the frozen build's smoke test and bundle check (Linux;
   builds dist/gusset with `uv sync --group package` when missing).
 - `uv run ruff check .` - lint.
@@ -104,6 +111,11 @@ src/gusset/
 scripts/stock_snapshot.py refreshes the test snapshots in tests/fixtures/stock/ from the makers (run by hand)
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
 scripts/pr_checks.py runs a PR's checks in development mode (lint, focused UI probes, the branch's tests)
+scripts/platform_backlog.py prints the Windows and macOS testing to do (docs/platform-test-backlog/, one file per PR)
+  skills.py         the user's own agent skills (<config>/skills, user:<name>, every project): validated, never a
+                    built-in's name (Gusset's skills take precedence), staged in a task and saved on Approve, the
+                    one --plugin-dir with Gusset's plugin and the user's (agent_plugin_dir); Settings → Skills is
+                    app/skills_dialog.py
   project.py        project folder format (and staging overlays), static part-header checks
   history.py        project history: undoable steps over several files, byte-for-byte
   versions.py       part versions: each part's BREP per change, linked to its history step (task or edit)
@@ -134,6 +146,7 @@ scripts/pr_checks.py runs a PR's checks in development mode (lint, focused UI pr
                     axes, planes and lines placed on the primary planes and left floating (references.py, pure math), the solver that places
                     them from their dimensions (refsolve.py, numpy), how a rigid joint is held (joins.py, data/joins.toml),
                     weld beads, a cosmetic mesh per welded joint (welds.py, kernel only, data/welds.toml),
+                    what holds a component in the tree's words, for the checks and status bar (holds.py),
                     file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
   topology.py       selection references (component, topology, index, geometry)
@@ -231,6 +244,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   are cached in the user's cache folder; an image from the network comes only through `catalog/images.py`'s
   `fetch` (the catalog's hosts, robots.txt, GussetBot, size-capped) and stays in memory; never for a vendor whose
   policy says `product_images = false` (McMaster: a placeholder).
+- The user's skills (`skills.py`) are theirs, in `<config>/skills`, never in Gusset or a project; the agent changes
+  one only in a task the user approves (`skill_save`, `skill_remove`). Gusset's built-in skills take precedence:
+  never load a user skill under a built-in's name, and keep the CLI at one `--plugin-dir` (`agent_plugin_dir`).
 - Bought parts come from the catalog. A catalog family and its dimensions live in `data/catalog.toml`
   (bd_warehouse sizes in the generated `catalog_index.json`), never in code; a new family needs a
   representative size in `tests/catalog/test_catalog.py`.
@@ -263,8 +279,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
 - Gusset has no manual edits: a UI button that changes a part or the assembly (Mate, Use on a bridge card,
   Keep pose, Lock down, Use <maker>, Edit value of a driving dimension, Rename or Delete of a datum) is a shortcut that sends the agent the exact
   call (`MainWindow.send_shortcut`, `compose_shortcut`), never a direct service call. Only Drop in, bought STEP
-  import, Undo/Redo, Revert to, settings and the Dimension tool's dimensions and constraints (add, driving or
-  variable, rename, remove: no geometry changes) act directly. Made STEP import goes to the agent (design.md, "UI
+  import, Undo/Redo, Revert to, settings, the Dimension tool's dimensions and constraints (add, driving or
+  variable, rename, remove: no geometry changes) and a Ctrl-drag of a component through its degrees of freedom
+  (`app/part_drag.py`: release writes its `at=`, `rotate=` or joint values) act directly. Made STEP import goes to the agent (design.md, "UI
   shortcuts", "Dimensions by hand").
 - A bridge variant builds in `.gusset/staging/` only and never changes a bought component. Bridge
   defaults (load, processes, screws) live in `data/bridge.toml`, material densities and moduli in

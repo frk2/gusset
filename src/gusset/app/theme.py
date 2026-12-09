@@ -36,6 +36,9 @@ class Theme:
     on_accent: str  # text on the accent
     accent_soft: str  # selected rows
     accent_tint: str  # chips, the Mate card, a selected card
+    related: str  # the bar of a model tree row that relates to the selected component (light blue; cyan
+    # leaning in the classic family, whose accent is blue)
+    related_tint: str  # and its fill
     brand: str  # the GUSSET word in the tool bar
     show: str  # Show me: its pill, the faces and edges it points at, in every theme family (never the accent)
     show_hover: str
@@ -164,6 +167,8 @@ CLASSIC = Theme(
     on_accent="#ffffff",
     accent_soft="#e6eefc",
     accent_tint="#eef3fd",
+    related="#38b2dc",
+    related_tint="#e2f5fb",
     brand="#1d1f24",
     show="#2f6fde",
     show_hover="#2a63c7",
@@ -210,6 +215,8 @@ UBUNTU = Theme(
     on_accent="#ffffff",
     accent_soft="#fbe2d7",
     accent_tint="#fdf1ec",
+    related="#5a9ef5",
+    related_tint="#e3effd",
     brand="#77216f",
     show="#2f6fde",
     show_hover="#2a63c7",
@@ -258,6 +265,8 @@ CLASSIC_DARK = Theme(
     on_accent="#ffffff",
     accent_soft="#223a60",
     accent_tint="#1d2b42",
+    related="#62cdee",
+    related_tint="#18394a",
     brand="#ecebe7",
     show="#3d85f0",
     show_hover="#5b9bff",
@@ -302,6 +311,8 @@ UBUNTU_DARK = Theme(
     on_accent="#ffffff",
     accent_soft="#5a2a18",
     accent_tint="#3b2720",
+    related="#7ab8ff",
+    related_tint="#2a4a6b",
     brand="#d7a6d0",
     show="#3d85f0",
     show_hover="#5b9bff",
@@ -380,6 +391,8 @@ WARN = CURRENT.warn
 ERROR = CURRENT.error
 ACCENT_HOVER = CURRENT.accent_hover
 ACCENT_TINT = CURRENT.accent_tint
+RELATED = CURRENT.related
+RELATED_TINT = CURRENT.related_tint
 NOTICE_BG = CURRENT.notice_bg
 NOTICE_BORDER = CURRENT.notice_border
 SHOW = CURRENT.show

@@ -10,7 +10,7 @@ ASSEMBLY = ("test_assembly_ui.py",)
 BRIDGE = ("test_bridge_ui.py",)
 CATALOG = ("test_catalog_ui.py",)
 DFM = ("test_dfm_panel.py",)
-DIFF = ("test_diff_ui.py",)
+DIFF = ("test_diff_ui.py", "test_diff_focus_ui.py")
 FIRST_RUN = ("test_first_run.py",)
 MAKERS = ("test_makers_ui.py",)
 MOCK = ("test_mock_ui.py",)
@@ -20,7 +20,7 @@ VENDOR = ("test_vendor_browser.py",)
 SCRATCHPAD = ("test_scratchpad_ui.py",)
 ANNOTATIONS = ("test_annotations_ui.py", "test_dimension_tool_ui.py", "test_reference_tool_ui.py",
                "test_empty_project_references.py", "test_constrain_pair_ui.py", "test_symmetric_ui.py",
-               "test_constrain_any_two_ui.py", "test_constraints_move_ui.py")
+               "test_constrain_any_two_ui.py", "test_constraints_move_ui.py", "test_related_ui.py")
 THREADS = ("test_threads_ui.py",)
 STATUS = ("test_status_ui.py",)
 LINE_CHAIN = ("test_line_chain_ui.py", "test_sketch_plane_ui.py", "test_sketch_on_face_ui.py")
@@ -30,6 +30,9 @@ WELD_DIFF = ("test_weld_diff_ui.py",)
 RENDER = ("test_render_view_screen.py",)
 VISIBILITY = ("test_visibility_ui.py",)
 BUSY_GEAR = ("test_busy_gear_ui.py",)
+PART_DRAG = ("test_part_drag_ui.py",)
+TREE_DOF = ("test_tree_dof_ui.py", "test_checks_dof_ui.py")  # the tree, the Checks panel and status bar
+SKILLS = ("test_skills_ui.py",)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -43,20 +46,21 @@ SOURCE_AREAS = (
                 "provenance.py", "data/__init__.py", "verify/")),
     (VIEWPORT + ANNOTATIONS, ("topology.py",)),
     (VIEWPORT + TASKS, ("service.py", "project.py", "history.py")),
-    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
+    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY + PART_DRAG, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
     (VIEWPORT + ASSEMBLY + THREADS + WELD_DIFF, ("app/cosmetics.py", "data/welds.toml")),
     (THREADS, ("threads.py",)),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
     (AGENT + FIRST_RUN + TASKS, ("app/agent_session.py", "agent/")),
     (AGENT + TASKS + BRIDGE + SCRATCHPAD, ("app/agent_panel.py",)),
-    (ASSEMBLY + BRIDGE + MOCK + DIFF + ANNOTATIONS, ("assembly/", "app/assembly_panels.py", "data/joins.toml")),
+    (ASSEMBLY + BRIDGE + MOCK + DIFF + ANNOTATIONS + PART_DRAG + TREE_DOF, ("assembly/", "app/assembly_panels.py", "data/joins.toml")),
     (BRIDGE + MOCK + ASSEMBLY + ANNOTATIONS, ("app/bridge_panels.py",)),  # the selection bar: pairs too
     (BRIDGE, ("bridge/", "data/bridge.toml", "data/mechanics.toml")),
     (CATALOG + PART_IMPORT + VENDOR, ("app/components_panel.py",)),
-    (CATALOG + THREADS, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
+    (CATALOG + THREADS + TREE_DOF, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
-    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY, ("app/panels.py",)),
+    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF, ("app/panels.py",)),
+    (PART_DRAG, ("app/part_drag.py",)),
     (VISIBILITY, ("app/visibility.py",)),
     (ANNOTATIONS + LINE_CHAIN + VISIBILITY, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py",
                                 "app/constrain.py", "app/line_chain.py", "data/annotations.toml")),
@@ -81,6 +85,7 @@ SOURCE_AREAS = (
     (STATUS, ("app/status_panel.py",)),
     (STATUS + BUSY_GEAR, ("activity.py",)),
     (BUSY_GEAR, ("app/busy_gear.py",)),
+    (SKILLS, ("skills.py", "app/skills_dialog.py")),
 )
 TEST_AREAS = {
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},

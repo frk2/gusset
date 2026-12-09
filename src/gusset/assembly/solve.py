@@ -31,6 +31,7 @@ from ..topology import edge_signature, face_signature
 from . import joins as joins_data
 from . import layout, pose
 from .frames import TOPABS, FrameError, find, make_frame, ref_frame, seat_frame, signature
+from .holds import hold_text
 from .interference import INTERFERENCE_MIN, PENDING, VOLUME_PRECISION, PairResults, PairStore, apart
 from .layout import joint_name, pose_name
 from .model import JOINT_TYPES, Assembly, Joint, Ref
@@ -392,17 +393,9 @@ def _solve_layout(asm: Assembly, sources: dict[str, _Src], joints: dict[str, dic
     ``annotations.solve_references``, with each floating root's ``centres`` (what it turns about). ``floating``: the
     floating components whose own pose moves (a lone one, or the root of a group joined to each other)."""
     from .annotations import solve_references, tolerances
+    from .drag import centres as centres_of
 
-    centres: dict[str, list[float]] = {}
-    for n in floating:
-        shape = sources[asm.instances[n].source].shape
-        if shape is not None:
-            box = _bbox(_located(shape, placements[n]))
-            if not box.IsVoid():
-                lo, hi = box.CornerMin(), box.CornerMax()
-                centres[n] = [(lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, (lo.Z() + hi.Z()) / 2]
-                continue
-        centres[n] = pose.trsf_frame(placements[n])["origin"]
+    centres = centres_of(asm, sources, placements, floating)
     lay = layout.Layout(joints, tree, placements, floating, centres)
     out = solve_references(asm, sources, placements, tolerances(), lay)
     out["centres"] = centres
@@ -627,6 +620,10 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                                          f"({lo:g}..{hi:g}{unit})", joint=jname, measured=v, limit=[lo, hi],
                                          unit=unit))
 
+    # what a Ctrl-drag starts from (drag.py): the components where the layout put them, and how each can move
+    asm.drag_state = {"sources": sources, "tree": tree, "placements": dict(placements), "floating": group_roots,
+                      "joints": {n: {**jd, "values": dict(jd["values"])} for n, jd in joints.items()}}
+
     # loop-closing joints: is the pose the tree gives consistent with them?
     for name in loops:
         jd = joints[name]
@@ -682,6 +679,37 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                 out += jd["dof"] - jd.get("held", 0)
         return out
 
+    def held_any(n: str) -> bool:
+        """Do dimensions or constraints hold any of what would move ``n`` (a joint above it, its root's pose)?"""
+        return any(component_free.get(w, 6) < 6 if w.startswith("@") else joints[w[1:]].get("held", 0) > 0
+                   for w in lay.movers(n))
+
+    def hold_of(n: str, free: int) -> dict[str, Any] | None:
+        """What holds a placed component, for its row in the model tree (decided with Faraz on 2026-12-09, Scratchpad
+        mockup "DOF on every held component's row"): ``floating`` (nothing), ``on_floating`` (joined to a floating
+        root), ``constrained`` (dimensions or constraints hold some of its freedom), ``joint`` (a joint with freedom
+        places it), ``on`` (rigid on a component that moves), ``full`` (constraints hold the last of its freedom);
+        None for the grounded and fixed ones and what rigid joints alone hold."""
+        if placed_by.get(n) in ("ground", "fixed"):
+            return None
+        if n in settled:
+            return {"kind": "full", "free": 0}
+        held = held_any(n)
+        if n in floating:
+            root = roots[n]
+            if n == root:
+                return {"kind": "constrained" if held else "floating", "free": free}
+            if not held_any(root):
+                return {"kind": "on_floating", "free": free, "on": root}
+        jd = joints.get(placed_by.get(n, ""))
+        if free == 0:
+            return {"kind": "full", "free": 0} if held else None
+        if held:
+            return {"kind": "constrained", "free": free}
+        if jd and jd["dof"]:
+            return {"kind": "joint", "free": free, "joint": jd["type"]}
+        return {"kind": "on", "free": free, "on": jd["parent"]} if jd else None
+
     settled: set[str] = set()  # floating, but its dimensions and constraints hold it (and its group) fully
     for n in floating:
         root = roots[n]
@@ -691,18 +719,23 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
             settled.add(n)
             if n == root:
                 placed_by[n] = "constraints"
-                msg = f"{n} is placed by its dimensions and constraints, not by a joint"
+                msg = f"{n} is fully constrained: its dimensions and constraints place it, not a joint"
             else:
-                msg = f"{n} hangs on {root}, which its dimensions and constraints place, not a joint"
+                msg = f"{n} is fully constrained: it hangs on {root}, which its dimensions and constraints place"
             findings.append(_finding("assembly.floating", "info", msg, refs=body))
             continue
-        if n == root:
-            held = (f"{6 - free} held by its dimensions and constraints, {free} free" if free < 6 else "6 free DOF")
+        # in the model tree's words (holds.py): "floating" only for what nothing holds
+        mark = hold_of(n, free) or {"kind": "floating", "free": free}
+        ground = f" to the grounded component {grounds[0]}" if grounds else ""
+        if mark["kind"] == "floating":
+            why = f"nothing holds it: no joint{ground}, dimension or constraint"
+        elif mark["kind"] == "on_floating":
+            why = f"joined to {root}, which nothing holds"
+        elif n == root:
+            why = f"its dimensions and constraints hold {6 - free} of its 6 DOF; no joint{ground}"
         else:
-            held = f"joined to {root}; {free} free DOF"
-        findings.append(_finding("assembly.floating", "warning",
-                                 f"{n} is floating: no joint connects it to the grounded component "
-                                 f"{grounds[0] if grounds else ''} ({held})".replace("  ", " "), refs=body))
+            why = f"joined to {root}, which no joint connects{ground}"
+        findings.append(_finding("assembly.floating", "warning", f"{n} is {hold_text(mark)}: {why}", refs=body))
 
     # ---------------------------------------------------------------- DOF
     # the grounded tree's; a floating group adds its root's pose and its own joints, reported apart
@@ -727,7 +760,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         msg += f"; dimensions and constraints hold {held}"
     if floating:
         extra = max(0, sum(floating_free.values()) - floating_loops)
-        msg += f"; {len(floating)} floating component(s) add {extra} more"
+        msg += f"; {len(floating)} component(s) with no joint to the grounded one add {extra} more"
     findings.append(_finding("assembly.dof", "info", msg, measured=total, unit="DOF",
                              refs=[]))
 
@@ -745,6 +778,9 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         e["floating"] = n in floating and n not in settled
         if n in placements:
             e["free"] = free_of(n)
+            mark = hold_of(n, e["free"])
+            if mark:
+                e["hold"] = mark
     for jd in joints.values():
         if jd.get("frame_a") and jd["a"]["instance"] in placements:
             la, _lb = pose.joint_parts(jd)

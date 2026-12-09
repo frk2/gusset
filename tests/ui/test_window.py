@@ -2,7 +2,7 @@
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QAction, QColor
+from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import QDockWidget, QLabel, QToolBar, QToolButton
 
 from gusset.app import look, theme
@@ -39,6 +39,49 @@ def test_a_cli_status_after_close_starts_no_agent(qtbot, plate_project, fake_cli
 
 
 @pytest.mark.pr_ui
+def test_window_shortcuts_run_from_real_key_presses(qtbot, plate_project, fake_cli):
+    """Keys pressed in the active window run its shortcuts, as on a desktop: Qt matches a shortcut only in the active
+    window, and open_window activates it (Xvfb has no window manager to). Each check counts the shortcut's own
+    signal, so a widget's key handler that does the same thing (the viewport's Esc clears the selection too) cannot
+    pass it."""
+    w = open_window(qtbot, plate_project, count=1)
+    assert w.isActiveWindow()
+    ctrl_shift = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+
+    # Ctrl+Shift+K, a window action with no menu: the Components panel
+    with qtbot.waitSignal(w.act_components.triggered, timeout=2000):
+        qtbot.keyClick(w, Qt.Key.Key_K, ctrl_shift)
+    qtbot.waitUntil(lambda: not w.components_dock.visibleRegion().isEmpty())
+
+    # Ctrl+Shift+W, a view bar button's: Cosmetics off and on (a button's shortcut clicks it as a click looks, so
+    # it toggles a moment later)
+    w.viewer.setFocus()
+    on = w.cosmetics_button.isChecked()
+    with qtbot.waitSignal(w.cosmetics_button.toggled, timeout=2000):
+        qtbot.keyClick(w.viewer, Qt.Key.Key_W, ctrl_shift)
+    assert w.cosmetics_button.isChecked() is not on
+    with qtbot.waitSignal(w.cosmetics_button.toggled, timeout=2000):
+        qtbot.keyClick(w.viewer, Qt.Key.Key_W, ctrl_shift)
+    assert w.cosmetics_button.isChecked() is on
+
+    # D, a toolbar action's single key, in the viewport: the Dimension tool on and off
+    with qtbot.waitSignal(w.act_dimension.triggered, timeout=2000):
+        qtbot.keyClick(w.viewer, Qt.Key.Key_D)
+    assert w.act_dimension.isChecked() and w.viewer.core.dimension_mode
+    qtbot.keyClick(w.viewer, Qt.Key.Key_D)
+    assert not w.act_dimension.isChecked() and not w.viewer.core.dimension_mode
+
+    # Esc, the viewport's shortcut (window._escape): it clears the selection
+    escape = [s for s in w.findChildren(QShortcut) if s.key() == QKeySequence(Qt.Key.Key_Escape)]
+    assert len(escape) == 1
+    w.viewer.select_body("plate")
+    qtbot.waitUntil(lambda: bool(w.controller.selection), timeout=5000)
+    with qtbot.waitSignal(escape[0].activated, timeout=2000):
+        qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: not w.controller.selection, timeout=5000)
+
+
+@pytest.mark.pr_ui
 def test_a_click_on_empty_space_clears_a_pick_without_resizing_the_viewport(qtbot, plate_project, fake_cli,
                                                                             monkeypatch):
     """The selection row keeps its height with nothing selected (a hint in the bar's place): showing and hiding it
@@ -56,6 +99,7 @@ def test_a_click_on_empty_space_clears_a_pick_without_resizing_the_viewport(qtbo
     makers = w.makers_panel.minimumSizeHint().height()
     resizes = Resizes()
     w.viewer.installEventFilter(resizes)
+    w.viewer.setFocus()  # as the click that picks does (the window is active: a focus change repaints the viewport)
     w.viewer.select_body("plate")  # the session's first pick
     assert w.selection_bar.isVisible() and not w.selection_hint.isVisible()
     qtbot.wait(300)  # the pick's panels settle

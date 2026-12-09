@@ -57,11 +57,11 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     assert w.items["bracket"]["metrics"]["volume"] < vol
     # the card in the chat and the row in Tasks
     qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent), timeout=5000)
-    buttons = review_buttons(w.agent)
-    # Approve and Diff are on the review bar pinned over the conversation; the card keeps Reject and Preview
-    assert [b.text() for b in review_buttons(w.agent.review_bar).values()] == ["Approve", "Scratchpad"]
-    assert [b.text() for b in sorted(review_buttons(w.agent.transcript).values(), key=lambda b: (b.y(), b.x()))] == [
-        "Reject", "Preview"]
+    # Approve, Reject and Diff are on the review bar pinned over the conversation; the card has no buttons and there
+    # is no Preview (the banner has no toggle either)
+    assert [b.text() for b in review_buttons(w.agent.review_bar).values()] == ["Approve", "Reject", "Diff"]
+    assert not review_buttons(w.agent.transcript)
+    assert not hasattr(w, "task_preview_button")
     assert "Proposed · rev 1" in w.agent.review_status.text()
     # previewing T-1 shows its conversation, the brief task card at the top
     assert w.agent.current == "T-1" and "Started T-1" in w.agent.transcript_text("")
@@ -71,9 +71,11 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     assert rev["images"]["bracket"]["after"] in w.agent.transcript.document().toHtml()
     assert w.tasks_panel.list.count() == 1 and "Proposed" in w.tasks_panel.row_text(0)
     capture_window(w, w.viewer, evidence_dir / "task-proposed.png")
-    w.controller.set_preview(False)
-    qtbot.mouseClick(buttons["preview"], Qt.MouseButton.LeftButton)
-    assert w.controller.previewing
+    # ‹ Main agent shows the project again; opening T-1's conversation previews it again
+    qtbot.mouseClick(w.agent.back, Qt.MouseButton.LeftButton)
+    assert w.agent.current == "" and not w.controller.previewing and "T-1</b> is open" in w.task_banner_label.text()
+    w.open_conversation("T-1")
+    assert w.controller.previewing and w.controller.preview_id == "T-1"
     w.tasks_dock.raise_()
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "task-tab.png")

@@ -60,11 +60,13 @@ from . import look, motion
 from .diff_callouts import DiffCallouts
 from .scene import BODY_COLORS, SceneItem, arrange, tag_group
 from .theme import (
+    ACCENT,
     CURRENT,
     HOVER_LIFT,
     HOVER_WIDTH,
     LINE_HOVER,
     LINE_PICK,
+    MUTE,
     PICK_LIFT,
     PICK_WIDTH,
     lift,
@@ -129,6 +131,7 @@ DIFF = CURRENT.diff  # a part diff: added and removed material, unexplained pins
 DIFF_MODES = ("overlay", "side", "before", "after")
 DIFF_CONTEXT = (0.70, 0.70, 0.70)
 SHOW_ME_FADE = 0.86  # how see-through Show me leaves the parts it is not about  # the rest of the assembly around a part diff
+FOCUS_AROUND = 0.5  # one change of a diff shown alone: how see-through the parts around it are (never hidden)
 DIFF_GAP = 0.25  # side by side: the gap between before and after, as a share of the part's width
 GLYPH_COLORS = {
     "rigid": (0.42, 0.41, 0.38),
@@ -416,6 +419,8 @@ class ViewerCore:
         self.ghosts: list[AIS_Shape] = []  # a bridge variant's preview (not pickable)
         self.ghost_spec: dict[str, Any] | None = None
         self._ghost_shapes: dict[str, Any] = {}
+        self.drag_marks: list[AIS_Shape] = []  # a Ctrl-drag: the ghost where it started, the band (``set_drag``)
+        self.drag_ghost: AIS_Shape | None = None
         self.diff_callouts = DiffCallouts(self.viewer.StructureManager())
         from .markup import MarkupOverlay
 
@@ -655,6 +660,9 @@ class ViewerCore:
         shown = [focus] if focus is not None else items
         material = {i for it in shown for i in it["bodies"]} if bubbles else None
         tints = self._diff_tints(shown, joined=focus is not None) if bubbles else {}
+        # one change shown alone: the parts around it a little see-through, so what they hide (a shaft in its
+        # bearing, a pocket inside a part) shows through them; the parts the change is about stay solid
+        around = FOCUS_AROUND if focus is not None else 0.0
         for name, ais in self.ais.items():
             self.context.Deactivate(ais)
             item = self.items[name]
@@ -670,7 +678,7 @@ class ViewerCore:
                     if ais.HasColor():
                         ais.UnsetColor()
                     ais.SetMaterial(self._context_material())  # one plain see-through grey: a dark metal stays faint
-                    self.context.SetTransparency(ais, context, False)
+                    self.context.SetTransparency(ais, max(context, around), False)
         for ais in self.overlays + list(self.glyphs.values()):
             self.context.Erase(ais, False)
         self._draw_annotations()  # a diff shows the change, not the datums and dimensions (but for the tools)
@@ -687,7 +695,9 @@ class ViewerCore:
             where = self._diff_body(b, trsf, mode, box, outline=task and not additions and not bubbles,
                                     identify=task and additions and not bubbles, captions=captions, slot=slot,
                                     material=material is None or i in material,
-                                    tint=tints.get(b.get("instance") or slot or ""), pins=not bubbles)
+                                    tint=tints.get(b.get("instance") or slot or ""), pins=not bubbles,
+                                    dim=0.0 if material is None or i in material
+                                    or tints.get(b.get("instance") or slot or "") else around)
             self._diff_placed.append(where)
         if task:
             self._diff_weld_placements(spec, mode)
@@ -877,11 +887,11 @@ class ViewerCore:
 
     def _diff_body(self, spec: dict[str, Any], trsf, mode: str, box, *, outline: bool, identify: bool,
                    captions: bool, slot: str | None = None, material: bool = True, tint: str | None = None,
-                   pins: bool = True):
+                   pins: bool = True, dim: float = 0.0):
         """Draw one part's diff at ``trsf`` (``set_diff``) and add what it shows to ``box``; returns where its
         pins are (``trsf``, or the before copy's place in Before). The build shown takes the place of the scene
         instance ``slot``; ``material``: show its added and removed material; ``tint``: the build in a change's
-        colour."""
+        colour; ``dim``: how see-through the build is (a part around the change shown alone)."""
         from OCP.BRepBndLib import BRepBndLib
         from OCP.gp import gp_Trsf, gp_Vec
         from OCP.TopLoc import TopLoc_Location
@@ -922,6 +932,8 @@ class ViewerCore:
                 self.context.Deactivate(ais)  # not in the model: pickable only while marks are picked (pick_refs)
                 self.diff_ais.append(ais)
                 self.diff_owner[id(ais)] = owner
+            if dim:
+                self.context.SetTransparency(ais, dim, False)
             self.diff_bodies.append((ais, shapes[key], where, key, part, kind))
 
         def change(key: str, where, transparency: float) -> None:
@@ -1215,6 +1227,61 @@ class ViewerCore:
         if redraw:
             self.redraw()
 
+    # ------------------------------------------------------------- Ctrl-drag
+    def component_at(self, x: int, y: int) -> tuple[str, list[float]] | None:
+        """The component under the pixel (x, y) and the point of it there (world): what a Ctrl-drag grabs. None over
+        nothing, in a diff, or on a flat (unplaced) part."""
+        if self.diff_spec is not None:
+            return None
+        refs = self.pick_refs([(x, y)], limit=1)
+        if not refs or not refs[0].get("point"):
+            return None
+        name = refs[0].get("component")
+        item = self.items.get(name)
+        if item is None or item.placement is None or item.flat:
+            return None
+        return name, list(refs[0]["point"])
+
+    def set_drag(self, instance: str | None, start: Any = None, grab: list[float] | None = None,
+                 cursor: list[float] | None = None) -> None:
+        """Draw a Ctrl-drag (decided with Faraz on 2026-12-08, Q2 A of "Component DOF and Ctrl-drag"): the dragged
+        component's ghost where it started (``start``, its placement then) and a band from the grabbed point to the
+        cursor, the pull. ``instance`` None clears it."""
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+        from OCP.gp import gp_Pnt
+
+        if instance is None:
+            for ais in self.drag_marks:
+                self.context.Remove(ais, False)
+            self.drag_marks = []
+            self.drag_ghost = None
+            return
+        item = self.items.get(instance)
+        if item is None:
+            return
+        if self.drag_ghost is None and start is not None:
+            ghost = AIS_Shape(item.shape)
+            ghost.SetLocalTransformation(start)
+            ghost.SetColor(_hex_color(MUTE))
+            ghost.SetTransparency(0.8)
+            ghost.Attributes().SetFaceBoundaryDraw(True)
+            ghost.Attributes().SetFaceBoundaryAspect(Prs3d_LineAspect(_hex_color(MUTE), Aspect_TOL_DASH, 1.0))
+            self.context.Display(ghost, AIS_DisplayMode.AIS_Shaded.value, -1, False)
+            self.drag_ghost = ghost
+            self.drag_marks.append(ghost)
+        for ais in self.drag_marks[1 if self.drag_ghost is not None else 0:]:
+            self.context.Remove(ais, False)
+        self.drag_marks = self.drag_marks[:1] if self.drag_ghost is not None else []
+        if grab is not None and cursor is not None and math.dist(grab, cursor) > 1e-6:
+            band = AIS_Shape(BRepBuilderAPI_MakeEdge(gp_Pnt(*grab), gp_Pnt(*cursor)).Edge())
+            band.SetColor(_hex_color(ACCENT))
+            band.SetWidth(2.0)
+            band.Attributes().SetLineAspect(Prs3d_LineAspect(_hex_color(ACCENT), Aspect_TOL_DASH, 2.0))
+            band.Attributes().SetWireAspect(Prs3d_LineAspect(_hex_color(ACCENT), Aspect_TOL_DASH, 2.0))
+            band.SetZLayer(Graphic3d_ZLayerId_Topmost)
+            self.context.Display(band, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
+            self.drag_marks.append(band)
+
     def set_joints(self, joints: list[dict[str, Any]]) -> None:
         """Joints whose axes and frames are drawn as glyphs (the kernel's solved joints)."""
         self.joints = list(joints)
@@ -1367,6 +1434,13 @@ class ViewerCore:
         for k in set(old) ^ set(keys):
             if k.startswith("joint:"):
                 self._style_glyph(k.split(":", 1)[1])
+
+    def set_part_related(self, keys: list[str]) -> None:
+        """Light what relates to the selected component (``annotations.related_keys``; none: the empty list), one step
+        stronger, as under the cursor. Drawn again only when it changes."""
+        if self.annotations.set_part_related(keys):
+            self._draw_annotations()
+            self.redraw()
 
     def pairs_with(self, key: str) -> bool:
         """Whether a plain click on ``key`` adds it to the selection as the second of a pair to constrain: it is
@@ -2512,6 +2586,12 @@ class OCCViewerWidget(QWidget):
     # a click on a datum, reference, dimension, constraint or joint glyph (its key), or elsewhere after one (None)
     annotationClicked = Signal(object)
     annotationDeleteRequested = Signal(str)  # Delete with a dimension, constraint or reference selected: its key
+    # Ctrl-drag of a component (decided with Faraz on 2026-12-08, "Component DOF and Ctrl-drag"): the press grabs a
+    # point of it, each move is the cursor's line of sight (a point on it, its direction), release keeps, Esc cancels
+    componentDragStarted = Signal(str, list)  # the component and the grabbed point (world)
+    componentDragged = Signal(list, list)
+    componentDropped = Signal()
+    componentDragCancelled = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -2540,6 +2620,8 @@ class OCCViewerWidget(QWidget):
         self._button = Qt.MouseButton.NoButton
         self._dragging = False
         self._moving: tuple[str, str] | None = None  # a dimension being dragged: ("draft" or "dimension", its name)
+        self._part: tuple[str, list[float]] | None = None  # a Ctrl-press on a component: it and the point grabbed
+        self.part_drag = True  # whether a Ctrl-drag moves a component (the window turns it off while it cannot)
         self._glide: QVariantAnimation | None = None
         # the last datum, reference, dimension or constraint selected (Delete deletes it), or None
         self.selected_annotation: str | None = None
@@ -2771,6 +2853,10 @@ class OCCViewerWidget(QWidget):
             self.core.select_body(name, add=add)
             self._sync_marks()
             self.selectionChanged.emit(self.core.selection())
+
+    def set_part_related(self, keys: list[str]) -> None:
+        if self.core is not None:
+            self.core.set_part_related(keys)
 
     def select_mark(self, key: str, toggle: bool = False) -> None:
         """Select a datum, reference, dimension, constraint or joint (its key), as a click on it does: drawn in the
@@ -3071,6 +3157,11 @@ class OCCViewerWidget(QWidget):
         self.sceneClicked.emit()
 
     # ------------------------------------------------------------------ mouse
+    def line_of_sight(self, x: int, y: int) -> tuple[list[float], list[float]]:
+        """The line of sight through the physical pixel (x, y): a point on it and its direction (into the scene)."""
+        px, py, pz, vx, vy, vz = self.core.view.ConvertWithProj(int(x), int(y))
+        return [px, py, pz], [vx, vy, vz]
+
     def _px(self, pos) -> tuple[int, int]:
         r = self.devicePixelRatioF()
         return int(pos.x() * r), int(pos.y() * r)
@@ -3089,6 +3180,12 @@ class OCCViewerWidget(QWidget):
         self._button = event.button()
         self._dragging = False
         self._moving = self._grab(*self._px(self._press)) if event.button() == Qt.MouseButton.LeftButton else None
+        self._part = None
+        core = self.core
+        if (self.part_drag and self._moving is None and event.button() == Qt.MouseButton.LeftButton
+                and event.modifiers() & Qt.KeyboardModifier.ControlModifier and not core.dimension_mode
+                and not core.reftool.kind):
+            self._part = core.component_at(*self._px(self._press))
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self.core is None:
@@ -3105,6 +3202,10 @@ class OCCViewerWidget(QWidget):
             return
         if not self._dragging and (pos - self._press).manhattanLength() > CLICK_SLOP:
             self._dragging = True
+            if self._part is not None:  # a Ctrl-drag pulls the component, not the camera
+                self.componentDragStarted.emit(*self._part)
+                self.componentDragged.emit(*self.line_of_sight(x, y))
+                return
             if self._moving is not None:  # a dimension's tag (or the draft) is dragged, not the camera
                 self._move_dimension(x, y)
                 return
@@ -3113,7 +3214,10 @@ class OCCViewerWidget(QWidget):
                 self.core.view.StartRotation(px, py)
             self._last = (px, py)
         if self._dragging:
-            if self._moving is not None:
+            if self._part is not None:
+                if self._part[0]:  # not after Esc
+                    self.componentDragged.emit(*self.line_of_sight(x, y))
+            elif self._moving is not None:
                 self._move_dimension(x, y)
             elif self._button == Qt.MouseButton.LeftButton and not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
                 self.core.move_camera(self.core.view.Rotation, x, y)
@@ -3128,6 +3232,12 @@ class OCCViewerWidget(QWidget):
         if self._marking:
             self._marking = False
             self._stroke("end", *self._px(event.position()))
+            return
+        if self._dragging and self._part is not None:
+            kept, self._part = bool(self._part[0]), None
+            self._press, self._dragging, self._button = None, False, Qt.MouseButton.NoButton
+            if kept:
+                self.componentDropped.emit()
             return
         if self._dragging and self._moving is not None:
             self._drop_dimension()
@@ -3294,6 +3404,9 @@ class OCCViewerWidget(QWidget):
             self.referenceCancelled.emit()
         elif event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.selected_annotation:
             self.annotationDeleteRequested.emit(self.selected_annotation)
+        elif event.key() == Qt.Key.Key_Escape and self._part is not None and self._part[0] and self._dragging:
+            self._part = ("", [])  # the rest of the drag moves nothing, and the release is not a click
+            self.componentDragCancelled.emit()
         elif event.key() == Qt.Key.Key_Escape and self.core and self.core.dimension_mode:
             self.core.snapper.clear()
             self.core.redraw()

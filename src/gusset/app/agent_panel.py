@@ -378,8 +378,8 @@ class AgentPanel(QWidget):
     turnOptionsChanged = Signal(str, str)  # model, effort (empty means Claude's default)
     taskAction = Signal(str, str)  # a task card's action and task id
     conversationChanged = Signal(str)  # the conversation shown: "" (the dispatcher) or a task id
-    scratchpadRequested = Signal(str)  # Show scratchpad: "" (the main agent's) or a task id
-    scratchpadHideRequested = Signal()
+    scratchpadRequested = Signal(str)  # a "Show ›" link on an agent's card: "" (the main agent's) or a task id
+    diffHideRequested = Signal()  # the review bar's Hide diff
     scratchpadLinkClicked = Signal(str, str, str)  # conversation, kind (view), target: gusset:view/<target>
 
     def __init__(self, parent: QWidget | None = None):
@@ -417,35 +417,33 @@ class AgentPanel(QWidget):
         self.back.clicked.connect(lambda: self.show_conversation(DISPATCHER))
         self.crumb = QLabel("", objectName="agentCrumb")
         self.crumb.setTextFormat(Qt.TextFormat.RichText)
-        self.scratchpads: set[str] = set()  # the conversations that have a scratchpad ("" the main agent's)
-        self.scratch_shown: str | None = None  # the conversation whose scratchpad is showing
-        self.scratch_button = QToolButton(text="▣ Show scratchpad", objectName="scratchpadButton")
-        self.scratch_button.setToolTip("This conversation's scratchpad: what its agent staged, coloured as a diff, "
-                                       "and its Show me's")
-        self.scratch_button.clicked.connect(lambda: self.scratchpadHideRequested.emit()
-                                            if self.scratch_shown == self.current
-                                            else self.scratchpadRequested.emit(self.current))
-        self.scratch_button.hide()
+        self.scratchpads: set[str] = set()  # the conversations whose agent wrote its Show me's ("" the main agent's)
+        self.diff_shown: str | None = None  # the conversation whose diff (or the main agent's Show me's) is showing
+        # each conversation's Show me's that no longer apply to the model (id: why): their pills are gray
+        self.gone_links: dict[str, dict[str, str]] = {}
         crumb = QHBoxLayout()
         crumb.addWidget(self.back)
         crumb.addWidget(self.crumb, 1)
-        crumb.addWidget(self.scratch_button)
 
-        # A task conversation's review bar: Approve and Diff stay in reach however far the conversation scrolls
+        # A task conversation's review bar: Approve, Reject and Diff stay in reach however far the conversation
+        # scrolls; Diff shows the task's diff in the viewport and, while it shows, reads Hide diff
         self.review_bar = QFrame(objectName="taskReviewBar")
         bar = QHBoxLayout(self.review_bar)
         bar.setContentsMargins(6, 4, 6, 4)
         bar.setSpacing(6)
         self.review_bar_buttons: dict[str, QPushButton] = {}
-        for action, label in (("approve", "Approve"), ("taskdiff", "Scratchpad")):
+        tips = {"approve": "Apply the task to the project as one undoable step",
+                "reject": "Close the task: the project does not change",
+                "taskdiff": "Every change the task stages, as a diff in the viewport (Esc hides it)"}
+        for action, label in (("approve", "Approve"), ("reject", "Reject"), ("taskdiff", "Diff")):
             button = QPushButton(label, objectName="taskReviewButton")
             button.setProperty("primary", action == "approve")
             button.setProperty("action", action)
-            button.setToolTip("Apply the task to the project as one undoable step" if action == "approve"
-                              else "The task's scratchpad: every change it stages, in the viewport")
-            button.clicked.connect(lambda _=False, a=action: self.current and self.taskAction.emit(a, self.current))
+            button.setToolTip(tips[action])
+            button.clicked.connect(lambda _=False, a=action: self._review_bar_clicked(a))
             bar.addWidget(button)
             self.review_bar_buttons[action] = button
+        self.review_bar_buttons["taskdiff"].setCheckable(True)
         self.review_status = QLabel("", objectName="taskReviewStatus")
         self.review_status.setTextFormat(Qt.TextFormat.RichText)
         bar.addStretch(1)
@@ -580,26 +578,42 @@ class AgentPanel(QWidget):
             c.streaming_index = None
             if conv_id == self.current:
                 self._render_timer.start()
-        self.set_scratchpad_shown(self.scratch_shown if shown is None else shown)
+        if shown is not None:
+            self.set_diff_shown(shown)
+
+    def set_gone_links(self, conv_id: str, gone: dict[str, str]) -> None:
+        """The Show me's of a conversation that no longer apply to the model (the window checks them after each
+        change): their pills turn gray, and back to blue when they apply again."""
+        if self.gone_links.get(conv_id, {}) == gone:
+            return
+        self.gone_links[conv_id] = dict(gone)
+        if conv_id == self.current:
+            self._render_timer.start()
 
     def has_scratchpad(self, conv_id: str) -> bool:
-        """Every open task's conversation has its scratchpad (what it staged); the main agent's once it writes one."""
+        """Every open task's conversation has its diff (what it staged); the main agent's once it writes Show me's."""
         from ..tasks import OPEN
 
         task = self.tasks.get(conv_id) if conv_id else None
         return conv_id in self.scratchpads or (task is not None and task.get("status") in OPEN)
 
-    def set_scratchpad_shown(self, conv_id: str | None) -> None:
-        """Whose scratchpad the centre shows (None: none): the button toggles it."""
-        self.scratch_shown = conv_id
-        here = self.has_scratchpad(self.current)
-        self.scratch_button.setVisible(here)
-        self.scratch_button.setText("▣ Hide scratchpad" if here and conv_id == self.current else "▣ Show scratchpad")
+    def set_diff_shown(self, conv_id: str | None) -> None:
+        """Whose diff the viewport shows (a task id, "" the main agent's Show me's, None: none): the review bar's
+        Diff reads Hide diff on that task's conversation."""
+        self.diff_shown = conv_id
+        self._update_review_bar()
+
+    def _review_bar_clicked(self, action: str) -> None:
+        if not self.current:
+            return
+        if action == "taskdiff" and self.diff_shown == self.current:
+            self.diffHideRequested.emit()
+        else:
+            self.taskAction.emit(action, self.current)
+        self._update_review_bar()  # a click toggles a checkable button: the window's answer sets it
 
     def _update_header(self) -> None:
         task = self.tasks.get(self.current) if self.current else None
-        if hasattr(self, "scratch_button"):
-            self.set_scratchpad_shown(self.scratch_shown)
         self.back.setVisible(bool(self.current))
         self.new_chat.setVisible(not self.current)
         if self.current:
@@ -650,16 +664,22 @@ class AgentPanel(QWidget):
                 f'margin-bottom:6px">' + "".join(rows) + "</table>")
 
     def _update_review_bar(self) -> None:
-        """The pinned review bar shows the task card's Approve and Diff (when the card would offer them) and the
-        task's status; the dispatcher's conversation, and a task with neither, has no bar."""
+        """The pinned review bar shows the task's Approve, Reject and Diff (when it offers them; Diff reads Hide diff
+        while the task's diff shows) and the task's status; the dispatcher's conversation, and a task with none of
+        them, has no bar."""
         from .task_report import STATUS_COLOR, review_actions, status_label
 
         task = self.tasks.get(self.current) if self.current else None
         busy = self.convs[self.current].busy if task else False
         actions = dict(review_actions(task, busy)) if task else {}
+        shown = bool(self.current) and self.diff_shown == self.current
         for action, button in self.review_bar_buttons.items():
             if action in actions:
-                button.setText(actions[action])
+                label = actions[action]
+                if action == "taskdiff":
+                    label = "Hide " + label.removeprefix("View ").lower() if shown else label
+                    button.setChecked(shown)
+                button.setText(label)
             button.setVisible(action in actions)
         if task:
             state, color = ("agent working", OK) if busy else (status_label(task),
@@ -952,7 +972,8 @@ class AgentPanel(QWidget):
                     f"{who}{chips}{html.escape(text).replace(chr(10), '<br>')}</td></tr></table>"
                 )
             elif role == "assistant":
-                words = pill_links(markdown_html(text, width, fm.horizontalAdvance))  # its Show me links: pills
+                words = pill_links(markdown_html(text, width, fm.horizontalAdvance),  # its Show me links: pills
+                                   gone=self.gone_links.get(self.current))
                 parts.append(f'<div style="margin-top:6px">{words}</div>')
             elif role == "tool":
                 if tools := groups.get(e["tool_link"]):
@@ -1028,17 +1049,21 @@ class AgentPanel(QWidget):
         )
 
     def _scratchpad_html(self, e: dict[str, Any]) -> str:
-        """The card the agent's latest scratchpad leaves in its conversation: Show scratchpad and its Show me's."""
-        if not self.has_scratchpad(self.current):
-            return (f'<div style="color:{MUTE}; font-size:11px; margin-top:6px">▣ Scratchpad: '
-                    f'{html.escape(e.get("title") or "")} (released)</div>')
-        views = " ".join(pill_html(f"gusset:view/{v['id']}", v["label"]) for v in e.get("views") or [])
+        """The card the agent's latest scratchpad leaves in its conversation: a task's "Diff updated" with Show diff,
+        the main agent's "Show me's updated" with Show, and its Show me's (gray when they no longer apply)."""
+        what, show = ("Diff", "Show diff ›") if self.current else ("Show me's", "Show ›")
+        gone = self.gone_links.get(self.current) or {}
+        views = " ".join(pill_html(f"gusset:view/{v['id']}", v["label"], gone=gone.get(v["id"]))
+                         for v in e.get("views") or [])
         views = f'<br>{views}' if views else ""
+        if not self.has_scratchpad(self.current):  # its Show me's still show on the project, or are gray
+            return (f'<div style="color:{MUTE}; font-size:11px; margin-top:6px">▣ {what}: '
+                    f'{html.escape(e.get("title") or "")} (released){views}</div>')
         return (f'<table width="100%" cellpadding="7" style="background:{SURFACE_ALT}; border:1px solid {BORDER};'
-                f' margin-top:8px"><tr><td><b>▣ Scratchpad updated</b><br>'
+                f' margin-top:8px"><tr><td><b>▣ {what} updated</b><br>'
                 f'<span style="color:{MUTE}">{html.escape(e.get("title") or "")}</span><br>'
                 f'<a href="gusset-scratchpad:{html.escape(self.current)}" style="color:{ACCENT}; font-weight:600; '
-                f'text-decoration:none">Show scratchpad ›</a>{views}</td></tr></table>')
+                f'text-decoration:none">{show}</a>{views}</td></tr></table>')
 
     def _card_html(self, e: dict[str, Any], width: int) -> str:
         from .task_report import part_card_html, position_card_html, ready_card_html

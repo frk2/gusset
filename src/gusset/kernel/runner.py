@@ -22,6 +22,8 @@ REBUILD_FILE = "rebuild.py"  # a STEP component's rebuild, next to its model.ste
 # The last successful build of each source, per project: (item, TopoDS shape, named frames).
 # The assembly solves against these, so rebuilding one part does not rebuild the others.
 _BUILT: dict[str, dict[str, tuple[dict[str, Any], Any, dict[str, Any]]]] = {}
+_SOLVED: dict[str, Any] = {}  # each project's last solved assembly (its ``drag_state``)
+_DRAG: dict[str, Any] = {}  # the drag in progress: "drag" (assembly.drag.Drag)
 
 
 def _remember(project: Project, item: dict[str, Any], shape, frames: dict[str, Any] | None) -> None:
@@ -528,6 +530,7 @@ def _build_assembly(project: Project, *, motion: bool = True,
                     known_only=known_only)
         out["path"] = str(path)
         if out.get("ok"):
+            _SOLVED[project.cache_key] = asm  # what a Ctrl-drag starts from (drag_start)
             events.phase("weld beads and cosmetics")
         out["cosmetics"] = _cosmetics(out, asm, sources, project) if out.get("ok") else []
     except Exception as exc:  # the file can raise anything; report it like a part error
@@ -602,9 +605,47 @@ def build_project(root: str, parts: list[str] | None = None, components: bool | 
     }
 
 
+def drag_start(root: str, instance: str, grab: list[float]) -> dict[str, Any]:
+    """Start a Ctrl-drag of ``instance`` at ``grab`` (a world point on it) from the project's last solve (solved now
+    when there is none): its degrees of freedom left, or a DragError."""
+    from ..assembly.drag import Drag, DragError
+
+    project = load_project(root)
+    asm = _SOLVED.get(project.cache_key)
+    if asm is None:
+        _prepare(project)
+        out = build_assembly(project, motion=False, known_only=True)
+        if not out or not out.get("ok"):
+            raise DragError((out or {}).get("error") or "the project has no assembly")
+        asm = _SOLVED.get(project.cache_key)
+    _DRAG.clear()
+    drag = Drag(asm, instance, grab)
+    _DRAG["drag"] = drag
+    return drag.result()
+
+
+def drag_move(origin: list[float], direction: list[float]) -> dict[str, Any]:
+    """The cursor's line of sight now: the dragged component pulled toward it (``Drag.pull``)."""
+    from ..assembly.drag import DragError
+
+    drag = _DRAG.get("drag")
+    if drag is None:
+        raise DragError("no drag in progress")
+    return drag.pull(origin, direction)
+
+
+def drag_end() -> dict[str, Any]:
+    """The drag's end: what it changes in assembly.py (``Drag.changes``); the drag is over."""
+    drag = _DRAG.pop("drag", None)
+    if drag is None:
+        return {"poses": {}, "joints": {}}
+    return {**drag.changes(), "instance": drag.instance, "moved": drag.result()["moved"]}
+
+
 def drop_overlay(overlay: str) -> dict[str, Any]:
     """Forget a staging overlay's builds (after a bridge is applied or discarded)."""
     key = str(Path(overlay).resolve())
+    _SOLVED.pop(key, None)
     return {"dropped": _BUILT.pop(key, None) is not None}
 
 

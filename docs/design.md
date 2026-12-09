@@ -27,14 +27,15 @@ workspace Scratchpad "Gusset — design & mockups".
 | Constraining any two | A part's faces, edges and vertices pair too, with each other and with reference geometry: with one face, edge, vertex or reference selected, a plain click on another adds it, and the selection bar under the view bar's pills offers every constraint of the pair and a distance or angle, in place of Bridge, Mate, Mock and Ask (the Mate chip still offers a joint). Vertices are picked with the view bar's **Vertices** pill (off by default). A straight edge is a line (Midpoint, Collinear, Equal length), a round face or edge its axis. Between two fixed things (a component with freedom left is not fixed: "Constraints move components") a constraint that holds now adds directly; one that does not is dashed with ↗, and its click is a UI shortcut: the agent adds it and changes the model so it holds. Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constrain any two": Q1 A, Q2 A, Q3 A, Q4 B); see "Reference geometry". |
 | Constraints move components | A driving dimension or constraint moves a component within its degrees of freedom, as it moves a reference: a floating component (no joint to the grounded one) in all six, a jointed one only through the free values of the joints between it and the grounded one (what hangs on it moves too); a floating group (joined to each other, not to the grounded one) hangs on its root and moves as one, so what a child's own joints cannot reach moves the root; the grounded component and a fixed one never move. Parts follow the layout: a part moves before it turns, and a reference moves only for what no part can take. Direct and live: the constraint is one undoable step, the part glides to where the solver puts it and the status bar says how far, and assembly.py keeps where it starts. A joint its constraints hold has its slider locked. Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constraints move components", all three answers A); see "Constraints move components". |
 | Constraints and dimensions apart | The model tree lists REFERENCES (datums and reference geometry), DIMENSIONS and CONSTRAINTS as three sections. In the viewport a constraint is a badge just beside what it relates, with no leader; one nobody named (`parallel_2`, `constraint_4`) shows its symbol alone. A click on a constraint (its badge or its row) lights the elements it relates. Reference lines are solid, never dotted, whether they float or not. Asked for by Faraz on 2026-12-08. |
+| What relates to a component | A component selected (a click on its model tree row, or on it in the viewport: a face, edge or vertex of it counts) lights what relates to it: its datums, the references placed on its faces, every dimension and constraint with an end on it (or on a reference placed on it), and what those tie it to at their other end (a reference, another part's datum, a primary plane, the Origin). In the viewport each is drawn one step stronger, as under the cursor (its own colour, never one of its own); in the tree its row is tinted light blue with a light blue bar (cyan-leaning in the classic family, whose accent is blue). They are only lit: none joins the agent's selection, and picking anything else or a click on empty space clears them. Asked for by Faraz on 2026-12-08 (Scratchpad mockup "Related items for a clicked component": Q1 B, Q2 A in light blue, Q3 A). |
 | Hide anything | Every model tree row (each part, joint, datum, reference, dimension and constraint, and the Origin and the three primary planes, now rows at the top of REFERENCES) has an eye: a click hides or shows it in the viewport. A right-click in the viewport hides what is under it: a part (**Hide**, **Isolate**: the other parts hide), a joint's glyph, a datum, reference, dimension or constraint (**Hide** above its menu), the Origin or a primary plane (**Hide** alone); on nothing, **Show all hidden (N)**. **H** hides the selection. A section's eye is its view-bar pill, the big switch (JOINTS: Joint axes; REFERENCES: Reference; DIMENSIONS and CONSTRAINTS: Dimensions; PARTS has none, so its eye hides every part): off, its rows' eyes grey out, each keeping its own state, and those hidden stay hidden when it comes back. Hiding is a view setting, kept in the project's `.gusset/view.json` (no undo step, nothing for the agent). Asked for by Faraz on 2026-12-08 (Scratchpad mockup "Hide anything": Q1 C, Q3 A, Q4 A named Isolate; the pill is the big switch); see "Hiding one thing at a time". |
 | Viewport highlights | A highlighted body (a joint's two components, an assembly check's, a task's or a view's parts) is tinted in the scene's depth, so nearer parts still cover it; a finding's faces and edges draw over everything, since they can sit inside a part or behind another. A click in the scene (a pick or empty space, not the view cube), another row in the tree, or Clear dismisses a highlight; an empty click also deselects the tree, so the same joint can be clicked again. |
 | UI look | On Linux the Ubuntu theme (Yaru-like: orange `#E95420` accent, neutral greys, Ubuntu Sans), elsewhere the classic blue on warm grey. Both come dark (the default: near-black panels, a charcoal viewport, a floor, edge lines and view cube to match) or light; Settings ▸ Dark mode switches from the next start. `GUSSET_THEME` overrides family, mode or both (`ubuntu`, `light`, `classic-dark`). All colours come from `app/theme.py`. View changes glide (eased camera), bars and tabs fade in; `GUSSET_REDUCED_MOTION=1` makes them instant. |
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
 | Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP, Fabworks, Digital Metal or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
-| No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". Dimensions and constraints the user adds with the Dimension tool are direct too (they never change geometry); only a driving dimension's new value goes to the agent (decided with Faraz on 2026-12-05, "Dimensions by hand"). |
-| Scratchpads | Every agent conversation has one **scratchpad** in the viewport. A task agent's is what it staged, coloured as a diff (green added, red removed, orange changed) as it stages; the main agent's is the project. The agent explains it with **Show me's**: blue pills that glide the camera there, turn the other parts see-through and draw its notes and Gusset's measured dimensions on the geometry. Every Show me in the app looks and behaves the same. Decided with Faraz on 2026-12-07 (replacing the 2026-12-04 proposals); see "Scratchpads" and "Show me". |
+| No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". Dimensions and constraints the user adds with the Dimension tool are direct too (they never change geometry); only a driving dimension's new value goes to the agent (decided with Faraz on 2026-12-05, "Dimensions by hand"). A Ctrl-drag of a component through its degrees of freedom is direct too: release writes where it left it (decided with Faraz on 2026-12-08, Q3 B of "Component DOF and Ctrl-drag"; see "Ctrl-drag"). |
+| Scratchpads | Every agent conversation has one **scratchpad** in the viewport. A task agent's is what it staged, coloured as a diff (green added, red removed, orange changed) as it stages; the main agent's is the project. The agent explains it with **Show me's**: blue pills that glide the camera there, turn the other parts see-through and draw its notes and Gusset's measured dimensions on the geometry. Every Show me in the app looks and behaves the same. Decided with Faraz on 2026-12-07 (replacing the 2026-12-04 proposals); on 2026-12-09 the app named a task's the **Diff**, a toggle on its conversation's review bar beside Approve and Reject, and Preview went; see "Scratchpads" and "Show me". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
 | Datums, dimensions, constraints | Design intent is drawn in the viewport at all times: **datums** (a part's `DATUMS`, a component's `[datums]`: a swing arm's pivot and axle axes) as cyan chain lines, dashed planes and crosses with name tags; **dimensions** and **constraints** (`ASSEMBLY.dimension`, `ASSEMBLY.constrain` in assembly.py) as drawing-style dimension lines and ∥ ⊥ ◎ ≡ badges, measured by the kernel on every solve. A target or constraint that no longer holds is an error (`assembly.constraint`) that blocks a task. The agent adds them (`add_dimension`, `add_constraint`, `component_frames(datums=)`) when it creates or imports a part, only the fewest that define the model (the kernel lists any that define nothing the rest does not as `redundant`, and the agent removes its own), named for the part's intent once the user confirms it (three guesses), generic (axis_1) until then. Drawn by OCCT in the scene (not a Qt overlay), so render_view and report pictures match the screen. The user adds reference points, axes, planes and lines with the toolbar's **Point**, **Axis**, **Plane** and **Line**, each placed on a primary plane (Top, Front, Right, drawn small and dimmed at the origin, which is drawn and picked as a point too) and left floating until driving dimensions place it (the kernel solves them on every change), also in an empty project before any part; the view bar's **Reference** toggle shows or hides all reference geometry. The user adds dimensions too, with the **Dimension** tool: hover snaps to vertices, midpoints, centres and axes; a dimension is **driving** (a target every model change must keep) or **variable** (display only). Decided with Faraz on 2026-12-05, 2026-12-06 and 2026-12-07; see "Datums, dimensions and constraints", "Dimensions by hand" and "Reference geometry". |
@@ -318,7 +319,11 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
 - **DOF.** Rigid 0, revolute 1, linear 1, cylindrical 2, ball 3 per joint; the total is the
   tree's sum minus `6 - f` per consistent loop. A component not connected to the grounded
   one is `assembly.floating`, reported apart: a lone one or a group's root 6 free DOF, a
-  component on a floating group its joint's.
+  component on a floating group its joint's. Its message, the Checks panel and the status bar use the tree's words
+  (`assembly/holds.py`; decided with Faraz on 2026-12-09): "floating" only for a component nothing holds (`loose is
+  floating: nothing holds it`), else what holds it and its DOF (`block is constrained · 3 DOF`, `wheel is on floating
+  cart · 7 DOF`, `seated is fully constrained`); the Checks header counts only what nothing holds (`2 floating`), and
+  the status bar after a drop in or a bridge says `floating: loose, cart; block constrained · 3 DOF`.
 - **Interference** at the current pose: every pair of placed components whose boxes
   overlap is intersected with `BRepAlgoAPI_Common` (in OCCT's parallel mode, which gives the
   same result as the serial Boolean in about half the time) and adaptive volume integration.
@@ -400,7 +405,14 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   `exports/bom.csv` and `exports/bom.md`.
 
 The UI's tree has **Parts** and **Joints**. Parts lists placed instances (tag, source,
-grounded/floating, and the source part's DFM badge) without a second row for each source.
+what holds it and the DOF it has left, and the source part's DFM badge) without a second row for each source.
+Each row's mark (the kernel's `hold`; decided with Faraz on 2026-12-09, Scratchpad mockup "DOF on every held
+component's row"): `⚓ grounded` (green), `⚓ fixed by position`; `⚠ floating` (red) only for a component nothing
+holds; a component a joint with freedom places, its joint's type and DOF (`revolute · 1 DOF`, the type in the accent,
+the DOF dull yellow); one rigid on a moving one `on arm · 1 DOF`; one its dimensions and constraints hold in part
+`constrained · 3 DOF` (dull yellow); `✓ fully constrained` (green) when they hold the last of its freedom; one joined to
+a floating one `⚠ on floating cart · 7 DOF` (what a Ctrl-drag moves: its joints' and the root's pose). A component
+that rigid joints alone hold has no mark.
 Each copy of a repeated part is independently selectable. Joints lists the type, component
 A ↔ B and value. Selecting faces or edges on two components ends the selection bar with a **Mate**
 chip that says the suggested joint type ("Mate: Rigid ▾"; two round faces: revolute; two planes: rigid; two
@@ -820,6 +832,23 @@ solves them on every change.
     (`unreached`, an `assembly.constraint` error until the model holds it): the agent's add keeps it and changes the
     parts or joints, while the user's own add is refused and undone. One that over-defines a reference is refused as
     before. The whole-task diff shows a component a constraint moved as moved.
+- **Ctrl-drag** (decided with Faraz on 2026-12-08, Scratchpad mockup "Component DOF and Ctrl-drag": Q1 the tree's
+  labels as they are, Q2 A, Q3 B; `assembly/drag.py`, `app/part_drag.py`). A Ctrl-press on a component grabs the point
+  under the cursor, and dragging pulls that point: the component follows the cursor at once (no mass, no coasting) as
+  far as its freedom lets it, through the same unknowns a constraint moves (`layout.movers`: the free joints between it
+  and the grounded component, then its floating root's pose), with every driving dimension and constraint that held
+  still holding. The pull is the grabbed point's offset from the cursor's line of sight, square to it, so a free part
+  slides in the view plane; a part moves before it turns (the solver's tiers), so a revolute swings, a part on an axis
+  slides along it and turns about it, and what a child's joints cannot reach moves its floating root. A joint stops at
+  its limits; references never move. The viewport draws where it started (a dashed, see-through ghost) and the pull (a
+  dashed accent band from the grabbed point to the cursor); the status bar says `Dragging motor · 3 DOF · moved 42
+  mm`. Release writes it into assembly.py (a floating root's `at=` and `rotate=`, a joint's `angle=` or `position=`) as
+  one undoable step, without the agent, and the status bar says how far it moved (Undo puts it back); Esc puts it back
+  and writes nothing. A Ctrl-click without a drag still toggles the selection. The kernel keeps each project's last
+  solve (`runner._SOLVED`) and one drag at a time (`drag_start`, `drag_move`, `drag_end`); the window sends one call at
+  a time, only the latest cursor while one runs. In the model tree a component's mark (`constrained · 4 DOF`)
+  has the row's second line to itself when the name's column is too narrow to show it after the name, and its DOF the
+  third line too when narrower still, so the DOF is never cut off.
 - **assembly.py.** Under `# reference geometry: points, axes, planes and lines placed from the primary planes`, before
   the dimensions: `ASSEMBLY.point("point_1", "top", near=(40, 10))`, `ASSEMBLY.axis("axis_1", "top", near=(40, 10))`
   (`along="x"` lies in the plane), `ASSEMBLY.plane("plane_1", "front", near=12)` (`about="x"`, `near=(12, 0)`, tilts),
@@ -1689,10 +1718,10 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   new task titled after the shortcut. So do Send to agent for a made STEP import, Bridge, Mock…, Lock down… and
   + Add manufacturer…; Mark up on a task's conversation goes to the task's agent.
 - **The conversation.** A task's conversation opens with its brief task card, which scrolls with it (not pinned,
-  so the conversation keeps the panel's height; only the review bar with Approve and Diff is pinned), then the agent's messages, part cards and ready card. The main
+  so the conversation keeps the panel's height; only the review bar with Approve, Reject and Diff is pinned), then the agent's messages, part cards and ready card. The main
   agent's conversation opens with the list of open tasks. The message box is one line (it grows as you type, up
-  to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, its card's
-  Preview, the banner's Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back.
+  to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, the banner's
+  Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back and shows the project.
 - **While the agent works.** The open conversation's header shows Working… with three animated dots and goes
   back to Claude Code status when the turn ends, including after Stop. Hidden conversations do not animate.
   With reduced motion on, Working… stays visible with still dots.
@@ -1726,16 +1755,29 @@ things, and it is what it stages.
   a circle's or cylinder's diameter, a straight edge's length) when the scratchpad is written and again on the
   geometry shown; the agent never writes a number, and the tool returns the measured values for its reply. A ref
   not in the model, or a dimension Gusset cannot measure, fails the call with the reason.
-- **Show scratchpad.** It never opens by itself: each update leaves a "Scratchpad updated" card with its Show me
-  pills in the agent's conversation; the conversation's header has ▣ Show scratchpad (Hide when it is showing), and
-  a task's review bar and card have **Scratchpad**. Shown, the bar above the viewport has the blue Scratchpad tag,
-  its title, the diff's modes (Overlay, Before, After) and Hide scratchpad (Esc); the list beside it has STAGED
+- **Diff.** The app calls a task's scratchpad its **Diff**, since that is what it is (the user's request,
+  2026-12-09; only the agent's tool and the code keep the name scratchpad). It never opens by itself: each update
+  leaves a "Diff updated" card with Show diff › and its Show me pills in the agent's conversation, and the task's
+  pinned review bar has **Diff**, a toggle: while the diff shows it reads Hide diff and a click hides it (Esc too).
+  There is no ▣ Show scratchpad in the conversation's header. Shown, the bar above the viewport has the blue Diff
+  tag, its title, the diff's modes (Overlay, Before, After) and Hide diff (Esc); the list beside it has STAGED
   CHANGES and FROM THE AGENT (its Show me's). Hide, or previewing another task, puts back what the viewport showed.
-  A shown scratchpad refreshes in place when its agent stages more, proposes or writes it again.
+  A shown diff refreshes in place when its agent stages more, proposes or writes it again. The main agent's has no
+  review bar: its card reads "Show me's updated" with Show ›, the bar's tag is Show me's, and its Hide ✕ or Esc
+  hides it (decided with Faraz on 2026-12-09, Scratchpad mockup "Diff on the sticky bar — mockup": Q1 B, Q2 B).
 - **Lifetime.** A task's scratchpad record is saved in `tasks/T-n/scratchpad.json` and survives a restart; Approve,
   Reject (or a discarded task) releases it and a shown one closes. The main agent's is in
   `.gusset/scratchpad/main.json` until it writes another or the user presses New chat.
-- An applied or rejected task's diff, and ⇄ Versions, are **Changes**: the same view without the Scratchpad tag.
+- **Older links keep working** (asked for by Faraz on 2026-12-09: "after a change, older show me links stop working").
+  A write replaces the Show me's, but the record keeps the ones it dropped (`earlier`), and Approve or Reject moves a
+  task's into `tasks/T-n/showme.json`, so a link in an older reply still finds its Show me: on the scratchpad's model,
+  or a released task's on the project. Every face and edge a Show me names remembers a point on it and its kind of
+  surface or curve (`was`), so when a rebuild renumbers the part's faces and edges the link finds the same one again
+  (`refresh_view`). A Show me whose parts, faces or edges are gone, or whose dimension cannot be measured, no longer
+  applies: its pill is gray (the theme's `border` and `mute`), and a click says why in the status bar. The shown
+  conversation's links are checked again after each change.
+- An applied or rejected task's diff, and ⇄ Versions, are **Changes**: the same view without the Diff tag; the
+  closed task's review bar's Changes toggles it the same way.
 - Without the app (the standalone MCP server) there are no scratchpads.
 
 ### Show me
@@ -1793,7 +1835,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **Stays direct.** Drop in (catalog, this project, My library), bought STEP import (a file, a vendor download,
   Fetch, Re-fetch), Undo, Redo, Revert to and the settings (maker consent, Homegrown machines, Vendors, stock,
   auto-apply) act at once, as one history step where they change files. Moving a joint slider or animating
-  it changes nothing.
+  it changes nothing. A Ctrl-drag of a component writes where it is left as one step (decided with Faraz on
+  2026-12-08, "Ctrl-drag").
 - Without the app (the standalone MCP server) there is no UI and no tasks: an external agent's tools apply
   directly, as before.
 
@@ -1847,16 +1890,17 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **The task card** is brief and at the top of the task's conversation: per part a picture, its process,
   material and maker and the one-line why from its note; how the task's parts are joined (`joins_of`: each joint
   and how a rigid one is held, or "not joined yet"); one line when Approve is blocked (the first error) or a
-  change has no note; and the buttons **Reject** and **Preview**; a part's Show me pill opens the task's scratchpad
-  at that part's change. **Approve** and **Scratchpad** (**Changes** once the task is closed) are on the review bar
-  pinned under the conversation's header, beside the task's status, so they stay in reach however far the
-  conversation scrolls (the user asked for this, 2026-12-05). Approve and Reject wait until the task agent's turn
+  change has no note; no buttons; a part's Show me pill opens the task's Diff at that part's change. **Approve**,
+  **Reject** and **Diff** (**Changes** once the task is closed) are on the review bar pinned under the
+  conversation's header, beside the task's status, so they stay in reach however far the conversation scrolls (the
+  user asked for this, 2026-12-05; Reject moved there and Preview was removed, 2026-12-09). Approve and Reject wait until the task agent's turn
   ends. There is no Change button (removed at the user's request, 2026-12-05): to ask for changes the user replies
   to the task's agent or uses the toolbar's Mark up, which goes to the shown task. The DFM fixes, their options and material choices are
   not on it: they are the agent's part cards and ready card in the conversation. The Tasks tab shows the card's
   contents with the request and earlier revisions, leaving the title and status to the task row.
-- **Preview.** While a task is open, the viewport shows the previewed task's sandbox builds. A banner says
-  "Previewing T-n … not applied" (and how many more tasks are open) and has a Show project / Preview T-n toggle. The UI's direct actions (Drop in,
+- **Preview.** While a task's conversation is shown, the viewport shows that task's sandbox builds; ‹ Main agent
+  shows the project again. A banner says "Previewing T-n … not applied" (and how many more tasks are open) and has
+  Review; there is no Preview button (removed at the user's request, 2026-12-09). The UI's direct actions (Drop in,
   bought STEP import) act on the shown project, so one made while previewing joins the task.
 - **Apply.** Only the user's click applies a task, or the auto-apply switch (off by default). Apply
   first checks that no file the task touches changed in the project since it opened. It then writes the
@@ -1893,7 +1937,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   ("Today 1:55 PM", "Nov 28, 9:14 AM") and the parts it touched. Clicking a row highlights every part, component
   and instance the task touched in the viewport and expands or collapses its record directly below the row.
   One record is open at a time. It shows the request, revisions, pictures, user feedback, links and any available
-  actions, including **Scratchpad** (an open task) or **Changes** (the whole-task diff of a closed one),
+  actions, including **Diff** (an open task) or **Changes** (the whole-task diff of a closed one),
   **Conversation** and **Revert to…**. Double-clicking a task
   row opens its conversation even when it is collapsed. The auto-apply switch is here too.
 - **Revert to.** On an applied (or reverted) task, when the project is not as it was right after it: it puts
@@ -1909,7 +1953,22 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   the agent to plan one task, stage and check (`regen`, `dfm`, `check_assembly`), propose once with one
   concrete note per change, reply in a few scratchpad-style lines, and revise the same task on
   requested changes using the marks' faces. The system prompt tells the agent to use only Gusset's
-  skills.
+  skills and the user's own (below), and that Gusset's win.
+- **The user's skills (2026-12-09, `skills.py`).** The user can have the agent add, change or remove their own
+  skills: how they like things done, in every project ("chamfer outside edges 0.5 mm", "my shop's fasteners").
+  Each is `<config>/skills/<name>/SKILL.md` (Claude Code's format; Gusset writes the frontmatter), the user's and
+  not a project's, loaded as the plugin `user` (`user:<name>`). Decided with Faraz (the Scratchpad "Gusset-wide
+  skills — mockup"): the agent's change is a task like an added maker (`skill_save(name, description, body)`,
+  `skill_remove(name)` stage it in the sandbox's `.gusset/skills.json`; the card shows the instructions in full,
+  or a change's lines out and in; only Approve writes the folder, with no history step), the namespace is `user:`,
+  and there is no editor: Settings → Skills… lists the user's skills above Gusset's (read-only), shows each one's
+  text, opens the folder and removes one. **Built-in skills take precedence:** `skill_save` refuses a built-in's
+  name; a folder with one (made by hand, or a built-in added later) is not loaded and Settings → Skills shows it in
+  the warning colour with the reason; the prompts tell the agent that Gusset's skills win where the user's
+  disagree. `skills(name=None)` is a read tool (the dispatcher's too). The command line is near Windows' limit,
+  so the CLI still gets one `--plugin-dir`: Gusset's plugin, or with user skills a folder of both plugins in
+  Gusset's cache folder named by its contents' hash (`agent_plugin_dir`), so a running agent's copy never
+  changes; agents started after an approval load the new skill. Without the app the tools write at once.
 - Without the app (the standalone MCP server) there are no tasks: each change is applied directly as
   one undoable step.
 - **Part versions** (`versions.py`). After a build gives a part a source or a shape it has not had, the
@@ -1957,7 +2016,11 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   added, removed or moved, or a margin the size of the smaller instance a joint, constraint or dimension
   involves), the bubbles go, and only that change is coloured: its added and removed material, the instances it
   is about tinted by its kind (a joint's, constraint's or dimension's smaller instances, never the frame it is set
-  in), the rest in its own finish and the assembly dimmed by the slider. The opened row shows its whole note;
+  in), the rest in its own finish and the assembly dimmed by the slider. The parts around the change turn a little
+  see-through, never hidden (`FOCUS_AROUND`, 50 %: the other parts the diff shows, and the rest of the assembly
+  at least that much), so a change inside the assembly (a shaft's groove in its bearing and plate) shows through
+  them; the part the change is in and the instances it is about stay solid (decided with Faraz on 2026-12-09:
+  option A of 50 %, 70 %, and 60 % with the changed part itself at 40 %). The opened row shows its whole note;
   All changes or Esc goes back, Esc again leaves the diff. The diff's view is an ordinary viewport: each build
   the diff shows of an instance takes that instance's place in the scene (`ViewerCore._swap_in`), so selection,
   Mark up, the Dimension and Measure tools and the Point, Axis and Plane tools pick it as that instance, and the
@@ -1974,7 +2037,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   it most plainly (its joint; then the screw or component it is about, or that one's source; then another instance
   it involves, so a note naming only the plate does not take the screws in it; on a tie, the note naming more of
   them), then the notes left in order, else "?" (Unexplained when the agent wrote
-  assembly notes). Components are diffed like parts. **Scratchpad** or **Changes** (the card or the Tasks tab) shows every
+  assembly notes). Components are diffed like parts. **Diff** or **Changes** (the review bar or the Tasks tab) shows every
   part the task touched where the assembly puts it, with its own diff colouring, the instances added (green),
   removed (red) or moved (amber, in place; Before shows where they were, the overlay a see-through red where a
   move is far), the change list's numbered bubbles, and the rest of the assembly dimmed (the Assembly slider);

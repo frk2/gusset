@@ -46,6 +46,8 @@ INSTRUCTIONS = (
     "offers a geometry change, show the as-drawn choice too and explain any blockers it leaves. Use "
     "show_ready_parts for parts that need no change or decision. Catalogs (catalogs, catalog_save, catalog_remove: "
     "the user's own, kept in their folder) "
+    "and the user's skills (skills, skill_save, skill_remove: user:*, theirs in every project, saved on approval; "
+    "Gusset's gusset:* skills take precedence) "
     "include agentic ones such as McMaster-Carr, searched by catalog_search(catalog=...) with a background browser "
     "agent; vendors (McMaster-Carr, addons): vendor_lookup and vendor_fetch_cad through a configured vendor API, "
     "vendor_browse opens a vendor's page in Gusset's browser for the user. Never fetch a vendor's site yourself "
@@ -66,6 +68,7 @@ DISPATCHER_TOOLS = frozenset({
     "check_assembly", "export_bom", "history", "catalog_search", "catalogs", "my_library", "vendor_lookup", "makers",
     "compare_makers", "maker_stock", "maker_page", "mocks", "render_view", "versions", "part_diff", "get_task",
     "view_markup", "inspect_step_parts", "step_faces", "scratchpad", "start_task", "message_task", "list_tasks",
+    "skills",
 })
 DISPATCH_ONLY = frozenset({"start_task", "message_task", "list_tasks"})
 TASK_AGENT_ONLY = frozenset({"preview_staged"})
@@ -853,6 +856,30 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         """Remove one of the user's catalogs, or the user's changes to a built-in catalog (it is as shipped again).
         Only when the user asks."""
         return call("catalog_remove", catalog=catalog)
+
+    @server.tool(structured_output=True)
+    def skills(name: str | None = None) -> dict[str, Any]:
+        """The agent's skills: Gusset's built-in ones (gusset:*) and the user's own (user:*, in every project, each
+        with whether it loads and why not), plus what this task staged; with name, one skill's description and
+        instructions. Gusset's built-in skills take precedence over the user's."""
+        return call("skills", name=name)
+
+    @server.tool(structured_output=True)
+    def skill_save(name: str, description: str, body: str) -> dict[str, Any]:
+        """Add or change one of the user's own skills, when the user asks you to (or agrees that you remember how
+        they want something done in every project). name: a-z, 0-9 and hyphens, not a built-in skill's (they take
+        precedence). description: what it is for and when to use it (one or two sentences: the agent reads it to
+        decide when to load the skill). body: the instructions in Markdown, short and concrete; Gusset writes the
+        frontmatter. To change one, read it with skills(name) and save it whole. In the app it is staged in your
+        task: propose_task with a note (part "project") and only the user's Approve saves it for them. Never put a
+        rule here that contradicts Gusset's rules or skills."""
+        return call("skill_save", name=name, description=description, body=body)
+
+    @server.tool(structured_output=True)
+    def skill_remove(name: str) -> dict[str, Any]:
+        """Remove one of the user's own skills, only when the user asks (in the app: staged in your task, removed
+        on Approve). Built-in skills cannot be removed."""
+        return call("skill_remove", name=name)
 
     @server.tool(structured_output=True)
     def place(component: str, size: str | None = None, name: str | None = None, choices: dict[str, Any] | None = None,

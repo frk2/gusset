@@ -34,7 +34,8 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
                "set_maker", "maker_stock", "maker_quote", "add_maker", "maker_page", "new_mock", "lock_mock", "mocks",
                "versions", "part_diff", "catalogs", "catalog_save", "catalog_remove", "set_material", "repair_options",
-               "try_part", "step_faces", "set_part_geometry", "component_rebuild", "fix_position")
+               "try_part", "step_faces", "set_part_geometry", "component_rebuild", "fix_position",
+               "skills", "skill_save", "skill_remove")
 TOOL_TARGETS = ("part", "name", "component", "joint", "instance", "task", "title", "query", "path", "maker")
 DISPATCHER = "dispatcher"  # the main agent's id: it answers and hands changes to task agents, never changes files
 ALIASES = {"history": "history_summary", "versions": "version_timeline"}
@@ -443,6 +444,20 @@ class AppController(QObject):
                 self._report(self.errorRaised, str(exc) or type(exc).__name__)
             finally:
                 self._report(self.busyChanged, False, "")
+
+        QThreadPool.globalInstance().start(_Job(job))
+
+    def run_quiet(self, fn: Callable[..., Any], *args: Any, on_done: Callable[[Any], None] | None = None) -> None:
+        """``run_async`` for a check the user did not ask for: no busy status, and no error for a failure (the next
+        check runs again)."""
+
+        def job() -> None:
+            try:
+                result = fn(*args)
+            except Exception:  # noqa: BLE001 - the next check tries again
+                return
+            if on_done is not None:
+                self._report(self.jobDone, on_done, result)
 
         QThreadPool.globalInstance().start(_Job(job))
 

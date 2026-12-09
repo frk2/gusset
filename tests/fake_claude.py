@@ -120,10 +120,14 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return await made_step_import(call, prompt)
         if low.startswith("add manufacturer:"):
             return await add_maker(call, prompt)
+        if low.startswith("make a skill:"):
+            return await save_skill(call, prompt)
         if low.startswith("changes requested on task"):
             return await revise_task(call, prompt)
         if "gland, grip and knob" in low:
             return await whole_task(call)
+        if "raise the cable hole" in low:
+            return await raise_hole_task(call)
         if "scratchpad" in low:
             return await scratchpad_task(call)
         if "cable hole" in low:
@@ -314,6 +318,21 @@ async def add_maker(call, prompt: str) -> str:
         "changes": [{"part": "project", "what": "Bay Area Laser: laser cut and bent 5052 sheet, 1.6 mm",
                      "why": "the user asked to add it"}]})
     return "Added Bay Area Laser: approve to save it for every project." if ok else f"propose_task failed: {prop}"
+
+
+async def save_skill(call, prompt: str) -> str:
+    """"Make a skill: <name>: <instruction>": save the user's skill (in the app: staged in the task), propose."""
+    rest = prompt.splitlines()[0].split(":", 1)[1]
+    name, _, instruction = (x.strip() for x in rest.partition(":"))
+    ok, out = await call("skill_save", {"name": name, "description": f"Use whenever {instruction[0].lower()}"
+                                        f"{instruction[1:].rstrip('.')}.",
+                                        "body": f"# {name}\n\n- {instruction}\n- Say so in the task's note."})
+    if not ok:
+        return f"skill_save failed: {out}"
+    ok, prop = await call("propose_task", {"title": f"Add skill: {name}", "summary": instruction,
+                                           "changes": [{"part": "project", "what": f"Skill {name}: {instruction}",
+                                                        "why": "the user asked for it"}]})
+    return f"Staged your skill {name}: approve to use it in every project." if ok else f"propose_task failed: {prop}"
 
 
 CHECK_AFTER = {"add_joint": "check_assembly", "fasten": "check_assembly", "set_joint_value": "check_assembly",
@@ -510,6 +529,33 @@ async def scratchpad_task(call) -> str:
         return f"propose_task failed: {rep}"
     hole = next((m["dimensions"][0] for m in pad["measured"] if m["view"] == "hole"), "?")
     return SCRATCH_REPLY.format(hole=hole)
+
+
+async def raise_hole_task(call) -> str:
+    """A follow-up in the scratchpad task: the agent moves the hole up 4 mm and writes a new scratchpad with a new
+    Show me. The older reply's links stay: its screws' Show me still applies, its hole's wall at 18 mm is gone."""
+    ok, out = await call("edit_part", {"name": "bracket", "find": "sm.hole(10.5, at=(0, 18)",
+                                       "replace": "sm.hole(10.5, at=(0, 22)"})
+    if not ok:
+        return f"edit_part failed: {out}"
+    ok, diff = await call("part_diff", {"part": "bracket"})
+    at = next((c["at"] for c in (diff.get("changes") or []) if c.get("at") and "new hole" in c.get("change", "")),
+              None) if ok else None
+    if at is None:
+        return f"part_diff found no new hole: {diff}"
+    wall = {"component": "bracket", "topology": "face", "near": at}
+    ok, pad = await call("scratchpad", {
+        "title": "Cable hole 4 mm higher",
+        "views": [{"id": "raised", "label": "Raised hole", "parts": ["bracket"], "refs": [wall],
+                   "dimensions": [{"of": wall}], "direction": "left"}]})
+    if not ok:
+        return f"scratchpad failed: {pad}"
+    ok, rep = await call("propose_task", {
+        "title": "Bigger cable hole in the bracket, 4 mm higher", "summary": "Ø10.5 for an M8 gland, raised.",
+        "changes": [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5, 4 mm higher", "why": "gland clearance"}]})
+    if not ok:
+        return f"propose_task failed: {rep}"
+    return "I raised the cable hole 4 mm: [the raised hole](gusset:view/raised)."
 
 
 async def whole_task(call) -> str:

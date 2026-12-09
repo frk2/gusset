@@ -8,7 +8,7 @@ description: Verify Gusset end to end and write an evidence report. Use before o
 **Development mode** (AGENTS.md): a pull request runs only lint and focused UI tests, on Linux, with
 `xvfb-run -a -s "-screen 0 1920x1080x24" uv run python scripts/pr_checks.py` (it picks the `pr_ui` probes for
 the files the branch changes; `--failed` repeats only what failed last time, `--all-probes` runs every probe). Do not run the full set below per PR, no GitHub CI, and nothing on Windows or
-macOS; add the PR's line to `docs/platform-test-backlog.md` instead.
+macOS; add the PR's own file, `docs/platform-test-backlog/<PR number>.md`, instead (its README says how).
 
 One command runs every check and writes a report with its evidence.
 

@@ -268,6 +268,39 @@ def maker_html(m: dict[str, Any]) -> str:
     return "".join(out)
 
 
+SKILL_TITLE = {"add": "Add skill", "change": "Change skill", "remove": "Remove skill"}
+SKILL_VERB = {"add": "new skill", "change": "changes your skill", "remove": "removes your skill"}
+SKILL_FOOT = {"add": "Approve saves it for you: every project's agent can use it (Settings → Skills removes it). "
+                     "Gusset's built-in skills take precedence over it.",
+              "change": "Approve replaces your skill for every project. Gusset's built-in skills take precedence "
+                        "over it.",
+              "remove": "Approve removes it from every project."}
+
+
+def skill_html(s: dict[str, Any]) -> str:
+    """One of the user's skills the task adds, changes or removes (``skill_save``, ``skill_remove``): its
+    instructions in full, or the lines a change takes out and puts in. Approved, it is the user's in every
+    project."""
+    action = s.get("action", "add")
+    pre = ('<pre style="font-size:11px; margin:4px 0; white-space:pre-wrap; background:{bg}">{text}</pre>')
+    out = [f'<p style="margin-top:8px"><b>{SKILL_TITLE.get(action, "Skill")}: {_esc(s.get("name"))}</b> '
+           f'<span style="color:{MUTE}">{SKILL_VERB.get(action, "")} · <code>{_esc(s.get("skill"))}</code></span></p>']
+    if s.get("description"):
+        out.append(f'<p style="font-size:11px">{_esc(s["description"])}</p>')
+    if s.get("old_description"):
+        out.append(f'<p style="color:{MUTE}; font-size:11px">Was: {_esc(s["old_description"])}</p>')
+    if action == "add":
+        out.append(pre.format(bg=SURFACE, text=_esc(s.get("body", ""))))
+    elif action == "change":
+        lines = []
+        for line in s.get("diff") or []:
+            colour = DIFF_ADDED_CSS if line.startswith("+") else DIFF_REMOVED_CSS if line.startswith("-") else MUTE
+            lines.append(f'<span style="color:{colour}">{_esc(line)}</span>')
+        out.append(pre.format(bg=SURFACE, text="\n".join(lines) or _esc("(the instructions are unchanged)")))
+    out.append(f'<p style="color:{MUTE}; font-size:11px">{SKILL_FOOT.get(action, "")}</p>')
+    return "".join(out)
+
+
 def feedback_html(fb: dict[str, Any], task_dir: Path, width: int) -> str:
     out = [f'<p style="margin-top:6px"><b>You asked for changes</b>{": " + _esc(fb["note"]) if fb.get("note") else ""}</p>']
     for m in fb.get("marks", []):
@@ -358,6 +391,8 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
         out.append("<p>" + "<br>".join(_esc(n.get("what", "")) for n in asm["notes"]) + "</p>")
     for m in rev.get("makers") or []:
         out.append(maker_html(m))
+    for s in rev.get("skills") or []:
+        out.append(skill_html(s))
     errors = rev.get("errors") or []
     if errors:
         first = errors[0]
@@ -369,7 +404,7 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
     loose = len(checks.get("undescribed") or []) + len(checks.get("unexplained") or [])
     if rev.get("auto") or loose:
         out.append(f'<p style="color:{WARN}; font-size:11px">{_pin("!", WARN)} Some changes have no note from the '
-                   "agent: the Scratchpad shows them.</p>")
+                   "agent: the Diff shows them.</p>")
     if checks.get("marks_open"):
         out.append(f'<p style="color:{WARN}; font-size:11px">Your markup regions not addressed: '
                    f'{_esc(", ".join(checks["marks_open"]))}</p>')
@@ -381,14 +416,14 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
     return "".join(out)
 
 
-PINNED_ACTIONS = ("approve", "taskdiff")  # on the task conversation's pinned review bar, not in its card
+PINNED_ACTIONS = ("approve", "reject", "taskdiff")  # on the task conversation's pinned review bar, not in its card
 
 
 def review_actions(task: dict[str, Any], busy: bool = False, rev_index: int = -1) -> list[tuple[str, str]]:
     """A task's review actions, in order, as (action, label): Approve (proposed, no errors, its agent idle),
-    Reject, Scratchpad (an open task's: what it stages, as a diff; a closed one's Changes, or View additions) and
-    Preview. There is no Change: Mark up (M) on the task's conversation, or a
-    reply to its agent, asks for changes."""
+    Reject and Diff (an open task's: what it stages; a closed one's Changes, or View additions). There is no
+    Change: Mark up (M) on the task's conversation, or a reply to its agent, asks for changes; and no Preview
+    (removed at the user's request, 2026-12-09: opening the task's conversation shows its staged model)."""
     status = task["status"]
     revs = task.get("revisions") or []
     rev = revs[rev_index] if revs else None
@@ -398,11 +433,9 @@ def review_actions(task: dict[str, Any], busy: bool = False, rev_index: int = -1
             actions.append(("approve", "Approve"))
         actions.append(("reject", "Reject"))
     if status in ("open", "proposed", "blocked", "changes"):
-        actions.append(("taskdiff", "Scratchpad"))
+        actions.append(("taskdiff", "Diff"))
     elif rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
         actions.append(("taskdiff", "View additions" if additions_only(rev) else "Changes"))
-    if status in ("open", "proposed", "blocked", "changes"):
-        actions.append(("preview", "Preview"))
     return actions
 
 
@@ -466,7 +499,9 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
         makers = (rev or {}).get("makers") or []
         saved = (f" The manufacturer{'s' if len(makers) > 1 else ''} it added {'are' if len(makers) > 1 else 'is'} "
                  "saved for you: Settings → Manufacturers removes it.") if makers else ""
-        if task.get("step") or not makers:
+        if (rev or {}).get("skills"):
+            saved += " Your skills changed for every project (Settings → Skills); new agents load them."
+        if task.get("step") or not (makers or (rev or {}).get("skills")):
             footer = f'<p style="color:{MUTE}">One undoable step: Edit ▸ Undo (Ctrl+Z) takes it back.{saved}</p>'
         else:
             footer = f'<p style="color:{MUTE}">{saved.strip()}</p>'

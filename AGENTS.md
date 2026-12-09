@@ -71,6 +71,10 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
   Add `--gpu` on a machine with a GPU and `--live` to run a real agent turn over the signed-in
   Claude Code subscription. See `.claude/skills/gusset-verify/SKILL.md`.
 - Linux without a display: `xvfb-run -a -s "-screen 0 1920x1080x24" uv run gusset-verify`.
+- Xvfb has no window manager, so nothing activates a shown window, and Qt runs a window's shortcuts only in the
+  active window. `tests/ui/helpers.py`'s `open_window` activates it (`activate`), so a probe's key press runs
+  the window's shortcuts as on a desktop: press the real key, never call its handler (`w._escape()`). Activate
+  again after another top-level window (a dialog) had the focus.
 - `uv run gusset-verify --only package --package` - the frozen build's smoke test and bundle check (Linux;
   builds dist/gusset with `uv sync --group package` when missing).
 - `uv run ruff check .` - lint.

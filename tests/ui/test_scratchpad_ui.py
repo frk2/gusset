@@ -95,7 +95,8 @@ def test_a_task_scratchpad_is_its_staged_diff_with_show_mes(qtbot, scratch_task,
     assert set(w.viewer.core.show_me_state["keep"]) == {"screw_1", "screw_2"}
     faded = list(w.viewer.core.show_me_state["faded"])
     eye = camera_eye(w)
-    w._escape()  # Esc in the viewport (its shortcut needs the window active, which Xvfb has no manager for)
+    w.viewer.setFocus()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)  # the viewport's Esc shortcut (window._escape), not its key handler
     assert w.showing_me is None and w.viewer.core.show_me_state is None and camera_eye(w) == eye
     assert all(abs(ais.Transparency() - was) < 1e-6 for ais, was in faded)
 

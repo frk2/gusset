@@ -5,12 +5,24 @@ from PySide6.QtWidgets import QPushButton
 from gusset.app.window import MainWindow
 
 
+def activate(qtbot, window) -> None:
+    """Make ``window`` the active window, as a click on it does on a desktop. Qt matches a shortcut only in the
+    active window, and under Xvfb no window manager activates a shown window: without this a probe's key press
+    reaches the focused widget's key handler and never the window's shortcuts. Activate again after a probe shows
+    and closes another top-level window (a dialog), as nothing gives the focus back."""
+    window.raise_()
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow, timeout=5000)
+
+
 def open_window(qtbot, project, wait_ms: int = 60000, count: int = 7) -> MainWindow:
+    """A main window on ``project``, active (``activate``), once the model shows and its checks are done."""
     window = MainWindow()
     window.rebuild_import = False  # the import dialog's Rebuild box starts off; test_rebuild_ui turns it on
     qtbot.addWidget(window)
     window.show()
     qtbot.waitExposed(window)
+    activate(qtbot, window)
     window.open_project(project)
     qtbot.waitUntil(lambda: len(window.items) >= count and window.viewer.core is not None and bool(window.viewer.core.ais), timeout=wait_ms)
     # the model tree's labels go in a few per turn, each setting its row's height: wait until the rows stay put

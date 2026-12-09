@@ -129,7 +129,8 @@ GHOST_FASTENER = (0.42, 0.41, 0.38)
 GHOST_CHANGED = (0.95, 0.50, 0.08)  # new holes in a bridged part
 DIFF = CURRENT.diff  # a part diff: added and removed material, unexplained pins
 DIFF_MODES = ("overlay", "side", "before", "after")
-DIFF_CONTEXT = (0.70, 0.70, 0.70)
+DIFF_CONTEXT = (0.20, 0.20, 0.20)  # a dark grey: what it is in front of shows through it
+CONTEXT_FINISH = {"color": DIFF_CONTEXT, "metallic": 0.0, "roughness": 0.9}  # the parts around a diff
 SHOW_ME_FADE = 0.86  # how see-through Show me leaves the parts it is not about  # the rest of the assembly around a part diff
 FOCUS_AROUND = 0.5  # one change of a diff shown alone: how see-through the parts around it are (never hidden)
 DIFF_GAP = 0.25  # side by side: the gap between before and after, as a share of the part's width
@@ -675,10 +676,7 @@ class ViewerCore:
                     self._paint(ais, tints[name])
                     self.context.SetTransparency(ais, 0.0, False)
                 else:
-                    if ais.HasColor():
-                        ais.UnsetColor()
-                    ais.SetMaterial(self._context_material())  # one plain see-through grey: a dark metal stays faint
-                    self.context.SetTransparency(ais, max(context, around), False)
+                    self._see_through(ais, max(context, around))
         for ais in self.overlays + list(self.glyphs.values()):
             self.context.Erase(ais, False)
         self._draw_annotations()  # a diff shows the change, not the datums and dimensions (but for the tools)
@@ -932,8 +930,8 @@ class ViewerCore:
                 self.context.Deactivate(ais)  # not in the model: pickable only while marks are picked (pick_refs)
                 self.diff_ais.append(ais)
                 self.diff_owner[id(ais)] = owner
-            if dim:
-                self.context.SetTransparency(ais, dim, False)
+            if dim:  # a part in the way of the change shown alone: see-through grey, as the rest of the scene
+                self._see_through(ais, dim)
             self.diff_bodies.append((ais, shapes[key], where, key, part, kind))
 
         def change(key: str, where, transparency: float) -> None:
@@ -1025,10 +1023,20 @@ class ViewerCore:
         self.context.Display(text, 0, -1, False)
         self.diff_ais.append(text)
 
+    def _see_through(self, ais, transparency: float) -> None:
+        """A body around a diff's change: one plain see-through grey, never its own finish. A physical (PBR) finish
+        adds the studio's reflections at full strength whatever its transparency, so a metal part in the way (a
+        tube round a bearing) would stay as good as opaque; and a dark metal stays faint."""
+        if ais.HasColor():
+            ais.UnsetColor()
+        ais.SetMaterial(self._context_material())
+        self.context.SetTransparency(ais, transparency, False)
+
     def _context_material(self) -> Graphic3d_MaterialAspect:
-        material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
-        material.SetColor(_color(DIFF_CONTEXT))
-        return material
+        """The see-through grey: a physical, rough, not metallic one. A plain (non-physical) material keeps
+        OCCT's own dark PBR colour whatever colour it is given, and a body without a colour of its own then shows
+        OCCT's default, a brown under PBR shading."""
+        return look.material(CONTEXT_FINISH)
 
     def _pin(self, pin: dict[str, Any], where, captions: bool, part: str | None = None) -> None:
         """Add a note and its targets to the part's balloon, or draw one numbered thumbnail pin."""

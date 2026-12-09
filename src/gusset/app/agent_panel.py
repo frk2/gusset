@@ -120,6 +120,7 @@ class MessageBox(QPlainTextEdit):
     """One line high; it grows with what is typed, up to ``MAX_LINES``, then scrolls."""
 
     submitted = Signal()
+    escaped = Signal()  # Esc: the box has no use for it; while Mark up is on, the window undoes the last region
     MAX_LINES = 6
 
     def __init__(self, parent: QWidget | None = None):
@@ -146,6 +147,8 @@ class MessageBox(QPlainTextEdit):
         ):
             self.submitted.emit()
             return
+        if event.key() == Qt.Key.Key_Escape:
+            self.escaped.emit()
         super().keyPressEvent(event)
 
 

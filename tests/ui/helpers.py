@@ -222,3 +222,32 @@ def os_click(qtbot, widget) -> str | None:
     """A left click in the middle of ``widget`` with the OS's mouse (see ``os_drag``)."""
     c = widget.rect().center()
     return os_drag(qtbot, widget, [(c.x(), c.y())])
+
+
+def os_key(qtbot, widget, key) -> str:
+    """A press and release of ``key`` (a ``Qt.Key``) with the OS's own keyboard where there is one (XTest on X11):
+    it reaches the focused widget of the active window through the window system, as a hand's does, so the window's
+    shortcuts see it too. Else Qt's key click on ``widget``. Returns the input used."""
+    import ctypes
+    import ctypes.util
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QGuiApplication
+
+    keysyms = {Qt.Key.Key_Escape: 0xFF1B}
+    xlib, xtst = ctypes.util.find_library("X11"), ctypes.util.find_library("Xtst")
+    if QGuiApplication.platformName() == "xcb" and key in keysyms and xlib and xtst:
+        x11, xt = ctypes.cdll.LoadLibrary(xlib), ctypes.cdll.LoadLibrary(xtst)
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        dpy = ctypes.c_void_p(x11.XOpenDisplay(None))
+        if dpy:
+            code = x11.XKeysymToKeycode(dpy, keysyms[key])
+            for down in (True, False):
+                xt.XTestFakeKeyEvent(dpy, code, down, 0)
+                x11.XFlush(dpy)
+                qtbot.wait(30)
+            x11.XCloseDisplay(dpy)
+            qtbot.wait(60)
+            return "XTest"
+    qtbot.keyClick(widget, key)
+    return "Qt key click"

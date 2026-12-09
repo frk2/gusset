@@ -1924,8 +1924,10 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   its start, and nothing lights up under the cursor. A line is kind `pen`; one that closes on itself around an area
   (it ends near where it started, or crosses back over its start) is a `loop`, drawn around what it marks. Once
   there is a region the view holds still (drags, the wheel, Fit and the agent's camera moves wait), so the regions
-  stay over what they mark. The Markup bar above the viewport says what to do and offers Undo (the last region),
-  Clear (every region, and the view can move again) and Cancel (or Esc); it has no note field. What to change is
+  stay over what they mark. Mark up opens no bar or panel (the user asked to remove the one that opened beside the
+  viewport, 2026-12-09): the status bar says what to do and who the regions go to. **Esc** undoes the last region,
+  in the viewport or in the chat's message box; with no region left the view can move again, and Esc then leaves
+  Mark up (as do the toolbar's Mark up and the pill's ✕). What to change is
   written in the agent chat: while there are regions, a pill in its message box names them ("Markup regions 1, 2";
   its ✕ leaves Mark up), and the message names them by number (the user asked for the pill instead of a note field
   on the bar, 2026-12-06). The chat's Send then picks what lies under each line in that same view

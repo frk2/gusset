@@ -82,8 +82,21 @@ def _added(qtbot, w, tool):
                     timeout=10000)
 
 
+def _type_draft(qtbot, w, value, name):
+    """The Dimension tool's draft after the picks: name it (its right-click menu's Name…), type ``value`` on its tag
+    and press Enter."""
+    draft = w.viewer.core.snapper.draft
+    assert draft is not None and draft.driving, w.viewer.core.hint
+    assert w._name_draft(name)
+    w.viewer.setFocus()
+    for ch in f"{value:g}":
+        qtbot.keyClick(w.viewer, ch)
+    assert draft.edit.text == f"{value:g}"
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Return)
+
+
 def _dimension(qtbot, w, picks, value, name):
-    """The Dimension tool: pick ``picks`` (tree keys, or a target), type ``value`` as the driving value, Add."""
+    """The Dimension tool: pick ``picks`` (tree keys, or a target), type ``value`` as the driving value, Enter."""
     from gusset.app.reference_tool import reference_target, shown_references
 
     core = w.viewer.core
@@ -95,11 +108,7 @@ def _dimension(qtbot, w, picks, value, name):
             w._on_dimension_pick(target)
         else:
             w._on_annotation_activated(p)
-    assert w.dimension_bar.add.isVisible(), w.dimension_bar.label.text()
-    assert w.dimension_bar.driving.isChecked()
-    _set(qtbot, w.dimension_bar.value, f"{value:g}")
-    _set(qtbot, w.dimension_bar.name, name)
-    w.dimension_bar.add.click()
+    _type_draft(qtbot, w, value, name)
     qtbot.waitUntil(lambda: name in _dims(w) and _dims(w)[name].get("value") is not None, timeout=60000)
     w.clear_dimension_picks()
     return _dims(w)[name]
@@ -267,9 +276,7 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     w.dimension_button.click()
     w._on_annotation_activated("reference:point_1")
     w._on_annotation_activated("reference:right")
-    _set(qtbot, w.dimension_bar.value, "10")
-    _set(qtbot, w.dimension_bar.name, "point_again")
-    w.dimension_bar.add.click()
+    _type_draft(qtbot, w, 10, "point_again")
     qtbot.waitUntil(lambda: "over-defines point_1" in w.statusBar().currentMessage(), timeout=60000)
     assert "point_again" not in _text(root)
     w.clear_dimension_picks()
@@ -280,7 +287,7 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     assert "Edit value…" in [a.text() for a in menu.actions()]
     assert w.edit_dimension_value("axis_x", 70.0)
     qtbot.waitUntil(lambda: _refs(w)["axis_1"]["origin"][0] == pytest.approx(70), timeout=60000)
-    assert 'ASSEMBLY.dimension("axis_x", reference("axis_1"), reference("right"), value=70)' in _text(root)
+    assert 'ASSEMBLY.dimension("axis_x", reference("axis_1"), reference("right"), value=70' in _text(root)
 
     # the model changes (the axle hole 30 mm nearer the pivot): the plane follows, the dimension still holds
     x0 = _refs(w)["plane_1"]["origin"][0]

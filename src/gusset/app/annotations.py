@@ -68,7 +68,19 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound
 
-from .theme import CURRENT, FILL_HOVER, FILL_PICK, HOVER_WIDTH, LINE_HOVER, LINE_PICK, PICK_WIDTH, lift, stronger
+from .theme import (
+    ACCENT,
+    CURRENT,
+    FILL_HOVER,
+    FILL_PICK,
+    HOVER_WIDTH,
+    LINE_HOVER,
+    LINE_PICK,
+    ON_ACCENT,
+    PICK_WIDTH,
+    lift,
+    stronger,
+)
 
 log = logging.getLogger(__name__)
 
@@ -266,6 +278,8 @@ def label(kind: str, d: dict[str, Any]) -> str:
             bits = ([f"{off['mm']:.3g} mm"] if "mm" in off else []) + ([f"{off['deg']:.3g}°"] if "deg" in off else [])
             text += " off " + " ".join(bits)
         return text
+    if d.get("status") == "draft":  # the Dimension tool's, before Enter adds it: what it shows as typed
+        return d["text"]
     if d.get("status") == "error" or "text" not in d:
         return f"{d['name']} ?"
     text = d["text"]
@@ -318,6 +332,8 @@ class Annotations:
         self.picked: list[str] = []
         self.hovered: str | None = None  # the one under the cursor: hover colour
         self._related: set[str] = set()  # the datums and references a selected constraint relates: pick colour too
+        self.moving: dict[str, list[float]] = {}  # a dimension's tag being dragged: its name and the world point
+        self.editing: dict[str, Any] | None = None  # a dimension's value typed on its tag: {"name", "edit": ValueEdit}
 
     # ------------------------------------------------------------------ state
     def set_items(self, items: dict[str, Any]) -> None:
@@ -326,6 +342,7 @@ class Annotations:
 
     def set_data(self, data: dict[str, Any] | None) -> None:
         self.data = data or {}
+        self.moving = {}  # a dragged dimension's new place is saved in what came now
         self.draw()
 
     def shows(self, kind: str) -> bool:
@@ -733,13 +750,31 @@ class Annotations:
         away = _sub(mid, centre)
         return best if _dot(away, best) >= 0 else _mul(best, -1.0)
 
+    def place_of(self, d: dict[str, Any]) -> list[float] | None:
+        """Where a dimension's value sits, in world coordinates: the drag in progress (``moving``), else its saved
+        place (``at=``, the kernel's ``place``), else None (Gusset's own place)."""
+        if d.get("name") in self.moving:
+            return list(self.moving[d["name"]])
+        return self._anchor(d["place"]) if d.get("place") else None
+
     def _dimension(self, d: dict[str, Any], size: float) -> bool:
+        if self.editing and d.get("name") == self.editing["name"] and "text" in d:  # its value typed on its tag
+            edit = self.editing["edit"]
+            prefix = "⌀" if d.get("kind") == "diameter" else "R" if d.get("kind") == "radius" else ""
+            d = {**d, "status": "draft", "text": edit.shown(prefix),
+                 "editing": "selected" if edit.selected else "typing"}
         anchors = [self._anchor(a) for a in d.get("anchors") or []]
         if len(anchors) != 2 or any(p is None for p in anchors):
             return False
         color, fg, bg = self._status_colors(d.get("status"))
+        if d.get("editing"):  # the Dimension tool's value being typed: the tag in the accent, as a field with focus
+            # the measured value selected (typing replaces it): the accent behind it; typing: the accent's text
+            fg, bg = (ON_ACCENT, ACCENT) if d.get("editing") == "selected" else (ACCENT, COLORS["dimension_fill"])
         text = tag_text(d)
         gap = 0.08 * size
+        place = self.place_of(d)
+        if place is not None:
+            return self._placed(d, anchors, place, size, color, fg, bg, text)
         if d.get("kind") in ("diameter", "radius"):
             a, b = anchors
             span = _sub(b, a)
@@ -801,6 +836,81 @@ class Annotations:
         self._arrow(a2, _mul(line, -1.0), color)
         self._arrow(b2, line, color)
         self._tag(text, _mul(_add(a2, b2), 0.5), fg, bg, centre=True)
+        return True
+
+    def _placed(self, d: dict[str, Any], anchors, place, size: float, color, fg, bg, text: str) -> bool:
+        """A dimension drawn where the user put it (``place``, world): a distance's dimension line through it (square
+        to what it measures, its extension lines out to it, the line run on to a value set beyond them), a diameter's
+        or radius's line across the circle towards it with a leader, an angle's arc at its distance from the vertex."""
+        gap = 0.08 * size
+        kind = d.get("kind")
+        if kind in ("diameter", "radius"):
+            a, b = anchors
+            c = _mul(_add(a, b), 0.5) if kind == "diameter" else a
+            r = _len(_sub(b, a)) / (2.0 if kind == "diameter" else 1.0)
+            axis = self._local_dir(d["center"][0], d["axis"]) if d.get("center") and d.get("axis") else None
+            rel = _sub(place, c)
+            if axis is not None:  # the circle slides along its axis to the place (a round face's, anywhere on it)
+                c = _add(c, _mul(axis, _dot(rel, axis)))
+                rel = _sub(place, c)
+            radial = _unit(rel) if _len(rel) > 1e-9 else _unit(_sub(b, a)) if _len(_sub(b, a)) > 1e-9 else [1.0, 0, 0]
+            far = _add(c, _mul(radial, r))
+            near = _sub(c, _mul(radial, r)) if kind == "diameter" else c
+            tip = _add(c, rel) if _len(rel) > r else far
+            self._lines([_segment(near, far)] + ([_segment(far, tip)] if _len(_sub(tip, far)) > 1e-9 else []), color)
+            self._arrow(far, radial, color)
+            if kind == "diameter":
+                self._arrow(near, _mul(radial, -1.0), color)
+            self._tag(text, tip, fg, bg, centre=True)
+            return True
+        if kind == "angle" and d.get("vertex") and d.get("dirs"):
+            inst = d["vertex"][0]
+            v = self._anchor(d["vertex"])
+            da, db = (self._local_dir(inst, x) for x in d["dirs"])
+            if v is None or da is None or db is None:
+                return False
+            r = max(_len(_sub(place, v)), 0.02 * size)
+            theta = math.acos(max(-1.0, min(1.0, _dot(_unit(da), _unit(db)))))
+            mid = _unit(_add(_unit(da), _unit(db))) if theta < math.pi - 1e-6 else _perp(da)
+            if theta < 1e-4:
+                self._tag(text, _add(v, _mul(_unit(da), r)), fg, bg, centre=True)
+                return True
+            n = _unit(_cross(da, db))
+            circ = gp_Circ(gp_Ax2(_pnt(v), gp_Dir(*n), gp_Dir(*_unit(da))), r)
+            arc = BRepBuilderAPI_MakeEdge(circ, 0.0, theta).Edge()
+            ends = [_add(v, _mul(_unit(da), r)), _add(v, _mul(_unit(db), r))]
+            self._lines([arc, _segment(v, ends[0]), _segment(v, ends[1])], color)
+            self._arrow(ends[1], _unit(_cross(n, _unit(db))), color)
+            self._arrow(ends[0], _mul(_unit(_cross(n, _unit(da))), -1.0), color)
+            rel = _sub(place, v)
+            rel = _sub(rel, _mul(n, _dot(rel, n)))  # the value on the arc's circle, towards the place
+            self._tag(text, _add(v, _mul(_unit(rel) if _len(rel) > 1e-9 else mid, r)), fg, bg, centre=True)
+            return True
+        a, b = anchors
+        length = _len(_sub(b, a))
+        if length < 1e-9:
+            self._tag(text, place, fg, bg, centre=True)
+            return True
+        line = _unit(_sub(b, a))
+        rel = _sub(place, a)
+        t = _dot(rel, line)
+        w = _sub(rel, _mul(line, t))  # the dimension line's offset from what it measures
+        a2, b2 = _add(a, w), _add(b, w)
+        at = _add(a2, _mul(line, t))
+        edges = [_segment(a2, b2)]
+        if _len(w) > 1e-9:
+            u = _unit(w)
+            ext = _mul(u, min(0.35 * gap, 0.5 * _len(w) + 0.35 * gap))
+            start = _mul(u, min(0.1 * gap, 0.5 * _len(w)))  # a small gap at the measured point, as on a drawing
+            edges += [_segment(_add(a, start), _add(a2, ext)), _segment(_add(b, start), _add(b2, ext))]
+        if t < 0:
+            edges.append(_segment(a2, at))
+        elif t > length:
+            edges.append(_segment(b2, at))
+        self._lines(edges, color)
+        self._arrow(a2, _mul(line, -1.0), color)
+        self._arrow(b2, line, color)
+        self._tag(text, at, fg, bg, centre=True)
         return True
 
     def _constraint(self, c: dict[str, Any], size: float) -> bool:

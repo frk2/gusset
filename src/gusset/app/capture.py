@@ -23,7 +23,7 @@ def capture_window(window: QWidget, viewer, path: str | Path) -> Path:
         ratio = pixmap.devicePixelRatio()
         w, h = round(viewer.width() * ratio), round(viewer.height() * ratio)
         with tempfile.TemporaryDirectory() as tmp:
-            png = viewer.core.render_png(Path(tmp) / "viewport.png", w, h)
+            png = viewer.core.render_png(Path(tmp) / "viewport.png", w, h, hint=True)
             image = QImage(str(png))
         image.setDevicePixelRatio(ratio)
         origin = viewer.mapTo(window, QPoint(0, 0))

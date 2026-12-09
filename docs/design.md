@@ -584,9 +584,9 @@ means a driving dimension is a locked target (not a solver that moves components
 
 - **The tool.** The main toolbar's **Dimension** (D) turns it on: a tool that adds to
   the model sits with the toolbar's actions, not in the view bar, which only changes what is shown. Turning it on
-  shows the Dimensions display if it was off (a dimension added with it off would be saved but never drawn) and
-  the Dimension bar, which says what to pick and stays while the tool is on, so the viewport keeps its size between
-  picks; its ✕ (or D) ends the tool. Faces and edges are pickable and the cursor snaps, with a marker and the
+  shows the Dimensions display if it was off (a dimension added with it off would be saved but never drawn); a line
+  in the viewport's bottom-left corner says what to pick and what to do next (no bar opens over the viewport, so it
+  keeps its size); D ends the tool. Faces and edges are pickable and the cursor snaps, with a marker and the
   face or edge it is on outlined in the part's own colour a little brighter, to what it is near on the face or edge under it: a **vertex** (a square), an edge's
   **midpoint** (a triangle), a circle's or arc's **centre** (a circle with a cross), a cylinder's or circle's
   **axis** (a chain line along it), else the face or edge itself; an axis or point **datum** near the cursor wins
@@ -595,17 +595,33 @@ means a driving dimension is a locked target (not a solver that moves components
 - **Picks.** The first pick stays, brighter still and wider, its face or edge outlined. One round face or edge offers its **diameter**; two picks
   offer a **distance** (point, axis or plane to any; parallel axes and planes their spacing) or, for axes and
   planes that are not parallel, an **angle** (`assembly/measure.py`, the kernel's own math, so the bar's value is the
-  one the kernel will measure), drawn as a dashed preview line with its value. The **Dimension bar** shows the
-  picks, the value, **Driving / Variable** (Driving by default, its value the measured one), the tolerance (blank:
-  `data/annotations.toml`), the name (`distance_1`, `angle_1`, `diameter_1`) and **Add**, and a chip for each
-  constraint that holds between the two picks now (∥ ⊥ ◎ ≡). A third pick starts over.
+  one the kernel will measure). A third pick starts over.
+- **Placing, as in SolidWorks or Fusion** (requested by Faraz on 2026-12-08; Scratchpad mockup "Dimensions in the
+  viewport", answers A, B, A, then ISO 2768 for the tolerances). The picks' dimension is drawn at once as it will be
+  saved, its value and name (`distance_1`, `angle_1`, `diameter_1`) on its tag, and follows the cursor: a distance's
+  line on the plane through what it measures that faces the screen, a diameter's circle sliding along its axis, an
+  angle's arc at the cursor's distance. A click, or a press, drag and release (the camera stays), places it; its value
+  is then typed on its tag (the measured value selected, so the first digit replaces it; a digit typed while it still
+  follows the cursor places it there). **Enter** adds it; Esc cancels. Driving by default, holding what it measures.
+  A right-click gives **Name…** (the only way to name it), **Tolerance** (the default, ±0.01 from
+  `data/annotations.toml`, and the four ISO 2768-1 general tolerance classes f, m, c and v at its size: a length by
+  its value, an angle by its shorter leg; the number is written, never the class) and **Driving** / **Variable
+  (display only)**. Where it was placed is saved, `ASSEMBLY.dimension(..., at=(x, y, z))` in its first ref's
+  component's coordinates (world for the assembly's references), so it moves with that component; one without `at`
+  (the agent's) keeps Gusset's own place. A value typed that is not the measured one is its new value: on the
+  assembly's own reference geometry it is saved as typed (the solver moves the reference); on parts the dimension is
+  added holding what it measures and the new value goes to the agent, as **Edit value…** does. Constraints are not
+  offered here: two selected things show theirs in the bar under the pills.
+- **Saved dimensions.** Outside the tools a dimension's tag is dragged to move it (`place_dimension`, one undoable
+  step, nothing it measures changes) and double-clicked, or its menu's **Edit value…**, to type its value on its tag:
+  Enter sets it as Edit value does, Esc leaves it.
 - **Refs.** A vertex is `vertex("arm", 7, center=(...))` (`"arm/vertex/7"`), a point on an edge
   `point(edge("arm", 5, ...), "mid")` (`"arm/edge/5/mid"`: `start`, `mid`, `end` or `center`), both points;
   a face or edge as before. Each carries its signature, so a rebuild that renumbers the shape re-finds it; when
   the face or edge moved (the change the dimension asked for) or a cut shifted its centre, it is the one alike in
   type and size, or the nearest of several by a wide margin (`frames.NEAREST_RATIO`: a tube's straights share one
   bore), else it is lost and the dimension is an error.
-- **Direct.** Add calls `add_dimension` or `add_constraint` in the user's project, one undoable step, no agent.
+- **Direct.** Enter calls `add_dimension` in the user's project, one undoable step, no agent.
   A right-click on a dimension's tag in the viewport, or on its row in the model tree, opens its menu: **Make
   driving (hold <measured>)**, **Make variable (display only)** (`set_dimension`), **Rename…**
   (`rename_annotation`), **Delete** (`remove`); on a constraint Rename and Delete. A click on a dimension or

@@ -4254,10 +4254,13 @@ class MainWindow(QMainWindow):
         leave.activated.connect(self._escape)
 
     def _escape(self) -> None:
-        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave Mark up, else end a
+        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): close the Mate card (the chip and
+        the picks stay), else leave Mark up, else end a
         Show me, else end Line's chain, else end Point, Axis, Plane or Line, else clear the Dimension tool's picks, else go from one change of a
         diff back to all of them, else hide the scratchpad or leave the changes, else clear the selection."""
-        if self.markup_active():
+        if self.mate_bar.isVisible():
+            self.mate_bar.dismiss()
+        elif self.markup_active():
             self.cancel_markup()
         elif self.end_show_me():
             pass

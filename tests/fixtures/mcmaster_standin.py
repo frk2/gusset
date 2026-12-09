@@ -19,8 +19,32 @@ FLANGED = {
          "url": "https://www.mcmaster.com/12345A679/"},
     ],
 }
+
+
+def _screws() -> dict:
+    """A broad family for the spec filter chips: made-up socket head screws, in no size order (as McMaster lists)."""
+    sizes = {"M3": ("0.5 mm", "2.5 mm", [6, 8, 10, 12, 16, 20, 25, 30, 35, 40]), "M10": ("1.5 mm", "8 mm", [20, 40]),
+             "M2": ("0.4 mm", "1.5 mm", [4, 6, 8]), "M4": ("0.7 mm", "3 mm", [10, 12, 16]),
+             "M2.5": ("0.45 mm", "2 mm", [6, 8, 10])}
+    rows = []
+    for thread, (pitch, drive, lengths) in sizes.items():
+        for lg in lengths:
+            materials = ["Black-Oxide Alloy Steel"] + (["18-8 Stainless Steel"] if thread == "M3" and lg in (8, 10) else [])
+            for material in materials:
+                n = len(rows) + 1
+                rows.append({"part_number": f"11111A{100 + n}", "url": f"https://www.mcmaster.com/11111A{100 + n}/",
+                             "price_text": f"${5 + n * 0.25:.2f}", "package_quantity": 100,
+                             "specs": {"Thread Size": thread, "Lg.": f"{lg} mm",
+                                       "Threading": "Partially Threaded" if lg >= 40 else "Fully Threaded",
+                                       "Material": material, "Drive Size": drive, "Thread Pitch": pitch,
+                                       "group_1": "DIN 912"}})
+    return {"total": len(rows), "product_family": "Socket Head Screws", "listings": rows}
+
+
+SCREWS = _screws()
 DATA = {
     "searches": {
+        "socket head screw": SCREWS,
         "flanged bushing": FLANGED,
         "sleeve bearing": FLANGED,  # the UI tests' searches
         "bearing 8 mm bore": FLANGED,

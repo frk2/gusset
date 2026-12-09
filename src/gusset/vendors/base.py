@@ -103,6 +103,7 @@ class Product:
     family: str = ""  # the vendor's product family, e.g. "Ball Bearings"
     cad: list[str] = field(default_factory=list)  # formats offered, e.g. ["step"]
     status: str = ""
+    columns: dict[str, str] = field(default_factory=dict)  # a search row's every spec column (the panel's filters)
 
     def to_dict(self) -> dict[str, Any]:
         return {k: v for k, v in asdict(self).items() if v not in (None, "", [], {})}
@@ -201,11 +202,13 @@ class Vendor:
                                                           if "lookup" in self.capabilities else ""))
 
     def search_page(self, query: str, limit: int = 10, family: str | None = None,
-                    filters: dict[str, str] | None = None) -> dict[str, Any]:
+                    filters: dict[str, str] | None = None, every_row: bool = False) -> dict[str, Any]:
         """A search as the Components panel shows it: ``products``, and where the vendor has them ``total`` (how
         many parts matched), ``family`` (the product family shown) and ``families`` (``title``, ``count``: the
         others the query spans; ``family=`` picks one). ``filters``: spec column → value, where the vendor can narrow by
-        them (this default ignores them)."""
+        them (this default ignores them). ``every_row``: a vendor whose answer holds the family's whole table anyway
+        (McMaster) returns every row, each with its ``columns``, for the panel's spec filters (this default ignores
+        it: ``limit`` rows)."""
         return {"products": self.search(query, limit)}
 
     def lookup(self, part_number: str) -> Product:

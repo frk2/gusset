@@ -33,3 +33,6 @@ timeout_s = 40
 # Rows a search shows, and how many of a row's spec columns the result line names (McMaster's grid order).
 results = 8
 spec_columns = 5
+# The most rows of one product family the Components panel keeps (in memory, for the search's cache time) for its
+# spec filter chips. McMaster sends the whole table in one answer; a larger family is filtered among its first rows.
+filter_rows = 3000

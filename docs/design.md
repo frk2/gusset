@@ -1256,13 +1256,24 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   PARAMETRIC · OFFLINE (rows with specs, a choice and Drop in, the top result's order term), MY LIBRARY ·
   OFFLINE, MCMASTER-CARR · PRESS ENTER (rows with part number, McMaster's price basis and specs, Drop in and
   Open ↗ in the user's own browser; a broad search shows McMaster's product families as chips and a chip shows
-  that family's parts; Get STEP by part number) and the user's catalogs; then a section per addon vendor that
+  that family's parts; spec filter chips narrow a family's rows; Get STEP by part number) and the user's catalogs; then a section per addon vendor that
   no vendor catalog covers (its API status with Settings…, Get STEP by part number, its own search results;
   notices to re-fetch a missing vendor model or release an API subscription), STEP FILES (the drop zone, Choose STEP file…, the Downloads opt-in), IN THIS PROJECT (imported
   STEP components: Drop in, Add to library) and MY LIBRARY. Drop in mates with the selected face. The
   tree shows each component's source ("catalog · 6000-2RS · order: McMaster …", "McMaster 91290A115 ·
   your download, this project only", "own part · STEP"); the BOM lists the generator, vendor and part
   number and the order reference.
+- **Spec filter chips** (decided 2026-12-09, Scratchpad mockup "McMaster spec filter chips": layout A, filtered in
+  memory, empty values hidden). McMaster lists a family's rows in its own order, not by the size typed, so a vendor
+  family's rows come with a row of value chips per spec column (`catalog/spec_filters.py`): the columns with two or
+  more values among the rows, in McMaster's column order, the first three shown and the rest under "More filters";
+  values sorted by size (M2, M2.5, M3 … M10; 1/4", 5/16"), each with how many parts it leaves given the other
+  picks, a value that would leave none hidden, a column's first eight values then "+N". A click picks a value (one
+  per column, columns combined), a second click clears it, "Clear filters" clears all; the status line says "N of
+  M parts". The picks narrow the rows McMaster already sent (it answers with the family's whole table; the panel
+  keeps up to `filter_rows` of them in memory, for the search's cache time, never on disk), so a click asks McMaster
+  nothing. A new search or another family starts without picks. The agent narrows with
+  `catalog_search(filters=...)` instead and never gets the kept rows.
 - **Agent**: `catalog_search` (with each vendor's search term, what it can do now, an API search's
   results, the user's local catalogs' hits and how to run each agentic catalog; `catalog=<id>` searches one
   catalog, running an agentic one), `catalogs`, `catalog_save`, `catalog_remove`, `place`, `import_step`, `import_part_step`, `component_frames`, `my_library`, `vendor_lookup`,
@@ -1338,7 +1349,8 @@ Components panel.
   line on its terms); `settings_schema()` for Settings → Vendors (secret fields go to the OS keyring through
   `keyring`, never into a project, a log or the settings file); `product_url(pn)`
   and `part_number_from(url, filename)` for a part's page and a dropped file; `search(query, limit)`,
-  `search_page(query, limit, family)` (rows, total and product families), `lookup(pn)`, `price(pn)`, `fetch_cad(pn, dest)` (a file in the project's
+  `search_page(query, limit, family, filters, every_row)` (rows, total and product families; `every_row`: a vendor
+  whose answer holds the family's whole table returns every row with its spec `columns`, for the panel's filters), `lookup(pn)`, `price(pn)`, `fetch_cad(pn, dest)` (a file in the project's
   staging, then the shared import path) and `forget(pn)` (release what the vendor keeps for a part).
   The built-ins plus every `gusset.vendors` entry point are registered; a broken addon is skipped
   and listed. Provenance: `vendor = <id>`, `cad_origin` (`user_download`, `vendor_api`;

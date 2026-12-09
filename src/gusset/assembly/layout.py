@@ -19,6 +19,10 @@ Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constraints move components
 Each moving thing is an unknown of the solver: ``@<instance>`` a floating component's pose (x, y, z in mm, then a
 rotation vector in degrees), ``~<joint>`` a joint's free values. ``derive`` turns them into every instance's placement
 (``PLACEMENTS``), re-walking the joint tree below what moved.
+
+Each also names other starts for the solver (``refsolve``'s seeds), so a part turns as far as it must: a floating
+pose turned a quarter turn either way, or a half turn, about each world axis through its centre; a joint's angle a
+quarter turn either way, or a half turn, on.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import numpy as np
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
 
 from . import pose
@@ -33,6 +38,7 @@ from . import pose
 PLACEMENTS = "@placements"  # the derived frames' key: instance -> its placement (gp_Trsf)
 JOINT_KEYS = {"revolute": ("angle",), "linear": ("position",), "cylindrical": ("angle", "position"),
               "ball": ("rx", "ry", "rz")}
+TURNS = [(axis, deg) for deg in (90.0, -90.0, 180.0) for axis in range(3)]  # the seeds' turns (see the text)
 
 
 def pose_name(instance: str) -> str:
@@ -99,13 +105,13 @@ class Layout:
             if n.startswith("@"):
                 # a group's root moves for what the joints on it cannot do, and turns after a lone part turns
                 tiers = [0.5] * 3 + [1.5] * 3 if n[1:] in self.groups else [0] * 3 + [1] * 3
-                out.append(Unknown(n, [0.0] * 6, _pose_values, tiers=tiers, label=words(n)))
+                out.append(Unknown(n, [0.0] * 6, _pose_values, tiers=tiers, label=words(n), seeds=_pose_seeds))
             elif n.startswith("~"):
                 jd = self.joints[n[1:]]
                 keys = JOINT_KEYS[jd["type"]]
                 out.append(Unknown(n, [float(jd["values"].get(k, 0.0)) for k in keys],
                                    lambda x, keys=keys: dict(zip(keys, x, strict=True)), tiers=[0] * len(keys),
-                                   label=words(n)))
+                                   label=words(n), seeds=_angle_seeds if keys[0] == "angle" else None))
         return out
 
     def placement(self, instance: str, x: list[float]) -> gp_Trsf:
@@ -136,6 +142,47 @@ class Layout:
 
 def _pose_values(x: list[float]) -> dict[str, Any]:
     return {"x": list(x)}
+
+
+def _matrix(w) -> np.ndarray:
+    """The rotation matrix of the rotation vector ``w`` (degrees)."""
+    w = np.radians(np.asarray(w, dtype=float))
+    angle = float(np.linalg.norm(w))
+    if angle < 1e-15:
+        return np.eye(3)
+    k = w / angle
+    kx = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    return np.eye(3) + math.sin(angle) * kx + (1 - math.cos(angle)) * kx @ kx
+
+
+def _vector(m: np.ndarray) -> list[float]:
+    """The rotation vector (degrees, at most a half turn) of the rotation matrix ``m``."""
+    angle = math.acos(max(-1.0, min(1.0, (float(np.trace(m)) - 1) / 2)))
+    if angle < 1e-12:
+        return [0.0, 0.0, 0.0]
+    if math.pi - angle < 1e-6:  # a half turn: the axis from m + I
+        b = (m + np.eye(3)) / 2
+        k = b[:, int(np.argmax(np.diag(b)))]
+    else:
+        k = np.array([m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1]])
+    k = k / np.linalg.norm(k)
+    return [float(v) for v in k * math.degrees(angle)]
+
+
+def _pose_seeds(x: list[float]) -> list[list[float]]:
+    """A floating pose's other starts: turned by each of ``TURNS`` about a world axis through its centre."""
+    now = _matrix(x[3:6])
+    out = []
+    for axis, deg in TURNS:
+        w = [0.0, 0.0, 0.0]
+        w[axis] = deg
+        out.append(list(x[:3]) + _vector(_matrix(w) @ now))
+    return out
+
+
+def _angle_seeds(x: list[float]) -> list[list[float]]:
+    """A joint's other starts: its angle a quarter turn either way, or a half turn, on (a position stays)."""
+    return [[x[0] + deg, *x[1:]] for deg in (90.0, -90.0, 180.0)]
 
 
 def moved(before: gp_Trsf, after: gp_Trsf, centre) -> dict[str, float]:

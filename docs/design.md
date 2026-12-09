@@ -795,6 +795,15 @@ solves them on every change.
     dimensions and constraints are solved there. A reference never moves a part: what the first pass gave the parts
     stays, and an equation between such a reference and a part that cannot hold once the part is placed is a
     conflict (follow-up from #135, 2026-12-08).
+  - **Any turn** (bug "Solver can't rotate a floating component", 2026-12-08). Where two directions are square the
+    solver's residuals are flat, so it could not start a turn (a shaft at 90° to the axis it must be coaxial with) and
+    called that over-defining the axis. Now, when an equation does not hold from where the parts are, or holds only by
+    moving a reference, it tries again from other starts: a floating component turned a quarter turn either way or a
+    half turn about each world axis, a joint's angle a quarter or half turn on; it keeps the result that moves the
+    references least, then turns least, then moves least. One that still does not hold **over-defines** only where
+    nothing left free changes it (the parts moved within what the other equations leave them, it stays as far off);
+    otherwise it is not reached ("the solver found no pose of motor (6 degrees of freedom free) where it holds"): a
+    target, as for a joint that cannot reach, which the user's own add refuses and the agent's keeps.
   - **Direct and live.** As a reference keeps `near`, assembly.py keeps where a component starts (`at=`, `rotate=`,
     a joint's `angle=` or `position=`): every solve starts there and moves it so its dimensions and constraints hold.
     The user's add (the selection bar, the Dimension bar) is one undoable step with no agent; the component glides to

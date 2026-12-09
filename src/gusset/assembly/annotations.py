@@ -386,11 +386,98 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
     ``asm.solved_references`` for everything measured after. Returns, per reference, its free and total degrees of
     freedom, and the equations that conflict or cannot be measured; with ``layout``, also ``placements`` (every
     instance's, where the solver put it), ``joint_values`` and ``component_free`` (what each floating component's
-    pose and each joint has left). A reference on a part's face or datum is placed on that plane where the part is
-    at the start; one on a reference plane moves with it."""
+    pose and each joint has left). A reference on a part's face or datum sits on that face where the part ends up:
+    when the solver moved the part, the references are solved again with every part where it ended up and each
+    such reference's sketch plane carried with its part, so it rides along as if sketched there (a second pass: a
+    reference never moves a part); one on a reference plane moves with it."""
     from .layout import PLACEMENTS, words
+    from .references import plane_basis
+    from .refsolve import solve
+
+    groups = {g[0]: g for g in chains(asm).values()}
+    unknowns, equations, movers, on_errors = _system(asm, sources, placements, tol, layout)
+    result = solve(unknowns, equations, groups, derive=layout.derive if layout is not None and movers else None)
+    moved = result.derived.get(PLACEMENTS) or dict(placements)
+    refs, again = result, set()  # what places the references; the equations solved again for them
+    if layout is not None and _sketched_on_moved(asm, placements, moved):
+        unknowns, ref_equations, _, on_errors = _system(asm, sources, moved, tol, None, moved_from=placements)
+        refs = solve(unknowns, ref_equations, groups)
+        again = {eq.key for eq in ref_equations}
+    asm.solved_references = {k: v for k, v in refs.frames.items() if k in asm.references}
+    for u in unknowns:  # the sketch plane each reference on a reference plane found there
+        if u.host is not None:
+            host = refs.frames.get(u.host)
+            ref = asm.references[u.name]
+            ref.basis = plane_basis(host, ref.on) if host else None
+    drives: dict[str, list[str]] = {}
+    for eq in equations:  # the components' from the first pass; the references' from the pass that placed them
+        if eq.key in result.held:
+            for n in eq.names:
+                if refs is result or n[:1] in "@~":
+                    drives.setdefault(n, []).append(eq.key.split(":", 1)[1])
+    if refs is not result:
+        for eq in ref_equations:
+            if eq.key in refs.held:
+                for n in eq.names:
+                    drives.setdefault(n, []).append(eq.key.split(":", 1)[1])
+
+    def merged(first: dict[str, str], second: dict[str, str]) -> dict[str, str]:
+        return {**{k: v for k, v in first.items() if k not in again}, **second} if again else first
+
+    out = {"free": {**result.free, **refs.free}, "values": {**result.values, **refs.values},
+           "conflicts": merged(result.conflicts, refs.conflicts), "errors": merged(result.errors, refs.errors),
+           "drives": drives, "equations": {eq.key: [words(n) for n in eq.names] for eq in equations},
+           "chain_free": refs.group_free, "on_errors": on_errors,
+           "unreached": result.unreached}  # the pass that moves the components says what it did not reach
+    if layout is not None:
+        out["placements"] = moved
+        out["joint_values"] = {n[1:]: {k: round(float(v), 9) + 0.0 for k, v in result.frames[n].items()}
+                               for n in movers if n.startswith("~")}
+        out["component_free"] = {n: result.free.get(n, 0) for n in movers}
+    return out
+
+
+def _sketched_on_moved(asm: Assembly, before: dict[str, Any], after: dict[str, Any]) -> bool:
+    """Whether a reference is sketched on a part's face or datum whose part the solver moved."""
+    for r in asm.references.values():
+        on = r.on
+        if isinstance(on, dict) and on.get("kind") in ("face", "frame"):
+            a, b = before.get(on.get("instance")), after.get(on.get("instance"))
+            if a is not None and b is not None and _moved(a, b):
+                return True
+    return False
+
+
+def _carried(b: dict[str, Any], before: Any, after: Any) -> dict[str, Any]:
+    """A sketch plane moved with its part from ``before`` to ``after`` (placements): its own axes and names kept."""
+    if before is None or after is None or not _moved(before, after):
+        return b
+    t = pose.mul(after, pose.inv(before))
+
+    def pt(p):
+        q = gp_Pnt(*p).Transformed(t)
+        return [round(q.X(), 9) + 0.0, round(q.Y(), 9) + 0.0, round(q.Z(), 9) + 0.0]
+
+    def dr(d):
+        q = gp_Dir(*d).Transformed(t)
+        return [round(q.X(), 12) + 0.0, round(q.Y(), 12) + 0.0, round(q.Z(), 12) + 0.0]
+
+    return {**b, "origin": pt(b["origin"]), "u": dr(b["u"]), "v": dr(b["v"]), "n": dr(b["n"])}
+
+
+def _moved(a: Any, b: Any) -> bool:
+    return any(abs(x - y) > 1e-12 for x, y in zip(pose.to_list(a), pose.to_list(b), strict=True))
+
+
+def _system(asm: Assembly, sources: dict[str, Any], placements: dict[str, Any], tol: dict[str, float], layout: Any,
+            moved_from: dict[str, Any] | None = None) -> tuple[list[Any], list[Any], set[str], dict[str, str]]:
+    """The solver's unknowns and equations with the components at ``placements`` (and, with ``layout``, moving within
+    their freedom): the references' sketch planes found there. With ``moved_from`` (where the solver moved the
+    components from), a sketch plane on a part's face or datum is found where its part started and carried by the
+    part's move, so ``near`` keeps its place on the part. Also the components' unknowns' names and what is wrong
+    with each reference's plane."""
     from .references import GeometryError, names_of, place, plane_basis, start
-    from .refsolve import Equation, Unknown, solve
+    from .refsolve import Equation, Unknown
 
     unknowns = []
     on_errors: dict[str, str] = {}
@@ -410,7 +497,9 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
             on_errors[r.name] = f"its plane, {host!r}, is not a reference plane of the assembly"
             r.basis = plane_basis({"origin": [0.0, 0.0, 0.0], "z": [0.0, 0.0, 1.0]}, on)
         elif isinstance(on, dict):
-            r.basis, problem = sketch_basis(on, sources, asm, placements)
+            r.basis, problem = sketch_basis(on, sources, asm, placements if moved_from is None else moved_from)
+            if moved_from is not None:
+                r.basis = _carried(r.basis, moved_from.get(on.get("instance")), placements.get(on.get("instance")))
             if problem:
                 on_errors[r.name] = problem
         names = names_of(r.spec)
@@ -465,28 +554,7 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
             moving)))
     if layout is not None:
         unknowns += layout.unknowns(movers)
-    groups = {g[0]: g for g in chains(asm).values()}
-    result = solve(unknowns, equations, groups, derive=layout.derive if layout is not None and movers else None)
-    asm.solved_references = {k: v for k, v in result.frames.items() if k in asm.references}
-    for u in unknowns:  # the sketch plane each reference on a reference plane found there
-        if u.host is not None:
-            host = result.frames.get(u.host)
-            ref = asm.references[u.name]
-            ref.basis = plane_basis(host, ref.on) if host else None
-    drives: dict[str, list[str]] = {}
-    for eq in equations:
-        if eq.key in result.held:
-            for n in eq.names:
-                drives.setdefault(n, []).append(eq.key.split(":", 1)[1])
-    out = {"free": result.free, "values": result.values, "conflicts": result.conflicts, "errors": result.errors,
-           "drives": drives, "equations": {eq.key: [words(n) for n in eq.names] for eq in equations},
-           "chain_free": result.group_free, "on_errors": on_errors, "unreached": result.unreached}
-    if layout is not None:
-        out["placements"] = result.derived.get(PLACEMENTS) or dict(placements)
-        out["joint_values"] = {n[1:]: {k: round(float(v), 9) + 0.0 for k, v in result.frames[n].items()}
-                               for n in movers if n.startswith("~")}
-        out["component_free"] = {n: result.free.get(n, 0) for n in movers}
-    return out
+    return unknowns, equations, movers, on_errors
 
 
 def references(asm: Assembly, solved: dict[str, Any] | None = None) -> list[dict[str, Any]]:

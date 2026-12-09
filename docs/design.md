@@ -778,6 +778,14 @@ solves them on every change.
     floating component's rotations, then the references. A step uses a costlier tier only for what the cheaper ones
     cannot do, so a part moves before it turns, and a reference moves only for what no part can take (a grounded
     part's face). A reference on a part therefore still follows a grounded part.
+  - **A reference sketched on a moved part rides with it.** When the solver moves a part that a reference is
+    sketched on (its face or plane datum), the references are solved again (`annotations.solve_references`' second
+    pass): every part stays where it ended up, and each such reference's sketch plane is the one where its part
+    started, carried by the part's move with its own axes, so `near` keeps its place on the face (a point on the
+    block's top face slides and turns with the block, not left on the plane where it was). The references'
+    dimensions and constraints are solved there. A reference never moves a part: what the first pass gave the parts
+    stays, and an equation between such a reference and a part that cannot hold once the part is placed is a
+    conflict (follow-up from #135, 2026-12-08).
   - **Any turn** (bug "Solver can't rotate a floating component", 2026-12-08). Where two directions are square the
     solver's residuals are flat, so it could not start a turn (a shaft at 90° to the axis it must be coaxial with) and
     called that over-defining the axis. Now, when an equation does not hold from where the parts are, or holds only by

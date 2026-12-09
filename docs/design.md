@@ -33,7 +33,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
 | Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP, Fabworks, Digital Metal or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
-| No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". Dimensions and constraints the user adds with the Dimension tool are direct too (they never change geometry); only a driving dimension's new value goes to the agent (decided with Faraz on 2026-12-05, "Dimensions by hand"). |
+| No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". Dimensions and constraints the user adds with the Dimension tool are direct too (they never change geometry); only a driving dimension's new value goes to the agent (decided with Faraz on 2026-12-05, "Dimensions by hand"). A Ctrl-drag of a component through its degrees of freedom is direct too: release writes where it left it (decided with Faraz on 2026-12-08, Q3 B of "Component DOF and Ctrl-drag"; see "Ctrl-drag"). |
 | Scratchpads | Every agent conversation has one **scratchpad** in the viewport. A task agent's is what it staged, coloured as a diff (green added, red removed, orange changed) as it stages; the main agent's is the project. The agent explains it with **Show me's**: blue pills that glide the camera there, turn the other parts see-through and draw its notes and Gusset's measured dimensions on the geometry. Every Show me in the app looks and behaves the same. Decided with Faraz on 2026-12-07 (replacing the 2026-12-04 proposals); see "Scratchpads" and "Show me". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
@@ -819,6 +819,22 @@ solves them on every change.
     (`unreached`, an `assembly.constraint` error until the model holds it): the agent's add keeps it and changes the
     parts or joints, while the user's own add is refused and undone. One that over-defines a reference is refused as
     before. The whole-task diff shows a component a constraint moved as moved.
+- **Ctrl-drag** (decided with Faraz on 2026-12-08, Scratchpad mockup "Component DOF and Ctrl-drag": Q1 the tree's
+  labels as they are, Q2 A, Q3 B; `assembly/drag.py`, `app/part_drag.py`). A Ctrl-press on a component grabs the point
+  under the cursor, and dragging pulls that point: the component follows the cursor at once (no mass, no coasting) as
+  far as its freedom lets it, through the same unknowns a constraint moves (`layout.movers`: the free joints between it
+  and the grounded component, then its floating root's pose), with every driving dimension and constraint that held
+  still holding. The pull is the grabbed point's offset from the cursor's line of sight, square to it, so a free part
+  slides in the view plane; a part moves before it turns (the solver's tiers), so a revolute swings, a part on an axis
+  slides along it and turns about it, and what a child's joints cannot reach moves its floating root. A joint stops at
+  its limits; references never move. The viewport draws where it started (a dashed, see-through ghost) and the pull (a
+  dashed accent band from the grabbed point to the cursor); the status bar says `Dragging motor · 3 DOF · moved 42
+  mm`. Release writes it into assembly.py (a floating root's `at=` and `rotate=`, a joint's `angle=` or `position=`) as
+  one undoable step, without the agent, and the status bar says how far it moved (Undo puts it back); Esc puts it back
+  and writes nothing. A Ctrl-click without a drag still toggles the selection. The kernel keeps each project's last
+  solve (`runner._SOLVED`) and one drag at a time (`drag_start`, `drag_move`, `drag_end`); the window sends one call at
+  a time, only the latest cursor while one runs. In the model tree a floating component's mark (`⚠ floating · 4 DOF`)
+  starts the row's second line when the panel is too narrow to show it after the name.
 - **assembly.py.** Under `# reference geometry: points, axes, planes and lines placed from the primary planes`, before
   the dimensions: `ASSEMBLY.point("point_1", "top", near=(40, 10))`, `ASSEMBLY.axis("axis_1", "top", near=(40, 10))`
   (`along="x"` lies in the plane), `ASSEMBLY.plane("plane_1", "front", near=12)` (`about="x"`, `near=(12, 0)`, tilts),
@@ -1792,7 +1808,8 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **Stays direct.** Drop in (catalog, this project, My library), bought STEP import (a file, a vendor download,
   Fetch, Re-fetch), Undo, Redo, Revert to and the settings (maker consent, Homegrown machines, Vendors, stock,
   auto-apply) act at once, as one history step where they change files. Moving a joint slider or animating
-  it changes nothing.
+  it changes nothing. A Ctrl-drag of a component writes where it is left as one step (decided with Faraz on
+  2026-12-08, "Ctrl-drag").
 - Without the app (the standalone MCP server) there is no UI and no tasks: an external agent's tools apply
   directly, as before.
 

@@ -263,8 +263,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
 - Gusset has no manual edits: a UI button that changes a part or the assembly (Mate, Use on a bridge card,
   Keep pose, Lock down, Use <maker>, Edit value of a driving dimension, Rename or Delete of a datum) is a shortcut that sends the agent the exact
   call (`MainWindow.send_shortcut`, `compose_shortcut`), never a direct service call. Only Drop in, bought STEP
-  import, Undo/Redo, Revert to, settings and the Dimension tool's dimensions and constraints (add, driving or
-  variable, rename, remove: no geometry changes) act directly. Made STEP import goes to the agent (design.md, "UI
+  import, Undo/Redo, Revert to, settings, the Dimension tool's dimensions and constraints (add, driving or
+  variable, rename, remove: no geometry changes) and a Ctrl-drag of a component through its degrees of freedom
+  (`app/part_drag.py`: release writes its `at=`, `rotate=` or joint values) act directly. Made STEP import goes to the agent (design.md, "UI
   shortcuts", "Dimensions by hand").
 - A bridge variant builds in `.gusset/staging/` only and never changes a bought component. Bridge
   defaults (load, processes, screws) live in `data/bridge.toml`, material densities and moduli in

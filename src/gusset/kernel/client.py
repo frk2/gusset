@@ -246,6 +246,15 @@ class KernelClient:
                             after=str(after) if after else None, out=str(out) if out else None, prefix=prefix,
                             faces=list(faces or []))
 
+    def drag_start(self, project_root: str | Path, instance: str, grab: list[float]) -> dict:
+        return self.request("drag_start", root=str(project_root), instance=instance, grab=list(grab))
+
+    def drag_move(self, origin: list[float], direction: list[float]) -> dict:
+        return self.request("drag_move", origin=list(origin), direction=list(direction))
+
+    def drag_end(self) -> dict:
+        return self.request("drag_end")
+
     def close(self) -> None:
         with self._lock:
             if self.alive:

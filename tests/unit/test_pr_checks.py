@@ -18,7 +18,15 @@ def ui(modules: str) -> tuple[str, list[str]]:
 
 
 def test_docs_only_is_lint_only():
-    assert pr_checks.plan(["AGENTS.md", "docs/platform-test-backlog.md"]) == [LINT]
+    assert pr_checks.plan(["AGENTS.md", "docs/design.md"]) == [LINT]
+
+
+def test_a_backlog_entry_adds_the_backlog_check():
+    backlog = ("backlog", ["python3", "scripts/platform_backlog.py", "--check"])
+    assert pr_checks.plan(["AGENTS.md", "docs/platform-test-backlog/142.md"]) == [LINT, backlog]
+    assert pr_checks.adds_backlog_entry(["src/gusset/app/window.py", "docs/platform-test-backlog/142.md"])
+    assert not pr_checks.adds_backlog_entry(["src/gusset/app/window.py", "docs/platform-test-backlog/README.md"])
+    assert pr_checks.rerun_plan({"ui": [], "tests": [], "ci": False, "backlog": True}) == [LINT, backlog]
 
 
 def test_leaf_feature_runs_its_probes_and_the_branch_tests():

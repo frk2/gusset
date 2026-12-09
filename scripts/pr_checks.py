@@ -7,6 +7,8 @@ Runs, for the changes since the merge base with origin/main (committed or not):
    the same routing as PR CI), with `gusset-verify --only ui --pr-ui=...`
 3. the test files the branch itself adds or edits outside `tests/ui`, `tests/live` and `tests/package`
 4. the CI routing tests, when the branch edits `.github/` (which selects no UI probes: nothing there runs in the app)
+5. the platform test backlog's check (`scripts/platform_backlog.py --check`), when the branch edits an entry in
+   docs/platform-test-backlog/; without one, a reminder to add the PR's own entry, `<PR number>.md`
 
 Nothing on Windows or macOS. Run it on a virtual display (the UI probes open windows):
 
@@ -33,6 +35,8 @@ sys.path.insert(0, str(ROOT / ".github" / "ci"))
 from ui_scope import ALL_UI_PROBES, ui_probes  # noqa: E402
 
 OPT_IN_SUITES = ("tests/ui/", "tests/live/", "tests/package/")
+BACKLOG = "docs/platform-test-backlog/"
+BACKLOG_CHECK = ["python3", "scripts/platform_backlog.py", "--check"]
 OUT = ROOT / ".gusset-verify" / "pr-checks"
 STATE = OUT / "last.json"
 UI_JUNIT = OUT / "junit-ui.xml"  # gusset-verify's, in its --out folder
@@ -50,8 +54,13 @@ def changed_paths(base: str) -> list[str]:
     return sorted({p for p in (*tracked, *untracked) if p})
 
 
+def adds_backlog_entry(paths: list[str]) -> bool:
+    """Whether the branch adds or edits a PR's entry in the platform test backlog (not its README)."""
+    return any(p.startswith(BACKLOG) and p != BACKLOG + "README.md" for p in paths)
+
+
 def plan(paths: list[str], all_probes: bool = False) -> list[tuple[str, list[str]]]:
-    """(kind, command) for each check: lint, ui, tests, ci."""
+    """(kind, command) for each check: lint, ui, tests, ci, backlog."""
     commands = [("lint", ["uv", "run", "ruff", "check", "."])]
     probes: frozenset[str] = ALL_UI_PROBES if all_probes else frozenset()
     for path in paths:
@@ -68,6 +77,8 @@ def plan(paths: list[str], all_probes: bool = False) -> list[tuple[str, list[str
                                    *tests]))
     if any(p.startswith(".github/") for p in paths):
         commands.append(("ci", ["python3", "-m", "unittest", "discover", "-s", ".github/ci"]))
+    if any(p.startswith(BACKLOG) for p in paths):
+        commands.append(("backlog", BACKLOG_CHECK))
     return commands
 
 
@@ -98,6 +109,8 @@ def rerun_plan(state: dict) -> list[tuple[str, list[str]]]:
                                    f"--junitxml={RERUN_JUNIT.relative_to(ROOT)}", *nodes]))
     if state.get("ci"):
         commands.append(("ci", ["python3", "-m", "unittest", "discover", "-s", ".github/ci"]))
+    if state.get("backlog"):
+        commands.append(("backlog", BACKLOG_CHECK))
     return commands
 
 
@@ -117,7 +130,11 @@ def main(argv: list[str] | None = None) -> int:
             print("nothing failed in the last run; lint only", flush=True)
     else:
         state = {}
-        commands = plan(changed_paths(args.base), args.all_probes)
+        paths = changed_paths(args.base)
+        commands = plan(paths, args.all_probes)
+        if not adds_backlog_entry(paths):
+            print(f"pr_checks: reminder: add this PR's {BACKLOG}<PR number>.md (what to try on Windows and macOS; "
+                  f"{BACKLOG}README.md)", flush=True)
     results: dict[str, int] = {}
     env = dict(os.environ, GUSSET_EVIDENCE_DIR=str(OUT))
     if not args.plan:
@@ -136,9 +153,10 @@ def main(argv: list[str] | None = None) -> int:
             still = state.get("ui", []) + state.get("tests", [])
         new = {"ui": [n for n in still if n.startswith("tests/ui/")],
                "tests": [n for n in still if not n.startswith("tests/ui/")],
-               "ci": bool(results.get("ci", 0))}
+               "ci": bool(results.get("ci", 0)), "backlog": bool(results.get("backlog", 0))}
     else:
-        new = {"ui": failed_nodes(UI_JUNIT), "tests": failed_nodes(TESTS_JUNIT), "ci": bool(results.get("ci", 0))}
+        new = {"ui": failed_nodes(UI_JUNIT), "tests": failed_nodes(TESTS_JUNIT), "ci": bool(results.get("ci", 0)),
+               "backlog": bool(results.get("backlog", 0))}
         for kind, junit_key in (("ui", "ui"), ("tests", "tests")):
             if results.get(kind, 0) and not new[junit_key]:
                 print(f"pr_checks: {kind} failed without a failing test (see its log); --failed cannot repeat it",

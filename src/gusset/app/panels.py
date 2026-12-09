@@ -445,6 +445,9 @@ class ModelTree(QTreeWidget):
         deadline = time.monotonic() + ATTACH_SLICE
         while self._unattached and time.monotonic() < deadline:
             row, label = self._unattached.pop(0)
+            name = row.data(0, Qt.ItemDataRole.UserRole)
+            if row.data(0, Qt.ItemDataRole.UserRole + 1) == "instance" and name in self.instance_fit:
+                self._fit_row(name, row, label)  # its lines final as it goes in: no row grows a moment later
             self.setItemWidget(row, 0, label)
             row.setSizeHint(0, label.sizeHint())
         if self._unattached:
@@ -460,27 +463,34 @@ class ModelTree(QTreeWidget):
         """Each marked instance row as it fits the name's column: the mark (``revolute · 1 DOF``) after the name when
         the first line has room for it, else on a line of its own under the name, else its DOF on the next line too,
         so the DOF is never cut off."""
-        for name, fits in self.instance_fit.items():
+        for name in self.instance_fit:
             label, row = self.instance_labels.get(name), self.instance_rows.get(name)
             if label is None or row is None or self.itemWidget(row, 0) is not label:
                 continue
-            room = self.visualRect(self.indexFromItem(row, 0)).width()  # the name's column, not the eye's
-            if room <= 0:
-                continue
-            m = label.contentsMargins()
-            room -= m.left() + m.right() + 2 * label.margin() + 2
-            doc = QTextDocument()
-            doc.setDefaultFont(label.font())
-            doc.setDocumentMargin(0)
-            text = fits[-1][1]
-            for probe, fit in fits:
-                doc.setHtml(probe)
-                if doc.idealWidth() <= room:
-                    text = fit
-                    break
-            if label.text() != text:
-                label.setText(text)
+            if self._fit_row(name, row, label):
                 row.setSizeHint(0, label.sizeHint())  # the wrapped mark adds a line
+
+    def _fit_row(self, name: str, row: QTreeWidgetItem, label: QLabel) -> bool:
+        """Set an instance row's label to the widest of its layouts that fits the name's column; did it change?"""
+        room = self.visualRect(self.indexFromItem(row, 0)).width()  # the name's column, not the eye's
+        if room <= 0:
+            return False
+        m = label.contentsMargins()
+        room -= m.left() + m.right() + 2 * label.margin() + 2
+        doc = QTextDocument()
+        doc.setDefaultFont(label.font())
+        doc.setDocumentMargin(0)
+        fits = self.instance_fit[name]
+        text = fits[-1][1]
+        for probe, fit in fits:
+            doc.setHtml(probe)
+            if doc.idealWidth() <= room:
+                text = fit
+                break
+        if label.text() == text:
+            return False
+        label.setText(text)
+        return True
 
     def set_model(self, items: list[dict[str, Any]], asm: dict[str, Any] | None) -> None:
         """Show each placed instance, then any sources not used by those instances."""

@@ -128,7 +128,7 @@ class PartDrag(QObject):
         w = self.w
         if op == "start":
             if error:
-                w.statusBar().showMessage(f"{self.instance} cannot be dragged: {error}", 8000)
+                w.statusBar().showMessage(f"Ctrl-drag: {error}", 8000)  # "plate has no freedom to move: …"
                 self._clear()
                 return
             self.free = result.get("free")

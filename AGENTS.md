@@ -23,10 +23,13 @@ Gusset is in development mode: pull requests should be fast. Per PR:
   (`gh workflow run`) or wait for `gh pr checks`; keep `[skip ci]` in the PR title and every commit.
 - No Windows or macOS builds, runs or tests of any kind: no `toastty-win-run`, no Tiger VM, no toastty-mini,
   no installers.
-- Every PR adds its line to `docs/platform-test-backlog.md` (number, title, what to try on Windows and macOS),
-  so the skipped platform testing can be done later. Leaving development mode means running those checks,
-  clearing the list, and restoring the `push` and `pull_request` triggers in `.github/workflows/ci.yml` and
-  `release.yml` (their comments say what).
+- Every PR adds its own file to the platform test backlog, `docs/platform-test-backlog/<PR number>.md`: first
+  line `# #<number> <title>`, then what to try on Windows and macOS (open the PR first to learn its number). Never
+  edit another PR's file or a shared list: one file per PR keeps PRs merged in a row from conflicting.
+  `python3 scripts/platform_backlog.py` prints the whole list (`--check` checks the entries; `pr_checks.py` runs it
+  when the branch adds one, and reminds you when it has none). Leaving development mode means running those
+  checks, deleting the entries, and restoring the `push` and `pull_request` triggers in `.github/workflows/ci.yml`
+  and `release.yml` (their comments say what).
 
 The rest of this file describes the full checks; where it says what a PR runs, development mode wins.
 
@@ -104,6 +107,7 @@ src/gusset/
 scripts/stock_snapshot.py refreshes the test snapshots in tests/fixtures/stock/ from the makers (run by hand)
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
 scripts/pr_checks.py runs a PR's checks in development mode (lint, focused UI probes, the branch's tests)
+scripts/platform_backlog.py prints the Windows and macOS testing to do (docs/platform-test-backlog/, one file per PR)
   project.py        project folder format (and staging overlays), static part-header checks
   history.py        project history: undoable steps over several files, byte-for-byte
   versions.py       part versions: each part's BREP per change, linked to its history step (task or edit)

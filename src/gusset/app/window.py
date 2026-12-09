@@ -341,6 +341,10 @@ class MainWindow(QMainWindow):
         self.loose: set[str] = set()  # parts and components not instanced in the assembly
         self.loose_shown: set[str] = set()  # the ones shown beside the assembly (the one being worked on)
         self.hidden: set[str] = set()  # what the user hid one at a time (``visibility``), from .gusset/view.json
+        # Isolate's part and the keys it hid, while any of them is hidden: right-click → Unisolate shows them again
+        self.isolated: dict[str, Any] | None = None
+        # while a diff is shown it hides parts on its own: the model's hidden keys and Isolate, back when it ends
+        self._model_view: tuple[set[str], dict[str, Any] | None] | None = None
         self.last_bridge: dict[str, Any] | None = None
         self.controller.preview_overrides = self.preview
         self.animator = Animator(self._animate_step)
@@ -1477,12 +1481,17 @@ class MainWindow(QMainWindow):
             return
         parts = any(k.startswith("part:") or k == visibility.PARTS for k in keys ^ self.hidden)
         self.hidden = keys
-        visibility.save(self._view_root(), keys)
+        if self.isolated is not None and not self.isolated["hid"] & keys:
+            self.isolated = None  # nothing Isolate hid is hidden any more
+        if self.diff is None:  # a diff's own hidden parts last only while it shows
+            visibility.save(self._view_root(), keys)
         core = self.viewer.core
         if core is not None:
             core.set_hidden(self._hidden_marks(), redraw=False)
             if parts and self.diff is None:
                 self._display()  # the parts left out of the scene, or back in it
+            elif parts:
+                self._apply_diff()  # the diff's builds and the scene's parts it hides, or shows again
             else:
                 core.redraw()
             self.viewer._sync_marks()
@@ -1501,14 +1510,39 @@ class MainWindow(QMainWindow):
 
     def hidden_count(self) -> int:
         """How many things in the model are hidden one at a time (the PARTS section's eye counts as one)."""
-        return len(self.hidden & set(self.tree.eye_rows()))
+        return len(self.hidden & (set(self.tree.eye_rows()) | self._part_keys()))
+
+    def _part_keys(self) -> set[str]:
+        """Every part's hide key: the tree's parts, and in a diff the instances it draws (a removed one too)."""
+        keys = {k for k in self.tree.eye_rows() if k.startswith("part:")}
+        for b in ((self.diff or {}).get("spec") or {}).get("bodies") or []:
+            if b.get("instance"):
+                keys.add(f"part:{b['instance']}")
+        return keys
+
+    def _diff_user_hidden(self) -> list[str]:
+        """The instances the user hid in the diff (``set_diff``'s ``user_hidden``)."""
+        names = {k.partition(":")[2] for k in self._part_keys() | self.hidden if k.startswith("part:")}
+        return sorted(n for n in names if visibility.part_hidden(self.hidden, n))
 
     def isolate(self, name: str) -> None:
-        """Only this part shows: every other part is hidden (Show all hidden brings them back)."""
-        others = {k for k in self.tree.eye_rows() if k.startswith("part:") and k != f"part:{name}"}
+        """Only this part shows: every other part is hidden (right-click → Unisolate brings back what it hid; in a
+        diff, the diff's parts)."""
+        others = {k for k in self._part_keys() if k != f"part:{name}"}
+        hid = (others - self.hidden) | (self.isolated["hid"] if self.isolated is not None else set())
         self.set_hidden((self.hidden - {f"part:{name}", visibility.PARTS}) | others)
+        self.isolated = {"name": name, "hid": hid - {f"part:{name}"}} if hid - {f"part:{name}"} else None
         self.statusBar().showMessage(f"{name} isolated: {len(others)} other part{'s' if len(others) != 1 else ''} "
-                                     "hidden (right-click → Show all hidden)", 8000)
+                                     "hidden (right-click → Unisolate)", 8000)
+
+    def unisolate(self) -> None:
+        """Show again the parts Isolate hid (what was hidden before it stays hidden)."""
+        if self.isolated is None:
+            return
+        name, hid = self.isolated["name"], self.isolated["hid"]
+        self.isolated = None
+        self.set_hidden(self.hidden - hid)
+        self.statusBar().showMessage(f"{name} no longer isolated", 4000)
 
     def toggle_visibility(self, key: str) -> None:
         """A click on a tree row's eye: hide or show it. A section's eye is its view-bar pill (JOINTS: Joint axes,
@@ -1548,6 +1582,9 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.setObjectName("sceneMenu")
         kind, _, name = key.partition(":")
+        if self.isolated is not None:
+            menu.addAction(action_icon("isolate"), f"Unisolate {self.isolated['name']}", self.unisolate)
+            menu.addSeparator()
         if kind in ("part", "joint") and name:
             self._hide_action(menu, key)
             if kind == "part":
@@ -2272,6 +2309,7 @@ class MainWindow(QMainWindow):
             self.exit_diff()
         self.setWindowTitle(f"Gusset {runtime.VERSION} — {service.project.name} · {service.root}")
         self.hidden = visibility.load(service.root)
+        self.isolated = None
         if self.viewer.core is not None:
             self.viewer.core.set_hidden(self._hidden_marks(), redraw=False)
         self.session.project_root = service.root
@@ -4374,8 +4412,14 @@ class MainWindow(QMainWindow):
         if mode == "side" and state.get("scope") == "task":
             mode = "overlay"  # side by side is for one part
         context = (self.diff or {}).get("context", 1.0 - self.diff_bar.context.value() / 100.0)
+        model_parts = self._hidden_parts()
         self.diff = dict(state, mode=mode, context=context, spec=spec, focus=None)
-        if first and self._hidden_parts():
+        if first:  # the diff hides parts on its own, from none: the model's hidden parts wait for its end
+            self._model_view = (self.hidden, self.isolated)
+            self.hidden = {k for k in self.hidden if not (k.startswith("part:") or k == visibility.PARTS)}
+            self.isolated = None
+            self.refresh_eyes()
+        if first and model_parts:
             self._display()  # the parts the user hid are back for the diff
         from ..taskdiff import change_items
 
@@ -4405,8 +4449,8 @@ class MainWindow(QMainWindow):
             return
         d = self.diff
         context = 1.0 if d["mode"] == "side" else d["context"]  # side by side: the two builds alone
-        core.set_diff(dict(d["spec"], mode=d["mode"], context=context, bubbles=True, focus=d.get("focus")),
-                      redraw=not fit)
+        core.set_diff(dict(d["spec"], mode=d["mode"], context=context, bubbles=True, focus=d.get("focus"),
+                           user_hidden=self._diff_user_hidden()), redraw=not fit)
         if fit:
             core.fit_diff(margin=0.2)
 
@@ -4425,7 +4469,8 @@ class MainWindow(QMainWindow):
         start = core.camera()
         d = self.diff
         context = 1.0 if d["mode"] == "side" else d["context"]
-        core.set_diff(dict(d["spec"], mode=d["mode"], context=context, bubbles=True, focus=key), redraw=False)
+        core.set_diff(dict(d["spec"], mode=d["mode"], context=context, bubbles=True, focus=key,
+                           user_hidden=self._diff_user_hidden()), redraw=False)
         core.fit_diff(redraw=False, margin=0.2)
         self.viewer._glide_from(start)
 
@@ -4463,6 +4508,14 @@ class MainWindow(QMainWindow):
         core = self.viewer.core
         self.showing_me = None
         self.diff = None
+        if self._model_view is not None:  # the model's hidden parts and Isolate again; other things hidden stay
+            model, isolated = self._model_view
+            self._model_view = None
+            self.hidden = ({k for k in model if k.startswith("part:") or k == visibility.PARTS}
+                           | {k for k in self.hidden if not (k.startswith("part:") or k == visibility.PARTS)})
+            self.isolated = isolated if isolated is not None and isolated["hid"] & self.hidden else None
+            visibility.save(self._view_root(), self.hidden)
+            self.refresh_eyes()
         self.diff_bar.hide()
         self.diff_list.hide()
         if self.scratch is None:

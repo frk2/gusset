@@ -480,7 +480,7 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
                 drives.setdefault(n, []).append(eq.key.split(":", 1)[1])
     out = {"free": result.free, "values": result.values, "conflicts": result.conflicts, "errors": result.errors,
            "drives": drives, "equations": {eq.key: [words(n) for n in eq.names] for eq in equations},
-           "chain_free": result.group_free, "on_errors": on_errors}
+           "chain_free": result.group_free, "on_errors": on_errors, "unreached": result.unreached}
     if layout is not None:
         out["placements"] = result.derived.get(PLACEMENTS) or dict(placements)
         out["joint_values"] = {n[1:]: {k: round(float(v), 9) + 0.0 for k, v in result.frames[n].items()}
@@ -712,6 +712,9 @@ def measure(asm: Assembly, sources: dict[str, Any], placements: dict[str, Any],
             moves = solved["equations"].get(key)
             if moves:
                 x["drives"] = moves  # the references it places (Edit value acts directly: no part changes)
+            if key in solved.get("unreached", {}) and x["status"] != "error":
+                x["unreached"] = solved["unreached"][key]  # a part with freedom left did not get there: a target
+                continue
             if key in solved["conflicts"] and x["status"] != "error":
                 if not any(m in asm.references for m in moves or []):
                     # only components could move for it and their joints cannot reach it: a target the model must

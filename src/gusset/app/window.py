@@ -114,7 +114,8 @@ QPushButton#sendButton { border: 1px solid $accent; color: $accent; background: 
 QPushButton#taskReviewButton { border: 1px solid $border; border-radius: ${radius}px; padding: 3px 7px;
                                background: $surface; }
 QPushButton#taskReviewButton:hover, QPushButton#taskReviewButton:focus { border-color: $accent; }
-QPushButton#taskReviewButton:pressed { background: $accent_soft; }
+QPushButton#taskReviewButton:pressed, QPushButton#taskReviewButton:checked { background: $accent_soft;
+                                                                           border-color: $accent; }
 QPushButton#taskReviewButton[primary="true"] { border-color: $accent; color: $on_accent; background: $accent;
                                               font-weight: 600; }
 QPushButton#taskReviewButton[primary="true"]:hover, QPushButton#taskReviewButton[primary="true"]:focus,
@@ -136,16 +137,6 @@ QWidget#taskBanner[previewing="true"] { background: $notice_bg; border-bottom: 1
 QWidget#taskBanner QLabel { background: transparent; font-size: 12px; }
 QWidget#taskBanner QToolButton { font-size: 11px; padding: 1px 8px; border: 1px solid $accent; color: $accent;
                                  background: $surface; border-radius: ${radius_sm}px; }
-QWidget#scratchpadBar { background: $accent_tint; border-bottom: 1px solid $accent_soft; }
-QWidget#scratchpadBar QLabel { background: transparent; font-size: 12px; }
-QWidget#scratchpadBar QLabel#scratchpadTag { background: $accent; color: $on_accent; border-radius: ${radius_sm}px; padding: 1px 7px;
-                       font-weight: 600; }
-QWidget#scratchpadBar QToolButton { font-size: 11px; padding: 1px 8px; border: 1px solid $accent; color: $accent;
-                                    background: $surface; border-radius: ${radius_sm}px; }
-QWidget#scratchpadBar QToolButton:checked { background: $accent; color: $on_accent; }
-QToolButton#scratchpadButton { font-size: 11px; padding: 2px 8px; border: 1px solid $accent; color: $accent;
-                               background: $surface; border-radius: ${radius_sm}px; }
-QToolButton#scratchpadButton:hover { background: $accent_tint; }
 QWidget#tasksPanel { background: $agent_bg; }
 QTextBrowser#taskDetail { background: $agent_bg; border: 0; }
 QListWidget#taskList { background: $surface; border: 1px solid $border_soft; font-size: 13px; outline: 0; }
@@ -597,7 +588,7 @@ class MainWindow(QMainWindow):
         c.taskMessage.connect(self._on_task_message)
         c.scratchpadChanged.connect(self._on_scratchpad_changed)
         self.agent.scratchpadRequested.connect(lambda conv: self.show_scratchpad(conv or SCRATCH_MAIN))
-        self.agent.scratchpadHideRequested.connect(self.hide_scratchpad)
+        self.agent.diffHideRequested.connect(self._leave_bar)
         self.agent.scratchpadLinkClicked.connect(
             lambda conv, kind, target: self.scratchpad_link(kind, target, conv or SCRATCH_MAIN))
         self.session.event.connect(lambda ev: self.agent.on_event(ev, ""))
@@ -3693,12 +3684,15 @@ class MainWindow(QMainWindow):
         self.agent.set_open_tasks([t for t in (self._task(tid) for tid in (tasks.open_ids if tasks else [])) if t])
 
     def _on_conversation(self, conv_id: str) -> None:
-        """The user opened a task's conversation: the viewport previews that task (while it is open)."""
+        """The user opened a task's conversation: the viewport previews that task (while it is open); the main
+        agent's: the viewport shows the project again."""
         tasks = self.controller.tasks
         if conv_id and tasks is not None:
             self._ensure_chat(conv_id)
             if tasks.is_open(conv_id) and self.controller.preview_id != conv_id:
                 self.controller.set_preview(conv_id)
+        elif not conv_id and self.controller.previewing:
+            self.controller.set_preview(None)
         self.act_markup.setEnabled(not self.session_for_current().busy)
         self._update_task_banner()
         self._update_shortcuts()
@@ -3782,21 +3776,12 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(10, 3, 10, 3)
         self.task_banner_label = QLabel("")
         self.task_banner_label.setObjectName("taskBannerLabel")
-        self.task_preview_button = QToolButton(objectName="taskPreviewToggle")
-        self.task_preview_button.clicked.connect(self._toggle_preview)
         self.task_review_button = QToolButton(text="Review", objectName="taskReview")
         self.task_review_button.clicked.connect(lambda: self.task_action("chat", (self._open_task() or {}).get("id", "")))
         layout.addWidget(self.task_banner_label, 1)
-        layout.addWidget(self.task_preview_button)
         layout.addWidget(self.task_review_button)
         bar.hide()
         return bar
-
-    def _toggle_preview(self) -> None:
-        if self.controller.previewing:
-            self.controller.set_preview(None)
-        elif (task := self._open_task()) is not None:
-            self.task_action("preview", task["id"])
 
     def _update_task_banner(self) -> None:
         task = self._open_task()
@@ -3815,7 +3800,6 @@ class MainWindow(QMainWindow):
         if others > 0:
             text += f" · {others} more open"
         self.task_banner_label.setText(text)
-        self.task_preview_button.setText("Show project" if previewing else f"Preview {task['id']}")
         self.task_banner.setProperty("previewing", previewing)
         self.task_banner.style().unpolish(self.task_banner)
         self.task_banner.style().polish(self.task_banner)
@@ -3896,16 +3880,13 @@ class MainWindow(QMainWindow):
             self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…", on_done=self._on_task_approved)
         elif action == "reject":
             self.controller.run_async(tasks.reject, task_id, busy=f"Rejecting {task_id}…")
-        elif action == "preview":
-            self.controller.set_preview(task_id)
-            self.open_conversation(task_id)
         elif action == "show":
             self.tasks_dock.show()
             self.tasks_dock.raise_()
             self.tasks_panel.select(task_id)
         elif action == "chat":
             self.open_conversation(task_id)
-        elif action == "taskdiff":  # an open task's Scratchpad; a closed one's Changes
+        elif action == "taskdiff":  # an open task's Diff (what it stages); a closed one's Changes
             if tasks.is_open(task_id):
                 self.show_scratchpad(task_id)
             else:
@@ -4359,6 +4340,8 @@ class MainWindow(QMainWindow):
         self.diff_list.set_items(change_items(spec), views=views)
         self.diff_list.setVisible(bool(self.diff_list.rows))
         self.diff_bar.set_scratchpad(bool(state.get("scratch")), compare=True)
+        if state.get("scope") == "task" and state.get("task"):
+            self.agent.set_diff_shown(state["task"])  # the task's review bar: Hide diff
         self.diff_bar.set_title(title)
         self.diff_bar.set_mode(mode)
         self.diff_bar.set_whole_task(state.get("scope") == "task", additions_only=new_only)
@@ -4367,7 +4350,7 @@ class MainWindow(QMainWindow):
         self.viewer.clear_selection()
         self._apply_diff(fit=refit)
         if state.get("scratch"):
-            self.statusBar().showMessage("Scratchpad: Show me on a change or the agent's notes; Esc hides it", 6000)
+            self.statusBar().showMessage("Diff: Show me on a change or the agent's notes; Esc hides it", 6000)
         else:
             self.statusBar().showMessage("Review: Esc or Exit review returns to the model" if new_only else
                                          "Changes: Space flips before and after, Esc returns to the model", 6000)
@@ -4440,6 +4423,8 @@ class MainWindow(QMainWindow):
         self.diff = None
         self.diff_bar.hide()
         self.diff_list.hide()
+        if self.scratch is None:
+            self.agent.set_diff_shown(None)
         if core is not None:
             core.set_diff(None, redraw=False)
             if self._hidden_parts():
@@ -4460,7 +4445,7 @@ class MainWindow(QMainWindow):
             return
         if record is None and owner == SCRATCH_MAIN:
             self.hide_scratchpad()
-            self.statusBar().showMessage("The main agent's scratchpad was released", 8000)
+            self.statusBar().showMessage("The main agent's Show me's were released", 8000)
         else:
             self.refresh_scratchpad()
 
@@ -4480,15 +4465,15 @@ class MainWindow(QMainWindow):
         changed) with the rest of its staged model around them, or the project for the main agent's; the Show me's
         of both in the list beside the viewport. ``then`` runs once it is shown."""
         if not self.has_scratchpad(owner):
-            self.statusBar().showMessage("That task is closed: its scratchpad went with it" if owner != SCRATCH_MAIN
-                                         else "The main agent has no scratchpad", 6000)
+            self.statusBar().showMessage("That task is closed: its diff went with it" if owner != SCRATCH_MAIN
+                                         else "The main agent has no Show me's", 6000)
             return
         if self.scratch is None and self.diff is not None:
             self.exit_diff()
         self.end_show_me()
         scratch = {"owner": owner, "record": self.scratchpad_record(owner), "spec": None}
         self.scratch = scratch
-        self.agent.set_scratchpad_shown("" if owner == SCRATCH_MAIN else owner)
+        self.agent.set_diff_shown("" if owner == SCRATCH_MAIN else owner)
         if owner == SCRATCH_MAIN:
             self.controller.show_source("project")
             self._show_scratch(scratch, None, then)
@@ -4541,7 +4526,7 @@ class MainWindow(QMainWindow):
             return
         if self.diff is not None:
             self.exit_diff(keep_camera=True)
-        self.diff_bar.set_scratchpad(True, compare=False)
+        self.diff_bar.set_scratchpad(True, compare=False, main=owner == SCRATCH_MAIN)
         self.diff_bar.set_title(f"<b>{title}</b> · {who}" + ("" if owner == SCRATCH_MAIN else " · nothing staged yet"))
         self.diff_bar.set_versions([], None, None)
         self.diff_bar.show()
@@ -4557,7 +4542,7 @@ class MainWindow(QMainWindow):
             return
         self.scratch = None
         self.end_show_me()
-        self.agent.set_scratchpad_shown(None)
+        self.agent.set_diff_shown(None)
         if self.diff is not None:
             self.exit_diff()
         self.diff_bar.set_scratchpad(False)
@@ -4566,7 +4551,7 @@ class MainWindow(QMainWindow):
         self.controller.show_source(None)
 
     def _leave_bar(self) -> None:
-        """The bar's Hide scratchpad or Exit changes."""
+        """The bar's Hide diff or Exit changes, and the review bar's Hide diff."""
         if self.scratch is not None:
             self.hide_scratchpad()
         else:
@@ -4577,11 +4562,11 @@ class MainWindow(QMainWindow):
         ``gusset:view/<id>`` shows the scratchpad if it is not shown, then that Show me."""
         owner = owner or (self.scratch or {}).get("owner")
         if not owner or not self.has_scratchpad(owner):
-            self.statusBar().showMessage("That scratchpad was released", 6000)
+            self.statusBar().showMessage("Those Show me's were released", 6000)
             return
         view = next((v for v in self.scratchpad_record(owner).get("views") or [] if v["id"] == target), None)
         if kind != "view" or view is None:
-            self.statusBar().showMessage(f"The scratchpad has no Show me {target!r}", 6000)
+            self.statusBar().showMessage(f"There is no Show me {target!r} now", 6000)
             return
         if self.scratch is None or self.scratch["owner"] != owner:
             self.show_scratchpad(owner, then=lambda: self._list_picked(f"view:{target}"))

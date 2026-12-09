@@ -63,7 +63,7 @@ class DiffBar(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 3, 8, 3)
         layout.setSpacing(4)
-        self.tag = QLabel("Scratchpad", objectName="scratchTag")
+        self.tag = QLabel("Diff", objectName="scratchTag")
         self.tag.hide()
         layout.addWidget(self.tag)
         self.title = QLabel("")
@@ -128,11 +128,13 @@ class DiffBar(QWidget):
         if not self.tag.isVisible():
             self.exit.setText("Exit review" if additions_only else "Exit changes")
 
-    def set_scratchpad(self, on: bool, *, compare: bool = True) -> None:
-        """An agent's scratchpad (``on``): the Scratchpad tag and Hide; ``compare`` False when nothing is staged (the
-        main agent's, or a task's before it stages): no Overlay, Before, After or Assembly slider."""
+    def set_scratchpad(self, on: bool, *, compare: bool = True, main: bool = False) -> None:
+        """An agent's scratchpad (``on``): a task's is its Diff (the Diff tag and Hide diff), the main agent's
+        (``main``) its Show me's; ``compare`` False when nothing is staged (the main agent's, or a task's before it
+        stages): no Overlay, Before, After or Assembly slider."""
+        self.tag.setText("Show me's" if main else "Diff")
         self.tag.setVisible(on)
-        self.exit.setText("Hide scratchpad ✕" if on else "Exit changes")
+        self.exit.setText(("Hide ✕" if main else "Hide diff ✕") if on else "Exit changes")
         self.exit.setToolTip("Back to the view you had (Esc)" if on else "")
         for w in (*self.mode_buttons.values(), self.context_name, self.context, self.context_label):
             w.setVisible(compare)

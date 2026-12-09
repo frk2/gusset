@@ -206,7 +206,7 @@ def test_tool_calls_share_a_live_count_and_one_disclosure(qtbot, tmp_path, evide
     assert "✗ joint_frames(component='<unknown>')" in transcript()
     assert "No instance named <unknown>." in transcript()
     assert "I’ll check the mounting frames next." in transcript()
-    assert set(review_buttons(panel)) == {"preview", "taskdiff"}  # its scratchpad, while the agent works
+    assert set(review_buttons(panel)) == {"taskdiff"}  # its Diff, while the agent works (no Approve or Reject)
     assert transcript().lstrip().startswith("T-1 · Check mounting clearance")  # the card opens the conversation
 
     panel.on_event(AgentEvent("tool_result", "No DFM findings.", {"id": "a"}), "T-1")
@@ -399,7 +399,7 @@ def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
     browser.show()
     qtbot.waitExposed(browser)
     actions = [("approve", "Approve"), ("reject", "Reject"),
-               ("taskdiff", "Scratchpad"), ("preview", "Preview")]
+               ("taskdiff", "Diff"), ("chat", "Conversation")]  # the Tasks tab's card
     browser.set_report_html("<p>Earlier chat</p>" * 20 + "<p>" + browser.review_buttons("T-1", actions) + "</p>")
     bar = browser.verticalScrollBar()
     bar.setValue(bar.maximum())
@@ -408,7 +408,7 @@ def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
     assert len({b.y() for b in buttons.values()}) > 1
     assert all(browser.viewport().rect().contains(b.geometry()) for b in buttons.values())
     bar.setValue(0)
-    assert buttons["preview"].y() >= browser.viewport().height()
+    assert buttons["chat"].y() >= browser.viewport().height()
 
     browser.activateWindow()
     qtbot.waitUntil(browser.isActiveWindow)
@@ -417,4 +417,4 @@ def test_review_buttons_wrap_scroll_and_work_from_the_keyboard(qtbot):
         qtbot.keyClick(buttons["taskdiff"], Qt.Key.Key_Space)
     assert browser.viewport().rect().contains(buttons["taskdiff"].geometry())
     browser.set_report_html(browser.review_buttons("T-1", actions[2:]))
-    assert list(review_buttons(browser)) == ["taskdiff", "preview"]
+    assert list(review_buttons(browser)) == ["taskdiff", "chat"]

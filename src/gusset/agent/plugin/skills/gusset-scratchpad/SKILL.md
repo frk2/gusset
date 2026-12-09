@@ -17,7 +17,8 @@ Every agent conversation in Gusset has one **scratchpad** in its viewport.
   for research or questions, and anything to change is a task.
 
 `scratchpad(title, views)` gives it a title and your **Show me's**, and a new call replaces them. The user opens
-it with **Scratchpad** on the task card or **▣ Show scratchpad** in your conversation; it never opens by itself.
+a task's with **Diff** on its conversation's review bar (the app calls a task's scratchpad its Diff), the main
+agent's with **Show ›** on the "Show me's updated" card in your conversation; it never opens by itself.
 Approve or Reject releases a task's; the main agent's goes when it writes another or the user starts a new chat.
 
 ## Show me's

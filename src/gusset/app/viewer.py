@@ -131,6 +131,7 @@ DIFF = CURRENT.diff  # a part diff: added and removed material, unexplained pins
 DIFF_MODES = ("overlay", "side", "before", "after")
 DIFF_CONTEXT = (0.70, 0.70, 0.70)
 SHOW_ME_FADE = 0.86  # how see-through Show me leaves the parts it is not about  # the rest of the assembly around a part diff
+FOCUS_AROUND = 0.5  # one change of a diff shown alone: how see-through the parts around it are (never hidden)
 DIFF_GAP = 0.25  # side by side: the gap between before and after, as a share of the part's width
 GLYPH_COLORS = {
     "rigid": (0.42, 0.41, 0.38),
@@ -659,6 +660,9 @@ class ViewerCore:
         shown = [focus] if focus is not None else items
         material = {i for it in shown for i in it["bodies"]} if bubbles else None
         tints = self._diff_tints(shown, joined=focus is not None) if bubbles else {}
+        # one change shown alone: the parts around it a little see-through, so what they hide (a shaft in its
+        # bearing, a pocket inside a part) shows through them; the parts the change is about stay solid
+        around = FOCUS_AROUND if focus is not None else 0.0
         for name, ais in self.ais.items():
             self.context.Deactivate(ais)
             item = self.items[name]
@@ -674,7 +678,7 @@ class ViewerCore:
                     if ais.HasColor():
                         ais.UnsetColor()
                     ais.SetMaterial(self._context_material())  # one plain see-through grey: a dark metal stays faint
-                    self.context.SetTransparency(ais, context, False)
+                    self.context.SetTransparency(ais, max(context, around), False)
         for ais in self.overlays + list(self.glyphs.values()):
             self.context.Erase(ais, False)
         self._draw_annotations()  # a diff shows the change, not the datums and dimensions (but for the tools)
@@ -691,7 +695,9 @@ class ViewerCore:
             where = self._diff_body(b, trsf, mode, box, outline=task and not additions and not bubbles,
                                     identify=task and additions and not bubbles, captions=captions, slot=slot,
                                     material=material is None or i in material,
-                                    tint=tints.get(b.get("instance") or slot or ""), pins=not bubbles)
+                                    tint=tints.get(b.get("instance") or slot or ""), pins=not bubbles,
+                                    dim=0.0 if material is None or i in material
+                                    or tints.get(b.get("instance") or slot or "") else around)
             self._diff_placed.append(where)
         if task:
             self._diff_weld_placements(spec, mode)
@@ -881,11 +887,11 @@ class ViewerCore:
 
     def _diff_body(self, spec: dict[str, Any], trsf, mode: str, box, *, outline: bool, identify: bool,
                    captions: bool, slot: str | None = None, material: bool = True, tint: str | None = None,
-                   pins: bool = True):
+                   pins: bool = True, dim: float = 0.0):
         """Draw one part's diff at ``trsf`` (``set_diff``) and add what it shows to ``box``; returns where its
         pins are (``trsf``, or the before copy's place in Before). The build shown takes the place of the scene
         instance ``slot``; ``material``: show its added and removed material; ``tint``: the build in a change's
-        colour."""
+        colour; ``dim``: how see-through the build is (a part around the change shown alone)."""
         from OCP.BRepBndLib import BRepBndLib
         from OCP.gp import gp_Trsf, gp_Vec
         from OCP.TopLoc import TopLoc_Location
@@ -926,6 +932,8 @@ class ViewerCore:
                 self.context.Deactivate(ais)  # not in the model: pickable only while marks are picked (pick_refs)
                 self.diff_ais.append(ais)
                 self.diff_owner[id(ais)] = owner
+            if dim:
+                self.context.SetTransparency(ais, dim, False)
             self.diff_bodies.append((ais, shapes[key], where, key, part, kind))
 
         def change(key: str, where, transparency: float) -> None:

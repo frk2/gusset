@@ -29,6 +29,8 @@ def open_window(qtbot, project, wait_ms: int = 60000, count: int = 7) -> MainWin
     qtbot.waitUntil(lambda: not window.tree._unattached, timeout=wait_ms)
     # the model shows before the interference pairs are all checked (``regen(early=True)``): wait for the checks
     qtbot.waitUntil(lambda: not (window.assembly or {}).get("pending"), timeout=wait_ms)
+    # those checks fill the tree again: its rows settle again (a wrapped DOF mark makes a row a line taller)
+    qtbot.waitUntil(lambda: not window.tree._unattached, timeout=wait_ms)
     return window
 
 

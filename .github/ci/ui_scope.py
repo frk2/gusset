@@ -30,6 +30,7 @@ WELD_DIFF = ("test_weld_diff_ui.py",)
 RENDER = ("test_render_view_screen.py",)
 VISIBILITY = ("test_visibility_ui.py",)
 BUSY_GEAR = ("test_busy_gear_ui.py",)
+PART_DRAG = ("test_part_drag_ui.py",)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -43,20 +44,21 @@ SOURCE_AREAS = (
                 "provenance.py", "data/__init__.py", "verify/")),
     (VIEWPORT + ANNOTATIONS, ("topology.py",)),
     (VIEWPORT + TASKS, ("service.py", "project.py", "history.py")),
-    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
+    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY + PART_DRAG, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
     (VIEWPORT + ASSEMBLY + THREADS + WELD_DIFF, ("app/cosmetics.py", "data/welds.toml")),
     (THREADS, ("threads.py",)),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
     (AGENT + FIRST_RUN + TASKS, ("app/agent_session.py", "agent/")),
     (AGENT + TASKS + BRIDGE + SCRATCHPAD, ("app/agent_panel.py",)),
-    (ASSEMBLY + BRIDGE + MOCK + DIFF + ANNOTATIONS, ("assembly/", "app/assembly_panels.py", "data/joins.toml")),
+    (ASSEMBLY + BRIDGE + MOCK + DIFF + ANNOTATIONS + PART_DRAG, ("assembly/", "app/assembly_panels.py", "data/joins.toml")),
     (BRIDGE + MOCK + ASSEMBLY + ANNOTATIONS, ("app/bridge_panels.py",)),  # the selection bar: pairs too
     (BRIDGE, ("bridge/", "data/bridge.toml", "data/mechanics.toml")),
     (CATALOG + PART_IMPORT + VENDOR, ("app/components_panel.py",)),
     (CATALOG + THREADS, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
-    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY, ("app/panels.py",)),
+    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG, ("app/panels.py",)),
+    (PART_DRAG, ("app/part_drag.py",)),
     (VISIBILITY, ("app/visibility.py",)),
     (ANNOTATIONS + LINE_CHAIN + VISIBILITY, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py",
                                 "app/constrain.py", "app/line_chain.py", "data/annotations.toml")),

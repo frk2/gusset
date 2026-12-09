@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from PySide6.QtCore import QModelIndex, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QTextDocument
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
@@ -327,6 +327,9 @@ class ModelTree(QTreeWidget):
         self.labels: dict[str, QLabel] = {}
         self.instance_rows: dict[str, QTreeWidgetItem] = {}
         self.instance_labels: dict[str, QLabel] = {}
+        # an instance row with a mark (floating, its DOF): its first line, then its text on two lines as made and with
+        # the mark moved to the start of the second line, for a panel too narrow to show it after the name (``_fit``)
+        self.instance_fit: dict[str, tuple[str, str, str]] = {}
         self.joint_rows: dict[str, QTreeWidgetItem] = {}
         self.joint_labels: dict[str, QLabel] = {}
         self.dim_labels: dict[str, QLabel] = {}  # "datum:<instance>/<name>", "dimension:<name>", "constraint:<name>"
@@ -393,6 +396,31 @@ class ModelTree(QTreeWidget):
             row.setSizeHint(0, label.sizeHint())
         if self._unattached:
             next_turn(self._attach_labels)
+        else:
+            self._fit()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
+        """Each marked instance row as it fits the panel: the mark (``⚠ floating · 4 DOF``) after the name when the
+        first line has room for it, else at the start of the second line, so the DOF is never cut off."""
+        for name, (first, one, two) in self.instance_fit.items():
+            label, row = self.instance_labels.get(name), self.instance_rows.get(name)
+            if label is None or row is None or self.itemWidget(row, 0) is not label:
+                continue
+            room = self.visualItemRect(row).width()
+            if room <= 0:
+                continue
+            doc = QTextDocument()
+            doc.setDefaultFont(label.font())
+            doc.setDocumentMargin(0)
+            doc.setHtml(first)
+            m = label.contentsMargins()
+            text = one if doc.idealWidth() + m.left() + m.right() + 2 * label.margin() + 2 <= room else two
+            if label.text() != text:
+                label.setText(text)
 
     def set_model(self, items: list[dict[str, Any]], asm: dict[str, Any] | None) -> None:
         """Show each placed instance, then any sources not used by those instances."""
@@ -407,6 +435,7 @@ class ModelTree(QTreeWidget):
         self.labels.clear()
         self.instance_rows.clear()
         self.instance_labels.clear()
+        self.instance_fit.clear()
         self.joint_rows.clear()
         self.joint_labels.clear()
         solved = asm is not None and asm.get("ok")
@@ -672,7 +701,8 @@ class ModelTree(QTreeWidget):
                     + (f'<span style="color:{MUTE}"> · {free} DOF</span>' if free < 6 else ""))
         elif inst.get("moved"):
             mark = f'&nbsp;&nbsp;<span style="color:{MUTE}">constrained · {inst.get("free", 0)} DOF</span>'
-        head = f"<b>{html.escape(name)}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}{mark}"
+        title = f"<b>{html.escape(name)}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}"
+        head = f"{title}{mark}"
         badge = dfm_badge_html(item.get("dfm_summary"))
         detail = html.escape(" · ".join(filter(None, (source if name != source else "", provenance_detail(prov)))))
         tip = f"instance of {source}" + (f", placed by {inst['placed_by']}" if inst.get("placed_by") else "")
@@ -693,9 +723,14 @@ class ModelTree(QTreeWidget):
         else:
             if badge:
                 head += f"&nbsp;&nbsp;{badge}"
+                title += f"&nbsp;&nbsp;{badge}"
             detail = f'<span style="color:{MUTE}">{detail}</span>'
         self.instance_rows[name], self.instance_labels[name] = self._add_row(self.parts_root, name, "instance",
                                                                              f"{head}<br>{detail}", tip)
+        if mark:  # too narrow for the mark on the first line (its DOF hidden): it starts the second line instead
+            wrapped = f"{title}<br>{mark.removeprefix('&nbsp;&nbsp;')}"
+            self.instance_fit[name] = (head, f"{head}<br>{detail}",
+                                       wrapped + (f'<span style="color:{MUTE}"> · </span>{detail}' if detail else ""))
 
     def _set_joints(self, joints: list[dict[str, Any]]) -> None:
         for j in joints:

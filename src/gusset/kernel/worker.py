@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import events
 
-QUIET_OPS = {"ping", "drop_overlay", "catalog_thumbnail", "seed"}  # a debug row: frequent and quick
+QUIET_OPS = {"ping", "drop_overlay", "catalog_thumbnail", "seed", "drag_move"}  # a debug row: frequent and quick
 
 
 def _protocol_stream():
@@ -77,6 +77,11 @@ def handle(request: dict) -> dict:
         from .runner import drop_overlay
 
         return drop_overlay(request["overlay"])
+    if op in ("drag_start", "drag_move", "drag_end"):
+        from . import runner
+
+        args = {k: v for k, v in request.items() if k not in {"op", "id", "log"}}
+        return getattr(runner, op)(**args)
     if op == "seed":
         from .runner import seed_project
 

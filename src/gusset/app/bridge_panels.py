@@ -237,6 +237,17 @@ class SelectionBar(QFrame):
         kind = self.dimension["kind"]
         self.dimensionRequested.emit({"name": _next_name(kind, self.used), "kind": kind, "value": value})
 
+    def row_height(self) -> int:
+        """The bar's height whatever it shows (its buttons, or a pair's value box and Add), as styled now: the
+        selection row keeps it, also with nothing selected."""
+        tallest = 0
+        for w in (self.count, self.bridge, self.value, self.add, self.why):
+            w.ensurePolished()
+            tallest = max(tallest, w.sizeHint().height())
+        self.ensurePolished()
+        m = self.layout().contentsMargins()
+        return tallest + m.top() + m.bottom() + 2 * self.frameWidth()
+
     def _pair_mode(self, on: bool) -> None:
         self.pair_box.setVisible(on)
         for b in (self.bridge, self.mate, self.mock, self.ask):

@@ -1,12 +1,13 @@
 """pytest-qt smoke tests of the main window (needs OpenGL for the viewport)."""
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QDockWidget, QLabel, QToolBar, QToolButton
 
 from gusset.app import look, theme
 from gusset.app.capture import capture_window
+from gusset.app.viewer import ViewerCore
 from gusset.history import History
 from tests.ui.helpers import click_point, open_window
 
@@ -35,6 +36,52 @@ def test_a_cli_status_after_close_starts_no_agent(qtbot, plate_project, fake_cli
     w.session._status_ready.emit(status)  # the check started at open answers now
     qtbot.wait(200)  # the prewarm it schedules runs
     assert not w.session.started and w._spare is None
+
+
+class _Resizes(QObject):
+    """Counts a widget's resize events."""
+
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        self.count += event.type() == QEvent.Type.Resize
+        return False
+
+
+@pytest.mark.pr_ui
+def test_a_click_on_empty_space_clears_a_pick_without_resizing_the_viewport(qtbot, plate_project, fake_cli,
+                                                                            monkeypatch):
+    """The selection row keeps its height with nothing selected (a hint in the bar's place): showing and hiding it
+    resized the OCCT viewport under it, so a click on empty space after a pick moved the model 20 px and drew it
+    three times as the GL window resized (150 ms on llvmpipe). A tool (Dimension) still takes the row's place."""
+    w = open_window(qtbot, plate_project, count=1)
+    redraws = []
+    draw = ViewerCore.redraw
+    monkeypatch.setattr(ViewerCore, "redraw", lambda core: (redraws.append(1), draw(core))[1])
+    assert w.selection_row.isVisible() and w.selection_hint.isVisible() and not w.selection_bar.isVisible()
+    size = w.viewer.size()
+    w.viewer.select_body("plate")
+    assert w.selection_bar.isVisible() and not w.selection_hint.isVisible()
+    core, scale = w.viewer.core, w.viewer.devicePixelRatioF()
+    empty = next(QPoint(int(w.viewer.width() * fx), int(w.viewer.height() * fy))
+                 for fx, fy in ((0.5, 0.08), (0.08, 0.5), (0.5, 0.92), (0.3, 0.1))
+                 if not core.part_at(w.viewer.width() * fx * scale, w.viewer.height() * fy * scale))
+    resizes = _Resizes()
+    w.viewer.installEventFilter(resizes)
+    redraws.clear()
+    qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=empty)
+    qtbot.wait(300)  # the layout's posted requests run
+    assert w.viewer.selection() == [] and w.controller.selection == []
+    assert w.selection_row.isVisible() and w.selection_hint.isVisible() and not w.selection_bar.isVisible()
+    assert resizes.count == 0 and w.viewer.size() == size
+    assert redraws == []  # only the click's own frame (OCCT's), none from a resize or a repaint
+    w.act_dimension.setChecked(True)
+    assert not w.selection_row.isVisible()  # the Dimension tool's hint takes over
+    w.act_dimension.setChecked(False)
+    assert w.selection_row.isVisible() and w.selection_hint.isVisible()
+    w.viewer.removeEventFilter(resizes)
 
 
 def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
@@ -313,9 +360,9 @@ def test_view_changes_glide_and_bars_fade_in(qtbot, demo_project, fake_cli, evid
     assert core.camera().Scale() == pytest.approx(want.Scale())
 
     w.viewer.select_body("bracket")
-    qtbot.waitUntil(w.selection_row.isVisible, timeout=5000)
-    assert w.selection_row.graphicsEffect() is not None  # fading in
-    qtbot.waitUntil(lambda: w.selection_row.graphicsEffect() is None, timeout=3000)
+    qtbot.waitUntil(w.selection_bar.isVisible, timeout=5000)
+    assert w.selection_bar.graphicsEffect() is not None  # fading in
+    qtbot.waitUntil(lambda: w.selection_bar.graphicsEffect() is None, timeout=3000)
     w.bottom_tabs.setCurrentWidget(w.joints_panel)
     assert w.joints_panel.graphicsEffect() is not None
     qtbot.waitUntil(lambda: w.joints_panel.graphicsEffect() is None, timeout=3000)

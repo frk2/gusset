@@ -2027,7 +2027,10 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   see-through, never hidden (`FOCUS_AROUND`, 50 %: the other parts the diff shows, and the rest of the assembly
   at least that much), so a change inside the assembly (a shaft's groove in its bearing and plate) shows through
   them; the part the change is in and the instances it is about stay solid (decided with Faraz on 2026-12-09:
-  option A of 50 %, 70 %, and 60 % with the changed part itself at 40 %). The opened row shows its whole note;
+  option A of 50 %, 70 %, and 60 % with the changed part itself at 40 %). Every part around it, a part the diff
+  shows as much as the rest of the assembly, wears the same see-through grey (`CONTEXT_FINISH`: dark, rough, not
+  metallic), never its own finish: OCCT's PBR adds a metal's reflections of the studio at full strength whatever
+  its transparency, so a steel tube round a bearing hid it as if solid (2026-12-09). The opened row shows its whole note;
   All changes or Esc goes back, Esc again leaves the diff. The diff's view is an ordinary viewport: each build
   the diff shows of an instance takes that instance's place in the scene (`ViewerCore._swap_in`), so selection,
   Mark up, the Dimension and Measure tools and the Point, Axis and Plane tools pick it as that instance, and the

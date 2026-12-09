@@ -226,6 +226,8 @@ def style_sheet(theme: Theme | None = None) -> str:
 STYLE = style_sheet()
 SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld beads, threads)
 SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (dimensions, constraints)
+# the selection row with nothing selected (the row keeps its height: the viewport under it never resizes with a pick)
+SELECTION_HINT = "Click a part to select it  ·  Ctrl+click adds or removes  ·  drag turns the view, Shift+drag pans"
 SETTING_REFERENCES = "view/references"  # the view bar's Reference toggle (datums, reference geometry, primary planes)
 # and its ▾ menu's items, each "view/references/<kind>" (annotations.REFERENCE_KINDS), with their icons
 REFERENCE_ICONS = {"primary": "primary", "planes": "plane", "axes": "axis", "points": "points", "datums": "datums"}
@@ -373,10 +375,17 @@ class MainWindow(QMainWindow):
         sel_layout.setContentsMargins(10, 4, 10, 4)
         sel_layout.addStretch(1)
         sel_layout.addWidget(self.selection_bar)
+        # With nothing selected the row keeps its height and says how to select: showing and hiding it resized the
+        # OCCT viewport under it, so each pick and each click on empty space moved the model 20 px and drew it three
+        # times as the GL window resized (150 ms on llvmpipe).
+        self.selection_hint = QLabel(SELECTION_HINT)
+        self.selection_hint.setObjectName("selectionHint")
+        self.selection_hint.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        sel_layout.addWidget(self.selection_hint)
         sel_layout.addStretch(1)
         self.selection_row = sel_row
-        sel_row.hide()
-        motion.fade_on_show(sel_row)
+        sel_row.hide()  # until a project is open (_sync_selection_row)
+        motion.fade_on_show(self.selection_bar)
         motion.fade_on_show(self.mate_bar)
         motion.fade_on_show(self.measure_bar)
         viewport = QWidget()
@@ -917,10 +926,11 @@ class MainWindow(QMainWindow):
             if self.act_measure.isChecked():
                 self.act_measure.setChecked(False)
             self.mate_bar.hide()
-            self.selection_row.hide()
+            self.selection_bar.hide()
             self.show_annotations("the Dimension tool")
         self.viewer.set_dimension_mode(on)
         self._show_pick_hint()
+        self._sync_selection_row()
 
     def set_measure_tool(self, on: bool) -> None:
         """The Measure tool: the Dimension tool's picks, and what they measure in the Measure bar and the viewport.
@@ -937,13 +947,14 @@ class MainWindow(QMainWindow):
                 self.act_dimension.setChecked(False)
             self.set_reference_tool(None)
             self.mate_bar.hide()
-            self.selection_row.hide()
+            self.selection_bar.hide()
             self.measure_bar.show_hint()
         else:
             self.measure_bar.hide()
         self.measuring = on
         self.viewer.set_dimension_mode(on)
         self._show_pick_hint()
+        self._sync_selection_row()
 
     def _set_hint(self, text: str | None) -> None:
         core = self.viewer.core
@@ -1841,7 +1852,7 @@ class MainWindow(QMainWindow):
             if self.markup_active():
                 self.cancel_markup()
             self.mate_bar.hide()
-            self.selection_row.hide()
+            self.selection_bar.hide()
             if not self.references_button.isChecked():
                 self.references_button.setChecked(True)  # the primary planes are the first pick
             for shown in ("primary", REFERENCE_KIND[kind]):  # and the kind it adds shows as it is added
@@ -1855,6 +1866,7 @@ class MainWindow(QMainWindow):
             self.viewer.set_reference_mode(kind, keep_plane=keep)
         if kind is not None:
             self._show_reference_state()
+        self._sync_selection_row()
 
     def _show_reference_state(self) -> None:
         """The Reference bar as the tool stands: what to pick, or what a click does on the locked plane."""
@@ -2566,8 +2578,8 @@ class MainWindow(QMainWindow):
         if core is not None:
             core.mirror_pick = False
         if not refs:
-            self.selection_row.hide()
             self.selection_bar.hide()
+            self._sync_selection_row()
             return
         from .constrain import is_pair, offer
 
@@ -2579,7 +2591,7 @@ class MainWindow(QMainWindow):
                 shown = got.get("ordered") or refs
                 self.selection_bar.show_pair(shown, got["names"], got["offer"], got["existing"],
                                              self._annotation_names())
-                self.selection_row.show()
+                self._sync_selection_row()
                 if pending and len(refs) == 3:  # Symmetric…'s mirror clicked: add it at once
                     self._add_symmetric(got)
                 return
@@ -2603,7 +2615,20 @@ class MainWindow(QMainWindow):
         else:
             why = f"{len(comps)} components"
         self.selection_bar.show_for(refs, can, why, self.mate_bar.isVisible(), can_mock)
-        self.selection_row.show()
+        self._sync_selection_row()
+
+    def _sync_selection_row(self) -> None:
+        """The selection row shows while a project is open, at one height: the selection bar, or with nothing selected
+        the hint in its place, so a pick or a click on empty space never resizes the viewport under it. The Dimension
+        tool keeps it, blank (its hint is in the viewport's corner: the model does not move as it turns on); Measure,
+        Point, Axis, Plane and Line show their own bar in its place."""
+        core = self.viewer.core
+        tool_bar = bool(getattr(self, "reference_kind", None)) or self.measuring
+        dimension = core is not None and core.dimension_mode
+        m = self.selection_row.layout().contentsMargins()
+        self.selection_row.setFixedHeight(self.selection_bar.row_height() + m.top() + m.bottom())  # as styled now
+        self.selection_hint.setVisible(self.selection_bar.isHidden() and not dimension)
+        self.selection_row.setVisible(self.controller.service is not None and not tool_bar)
 
     def _on_instance_activated(self, name: str) -> None:
         self.end_show_me()

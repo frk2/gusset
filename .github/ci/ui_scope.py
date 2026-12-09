@@ -31,6 +31,7 @@ RENDER = ("test_render_view_screen.py",)
 VISIBILITY = ("test_visibility_ui.py",)
 BUSY_GEAR = ("test_busy_gear_ui.py",)
 PART_DRAG = ("test_part_drag_ui.py",)
+TREE_DOF = ("test_tree_dof_ui.py",)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -50,14 +51,14 @@ SOURCE_AREAS = (
     (VIEWPORT + VENDOR, ("qtenv.py",)),
     (AGENT + FIRST_RUN + TASKS, ("app/agent_session.py", "agent/")),
     (AGENT + TASKS + BRIDGE + SCRATCHPAD, ("app/agent_panel.py",)),
-    (ASSEMBLY + BRIDGE + MOCK + DIFF + ANNOTATIONS + PART_DRAG, ("assembly/", "app/assembly_panels.py", "data/joins.toml")),
+    (ASSEMBLY + BRIDGE + MOCK + DIFF + ANNOTATIONS + PART_DRAG + TREE_DOF, ("assembly/", "app/assembly_panels.py", "data/joins.toml")),
     (BRIDGE + MOCK + ASSEMBLY + ANNOTATIONS, ("app/bridge_panels.py",)),  # the selection bar: pairs too
     (BRIDGE, ("bridge/", "data/bridge.toml", "data/mechanics.toml")),
     (CATALOG + PART_IMPORT + VENDOR, ("app/components_panel.py",)),
     (CATALOG + THREADS, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
-    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG, ("app/panels.py",)),
+    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF, ("app/panels.py",)),
     (PART_DRAG, ("app/part_drag.py",)),
     (VISIBILITY, ("app/visibility.py",)),
     (ANNOTATIONS + LINE_CHAIN + VISIBILITY, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py",

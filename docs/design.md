@@ -401,7 +401,14 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   `exports/bom.csv` and `exports/bom.md`.
 
 The UI's tree has **Parts** and **Joints**. Parts lists placed instances (tag, source,
-grounded/floating, and the source part's DFM badge) without a second row for each source.
+what holds it and the DOF it has left, and the source part's DFM badge) without a second row for each source.
+Each row's mark (the kernel's `hold`; decided with Faraz on 2026-12-09, Scratchpad mockup "DOF on every held
+component's row"): `⚓ grounded` (green), `⚓ fixed by position`; `⚠ floating` (red) only for a component nothing
+holds; a component a joint with freedom places, its joint's type and DOF (`revolute · 1 DOF`, the type in the accent,
+the DOF dull yellow); one rigid on a moving one `on arm · 1 DOF`; one its dimensions and constraints hold in part
+`constrained · 3 DOF` (dull yellow); `✓ fully constrained` (green) when they hold the last of its freedom; one joined to
+a floating one `⚠ on floating cart · 7 DOF` (what a Ctrl-drag moves: its joints' and the root's pose). A component
+that rigid joints alone hold has no mark.
 Each copy of a repeated part is independently selectable. Joints lists the type, component
 A ↔ B and value. Selecting faces or edges on two components shows a **Mate**
 bar that suggests the joint type (two round faces: revolute; two planes: rigid; two spheres:
@@ -834,8 +841,9 @@ solves them on every change.
   one undoable step, without the agent, and the status bar says how far it moved (Undo puts it back); Esc puts it back
   and writes nothing. A Ctrl-click without a drag still toggles the selection. The kernel keeps each project's last
   solve (`runner._SOLVED`) and one drag at a time (`drag_start`, `drag_move`, `drag_end`); the window sends one call at
-  a time, only the latest cursor while one runs. In the model tree a floating component's mark (`⚠ floating · 4 DOF`)
-  starts the row's second line when the panel is too narrow to show it after the name.
+  a time, only the latest cursor while one runs. In the model tree a component's mark (`constrained · 4 DOF`)
+  has the row's second line to itself when the name's column is too narrow to show it after the name, and its DOF the
+  third line too when narrower still, so the DOF is never cut off.
 - **assembly.py.** Under `# reference geometry: points, axes, planes and lines placed from the primary planes`, before
   the dimensions: `ASSEMBLY.point("point_1", "top", near=(40, 10))`, `ASSEMBLY.axis("axis_1", "top", near=(40, 10))`
   (`along="x"` lies in the plane), `ASSEMBLY.plane("plane_1", "front", near=12)` (`about="x"`, `near=(12, 0)`, tilts),

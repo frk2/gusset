@@ -212,6 +212,41 @@ JOINT_LABELS = {"rigid": "RIGID", "revolute": "REVOLUTE", "linear": "LINEAR", "c
                 "ball": "BALL"}
 
 
+HOLD_TIPS = {"full": "its dimensions and constraints hold it fully: 0 DOF",
+             "floating": "nothing holds it: no joint, dimension or constraint (6 DOF)",
+             "on_floating": "joined to {on}, which nothing holds: {free} DOF with it",
+             "constrained": "its dimensions and constraints hold some of its freedom: {free} DOF left",
+             "joint": "its {joint} joint leaves it {free} DOF",
+             "on": "rigid on {on}, so it moves with it: {free} DOF"}
+
+
+def hold_parts(hold: dict[str, Any]) -> tuple[str, str]:
+    """A component's mark in the model tree, as its words and its DOF (empty when it shows none): what holds it and the
+    DOF it has left (the kernel's ``hold``; decided with Faraz on 2026-12-09, Scratchpad mockup "DOF on every held
+    component's row"). Red for floating (nothing holds it), dull yellow for what is partly held, green for fully
+    constrained; a joint's type in the joints' accent."""
+    kind = hold["kind"]
+    dof = f'<span style="color:{WARN}">{hold.get("free", 0)} DOF</span>'
+    if kind == "full":
+        return f'<span style="color:{OK}; font-weight:700">✓ fully constrained</span>', ""
+    if kind == "floating":
+        return f'<span style="color:{ERROR_COLOR}; font-weight:700">⚠ floating</span>', ""
+    if kind == "on_floating":
+        return (f'<span style="color:{ERROR_COLOR}; font-weight:700">⚠ on floating {html.escape(hold["on"])}</span>',
+                dof)
+    if kind == "joint":
+        return f'<span style="color:{ACCENT}; font-weight:700">{html.escape(hold["joint"])}</span>', dof
+    if kind == "on":
+        return f'<span style="color:{WARN}">on {html.escape(hold["on"])}</span>', dof
+    return f'<span style="color:{WARN}">constrained</span>', dof
+
+
+def hold_html(hold: dict[str, Any]) -> str:
+    """A component's mark on one line: ``revolute · 1 DOF``."""
+    words, dof = hold_parts(hold)
+    return words + (f'<span style="color:{WARN}"> · </span>{dof}' if dof else "")
+
+
 def joint_value_text(j: dict[str, Any]) -> str:
     v = j.get("values") or {}
     t = j.get("type")
@@ -342,7 +377,7 @@ class ModelTree(QTreeWidget):
         self.instance_labels: dict[str, QLabel] = {}
         # an instance row with a mark (floating, its DOF): its first line, then its text on two lines as made and with
         # the mark moved to the start of the second line, for a panel too narrow to show it after the name (``_fit``)
-        self.instance_fit: dict[str, tuple[str, str, str]] = {}
+        self.instance_fit: dict[str, list[tuple[str, str]]] = {}  # the row's layouts, widest first: (probe, text)
         self.joint_rows: dict[str, QTreeWidgetItem] = {}
         self.joint_labels: dict[str, QLabel] = {}
         self.dim_labels: dict[str, QLabel] = {}  # "datum:<instance>/<name>", "dimension:<name>", "constraint:<name>"
@@ -422,23 +457,30 @@ class ModelTree(QTreeWidget):
         self._fit()
 
     def _fit(self) -> None:
-        """Each marked instance row as it fits the panel: the mark (``⚠ floating · 4 DOF``) after the name when the
-        first line has room for it, else at the start of the second line, so the DOF is never cut off."""
-        for name, (first, one, two) in self.instance_fit.items():
+        """Each marked instance row as it fits the name's column: the mark (``revolute · 1 DOF``) after the name when
+        the first line has room for it, else on a line of its own under the name, else its DOF on the next line too,
+        so the DOF is never cut off."""
+        for name, fits in self.instance_fit.items():
             label, row = self.instance_labels.get(name), self.instance_rows.get(name)
             if label is None or row is None or self.itemWidget(row, 0) is not label:
                 continue
-            room = self.visualItemRect(row).width()
+            room = self.visualRect(self.indexFromItem(row, 0)).width()  # the name's column, not the eye's
             if room <= 0:
                 continue
+            m = label.contentsMargins()
+            room -= m.left() + m.right() + 2 * label.margin() + 2
             doc = QTextDocument()
             doc.setDefaultFont(label.font())
             doc.setDocumentMargin(0)
-            doc.setHtml(first)
-            m = label.contentsMargins()
-            text = one if doc.idealWidth() + m.left() + m.right() + 2 * label.margin() + 2 <= room else two
+            text = fits[-1][1]
+            for probe, fit in fits:
+                doc.setHtml(probe)
+                if doc.idealWidth() <= room:
+                    text = fit
+                    break
             if label.text() != text:
                 label.setText(text)
+                row.setSizeHint(0, label.sizeHint())  # the wrapped mark adds a line
 
     def set_model(self, items: list[dict[str, Any]], asm: dict[str, Any] | None) -> None:
         """Show each placed instance, then any sources not used by those instances."""
@@ -725,19 +767,15 @@ class ModelTree(QTreeWidget):
             mark = f'&nbsp;&nbsp;<span style="color:{OK}">{ANCHOR_HTML} grounded</span>'
         elif inst.get("fixed"):
             mark = f'&nbsp;&nbsp;<span style="color:{WARN}">{ANCHOR_HTML} fixed by position</span>'
-        elif inst.get("placed_by") == "constraints":
-            mark = f'&nbsp;&nbsp;<span style="color:{MUTE}">placed by constraints</span>'
-        elif inst.get("floating"):
-            free = inst.get("free", 6)
-            mark = (f'&nbsp;&nbsp;<span style="color:{WARN}; font-weight:700">⚠ floating</span>'
-                    + (f'<span style="color:{MUTE}"> · {free} DOF</span>' if free < 6 else ""))
-        elif inst.get("moved"):
-            mark = f'&nbsp;&nbsp;<span style="color:{MUTE}">constrained · {inst.get("free", 0)} DOF</span>'
+        elif inst.get("hold"):
+            mark = f"&nbsp;&nbsp;{hold_html(inst['hold'])}"
         title = f"<b>{html.escape(name)}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}"
         head = f"{title}{mark}"
         badge = dfm_badge_html(item.get("dfm_summary"))
         detail = html.escape(" · ".join(filter(None, (source if name != source else "", provenance_detail(prov)))))
         tip = f"instance of {source}" + (f", placed by {inst['placed_by']}" if inst.get("placed_by") else "")
+        if inst.get("hold"):
+            tip += f"\n{HOLD_TIPS[inst['hold']['kind']].format(**inst['hold'])}"
         if inst.get("moved"):
             tip += (f"\nits dimensions and constraints move it {inst['moved']['mm']:.4g} mm"
                     + (f", turned {inst['moved']['deg']:.4g}°" if inst["moved"]["deg"] > 1e-3 else "")
@@ -759,10 +797,16 @@ class ModelTree(QTreeWidget):
             detail = f'<span style="color:{MUTE}">{detail}</span>'
         self.instance_rows[name], self.instance_labels[name] = self._add_row(self.parts_root, name, "instance",
                                                                              f"{head}<br>{detail}", tip)
-        if mark:  # too narrow for the mark on the first line (its DOF hidden): it starts the second line instead
-            wrapped = f"{title}<br>{mark.removeprefix('&nbsp;&nbsp;')}"
-            self.instance_fit[name] = (head, f"{head}<br>{detail}",
-                                       wrapped + (f'<span style="color:{MUTE}"> · </span>{detail}' if detail else ""))
+        if mark:  # too narrow for the mark after the name: it has the second line to itself, or, narrower still,
+            # its DOF the third, so the DOF is never cut off
+            tail = f"<br>{detail}" if detail else ""
+            fits = [(head, f"{head}{tail}")]
+            words, dof = hold_parts(inst["hold"]) if inst.get("hold") else (mark.removeprefix("&nbsp;&nbsp;"), "")
+            alone = mark.removeprefix("&nbsp;&nbsp;")
+            fits.append((alone, f"{title}<br>{alone}{tail}"))
+            if dof:
+                fits.append((words, f"{title}<br>{words}<br>{dof}{tail}"))
+            self.instance_fit[name] = fits
 
     def _set_joints(self, joints: list[dict[str, Any]]) -> None:
         for j in joints:

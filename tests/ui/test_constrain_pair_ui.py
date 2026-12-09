@@ -96,7 +96,7 @@ def _pair(w, qtbot, a, b, offered, shot=None):
     assert bar.pair["offer"] is not None, bar.text()
     shown = [k for k, btn in bar.pair_buttons.items() if btn.isVisible()]
     assert shown == offered, bar.text()
-    assert not bar.bridge.isVisible() and not bar.mate.isVisible() and not bar.mock.isVisible()
+    assert not bar.bridge.isVisible() and not bar.mate_chip.isVisible() and not bar.mock.isVisible()
     if shot:
         _shot(w, shot)
     return bar

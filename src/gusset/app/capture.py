@@ -2,7 +2,8 @@
 
 ``QWidget.grab()`` cannot read the native OpenGL child window, so the
 viewport's pixels are rendered by OCCT (``V3d_View::ToPixMap``) at the
-widget's own size and painted into the grabbed window image at its position.
+widget's own size and painted into the grabbed window image at its position. An open popup of the window (the Mate
+card) is painted over it where it shows.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
@@ -29,6 +30,13 @@ def capture_window(window: QWidget, viewer, path: str | Path) -> Path:
         origin = viewer.mapTo(window, QPoint(0, 0))
         painter = QPainter(pixmap)
         painter.drawImage(origin, image)
+        painter.end()
+    popups = [p for p in window.findChildren(QWidget) if p.isWindow() and p.isVisible()
+              and p.windowType() == Qt.WindowType.Popup]
+    if popups:
+        painter = QPainter(pixmap)
+        for p in popups:
+            painter.drawPixmap(window.mapFromGlobal(p.mapToGlobal(QPoint(0, 0))), p.grab())
         painter.end()
     pixmap.save(str(path))
     return path

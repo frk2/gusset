@@ -1,4 +1,4 @@
-"""Bridge UI: the selection bar ("2 selected · Bridge · Mate · Ask…"; for two things a constraint relates "line_1 ↔
+"""Bridge UI: the selection bar ("2 selected · Bridge · Mock… · Ask…", and the Mate chip for two components; for two things a constraint relates "line_1 ↔
 Top plane · ∥ Parallel · ⊥ Perpendicular · ≡ In plane · ↔ Distance…") and the variant cards the agent panel shows after
 ``propose_bridge`` (letter, process, description, mass, flex; hover or click shows the ghost, Use asks the agent to
 apply it in a task)."""
@@ -9,9 +9,18 @@ import html
 import re
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from . import motion
 from .panels import ERROR_COLOR, MUTE, tag_html
@@ -23,17 +32,95 @@ PROCESS_NAMES = {"sheet_metal": "Sheet metal", "machined": "Machined", "printed"
 
 
 PAIR_NAMES_PX = 300  # the pair's names in the selection bar, at most (elided in the middle; whole in the tooltip)
+NAMES_MIN_PX = 80  # and at least, when the bar is short of room: its buttons are never cut short
+
+
+class _Names(QLabel):
+    """The selection bar's first words, bold ("2 selected", or a pair's names): elided in the middle to the width the
+    bar leaves them, so in a narrow viewport the names give way and the buttons after them stay whole."""
+
+    def __init__(self):
+        super().__init__()
+        font = self.font()
+        font.setBold(True)
+        self.setFont(font)
+        self.full = ""
+
+    def set_names(self, text: str) -> None:
+        self.full = text
+        self._fit()
+        self.updateGeometry()
+
+    def text(self) -> str:  # noqa: D102 - the whole names, as set
+        return f"<b>{html.escape(self.full)}</b>"
+
+    def sizeHint(self):  # noqa: N802
+        hint = super().sizeHint()
+        hint.setWidth(self.fontMetrics().horizontalAdvance(self.full) + 2)
+        return hint
+
+    def minimumSizeHint(self):  # noqa: N802
+        hint = super().minimumSizeHint()
+        hint.setWidth(min(NAMES_MIN_PX, self.sizeHint().width()))
+        return hint
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
+        shown = self.fontMetrics().elidedText(self.full, Qt.TextElideMode.ElideMiddle, max(self.width(), 1))
+        if shown != super().text():
+            super().setText(shown)
+
+
+def _squeezable(b: QPushButton, full: str, short: str) -> None:
+    """A selection-bar button that shows ``short`` when the bar is short of room (``SelectionBar.fit``)."""
+    b.setProperty("full", full)
+    b.setProperty("short", short)
+    _squeeze(b, False)
+
+
+def _squeeze(b: QPushButton, on: bool) -> None:
+    want = b.property("short" if on else "full")
+    if not want:
+        return
+    if QPushButton.text(b) != want:
+        QPushButton.setText(b, want)
+    b.ensurePolished()  # the bar's style sheet (its padding) first
+    b.setMinimumWidth(b.sizeHint().width())  # never cut short: the bar squeezes its text instead
+
+
+def _short(text: str) -> str:
+    """A pair button's symbol, and its ✓ or ↗ ("⊥ Perpendicular ↗" -> "⊥ ↗")."""
+    words = text.split()
+    return " ".join(words[:1] + [w for w in words[-1:] if len(words) > 1 and w in ("✓", "↗")])
+
+
+class _MateChip(QPushButton):
+    """The selection bar's Mate chip: "Mate: Rigid ▾", or "Mate ▾" when the bar is short of room (the card says the
+    joint). ``text()`` is the whole text either way."""
+
+    def set_joint(self, joint_type: str) -> None:
+        full = f"Mate: {joint_type.capitalize()} ▾"
+        _squeezable(self, full, "Mate ▾")
+        self.setToolTip(f"{full.rstrip(' ▾')}: the suggested joint, why, and how it is held (the agent adds it, a "
+                        "task you approve)")
+
+    def text(self) -> str:  # noqa: D102
+        return self.property("full") or super().text()
 
 
 class SelectionBar(QFrame):
-    """Shown while something is selected: how many, and Bridge / Mate / Mock… / Ask… for it. For two things a
-    constraint relates (the assembly's references, a line's end, a primary plane, the Origin, a part's datum, face,
-    edge or vertex) it offers only what relates them: their constraints and a distance or angle (``show_pair``;
-    decided with Faraz on 2026-12-08, "Constrain any two" Q4 B: no Bridge, Mate, Mock or Ask)."""
+    """Shown while something is selected: how many, and Bridge / Mock… / Ask… for it. For two things a constraint
+    relates (the assembly's references, a line's end, a primary plane, the Origin, a part's datum, face, edge or vertex)
+    it offers only what relates them: their constraints and a distance or angle (``show_pair``; decided with Faraz on
+    2026-12-08, "Constrain any two" Q4 B: no Bridge, Mock or Ask). Either way, when the picks are faces, edges or bodies
+    of two components the bar ends with the Mate chip ("Mate: Rigid ▾", ``set_mate``) that drops the Mate card down."""
 
     bridgeRequested = Signal()
     mockRequested = Signal()
-    mateRequested = Signal()
+    mateRequested = Signal()  # the Mate chip clicked: the window drops the Mate card down under it
     askRequested = Signal()
     constrainRequested = Signal(str, str)  # kind, name
     symmetricRequested = Signal()  # Symmetric…: the next click picks the mirror
@@ -48,20 +135,17 @@ class SelectionBar(QFrame):
             f" QPushButton {{ border:1px solid {BORDER}; border-radius:11px; padding:2px 12px; background:{SURFACE}; }}"
             f" QPushButton:hover {{ border-color:{ACCENT}; }}"
             f" QPushButton:disabled {{ color:{DISABLED}; border-color:{BORDER_SOFT}; }}"
-            f" QPushButton#bridgeButton:enabled {{ border-color:{ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; font-weight:600; }}")
+            f" QPushButton#bridgeButton:enabled, QPushButton#mateChip {{ border-color:{ACCENT}; color:{ON_ACCENT};"
+            f" background:{ACCENT}; font-weight:600; }}")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 3, 6, 3)
         layout.setSpacing(6)
-        self.count = QLabel()
+        self.count = _Names()
         layout.addWidget(self.count)
         self.bridge = QPushButton("Bridge")
         self.bridge.setObjectName("bridgeButton")
         self.bridge.setToolTip("Ask the agent for a new part that holds these components together (2–3 variants)")
         self.bridge.clicked.connect(self.bridgeRequested)
-        self.mate = QPushButton("Mate")
-        self.mate.setObjectName("selMateButton")
-        self.mate.setToolTip("Ask the agent to joint the two selected faces or edges")
-        self.mate.clicked.connect(self.mateRequested)
         self.mock = QPushButton("Mock…")
         self.mock.setObjectName("mockButton")
         self.mock.setToolTip("Ask the agent for a mock part here: a stand-in, designed around the selected attach "
@@ -71,7 +155,7 @@ class SelectionBar(QFrame):
         self.ask.setObjectName("askButton")
         self.ask.setToolTip("Ask the agent about the selection")
         self.ask.clicked.connect(self.askRequested)
-        for b in (self.bridge, self.mate, self.mock, self.ask):
+        for b in (self.bridge, self.mock, self.ask):
             layout.addWidget(b)
         # two references: a button per constraint of the pair, a distance or angle (its value typed in), and Ask…
         self.pair_box = QWidget()
@@ -101,23 +185,28 @@ class SelectionBar(QFrame):
         self.why = QLabel()
         self.why.setStyleSheet(f"color:{MUTE}; font-size:11px")
         layout.addWidget(self.why, 1)
+        self.mate_chip = _MateChip()
+        self.mate_chip.setObjectName("mateChip")
+        self.mate_chip.clicked.connect(self.mateRequested)
+        self.mate_chip.hide()
+        layout.addWidget(self.mate_chip)
         self.refs: list[dict[str, Any]] = []
-        self.can = (False, "", False, False)
+        self.can = (False, "", False)
         self.agent_ok, self.agent_why = True, ""
         self.hide()
 
-    def show_for(self, refs: list[dict[str, Any]], can_bridge: bool, why: str, can_mate: bool,
-                 can_mock: bool = False) -> None:
+    def show_for(self, refs: list[dict[str, Any]], can_bridge: bool, why: str, can_mock: bool = False) -> None:
         self.refs = list(refs)
         self._pair_mode(False)
         if not refs:
             self.hide()
             return
-        self.count.setText(f"<b>{len(refs)} selected</b>")
+        self.count.set_names(f"{len(refs)} selected")
         self.count.setToolTip("")
-        self.can = (can_bridge, why, can_mate, can_mock)
+        self.can = (can_bridge, why, can_mock)
         self._apply()
         self.show()
+        self.fit()
 
     def show_pair(self, refs: list[dict[str, Any]], names: list[str], offer: dict[str, Any] | None,
                   existing: dict[str, str], used: set[str], why: str = "") -> None:
@@ -135,7 +224,7 @@ class SelectionBar(QFrame):
         for w in (self.value, self.unit, self.add):
             w.hide()
         if offer is None:
-            self.count.setText(f"<b>{html.escape(names[0])}</b>")
+            self.count.set_names(names[0])
             self.count.setToolTip("")
             self.why.setText(html.escape(why or "selected · click another reference, datum, plane, the Origin, or a "
                                                 "part's face, edge or vertex to constrain them"))
@@ -147,7 +236,7 @@ class SelectionBar(QFrame):
         font = self.count.font()
         font.setBold(True)
         short = QFontMetrics(font).elidedText(short, Qt.TextElideMode.ElideMiddle, round(PAIR_NAMES_PX))
-        self.count.setText(f"<b>{html.escape(short)}</b>")
+        self.count.set_names(short)
         self.count.setToolTip(full)
         for opt in offer.get("constraints") or []:
             kind = opt["kind"]
@@ -175,8 +264,6 @@ class SelectionBar(QFrame):
             if not done:
                 b.clicked.connect(lambda _=False, k=kind: self.constrainRequested.emit(k, _next_name(k, self.used)))
             self.pair_row.addWidget(b)
-            b.ensurePolished()  # the bar's style sheet (its padding) first
-            b.setMinimumWidth(b.sizeHint().width())  # never cut short: the names give way first
             self.pair_buttons[kind] = b
         sym = offer.get("symmetric")
         if sym and len(names) == 2:  # three picks: the mirror is clicked after
@@ -194,11 +281,14 @@ class SelectionBar(QFrame):
             b.clicked.connect(lambda _=False, d=dim: self.start_dimension(d))
             self.pair_row.addWidget(b)
             self.pair_buttons[kind] = b
+        for b in self.pair_buttons.values():
+            _squeezable(b, b.text(), _short(b.text()))
         if not self.pair_buttons:
             self.why.setText(html.escape(why or "both are fixed: nothing to constrain"))
         else:
             self.why.setText(html.escape(why))
         self.show()
+        self.fit()
 
     def show_mirror_prompt(self) -> None:
         """Symmetric… clicked: the pair's other buttons go, and the bar asks for the mirror."""
@@ -206,12 +296,14 @@ class SelectionBar(QFrame):
             b.setVisible(kind == "symmetric")
             if kind == "symmetric":
                 b.setEnabled(False)
-                b.setText(f"{b.text().rstrip('…')}")
+                text = b.property("full").rstrip("…")
+                _squeezable(b, text, _short(text))
                 b.setStyleSheet(f"QPushButton:disabled {{ border-color:{ACCENT}; color:{ON_ACCENT}; "
                                 f"background:{ACCENT}; }}")
         for w in (self.value, self.unit, self.add):
             w.hide()
         self.why.setText("about: click a plane, axis or line (Esc cancels)")
+        self.fit()
 
     def start_dimension(self, dim: dict[str, Any]) -> None:
         """Distance… or Angle…: its value (the measured one) to type, and Add."""
@@ -223,6 +315,7 @@ class SelectionBar(QFrame):
         for w in (self.value, self.unit, self.add):
             w.show()
         self.why.setText("")
+        self.fit()
         self.value.setFocus()
         self.value.selectAll()
 
@@ -241,7 +334,7 @@ class SelectionBar(QFrame):
         """The bar's height whatever it shows (its buttons, or a pair's value box and Add), as styled now: the
         selection row keeps it, also with nothing selected."""
         tallest = 0
-        for w in (self.count, self.bridge, self.value, self.add, self.why):
+        for w in (self.count, self.bridge, self.mate_chip, self.value, self.add, self.why):
             w.ensurePolished()
             tallest = max(tallest, w.sizeHint().height())
         self.ensurePolished()
@@ -250,34 +343,88 @@ class SelectionBar(QFrame):
 
     def _pair_mode(self, on: bool) -> None:
         self.pair_box.setVisible(on)
-        for b in (self.bridge, self.mate, self.mock, self.ask):
+        for b in (self.bridge, self.mock, self.ask):
             b.setVisible(not on)
         if not on:
             self.pair = None
             for w in (self.value, self.unit, self.add):
                 w.hide()
 
+    def set_mate(self, joint_type: str | None) -> None:
+        """The Mate chip: the joint the Mate card offers now ("Mate: Rigid ▾"), or None (no Mate for the picks)."""
+        if joint_type:
+            self.mate_chip.set_joint(joint_type)
+        self.mate_chip.setVisible(bool(joint_type))
+        self.fit()
+
+    def fit(self) -> None:
+        """Fit the row the bar is in, never widen it (and so the window, whose docks then gave way and the viewport
+        resized): the names give way first (``_Names``), then the Mate chip says only "Mate ▾", then the pair's
+        buttons from the right show only their symbols (their tooltips say the rest)."""
+        row = self.parentWidget()
+        if row is None or row.layout() is None or self.isHidden():
+            return
+        m = row.layout().contentsMargins()
+        room = row.width() - m.left() - m.right()
+        squeezable = [self.mate_chip, *reversed(list(self.pair_buttons.values()))]
+        for b in squeezable:
+            _squeeze(b, False)
+        for b in squeezable:
+            if self._min_width() <= room:
+                break
+            if b.isVisibleTo(self):
+                _squeeze(b, True)
+
+    def _min_width(self) -> int:
+        """The bar's least width as it shows now, from its widgets (the layouts' cached sizes lag a text change; and
+        never through ``QLayout.itemAt``, whose items' wrappers outlive them and crashed a later deferred delete)."""
+        def least(w: QWidget) -> int:
+            return max(w.minimumWidth(), w.minimumSizeHint().width())
+
+        def row(widgets, layout) -> int:
+            shown = [w for w in widgets if w.isVisibleTo(self)]
+            m = layout.contentsMargins()
+            return (sum(row(self.pair_buttons.values(), self.pair_row) if w is self.pair_box else least(w)
+                        for w in shown) + layout.spacing() * max(0, len(shown) - 1) + m.left() + m.right())
+
+        parts = (self.count, self.pair_box, self.value, self.unit, self.add, self.bridge, self.mock, self.ask, self.why,
+                 self.mate_chip)
+        return row(parts, self.layout()) + 2 * self.frameWidth()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        row = self.parentWidget()
+        if row is not None and not getattr(self, "_follows", False):
+            self._follows = True
+            row.installEventFilter(self)  # the row's width: fit() again
+        self.fit()
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize and obj is self.parentWidget():
+            self.fit()
+        return False
+
     def set_agent(self, ok: bool, why: str = "") -> None:
-        """Bridge, Mate and Mock… go to the agent: off, with the reason, while it cannot take a request."""
+        """Bridge and Mock… go to the agent: off, with the reason, while it cannot take a request."""
         self.agent_ok, self.agent_why = ok, why
         self._apply()
 
     def _apply(self) -> None:
-        can_bridge, why, can_mate, can_mock = self.can
+        can_bridge, why, can_mock = self.can
         self.bridge.setEnabled(can_bridge and self.agent_ok)
-        self.mate.setEnabled(can_mate and self.agent_ok)
         self.mock.setEnabled(can_mock and self.agent_ok)
         if self.pair is not None:  # two references: their constraints act directly, no agent
             return
-        shown = why if self.agent_ok or not (can_bridge or can_mate or can_mock) else self.agent_why
+        shown = why if self.agent_ok or not (can_bridge or can_mock) else self.agent_why
         self.why.setText(html.escape(shown))
 
     def text(self) -> str:
+        mate = [self.mate_chip.text()] if self.mate_chip.isVisibleTo(self) else []
         if self.pair is not None:
             return " · ".join([self.count.text(), *(b.text() for b in self.pair_buttons.values() if b.isVisible()),
-                               self.why.text()])
-        return (f"{self.count.text()} · Bridge{'' if self.bridge.isEnabled() else ' (off)'} · Mate · "
-                f"Mock…{'' if self.mock.isEnabled() else ' (off)'} · Ask… {self.why.text()}")
+                               self.why.text(), *mate])
+        return " · ".join([f"{self.count.text()} · Bridge{'' if self.bridge.isEnabled() else ' (off)'} · "
+                           f"Mock…{'' if self.mock.isEnabled() else ' (off)'} · Ask… {self.why.text()}", *mate])
 
 
 def _next_name(prefix: str, used: set[str]) -> str:

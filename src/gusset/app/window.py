@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QSizePolicy,
     QSplitter,
     QTabBar,
     QTabWidget,
@@ -351,7 +352,7 @@ class MainWindow(QMainWindow):
 
         self.busy_gear = BusyGear(self.viewer)  # turns in the viewport's corner while the kernel or an agent works
         self.view_bar = self._build_view_bar()
-        self.mate_bar = MateBar()
+        self.mate_bar = MateBar(self)  # the Mate card, a popup under the selection bar's Mate chip
         from .dimension_tool import MeasureBar
         from .reference_tool import ReferenceBar
 
@@ -373,12 +374,16 @@ class MainWindow(QMainWindow):
         self.selection_hint = QLabel(SELECTION_HINT)
         self.selection_hint.setObjectName("selectionHint")
         self.selection_hint.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        # cut off in a narrow window rather than widen it: its width is not the window's minimum
+        self.selection_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         sel_layout.addWidget(self.selection_hint)
         sel_layout.addStretch(1)
         self.selection_row = sel_row
+        # its width is never the window's minimum: a wide bar (a pair's buttons and the Mate chip) widened the window
+        # or squeezed its docks, so the viewport resized at a pick; the bar squeezes its own text instead (fit)
+        sel_row.setMinimumWidth(1)
         sel_row.hide()  # until a project is open (_sync_selection_row)
         motion.fade_on_show(self.selection_bar)
-        motion.fade_on_show(self.mate_bar)
         motion.fade_on_show(self.measure_bar)
         viewport = QWidget()
         vlayout = QVBoxLayout(viewport)
@@ -396,7 +401,6 @@ class MainWindow(QMainWindow):
         self.diff_bar.hide()
         vlayout.addWidget(self.diff_bar)
         vlayout.addWidget(sel_row)
-        vlayout.addWidget(self.mate_bar)
         vlayout.addWidget(self.measure_bar)
         vlayout.addWidget(self.reference_bar)
         view_row = QWidget(objectName="viewRow")
@@ -534,7 +538,8 @@ class MainWindow(QMainWindow):
         self.process_panel.mockReviseRequested.connect(self.revise_mock)
         self.process_panel.geometryUseRequested.connect(self.use_geometry)
         self.process_panel.rebuildRequested.connect(self.start_rebuild)
-        self.selection_bar.mateRequested.connect(lambda: self.mate(self.mate_bar.combo.currentData()))
+        self.selection_bar.mateRequested.connect(lambda: self.mate_bar.open_below(self.selection_bar.mate_chip))
+        self.mate_bar.changed.connect(self._sync_mate_chip)
         self.selection_bar.askRequested.connect(lambda: self.agent.input.setFocus())
         self.selection_bar.constrainRequested.connect(self.constrain_pair)
         self.selection_bar.symmetricRequested.connect(self.start_symmetric)
@@ -929,7 +934,7 @@ class MainWindow(QMainWindow):
             self.set_reference_tool(None)
             if self.act_measure.isChecked():
                 self.act_measure.setChecked(False)
-            self.mate_bar.hide()
+            self.mate_bar.withdraw()
             self.selection_bar.hide()
             self.show_annotations("the Dimension tool")
         self.viewer.set_dimension_mode(on)
@@ -950,7 +955,7 @@ class MainWindow(QMainWindow):
             if self.act_dimension.isChecked():
                 self.act_dimension.setChecked(False)
             self.set_reference_tool(None)
-            self.mate_bar.hide()
+            self.mate_bar.withdraw()
             self.selection_bar.hide()
             self.measure_bar.show_hint()
         else:
@@ -1855,7 +1860,7 @@ class MainWindow(QMainWindow):
                     act.setChecked(False)
             if self.markup_active():
                 self.cancel_markup()
-            self.mate_bar.hide()
+            self.mate_bar.withdraw()
             self.selection_bar.hide()
             if not self.references_button.isChecked():
                 self.references_button.setChecked(True)  # the primary planes are the first pick
@@ -2295,8 +2300,9 @@ class MainWindow(QMainWindow):
         self.makers_panel.show_part(None)
         self.assembly_panel.set_assembly(None)
         self.joints_panel.set_assembly(None)
-        self.mate_bar.hide()
-        self.selection_row.hide()
+        self.mate_bar.withdraw()
+        self.selection_bar.hide()
+        self._sync_selection_row()  # (it stays: hiding it here and showing it again resized the viewport twice)
         self.loose_shown.clear()
         self.agent.variants.clear()
         self.viewer.set_ghost(None)
@@ -2452,7 +2458,7 @@ class MainWindow(QMainWindow):
 
     def _drop_stale_selection(self) -> None:
         """After a rebuild (an undo or redo, an edit), forget selected faces and bodies of
-        components that no longer exist, and the Mate bar's."""
+        components that no longer exist, and the Mate card's."""
         names = set(self.items) | {i.name for i in self.scene_items}
         sel = self.controller.selection
         core = self.viewer.core
@@ -2468,8 +2474,8 @@ class MainWindow(QMainWindow):
         self._update_related(keep)  # the rebuilt assembly's dimensions, constraints and references
         if self.pair is not None and core is not None and not self.symmetric_pending:  # the bar shows the new solve
             self._update_selection_bar(core.selection())
-        if self.mate_bar.isVisible() and any(r.get("component") not in names for r in self.mate_bar.refs):
-            self.mate_bar.hide()
+        if self.mate_bar.offered and any(r.get("component") not in names for r in self.mate_bar.refs):
+            self.mate_bar.withdraw()
 
     def _update_checks_tab(self) -> None:
         asm = self.assembly
@@ -2600,6 +2606,9 @@ class MainWindow(QMainWindow):
             self.selection_bar.hide()
             self._sync_selection_row()
             return
+        # the hint goes before the bar shows: both in the row at once made it 1045 px wide for a moment, and the window
+        # grew (or its docks shrank) to fit it, so the viewport widened at a pick
+        self.selection_hint.hide()
         from .constrain import is_pair, offer
 
         if is_pair(refs, mirror=pending) and core is not None:  # reference geometry: what relates two of them (or three: symmetric)
@@ -2633,8 +2642,12 @@ class MainWindow(QMainWindow):
             why = "select a second component to bridge"
         else:
             why = f"{len(comps)} components"
-        self.selection_bar.show_for(refs, can, why, self.mate_bar.isVisible(), can_mock)
+        self.selection_bar.show_for(refs, can, why, can_mock)
         self._sync_selection_row()
+
+    def _sync_mate_chip(self) -> None:
+        """The selection bar's Mate chip says the joint the Mate card offers, while it offers one."""
+        self.selection_bar.set_mate(self.mate_bar.combo.currentData() if self.mate_bar.offered else None)
 
     def _sync_selection_row(self) -> None:
         """The selection row shows while a project is open, at one height: the selection bar, or with nothing selected
@@ -2694,12 +2707,13 @@ class MainWindow(QMainWindow):
         return next((i for i in (self.assembly or {}).get("instances", []) if i["name"] == name), None)
 
     def _update_mate(self, refs: list[dict[str, Any]]) -> None:
-        """Show the Mate bar when faces or edges on two different components are selected."""
+        """Offer the Mate card (the selection bar's chip) when faces, edges or bodies on two different components are
+        selected."""
         picks = [r for r in refs if r.get("topology") in ("face", "edge", "body")]
         if not (self.assembly and self.assembly.get("ok") and len(picks) == 2
                 and picks[0]["component"] != picks[1]["component"]
                 and all(self._instance_info(r["component"]) for r in picks)):
-            self.mate_bar.hide()
+            self.mate_bar.withdraw()
             return
         a, b = picks
         ia, ib = self._instance_info(a["component"]), self._instance_info(b["component"])
@@ -2709,7 +2723,7 @@ class MainWindow(QMainWindow):
         self.mate_bar.show_for(picks, joint_type, why, join)
 
     def mate(self, joint_type: str) -> None:
-        """Mate is a shortcut: ask the agent to add the joint the Mate bar offers between the two selected
+        """Mate is a shortcut: ask the agent to add the joint the Mate card offers between the two selected
         faces or edges (or to fasten the screw into the hole), as a task the user reviews."""
         from .. import topology
 
@@ -2721,7 +2735,7 @@ class MainWindow(QMainWindow):
         # the side already connected to ground stays put; the other one moves onto it
         if ia and ib and (ia.get("floating") and not ib.get("floating") or ib.get("ground")):
             a, b, ia, ib = b, a, ib, ia
-        self.mate_bar.hide()
+        self.mate_bar.withdraw()
         self.viewer.clear_selection()
 
         def side(r: dict[str, Any]) -> Any:
@@ -2734,7 +2748,7 @@ class MainWindow(QMainWindow):
             self.send_shortcut(f"Mate: fasten {screw['component']} into {topology.label(hole)}", "fasten",
                                {"screw": screw["component"], "hole": side(hole)}, "mate", [screw, hole])
             return
-        # a rigid joint says how it is held: the Mate bar's "Held by" choice goes with it
+        # a rigid joint says how it is held: the Mate card's "Held by" choice goes with it
         join = self.mate_bar.join() if joint_type == "rigid" else None
         held = f", {join['kind']}" if join else ""
         self.send_shortcut(f"Mate: {joint_type} joint{held} {topology.label(a)} ↔ {topology.label(b)}", "add_joint",
@@ -4240,10 +4254,13 @@ class MainWindow(QMainWindow):
         leave.activated.connect(self._escape)
 
     def _escape(self) -> None:
-        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): leave Mark up, else end a
+        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): close the Mate card (the chip and
+        the picks stay), else leave Mark up, else end a
         Show me, else end Line's chain, else end Point, Axis, Plane or Line, else clear the Dimension tool's picks, else go from one change of a
         diff back to all of them, else hide the scratchpad or leave the changes, else clear the selection."""
-        if self.markup_active():
+        if self.mate_bar.isVisible():
+            self.mate_bar.dismiss()
+        elif self.markup_active():
             self.cancel_markup()
         elif self.end_show_me():
             pass

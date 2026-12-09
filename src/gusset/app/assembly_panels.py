@@ -1,12 +1,12 @@
 """Assembly UI: the checks panel (DOF, what holds each component, loops, interference), the joints panel with a
-slider per joint value and an animate action, and the Mate bar."""
+slider per joint value and an animate action, and the Mate card."""
 
 from __future__ import annotations
 
 import html
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QComboBox,
@@ -455,48 +455,60 @@ class Animator:
 # --------------------------------------------------------------------------------- mate
 
 
+CARD_PX = 380  # the Mate card's text width
+
+
 class MateBar(QFrame):
-    """Shown when faces or edges on two components are selected: suggests a joint type. Mate is a
-    shortcut: the window asks the agent to add the joint, as a task the user reviews."""
+    """The Mate card, offered when faces, edges or bodies on two components are selected: the selection bar's chip
+    ("Mate: Rigid ▾") says the suggested joint and drops this card down over the model (``open_below``) with the
+    reason, the joint type, how a rigid joint is held and Mate. Mate is a shortcut: the window asks the agent to add
+    the joint, as a task the user reviews. A popup, never a row of the viewport's column: a row there resized the OCCT
+    viewport at each such pick and its clearing (decided with Faraz on 2026-12-09, "Mate bar: options" A)."""
 
     mateRequested = Signal(str)  # joint type
+    changed = Signal()  # offered or withdrawn, or another joint type chosen: the chip follows
     dismissed = Signal()
 
     def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
+        super().__init__(parent, Qt.WindowType.Popup)
         self.setObjectName("mateBar")
-        self.setStyleSheet(f"QFrame#mateBar {{ background:{ACCENT_TINT}; border-bottom:1px solid {ACCENT}; }}"
+        self.setStyleSheet(f"QFrame#mateBar {{ background:{ACCENT_TINT}; border:1px solid {ACCENT}; }}"
                            " QLabel { background:transparent; }")
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 4, 10, 4)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
         self.label = QLabel()
         self.label.setTextFormat(Qt.TextFormat.RichText)
-        layout.addWidget(self.label, 1)
+        self.label.setWordWrap(True)  # a long reason wraps: the card stays the width of its controls or CARD_PX
+        self.label.setMinimumWidth(CARD_PX)
+        layout.addWidget(self.label)
+        row = QHBoxLayout()
+        row.setSpacing(6)
         self.combo = QComboBox()
         self.combo.setObjectName("mateType")
         for t in JOINT_CHOICES:
             self.combo.addItem(t.capitalize(), t)
-        layout.addWidget(self.combo)
+        row.addWidget(self.combo)
         # a rigid joint says how it is held; welded needs the weld's edge among the selection
         self.held = QComboBox()
         self.held.setObjectName("mateHeld")
         for kind in JOIN_KINDS:
             self.held.addItem(f"Held by: {kind.capitalize()}", kind)
-        layout.addWidget(self.held)
-        self.combo.currentIndexChanged.connect(self._sync_held)
+        row.addWidget(self.held)
+        row.addStretch(1)
         self.button = QPushButton("Mate")
         self.button.setObjectName("mateButton")
         self.button.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; "
                                   "border-radius:5px; padding:3px 14px; font-weight:600; }")
         self.button.clicked.connect(lambda: self.mateRequested.emit(self.combo.currentData()))
-        layout.addWidget(self.button)
-        close = QToolButton(text="✕")
-        close.clicked.connect(self.dismiss)
-        layout.addWidget(close)
+        row.addWidget(self.button)
+        layout.addLayout(row)
+        self.combo.currentIndexChanged.connect(self._sync_held)
+        self.combo.currentIndexChanged.connect(lambda *_: self.offered and self.changed.emit())
+        self.offered = False  # a Mate is offered for the selection (the chip shows); the card shows on its click
         self.suggested: str | None = None
         self.refs: list[dict[str, Any]] = []
         self.join_hint: dict[str, Any] | None = None
-        self.hide()
 
     def show_for(self, refs: list[dict[str, Any]], suggestion: str, why: str,
                  join: dict[str, Any] | None = None) -> None:
@@ -530,10 +542,32 @@ class MateBar(QFrame):
         self.label.setText(f"<b>Mate</b>&nbsp; {a} ↔ {b}<br><span style=\"color:{MUTE}; font-size:11px\">"
                            f"Suggested: <b>{suggestion}</b> — {html.escape(why)}{held}</span>")
         self._sync_held()
+        self.offered = True
+        self.changed.emit()
+
+    def withdraw(self) -> None:
+        """No Mate for the selection now: the card closes and the chip goes."""
+        self.hide()
+        was, self.offered = self.offered, False
+        if was:
+            self.changed.emit()
+
+    def open_below(self, anchor: QWidget) -> None:
+        """Drop the card down under ``anchor`` (the chip), its right edge at the chip's, on the anchor's screen."""
+        if not self.offered:
+            return
+        self.adjustSize()
+        at = anchor.mapToGlobal(QPoint(anchor.width() - self.width(), anchor.height() + 4))
+        screen = (anchor.screen() or self.screen()).availableGeometry()
+        at.setX(max(screen.left(), min(at.x(), screen.right() - self.width())))
+        at.setY(max(screen.top(), min(at.y(), screen.bottom() - self.height())))
+        self.move(at)
         self.show()
 
     def _sync_held(self, *_: Any) -> None:
         self.held.setVisible(self.combo.currentData() == "rigid" and self.join_hint is not None)
+        if self.isVisible():
+            self.adjustSize()
 
     def _weld_edge(self) -> dict[str, Any] | None:
         return next((r for r in self.refs if r.get("topology") == "edge"), None)
@@ -558,6 +592,7 @@ class MateBar(QFrame):
         self.button.setToolTip("Ask the agent to add this joint (a task you approve)" if ok else why)
 
     def dismiss(self) -> None:
+        """The card closes; the chip stays while the picks do."""
         self.hide()
         self.dismissed.emit()
 

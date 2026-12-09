@@ -1,7 +1,7 @@
 """pytest-qt smoke tests of the main window (needs OpenGL for the viewport)."""
 
 import pytest
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import QDockWidget, QLabel, QToolBar, QToolButton
 
@@ -9,7 +9,7 @@ from gusset.app import look, theme
 from gusset.app.capture import capture_window
 from gusset.app.viewer import ViewerCore
 from gusset.history import History
-from tests.ui.helpers import click_point, open_window
+from tests.ui.helpers import Resizes, click_point, open_window
 
 pytestmark = pytest.mark.gl
 
@@ -81,41 +81,34 @@ def test_window_shortcuts_run_from_real_key_presses(qtbot, plate_project, fake_c
     qtbot.waitUntil(lambda: not w.controller.selection, timeout=5000)
 
 
-class _Resizes(QObject):
-    """Counts a widget's resize events."""
-
-    def __init__(self):
-        super().__init__()
-        self.count = 0
-
-    def eventFilter(self, obj, event):  # noqa: N802
-        self.count += event.type() == QEvent.Type.Resize
-        return False
-
-
 @pytest.mark.pr_ui
 def test_a_click_on_empty_space_clears_a_pick_without_resizing_the_viewport(qtbot, plate_project, fake_cli,
                                                                             monkeypatch):
     """The selection row keeps its height with nothing selected (a hint in the bar's place): showing and hiding it
     resized the OCCT viewport under it, so a click on empty space after a pick moved the model 20 px and drew it
-    three times as the GL window resized (218 ms on llvmpipe). The Dimension tool keeps the row too, blank."""
+    three times as the GL window resized (218 ms on llvmpipe). The Dimension tool keeps the row too, blank. The first
+    pick of a session no longer resizes it either: the Manufacturers tab started with both its tables, 68 px taller
+    than after it first showed a part, and the bottom tabs took that height from the viewport."""
     w = open_window(qtbot, plate_project, count=1)
     redraws = []
     draw = ViewerCore.redraw
     monkeypatch.setattr(ViewerCore, "redraw", lambda core: (redraws.append(1), draw(core))[1])
     assert w.selection_row.isVisible() and w.selection_hint.isVisible() and not w.selection_bar.isVisible()
+    qtbot.wait(300)  # the open's own layout settles
     size = w.viewer.size()
+    makers = w.makers_panel.minimumSizeHint().height()
+    resizes = Resizes()
+    w.viewer.installEventFilter(resizes)
     w.viewer.setFocus()  # as the click that picks does (the window is active: a focus change repaints the viewport)
-    w.viewer.select_body("plate")
+    w.viewer.select_body("plate")  # the session's first pick
     assert w.selection_bar.isVisible() and not w.selection_hint.isVisible()
-    qtbot.wait(300)  # the pick's panels settle (the DFM tab's first part can change its height once)
-    size = w.viewer.size()
+    qtbot.wait(300)  # the pick's panels settle
+    assert w.makers_panel.minimumSizeHint().height() == makers
+    assert resizes.count == 0 and w.viewer.size() == size
     core, scale = w.viewer.core, w.viewer.devicePixelRatioF()
     empty = next(QPoint(int(w.viewer.width() * fx), int(w.viewer.height() * fy))
                  for fx, fy in ((0.5, 0.08), (0.08, 0.5), (0.5, 0.92), (0.3, 0.1))
                  if not core.part_at(w.viewer.width() * fx * scale, w.viewer.height() * fy * scale))
-    resizes = _Resizes()
-    w.viewer.installEventFilter(resizes)
     redraws.clear()
     qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=empty)
     qtbot.wait(300)  # the layout's posted requests run
@@ -131,6 +124,25 @@ def test_a_click_on_empty_space_clears_a_pick_without_resizing_the_viewport(qtbo
     assert w.selection_row.isVisible() and w.selection_hint.isVisible()
     assert resizes.count == 0 and w.viewer.size() == size
     w.viewer.removeEventFilter(resizes)
+
+
+@pytest.mark.pr_ui
+def test_a_viewport_resize_draws_the_model_once(qtbot, plate_project, fake_cli, monkeypatch):
+    """A resize of the viewport, Qt's paint event after it and the window system's expose of the resized GL window
+    (10 ms later on X11, at times over 100 ms) draw one frame between them, at the expose (``viewer.EXPOSE_WAIT`` at
+    most), not three (about 250 ms each at 1600×1000 on llvmpipe)."""
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.wait(300)
+    redraws = []
+    draw = ViewerCore.redraw
+    monkeypatch.setattr(ViewerCore, "redraw", lambda core: (redraws.append(1), draw(core))[1])
+    for dw, dh in ((-80, -60), (80, 60)):
+        size = w.viewer.size()
+        redraws.clear()
+        w.resize(w.width() + dw, w.height() + dh)
+        qtbot.waitUntil(lambda s=size: w.viewer.size() != s, timeout=5000)
+        qtbot.wait(300)  # the paint event and the expose come and go
+        assert len(redraws) == 1, redraws
 
 
 def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):

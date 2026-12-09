@@ -664,12 +664,22 @@ class ModelTree(QTreeWidget):
             mark = f'&nbsp;&nbsp;<span style="color:{OK}">{ANCHOR_HTML} grounded</span>'
         elif inst.get("fixed"):
             mark = f'&nbsp;&nbsp;<span style="color:{WARN}">{ANCHOR_HTML} fixed by position</span>'
+        elif inst.get("placed_by") == "constraints":
+            mark = f'&nbsp;&nbsp;<span style="color:{MUTE}">placed by constraints</span>'
         elif inst.get("floating"):
-            mark = f'&nbsp;&nbsp;<span style="color:{WARN}; font-weight:700">⚠ floating</span>'
+            free = inst.get("free", 6)
+            mark = (f'&nbsp;&nbsp;<span style="color:{WARN}; font-weight:700">⚠ floating</span>'
+                    + (f'<span style="color:{MUTE}"> · {free} DOF</span>' if free < 6 else ""))
+        elif inst.get("moved"):
+            mark = f'&nbsp;&nbsp;<span style="color:{MUTE}">constrained · {inst.get("free", 0)} DOF</span>'
         head = f"<b>{html.escape(name)}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}{mark}"
         badge = dfm_badge_html(item.get("dfm_summary"))
         detail = html.escape(" · ".join(filter(None, (source if name != source else "", provenance_detail(prov)))))
         tip = f"instance of {source}" + (f", placed by {inst['placed_by']}" if inst.get("placed_by") else "")
+        if inst.get("moved"):
+            tip += (f"\nits dimensions and constraints move it {inst['moved']['mm']:.4g} mm"
+                    + (f", turned {inst['moved']['deg']:.4g}°" if inst["moved"]["deg"] > 1e-3 else "")
+                    + " from where assembly.py starts it")
         if inst.get("fixed"):
             tip += "\nheld at its position in assembly.py (fixed=True), not by a joint: the user allowed it"
         if inst.get("missing_model"):

@@ -1,0 +1,140 @@
+"""How a constraint moves a component: within its degrees of freedom. Needs only OCP (pose math).
+
+Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constraints move components", all three answers A):
+
+* **Its freedom comes from its joints.** The grounded component and one ``fixed=True`` never move. A **floating**
+  component (no joint to the grounded one) moves in all six: three translations and three rotations about its own
+  centre (its bounding box's, where it starts). A component on the joint tree moves only through the free values of
+  the joints between it and the grounded one (a revolute's angle, a linear's position, a cylindrical's two, a ball's
+  three; a rigid joint none), and what hangs on it moves with it.
+* **Parts follow the layout.** The solver (``refsolve.py``) moves a part before it turns it, and moves a reference only
+  for what no part can take (the tiers of ``refsolve``).
+* **Direct and live.** Like a reference's ``near``, assembly.py keeps where a component starts (``at=``, ``rotate=``,
+  a joint's ``angle=``): every solve starts there and moves it so the driving dimensions and constraints hold.
+
+Each moving thing is an unknown of the solver: ``@<instance>`` a floating component's pose (x, y, z in mm, then a
+rotation vector in degrees), ``~<joint>`` a joint's free values. ``derive`` turns them into every instance's placement
+(``PLACEMENTS``), re-walking the joint tree below what moved.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
+
+from . import pose
+
+PLACEMENTS = "@placements"  # the derived frames' key: instance -> its placement (gp_Trsf)
+JOINT_KEYS = {"revolute": ("angle",), "linear": ("position",), "cylindrical": ("angle", "position"),
+              "ball": ("rx", "ry", "rz")}
+
+
+def pose_name(instance: str) -> str:
+    return f"@{instance}"
+
+
+def joint_name(joint: str) -> str:
+    return f"~{joint}"
+
+
+def words(name: str) -> str:
+    """An unknown's name in words: the component, or the joint."""
+    if name.startswith("@"):
+        return name[1:]
+    if name.startswith("~"):
+        return f"joint {name[1:]}"
+    return name
+
+
+def rotation_about(centre, w) -> gp_Trsf:
+    """A turn by the rotation vector ``w`` (degrees) about an axis through ``centre``."""
+    t = gp_Trsf()
+    angle = math.sqrt(sum(v * v for v in w))
+    if angle > 1e-15:
+        t.SetRotation(gp_Ax1(gp_Pnt(*centre), gp_Dir(*w)), math.radians(angle))
+    return t
+
+
+class Layout:
+    """The components that can move, and how: built from the joint tree the kernel solved (``solve.solve``)."""
+
+    def __init__(self, joints: dict[str, dict[str, Any]], tree: list[dict[str, Any]], placements: dict[str, Any],
+                 floating: list[str], centres: dict[str, list[float]]):
+        self.joints = joints
+        self.tree = tree
+        self.base = dict(placements)
+        self.floating = [n for n in floating if n in placements]
+        self.centres = centres
+        self.parent_step = {s["child"]: s for s in tree}
+
+    def movers(self, instance: str) -> list[str]:
+        """The unknowns that move ``instance``: its own pose when it floats, else the free joints between it and the
+        grounded component (none: it stays)."""
+        if instance in self.floating:
+            return [pose_name(instance)]
+        out, seen, cur = [], set(), instance
+        while cur in self.parent_step and cur not in seen:
+            seen.add(cur)
+            step = self.parent_step[cur]
+            jd = self.joints[step["joint"]]
+            if jd.get("dof") and jd["type"] in JOINT_KEYS:
+                out.append(joint_name(step["joint"]))
+            cur = step["parent"]
+        return out
+
+    def unknowns(self, names: set[str]):
+        """The solver's unknowns for these names (``movers``' names)."""
+        from .refsolve import Unknown
+
+        out = []
+        for n in sorted(names):
+            if n.startswith("@"):
+                out.append(Unknown(n, [0.0] * 6, _pose_values, tiers=[0, 0, 0, 1, 1, 1], label=words(n)))
+            elif n.startswith("~"):
+                jd = self.joints[n[1:]]
+                keys = JOINT_KEYS[jd["type"]]
+                out.append(Unknown(n, [float(jd["values"].get(k, 0.0)) for k in keys],
+                                   lambda x, keys=keys: dict(zip(keys, x, strict=True)), tiers=[0] * len(keys),
+                                   label=words(n)))
+        return out
+
+    def placement(self, instance: str, x: list[float]) -> gp_Trsf:
+        """A floating component's placement at its pose values (from where it starts)."""
+        centre = self.centres.get(instance) or [0.0, 0.0, 0.0]
+        return pose.mul(pose.translation(*x[:3]), rotation_about(centre, x[3:6]), self.base[instance])
+
+    def derive(self, frames: dict[str, Any]) -> dict[str, Any]:
+        """Every instance's placement at the unknowns' values (``frames``)."""
+        out = dict(self.base)
+        changed: set[str] = set()
+        for n in self.floating:
+            f = frames.get(pose_name(n))
+            if f is not None:
+                out[n] = self.placement(n, f["x"])
+                changed.add(n)
+        for step in self.tree:
+            name = joint_name(step["joint"])
+            if step["parent"] not in changed and name not in frames:
+                continue
+            jd = self.joints[step["joint"]]
+            values = {**jd["values"], **(frames.get(name) or {})}
+            out[step["child"]] = pose.child_placement(out[step["parent"]], jd, values,
+                                                      inverse=step.get("inverse", False))
+            changed.add(step["child"])
+        return {PLACEMENTS: out}
+
+
+def _pose_values(x: list[float]) -> dict[str, Any]:
+    return {"x": list(x)}
+
+
+def moved(before: gp_Trsf, after: gp_Trsf, centre) -> dict[str, float]:
+    """How far a component moved: its centre's distance (mm) and the turn (degrees)."""
+    a = gp_Pnt(*centre).Transformed(before.Inverted()).Transformed(after) if centre else None
+    dist = math.dist(centre, [a.X(), a.Y(), a.Z()]) if a is not None else 0.0
+    rel = pose.mul(after, before.Inverted())
+    q = rel.GetRotation()
+    turn = math.degrees(2 * math.acos(max(-1.0, min(1.0, abs(q.W())))))
+    return {"mm": round(dist, 6), "deg": round(turn, 6)}

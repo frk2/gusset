@@ -521,7 +521,9 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         "equal" (two reference lines of one length) or "symmetric" (a and b, two points, two axes or lines or two
         planes, mirror images about the plane, axis or line given as about; about an axis is a half turn about it,
         a sketch's centreline mirror when all lie in one plane). Every solve checks it at the current pose within
-        tol (mm and degrees); one that does not hold is an assembly.constraint error. Refs as for add_dimension.
+        tol (mm and degrees); one that does not hold is an assembly.constraint error. A reference, and a component
+        with freedom left (a floating one in all six, a jointed one through its joints' free values), moves so it
+        holds; assembly.py keeps where they start. Refs as for add_dimension.
         The same name replaces it; remove(name) deletes it. Returns whether it holds and how far off."""
         return call("add_constraint", name=name, kind=kind, a=a, b=b, tol=tol, about=about)
 

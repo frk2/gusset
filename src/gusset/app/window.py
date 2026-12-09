@@ -407,6 +407,7 @@ class MainWindow(QMainWindow):
         row_layout.addWidget(self.diff_list)
         vlayout.addWidget(view_row, 1)
         self.diff: dict[str, Any] | None = None  # the diff shown in the viewer: part, task or versions, mode
+        self.moved_note = ""  # the components the last solve's constraints moved, in words (``_glide_moved``)
         self._build_diff_wiring(viewport)
 
         self.process_panel = DfmPanel()
@@ -1015,7 +1016,7 @@ class MainWindow(QMainWindow):
                                          "components", 8000)
             return
         picks = list(core.snapper.picks)
-        what = offer(picks, tolerances())
+        what = offer(picks, tolerances(), self._moving())
         dim = what.get("dimension")
         geo = draft_geometry(picks, dim) if dim else None
         if geo is None:
@@ -1095,7 +1096,7 @@ class MainWindow(QMainWindow):
             d = out.get("dimension") or {}
             self.show_annotations("the new dimension")
             self.statusBar().showMessage(f"Added {what} dimension {spec['name']}: {d.get('text', '?')} (drag its value to "
-                                         "move it, double-click to change it, right-click for more)", 8000)
+                                         "move it, double-click to change it, right-click for more)" + self._moved_suffix(), 8000)
             self.clear_dimension_picks()
             if after is not None:
                 after()
@@ -1103,7 +1104,7 @@ class MainWindow(QMainWindow):
                 on_added(out)
 
         self.controller.run_async(service.add_dimension, spec["name"], spec["a"], spec.get("b"), kind=kind,
-                                  value=spec.get("value"), tol=spec.get("tol"), at=spec.get("at"),
+                                  value=spec.get("value"), tol=spec.get("tol"), at=spec.get("at"), direct=True,
                                   busy="Adding the dimension…", on_done=done)
 
     def add_draft(self) -> None:
@@ -1126,11 +1127,13 @@ class MainWindow(QMainWindow):
         if draft.place is not None:
             at = [round(v, 2) for v in core.to_local(anchor_instance(draft.picks), draft.place)]
         new_value = typed if draft.driving and draft.edit.changed() else None
-        # a value typed on a dimension of the assembly's own reference geometry places it: the solver moves the
-        # reference, no part changes, so it is saved as typed (one step); on parts it is the agent's change, after
-        from ..assembly.references import BUILTIN
+        # a value typed on a dimension of something the solver moves (the assembly's own reference geometry, a
+        # component with freedom left) places it: no part changes, so it is saved as typed (one step; refused if the
+        # component cannot move so it holds); on fixed parts it is the agent's change, after
+        from .constrain import moves
 
-        floats = any(p.get("topology") == "reference" and p.get("name") not in BUILTIN for p in draft.picks)
+        moving = self._moving()
+        floats = moves(draft.picks, moving)
         value = (new_value if new_value is not None and floats else round(draft.dim["value"], 4)) if draft.driving \
             else None
         if floats:
@@ -1288,10 +1291,10 @@ class MainWindow(QMainWindow):
         def done(out: dict[str, Any]) -> None:
             self.show_annotations("the new constraint")
             self.statusBar().showMessage(f"Added constraint {name}: {pair['names'][0]} {label.lower()} "
-                                         f"{pair['names'][1]}{what} (Undo, Ctrl+Z, takes it back)", 8000)
+                                         f"{pair['names'][1]}{what} (Undo, Ctrl+Z, takes it back)" + self._moved_suffix(), 8000)
             self._reselect(keep)
 
-        self.controller.run_async(service.add_constraint, name, kind, a, b, about=about,
+        self.controller.run_async(service.add_constraint, name, kind, a, b, about=about, direct=True,
                                   busy="Adding the constraint…", on_done=done)
 
     def start_symmetric(self) -> None:
@@ -1328,11 +1331,11 @@ class MainWindow(QMainWindow):
             return
         keep = [r["id"] for r in self.selection_bar.refs]
         dim = next((d for d in (pair.get("offer") or {}).get("dimensions") or [] if d["kind"] == spec["kind"]), None)
-        from .constrain import movable
+        from .constrain import moves
         from .dimension_tool import tolerances
 
         tol = tolerances()["constraint_angle" if spec["kind"] == "angle" else "constraint_distance"]
-        if dim is not None and not any(movable(r) for r in self.selection_bar.refs) and abs(
+        if dim is not None and not moves(self.selection_bar.refs, self._moving()) and abs(
                 spec["value"] - dim["value"]) > tol:
             # nothing the solver moves, and a new value: the agent changes the model so it holds (as Edit value…)
             unit = "°" if spec["kind"] == "angle" else " mm"
@@ -2291,6 +2294,69 @@ class MainWindow(QMainWindow):
         self._update_shortcuts()
         QTimer.singleShot(0, self._prewarm_agents)  # once the CLI is known to be signed in (else at its status)
 
+    def _glide_moved(self, before: dict[str, Any] | None, after: dict[str, Any] | None) -> None:
+        """Components its dimensions and constraints moved in this solve (``layout.py``) glide from where they were
+        to where the solver put them, and the status bar says how far (decided with Faraz on 2026-12-08, Scratchpad
+        mockup "Constraints move components", Q3 A)."""
+        from PySide6.QtCore import QEasingCurve, QVariantAnimation
+
+        from ..assembly import pose
+
+        self.moved_note = ""
+        if not before or not after or not before.get("ok") or not after.get("ok") or self.diff is not None:
+            return
+        old = {i["name"]: i for i in before.get("instances") or [] if i.get("placement")}
+        moves: dict[str, tuple[Any, Any]] = {}
+        words = []
+        for inst in after.get("instances") or []:
+            prev = old.get(inst["name"])
+            if prev is None or not inst.get("placement") or prev.get("moved") == inst.get("moved"):
+                continue  # not one its constraints moved (an edit of assembly.py moves it without a glide)
+            a, b = pose.from_list(prev["placement"]), pose.from_list(inst["placement"])
+            way = self._how_far(a, b)
+            if way["mm"] < 1e-4 and way["deg"] < 1e-4:
+                continue
+            moves[inst["name"]] = (a, b)
+            words.append(f"{inst['name']} moved {way['mm']:.4g} mm"
+                         + (f", turned {way['deg']:.3g}°" if way["deg"] >= 0.01 else ""))
+        if not moves:
+            return
+        self.moved_note = "; ".join(words)
+        self.statusBar().showMessage(f"{self.moved_note} by its dimensions and constraints (Undo, Ctrl+Z, puts it "
+                                     "back)", 8000)
+        core = self.viewer.core
+        if core is None or not motion.enabled():
+            return
+        old_glide = getattr(self, "_glide", None)
+        if old_glide is not None:
+            old_glide.stop()
+        anim = QVariantAnimation(self)
+        anim.setDuration(motion.CAMERA_MS + 80)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        anim.valueChanged.connect(lambda t: core.set_placements({n: pose.between(a, b, float(t))
+                                                                 for n, (a, b) in moves.items()}))
+        core.set_placements({n: a for n, (a, _b) in moves.items()})
+        self._glide = anim
+        anim.start()
+
+    def _moved_suffix(self) -> str:
+        """`` · bracket moved 42 mm`` when the solve that came with an add moved components (said once)."""
+        note, self.moved_note = self.moved_note, ""
+        return f" · {note}" if note else ""
+
+    @staticmethod
+    def _how_far(a: Any, b: Any) -> dict[str, float]:
+        from ..assembly.layout import moved
+
+        t = a.TranslationPart()
+        return moved(a, b, [t.X(), t.Y(), t.Z()])
+
+    def _moving(self) -> dict[str, int] | None:
+        """The components with freedom left (the kernel's ``annotations["moving"]``): their geometry moves."""
+        return ((self.assembly or {}).get("annotations") or {}).get("moving")
+
     def _on_results(self, event: dict[str, Any]) -> None:
         old = set(self.items)
         self.items = {i["name"]: i for i in event["items"]}
@@ -2300,6 +2366,7 @@ class MainWindow(QMainWindow):
         if len(changed) == 1 and changed[0] in self.loose:
             self.loose_shown = {changed[0]}  # the part being worked on shows beside the assembly
         self.loose_shown &= self.loose
+        before = self.assembly
         self.assembly = event.get("assembly")
         self.tree.set_model(event["items"], self.assembly)
         self.refresh_eyes()
@@ -2321,6 +2388,8 @@ class MainWindow(QMainWindow):
         if first and self.assembly and self.assembly.get("ok"):
             fit = [i["name"] for i in self.assembly["instances"]]  # the assembly, not loose parts
         self._display(fit=fit)
+        if not first:
+            self._glide_moved(before, self.assembly)
         self._first_load = False
         self._update_checks_tab()
         scratch = self.scratch

@@ -199,6 +199,20 @@ def values_for(joint: dict[str, Any], value: Any) -> dict[str, float]:
     return {}
 
 
+def between(a: gp_Trsf, b: gp_Trsf, t: float) -> gp_Trsf:
+    """The placement a fraction ``t`` of the way from ``a`` to ``b``: its translation straight, its rotation the
+    shorter way round (the viewer's glide when a constraint moves a component)."""
+    from OCP.gp import gp_QuaternionSLerp
+
+    q = gp_QuaternionSLerp.Interpolate_s(a.GetRotation(), b.GetRotation(), t)
+    ta, tb = a.TranslationPart(), b.TranslationPart()
+    out = gp_Trsf()
+    out.SetRotation(q)
+    out.SetTranslationPart(gp_Vec(ta.X() + (tb.X() - ta.X()) * t, ta.Y() + (tb.Y() - ta.Y()) * t,
+                                  ta.Z() + (tb.Z() - ta.Z()) * t))
+    return out
+
+
 # ------------------------------------------------------------------------ loop closure
 
 

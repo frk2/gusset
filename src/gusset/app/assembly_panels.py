@@ -308,7 +308,8 @@ class JointsPanel(QWidget):
             buttons.addWidget(anim)
             lay.addLayout(buttons, 0, 1, alignment=Qt.AlignmentFlag.AlignRight)
             self.keep_buttons[j["name"]], self.reset_buttons[j["name"]] = keep, reset
-            usable = j["name"] in tree and j.get("status") == "ok"
+            held = j.get("held", 0)
+            usable = j["name"] in tree and j.get("status") == "ok" and held < j["dof"]
             self.sliders[j["name"]] = {}
             self.values[j["name"]] = dict(j["values"])
             self.saved[j["name"]] = dict(j["values"])
@@ -319,9 +320,16 @@ class JointsPanel(QWidget):
                 s.released.connect(lambda k, v, n=j["name"]: self._released(n, k, v))
                 lay.addWidget(s, row, 0, 1, 2)
                 self.sliders[j["name"]][key] = s
+            by = ", ".join(j.get("held_by") or [])
+            if held and usable:  # partly held: what is left still poses; the solve puts the rest back
+                note = QLabel(f'<span style="color:{MUTE}">{held} of {j["dof"]} DOF held by {html.escape(by)}</span>')
+                note.setObjectName(f"held_{j['name']}")
+                lay.addWidget(note, len(j["limits"]) + 1, 0, 1, 2)
             if not usable:
                 why = {"loop_ok": "closes a loop: follows the other joints", "loop": "closes a loop that does not fit",
                        "unreached": "not connected to ground"}.get(j.get("status"), j.get("error") or "not solved")
+                if j.get("status") == "ok" and held >= j["dof"]:
+                    why = f"held by {by}: its dimensions and constraints set it"
                 note = QLabel(f'<span style="color:{MUTE}">{html.escape(why)}</span>')
                 lay.addWidget(note, len(j["limits"]) + 1, 0, 1, 2)
                 anim.setEnabled(False)

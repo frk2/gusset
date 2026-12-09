@@ -29,9 +29,10 @@ from OCP.TopLoc import TopLoc_Location
 from ..geometry import indexed_map
 from ..topology import edge_signature, face_signature
 from . import joins as joins_data
-from . import pose
+from . import layout, pose
 from .frames import TOPABS, FrameError, find, make_frame, ref_frame, seat_frame, signature
 from .interference import INTERFERENCE_MIN, PENDING, VOLUME_PRECISION, PairResults, PairStore, apart
+from .layout import joint_name, pose_name
 from .model import JOINT_TYPES, Assembly, Joint, Ref
 
 MAX_REFS = 8
@@ -375,6 +376,39 @@ def fmt_value(joint_type: str, values: dict[str, float]) -> str:
 PENDING_RULES = ("assembly.interference", "assembly.motion_interference", "assembly.rigid_join")
 
 
+def _in_range(v: float, limits: list[float] | tuple[float, float] | None) -> float:
+    """A solved angle turned by whole turns into its limits when that brings it in (a revolute's 0..360)."""
+    if not limits:
+        return v
+    lo, hi = limits
+    if lo - 1e-6 <= v <= hi + 1e-6 or hi - lo < 360 - 1e-9:
+        return v
+    return round(lo + (v - lo) % 360.0, 9) + 0.0
+
+
+def _solve_layout(asm: Assembly, sources: dict[str, _Src], joints: dict[str, dict[str, Any]],
+                  tree: list[dict[str, Any]], placements: dict[str, Any], floating: list[str]) -> dict[str, Any]:
+    """Solve the references and move the components within their freedom (``layout.py``): the result of
+    ``annotations.solve_references``, with each floating component's ``centres`` (what it turns about)."""
+    from .annotations import solve_references, tolerances
+
+    centres: dict[str, list[float]] = {}
+    for n in floating:
+        shape = sources[asm.instances[n].source].shape
+        if shape is not None:
+            box = _bbox(_located(shape, placements[n]))
+            if not box.IsVoid():
+                lo, hi = box.CornerMin(), box.CornerMax()
+                centres[n] = [(lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, (lo.Z() + hi.Z()) / 2]
+                continue
+        centres[n] = pose.trsf_frame(placements[n])["origin"]
+    lay = layout.Layout(joints, tree, placements, floating, centres)
+    out = solve_references(asm, sources, placements, tolerances(), lay)
+    out["centres"] = centres
+    out["layout"] = lay
+    return out
+
+
 def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
           overrides: dict[str, dict[str, float]] | None = None, cache_dir: Path | None = None,
           known_only: bool = False) -> dict[str, Any]:
@@ -544,6 +578,34 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
             tree.append({"joint": name, "parent": cur, "child": other, "inverse": inverse})
             queue.append(other)
 
+    # floating: what no joint places stays where assembly.py puts it, unless a constraint moves it (below)
+    floating = [n for n, e in instances.items() if e["ok"] and n not in placements]
+    for n in floating:
+        inst = asm.instances[n]
+        placements[n] = pose.placement(inst.at, inst.rotate)
+        placed_by[n] = "floating"
+
+    # the layout: the references, and the components within their freedom, moved so the driving dimensions and
+    # constraints hold (layout.py)
+    start_placements = dict(placements)
+    layout_solved = _solve_layout(asm, sources, joints, tree, placements, floating)
+    placements.update(layout_solved["placements"])
+    for jname, vals in layout_solved["joint_values"].items():
+        jd = joints[jname]
+        jd["values"].update({k: _in_range(v, jd["limits"].get(k)) for k, v in vals.items()})
+        free = layout_solved["component_free"].get(joint_name(jname), jd["dof"])
+        jd["held"] = jd["dof"] - free
+        jd["held_by"] = sorted({d for d in layout_solved["drives"].get(joint_name(jname), [])})
+        for key, (lo, hi) in jd["limits"].items():
+            v = jd["values"].get(key, 0.0)
+            if v < lo - 1e-6 or v > hi + 1e-6:
+                unit = "mm" if key == "position" else "°"
+                findings.append(_finding("assembly.limits", "error",
+                                         f"joint {jname!r}: its dimensions and constraints "
+                                         f"({', '.join(jd['held_by'])}) put {key} at {v:g}{unit}, outside its limits "
+                                         f"({lo:g}..{hi:g}{unit})", joint=jname, measured=v, limit=[lo, hi],
+                                         unit=unit))
+
     # loop-closing joints: is the pose the tree gives consistent with them?
     for name in loops:
         jd = joints[name]
@@ -585,30 +647,38 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                 "the places where the part it stands in for meets the rest",
                 refs=[{"component": n, "kind": "instance", "topology": "body", "id": f"{n}/body"}]))
 
-    floating = [n for n, e in instances.items() if e["ok"] and n not in placements]
     for n in floating:
-        inst = asm.instances[n]
-        placements[n] = pose.placement(inst.at, inst.rotate)
-        placed_by[n] = "floating"
+        free = layout_solved["component_free"].get(pose_name(n), 6)
+        body = [{"component": n, "kind": "instance", "topology": "body", "id": f"{n}/body"}]
+        if pose_name(n) in layout_solved["component_free"] and free == 0:
+            placed_by[n] = "constraints"
+            findings.append(_finding("assembly.floating", "info",
+                                     f"{n} is placed by its dimensions and constraints, not by a joint", refs=body))
+            continue
+        held = (f"{6 - free} held by its dimensions and constraints, {free} free" if free < 6 else "6 free DOF")
         findings.append(_finding("assembly.floating", "warning",
                                  f"{n} is floating: no joint connects it to the grounded component "
-                                 f"{grounds[0] if grounds else ''} (6 free DOF)".replace("  ", " "),
-                                 refs=[{"component": n, "kind": "instance", "topology": "body", "id": f"{n}/body"}]))
+                                 f"{grounds[0] if grounds else ''} ({held})".replace("  ", " "), refs=body))
 
     # ---------------------------------------------------------------- DOF
     tree_dof = sum(joints[s["joint"]]["dof"] for s in tree)
     loop_constraints = sum(6 - joints[n]["dof"] for n in loops if joints[n]["status"] == "loop_ok")
-    total = max(0, tree_dof - loop_constraints)
-    dof = {"total": total, "tree": tree_dof, "loop_constraints": loop_constraints,
-           "joints": {s["joint"]: joints[s["joint"]]["dof"] for s in tree},
-           "floating": {n: 6 for n in floating}}
-    moving = [s["joint"] for s in tree if joints[s["joint"]]["dof"]]
-    msg = f"{total} DOF" + (f" ({', '.join(f'{n} {joints[n]['type']} {joints[n]['dof']}' for n in moving)})"
+    held = sum(joints[s["joint"]].get("held", 0) for s in tree)
+    total = max(0, tree_dof - loop_constraints - held)
+    floating_free = {n: layout_solved["component_free"].get(pose_name(n), 6) for n in floating}
+    dof = {"total": total, "tree": tree_dof, "loop_constraints": loop_constraints, "held": held,
+           "joints": {s["joint"]: joints[s["joint"]]["dof"] - joints[s["joint"]].get("held", 0) for s in tree},
+           "floating": floating_free}
+    moving = [s["joint"] for s in tree if joints[s["joint"]]["dof"] - joints[s["joint"]].get("held", 0)]
+    msg = f"{total} DOF" + (f" ({', '.join(f'{n} {joints[n]['type']} {dof['joints'][n]}' for n in moving)})"
                              if moving else " (fully constrained)")
     if loop_constraints:
         msg += f"; loops remove {loop_constraints}"
+    if held:
+        msg += f"; dimensions and constraints hold {held}"
     if floating:
-        msg += f"; {len(floating)} floating component(s) add {6 * len(floating)} more"
+        extra = sum(floating_free.values())
+        msg += f"; {len(floating)} floating component(s) add {extra} more"
     findings.append(_finding("assembly.dof", "info", msg, measured=total, unit="DOF",
                              refs=[]))
 
@@ -618,7 +688,17 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
             e["placement"] = pose.to_list(placements[n])
             e["pose"] = pose.describe(placements[n])
             e["placed_by"] = placed_by[n]
-        e["floating"] = n in floating
+            if n in start_placements:
+                way = layout.moved(start_placements[n], placements[n], layout_solved["centres"].get(n)
+                                   or pose.trsf_frame(start_placements[n])["origin"])
+                if way["mm"] > 1e-6 or way["deg"] > 1e-6:
+                    e["moved"] = way  # from where assembly.py starts it: its dimensions and constraints moved it
+        e["floating"] = n in floating and placed_by.get(n) != "constraints"
+        if n in floating:
+            e["free"] = floating_free.get(n, 6)
+        elif n in placements:  # what it has left to move by: the free values of the joints above it
+            e["free"] = sum(joints[w[1:]]["dof"] - joints[w[1:]].get("held", 0)
+                            for w in layout_solved["layout"].movers(n) if w.startswith("~"))
     for jd in joints.values():
         if jd.get("frame_a") and jd["a"]["instance"] in placements:
             la, _lb = pose.joint_parts(jd)
@@ -716,8 +796,8 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
 
         for s in tree:
             jd = joints[s["joint"]]
-            if not jd["dof"]:
-                continue
+            if not jd["dof"] or jd.get("held", 0) >= jd["dof"]:
+                continue  # rigid, or its dimensions and constraints hold it
             movers = subtree(s["child"])
             static = [n for n in names if n not in movers]
             tried = samples(jd)
@@ -757,10 +837,12 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
     pairs.save()
     from .annotations import measure, redundant
 
-    annotations, more = measure(asm, sources, placements)
+    annotations, more = measure(asm, sources, placements, layout_solved)
     findings += more
     annotations["redundant"] = redundant(asm, sources, annotations, solved["joints"])
     # what is held at a position, drawn with an anchor: the grounded component and any fixed one
+    # the components a constraint can still move (freedom left): the selection bar adds theirs directly
+    annotations["moving"] = {e["name"]: e["free"] for e in solved["instances"] if e.get("free")}
     annotations["anchors"] = [{"instance": n, "how": "ground" if instances[n]["ground"] else "fixed",
                                "at": list(asm.instances[n].at), "rotate": list(asm.instances[n].rotate)}
                               for n in [*grounds, *fixed] if n in placements and n in asm.instances]
@@ -777,7 +859,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         "tree": tree,
         "loops": loops,
         "dof": dof,
-        "floating": floating,
+        "floating": [n for n in floating if placed_by.get(n) != "constraints"],
         "grounded": [g for g in grounds if g in instances],
         "fixed": fixed,
         "findings": findings,

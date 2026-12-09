@@ -395,6 +395,107 @@ def _snap_key(snap: dict[str, Any] | None):
 SKETCH = ("point", "axis", "line")  # the tools that draw on the locked plane (Axis seen in iso) and share it
 
 
+# ------------------------------------------------------------------ Axis from geometry
+# Axis can make an axis straight from what is clicked, with the constraints that hold it (requested by Faraz on
+# 2026-12-08, Scratchpad mockup "Axis from geometry", Q5 and Q6 both A): what is clicked says what is meant, no mode.
+# A round face adds one on its axis at once; a straight or circle edge, or a point, is held for a second click.
+GEO_FIRST = ("round", "line", "circle", "point")  # what a first click can be (a flat face or plane locks a plane)
+PARALLEL_DEG = 0.5  # two straight edges this close to parallel have an axis midway between them
+
+
+def geo_role(t: dict[str, Any] | None) -> str | None:
+    """What a pick (a ``dimension_tool.Snapper`` target) is to Axis from geometry: ``round`` (a round face: its
+    axis), ``line`` (a part's straight edge), ``circle`` (a part's circle edge), ``point`` (a vertex, a circle's
+    centre, an edge's midpoint, a reference point or a line's end, a point datum, the origin), ``axis`` (a reference
+    axis or line, an axis datum: a direction) or ``plane`` (a flat face, a reference, primary or datum plane: a
+    normal); None for anything else."""
+    if t is None:
+        return None
+    el = (t.get("element") or {}).get("kind")
+    topo = t.get("topology")
+    if el == "point":
+        return "point"
+    if el == "plane":
+        return "plane"
+    if el != "axis":
+        return None
+    if topo == "face":
+        return "round"
+    if topo == "edge":
+        return "circle" if t.get("radius") else "line" if t.get("marker") == "edge" else None
+    return "axis"
+
+
+def _same_pick(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    keys = ("component", "topology", "index", "point", "name", "at")
+    return all(a.get(k) == b.get(k) for k in keys)
+
+
+def geo_axis(picks: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The axis the picks make and the constraints that hold it, or None when they make none: ``near`` (its point and
+    direction, world), ``joins`` (``add_reference``'s) and ``label`` (in words). One pick: a round face or a circle
+    edge, coaxial with it; a straight edge, along it (coincident). Two: two circles, through both centres; two
+    parallel straight edges, midway between them (parallel to one, symmetric to both); a point and an edge or axis,
+    through the point and parallel to it; a point and a flat face or plane, through the point and square to it; two
+    points (a small hole's rim snaps to its centre), through both."""
+    from .dimension_tool import describe, ref_of
+    from .line_chain import _dot, _sub, _unit
+
+    roles = [geo_role(t) for t in picks]
+    els = [t["element"] for t in picks]
+    if len(picks) == 1:
+        (t,), (r,), (e,) = picks, roles, els
+        if r in ("round", "circle"):
+            return {"near": [list(e["p"]), list(e["d"])], "label": f"coaxial with {describe(t)}",
+                    "joins": [{"constraint": "coaxial", "to": ref_of(t)}]}
+        if r == "line":
+            return {"near": [list(e["p"]), list(e["d"])], "label": f"along {describe(t)}",
+                    "joins": [{"constraint": "coincident", "to": ref_of(t)}]}
+        return None
+    if len(picks) != 2 or _same_pick(picks[0], picks[1]):
+        return None
+    (a, b), (ra, rb), (ea, eb) = picks, roles, els
+    if ra == "point" and rb in ("line", "circle", "round", "axis", "plane"):
+        if rb != "plane" and b.get("topology") == "reference" and a.get("topology") == "reference" and (
+                a.get("name") == b.get("name")):
+            return None  # a line's own end and the line
+        parallel = rb != "plane"
+        return {"near": [list(ea["p"]), list(eb["d"])],
+                "label": f"through {describe(a)}, {'parallel to' if parallel else 'square to'} {describe(b)}",
+                "joins": [ref_of(a), {"constraint": "parallel" if parallel else "perpendicular", "to": ref_of(b)}]}
+    if ra == rb == "point":  # two points (a small hole's rim snaps to its centre): through both
+        d = _unit(_sub(eb["p"], ea["p"]))
+        if not d:
+            return None
+        return {"near": [list(ea["p"]), d], "label": f"through {describe(a)} and {describe(b)}",
+                "joins": [ref_of(a), ref_of(b)]}
+    if ra == rb == "circle":
+        d = _unit(_sub(eb["p"], ea["p"]))
+        if not d:
+            return None  # one centre (concentric circles)
+        return {"near": [list(ea["p"]), d], "label": f"through the centres of {describe(a)} and {describe(b)}",
+                "joins": [{**ref_of(a), "point": "center"}, {**ref_of(b), "point": "center"}]}
+    if ra == rb == "line":
+        da, db = _unit(ea["d"]), _unit(eb["d"])
+        if math.degrees(math.acos(min(1.0, abs(_dot(da, db))))) > PARALLEL_DEG:
+            return None
+        w = _sub(ea["p"], eb["p"])
+        foot = [eb["p"][i] + _dot(w, db) * db[i] for i in range(3)]
+        if math.dist(ea["p"], foot) < 1e-6:
+            return None  # the same line
+        mid = [(ea["p"][i] + foot[i]) / 2 for i in range(3)]
+        return {"near": [mid, da], "label": f"midway between {describe(a)} and {describe(b)}",
+                "joins": [{"constraint": "parallel", "to": ref_of(a)},
+                          {"constraint": "symmetric", "between": [ref_of(a), ref_of(b)]}]}
+    return None
+
+
+GEO_NEXT = {"line": "<b>Add</b> one along it, or click a second edge parallel to it for one midway",
+            "circle": "<b>Add</b> one on its axis, or click a second circle for one through both centres",
+            "point": "click another point, an edge or axis for its direction, or a flat face or plane to stand square "
+                     "to"}
+
+
 def held_join(kind: str, along: str, on, snap: dict[str, Any] | None) -> dict[str, Any] | None:
     """The ref a new point or axis is held coincident with where it snapped, or None when no one constraint says
     what the snap does: a point on anything it snaps to; an axis through a point; an axis square to its plane along
@@ -441,6 +542,9 @@ class ReferenceTool:
         self.snap_at: tuple[int, int] | None = None
         self.snap_changed = False
         self._vertices: dict[str, tuple[Any, tuple, str, list]] = {}  # item -> (shape, placement, plane, vertices)
+        # Axis from geometry (no plane locked): the edge or point held for a second click, and what the cursor is on
+        self.geo: list[dict[str, Any]] = []
+        self.geo_hover: dict[str, Any] | None = None
         from .dimension_tool import SnapLayer, base_of
 
         self.layer = SnapLayer(core.context, core.scale, base_of(core))  # the snap's outline and marker
@@ -477,6 +581,7 @@ class ReferenceTool:
             self.lock(None)
         self.name = ""
         self.hover, self.hover_basis, self.spec, self.snap, self.snap_at = None, None, None, None, None
+        self.geo, self.geo_hover = [], None
         self._vertices.clear()
         self.draw()
 
@@ -507,9 +612,104 @@ class ReferenceTool:
         self.draw()
         return True
 
+    # ------------------------------------------------------------ Axis from geometry
+    @property
+    def from_geometry(self) -> bool:
+        """Axis with no plane locked: a round face, an edge or a point makes an axis from it."""
+        return self.kind == "axis" and self.plane is None
+
+    def geo_under(self, x: int, y: int) -> dict[str, Any] | None:
+        """What the cursor is on that Axis from geometry takes: with nothing held, a round face, an edge or a point
+        (``GEO_FIRST``); with one held, what makes an axis with it (or another first pick, which starts again)."""
+        core = self.core
+        t = core.snapper.snap(x, y)
+        core.context.MoveTo(-10000, -10000, core.view, False)  # the tool draws what it lights, not OCCT's highlight
+        if t is None:
+            return None
+        if self.geo and geo_axis([self.geo[0], t]) is not None:
+            return t
+        return t if geo_role(t) in GEO_FIRST else None
+
+    def drop_geo(self) -> bool:
+        """Esc: let go of the edge or point held. Whether one was."""
+        if not self.geo:
+            return False
+        self.geo, self.geo_hover = [], None
+        self.snap_changed = True
+        self.draw()
+        return True
+
+    def geo_add(self) -> dict[str, Any] | None:
+        """The bar's Add with one edge held: the axis along it (a circle: on its axis), as a placed spec."""
+        out = geo_axis(self.geo[:1]) if len(self.geo) == 1 else None
+        if out is None:
+            return None
+        self.geo, self.geo_hover = [], None
+        self.snap_changed = True
+        self.draw()
+        return {"kind": "axis", "on": None, **out, "done": True}
+
+    def geo_preview(self) -> dict[str, Any] | None:
+        """The axis a click (or Add) makes now, as ``geo_axis`` gives it."""
+        if self.geo and self.geo_hover is not None:
+            out = geo_axis([self.geo[0], self.geo_hover])
+            if out is not None:
+                return out
+        if self.geo:
+            return geo_axis(self.geo[:1])
+        if self.geo_hover is not None and geo_role(self.geo_hover) == "round":
+            return geo_axis([self.geo_hover])
+        return None
+
+    def _geo_move(self, x: int, y: int) -> bool:
+        """The cursor in Axis from geometry: what it lights. Whether it is on something it takes (else, with nothing
+        held, it picks a plane as the other tools do)."""
+        t = self.geo_under(x, y)
+        same = (t is None and self.geo_hover is None) or (
+            t is not None and self.geo_hover is not None and _same_pick(t, self.geo_hover))
+        if not same or (t is not None and self.hover is not None):
+            self.geo_hover = t
+            if t is not None:
+                self.hover, self.hover_basis = None, None
+            self.snap_changed = True
+            self.draw()
+        return t is not None or bool(self.geo)
+
+    def _geo_click(self, x: int, y: int) -> dict[str, Any] | None | bool:
+        """A click in Axis from geometry: the axis it makes (``done``), the edge or point it holds, or False when it
+        is on nothing it takes (with nothing held, it then picks a plane)."""
+        t = self.geo_under(x, y)
+        if t is None:
+            return None if self.geo else False
+        out = geo_axis([self.geo[0], t]) if self.geo else None
+        if out is None and geo_role(t) == "round":
+            out = geo_axis([t])  # a round face: its axis at once
+        if out is not None:
+            self.geo, self.geo_hover = [], None
+            self.snap_changed = True
+            self.draw()
+            return {"kind": "axis", "on": None, **out, "done": True}
+        self.geo, self.geo_hover = [t], None
+        self.snap_changed = True
+        self.draw()
+        return {"kind": "axis", "on": None, "geo": True}
+
+    def _geo_draw(self) -> None:
+        """What is held (the pick's tone), what the cursor is on (a little brighter) and the axis a click makes,
+        dashed."""
+        for t in self.geo:
+            self.layer._target(t, self.layer.tone(t, pick=True), "pick")
+        if self.geo_hover is not None:
+            self.layer._target(self.geo_hover, self.layer.tone(self.geo_hover), "snap")
+        out = self.geo_preview()
+        if out is not None:
+            self._preview({"kind": "axis", "on": None, "near": out["near"]})
+
     def move(self, x: int, y: int) -> None:
         if self.plane is not None and self.kind in SKETCH:
             self._chain_move(x, y)
+            return
+        if self.from_geometry and self._geo_move(x, y):
             return
         b = self.pick_plane(x, y) if self.plane is None else None
         key = b["key"] if b is not None else None
@@ -698,6 +898,10 @@ class ReferenceTool:
         takes no more clicks. None when the click does nothing."""
         if self.kind is None:
             return None
+        if self.from_geometry:
+            out = self._geo_click(x, y)
+            if out is not False:
+                return out
         if self.plane is None:
             b = self.pick_plane(x, y)
             if b is None:
@@ -737,6 +941,8 @@ class ReferenceTool:
         self.erase()
         if self.kind is None:
             return
+        if self.from_geometry:
+            self._geo_draw()
         picked = self.plane
         if self.hover and self.hover != picked and self.hover_basis is not None:  # lit: its own colour, a little brighter
             self._light(self.hover_basis, LINE_HOVER, 0.75)
@@ -970,6 +1176,7 @@ class ReferenceBar(QFrame):
 
     changed = Signal(dict, str)  # the spec (for the preview) and the name
     addRequested = Signal(dict)  # {"name", "kind", "on", "near", "along", "about"}
+    geoAddRequested = Signal()  # Axis from geometry: Add with one edge held
     alongChanged = Signal(str)  # Axis on the locked plane: "normal" or one of its axes, for the next clicks
     leaveRequested = Signal()  # the plane chip's ✕: leave the locked plane
     dismissed = Signal()
@@ -1062,8 +1269,36 @@ class ReferenceBar(QFrame):
         self._chip(None)
         what = ("to add on, seen in iso" if kind == "axis" else "to draw on, seen square-on" if kind in SKETCH
                 else "it starts from")
+        geometry = "; or a round face, an edge or a point to make one from" if kind == "axis" else ""
         self.label.setText(f"<b>{TITLE[kind]}</b>: pick a plane, Top, Front or Right, or a flat face or plane of the "
-                           f'model, {what} <span style="color:{MUTE}">(Esc ends)</span>')
+                           f'model, {what}{geometry} <span style="color:{MUTE}">(Esc ends)</span>')
+        self.show()
+
+    def show_geo(self, picks: list[dict[str, Any]], hover: dict[str, Any] | None) -> None:
+        """Axis from geometry: what is held and what the next click (or Add) makes."""
+        from .dimension_tool import describe
+
+        self.kind, self.spec, self.placing = "axis", None, "geo"
+        for w in self._fields:
+            w.setVisible(False)
+        self._chip(None)
+        mute = f'<span style="color:{MUTE}">'
+        if not picks:
+            role = geo_role(hover)
+            what = ("click to add an axis on its axis" if role == "round" else
+                    "click it, then a second pick or Add" if role in ("line", "circle") else
+                    "click it, then an edge, axis, flat face or plane")
+            text = f"<b>Axis</b> from <b>{describe(hover)}</b>: {what} {mute}(Esc ends)</span>" if hover else ""
+        else:
+            first = picks[0]
+            done = geo_axis([first, hover]) if hover is not None else None
+            if done is not None:  # what a click makes now
+                text = f'<b>Axis</b> <span style="color:{COLORS["datum"]}">{done["label"]}</span>: click to add it'
+            else:
+                text = f"<b>Axis</b> from <b>{describe(first)}</b>: {GEO_NEXT.get(geo_role(first), '')}"
+            text += f" {mute}(Esc lets go)</span>"
+            self.add.setVisible(done is None and geo_axis(picks[:1]) is not None)
+        self.label.setText(text)
         self.show()
 
     @staticmethod
@@ -1198,6 +1433,9 @@ class ReferenceBar(QFrame):
             self.changed.emit(spec, self.name.text().strip())
 
     def _add(self) -> None:
+        if self.placing == "geo":
+            self.geoAddRequested.emit()
+            return
         spec = self.values()
         name = self.name.text().strip()
         if spec is None:

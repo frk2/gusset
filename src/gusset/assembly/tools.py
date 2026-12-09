@@ -999,7 +999,15 @@ class AssemblyToolsMixin:
         any part. With no ``name`` it gets the next id of its kind (``point_3``), which reads as unnamed. ``joins``
         holds it coincident with each ref there (a point on a point, axis, plane, edge or face; an axis through a point,
         or lying in a plane or along an axis), as the Point and Axis tools' snaps do: one undoable step, undone whole
-        when a join cannot be measured or over-defines it."""
+        when a join cannot be measured or over-defines it. A join may name another constraint instead,
+        ``{"constraint": "coaxial" | "coincident" | "parallel" | "perpendicular", "to": ref}``, or
+        ``{"constraint": "symmetric", "between": [ref, ref]}`` (the two mirrored about this one).
+
+        An axis made from geometry has no plane (``on=None``): ``near`` = [[x, y, z], [dx, dy, dz]], a point and its
+        direction in world coordinates (4 free), and ``joins`` hold it there, as the Axis tool writes it: coaxial with
+        a round face; coincident with a straight edge; coincident with two circles' centres; parallel to one of two
+        parallel edges and symmetric between them; through a point (coincident) and parallel to an edge or axis, or
+        perpendicular to a flat face or plane."""
         from .references import BUILTIN
 
         with self._lock:
@@ -1010,7 +1018,9 @@ class AssemblyToolsMixin:
             if name in BUILTIN:
                 raise self._error(f"{name!r} is a built-in reference's name (the primary planes and the origin); "
                                   "choose another")
-            on = self._on(on)
+            if on is None and kind != "axis":
+                raise self._error(f"{kind}: on, its plane, is needed (only an axis made from geometry has none)")
+            on = None if on is None else self._on(on)
             if isinstance(on, dict) and on.get("kind") == "reference" and on.get("name") == name:
                 raise self._error(f"{name!r} cannot be placed on itself")
             try:
@@ -1028,12 +1038,24 @@ class AssemblyToolsMixin:
                 raise self._error(f"joins: a list of refs to hold it coincident with, got {joins!r}")
             taken = {st.name for st in src.statements(text)} | set(BUILTIN)
             constraints, code = [], [line]
+            me = {"instance": "", "kind": "reference", "name": name}
             for to in joins or []:
-                cname = _next_name("coincident", taken)
+                kind_of = to.get("constraint") if isinstance(to, dict) and "constraint" in to else "coincident"
+                if kind_of not in ("coincident", "coaxial", "parallel", "perpendicular", "symmetric"):
+                    raise self._error(f"joins: a join's constraint is coincident, coaxial, parallel, perpendicular or "
+                                      f"symmetric, got {kind_of!r}")
+                cname = _next_name(kind_of, taken)
                 taken.add(cname)
                 try:
-                    c = src.constraint_code(cname, "coincident", {"instance": "", "kind": "reference", "name": name},
-                                            self._ref(to, what="ref to join"))
+                    if kind_of == "symmetric":
+                        pair = to.get("between")
+                        if not (isinstance(pair, (list, tuple)) and len(pair) == 2):
+                            raise self._error("joins: symmetric needs between, the two refs mirrored about it")
+                        c = src.constraint_code(cname, "symmetric", self._ref(pair[0], what="ref to join"),
+                                                self._ref(pair[1], what="ref to join"), about=me)
+                    else:
+                        target = to["to"] if isinstance(to, dict) and "constraint" in to else to
+                        c = src.constraint_code(cname, kind_of, me, self._ref(target, what="ref to join"))
                 except src.SourceError as exc:
                     raise self._error(str(exc)) from exc
                 text = src.insert(text, c, "annotation")

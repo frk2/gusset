@@ -511,6 +511,8 @@ def reference_code(name: str, kind: str, on: Any, near: Any = None, along: str |
         a = check(kind, on, near, along, about)
     except GeometryError as exc:
         raise SourceError(str(exc)) from exc
+    if a["on"] is None:  # an axis made from geometry: on no plane, its point and direction
+        return f'{VAR}.axis({q(name)}, near=({vec(a["near"][0])}, {vec(a["near"][1])}))'
     args = [q(name), q(a["on"]) if isinstance(a["on"], str) else ref_code(a["on"])]
     if kind == "axis" and a["along"] != "normal":
         args.append(f"along={q(a['along'])}")

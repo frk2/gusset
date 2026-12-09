@@ -187,6 +187,12 @@ that must hold.
   plane (`"ref:plane_1"`). On a face parallel to a primary plane `near` and `along` use that plane's axes (from the
   world origin's foot on the face); on a slanted one, `u` runs along its longest straight edge and `v` across it.
   `joins=["ref:origin"]` holds it coincident with a ref in the same step (a point there, an axis through it).
+  An axis made from geometry has no plane: `add_reference(None, "axis", None, near=[[x, y, z], [dx, dy, dz]],
+  joins=[...])`, held only by its joins, each a ref (coincident) or `{"constraint": "coaxial" | "parallel" |
+  "perpendicular", "to": ref}` or `{"constraint": "symmetric", "between": [ref, ref]}`: coaxial with a round face;
+  coincident with a straight edge; coincident with two points or circle centres (`"plate/edge/4/center"`); parallel
+  to one of two parallel edges and symmetric between them; or through a point and parallel to an edge or
+  perpendicular to a flat face. Start `near` where it ends up (the solver turns it only a little).
   A chain of lines, as the Line tool draws one: `add_polyline("front", [[0, 20], [40, 0], [70, 40]], joins=[{"at": 1,
   "to": "plate/edge/12"}])` (each end coincident with the next start; `joins` hold a vertex on a part's edge, face,
   vertex, datum or `"ref:<name>"`, or `{"vertex": 0}` to close it).

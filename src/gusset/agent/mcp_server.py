@@ -551,7 +551,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("remove_datum", part=part, name=name)
 
     @server.tool(structured_output=True)
-    def add_reference(name: str, kind: str, on: Any, near: Any = None, along: str | None = None,
+    def add_reference(name: str, kind: str, on: Any = None, near: Any = None, along: str | None = None,
                       about: str | None = None, joins: list[Any] | None = None) -> dict[str, Any]:
         """Add a reference point, axis, plane or line of the assembly (kind), placed on a plane and left floating:
         on is a primary plane ("top" XY, "front" XZ, "right" YZ), a part's flat face ("bracket/face/7": it follows
@@ -567,7 +567,13 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         "/end"; a dimension on a line alone is its length). The same name replaces it; remove(name) deletes it and what
         measures to it. It needs no part: in a project with none it creates assembly.py. joins hold it coincident with
         each ref, in the same step (["ref:origin"]: a point there, or an axis through it; an axis can also lie along
-        an axis square to its plane or in a plane square to it)."""
+        an axis square to its plane or in a plane square to it); a join can name its constraint instead,
+        {"constraint": "coaxial"|"coincident"|"parallel"|"perpendicular", "to": ref} or
+        {"constraint": "symmetric", "between": [ref, ref]}. An axis from geometry has on=null and near
+        [[x, y, z], [dx, dy, dz]] (world), held by its joins: coaxial with a round face ("shaft/face/3"); coincident
+        with a straight edge; coincident with two circles' centres ("plate/edge/4/center"); parallel to one of two
+        parallel edges and symmetric between them; or coincident with a point and parallel to an edge or
+        perpendicular to a flat face."""
         return call("add_reference", name=name, kind=kind, on=on, near=near, along=along, about=about, joins=joins)
 
     @server.tool(structured_output=True)

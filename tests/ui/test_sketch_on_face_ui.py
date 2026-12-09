@@ -212,3 +212,126 @@ def test_reference_tools_on_a_part_face(qtbot, tmp_path, evidence_dir):
     _shot(qtbot, w, out / "round-face-lights-nothing.png")
     w.set_reference_tool(None)
     w.close()
+
+
+def _cons(w):
+    return {c["name"]: c for c in (w.assembly or {}).get("annotations", {}).get("constraints", [])}
+
+
+def _geo_click(qtbot, w, xyz, name=None):
+    """Hover, then click at ``xyz``; with ``name``, wait for that axis to be added."""
+    w.viewer.hover_at(*_px(w, xyz))
+    w.viewer.click_at(*_px(w, xyz))
+    if name:
+        return _added(qtbot, w, name)
+    return None
+
+
+def _added(qtbot, w, name):
+    """Wait for axis ``name``, fully held, and drawn: the viewport has its new model before the next hover."""
+    _wait(qtbot, w, lambda: name in _refs(w) and _refs(w)[name].get("free") == 0, name)
+    qtbot.waitUntil(lambda: name in w.viewer.core.annotations.drawn["references"], timeout=10000)
+    qtbot.wait(100)
+    return _refs(w)[name]
+
+
+@pytest.mark.pr_ui
+def test_axis_from_geometry(qtbot, tmp_path, evidence_dir):
+    """Axis makes an axis straight from what is clicked, with the constraints that hold it (requested by Faraz on
+    2026-12-08, Scratchpad mockup "Axis from geometry", Q5 and Q6 both A): no mode, what is clicked says what is
+    meant. A round face adds one on its axis at once; an edge is held, Add takes it alone, a second parallel edge
+    makes one midway; a point is held, a second point makes one through both, a flat face one square to it. Esc lets
+    go of what is held. Each is fully held (0 DOF)."""
+    from gusset.app.reference_tool import geo_role
+
+    root = _project(tmp_path)
+    settings = app_settings()
+    settings.setValue("view/annotations", True)
+    settings.setValue("view/references", True)
+    w = open_window(qtbot, root, count=1)
+    qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
+    w.resize(1500, 950)
+    core = w.viewer.core
+    core.fit()
+    qtbot.wait(200)
+    tool, bar = core.reftool, w.reference_bar
+    out = evidence_dir / "axis-from-geometry"
+    w.reference_actions["axis"].trigger()
+    assert "a round face, an edge or a point to make one from" in bar.label.text()
+
+    # a round face (the bearing pocket's wall, seen through it): lit, its axis previewed; a click adds it at once
+    w.viewer.hover_at(*_px(w, (60, 13, 5)))
+    assert geo_role(tool.geo_hover) == "round" and "preview:axis" in tool.drawn, tool.geo_hover
+    assert "click to add an axis on its axis" in bar.label.text()
+    _shot(qtbot, w, out / "1-round-face-hover.png")
+    a = _geo_click(qtbot, w, (60, 13, 5), "axis_1")
+    assert a["on"] is None and a["origin"][:2] == pytest.approx([60, 0], abs=1e-5) and abs(a["z"][2]) == pytest.approx(1)
+    assert "from geometry" in w.tree.dimension_text("reference:axis_1")
+    assert 'ASSEMBLY.constrain("coaxial_1", "coaxial", reference("axis_1"), face("base_plate"' in _text(root)
+    _shot(qtbot, w, out / "2-round-face-added.png")
+
+    # two parallel straight edges (the plate's -Y side, its top and bottom edges): one is held, the second makes one
+    # midway between them
+    edge, low = (75, -30, 7.6), (75, -30, 0)
+    w.viewer.hover_at(*_px(w, low))
+    assert geo_role(tool.geo_hover) == "line", tool.geo_hover
+    w.viewer.click_at(*_px(w, low))
+    assert len(tool.geo) == 1 and bar.add.isVisible() and "Add</b> one along it" in bar.label.text()
+    _shot(qtbot, w, out / "3-edge-held.png")
+    w.viewer.hover_at(*_px(w, edge))
+    assert geo_role(tool.geo_hover) == "line" and "midway between" in bar.label.text()
+    assert "click to add it" in bar.label.text() and not bar.add.isVisible()
+    _shot(qtbot, w, out / "4-two-edges-midway-preview.png")
+    a = _geo_click(qtbot, w, edge, "axis_2")
+    assert abs(a["z"][0]) == pytest.approx(1) and a["origin"][1:] == pytest.approx([-30, 3.75], abs=1e-3), a
+    assert any(c["kind"] == "symmetric" for c in _cons(w).values())
+    _shot(qtbot, w, out / "5-two-edges-midway-added.png")
+
+    # a straight edge alone: held, then Add: an axis along it
+    w.viewer.hover_at(*_px(w, edge))
+    w.viewer.click_at(*_px(w, edge))
+    assert len(tool.geo) == 1
+    bar.add.click()
+    a = _added(qtbot, w, "axis_3")
+    assert abs(a["z"][0]) == pytest.approx(1) and a["origin"][1:] == pytest.approx([-30, 7.5], abs=1e-3), a
+    assert not tool.geo
+
+    # Esc lets go of what is held; the tool stays on
+    w.viewer.hover_at(*_px(w, low))
+    w.viewer.click_at(*_px(w, low))
+    assert tool.geo
+    w._reference_escape()
+    assert not tool.geo and tool.kind == "axis"
+
+    # two points (the M5 holes' centres, on the plate's +X side): through both
+    c1, c2 = (90, -20, 8), (90, 20, 8)
+    w.viewer.hover_at(*_px(w, c1))
+    assert geo_role(tool.geo_hover) == "point", tool.geo_hover
+    w.viewer.click_at(*_px(w, c1))
+    assert "another point" in bar.label.text()
+    w.viewer.hover_at(*_px(w, c2))
+    _shot(qtbot, w, out / "6-two-points-preview.png")
+    a = _geo_click(qtbot, w, c2, "axis_4")
+    assert abs(a["z"][1]) == pytest.approx(1) and a["origin"][0] == pytest.approx(90, abs=1e-4)
+    assert a["origin"][2] == pytest.approx(8, abs=1e-4)
+
+    # a point, then a flat face: through the point, square to the face
+    c3 = (30, -20, 8)
+    w.viewer.hover_at(*_px(w, c3))
+    w.viewer.click_at(*_px(w, c3))
+    face = (75, 12, 8)  # clear of the axes drawn so far (axis_1 stands at (60, 0)), which snap first
+    w.viewer.hover_at(*_px(w, face))
+    assert geo_role(tool.geo_hover) == "plane" and "square to base_plate · face" in bar.label.text(), bar.label.text()
+    _shot(qtbot, w, out / "7-point-face-preview.png")
+    a = _geo_click(qtbot, w, face, "axis_5")
+    assert abs(a["z"][2]) == pytest.approx(1) and a["origin"][:2] == pytest.approx([30, -20], abs=1e-4)
+    assert any(c["kind"] == "perpendicular" for c in _cons(w).values())
+    assert "a round face, an edge or a point to make one from" in bar.label.text()  # nothing held now
+    _shot(qtbot, w, out / "8-all-added.png")
+
+    # a flat face with nothing held still locks it as the sketch plane, as before
+    w.viewer.hover_at(*_px(w, face))
+    w.viewer.click_at(*_px(w, face))
+    assert tool.plane is not None and tool.plane.startswith("face:base_plate/")
+    w.set_reference_tool(None)
+    w.close()

@@ -545,7 +545,9 @@ class Reference:
     def to_dict(self) -> dict[str, Any]:
         near = self.near
         near = [list(p) for p in near] if self.kind == "line" else list(near) if isinstance(near, tuple) else near
-        on = self.on if isinstance(self.on, str) else dict(self.on)
+        on = self.on if isinstance(self.on, str) or self.on is None else dict(self.on)
+        if self.on is None:  # a free axis: its point and direction
+            near = [list(p) for p in self.near]
         out: dict[str, Any] = {"name": self.name, "kind": self.kind, "on": on, "near": near, "line": self.line}
         if self.kind == "axis":
             out["along"] = self.along
@@ -742,10 +744,12 @@ class Assembly:
         and ``at`` are the fixed placement of a file from before references floated, read as ``near``."""
         return self._reference(name, "plane", on, near=near, about=about, at=at, offset=offset, tilt=tilt)
 
-    def axis(self, name: str, on: Any, *, near: Any = None, along: str = "normal", offset: float = 0.0,
+    def axis(self, name: str, on: Any = None, *, near: Any = None, along: str | None = None, offset: float = 0.0,
              at=None) -> Reference:
-        """A reference axis square to the primary plane ``on`` (``along="normal"``), or lying in it, starting along
-        one of its own axes (``along="x"``...): 2 free either way. ``near`` = (u, v) on the plane, where it starts."""
+        """A reference axis square to the plane ``on`` (``along="normal"``, the default), or lying in it, starting along
+        one of its own axes (``along="x"``...): 2 free either way. ``near`` = (u, v) on the plane, where it starts.
+        With no ``on``, an axis made from geometry: ``near`` = ((x, y, z), (dx, dy, dz)), 4 free, held by the
+        constraints written with it."""
         return self._reference(name, "axis", on, near=near, along=along, at=at, offset=offset)
 
     def point(self, name: str, on: Any, *, near: Any = None, offset: float = 0.0, at=None) -> Reference:

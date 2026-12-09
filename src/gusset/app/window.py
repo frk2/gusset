@@ -511,6 +511,7 @@ class MainWindow(QMainWindow):
         self.tree.annotationActivated.connect(self._on_annotation_activated)
         self.reference_bar.changed.connect(self._on_reference_edited)
         self.reference_bar.addRequested.connect(self.add_reference)
+        self.reference_bar.geoAddRequested.connect(self._geo_add)
         self.reference_bar.dismissed.connect(self._reference_dismissed)
         self.reference_bar.leaveRequested.connect(self.leave_reference_plane)
         self.reference_bar.alongChanged.connect(self._on_reference_along)
@@ -1678,7 +1679,9 @@ class MainWindow(QMainWindow):
         tool = core.reftool if core is not None else None
         if kind is None:
             return
-        if tool is None or tool.plane is None:
+        if tool is not None and tool.from_geometry and (tool.geo or tool.geo_hover is not None):
+            self.reference_bar.show_geo(tool.geo, tool.geo_hover)  # Axis from geometry
+        elif tool is None or tool.plane is None:
             self.reference_bar.show_hint(kind, self._annotation_names())
         elif kind == "line":
             self.reference_bar.show_chain(tool.spec, tool.snap, tool.basis)
@@ -1717,14 +1720,30 @@ class MainWindow(QMainWindow):
         from ..assembly.references import on_label, on_text
 
         kind, on = spec["kind"], spec["on"]
+        if on is None:
+            self._show_reference_state()  # Axis from geometry: nothing is held now
 
         def done(out: dict[str, Any]) -> None:
+            if on is None:  # Axis from geometry: its constraints hold it
+                self.statusBar().showMessage(f"Added axis {out.get('name')}, {spec['label']}", 8000)
+                return
             held = f", coincident with {spec['label']}" if out.get("constraints") else ""
             self.statusBar().showMessage(f"Added {kind} {out.get('name')} on {on_label(on)}{held}: add dimensions to "
                                          "place it", 8000)
 
-        self.controller.run_async(service.add_reference, None, kind, on_text(on), near=spec["near"], along=spec.get("along"),
-                                  joins=spec.get("joins") or None, busy=f"Adding a {kind}…", on_done=done)
+        self.controller.run_async(service.add_reference, None, kind, None if on is None else on_text(on),
+                                  near=spec["near"], along=spec.get("along"), joins=spec.get("joins") or None,
+                                  busy=f"Adding a {kind}…", on_done=done)
+
+    def _geo_add(self) -> None:
+        """The Reference bar's Add with one edge held (Axis from geometry): the axis along it, or a circle's on its
+        axis."""
+        core = self.viewer.core
+        spec = core.reftool.geo_add() if core is not None else None
+        if spec is not None:
+            core.redraw()
+            self._show_reference_state()
+            self.place_reference(spec)
 
     def _annotation_refusal(self, what: str) -> str | None:
         """Why the Dimension, Point, Axis, Plane or Line tool cannot start, or None. A project with no part (no
@@ -1741,6 +1760,11 @@ class MainWindow(QMainWindow):
         """Esc in the viewport steps back: Line ends the chain it is drawing (written when it has a line); else the
         locked plane is left (the view turns back); else the tool ends."""
         if self.viewer.finish_line():
+            return
+        core = self.viewer.core
+        if core is not None and core.reftool.drop_geo():  # Axis from geometry: let go of what is held
+            core.redraw()
+            self._show_reference_state()
             return
         if not self.leave_reference_plane():
             self.set_reference_tool(None)

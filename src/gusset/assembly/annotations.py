@@ -359,7 +359,8 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
             if problem:
                 on_errors[r.name] = problem
         names = names_of(r.spec)
-        held = [w for w in (r.along if r.kind == "axis" and r.along != "normal" else None, r.about) if w]
+        held = [w for w in (r.along if r.kind == "axis" and r.along not in ("normal", "free") else None, r.about)
+                if w]
         if any(w not in names for w in held):
             on_errors.setdefault(r.name, f"{held[0]!r} is not one of its plane's own axes, {names[0]} and "
                                          f"{names[1]}: it is taken as {names[0]}")

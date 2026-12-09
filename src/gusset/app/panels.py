@@ -468,7 +468,9 @@ class ModelTree(QTreeWidget):
             shown += 1
             on = on_label(r.get("on"))  # Top, a part's face, a datum or a reference plane
             kind = r.get("kind")
-            if kind == "axis":
+            if kind == "axis" and r.get("on") is None:  # made from geometry: its constraints hold it
+                where = ["from geometry"]
+            elif kind == "axis":
                 where = [f"square to {on}" if r.get("along") in (None, "normal") else f"in {on}"]
             elif kind == "plane":
                 where = [f"parallel to {on}" if not r.get("about") else

@@ -100,7 +100,10 @@ def on_value(on: Any) -> str | dict[str, Any]:
 
 
 def on_label(on: Any) -> str:
-    """The sketch plane in words: ``Top``, ``bracket face 7``, ``arm · centre``, ``plane_1``."""
+    """The sketch plane in words: ``Top``, ``bracket face 7``, ``arm · centre``, ``plane_1``; ``free`` for an axis on
+    no plane (``free_axis``)."""
+    if on is None:
+        return "free"
     if isinstance(on, str):
         return PRIMARY[on]["label"] if on in PRIMARY else on
     kind = on.get("kind")
@@ -114,6 +117,8 @@ def on_label(on: Any) -> str:
 def on_key(on: Any) -> str:
     """A sketch plane's key, as the tools and the viewer name it: ``top``, ``face:bracket/7``, ``reference:plane_1``,
     ``datum:arm/centre``."""
+    if on is None:
+        return ""
     if isinstance(on, str):
         return on
     kind = on.get("kind")
@@ -127,6 +132,8 @@ def on_key(on: Any) -> str:
 def on_text(on: Any) -> str:
     """A sketch plane as the service's tools take it: ``top``, ``bracket/face/7``, ``ref:plane_1``,
     ``arm/datum/centre``."""
+    if on is None:
+        return ""
     if isinstance(on, str):
         return on
     kind = on.get("kind")
@@ -231,6 +238,8 @@ def check(kind: str, on: Any, near: Any = None, along: Any = None, about: Any = 
     ``tilt`` are the fixed placement of a file written before references floated: they read as ``near``."""
     if kind not in KINDS:
         raise GeometryError(f"a reference is one of {', '.join(KINDS)}, got {kind!r}")
+    if kind == "axis" and on is None:
+        return free_axis(near, along)
     try:
         on = on_value(on)
     except GeometryError as exc:
@@ -294,6 +303,43 @@ def check(kind: str, on: Any, near: Any = None, along: Any = None, about: Any = 
     return out
 
 
+def _triple(v: Any) -> bool:
+    return isinstance(v, (list, tuple)) and len(v) == 3 and all(_num(x) for x in v)
+
+
+def free_axis(near: Any, along: Any = None) -> dict[str, Any]:
+    """An axis on no plane (``on=None``), made from geometry (requested by Faraz on 2026-12-08, Scratchpad mockup
+    "Axis from geometry"): ``near`` = ((x, y, z), (dx, dy, dz)), a point it starts through and its direction, in
+    world coordinates. 4 free (two to move it across itself, two to turn it): the constraints the Axis tool writes
+    with it (coaxial with a round face, coincident with a point, parallel to an edge...) hold it."""
+    if along not in (None, "normal", "free"):
+        raise GeometryError(f"axis: along is for an axis on a plane, got {along!r} for one on none")
+    if not (isinstance(near, (list, tuple)) and len(near) == 2 and _triple(near[0]) and _triple(near[1])):
+        raise GeometryError(f"axis: on no plane, near must be ((x, y, z), (dx, dy, dz)), a point and its direction, "
+                            f"got {near!r}")
+    d = _unit([float(c) for c in near[1]])
+    if not d:
+        raise GeometryError("axis: its direction (dx, dy, dz) must not be zero")
+    p = tuple(round(float(c), 9) + 0.0 for c in near[0])
+    return {"kind": "axis", "on": None, "near": (p, tuple(round(c, 12) + 0.0 for c in d)), "along": "free",
+            "offset": 0.0}
+
+
+def is_free(spec: dict[str, Any]) -> bool:
+    """An axis on no plane (``free_axis``)."""
+    return spec.get("kind") == "axis" and spec.get("on") is None
+
+
+def _across(d) -> tuple[list[float], list[float]]:
+    """Two unit directions square to ``d`` and to each other (``u`` from the world axis most square to it)."""
+    k = min(range(3), key=lambda i: abs(d[i]))
+    e = [0.0, 0.0, 0.0]
+    e[k] = 1.0
+    u = _unit([e[i] - d[k] * d[i] for i in range(3)])
+    v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]]
+    return u, v
+
+
 def free(spec: dict[str, Any]) -> int:
     """How many degrees of freedom the reference has on its plane, before any dimension."""
     return len(start(spec))
@@ -302,6 +348,8 @@ def free(spec: dict[str, Any]) -> int:
 def start(spec: dict[str, Any]) -> list[float]:
     """The reference's free values where it starts (``near``): the solver's unknowns, in mm and degrees."""
     kind, near = spec["kind"], spec["near"]
+    if is_free(spec):  # moved across itself (mm) and turned (degrees) from where it starts
+        return [0.0, 0.0, 0.0, 0.0]
     if kind == "point" or (kind == "axis" and spec["along"] == "normal"):
         return [near[0], near[1]]
     if kind == "axis":  # its offset in the plane, square to it, and its angle from the plane's u axis
@@ -334,6 +382,14 @@ def place(spec: dict[str, Any], x: list[float] | None = None) -> dict[str, Any]:
     to an axis); a line also has ``ends`` and ``length``."""
     x = start(spec) if x is None else [float(t) for t in x]
     kind = spec["kind"]
+    if is_free(spec):
+        p0, d0 = list(spec["near"][0]), list(spec["near"][1])
+        u, v = _across(d0)
+        ta, tb = math.tan(math.radians(x[2])), math.tan(math.radians(x[3]))
+        d = _unit([d0[i] + ta * u[i] + tb * v[i] for i in range(3)])
+        origin = [round(p0[i] + x[0] * u[i] + x[1] * v[i], 9) + 0.0 for i in range(3)]
+        side, _ = _across(d)
+        return {"kind": "axis", "origin": origin, "z": [round(c, 12) + 0.0 for c in d], "x": side}
     bs = basis_of(spec)
     o, u, v, n = bs["origin"], list(bs["u"]), list(bs["v"]), list(bs["n"])
     w = spec.get("offset", 0.0)

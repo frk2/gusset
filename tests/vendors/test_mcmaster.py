@@ -157,6 +157,40 @@ def test_session_child_command_output_and_bootstrap(tmp_path, monkeypatch):
         mcmaster_session.mint(tmp_path / "x.json")
 
 
+def test_an_expired_page_410_renews_gussets_session_and_retries(tmp_path, monkeypatch):
+    """McMaster's bot manager answers a stale session with HTTP 410 ("This page has expired"). mcmaster-cli
+    (since e875f6b) treats it as a rejected session like 401/403: Gusset's bootstrap makes a new session in its
+    Qt WebEngine child and the request is retried with the new cookies, instead of failing "HTTP 410"."""
+    import httpx
+
+    minted = []
+
+    def fake_run(cmd, env, capture_output, text, timeout):
+        minted.append(cmd)
+        Path(cmd[-1]).write_text(json.dumps({"version": 1, "created": time.time(), "user_agent": "UA QtWebEngine",
+                                             "api_version": "mv1", "cookies": [
+                                                 {"name": "bid", "value": str(len(minted)),
+                                                  "domain": "www.mcmaster.com", "path": "/"}]}), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(mcmaster_session.subprocess, "run", fake_run)
+    monkeypatch.setattr("mcmaster.client.time.sleep", lambda *_: None)
+    session = mcmaster_session.gusset_session_class()(session_file=tmp_path / "session.json", min_interval=0)
+    assert len(minted) == 1  # no session file yet: the child made one
+    sent = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers.get("cookie", ""))
+        return httpx.Response(410 if len(sent) == 1 else 200, text="This page has expired" if len(sent) == 1 else "ok")
+
+    session._client = httpx.Client(transport=httpx.MockTransport(answer), cookies=session._client.cookies)
+    response = session.get("/products/")
+    assert response.status_code == 200
+    assert len(minted) == 2  # the 410 ran Gusset's session child once more
+    assert sent == ["bid=1", "bid=2"]  # and the retry carried the new session's cookie
+    session.close()
+
+
 def test_api_version_from_the_page_or_the_cookie():
     assert mcmaster_session._api_version('<script src="/mv1796676537/WebParts/x.js">', {}) == "mv1796676537"
     assert mcmaster_session._api_version("", {"volver": "mv1796676537"}) == "mv1796676537"

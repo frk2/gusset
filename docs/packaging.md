@@ -36,7 +36,8 @@ the `claude` CLI, and links opened in the user's browser (`app/external.py` open
 
 **Trimmed** (`packaging/build.py`): Qt translations other than English, Qt's QML modules and unused plugins, the
 WebEngine devtools pak and its locales except English (Chromium falls back to en-US), type stubs and test
-folders, then every Qt library nothing left in the bundle links to (Qt Quick 3D, Charts, Multimedia, ...: about
+folders, the editable install's `direct_url.json` (the build machine's checkout path), then every Qt library
+nothing left in the bundle links to (Qt Quick 3D, Charts, Multimedia, ...: about
 170 MB). On Linux, system libraries are not bundled at all (X11/xcb, GL/EGL, NSS, glib, ALSA, libstdc++, ...):
 the `.deb` depends on the distribution's packages, so the GPU driver's GL stack is the one used.
 Debug symbols are stripped (PyInstaller `strip` on Linux).
@@ -47,6 +48,13 @@ excludes them). Gusset downloads every maker's stock (OSH Cut, RMFG, SendCutSend
 start, in the background, into the maker data folder (`~/.config/gusset/makers`, `%APPDATA%\Gusset\makers`), and
 refreshes stock older than 7 days on start (Settings ▸ Manufacturers ▸ Stock, where each maker also has Refresh;
 Settings ▸ Refresh all maker stock). JLCCNC's sheet limits are Gusset's curated data (`gusset/data/jlccnc.toml`).
+
+**mcmaster-cli** (the `mcmaster` package, McMaster-Carr's client) is not on PyPI: `pyproject.toml`'s
+`[tool.uv.sources]` pins a commit of github.com/frk2/mcmaster-cli (`rev = "<sha>"`) and `uv.lock` records it, so
+`uv sync --locked` installs that commit into the environment PyInstaller freezes. `gusset.spec` names its modules as
+hidden imports (Gusset imports it inside functions) and copies its package metadata; its Playwright extra is not
+installed (Gusset makes the session with Qt WebEngine, `vendors/mcmaster_session.py`). To take a newer commit, set
+the new `rev`, run `uv lock` and rebuild; `check_bundle.py` allows its code and metadata, never McMaster data.
 
 **What changes before the first download:** a maker without stock yet is one whose catalog is not downloaded: its
 parts' stock findings say "catalog not downloaded" with Refresh in the Process / DFM panel, and sheet parts bend

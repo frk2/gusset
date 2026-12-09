@@ -49,6 +49,9 @@ TRIM_GLOBS = [
     "**/scipy/*/*/tests",
     "**/sklearn/*/tests",
     "**/sympy/*/tests",
+    # the editable install's record of the build machine's checkout path (nothing reads it in a frozen app; a
+    # checkout folder named after McMaster would fail the bundle check)
+    "**/gusset-*.dist-info/direct_url.json",
 ]
 KEEP_SUFFIXES = ("_en.qm",)
 

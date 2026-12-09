@@ -99,16 +99,24 @@ def approve_task(qtbot, window, timeout: int = 60000) -> dict:
     errors = blocking(tasks.get(tid))  # a change with errors has no Approve: say why instead of timing out
     assert not errors, f"{tid} adds errors, so it cannot be approved: {errors}"
     raised: list[str] = []
+    told: list[str] = []  # the window's own applied event: the task's job sets the status in its thread first
+
+    def on_event(kind: str, task: dict) -> None:
+        if task["id"] == tid:
+            told.append(kind)
+
     window.controller.errorRaised.connect(raised.append)
+    window.controller.taskEvent.connect(on_event)
     window.task_action("approve", tid)
     try:
-        qtbot.waitUntil(lambda: tasks.get(tid)["status"] == "applied" and not window.controller.previewing,
-                        timeout=timeout)
+        qtbot.waitUntil(lambda: tasks.get(tid)["status"] == "applied" and not window.controller.previewing
+                        and "applied" in told, timeout=timeout)
     except qtbot.TimeoutError:  # say what stopped it, not only that it timed out
         raise AssertionError(f"{tid} not applied: status {tasks.get(tid)['status']!r}, previewing "
-                             f"{window.controller.previewing!r}, errors {raised}") from None
+                             f"{window.controller.previewing!r}, window told {told}, errors {raised}") from None
     finally:
         window.controller.errorRaised.disconnect(raised.append)
+        window.controller.taskEvent.disconnect(on_event)
     return tasks.get(tid)
 
 

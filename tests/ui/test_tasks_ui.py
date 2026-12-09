@@ -86,8 +86,8 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     core = w.viewer.core
     w.open_conversation("T-1")
     w.markup_button.click()
-    qtbot.waitUntil(lambda: w.markup_bar.isVisible() and core.markup_mode, timeout=10000)
-    assert "T-1" in w.markup_bar.title.text() and w.act_markup.isChecked() and w.agent.current == "T-1"
+    qtbot.waitUntil(lambda: core.markup_mode, timeout=10000)
+    assert "Mark up for T-1" in w._markup_message and w.act_markup.isChecked() and w.agent.current == "T-1"
     x, y = w.viewer.point_to_widget("bracket", (0, 0, 18)).toTuple()  # the hole's centre on the wall (wall-local y = 18)
     w.raise_()
     w.activateWindow()
@@ -95,13 +95,13 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     stroke = [(x - 30 + 4 * i, y + 8 - (i % 5)) for i in range(16)]
     if os_drag(qtbot, w.viewer, stroke) is None:  # the OS's mouse where there is one (SendInput, XTest)
         w.viewer.stroke_at(stroke)
-    assert [m["label"] for m in core.markup.marks] == ["1"] and "1 region" in w.markup_bar.hint.text()
+    assert [m["label"] for m in core.markup.marks] == ["1"] and "1 region" in w._markup_message
     assert w.agent.markup_pill is not None and "Markup region 1" in w.agent.markup_pill.text()
     w.agent.input.setPlainText("The gland's nut needs more room at 1.")
     capture_window(w, w.viewer, evidence_dir / "task-markup.png")
     if os_click(qtbot, w.agent.send_button) is None:
         qtbot.mouseClick(w.agent.send_button, Qt.MouseButton.LeftButton)
-    assert not w.markup_bar.isVisible() and not core.markup_mode and not core.markup.marks
+    assert not core.markup_mode and not core.markup.marks
     assert not w.act_markup.isChecked() and w.agent.markup_pill is None
     wait_agents(qtbot, w, 120000)
     qtbot.waitUntil(lambda: task(w)["status"] == "proposed" and len(task(w)["revisions"]) == 2, timeout=60000)

@@ -4082,16 +4082,11 @@ class MainWindow(QMainWindow):
         on the toolbar, in the same group)."""
         if not getattr(self, "act_dimension", None):
             bar.addSeparator()
-        from .markup import MarkupBar
-
-        self.markup_bar = MarkupBar()  # Mark up's hint, Undo, Clear and Cancel, while the pen is on
-        self.markup_bar.hide()
-        viewport = self.viewer.parentWidget().layout()
-        viewport.insertWidget(viewport.indexOf(self.viewer), self.markup_bar)  # just above the viewport
         self.act_markup = QAction(action_icon("markup"), "Mark up", self, checkable=True, shortcut=QKeySequence("M"))
         self.act_markup.setObjectName("markup")
         self.act_markup.setToolTip("Draw on the model, right in the view, then say what to change in the agent chat "
-                                   "(on an open task's conversation: request changes) (M; Esc leaves)")
+                                   "(on an open task's conversation: request changes) (M; Esc undoes the last mark, and "
+                                   "leaves when there is none)")
         self.act_markup.toggled.connect(lambda on: self.mark_up() if on else self.cancel_markup())
         bar.addAction(self.act_markup)
         self.markup_button = bar.widgetForAction(self.act_markup)
@@ -4103,12 +4098,9 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_versions)
         self.versions_button = bar.widgetForAction(self.act_versions)
         self.versions_button.setObjectName("versionsButton")
-        self.markup_bar.cancelled.connect(self.cancel_markup)
         self.agent.markupRemoved.connect(self.cancel_markup)
-        self.agent.conversationChanged.connect(lambda _c: self.markup_active() and self.markup_bar.set_target(
-            self.markup_target()))
-        self.markup_bar.undoRequested.connect(self.viewer.markup_undo)
-        self.markup_bar.clearRequested.connect(self.viewer.markup_clear)
+        self.agent.conversationChanged.connect(lambda _c: self.markup_active() and self._markup_hint())
+        self.agent.input.escaped.connect(lambda: self.markup_active() and self.markup_escape())
         self.viewer.markupChanged.connect(self._on_markup_changed)
         # the Dimension and Measure tools and Mark up all take the viewport's clicks: one at a time
         for act in (self.act_dimension, self.act_measure):
@@ -4144,7 +4136,6 @@ class MainWindow(QMainWindow):
             self.open_conversation(task_id)  # the chat that sends the regions is the task's
         self._check_markup(True)
         self.viewer.set_markup_mode(True)
-        self.markup_bar.start(self.markup_target())
         self.agent.set_markup([])
         self.agent.input.setFocus(Qt.FocusReason.OtherFocusReason)
         return True
@@ -4157,16 +4148,36 @@ class MainWindow(QMainWindow):
     def _on_markup_changed(self) -> None:
         core = self.viewer.core
         on = core is not None and core.markup_mode
-        self.markup_bar.set_count(len(core.markup.marks) if on else 0)
         self.agent.set_markup(core.markup.labels() if on else [])
+        if on:
+            self._markup_hint()
+
+    def _markup_hint(self) -> None:
+        """What to do in Mark up, in the status bar while it is on (it has no bar or panel of its own): who the regions
+        go to, how many there are, and what Esc does."""
+        n = len(self.viewer.core.markup.marks)
+        task_id = self.markup_target()
+        who = f"Mark up for {task_id}" if task_id else "Mark up"
+        what = (f"{n} region{'s' if n > 1 else ''}, the view held · say what to change in the chat · Esc undoes the "
+                "last region" if n else "Drag on the model to draw, then say what to change in the chat · Esc leaves")
+        self._markup_message = f"{who}: {what}"
+        self.statusBar().showMessage(self._markup_message)
+
+    def markup_escape(self) -> None:
+        """Esc in Mark up: undo the last region; with none left, leave Mark up."""
+        if self.viewer.core.markup.marks:
+            self.viewer.markup_undo()
+        else:
+            self.cancel_markup()
 
     def cancel_markup(self) -> None:
         """Leave Mark up: the regions and the chat's pill go, the view can move again."""
         self._check_markup(False)
-        self.markup_bar.hide()
         self.agent.set_markup([])
         if self.markup_active():
             self.viewer.set_markup_mode(False)
+        if self.statusBar().currentMessage() == getattr(self, "_markup_message", None):
+            self.statusBar().clearMessage()
 
     def send_markup(self, note: str = "") -> dict[str, Any] | None:
         """The chat's Send while Mark up has regions: find what lies under each line (and inside each loop) in this
@@ -4255,13 +4266,13 @@ class MainWindow(QMainWindow):
 
     def _escape(self) -> None:
         """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): close the Mate card (the chip and
-        the picks stay), else leave Mark up, else end a
+        the picks stay), else undo Mark up's last region (leave Mark up when there is none), else end a
         Show me, else end Line's chain, else end Point, Axis, Plane or Line, else clear the Dimension tool's picks, else go from one change of a
         diff back to all of them, else hide the scratchpad or leave the changes, else clear the selection."""
         if self.mate_bar.isVisible():
             self.mate_bar.dismiss()
         elif self.markup_active():
-            self.cancel_markup()
+            self.markup_escape()
         elif self.end_show_me():
             pass
         elif self.reference_kind:

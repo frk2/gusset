@@ -1,18 +1,19 @@
 """Mark up in the window: the toolbar's pen draws freehand lines and loops in the live viewport (no dialog, no frozen
-copy of the view), numbered 1, 2, … in drawing order; the view holds still while there are regions; a pill in the agent
-chat names them; Esc, Cancel, the pill's ✕ and the Dimension tool leave Mark up; and the chat's Send picks what lies
-under each line and inside each loop and sends the message, the regions and the picture to the agent."""
+copy of the view, and no bar or panel beside it), numbered 1, 2, … in drawing order; the view holds still while there
+are regions; a pill in the agent chat names them; Esc undoes the last region and, with none left, leaves Mark up; the
+pill's ✕ and the Dimension tool leave it too; and the chat's Send picks what lies under each line and inside each loop
+and sends the message, the regions and the picture to the agent."""
 
 import math
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QToolBar, QToolButton
+from PySide6.QtWidgets import QApplication, QDialog, QFrame, QLineEdit, QToolBar, QToolButton
 
 from gusset.app.capture import capture_window
 from tests.conftest import read_log
-from tests.ui.helpers import open_window, os_click, os_drag, wait_agents
+from tests.ui.helpers import open_window, os_click, os_drag, os_key, wait_agents
 
 pytestmark = pytest.mark.gl
 
@@ -63,16 +64,21 @@ def test_markup_draws_with_a_pen_in_the_viewport(qtbot, demo_project, fake_cli, 
     w.resize(1480, 900)
     capture_window(w, w.viewer, evidence_dir / "markup-1-toolbar.png")
 
-    # M turns the pen on in the viewport itself: no dialog opens
+    # M turns the pen on in the viewport itself: no dialog opens, and no bar or panel takes room beside the view
     w.activateWindow()
     qtbot.waitUntil(w.isActiveWindow)
     w.viewer.setFocus()
+    QApplication.processEvents()
+    viewport = (w.viewer.mapTo(w, QPoint(0, 0)), w.viewer.size())
     qtbot.keyClick(w.viewer, Qt.Key.Key_M)
-    assert w.act_markup.isChecked() and core.markup_mode and w.markup_bar.isVisible()
+    QApplication.processEvents()
+    assert w.act_markup.isChecked() and core.markup_mode
     assert w.viewer.cursor().shape() == Qt.CursorShape.CrossCursor
     assert not [d for d in QApplication.topLevelWidgets() if isinstance(d, QDialog) and d.isVisible()]
-    assert "Drag on the model to draw" in w.markup_bar.hint.text() and not w.markup_bar.undo.isEnabled()
-    assert not w.findChildren(QLineEdit, "markupNote") and not hasattr(w.markup_bar, "send")  # no note field on the bar
+    assert (w.viewer.mapTo(w, QPoint(0, 0)), w.viewer.size()) == viewport, "something opened beside the viewport"
+    assert not hasattr(w, "markup_bar") and not w.findChildren(QFrame, "markupBar")
+    assert not w.findChildren(QLineEdit, "markupNote")  # no note field anywhere: the chat says what to change
+    assert "Drag on the model to draw" in w.statusBar().currentMessage()
     assert not w.agent.markup_regions and _pill(w) is None  # no pill before a region
     capture_window(w, w.viewer, evidence_dir / "markup-2-on.png")
 
@@ -83,7 +89,7 @@ def test_markup_draws_with_a_pen_in_the_viewport(qtbot, demo_project, fake_cli, 
     assert [m["label"] for m in core.markup.marks] == ["1"] and core.markup.marks[0]["kind"] == "pen"
     assert core.markup.structure is not None and core.markup.structure.IsDisplayed()
     assert _eye(core) == eye, "the drag drew instead of turning the view"
-    assert "1 region" in w.markup_bar.hint.text() and w.markup_bar.undo.isEnabled()
+    assert "1 region" in w.statusBar().currentMessage() and "Esc undoes" in w.statusBar().currentMessage()
     assert _pill(w) == "Markup region 1"
     # a click is a slip of the hand, not a mark
     qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=QPoint(x, y + 60))
@@ -130,21 +136,44 @@ def test_markup_draws_with_a_pen_in_the_viewport(qtbot, demo_project, fake_cli, 
         near = [frame.pixelColor(round(px_x) + dx, round(px_y) + dy) for dx in range(-2, 3) for dy in range(-2, 3)]
         assert any(inked(px) for px in near), [px.name() for px in near]
 
-    # Undo stroke, then Clear: the view can move again
-    w.markup_bar.undo.click()
+    # a real Esc in the viewport undoes the last region, and the next one the one before: Mark up stays on, and with
+    # no region left the view can move again
+    w.raise_()
+    w.activateWindow()
+    qtbot.waitUntil(w.isActiveWindow)
+    w.viewer.setFocus()
+    keys = [os_key(qtbot, w.viewer, Qt.Key.Key_Escape)]
     assert [m["label"] for m in core.markup.marks] == ["1"] and _pill(w) == "Markup region 1"
-    w.markup_bar.clear.click()
-    assert _pill(w) is None
-    assert not core.markup.marks and not w.markup_bar.clear.isEnabled()
+    assert core.markup_mode and w.act_markup.isChecked() and "1 region" in w.statusBar().currentMessage()
+    capture_window(w, w.viewer, evidence_dir / "markup-5-esc-undid-2.png")
+    keys.append(os_key(qtbot, w.viewer, Qt.Key.Key_Escape))
+    assert not core.markup.marks and _pill(w) is None
+    assert core.markup_mode and w.act_markup.isChecked() and "Drag on the model to draw" in w.statusBar().currentMessage()
     w.viewer.set_view("top")
     qtbot.waitUntil(lambda: not w.viewer.gliding, timeout=5000)
     assert _eye(core) != eye
 
-    # Esc leaves Mark up and takes the marks with it
+    # with nothing left to undo, Esc leaves Mark up
+    keys.append(os_key(qtbot, w.viewer, Qt.Key.Key_Escape))
+    assert not core.markup_mode and not w.act_markup.isChecked() and not core.markup.marks
+    assert "Mark up" not in w.statusBar().currentMessage()
+    assert w.viewer.cursor().shape() != Qt.CursorShape.CrossCursor
+    capture_window(w, w.viewer, evidence_dir / "markup-6-esc-left.png")
+
+    # Esc in the agent's message box (where Mark up puts the focus, to say what to change) does the same
+    w.markup_button.click()
+    assert core.markup_mode and w.agent.input.hasFocus()
     w.viewer.stroke_at([(x - 30, y), (x + 30, y)])
-    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
-    assert not core.markup_mode and not core.markup.marks and not w.markup_bar.isVisible()
-    assert not w.act_markup.isChecked() and not core.markup.structure.IsDisplayed()
+    w.viewer.stroke_at([(x - 30, y + 20), (x + 30, y + 20)])
+    w.agent.input.setFocus()
+    keys.append(os_key(qtbot, w.agent.input, Qt.Key.Key_Escape))
+    assert [m["label"] for m in core.markup.marks] == ["1"] and core.markup_mode
+    keys.append(os_key(qtbot, w.agent.input, Qt.Key.Key_Escape))
+    assert not core.markup.marks and core.markup_mode
+    keys.append(os_key(qtbot, w.agent.input, Qt.Key.Key_Escape))
+    assert not core.markup_mode and not w.act_markup.isChecked() and not core.markup.structure.IsDisplayed()
+    with open(evidence_dir / "markup-input.txt", "a") as f:
+        f.write(f"Esc presses: {', '.join(keys)}\n")
 
     # M typed in the agent's message box is a letter, not Mark up
     w.agent.input.setFocus()
@@ -156,7 +185,7 @@ def test_markup_draws_with_a_pen_in_the_viewport(qtbot, demo_project, fake_cli, 
     w.markup_button.click()
     assert core.markup_mode
     w.dimension_button.click()
-    assert core.dimension_mode and not core.markup_mode and not w.markup_bar.isVisible()
+    assert core.dimension_mode and not core.markup_mode and not w.act_markup.isChecked()
     w.markup_button.click()
     assert core.markup_mode and not core.dimension_mode
 
@@ -164,7 +193,7 @@ def test_markup_draws_with_a_pen_in_the_viewport(qtbot, demo_project, fake_cli, 
     w.viewer.stroke_at([(x - 30, y + 30), (x + 30, y + 30)])
     assert _pill(w) == "Markup region 1"
     w.agent.markup_pill.click()
-    assert not core.markup_mode and not core.markup.marks and not w.markup_bar.isVisible() and _pill(w) is None
+    assert not core.markup_mode and not core.markup.marks and not w.act_markup.isChecked() and _pill(w) is None
     assert w.agent.input.toPlainText() == ""
 
     # a line, a loop and a message in the main agent chat go to the agent as a new request
@@ -192,7 +221,7 @@ def test_markup_draws_with_a_pen_in_the_viewport(qtbot, demo_project, fake_cli, 
     capture_window(w, w.viewer, evidence_dir / "markup-3-before-send.png")
     if os_click(qtbot, w.agent.send_button) is None:
         qtbot.mouseClick(w.agent.send_button, Qt.MouseButton.LeftButton)
-    assert not core.markup_mode and not w.markup_bar.isVisible() and not w.act_markup.isChecked() and _pill(w) is None
+    assert not core.markup_mode and not w.act_markup.isChecked() and _pill(w) is None
     assert w.agent.input.toPlainText() == ""
     wait_agents(qtbot, w, 120000)
     prompt = read_log(fake_cli)[-1]["prompt"]

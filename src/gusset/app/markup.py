@@ -32,11 +32,9 @@ from OCP.Graphic3d import (
     Graphic3d_ZLayerId_TopOSD,
 )
 from OCP.Quantity import Quantity_ColorRGBA
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QWidget
 
 from .diff_callouts import FONT, _ink
-from .theme import ACCENT, ACCENT_TINT, MUTE, PEN, PEN_TEXT
+from .theme import PEN, PEN_TEXT
 
 WIDTH = 3.0  # the pen's line in logical pixels
 MIN_STEP = 2.0  # a line keeps a point once the cursor moved this far (logical pixels)
@@ -289,66 +287,3 @@ class MarkupOverlay:
             self.structure.Erase()
             self.structure = None
 
-
-class MarkupBar(QFrame):
-    """Shown while Mark up is on: what to do, and Undo, Clear and Cancel for the regions. What to change is written in
-    the agent chat, where a pill names the regions; its Send sends them."""
-
-    cancelled = Signal()
-    undoRequested = Signal()
-    clearRequested = Signal()
-
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setObjectName("markupBar")
-        self.setStyleSheet(f"QFrame#markupBar {{ background:{ACCENT_TINT}; border-bottom:1px solid {ACCENT}; }}"
-                           " QLabel { background:transparent; }")
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 4, 10, 4)
-        layout.setSpacing(6)
-        self.title = QLabel(objectName="markupTitle")
-        self.title.setStyleSheet("font-weight:600")
-        layout.addWidget(self.title)
-        self.hint = QLabel(objectName="markupHint")
-        self.hint.setStyleSheet(f"color:{MUTE}")
-        # the hint never widens the bar (a longer text would squeeze the docks and move the viewport mid-drag)
-        self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.hint.setMinimumWidth(0)
-        layout.addWidget(self.hint, 1)
-        self.undo = QToolButton(text="Undo", objectName="markupUndo")
-        self.undo.setToolTip("Remove the last region")
-        self.undo.clicked.connect(self.undoRequested.emit)
-        layout.addWidget(self.undo)
-        self.clear = QToolButton(text="Clear", objectName="markupClear")
-        self.clear.setToolTip("Remove every region; the view can move again")
-        self.clear.clicked.connect(self.clearRequested.emit)
-        layout.addWidget(self.clear)
-        cancel = QToolButton(text="Cancel", objectName="markupCancel")
-        cancel.setToolTip("Leave Mark up without sending (Esc)")
-        cancel.clicked.connect(self.cancelled.emit)
-        layout.addWidget(cancel)
-        for b in (self.undo, self.clear, cancel):
-            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.set_target(None)
-        self.set_count(0)
-
-    def start(self, task_id: str | None) -> None:
-        self.set_target(task_id)
-        self.set_count(0)
-        self.show()
-
-    def set_target(self, task_id: str | None) -> None:
-        """Who the regions go to: the shown task's agent, or the main agent as a new request."""
-        self.title.setText(f"Changes to {task_id}" if task_id else "Mark up")
-
-    def set_count(self, n: int, problem: str = "") -> None:
-        if problem:
-            self.hint.setText(problem)
-        elif n:
-            self.hint.setText(f"{n} region{'s' if n > 1 else ''} · view held · say what to change in the chat")
-        else:
-            self.hint.setText("Drag on the model to draw, then say what to change in the chat")
-        self.hint.setToolTip("While there are regions the view holds still, so they stay over what they mark; Clear "
-                             "lets it move again" if n else "Draw a line along what you mean, or a loop around it")
-        self.undo.setEnabled(n > 0)
-        self.clear.setEnabled(n > 0)

@@ -212,7 +212,7 @@ def test_part_diff_report_viewer_markup_and_versions(qtbot, demo_project, fake_c
     # 3. clicking a report picture opens the diff straight into Mark up; strokes pick the staged part's faces
     w.task_action("markup", "T-1/bracket")
     assert w.diff is not None and w.diff["task"] == "T-1"
-    qtbot.waitUntil(lambda: w.markup_bar.isVisible() and core.markup_mode, timeout=10000)
+    qtbot.waitUntil(lambda: core.markup_mode, timeout=10000)
     x, y = w.viewer.point_to_widget("bracket", (0, 0, 18)).toTuple()
     w.viewer.stroke_at([(x - 25 + 5 * i, y + 3 * (i % 2)) for i in range(11)])
     assert w.agent.current == "T-1" and w.agent.markup_pill is not None  # the task's chat sends the region

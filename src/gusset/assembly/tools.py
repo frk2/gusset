@@ -15,6 +15,7 @@ from typing import Any
 from . import ASSEMBLY_FILE, bom
 from . import joins as joins_data
 from . import source as src
+from .holds import holds_of
 from .model import JOINT_TYPES, NAME_RE
 
 ASSEMBLY_HINT = (
@@ -789,6 +790,7 @@ class AssemblyToolsMixin:
             "dof_per_joint": {j["name"]: {"type": j["type"], "dof": j["dof"], "status": j["status"]}
                               for j in asm["joints"]},
             "floating": asm["floating"],
+            "holds": holds_of(asm),  # what holds each floating one, in the model tree's words (holds.py)
             "loops": [{"joint": n, **(next(j for j in asm["joints"] if j["name"] == n).get("loop") or {})}
                       for n in asm["loops"]],
             **annotation_summary(asm),

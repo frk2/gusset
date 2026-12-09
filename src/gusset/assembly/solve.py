@@ -31,6 +31,7 @@ from ..topology import edge_signature, face_signature
 from . import joins as joins_data
 from . import layout, pose
 from .frames import TOPABS, FrameError, find, make_frame, ref_frame, seat_frame, signature
+from .holds import hold_text
 from .interference import INTERFERENCE_MIN, PENDING, VOLUME_PRECISION, PairResults, PairStore, apart
 from .layout import joint_name, pose_name
 from .model import JOINT_TYPES, Assembly, Joint, Ref
@@ -718,18 +719,23 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
             settled.add(n)
             if n == root:
                 placed_by[n] = "constraints"
-                msg = f"{n} is placed by its dimensions and constraints, not by a joint"
+                msg = f"{n} is fully constrained: its dimensions and constraints place it, not a joint"
             else:
-                msg = f"{n} hangs on {root}, which its dimensions and constraints place, not a joint"
+                msg = f"{n} is fully constrained: it hangs on {root}, which its dimensions and constraints place"
             findings.append(_finding("assembly.floating", "info", msg, refs=body))
             continue
-        if n == root:
-            held = (f"{6 - free} held by its dimensions and constraints, {free} free" if free < 6 else "6 free DOF")
+        # in the model tree's words (holds.py): "floating" only for what nothing holds
+        mark = hold_of(n, free) or {"kind": "floating", "free": free}
+        ground = f" to the grounded component {grounds[0]}" if grounds else ""
+        if mark["kind"] == "floating":
+            why = f"nothing holds it: no joint{ground}, dimension or constraint"
+        elif mark["kind"] == "on_floating":
+            why = f"joined to {root}, which nothing holds"
+        elif n == root:
+            why = f"its dimensions and constraints hold {6 - free} of its 6 DOF; no joint{ground}"
         else:
-            held = f"joined to {root}; {free} free DOF"
-        findings.append(_finding("assembly.floating", "warning",
-                                 f"{n} is floating: no joint connects it to the grounded component "
-                                 f"{grounds[0] if grounds else ''} ({held})".replace("  ", " "), refs=body))
+            why = f"joined to {root}, which no joint connects{ground}"
+        findings.append(_finding("assembly.floating", "warning", f"{n} is {hold_text(mark)}: {why}", refs=body))
 
     # ---------------------------------------------------------------- DOF
     # the grounded tree's; a floating group adds its root's pose and its own joints, reported apart
@@ -754,7 +760,7 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         msg += f"; dimensions and constraints hold {held}"
     if floating:
         extra = max(0, sum(floating_free.values()) - floating_loops)
-        msg += f"; {len(floating)} floating component(s) add {extra} more"
+        msg += f"; {len(floating)} component(s) with no joint to the grounded one add {extra} more"
     findings.append(_finding("assembly.dof", "info", msg, measured=total, unit="DOF",
                              refs=[]))
 

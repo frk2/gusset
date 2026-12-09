@@ -24,6 +24,7 @@ from typing import Any
 
 from .. import vendors
 from ..assembly import source as src
+from ..assembly.holds import holds_of
 from ..assembly.tools import _moved, position_refused
 from ..vendors.base import ORIGIN_DROPPED, Vendor
 from . import component_file, library, sources
@@ -258,7 +259,7 @@ class CatalogToolsMixin:
             asm = self.assembly or {}
             if asm.get("ok"):
                 out["assembly"] = {"dof": asm["dof"]["total"], "floating": asm["floating"],
-                                   "summary": asm["summary"],
+                                   "holds": holds_of(asm), "summary": asm["summary"],
                                    "problems": [f["message"] for f in asm["findings"] if f["severity"] == "error"][:8]}
                 if inst in asm["floating"]:
                     out["note"] = (f"{inst} is floating: give a target (a face of another component) or add a joint "

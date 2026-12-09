@@ -48,6 +48,7 @@ from ..agent.prompt import (
     task_note,
 )
 from ..assembly import joins, pose
+from ..assembly.holds import not_grounded_text
 from ..assembly.references import BUILTIN
 from ..assembly.suggest import suggest
 from ..history import HistoryError
@@ -2970,8 +2971,7 @@ class MainWindow(QMainWindow):
             msg += f": {j['type']} — {j['why']}"
         asm = out.get("assembly") or {}
         if asm:
-            msg += (f" · {asm.get('dof')} DOF · "
-                    + ("nothing floating" if not asm.get("floating") else "floating: " + ", ".join(asm["floating"])))
+            msg += f" · {asm.get('dof')} DOF · {not_grounded_text(asm.get('floating') or [], asm.get('holds') or {})}"
         self.agent.add_entry("info", msg)
         self.statusBar().showMessage(msg, 12000)
 
@@ -3435,7 +3435,7 @@ class MainWindow(QMainWindow):
                  else f"Applied {report['applied']}")
         msg = (f"{where}: {report['part']} ({report.get('tag')}) · DFM {dfm.get('errors', 0)} error(s), "
                f"{dfm.get('warnings', 0)} warning(s) · {inter} interference · {c['dof']} DOF · "
-               f"{'nothing floating' if not c['floating'] else 'floating: ' + ', '.join(c['floating'])}")
+               f"{not_grounded_text(c['floating'], c.get('holds') or {})}")
         self.agent.add_entry("info", msg)
         self.statusBar().showMessage(msg, 15000)
 

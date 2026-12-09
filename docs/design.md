@@ -319,7 +319,11 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
 - **DOF.** Rigid 0, revolute 1, linear 1, cylindrical 2, ball 3 per joint; the total is the
   tree's sum minus `6 - f` per consistent loop. A component not connected to the grounded
   one is `assembly.floating`, reported apart: a lone one or a group's root 6 free DOF, a
-  component on a floating group its joint's.
+  component on a floating group its joint's. Its message, the Checks panel and the status bar use the tree's words
+  (`assembly/holds.py`; decided with Faraz on 2026-12-09): "floating" only for a component nothing holds (`loose is
+  floating: nothing holds it`), else what holds it and its DOF (`block is constrained · 3 DOF`, `wheel is on floating
+  cart · 7 DOF`, `seated is fully constrained`); the Checks header counts only what nothing holds (`2 floating`), and
+  the status bar after a drop in or a bridge says `floating: loose, cart; block constrained · 3 DOF`.
 - **Interference** at the current pose: every pair of placed components whose boxes
   overlap is intersected with `BRepAlgoAPI_Common` (in OCCT's parallel mode, which gives the
   same result as the serial Boolean in about half the time) and adaptive volume integration.

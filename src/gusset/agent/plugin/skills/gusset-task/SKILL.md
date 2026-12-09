@@ -176,13 +176,23 @@ that must hold.
   length) and `"symmetric"` (two points, axes or lines, or planes mirrored `about=` a plane, axis or line:
   `add_constraint("symmetric_1", "symmetric", "ref:point_1", "ref:point_2", about="ref:right")`). One that no longer
   holds is an error that blocks the task.
-- **Reference geometry** is the assembly's own point, axis, plane or line, placed on a primary plane (top XY,
-  front XZ, right YZ) and left **floating**: the plane holds it, and the driving dimensions and constraints on it
+- **Reference geometry** is the assembly's own point, axis, plane or line, placed on a plane (top XY, front XZ,
+  right YZ, or a flat face) and left **floating**: the plane holds it, and the driving dimensions and constraints on it
   place it (the kernel solves them on every change, so they keep holding when the model changes).
   `add_reference("point_1", "point", "top", near=[40, 10])`, `add_reference("axis_1", "axis", "top", near=[40, 10])`
   (square to Top; `along="x"` lies in it), `add_reference("plane_1", "plane", "front", near=12)` (parallel; with
   `about="x"` it also tilts, `near=[12, 0]`), `add_reference("line_1", "line", "top", near=[[0, 0], [60, 20]])`.
+  `on` can also be any other flat thing, the reference's sketch plane: a part's flat face (`"bracket/face/7"`: the
+  reference follows the face when the part changes or moves), a plane datum (`"arm/datum/centre"`) or a reference
+  plane (`"ref:plane_1"`). On a face parallel to a primary plane `near` and `along` use that plane's axes (from the
+  world origin's foot on the face); on a slanted one, `u` runs along its longest straight edge and `v` across it.
   `joins=["ref:origin"]` holds it coincident with a ref in the same step (a point there, an axis through it).
+  An axis made from geometry has no plane: `add_reference(None, "axis", None, near=[[x, y, z], [dx, dy, dz]],
+  joins=[...])`, held only by its joins, each a ref (coincident) or `{"constraint": "coaxial" | "parallel" |
+  "perpendicular", "to": ref}` or `{"constraint": "symmetric", "between": [ref, ref]}`: coaxial with a round face;
+  coincident with a straight edge; coincident with two points or circle centres (`"plate/edge/4/center"`); parallel
+  to one of two parallel edges and symmetric between them; or through a point and parallel to an edge or
+  perpendicular to a flat face. Start `near` where it ends up (the solver turns it only a little).
   A chain of lines, as the Line tool draws one: `add_polyline("front", [[0, 20], [40, 0], [70, 40]], joins=[{"at": 1,
   "to": "plate/edge/12"}])` (each end coincident with the next start; `joins` hold a vertex on a part's edge, face,
   vertex, datum or `"ref:<name>"`, or `{"vertex": 0}` to close it).

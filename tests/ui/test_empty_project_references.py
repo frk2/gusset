@@ -74,7 +74,7 @@ def test_references_in_an_empty_project(qtbot, tmp_path, evidence_dir):
 
     # Line on Front: a click at each end, a double-click on the last ends it
     w.reference_actions["line"].trigger()
-    _lock(w, (0.2 * h, 0, 0.3 * h), "front")
+    _lock(w, (0.9 * h, 0, 0.3 * h), "front")  # beyond plane_1 (x = 20), which would pick first
     _world_click(w, (0.2 * h, 0, 0.3 * h))
     assert tool.spec["on"] == "front" and len(tool.spec["points"]) == 1
     end = w.viewer.point_to_widget("", (0.8 * h, 0, 0.7 * h))

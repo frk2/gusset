@@ -112,7 +112,7 @@ def test_line_chain(qtbot, tmp_path, evidence_dir):
     h = core.annotations.primary_half
 
     w.reference_actions["line"].trigger()
-    assert tool.kind == "line" and "pick a primary plane" in bar.label.text() and not bar.add.isVisible()
+    assert tool.kind == "line" and "pick a plane, Top, Front or Right" in bar.label.text() and not bar.add.isVisible()
     # the first click, anywhere on a primary plane's square, picks it and locks it: the view turns square to it
     first = (-0.6 * h, 0, 0.6 * h)
     _hover(w, first)
@@ -217,7 +217,7 @@ def test_line_chain(qtbot, tmp_path, evidence_dir):
     w._escape()
     assert tool.spec is None and tool.kind == "line" and tool.plane == "front" and "line_6" not in _text(root)
     w._escape()
-    assert tool.kind == "line" and tool.plane is None and "pick a primary plane" in bar.label.text()
+    assert tool.kind == "line" and tool.plane is None and "pick a plane, Top, Front or Right" in bar.label.text()
     w._escape()
     assert tool.kind is None and not bar.isVisible()
     w.close()

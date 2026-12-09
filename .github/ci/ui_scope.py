@@ -23,7 +23,7 @@ ANNOTATIONS = ("test_annotations_ui.py", "test_dimension_tool_ui.py", "test_refe
                "test_constrain_any_two_ui.py")
 THREADS = ("test_threads_ui.py",)
 STATUS = ("test_status_ui.py",)
-LINE_CHAIN = ("test_line_chain_ui.py", "test_sketch_plane_ui.py")
+LINE_CHAIN = ("test_line_chain_ui.py", "test_sketch_plane_ui.py", "test_sketch_on_face_ui.py")
 MARKUP = ("test_markup_ui.py",)
 REBUILD = ("test_rebuild_ui.py",)
 WELD_DIFF = ("test_weld_diff_ui.py",)

@@ -1,6 +1,7 @@
 """The Line tool's chain, as in a SolidWorks sketch: where the next point goes, and what it joins. OCP only.
 
-With **Line** on, each click on a primary plane adds a point and the line to it from the one before; the next line
+With **Line** on, each click on its plane (a primary plane, a part's flat face, a plane datum or a reference plane:
+its sketch plane, ``references.basis``) adds a point and the line to it from the one before; the next line
 follows the cursor (dashed). The first click picks the plane, and every point after it stays on that plane. A
 double-click (or Esc) ends the chain, and the window writes it as one undoable step (``add_polyline``): one reference
 line per segment, each end coincident with the next one's start (decided with Faraz on 2026-12-08, Scratchpad mockup
@@ -43,7 +44,7 @@ from OCP.TopoDS import TopoDS
 
 from .. import topology
 from ..assembly.frames import FrameError, ref_frame
-from ..assembly.references import AXES, PRIMARY, end_point, primary_frame
+from ..assembly.references import PRIMARY, end_point, primary_basis, primary_frame
 
 ON_PLANE = 1e-3  # mm: a vertex this near the plane lies on it
 SEG_TOL = 1e-6  # of an edge's length: a pierce point this far past an end is still on the edge
@@ -71,34 +72,46 @@ def _unit(a) -> list[float]:
     return [x / n for x in a] if n > 1e-12 else []
 
 
-def uv_of(on: str, world) -> tuple[float, float]:
-    p = PRIMARY[on]
-    return _dot(world, AXES[p["u"]]), _dot(world, AXES[p["v"]])
+def B(on) -> dict[str, Any]:  # noqa: N802 - the sketch plane: a basis, or a primary plane's name
+    """The sketch plane ``on`` as a basis (``references.basis``): a primary plane's name reads as its own."""
+    return on if isinstance(on, dict) else primary_basis(on)
 
 
-def world_of(on: str, uv) -> list[float]:
-    p = PRIMARY[on]
-    u, v = AXES[p["u"]], AXES[p["v"]]
-    return [uv[0] * u[i] + uv[1] * v[i] + 0.0 for i in range(3)]
+def height(on, world) -> float:
+    """How far a world point is off the plane ``on``, along its normal."""
+    b = B(on)
+    return _dot(_sub(world, b["origin"]), b["n"])
 
 
-def on_plane(on: str, world, tol: float = ON_PLANE) -> bool:
-    return abs(_dot(world, PRIMARY[on]["n"])) <= tol
+def uv_of(on, world) -> tuple[float, float]:
+    b = B(on)
+    w = _sub(world, b["origin"])
+    return _dot(w, b["u"]), _dot(w, b["v"])
 
 
-def pierce(on: str, p, d, cursor, segment: float | None = None) -> tuple[list[float], int] | None:
-    """Where the line through ``p`` along ``d`` meets the primary plane ``on``, and the freedom a point held on the
+def world_of(on, uv) -> list[float]:
+    b = B(on)
+    o, u, v = b["origin"], b["u"], b["v"]
+    return [o[i] + uv[0] * u[i] + uv[1] * v[i] + 0.0 for i in range(3)]
+
+
+def on_plane(on, world, tol: float = ON_PLANE) -> bool:
+    return abs(height(on, world)) <= tol
+
+
+def pierce(on, p, d, cursor, segment: float | None = None) -> tuple[list[float], int] | None:
+    """Where the line through ``p`` along ``d`` meets the plane ``on``, and the freedom a point held on the
     line keeps there: crossing, the point itself (0); lying in the plane, the nearest point to ``cursor`` (1, it
     slides along it); else None. ``segment``: the line is the segment from ``p`` to ``p + segment * d`` (``d`` a
     unit vector), and the point must lie on it."""
-    n = PRIMARY[on]["n"]
+    n = B(on)["n"]
     dn = _dot(d, n)
     if abs(dn) > 1e-9:
-        t = -_dot(p, n) / dn
+        t = -height(on, p) / dn
         if segment is not None and not -SEG_TOL * segment - 1e-9 <= t <= segment * (1 + SEG_TOL) + 1e-9:
             return None
         return _add(p, d, t), 0
-    if abs(_dot(p, n)) > ON_PLANE:
+    if abs(height(on, p)) > ON_PLANE:
         return None
     t = _dot(_sub(cursor, p), d)
     if segment is not None:
@@ -106,19 +119,20 @@ def pierce(on: str, p, d, cursor, segment: float | None = None) -> tuple[list[fl
     return _add(p, d, t), 1
 
 
-def cut(on: str, c, m, cursor) -> list[float] | None:
-    """The point nearest ``cursor`` on the line where the plane through ``c`` with normal ``m`` cuts the primary
-    plane ``on``; None where they are parallel."""
-    n = PRIMARY[on]["n"]
+def cut(on, c, m, cursor) -> list[float] | None:
+    """The point nearest ``cursor`` on the line where the plane through ``c`` with normal ``m`` cuts the plane
+    ``on``; None where they are parallel."""
+    b = B(on)
+    n = b["n"]
     d = _unit(_cross(n, m))
     if not d:
         return None
-    # a point on both planes: in the primary plane, along the direction in it square to the cut
+    # a point on both planes: in the plane ``on``, along the direction in it square to the cut
     w = _unit(_cross(d, n))
     wm = _dot(w, m)
     if abs(wm) < 1e-12:
         return None
-    base = _add([0.0, 0.0, 0.0], w, _dot(c, m) / wm)
+    base = _add(b["origin"], w, _dot(_sub(c, b["origin"]), m) / wm)
     return _add(base, d, _dot(_sub(cursor, base), d))
 
 
@@ -132,7 +146,7 @@ def _px(core, world) -> tuple[float, float]:
     return float(x), float(y)
 
 
-def _plane_hit(core, on: str, x: int, y: int) -> list[float] | None:
+def _plane_hit(core, on, x: int, y: int) -> list[float] | None:
     from .reference_tool import _hit, _ray
 
     origin, direction = _ray(core.view, x, y)
@@ -140,7 +154,7 @@ def _plane_hit(core, on: str, x: int, y: int) -> list[float] | None:
     return hit[1] if hit else None
 
 
-def _vertices(core, tool, on: str) -> list[tuple[list[float], dict[str, Any]]]:
+def _vertices(core, tool, on) -> list[tuple[list[float], dict[str, Any]]]:
     """Every point a chain's vertex can join on the plane ``on``: (world, target)."""
     from .reference_tool import reference_target, shown_references
 
@@ -155,7 +169,8 @@ def _vertices(core, tool, on: str) -> list[tuple[list[float], dict[str, Any]]]:
                 p = end_point(fr, at)
                 if on_plane(on, p):
                     out.append((p, reference_target(name, fr, at)))
-    if not seen_origin and "reference:origin" not in core.annotations.hidden:  # on every primary plane, drawn or not
+    if (not seen_origin and "reference:origin" not in core.annotations.hidden  # on every primary plane, drawn or not
+            and on_plane(on, [0.0, 0.0, 0.0])):
         out.append(([0.0, 0.0, 0.0], reference_target("origin", primary_frame("origin"))))
     from .dimension_tool import world_frame
 
@@ -176,7 +191,7 @@ def _vertices(core, tool, on: str) -> list[tuple[list[float], dict[str, Any]]]:
     return out
 
 
-def _axes(core, on: str, x: int, y: int, cursor, radius: float):
+def _axes(core, on, x: int, y: int, cursor, radius: float):
     """An axis datum, reference axis or reference line drawn near (x, y) that meets the plane: (pixels, point,
     freedom, target)."""
     from .dimension_tool import seg_distance, world_frame
@@ -221,7 +236,7 @@ def _axes(core, on: str, x: int, y: int, cursor, radius: float):
     return best
 
 
-def _pierces(core, tool, on: str, x: int, y: int, radius: float):
+def _pierces(core, tool, on, x: int, y: int, radius: float):
     """A part's straight edge or round face whose line crosses the plane ``on`` at a point drawn near (x, y): (pixels,
     point, target). Found from the geometry, not the hover: seen square-on such an edge is a dot behind a face."""
     from .dimension_tool import outline_edges
@@ -247,7 +262,7 @@ def _pierces(core, tool, on: str, x: int, y: int, radius: float):
     return best[0], world, target
 
 
-def _flat(core, tool, on: str, x: int, y: int, cursor, radius: float):
+def _flat(core, tool, on, x: int, y: int, cursor, radius: float):
     """A part's flat face that cuts the plane ``on`` on a line passing near (x, y), the cursor's nearest point on it
     lying on the face: (pixels, point, target)."""
     from .dimension_tool import outline_edges
@@ -277,16 +292,18 @@ def _flat(core, tool, on: str, x: int, y: int, cursor, radius: float):
     return best
 
 
-def _traces(core, on: str, x: int, y: int, cursor, radius: float):
-    """A reference plane, or another primary plane, that cuts the plane ``on`` on a line passing near (x, y): (pixels,
+def _traces(core, on, x: int, y: int, cursor, radius: float):
+    """A reference plane, or a primary plane, that cuts the plane ``on`` on a line passing near (x, y): (pixels,
     the point on the line nearest the cursor, target). The primary planes count while hidden: the locked plane hides
     them, and their traces are its axes; one the user hid (``app/visibility.py``) does not."""
-    from ..assembly.references import BUILTIN, ORIGIN
+    from ..assembly.references import BUILTIN, ORIGIN, on_key
     from .reference_tool import reference_target, shown_references
 
-    planes = [(name, fr) for name, fr in shown_references(core) if fr["kind"] == "plane" and name != on]
+    key = B(on)["key"]
+    planes = [(name, fr) for name, fr in shown_references(core) if fr["kind"] == "plane" and name != key
+              and on_key({"kind": "reference", "name": name}) != key]
     names = {name for name, _fr in planes}
-    planes += [(b, primary_frame(b)) for b in BUILTIN if b not in (on, ORIGIN) and b not in names
+    planes += [(b, primary_frame(b)) for b in BUILTIN if b not in (key, ORIGIN) and b not in names
                and f"reference:{b}" not in core.annotations.hidden]
     reach = 0.6 * core.annotations._scene_size() + core.annotations.primary_size()
     best = None
@@ -298,14 +315,14 @@ def _traces(core, on: str, x: int, y: int, cursor, radius: float):
         p = cut(on, fr["origin"], fr["z"], [float(round(c)) for c in cursor]) or p  # it slides in whole millimetres
         if dist > radius or (best is not None and dist >= best[0]):
             continue
-        d = _unit(_cross(PRIMARY[on]["n"], fr["z"]))
+        d = _unit(_cross(B(on)["n"], fr["z"]))
         t = reference_target(name, fr)
         best = (dist, p, {**t, "marker": "axis", "axis": [_add(p, d, -reach), _add(p, d, reach)], "trace": True,
                           "world": p})
     return best
 
 
-def _part(core, tool, on: str, x: int, y: int, cursor) -> tuple[list[float], int, dict[str, Any]] | None:
+def _part(core, tool, on, x: int, y: int, cursor) -> tuple[list[float], int, dict[str, Any]] | None:
     """The part's edge or face under (x, y), where the chain's point goes on it and its freedom there."""
     from .dimension_tool import TOPABS, outline_edges, world_frame
 
@@ -354,7 +371,7 @@ def _part(core, tool, on: str, x: int, y: int, cursor) -> tuple[list[float], int
         return None
     if kind in (GeomAbs_Cylinder, GeomAbs_Cone):
         # its axis where it pierces the plane, when the face reaches across the plane
-        ds = [_dot(world(BRep_Tool.Pnt_s(TopoDS.Vertex(v))), PRIMARY[on]["n"]) for v in _face_vertices(local)]
+        ds = [height(on, world(BRep_Tool.Pnt_s(TopoDS.Vertex(v)))) for v in _face_vertices(local)]
         if not ds or min(ds) > ON_PLANE or max(ds) < -ON_PLANE:
             return None
         hit = pierce(on, fr["origin"], fr["z"], cursor)
@@ -386,9 +403,10 @@ def _face_vertices(face) -> list[Any]:
     return [m.FindKey(i) for i in range(1, m.Extent() + 1)]
 
 
-def start_plane(core, x: int, y: int) -> str | None:
-    """Before the chain's first point, with no primary plane's square under (x, y): the plane of a reference point
-    or a reference line's end drawn near the cursor, so a chain can start on one."""
+def start_plane(core, x: int, y: int) -> dict[str, Any] | None:
+    """Before the chain's first point, with no plane under (x, y): the plane of a reference point or a reference
+    line's end drawn near the cursor (its own sketch plane, else the primary plane it lies on), so a chain can start
+    on one."""
     from .dimension_tool import SNAP_PX
     from .reference_tool import shown_references
 
@@ -401,38 +419,39 @@ def start_plane(core, x: int, y: int) -> str | None:
         else:
             continue
         for p in pts:
-            planes = [fr["on"]] if fr.get("on") in PRIMARY else []
-            planes += [on for on in PRIMARY if on not in planes]
+            own = fr["basis"] if fr.get("basis") else primary_basis(fr["on"]) if isinstance(fr.get("on"), str) and fr["on"] in PRIMARY else None
+            planes = ([own] if own else []) + [primary_basis(on) for on in PRIMARY if not own or own["key"] != on]
             on = next((on for on in planes if on_plane(on, p)), None)
             d = math.dist(_px(core, p), (x, y))
             if on is not None and d <= SNAP_PX * core.scale and (best is None or d < best[0]):
                 best = (d, on)
-    return best[1] if best else None
+    return B(best[1]) if best else None
 
 
-def find_snap(core, tool, on: str, x: int, y: int, points: list[list[float]]) -> dict[str, Any] | None:
-    """Where a click at (x, y) (physical pixels) puts the chain's next point on the primary plane ``on``, and what
-    it joins: ``{"on", "uv", "world", "join" (the ref add_polyline takes, or None), "target", "label", "marker",
-    "free"}``. None when the line of sight misses the plane."""
+def find_snap(core, tool, on, x: int, y: int, points: list[list[float]]) -> dict[str, Any] | None:
+    """Where a click at (x, y) (physical pixels) puts the chain's next point on the plane ``on`` (a basis, or a primary
+    plane's name), and what it joins: ``{"on" (the plane's key), "uv", "world", "join" (the ref add_polyline takes, or
+    None), "target", "label", "marker", "free"}``. None when the line of sight misses the plane."""
     from .dimension_tool import SNAP_PX, describe, ref_of
 
     cursor = _plane_hit(core, on, x, y)
     if cursor is None:
         return None
     radius = SNAP_PX * core.scale
+    key = B(on)["key"]
 
     def out(world, target, marker, free) -> dict[str, Any]:
         world = _round(world)
         uv = tuple(round(c, 4) + 0.0 for c in uv_of(on, world))
         if target is None:
-            return {"on": on, "uv": uv, "world": world, "join": None, "target": None, "label": "", "marker": None,
+            return {"on": key, "uv": uv, "world": world, "join": None, "target": None, "label": "", "marker": None,
                     "free": 2}
         if marker in ("chain", "own"):  # the chain's own vertex: its first closes it, another joins it there
             j = target["vertex"]
-            return {"on": on, "uv": uv, "world": world, "join": {"vertex": j}, "target": target,
+            return {"on": key, "uv": uv, "world": world, "join": {"vertex": j}, "target": target,
                     "label": "the chain's first point" if j == 0 else f"the chain's point {j + 1}", "marker": marker,
                     "free": free}
-        return {"on": on, "uv": uv, "world": world, "join": ref_of(target), "target": target,
+        return {"on": key, "uv": uv, "world": world, "join": ref_of(target), "target": target,
                 "label": describe(target), "marker": marker, "free": free}
 
     # a vertex on the plane, nearest on the screen

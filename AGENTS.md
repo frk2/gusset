@@ -112,6 +112,10 @@ scripts/stock_snapshot.py refreshes the test snapshots in tests/fixtures/stock/ 
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
 scripts/pr_checks.py runs a PR's checks in development mode (lint, focused UI probes, the branch's tests)
 scripts/platform_backlog.py prints the Windows and macOS testing to do (docs/platform-test-backlog/, one file per PR)
+  skills.py         the user's own agent skills (<config>/skills, user:<name>, every project): validated, never a
+                    built-in's name (Gusset's skills take precedence), staged in a task and saved on Approve, the
+                    one --plugin-dir with Gusset's plugin and the user's (agent_plugin_dir); Settings → Skills is
+                    app/skills_dialog.py
   project.py        project folder format (and staging overlays), static part-header checks
   history.py        project history: undoable steps over several files, byte-for-byte
   versions.py       part versions: each part's BREP per change, linked to its history step (task or edit)
@@ -239,6 +243,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   are cached in the user's cache folder; an image from the network comes only through `catalog/images.py`'s
   `fetch` (the catalog's hosts, robots.txt, GussetBot, size-capped) and stays in memory; never for a vendor whose
   policy says `product_images = false` (McMaster: a placeholder).
+- The user's skills (`skills.py`) are theirs, in `<config>/skills`, never in Gusset or a project; the agent changes
+  one only in a task the user approves (`skill_save`, `skill_remove`). Gusset's built-in skills take precedence:
+  never load a user skill under a built-in's name, and keep the CLI at one `--plugin-dir` (`agent_plugin_dir`).
 - Bought parts come from the catalog. A catalog family and its dimensions live in `data/catalog.toml`
   (bd_warehouse sizes in the generated `catalog_index.json`), never in code; a new family needs a
   representative size in `tests/catalog/test_catalog.py`.

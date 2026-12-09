@@ -721,6 +721,10 @@ class MainWindow(QMainWindow):
         self.act_maker_settings = QAction(action_icon("manufacturers"), "Manufacturers…", self,
                                           triggered=lambda: self.show_maker_settings(None))
         settings_menu.addAction(self.act_maker_settings)
+        self.act_skill_settings = QAction(action_icon("skills"), "Skills…", self, triggered=self.show_skill_settings)
+        self.act_skill_settings.setToolTip("Your own skills for Gusset's agent, in every project, and Gusset's "
+                                           "built-in ones")
+        settings_menu.addAction(self.act_skill_settings)
         from .stock import StockRefresher
 
         self.stock = StockRefresher(self, service_getter=lambda: self.controller.service)
@@ -2109,8 +2113,8 @@ class MainWindow(QMainWindow):
         for sess in self.task_sessions.values():
             sess.model, sess.effort = model, effort
         spare = self._spare
-        if spare is not None and (spare.model, spare.effort) != (model, effort):
-            self._drop_spare()
+        if spare is not None and ((spare.model, spare.effort) != (model, effort) or spare.stale_skills):
+            self._drop_spare()  # (or it loaded the user's skills before they changed)
         if not self.session.busy and self.session.started and not self.session.ready:
             self.session.shutdown()  # an idle main agent started with the old options
         QTimer.singleShot(0, self._prewarm_agents)
@@ -3159,6 +3163,14 @@ class MainWindow(QMainWindow):
         dialog.exec()
         self.makers_refresh()
 
+    def show_skill_settings(self) -> None:
+        from .skills_dialog import SkillSettingsDialog
+
+        dialog = SkillSettingsDialog(self)
+        self.skill_settings_dialog = dialog
+        dialog.exec()
+        self._apply_turn_options()  # a skill removed: agents load the rest from their next message
+
     def show_vendor_settings(self, vendor: str | None = None) -> None:
         from .vendor_settings import VendorSettingsDialog
 
@@ -3857,6 +3869,8 @@ class MainWindow(QMainWindow):
             self._sync_variant_cards()
         if kind == "applied" and task.get("revisions") and task["revisions"][-1].get("makers"):
             self.makers_refresh()  # a maker the user approved: compare again with it
+        if kind == "applied" and task.get("revisions") and task["revisions"][-1].get("skills"):
+            self._apply_turn_options()  # the user's skills changed: agents load them from their next message
         self._refresh_tasks(select=task["id"])
         self._update_task_banner()
         if self.scratch is not None and self.scratch["owner"] == task["id"]:
@@ -3867,7 +3881,10 @@ class MainWindow(QMainWindow):
         msg = {"opened": f"{task['id']}: staging the agent's changes in a copy of the project",
                "proposed": f"{task['id']} is ready for your review",
                "applied": (f"Applied {task['id']} as one step (Ctrl+Z undoes it)" if task.get("step") or not
-                           (task.get("revisions") or [{}])[-1].get("makers") else
+                           ((task.get("revisions") or [{}])[-1].get("makers")
+                            or (task.get("revisions") or [{}])[-1].get("skills")) else
+                           f"Applied {task['id']}: your skills changed (Settings → Skills)" if
+                           (task.get("revisions") or [{}])[-1].get("skills") else
                            f"Applied {task['id']}: the manufacturer is saved for you (Settings → Manufacturers "
                            "removes it)"),
                "rejected": f"Rejected {task['id']}: the project did not change"}.get(kind)

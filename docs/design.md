@@ -1926,7 +1926,22 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   the agent to plan one task, stage and check (`regen`, `dfm`, `check_assembly`), propose once with one
   concrete note per change, reply in a few scratchpad-style lines, and revise the same task on
   requested changes using the marks' faces. The system prompt tells the agent to use only Gusset's
-  skills.
+  skills and the user's own (below), and that Gusset's win.
+- **The user's skills (2026-12-09, `skills.py`).** The user can have the agent add, change or remove their own
+  skills: how they like things done, in every project ("chamfer outside edges 0.5 mm", "my shop's fasteners").
+  Each is `<config>/skills/<name>/SKILL.md` (Claude Code's format; Gusset writes the frontmatter), the user's and
+  not a project's, loaded as the plugin `user` (`user:<name>`). Decided with Faraz (the Scratchpad "Gusset-wide
+  skills — mockup"): the agent's change is a task like an added maker (`skill_save(name, description, body)`,
+  `skill_remove(name)` stage it in the sandbox's `.gusset/skills.json`; the card shows the instructions in full,
+  or a change's lines out and in; only Approve writes the folder, with no history step), the namespace is `user:`,
+  and there is no editor: Settings → Skills… lists the user's skills above Gusset's (read-only), shows each one's
+  text, opens the folder and removes one. **Built-in skills take precedence:** `skill_save` refuses a built-in's
+  name; a folder with one (made by hand, or a built-in added later) is not loaded and Settings → Skills shows it in
+  the warning colour with the reason; the prompts tell the agent that Gusset's skills win where the user's
+  disagree. `skills(name=None)` is a read tool (the dispatcher's too). The command line is near Windows' limit,
+  so the CLI still gets one `--plugin-dir`: Gusset's plugin, or with user skills a folder of both plugins in
+  Gusset's cache folder named by its contents' hash (`agent_plugin_dir`), so a running agent's copy never
+  changes; agents started after an approval load the new skill. Without the app the tools write at once.
 - Without the app (the standalone MCP server) there are no tasks: each change is applied directly as
   one undoable step.
 - **Part versions** (`versions.py`). After a build gives a part a source or a shape it has not had, the

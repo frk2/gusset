@@ -49,9 +49,14 @@ def words(ref: dict[str, Any]) -> str:
     return label(ref["name"], ref.get("at"))
 
 
-def movable(ref: dict[str, Any]) -> bool:
-    """The assembly's own reference: the solver moves it (a primary plane, the Origin and a part's datum stay)."""
-    return ref.get("topology") == "reference" and ref.get("name") not in BUILTIN
+def movable(ref: dict[str, Any], moving: dict[str, int] | None = None) -> bool:
+    """Whether the solver moves it: the assembly's own reference (a primary plane and the Origin stay), or a datum,
+    face, edge or vertex of a component that has freedom left (``moving``: the kernel's ``annotations["moving"]``,
+    each such component's DOF left; decided with Faraz on 2026-12-08, Scratchpad mockup "Constraints move
+    components"). The grounded component, a fixed one and one its joints and constraints hold stay."""
+    if ref.get("topology") == "reference":
+        return ref.get("name") not in BUILTIN
+    return bool(ref.get("component")) and bool((moving or {}).get(ref["component"]))
 
 
 MIRRORS = ("plane", "axis", "line")  # what two can be symmetric about
@@ -122,7 +127,7 @@ def offer(core, refs: list[dict[str, Any]], annotations: dict[str, Any]) -> dict
     tol = tolerances()
     a, b = (element(t) for t in targets)
     out["offer"] = pair_offer(a, b, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"],
-                              any(movable(r) for r in refs))
+                              any(movable(r, annotations.get("moving")) for r in refs))
     if all(r.get("topology") == "reference" and r.get("name") in BUILTIN for r in refs):
         out["offer"]["dimensions"] = []  # the Origin and the primary planes: nothing between them changes
     pair = set(names)
@@ -142,7 +147,7 @@ def _triple(refs: list[dict[str, Any]], targets: list[dict[str, Any]], annotatio
     order = [j for j in range(3) if j != i] + [i]
     refs, targets, els = [refs[j] for j in order], [targets[j] for j in order], [els[j] for j in order]
     names = [words(r) for r in refs]
-    sym = symmetric_offer(*els, any(movable(r) for r in refs))
+    sym = symmetric_offer(*els, any(movable(r, annotations.get("moving")) for r in refs))
     out: dict[str, Any] = {"names": names, "targets": targets, "refs": [ref_of(t) for t in targets], "existing": {},
                            "offer": {"constraints": [sym] if sym else [], "dimensions": []}, "ordered": refs}
     for c in annotations.get("constraints") or []:

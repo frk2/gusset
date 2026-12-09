@@ -215,9 +215,10 @@ def next_name(prefix: str, used: set[str]) -> str:
     return f"{prefix}_{n}"
 
 
-def offer(picks: list[dict[str, Any]], tol: dict[str, float]) -> dict[str, Any]:
+def offer(picks: list[dict[str, Any]], tol: dict[str, float], moving: dict[str, int] | None = None) -> dict[str, Any]:
     """What the bar offers for the picks: one round pick its diameter; two picks a distance or an angle and the
-    constraints that hold between them now (``assembly.measure.what_fits``)."""
+    constraints that hold between them now (``assembly.measure.what_fits``); every constraint of the pair when the
+    solver can move one of them (``constrain.movable``; ``moving``: the components with freedom left)."""
     if len(picks) == 1:
         r = picks[0].get("radius")
         if r:
@@ -227,10 +228,10 @@ def offer(picks: list[dict[str, Any]], tol: dict[str, float]) -> dict[str, Any]:
         return {}
     a, b = element(picks[0]), element(picks[1])
     out = what_fits(a, b, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"])
-    from ..assembly.references import BUILTIN
+    from .constrain import movable
 
-    if any(p["topology"] == "reference" and p["name"] not in BUILTIN for p in picks):
-        # a reference the solver moves: every constraint of the pair, as the selection bar offers them
+    if any(movable(p, moving) for p in picks):
+        # a reference or component the solver moves: every constraint of the pair, as the selection bar offers them
         out["options"] = pair_offer(a, b, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"],
                                     True)["constraints"]
     if symmetric_pair(a, b):  # Symmetric…: a third pick, the plane, axis or line they mirror about

@@ -245,6 +245,13 @@ geometry that sets it so it holds again, or ask the user. Never make a driving d
 or remove it to get past the check unless the user asked. A dimension that cannot be measured any more (its face or
 edge is gone) is an error too: point it at the same feature in the new geometry (`add_dimension` under the same name).
 
+**Constraints move components.** A driving dimension or constraint on a component that has freedom left moves it:
+a floating component (no joint to the grounded one) in all six, a jointed one through the free values of the joints
+above it; the grounded and fixed ones never move. assembly.py keeps where it starts (`at=`, a joint's `angle=`): do not
+copy the solved pose into it. To place a floating part against the layout, a constraint to a reference or a primary
+plane is enough. One its joints cannot reach is reported `unreached` (an `assembly.constraint` error): change the parts
+or joints so it holds, as for a broken driving dimension.
+
 **A request that conflicts with a driving dimension: ask first.** Before you stage anything, look at the driving
 dimensions (`list_assembly()`). When the request would change what one of them holds ("make it 10 mm wider" while
 `arm_width` drives the width at 362.4), and the request does not name that dimension or come from its Edit value

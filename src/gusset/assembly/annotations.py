@@ -200,15 +200,25 @@ def _simple(ref: Ref, fr: dict[str, Any]):
 
 
 def _residual(kind: str, refs: tuple[Any, ...], fixed: dict[int, Any], asm: Assembly, target: float | None,
-              tol: dict[str, float], constraint: bool):
+              tol: dict[str, float], constraint: bool, moving: dict[int, tuple[str, Any]] | None = None):
     """The equation's residuals at the references' frames: what measure_dimension or check_constraint would find,
-    less the target (mm or degrees)."""
+    less the target (mm or degrees). ``moving``: the refs on a component that moves, each as its instance and the
+    element in the component's own coordinates (placed by the frames' ``layout.PLACEMENTS``)."""
+    from .layout import PLACEMENTS
+
+    moving = moving or {}
 
     def els(frames):
         out = []
         for i, r in enumerate(refs):
             name = _floating(r, asm)
-            out.append(_simple(r, frames[name]) if name else fixed[i])
+            if name:
+                out.append(_simple(r, frames[name]))
+            elif i in moving:
+                inst, local = moving[i]
+                out.append(_placed(local, frames[PLACEMENTS][inst]))
+            else:
+                out.append(fixed[i])
         return out
 
     def residual(frames):
@@ -277,11 +287,42 @@ def _foot(p, line) -> list[float]:
     return _add(line.p, _mul(line.d, _dot(_sub(p, line.p), line.d)))
 
 
+def _local(el: Element, trsf) -> Any:
+    """An element in its component's own coordinates (``_placed`` puts it back at a placement)."""
+    from .measure import Simple
+
+    inv = trsf.Inverted()
+
+    def pt(p):
+        q = gp_Pnt(*p).Transformed(inv)
+        return [q.X(), q.Y(), q.Z()]
+
+    d = gp_Dir(*el.d).Transformed(inv)
+    ends = [pt(e) for e in el.ends] if getattr(el, "ends", None) else None
+    return Simple(el.kind, pt(el.p), [d.X(), d.Y(), d.Z()], el.label, ends)
+
+
+def _placed(local: Any, trsf) -> Any:
+    from .measure import Simple
+
+    def pt(p):
+        q = gp_Pnt(*p).Transformed(trsf)
+        return [q.X(), q.Y(), q.Z()]
+
+    d = gp_Dir(*local.d).Transformed(trsf)
+    ends = [pt(e) for e in local.ends] if local.ends else None
+    return Simple(local.kind, pt(local.p), [d.X(), d.Y(), d.Z()], local.label, ends)
+
+
 def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[str, Any],
-                     tol: dict[str, float]) -> dict[str, Any]:
-    """Move the references so the driving dimensions and constraints on them hold (``refsolve``); keeps their
-    frames on ``asm.solved_references`` for everything measured after. Returns, per reference, its free and total
-    degrees of freedom, and the equations that conflict or cannot be measured."""
+                     tol: dict[str, float], layout: Any = None) -> dict[str, Any]:
+    """Move the references, and with ``layout`` (``layout.Layout``) the components within their freedom, so the
+    driving dimensions and constraints on them hold (``refsolve``); keeps the references' frames on
+    ``asm.solved_references`` for everything measured after. Returns, per reference, its free and total degrees of
+    freedom, and the equations that conflict or cannot be measured; with ``layout``, also ``placements`` (every
+    instance's, where the solver put it), ``joint_values`` and ``component_free`` (what each floating component's
+    pose and each joint has left)."""
+    from .layout import PLACEMENTS, words
     from .references import place, start
     from .refsolve import Equation, Unknown, solve
 
@@ -289,30 +330,53 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
     items: list[tuple[int, str, Any]] = [(d.line or 0, "dimension", d) for d in asm.dimensions.values()]
     items += [(c.line or 0, "constraint", c) for c in asm.constraints.values()]
     equations = []
+    movers: set[str] = set()
     for _line, what, item in sorted(items, key=lambda t: t[0]):
         refs = tuple(item.refs)
         if item.error or (what == "dimension" and (item.value is None or item.kind in ("diameter", "radius"))):
             continue
-        names = tuple(sorted({n for n in (_floating(r, asm) for r in refs) if n}))
-        if not names:
-            continue
+        names = {n for n in (_floating(r, asm) for r in refs) if n}
+        moving: dict[int, tuple[str, Any]] = {}
         try:
-            fixed = {i: element(r, sources, asm, placements) for i, r in enumerate(refs) if not _floating(r, asm)}
+            fixed = {}
+            for i, r in enumerate(refs):
+                if _floating(r, asm):
+                    continue
+                el = element(r, sources, asm, placements)
+                inst = r.instance if isinstance(r, Ref) and r.kind != "reference" else ""
+                ways = layout.movers(inst) if layout is not None and inst else []
+                if ways:
+                    moving[i] = (inst, _local(el, placements[inst]))
+                    names.update(ways)
+                else:
+                    fixed[i] = el
         except _Fail:
             continue  # measured as an error after
-        equations.append(Equation(f"{what}:{item.name}", names, _residual(
-            item.kind, refs, fixed, asm, item.value if what == "dimension" else None, tol, what == "constraint")))
+        if not names:
+            continue
+        movers.update(n for n in names if n[:1] in "@~")
+        equations.append(Equation(f"{what}:{item.name}", tuple(sorted(names)), _residual(
+            item.kind, refs, fixed, asm, item.value if what == "dimension" else None, tol, what == "constraint",
+            moving)))
+    if layout is not None:
+        unknowns += layout.unknowns(movers)
     groups = {g[0]: g for g in chains(asm).values()}
-    result = solve(unknowns, equations, groups)
-    asm.solved_references = result.frames
+    result = solve(unknowns, equations, groups, derive=layout.derive if layout is not None and movers else None)
+    asm.solved_references = {k: v for k, v in result.frames.items() if k in asm.references}
     drives: dict[str, list[str]] = {}
     for eq in equations:
         if eq.key in result.held:
             for n in eq.names:
                 drives.setdefault(n, []).append(eq.key.split(":", 1)[1])
-    return {"free": result.free, "values": result.values, "conflicts": result.conflicts, "errors": result.errors,
-            "drives": drives, "equations": {eq.key: list(eq.names) for eq in equations},
-            "chain_free": result.group_free}
+    out = {"free": result.free, "values": result.values, "conflicts": result.conflicts, "errors": result.errors,
+           "drives": drives, "equations": {eq.key: [words(n) for n in eq.names] for eq in equations},
+           "chain_free": result.group_free}
+    if layout is not None:
+        out["placements"] = result.derived.get(PLACEMENTS) or dict(placements)
+        out["joint_values"] = {n[1:]: {k: round(float(v), 9) + 0.0 for k, v in result.frames[n].items()}
+                               for n in movers if n.startswith("~")}
+        out["component_free"] = {n: result.free.get(n, 0) for n in movers}
+    return out
 
 
 def references(asm: Assembly, solved: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -508,11 +572,13 @@ def _off_text(off: dict[str, float]) -> str:
     return " and ".join(bits)
 
 
-def measure(asm: Assembly, sources: dict[str, Any],
-            placements: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Every datum of a placed component, dimension and constraint, and the ``assembly.constraint`` findings."""
+def measure(asm: Assembly, sources: dict[str, Any], placements: dict[str, Any],
+            solved: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Every datum of a placed component, dimension and constraint, and the ``assembly.constraint`` findings.
+    ``solved``: ``solve_references``' result when the kernel already solved (and moved the components)."""
     tol = tolerances()
-    solved = solve_references(asm, sources, placements, tol)
+    if solved is None:
+        solved = solve_references(asm, sources, placements, tol)
     datums = []
     for name in placements:
         inst = asm.instances.get(name)
@@ -530,6 +596,11 @@ def measure(asm: Assembly, sources: dict[str, Any],
             if moves:
                 x["drives"] = moves  # the references it places (Edit value acts directly: no part changes)
             if key in solved["conflicts"] and x["status"] != "error":
+                if not any(m in asm.references for m in moves or []):
+                    # only components could move for it and their joints cannot reach it: a target the model must
+                    # meet (the agent changes the parts or joints), as one between fixed things
+                    x["unreached"] = f"{', '.join(moves or [])} cannot move so it holds"
+                    continue
                 x.update(status="error", error=f"{what} {x['name']!r} over-defines {', '.join(moves or [])}: "
                                                f"{solved['conflicts'][key]}")
     findings: list[dict[str, Any]] = []

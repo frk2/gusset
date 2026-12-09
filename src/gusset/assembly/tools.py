@@ -795,10 +795,11 @@ class AssemblyToolsMixin:
 
     # -------------------------------------------------------- dimensions and constraints
     def add_dimension(self, name: str, a: Any, b: Any = None, kind: str | None = None, value: float | None = None,
-                      tol: float | None = None) -> dict[str, Any]:
+                      tol: float | None = None, direct: bool = False) -> dict[str, Any]:
         """Add (or, under the name of an existing one, replace) a dimension in assembly.py: the distance or angle
         between two refs, or the diameter or radius of one round face or edge. ``value`` makes it a target the
-        design must hold within ``tol``. The viewport draws it; returns what it measures."""
+        design must hold within ``tol``. The viewport draws it; returns what it measures. ``direct``: the user's own
+        add (no agent), refused too when the components it would move cannot move so it holds."""
         with self._lock:
             refs = [self._ref(a, what="ref a")] + ([self._ref(b, what="ref b")] if b is not None else [])
             try:
@@ -806,14 +807,15 @@ class AssemblyToolsMixin:
             except src.SourceError as exc:
                 raise self._error(str(exc)) from exc
             text = self._annotation_text(name, line)
-            self._write(text, f"dimension {name}", check=lambda asm: _refused(asm, name, "dimensions"))
+            self._write(text, f"dimension {name}", check=lambda asm: _refused(asm, name, "dimensions", direct))
             return self._annotation_result(name, line, "dimensions")
 
     def add_constraint(self, name: str, kind: str, a: Any, b: Any, tol: float | None = None,
-                       about: Any = None) -> dict[str, Any]:
+                       about: Any = None, direct: bool = False) -> dict[str, Any]:
         """Add (or replace) a constraint in assembly.py: ``a`` and ``b`` parallel, perpendicular, coaxial,
         coincident, midpoint, equal, or symmetric ``about`` a plane, axis or line. The viewport draws its symbol;
-        every solve checks it. Returns whether it holds."""
+        every solve checks it, moving the references and the components with freedom left so it holds. Returns
+        whether it holds. ``direct``: as for add_dimension."""
         with self._lock:
             ra, rb = self._ref(a, what="ref a"), self._ref(b, what="ref b")
             rm = self._ref(about, what="ref about") if about is not None else None
@@ -822,7 +824,7 @@ class AssemblyToolsMixin:
             except src.SourceError as exc:
                 raise self._error(str(exc)) from exc
             text = self._annotation_text(name, line)
-            self._write(text, f"constraint {name}", check=lambda asm: _refused(asm, name, "constraints"))
+            self._write(text, f"constraint {name}", check=lambda asm: _refused(asm, name, "constraints", direct))
             return self._annotation_result(name, line, "constraints")
 
     def set_dimension(self, name: str, value: float | None = None, tol: float | None = None,
@@ -1132,15 +1134,19 @@ def _next_name(prefix: str, used: set[str]) -> str:
     return f"{prefix}_{n}"
 
 
-def _refused(asm: dict[str, Any], name: str, table: str) -> str | None:
+def _refused(asm: dict[str, Any], name: str, table: str, direct: bool = False) -> str | None:
     """A new dimension or constraint that cannot be measured (a ref that is not there, a diameter of something
-    that is not round) is refused; one whose target or relation does not hold yet is kept, with its error."""
+    that is not round) or over-defines a reference is refused; one whose target or relation does not hold yet is
+    kept, with its error. ``direct`` (the user's own add): one the components cannot move to hold is refused too
+    (the agent's is kept: it changes the parts or joints so it holds)."""
     found = next((x for x in (asm.get("annotations") or {}).get(table, []) if x["name"] == name), None)
+    if found and direct and found.get("unreached"):
+        return f"{name} cannot hold: {found['unreached']}"
     return found.get("error") if found and found.get("status") == "error" else None
 
 
 def _brief(x: dict[str, Any]) -> dict[str, Any]:
-    keep = ("name", "kind", "refs", "about", "text", "value", "unit", "target", "tol", "off", "status", "error", "note", "drives")
+    keep = ("name", "kind", "refs", "about", "text", "value", "unit", "target", "tol", "off", "status", "error", "note", "drives", "unreached")
     return {k: x[k] for k in keep if k in x}
 
 

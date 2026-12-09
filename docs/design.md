@@ -22,6 +22,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Selecting design intent | A datum, reference, dimension, constraint or joint is selected like a part: a click on it in the viewport or on its model tree row draws it in the pick colour, selects its row, and puts it in the agent's selection (a chip; `topology` datum, reference, dimension, constraint or joint). Hovering it in the viewport draws it in the hover colour, as a part. Asked for by Faraz on 2026-12-07; see "Datums, dimensions and constraints". |
 | Sketch on a picked plane | With Point, Axis or Line the first click picks a primary plane and locks it: the other primary planes hide (their traces stay, dotted), the view glides square to it (for Axis, to the iso view, so an axis square to the plane shows as a line), and every click after adds on it (Point and Axis one at each click, at once, unnamed; Line its chain), snapped to what crosses the plane, the origin included, and held coincident with it. The three tools share the plane; Esc ends a chain, then leaves the plane (the view glides back), then ends the tool; the bar's plane chip leaves too. Plane picks its plane and hides the others but keeps the 3D view. Requested by Faraz on 2026-12-08 (Scratchpad mockup "Sketch on a picked plane", all four answers A); see "Reference geometry". |
 | Constraining two references | The Origin, the primary planes and a line's ends are selected like references; with one selected, a plain click on another reference, datum, plane or the Origin adds it, and the selection bar offers that pair's CAD constraints (Coincident, On line, Midpoint, Parallel, Perpendicular, Concentric, Collinear, In plane, Equal length) and a distance or angle, added directly and solved. **Symmetric** takes three: two of one kind and the plane, axis or line they mirror about (the pair's ⇋ Symmetric…, then a click on the mirror). Decided with Faraz on 2026-12-07 and 2026-12-08; see "Reference geometry". |
+| Constraints move components | A driving dimension or constraint moves a component within its degrees of freedom, as it moves a reference: a floating component (no joint to the grounded one) in all six, a jointed one only through the free values of the joints between it and the grounded one (what hangs on it moves too); the grounded component and a fixed one never move. Parts follow the layout: a part moves before it turns, and a reference moves only for what no part can take. Direct and live: the constraint is one undoable step, the part glides to where the solver puts it and the status bar says how far, and assembly.py keeps where it starts. A joint its constraints hold has its slider locked. Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constraints move components", all three answers A); see "Constraints move components". |
 | Constraints and dimensions apart | The model tree lists REFERENCES (datums and reference geometry), DIMENSIONS and CONSTRAINTS as three sections. In the viewport a constraint is a badge just beside what it relates, with no leader; one nobody named (`parallel_2`, `constraint_4`) shows its symbol alone. A click on a constraint (its badge or its row) lights the elements it relates. Reference lines are solid, never dotted, whether they float or not. Asked for by Faraz on 2026-12-08. |
 | Hide anything | Every model tree row (each part, joint, datum, reference, dimension and constraint, and the Origin and the three primary planes, now rows at the top of REFERENCES) has an eye: a click hides or shows it in the viewport. A right-click in the viewport hides what is under it: a part (**Hide**, **Isolate**: the other parts hide), a joint's glyph, a datum, reference, dimension or constraint (**Hide** above its menu), the Origin or a primary plane (**Hide** alone); on nothing, **Show all hidden (N)**. **H** hides the selection. A section's eye is its view-bar pill, the big switch (JOINTS: Joint axes; REFERENCES: Reference; DIMENSIONS and CONSTRAINTS: Dimensions; PARTS has none, so its eye hides every part): off, its rows' eyes grey out, each keeping its own state, and those hidden stay hidden when it comes back. Hiding is a view setting, kept in the project's `.gusset/view.json` (no undo step, nothing for the agent). Asked for by Faraz on 2026-12-08 (Scratchpad mockup "Hide anything": Q1 C, Q3 A, Q4 A named Isolate; the pill is the big switch); see "Hiding one thing at a time". |
 | Viewport highlights | A highlighted body (a joint's two components, an assembly check's, a task's or a view's parts) is tinted in the scene's depth, so nearer parts still cover it; a finding's faces and edges draw over everything, since they can sit inside a part or behind another. A click in the scene (a pick or empty space, not the view cube), another row in the tree, or Clear dismisses a highlight; an empty click also deselects the tree, so the same joint can be clicked again. |
@@ -577,7 +578,8 @@ Ctrl+Shift+R, hides datums and all reference geometry; both remembered).
 The user adds dimensions and constraints in the viewport (`app/dimension_tool.py`). Decided with Faraz on
 2026-12-05 (Scratchpad mockup "Manual dimensions and constraints"): adding, removing, renaming and Driving ↔
 Variable act directly, and only a driving dimension's new value goes to the agent; "maintained by model changes"
-means a driving dimension is a locked target (not a solver that moves components).
+means a driving dimension is a locked target. (Since 2026-12-08 the solver also moves a component that has freedom left
+to hold one: "Constraints move components".)
 
 - **The tool.** The main toolbar's **Dimension** (D) turns it on: a tool that adds to
   the model sits with the toolbar's actions, not in the view bar, which only changes what is shown. Turning it on
@@ -708,12 +710,38 @@ solves them on every change.
   can, and what no dimension fixes stays where it started. Equations are added in the file's order; one that cannot
   hold with those before it **over-defines** the reference: it is left out and is an `assembly.constraint` error, and
   a tool call or Add that would write one is refused and undone. The Jacobian's null space gives each reference's
-  remaining degrees of freedom. A variable dimension never drives, and a dimension between parts stays a target the
-  model must keep: the solver only moves references, never a part. OCCT has no 3D constraint solver, and OCP cannot
+  remaining degrees of freedom. A variable dimension never drives. Components with freedom left move too ("Constraints
+  move components" below); a dimension between parts that cannot move stays a target the model must keep. OCCT has no 3D constraint solver, and OCP cannot
   pass Python equations to OCCT's `math_NewtonFunctionSetRoot` (its classes cannot be subclassed from Python), so
   the solver is Gusset's own, in numpy (Q1 of "Floating references").
 - **Maintained.** Every solve re-solves the references, so when a part changes a reference follows it and its
   dimensions keep holding.
+- **Constraints move components** (decided with Faraz on 2026-12-08, Scratchpad mockup "Constraints move
+  components", all three answers A; `assembly/layout.py`). A driving dimension or constraint on a component's face,
+  edge, vertex, frame or datum moves the component within its degrees of freedom, solved with the references:
+  - **Its freedom comes from its joints.** The grounded component and one held by its position (`fixed=True`) never
+    move. A floating component (no joint to the grounded one) moves in all six: three translations and three
+    rotations about its own centre (its bounding box's, where it starts). A component on the joint tree moves only
+    through the free values of the joints between it and the grounded one (a revolute's angle, a linear's position,
+    a cylindrical's two, a ball's three; rigid none), and what hangs on it moves with it.
+  - **Parts follow the layout.** Each unknown has a tier: a component's translations and joint values, then a
+    floating component's rotations, then the references. A step uses a costlier tier only for what the cheaper ones
+    cannot do, so a part moves before it turns, and a reference moves only for what no part can take (a grounded
+    part's face). A reference on a part therefore still follows a grounded part.
+  - **Direct and live.** As a reference keeps `near`, assembly.py keeps where a component starts (`at=`, `rotate=`,
+    a joint's `angle=` or `position=`): every solve starts there and moves it so its dimensions and constraints hold.
+    The user's add (the selection bar, the Dimension bar) is one undoable step with no agent; the component glides to
+    its new place and the status bar says how far it moved and turned (Undo puts it back). The kernel gives each
+    instance `moved` (mm and degrees from where it starts), `free` (the DOF it has left) and `placed_by:
+    "constraints"` for a floating one they hold fully (an info, not the floating warning); `annotations.moving` lists
+    the components with freedom left, which the selection bar treats like references (every constraint offered,
+    added directly). A joint's `held` and `held_by` say what its constraints take: a joint held fully has its
+    slider locked ("held by …") and no motion sweep, and the DOF count drops by what they hold. A solved angle
+    outside a joint's limits is an `assembly.limits` error.
+  - **What cannot reach.** One that only components could move for, and whose joints cannot reach it, is a target
+    (`unreached`, an `assembly.constraint` error until the model holds it): the agent's add keeps it and changes the
+    parts or joints, while the user's own add is refused and undone. One that over-defines a reference is refused as
+    before. The whole-task diff shows a component a constraint moved as moved.
 - **assembly.py.** Under `# reference geometry: points, axes, planes and lines placed from the primary planes`, before
   the dimensions: `ASSEMBLY.point("point_1", "top", near=(40, 10))`, `ASSEMBLY.axis("axis_1", "top", near=(40, 10))`
   (`along="x"` lies in the plane), `ASSEMBLY.plane("plane_1", "front", near=12)` (`about="x"`, `near=(12, 0)`, tilts),

@@ -19,7 +19,8 @@ TASKS = ("test_task_panel_ui.py", "test_tasks_ui.py", "test_task_diff_ui.py", *A
 VENDOR = ("test_vendor_browser.py",)
 SCRATCHPAD = ("test_scratchpad_ui.py",)
 ANNOTATIONS = ("test_annotations_ui.py", "test_dimension_tool_ui.py", "test_reference_tool_ui.py",
-               "test_empty_project_references.py", "test_constrain_pair_ui.py", "test_symmetric_ui.py")
+               "test_empty_project_references.py", "test_constrain_pair_ui.py", "test_symmetric_ui.py",
+               "test_constraints_move_ui.py")
 THREADS = ("test_threads_ui.py",)
 STATUS = ("test_status_ui.py",)
 LINE_CHAIN = ("test_line_chain_ui.py", "test_sketch_plane_ui.py")

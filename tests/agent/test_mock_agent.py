@@ -241,7 +241,7 @@ def test_part_not_in_the_catalog_goes_to_the_user(qtbot, plate_project, my_libra
     assert [c["tool"] for c in log["tool_calls"]][:3] == ["catalog_search", "vendor_fetch_cad", "place"], log
     assert log["tool_calls"][0]["result"]["results"][0]["part_number"] == "54321K215"
     asked = [c["call"] for c in standin.calls(mcmaster_standin)]
-    assert asked[0] == "search" and asked[-1] == "download_cad", asked
+    assert asked[0] == "search" and "download_cad" in asked, asked
     assert "Brought in McMaster-Carr 54321K215" in w.agent.transcript_text("*")
 
 

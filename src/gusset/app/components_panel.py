@@ -1095,7 +1095,7 @@ class AgenticRun(QObject):
     background thread; its signals reach the panel on the UI thread."""
 
     progress = Signal(str, str)  # catalog id, what it is doing
-    finished = Signal(str, dict)  # catalog id, the result
+    finished = Signal(str, object)  # catalog id, the result (a dict; object keeps its order: a QVariantMap sorts)
     failed = Signal(str, str)  # catalog id, why
 
     def __init__(self, cat, query: str, parent: QObject | None = None, family: str | None = None):

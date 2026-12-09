@@ -83,9 +83,31 @@ VIEWS = {
 }
 
 
-def sketch_view(kind: str | None, plane: str) -> str:
-    """The view a tool takes of its locked primary plane: Point and Line see it square-on, to draw on it; Axis sees
-    it in the iso view, so an axis square to the plane shows as a line, not a dot (requested by Faraz on 2026-12-08)."""
+def sketch_view(kind: str | None, plane) -> Any:
+    """The view a tool takes of its locked plane (a primary plane's name, or a sketch plane, ``references.basis``):
+    Point and Line see it square-on, to draw on it; Axis sees it in the iso view, so an axis square to the plane shows
+    as a line, not a dot (requested by Faraz on 2026-12-08). Any other plane (a part's face, a datum, a reference
+    plane) is seen from its own side, as ``("eye", eye, up)``: square-on against its normal with its ``v`` up; for
+    Axis tilted 45° from its normal toward the iso view, world Z up, so a face that looks away from the iso view is
+    still seen from the front."""
+    if isinstance(plane, dict):
+        key = plane.get("key")
+        if key in VIEWS and key in ("top", "front", "right"):
+            return "iso" if kind == "axis" else key
+        n, v = list(plane["n"]), list(plane["v"])
+        if kind != "axis":
+            return ("eye", tuple(n), tuple(v))
+        iso = [1.0, -1.0, 1.0]
+        along = sum(iso[i] * n[i] for i in range(3))
+        side = [iso[i] - along * n[i] for i in range(3)]
+        size = math.sqrt(sum(c * c for c in side))
+        side = [c / size for c in side] if size > 1e-9 else list(plane["u"])
+        eye = [n[i] + side[i] for i in range(3)]
+        up = [0.0, 0.0, 1.0]
+        norm = math.sqrt(sum(c * c for c in eye))
+        if abs(eye[2]) / norm > 0.999:
+            up = [0.0, 1.0, 0.0]
+        return ("eye", tuple(round(c / norm, 9) for c in eye), tuple(up))
     return "iso" if kind == "axis" else plane
 
 
@@ -1662,8 +1684,8 @@ class ViewerCore:
             self.context.Deactivate(ais)
             if self.diff_spec is not None and not self.context.IsDisplayed(ais):
                 continue  # a diff hides it (the build it shows of it takes its place)
-            if (self.dimension_mode or self.reftool.kind in ("point", "axis", "line")) and not self.items[name].flat:
-                # the Dimension tool snaps on faces and edges, and so do Point, Axis and Line
+            if (self.dimension_mode or self.reftool.kind in ("point", "axis", "plane", "line")) and not self.items[name].flat:
+                # the Dimension tool snaps on faces and edges, and so do Point, Axis and Line; all four pick a face
                 self._style_highlights(name, local=True)
                 self.context.Activate(ais, MODE_FACE, False)
                 self.context.Activate(ais, MODE_EDGE, False)
@@ -1723,8 +1745,14 @@ class ViewerCore:
         if redraw:
             self.redraw()
 
-    def set_view(self, name: str, redraw: bool = True) -> None:
-        self.view.SetProj(VIEWS[name])
+    def set_view(self, name: Any, redraw: bool = True) -> None:
+        """A named view, or ``("eye", eye, up)``: looking from ``eye`` (a direction) toward the model, ``up`` up."""
+        if isinstance(name, tuple):
+            _, eye, up = name
+            self.view.SetProj(*eye)
+            self.view.SetUp(*up)
+        else:
+            self.view.SetProj(VIEWS[name])
         self.fit(redraw)
 
     # ----------------------------------------------------------------- camera
@@ -2084,7 +2112,7 @@ class ViewerCore:
 
     def show_sketch_plane(self) -> None:
         """The primary planes as the tool's locked plane says: only it (the others' traces on it), or all three."""
-        on = self.reftool.plane
+        on = self.reftool.basis
         if self.annotations.primary_only != on:
             self.annotations.primary_only = on
             self._draw_annotations()
@@ -2628,12 +2656,12 @@ class OCCViewerWidget(QWidget):
         core = self.ensure_core()
         tool = core.reftool
         locked = tool.plane is not None
-        was = sketch_view(tool.kind, tool.plane) if locked else None
+        was = sketch_view(tool.kind, tool.basis) if locked else None
         core.set_reference_mode(kind, keep_plane=keep_plane)
         if locked and tool.plane is None:
             self.restore_sketch_view()  # the tool ended or changed: the view from before its plane was locked
-        elif locked and sketch_view(tool.kind, tool.plane) != was:  # Axis <-> Point or Line on the same plane
-            view = sketch_view(tool.kind, tool.plane)
+        elif locked and sketch_view(tool.kind, tool.basis) != was:  # Axis <-> Point or Line on the same plane
+            view = sketch_view(tool.kind, tool.basis)
             self.glide(lambda c: c.set_view(view, redraw=False))
         self._sync_marks()
         self.selectionChanged.emit([])
@@ -2666,7 +2694,7 @@ class OCCViewerWidget(QWidget):
         core.show_sketch_plane()
         if turn and core.reftool.plane is not None:
             self._sketch_camera = core.camera()
-            view = sketch_view(core.reftool.kind, core.reftool.plane)
+            view = sketch_view(core.reftool.kind, core.reftool.basis)
             self.glide(lambda c: c.set_view(view, redraw=False))
 
     def leave_plane(self) -> bool:

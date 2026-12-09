@@ -93,7 +93,7 @@ def test_sketch_on_a_picked_plane(qtbot, tmp_path, evidence_dir):
 
     # Point: hovering Top lights it; the click picks it, Front and Right hide (dotted traces stay), the view turns
     w.reference_actions["point"].trigger()
-    assert "pick a primary plane" in bar.label.text() and not bar.plane_chip.isVisible()
+    assert "pick a plane, Top, Front or Right" in bar.label.text() and not bar.plane_chip.isVisible()
     w.viewer.hover_at(*_px(w, (0.5 * h, 0.7 * h, 0)))
     assert tool.hover == "top" and "hover:top" in tool.drawn
     _shot(qtbot, w, out / "point-1-pick-top.png")
@@ -255,7 +255,7 @@ def test_axis_sees_its_plane_in_iso(qtbot, tmp_path, evidence_dir):
     before = _looks_along(w)
     out = evidence_dir / "axis-iso"
     w.reference_actions["axis"].trigger()
-    assert "pick a primary plane" in bar.label.text() and "seen in iso" in bar.label.text()
+    assert "pick a plane, Top, Front or Right" in bar.label.text() and "seen in iso" in bar.label.text()
     # (where the click picks the plane in the view before, where it adds the axis, where the next one previews)
     for n, (on, pick, at, nxt) in enumerate((("top", (0.5 * h, 0.7 * h, 0), (-25, -25, 0), (-25, 25, 0)),
                                              ("front", (-0.5 * h, 0, 0.6 * h), (20, 0, 25), (-20, 0, -25)),

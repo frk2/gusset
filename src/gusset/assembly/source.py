@@ -300,8 +300,9 @@ def rename(source: str, name: str, new_name: str) -> str:
         raise SourceError(f"assembly.py has no dimension, constraint or reference point, axis or plane named {name!r}")
     starts = _offsets(source)
     args = [s.call.args[0]]
-    if s.kind == "reference":
-        args += [node.args[0] for t in statements(source) if t.kind == "annotation" for node in ast.walk(t.call)
+    if s.kind == "reference":  # its dimensions and constraints, and the references placed on it (a plane)
+        args += [node.args[0] for t in statements(source) if t.kind in ("annotation", "reference")
+                 for node in ast.walk(t.call)
                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "reference"
                  and node.args and _const(node.args[0]) == name]
     spans = [(_abs(starts, a.lineno, a.col_offset, source), _abs(starts, a.end_lineno, a.end_col_offset, source))
@@ -497,18 +498,22 @@ def constraint_code(name: str, kind: str, a: dict[str, Any], b: dict[str, Any], 
     return f"{VAR}.constrain({', '.join(args)})"
 
 
-def reference_code(name: str, kind: str, on: str, near: Any = None, along: str | None = None,
+def reference_code(name: str, kind: str, on: Any, near: Any = None, along: str | None = None,
                    about: str | None = None) -> str:
     """``ASSEMBLY.point("point_1", "top", near=(40, 10))``, ``ASSEMBLY.axis("axis_1", "top", near=(40, 10))``,
     ``ASSEMBLY.plane("plane_1", "front", near=12)``, ``ASSEMBLY.line("line_1", "top", near=((0, 0), (60, 20)))``:
-    where it starts, and ``along`` or ``about`` where not the default. Never a fixed placement: it floats."""
+    where it starts, and ``along`` or ``about`` where not the default. Never a fixed placement: it floats. ``on`` a
+    part's face, datum or a reference plane (a ref dict) is written as one: ``face("bracket", 7, ...)``,
+    ``reference("plane_1")``."""
     from .references import GeometryError, check
 
     try:
         a = check(kind, on, near, along, about)
     except GeometryError as exc:
         raise SourceError(str(exc)) from exc
-    args = [q(name), q(a["on"])]
+    if a["on"] is None:  # an axis made from geometry: on no plane, its point and direction
+        return f'{VAR}.axis({q(name)}, near=({vec(a["near"][0])}, {vec(a["near"][1])}))'
+    args = [q(name), q(a["on"]) if isinstance(a["on"], str) else ref_code(a["on"])]
     if kind == "axis" and a["along"] != "normal":
         args.append(f"along={q(a['along'])}")
     if kind == "plane" and a["about"] is not None:

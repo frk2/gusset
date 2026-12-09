@@ -299,7 +299,9 @@ class Annotations:
         self.primary_planes = False  # the primary planes: the app's viewport draws them, render_view does not
         self.hidden: set[str] = set()  # what the user hid one at a time (their keys, ``app/visibility.py``)
         self.primary_half = 0.0  # a primary plane's half size as drawn (the tools pick within the same squares)
-        self.primary_only: str | None = None  # the Point, Axis, Plane or Line tool's locked plane: the others hide
+        # the Point, Axis, Plane or Line tool's locked plane (a primary plane's name, or its sketch plane, a basis): the
+        # other primary planes hide, leaving their traces on it
+        self.primary_only: Any = None
         self.items: dict[str, Any] = {}
         self.data: dict[str, Any] = {}
         self.datum_ais: list[tuple[str, Any]] = []  # (instance, presentation): moved with their instance
@@ -828,12 +830,19 @@ class Annotations:
         """Where a badge goes from a point that both its refs share (a coincident): up and to the side in the locked
         sketch plane, seen square-on; otherwise along (1, 1, 1), which no primary view looks straight down, so the
         badge never sits over the point's dot."""
-        from ..assembly.references import AXES, PRIMARY
-
-        if self.primary_only in PRIMARY:
-            p = PRIMARY[self.primary_only]
-            return _unit(_add(AXES[p["u"]], AXES[p["v"]]))
+        locked = self._locked()
+        if locked is not None:
+            return _unit(_add(locked["u"], locked["v"]))
         return _unit([1.0, 1.0, 1.0])
+
+    def _locked(self) -> dict[str, Any] | None:
+        """The tool's locked sketch plane as a basis, or None."""
+        from ..assembly.references import PRIMARY, primary_basis
+
+        po = self.primary_only
+        if isinstance(po, dict):
+            return po
+        return primary_basis(po) if po in PRIMARY else None
 
     def _targets(self, c: dict[str, Any], anchors: list[list[float]], color) -> None:
         """A selected constraint's elements on its parts, in its colour (its references and datums are lit as
@@ -959,6 +968,21 @@ class Annotations:
         names = r.get("chain") or [name]
         return [x for n in names for x in refs if x.get("name") == n]
 
+    def plane_center(self, fr: dict[str, Any]) -> list[float]:
+        """Where a reference plane's square is centred: its origin (the world origin's foot on it), or for a plane on a
+        part's face, a datum or another reference plane (not Top, Front or Right), the model's middle moved onto it,
+        so it shows over the part it was drawn from."""
+        o = _vec(fr["origin"])
+        if fr.get("on") is None or isinstance(fr.get("on"), str):
+            return o
+        box = self._boxes(self.items)
+        if box.IsVoid():
+            return o
+        lo, hi = box.CornerMin(), box.CornerMax()
+        c = [(lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, (lo.Z() + hi.Z()) / 2]
+        z = _unit(_vec(fr["z"]))
+        return _sub(c, _mul(z, _dot(_sub(c, o), z)))
+
     def reference_edges(self, fr: dict[str, Any], size: float) -> tuple[list[Any], Any, list[float]]:
         """How a reference is drawn: its edges, their line style and where its tag goes (world). An axis runs across
         the model's extent along it, a plane is a square the size of a primary plane, a line its segment; a point has
@@ -977,6 +1001,7 @@ class Annotations:
             return [_segment(a, b)], Aspect_TOL_DOTDASH, b
         if kind == "plane":
             h = self.primary_size(size)
+            o = self.plane_center(fr)
             pts = [_add(o, _add(_mul(x, sx * h), _mul(y, sy * h))) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
             poly = BRepBuilderAPI_MakePolygon()
             for p in pts:
@@ -1044,10 +1069,11 @@ class Annotations:
 
         from ..assembly.references import AXES, PRIMARY
 
+        locked = self._locked()
         for on, p in PRIMARY.items():
             if f"reference:{on}" in self.hidden:
                 continue  # the user hid it: no plane, and no trace on a locked one either
-            if self.primary_only in PRIMARY and on != self.primary_only:
+            if locked is not None and on != locked["key"]:
                 self._trace(on, h)  # hidden while a tool's plane is locked: only its trace on that plane
                 continue
             self._key = f"reference:{on}"
@@ -1091,12 +1117,27 @@ class Annotations:
     def _trace(self, on: str, h: float) -> None:
         """A primary plane hidden while another is locked (a tool's sketch plane): the line where it cuts the
         locked one, dotted and dim across the locked square, its name at the end. The tools snap to it."""
-        from ..assembly.references import AXES, PRIMARY
+        from ..assembly.references import PRIMARY
 
-        locked = PRIMARY[self.primary_only]
-        common = next(a for a in (locked["u"], locked["v"]) if a in (PRIMARY[on]["u"], PRIMARY[on]["v"]))
-        d = AXES[common]
-        a, b = _mul(d, -1.25 * h), _mul(d, 1.25 * h)
+        locked = self._locked()
+        n, m = locked["n"], PRIMARY[on]["n"]
+        if _len(_cross(n, m)) < 1e-9:
+            return  # parallel to the locked plane (a face parallel to it): no trace
+        d = _unit(_cross(n, m))
+        if locked["key"] in PRIMARY:  # both through the origin: across the locked square
+            mid, reach = [0.0, 0.0, 0.0], 1.25 * h
+        else:  # a point on both, beside the locked face's centre, across the face
+            c = locked.get("center") or locked["origin"]
+            w = _unit(_cross(d, n))
+            wm = _dot(w, m)
+            if abs(wm) < 1e-12:
+                return
+            base = _add(c, _mul(w, -_dot(c, m) / wm))
+            mid = _add(base, _mul(d, _dot(_sub(c, base), d)))
+            reach = 1.25 * max(h, float(locked.get("half") or 0.0))
+        if d[0] + d[1] + d[2] < 0:
+            d = _mul(d, -1.0)
+        a, b = _add(mid, _mul(d, -reach)), _add(mid, _mul(d, reach))
         self._lines([_segment(a, b)], COLORS["primary_text"], 1.0, Aspect_TOL_DOT)
         self._label(PRIMARY[on]["label"], _add(b, _mul(d, 0.04 * h)), COLORS["primary_text"],
                     max(10.0, 11.0 * self.scale))

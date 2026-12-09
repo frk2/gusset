@@ -28,11 +28,14 @@ ITERATIONS = 60
 
 @dataclass
 class Unknown:
-    """A reference's free values: ``x0`` where it starts; ``place(x)`` its world frame at ``x``."""
+    """A reference's free values: ``x0`` where it starts; ``place(x)`` its world frame at ``x``. One placed on another
+    (a point on a reference plane) names it ``host``, listed before it, and is placed ``place(x, host_frame)``: it moves
+    with its plane."""
 
     name: str
     x0: list[float]
-    place: Callable[[list[float]], dict[str, Any]]
+    place: Callable[..., dict[str, Any]]
+    host: str | None = None
 
 
 @dataclass
@@ -67,7 +70,11 @@ class _System:
         self.size = i
 
     def frames(self, x: np.ndarray) -> dict[str, dict[str, Any]]:
-        return {u.name: u.place(list(x[self.slices[u.name]])) for u in self.unknowns}
+        out: dict[str, dict[str, Any]] = {}
+        for u in self.unknowns:
+            vals = list(x[self.slices[u.name]])
+            out[u.name] = u.place(vals, out[u.host]) if u.host is not None else u.place(vals)
+        return out
 
     def residuals(self, x: np.ndarray, equations: list[Equation]) -> np.ndarray:
         frames = self.frames(x)

@@ -355,12 +355,16 @@ def constraint_options(a, b) -> list[dict]:
 
 
 
-def pair_offer(a, b, parallel_deg: float, tol_mm: float, tol_deg: float, movable: bool) -> dict:
-    """What the selection bar offers for two selected references (or a reference and a datum, a primary plane or
-    the Origin): ``constraints``, each with whether it ``holds`` now, and ``dimensions`` (a distance where there is
-    one, an angle between two directions), each with its value now. ``movable``: one of them is the assembly's own
-    reference, which the solver moves, so every constraint of the pair is offered; between two fixed things (the
-    Origin, the primary planes, parts' datums) only the ones that hold now (a target the parts must keep)."""
+def pair_offer(a, b, parallel_deg: float, tol_mm: float, tol_deg: float, movable: bool,
+               changeable: bool = True) -> dict:
+    """What the selection bar offers for two selected things (references, datums, a primary plane, the Origin, a
+    part's face, edge or vertex): ``constraints``, each with whether it ``holds`` now, and ``dimensions`` (a distance
+    where there is one, an angle between two directions), each with its value now. ``movable``: one of them is the
+    assembly's own reference, which the solver moves, so every constraint adds directly. Between two fixed things
+    (parts' faces, edges, vertices and datums) every constraint of the pair is offered too (decided with Faraz on
+    2026-12-08, Scratchpad mockup "Constrain any two", Q1 A): one that holds now adds directly (a target the parts
+    must keep), one that does not is ``agent`` (the agent changes the model so it holds, in a task). ``changeable``
+    False (the Origin and the primary planes alone: nothing can change them) offers only what holds now."""
     options = []
     for opt in constraint_options(a, b):
         try:
@@ -368,8 +372,8 @@ def pair_offer(a, b, parallel_deg: float, tol_mm: float, tol_deg: float, movable
         except (MeasureError, ZeroDivisionError):
             continue
         holds = (deg is None or deg <= tol_deg + 1e-9) and (mm is None or mm <= tol_mm + 1e-9)
-        if movable or holds:
-            options.append({**opt, "holds": holds})
+        if movable or holds or changeable:
+            options.append({**opt, "holds": holds, "agent": not (movable or holds)})
     dims = []
     try:
         value, pa, pb, note = distance(a, b, parallel_deg)

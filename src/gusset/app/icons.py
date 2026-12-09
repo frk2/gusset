@@ -36,6 +36,7 @@ _GLYPHS = {
     # the view bar's toggles and the Reference menu's kinds
     "bodies": "M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9",
     "faces": "M3 18l4-12h14l-4 12z M9 15l5-6 M12 16l5-6",
+    "vertices": "M12 14L4 20 M12 14l8 6 M12 14V3 M9.5 14a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
     "edges": "M6 18L18 6 M3.5 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z M15.5 6a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0z",
     "clear": "M6 6l12 12 M18 6L6 18",
     "flat": "M3 7h18v10H3z M12 7v2.5 M12 11v2 M12 14.5V17",

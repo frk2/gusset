@@ -55,7 +55,7 @@ def test_a_click_on_empty_space_clears_a_pick_without_resizing_the_viewport(qtbo
                                                                             monkeypatch):
     """The selection row keeps its height with nothing selected (a hint in the bar's place): showing and hiding it
     resized the OCCT viewport under it, so a click on empty space after a pick moved the model 20 px and drew it
-    three times as the GL window resized (150 ms on llvmpipe). A tool (Dimension) still takes the row's place."""
+    three times as the GL window resized (218 ms on llvmpipe). The Dimension tool keeps the row too, blank."""
     w = open_window(qtbot, plate_project, count=1)
     redraws = []
     draw = ViewerCore.redraw
@@ -64,6 +64,8 @@ def test_a_click_on_empty_space_clears_a_pick_without_resizing_the_viewport(qtbo
     size = w.viewer.size()
     w.viewer.select_body("plate")
     assert w.selection_bar.isVisible() and not w.selection_hint.isVisible()
+    qtbot.wait(300)  # the pick's panels settle (the DFM tab's first part can change its height once)
+    size = w.viewer.size()
     core, scale = w.viewer.core, w.viewer.devicePixelRatioF()
     empty = next(QPoint(int(w.viewer.width() * fx), int(w.viewer.height() * fy))
                  for fx, fy in ((0.5, 0.08), (0.08, 0.5), (0.5, 0.92), (0.3, 0.1))
@@ -77,10 +79,13 @@ def test_a_click_on_empty_space_clears_a_pick_without_resizing_the_viewport(qtbo
     assert w.selection_row.isVisible() and w.selection_hint.isVisible() and not w.selection_bar.isVisible()
     assert resizes.count == 0 and w.viewer.size() == size
     assert redraws == []  # only the click's own frame (OCCT's), none from a resize or a repaint
-    w.act_dimension.setChecked(True)
-    assert not w.selection_row.isVisible()  # the Dimension tool's hint takes over
+    w.act_dimension.setChecked(True)  # the tool's hint is in the viewport's corner: the row stays, blank
+    qtbot.wait(300)
+    assert w.selection_row.isVisible() and not w.selection_hint.isVisible() and not w.selection_bar.isVisible()
     w.act_dimension.setChecked(False)
+    qtbot.wait(300)
     assert w.selection_row.isVisible() and w.selection_hint.isVisible()
+    assert resizes.count == 0 and w.viewer.size() == size
     w.viewer.removeEventFilter(resizes)
 
 

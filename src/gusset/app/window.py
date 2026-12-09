@@ -920,7 +920,7 @@ class MainWindow(QMainWindow):
             if self.act_measure.isChecked():
                 self.act_measure.setChecked(False)
             self.mate_bar.hide()
-            self.selection_row.hide()
+            self.selection_bar.hide()
             self.show_annotations("the Dimension tool")
         self.viewer.set_dimension_mode(on)
         self._show_pick_hint()
@@ -941,7 +941,7 @@ class MainWindow(QMainWindow):
                 self.act_dimension.setChecked(False)
             self.set_reference_tool(None)
             self.mate_bar.hide()
-            self.selection_row.hide()
+            self.selection_bar.hide()
             self.measure_bar.show_hint()
         else:
             self.measure_bar.hide()
@@ -1846,7 +1846,7 @@ class MainWindow(QMainWindow):
             if self.markup_active():
                 self.cancel_markup()
             self.mate_bar.hide()
-            self.selection_row.hide()
+            self.selection_bar.hide()
             if not self.references_button.isChecked():
                 self.references_button.setChecked(True)  # the primary planes are the first pick
             for shown in ("primary", REFERENCE_KIND[kind]):  # and the kind it adds shows as it is added
@@ -2612,15 +2612,16 @@ class MainWindow(QMainWindow):
         self._sync_selection_row()
 
     def _sync_selection_row(self) -> None:
-        """The selection row shows while a project is open and no tool (Dimension, Measure, Point, Axis, Plane, Line)
-        has the viewport: the selection bar, or in its place with nothing selected the hint. It keeps one height
-        either way, so a pick or a click on empty space never resizes the viewport under it."""
+        """The selection row shows while a project is open, at one height: the selection bar, or with nothing selected
+        the hint in its place (blank while a tool, Dimension, Measure, Point, Axis, Plane or Line, has the viewport: the
+        tool's own hint says what to pick). A pick, a click on empty space or a tool turned on never resizes the
+        viewport under it."""
         core = self.viewer.core
         tool = bool(getattr(self, "reference_kind", None)) or (core is not None and core.dimension_mode)
         m = self.selection_row.layout().contentsMargins()
         self.selection_row.setFixedHeight(self.selection_bar.row_height() + m.top() + m.bottom())  # as styled now
-        self.selection_hint.setVisible(self.selection_bar.isHidden())
-        self.selection_row.setVisible(self.controller.service is not None and not tool)
+        self.selection_hint.setVisible(self.selection_bar.isHidden() and not tool)
+        self.selection_row.setVisible(self.controller.service is not None)
 
     def _on_instance_activated(self, name: str) -> None:
         self.end_show_me()

@@ -352,6 +352,9 @@ class MainWindow(QMainWindow):
         # viewport + view bar
         self.viewer = OCCViewerWidget()
         self.controller.viewer = self.viewer
+        from .busy_gear import BusyGear
+
+        self.busy_gear = BusyGear(self.viewer)  # turns in the viewport's corner while the kernel or an agent works
         self.view_bar = self._build_view_bar()
         self.mate_bar = MateBar()
         from .dimension_tool import DimensionBar, MeasureBar
@@ -3381,6 +3384,7 @@ class MainWindow(QMainWindow):
 
     def _on_any_busy(self) -> None:
         busy = self.agents_busy()
+        self.busy_gear.set_agent(busy)
         self.tasks_panel.set_busy(busy)
         self.act_markup.setEnabled(not self.session_for_current().busy)
         self._sync_open_tasks()

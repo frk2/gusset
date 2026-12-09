@@ -160,6 +160,7 @@ scripts/pr_checks.py runs a PR's checks in development mode (lint, focused UI pr
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,
                     the Status tab (status_panel.py: the activity log, what runs now, unseen errors on its tab),
+                    the busy gears in the viewport's corner while the kernel or an agent works (busy_gear.py),
                     theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere, each dark by default or light) and transitions (motion.py), Gusset's own settings (settings.py: `GUSSET_SETTINGS`, a scratch file in tests)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI

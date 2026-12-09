@@ -432,6 +432,14 @@ worker sends its events as JSON lines on the protocol stream beside the response
 client's reader threads add them. Its stderr (native output) gets the same treatment. The tab takes the new rows
 in one batch on a 200 ms timer into a table model, whose view paints only the rows on screen.
 
+The viewport shows the same at a glance (`app/busy_gear.py`). While the kernel runs a request, an orange gear
+turns in the viewport's bottom-right corner, captioned with the request's innermost step in words ("Building
+bracket"); while any agent's turn runs, a smaller blue gear turns, captioned "Agent working" when the kernel is idle.
+With both busy the two gears mesh and turn together. A gear shows after 0.3 s of work, so a quick rebuild never
+flickers, and goes 0.25 s after its side is idle. The gears are drawn by OCCT in its immediate top layer, fixed to
+the view's corner, so each frame redraws only that layer over the last frame of the model; they are never pickable,
+and Gusset's own renders and captures leave them out. Their colours are the theme's `gear` pair.
+
 - **Cosmetics** (`assembly/welds.py` in the kernel, `app/cosmetics.py` in the viewer, `data/welds.toml`).
   The viewer draws things that are not parts. These are only drawn. They are never part of a part's
   B-rep, DFM, mass, interference, BOM or STEP export, and a cosmetic that cannot be built is left out

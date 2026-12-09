@@ -155,3 +155,15 @@ def test_a_face_on_two_parallel_planes_over_defines_them(project, kernel):
     assert _con(asm, "flat")["status"] == "ok"
     c = _con(asm, "c")
     assert c["status"] == "error" and "over-defines" in c["error"] and "unreached" not in c
+
+
+def test_the_users_add_at_a_quarter_turn_holds(project, kernel):
+    """The report's case 1, the user's own add: accepted, the shaft on the axis, the axis where it was."""
+    from gusset.service import ProjectService
+
+    (project / "assembly.py").write_text(HEAD + AXIS + _arm(90), encoding="utf-8")
+    service = ProjectService(project, kernel)
+    service.regen()
+    out = service.add_constraint("coaxial_3", "coaxial", "arm/face/10", "ref:ax", direct=True)
+    assert out["constraint"]["status"] == "ok", out["constraint"]
+    _axis_stays(service.assembly)

@@ -11,7 +11,7 @@ from gusset.app.capture import capture_window
 from gusset.app.settings import app_settings
 from tests.conftest import REPO
 from tests.ui.helpers import open_window
-from tests.ui.test_annotations_ui import _bare_part, _click, _tree_click
+from tests.ui.test_annotations_ui import _bare_part, _click
 
 pytestmark = pytest.mark.gl
 
@@ -19,6 +19,34 @@ SWINGARM = {"datum:swingarm/axle", "datum:swingarm/centre_plane", "datum:swingar
             "constraint:axle_parallel", "constraint:axle_on_axis", "constraint:parallel_1", "constraint:coaxial_1",
             "reference:line_1"}
 AXLE = {"constraint:axle_on_axis", "constraint:coaxial_1", "datum:swingarm/axle"}
+
+
+def _select_row(qtbot, w, row, want: str) -> None:
+    """A real click on a tree row until the selection is ``want`` (an id). ``_tree_click`` waits for the row to be
+    current, which the first row already is when the tree took the focus before the click landed."""
+    from PySide6.QtCore import Qt
+
+    w.tree.scrollToItem(row)
+    for _ in range(3):
+        pos = w.tree.visualItemRect(row).center()
+        qtbot.mouseMove(w.tree.viewport(), pos)
+        qtbot.mouseClick(w.tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        try:
+            qtbot.waitUntil(lambda: [r["id"] for r in w.controller.selection] == [want], timeout=2000)
+            return
+        except Exception:  # noqa: BLE001 - pytest-qt's TimeoutError: the click did not arrive; click again
+            continue
+    raise AssertionError(f"{want} not selected: {[r['id'] for r in w.controller.selection]}")
+
+
+def _lit(qtbot, w, want: set[str]) -> None:
+    """Wait until the tree's related rows and the viewport's lit keys are ``want``; say what they are if not."""
+    ann = w.viewer.core.annotations
+    try:
+        qtbot.waitUntil(lambda: set(w.tree.related_rows()) == want and ann.part_related == want, timeout=5000)
+    except Exception as exc:  # noqa: BLE001 - pytest-qt's TimeoutError: say what is lit instead
+        raise AssertionError(f"tree {sorted(w.tree.related_rows())}, viewport {sorted(ann.part_related)}, want "
+                             f"{sorted(want)}; selection {[r['id'] for r in w.controller.selection]}") from exc
 
 
 def _empty_spot(w):
@@ -65,9 +93,9 @@ def test_a_component_lights_what_relates_to_it(qtbot, tmp_path, evidence_dir):
             return [r["id"] for r in w.controller.selection]
 
         # the swing arm's row: its three datums, the dimension, its four constraints and the line one ties it to
-        _tree_click(qtbot, w, tree.instance_rows["swingarm"])
-        qtbot.waitUntil(lambda: set(tree.related_rows()) == SWINGARM, timeout=5000)
-        assert ann.part_related == SWINGARM
+        tree.setFocus()  # as in a long run: the tree has the focus, its first row (the swing arm's) current
+        _select_row(qtbot, w, tree.instance_rows["swingarm"], "swingarm/body")
+        _lit(qtbot, w, SWINGARM)
         assert selected() == ["swingarm/body"] and core.marks == []  # lit only: not in the agent's selection
         assert "reference:plane_1" not in tree.related and "reference:top" not in tree.related
         # in the viewport each is drawn one step stronger, as under the cursor; the unrelated plane as it was
@@ -79,16 +107,14 @@ def test_a_component_lights_what_relates_to_it(qtbot, tmp_path, evidence_dir):
         capture_window(w, w.viewer, evidence_dir / "related-swingarm.png")
 
         # the axle's row: what ties it to the swing arm, and the swing arm's datum at their other end
-        _tree_click(qtbot, w, tree.instance_rows["axle"])
-        qtbot.waitUntil(lambda: set(tree.related_rows()) == AXLE, timeout=5000)
-        assert ann.part_related == AXLE
+        _select_row(qtbot, w, tree.instance_rows["axle"], "axle/body")
+        _lit(qtbot, w, AXLE)
         capture_window(w, w.viewer, evidence_dir / "related-axle.png")
         tree.scrollToItem(tree.dims_row("constraint:coaxial_1"))
         capture_window(w, w.viewer, evidence_dir / "related-axle-constraints.png")
 
         # a dimension's row: a mark, not a component, so nothing is lit around it
-        _tree_click(qtbot, w, tree.dims_row("dimension:pivot_to_axle"))
-        qtbot.waitUntil(lambda: selected() == ["dimension:pivot_to_axle"], timeout=5000)
+        _select_row(qtbot, w, tree.dims_row("dimension:pivot_to_axle"), "dimension:pivot_to_axle")
         assert tree.related == set() and ann.part_related == set()
 
         # a click on a part in the viewport lights the same as its row; a click on empty space clears it
@@ -99,8 +125,7 @@ def test_a_component_lights_what_relates_to_it(qtbot, tmp_path, evidence_dir):
         part = w.controller.selection[0]["component"]
         assert part in ("swingarm", "axle")
         want = SWINGARM if part == "swingarm" else AXLE
-        qtbot.waitUntil(lambda: set(tree.related_rows()) == want, timeout=5000)
-        assert ann.part_related == want
+        _lit(qtbot, w, want)
         _click(qtbot, w, _empty_spot(w))
         qtbot.waitUntil(lambda: selected() == [], timeout=5000)
         assert tree.related == set() and ann.part_related == set()

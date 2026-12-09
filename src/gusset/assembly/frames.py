@@ -135,6 +135,32 @@ def face_frame(shape, at=None, source: str = "") -> dict[str, Any]:
     return make_frame(center, normal, "plane", source=(source + " (approximate: free-form face)").strip())
 
 
+def flat_face_frame(shape) -> dict[str, Any] | None:
+    """A flat face as a sketch plane (the reference tools' plane, ``references.basis``): its plane frame (z its outward
+    normal, the origin its centre) with ``x`` along its longest straight edge, or None for a face that is not flat."""
+    face = TopoDS.Face(shape)
+    if BRepAdaptor_Surface(face).GetType() != GeomAbs_Plane:
+        return None
+    fr = face_frame(face)
+    best, x = 0.0, None
+    m = indexed_map(face, TopAbs_EDGE)
+    for i in range(1, m.Extent() + 1):
+        c = BRepAdaptor_Curve(TopoDS.Edge(m.FindKey(i)))
+        if c.GetType() != GeomAbs_Line:
+            continue
+        a, b = _v(c.Value(c.FirstParameter())), _v(c.Value(c.LastParameter()))
+        d = [b[k] - a[k] for k in range(3)]
+        length = math.sqrt(_dot(d, d))
+        if length > best + 1e-9:
+            best, x = length, d
+    if x is not None:
+        z = fr["z"]
+        x = [x[k] - z[k] * _dot(x, z) for k in range(3)]
+        if math.sqrt(_dot(x, x)) > 1e-9:
+            fr["x"] = _clean(_norm(x))
+    return fr
+
+
 def _boundary_points(face) -> list[list[float]]:
     pts = []
     m = indexed_map(face, TopAbs_EDGE)

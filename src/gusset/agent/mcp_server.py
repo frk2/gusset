@@ -551,13 +551,17 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("remove_datum", part=part, name=name)
 
     @server.tool(structured_output=True)
-    def add_reference(name: str, kind: str, on: str, near: Any = None, along: str | None = None,
+    def add_reference(name: str, kind: str, on: Any, near: Any = None, along: str | None = None,
                       about: str | None = None, joins: list[Any] | None = None) -> dict[str, Any]:
-        """Add a reference point, axis, plane or line of the assembly (kind), placed on a primary plane (on: "top"
-        XY, "front" XZ, "right" YZ) and left floating: the driving dimensions and constraints on it place it, solved
-        on every change. near is only where it starts: a point or axis [u, v] on the plane (Top: x, y; Front: x, z;
-        Right: y, z); a plane its offset (or [offset, tilt] with about); a line its two ends [[u, v], [u, v]]. An axis
-        is square to the plane (along "normal") or lies in it (along one of its axes); a plane is parallel to it, or
+        """Add a reference point, axis, plane or line of the assembly (kind), placed on a plane and left floating:
+        on is a primary plane ("top" XY, "front" XZ, "right" YZ), a part's flat face ("bracket/face/7": it follows
+        the face when the part changes), a part's plane datum ("arm/datum/centre") or a reference plane
+        ("ref:plane_1"). The driving dimensions and constraints on it place it, solved on every change. near is only
+        where it starts: a point or axis [u, v] on the plane (Top: x, y; Front: x, z; Right: y, z; a face parallel to
+        one of them the same, measured from the world origin's foot on it; a slanted face u along its longest
+        straight edge, v across it); a plane its offset (or [offset, tilt] with about); a line its two ends
+        [[u, v], [u, v]]. An axis is square to the plane (along "normal") or lies in it (along one of its axes, those
+        letters); a plane is parallel to it, or
         tilts about one of its axes (about). It never changes a part; add_dimension and add_constraint measure to it
         as "ref:<name>" ("ref:top" a primary plane, "ref:origin" the origin; a line's ends "ref:<name>/start", "/mid",
         "/end"; a dimension on a line alone is its length). The same name replaces it; remove(name) deletes it and what
@@ -567,9 +571,10 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("add_reference", name=name, kind=kind, on=on, near=near, along=along, about=about, joins=joins)
 
     @server.tool(structured_output=True)
-    def add_polyline(on: str, points: list[Any], joins: list[dict[str, Any]] | None = None,
+    def add_polyline(on: Any, points: list[Any], joins: list[dict[str, Any]] | None = None,
                      names: list[str] | None = None) -> dict[str, Any]:
-        """Add a chain of reference lines on a primary plane (on: "top", "front", "right"), as the Line tool draws
+        """Add a chain of reference lines on a plane (on: "top", "front", "right", a part's flat face
+        "bracket/face/7", a plane datum or "ref:plane_1", as add_reference takes it), as the Line tool draws
         one: points are its vertices [u, v] in order; each line runs from one to the next (line_1, line_2... or
         names), and each end is held coincident with the next line's start. joins hold a vertex coincident with
         something else: [{"at": 2, "to": "bracket/edge/12"}] (a part's straight edge crossing the plane pins it

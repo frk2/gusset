@@ -708,9 +708,17 @@ class AssemblyToolsMixin:
                     removed.append(n)
                 if stmt.kind == "add":
                     added.add(n)
-                if stmt.kind in ("add", "reference"):
+            # what references a removed instance or reference goes too, and so on: a reference placed on a removed
+            # part's face or on a removed reference plane, and the dimensions and constraints to it
+            i = 0
+            while i < len(removed):
+                n = removed[i]
+                i += 1
+                stmt = src.find(text, n)
+                if stmt is not None and stmt.kind in ("add", "reference"):
                     for s in src.statements(text):
-                        if s.kind in ("joint", "annotation") and src.references(s, n) and s.name not in removed:
+                        if (s.kind in ("joint", "annotation", "reference") and s.name != n and src.references(s, n)
+                                and s.name not in removed):
                             removed.append(s.name)
             for n in removed:
                 text = src.remove(text, n)
@@ -942,12 +950,49 @@ class AssemblyToolsMixin:
             return {"part": part, "datum": new_name or name, "renamed_from": name if new_name else None,
                     "removed": new_name is None, "file": where, "seconds": out.get("seconds")}
 
-    def add_reference(self, name: str | None, kind: str, on: str, near: Any = None, along: str | None = None,
+    def _on(self, on: Any) -> str | dict[str, Any]:
+        """The plane a reference is placed on: a primary plane's name (``top``, ``front``, ``right``), a part's flat
+        face (``bracket/face/7``, or a selection dict), a part's plane datum (``arm/datum/centre``) or a reference
+        plane of the assembly (``ref:plane_1``, or its bare name)."""
+        from .references import PRIMARY, GeometryError, on_value
+
+        if isinstance(on, str) and on.lower() in PRIMARY:
+            return on.lower()
+        if isinstance(on, str) and on.startswith("ref:") and on[4:].lower() in PRIMARY:
+            return on[4:].lower()
+        if isinstance(on, str) and "/" not in on and not on.startswith("ref:"):
+            on = f"ref:{on}"
+        ref = self._ref(on, what="ref on")
+        if ref.get("kind") == "face" and (ref.get("signature") or {}).get("type") not in (None, "plane"):
+            raise self._error(f"on: {ref['instance']} face {ref.get('index')} is not flat; a reference goes on a flat "
+                              "face, a plane datum or a plane")
+        if ref.get("kind") == "frame":
+            fr = ((self.results.get(self._source_of(ref["instance"])) or {}).get("frames") or {}).get(ref["name"])
+            if fr is not None and fr.get("kind") != "plane":
+                raise self._error(f"on: {ref['instance']}'s {ref['name']} is a{'n' if fr.get('kind') == 'axis' else ''} "
+                                  f"{fr.get('kind')}, not a plane")
+        if ref.get("kind") == "reference":
+            known = {r["name"]: r for r in ((self._solved().get("annotations") or {}).get("references") or [])}
+            if (known.get(ref["name"]) or {}).get("kind") != "plane":
+                raise self._error(f"on: ref:{ref['name']} is not a reference plane")
+        try:
+            return on_value(ref)
+        except GeometryError as exc:
+            raise self._error(str(exc)) from exc
+
+    def _source_of(self, instance: str) -> str | None:
+        asm = self._solved()
+        return next((i["source"] for i in asm.get("instances", []) if i["name"] == instance), None)
+
+    def add_reference(self, name: str | None, kind: str, on: Any, near: Any = None, along: str | None = None,
                       about: str | None = None, joins: Any = None) -> dict[str, Any]:
         """Add (or, under the name of an existing one, replace) a reference point, axis, plane or line of the
-        assembly, placed on the primary plane ``on`` (top XY, front XZ, right YZ) and left floating: a point on it, an
-        axis square to it (``along="normal"``) or in it (``along`` one of its axes), a plane parallel to it (or
-        tilting ``about`` one of its axes), a line (a segment) on it. ``near`` is only where it starts; the driving
+        assembly, placed on the plane ``on`` and left floating: a primary plane (top XY, front XZ, right YZ), a part's
+        flat face (``"bracket/face/7"``: it follows the face), a part's plane datum (``"arm/datum/centre"``) or a
+        reference plane (``"ref:plane_1"``). A point on it, an axis square to it (``along="normal"``) or in it
+        (``along`` one of its axes: a primary plane's or a face parallel to one ``x``/``y``/``z``, a slanted face's
+        ``u``, along its longest straight edge, or ``v``, across it), a plane parallel to it (or tilting ``about`` one
+        of its axes), a line (a segment) on it; ``near`` is (u, v) on it. ``near`` is only where it starts; the driving
         dimensions and constraints on it place it (the kernel solves them on every change). It never changes a part;
         dimensions and constraints measure to it as ``ref:<name>`` (a line's ends ``ref:<name>/start``, ``/mid``,
         ``/end``). A project with no assembly.py yet (no part added) gets one: references and dimensions start before
@@ -965,6 +1010,9 @@ class AssemblyToolsMixin:
             if name in BUILTIN:
                 raise self._error(f"{name!r} is a built-in reference's name (the primary planes and the origin); "
                                   "choose another")
+            on = self._on(on)
+            if isinstance(on, dict) and on.get("kind") == "reference" and on.get("name") == name:
+                raise self._error(f"{name!r} cannot be placed on itself")
             try:
                 line = src.reference_code(name, kind, on, near, along, about)
             except src.SourceError as exc:
@@ -1005,20 +1053,19 @@ class AssemblyToolsMixin:
             return {"changed": [name, *constraints], "code": code, "reference": found, "constraints": constraints,
                     "name": name, "summary": asm.get("summary")}
 
-    def add_polyline(self, on: str, points: Any, joins: Any = None, names: Any = None) -> dict[str, Any]:
-        """Add a chain of reference lines on the primary plane ``on``, as the Line tool draws it: ``points`` are its
+    def add_polyline(self, on: Any, points: Any, joins: Any = None, names: Any = None) -> dict[str, Any]:
+        """Add a chain of reference lines on the plane ``on`` (a primary plane, a part's flat face, a plane datum or a
+        reference plane, as add_reference takes it), as the Line tool draws it: ``points`` are its
         vertices [u, v] in order, one line from each to the next (``line_1``, ``line_2``... unless ``names``), each
         end joined to the next line's start by a coincident constraint, as in a sketch. ``joins`` adds more: each
         ``{"at": i, "to": ref}`` holds vertex ``i`` coincident with ``ref`` (a part's edge, face or vertex, a datum,
         another reference or a line's end), or with this chain's own vertex ``{"vertex": j}`` (closing it). Every
         line floats on its plane as add_reference's does; one undoable step, undone whole when a join cannot be
         measured."""
-        from .references import BUILTIN, PRIMARY
+        from .references import BUILTIN, on_label
 
         with self._lock:
-            if not isinstance(on, str) or on.lower() not in PRIMARY:
-                raise self._error(f"on must be a primary plane, {', '.join(map(repr, PRIMARY))}, got {on!r}")
-            on = on.lower()
+            on = self._on(on)
             if not isinstance(points, (list, tuple)) or len(points) < 2:
                 raise self._error("points: a chain needs at least two vertices [u, v]")
             pts = []
@@ -1083,7 +1130,7 @@ class AssemblyToolsMixin:
                         return f"{c}: {problem}"
                 return None
 
-            self._write(text, f"{count} line{'s' if count > 1 else ''} on {on}", check=refused)
+            self._write(text, f"{count} line{'s' if count > 1 else ''} on {on_label(on)}", check=refused)
             asm = self.assembly or {}
             ann = asm.get("annotations") or {}
             refs = {x["name"]: x for x in ann.get("references", []) if x["name"] in names}

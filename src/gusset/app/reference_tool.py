@@ -1,11 +1,14 @@
 """The Point, Axis, Plane and Line tools: the user adds the assembly's reference geometry. OCP and Qt only.
 
-Each tool (the main toolbar's **Point**, **Axis**, **Plane** and **Line**) starts with a primary plane: Top (XY),
-Front (XZ) or Right (YZ), drawn at the origin small and dimmed (``app/annotations.py``). Hovering one lights it; the
-first click picks it and **locks** it, as a sketch plane (requested by Faraz on 2026-12-08, Scratchpad mockup "Sketch
-on a picked plane", all four answers A): the other primary planes hide (their traces on it stay, dotted) and, for
-Point and Line, the view glides square to it; for Axis it glides to the iso view, so an axis square to the plane
-shows as a line, not a dot (Faraz, 2026-12-08; ``viewer.sketch_view``). From then on every click lands on that plane, wherever the
+Each tool (the main toolbar's **Point**, **Axis**, **Plane** and **Line**) starts with a plane: a primary plane, Top
+(XY), Front (XZ) or Right (YZ), drawn at the origin small and dimmed (``app/annotations.py``), or any other flat thing
+in the model: a part's flat face, a part's plane datum or a reference plane (decided with Faraz on 2026-12-08,
+Scratchpad mockup "Sketch on any face", all four answers A; ``plane_pick``). Hovering one lights it (a face in its
+part's colour a step brighter); a round face or an edge does not light. The first click picks it and **locks** it, as
+a sketch plane (requested by Faraz on 2026-12-08, Scratchpad mockup "Sketch on a picked plane", all four answers A):
+the primary planes hide but the one picked (their traces on it stay, dotted) and, for Point and Line, the view glides
+square to it; for Axis it glides to the iso view (on a face, the same three-quarter view of it), so an axis square to
+the plane shows as a line, not a dot (Faraz, 2026-12-08; ``viewer.sketch_view``). From then on every click lands on that plane, wherever the
 cursor is: **Point** and **Axis** add one at each click (``add_reference``, one undoable step each, unnamed), held
 coincident with what the click snapped to; **Line** draws a chain, as a SolidWorks sketch does: each click adds a point
 and the line to it, and a double-click ends it (``app/line_chain.py``); the chain is written at once, one line per
@@ -39,8 +42,22 @@ from OCP.TCollection import TCollection_ExtendedString
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget
 
-from ..assembly.references import AXES, BUILTIN, PRIMARY, GeometryError, check, end_point, free, in_plane, place
+from ..assembly.references import (
+    AXES,
+    BUILTIN,
+    PRIMARY,
+    GeometryError,
+    basis,
+    check,
+    end_point,
+    free,
+    on_label,
+    place,
+    plane_basis,
+    primary_basis,
+)
 from .annotations import COLORS, _color, _compound, _pnt, label_font
+from .line_chain import B, uv_of
 from .theme import ACCENT, ACCENT_TINT, LINE_HOVER, LINE_PICK, MUTE, ON_ACCENT, lift, stronger
 
 KINDS = ("point", "axis", "plane", "line")
@@ -53,20 +70,143 @@ def _ray(view, x: int, y: int) -> tuple[list[float], list[float]]:
     return [px, py, pz], [vx, vy, vz]
 
 
-def _hit(origin, direction, on: str) -> tuple[float, list[float]] | None:
-    """Where the line meets the (infinite) primary plane ``on``: its parameter along the line and the point."""
-    n = PRIMARY[on]["n"]
+def _hit(origin, direction, on) -> tuple[float, list[float]] | None:
+    """Where the line meets the (infinite) plane ``on`` (a basis, or a primary plane's name): its parameter along the
+    line and the point."""
+    b = B(on)
+    n, o = b["n"], b["origin"]
     denom = sum(direction[i] * n[i] for i in range(3))
     if abs(denom) < 1e-9:
         return None
-    t = -sum(origin[i] * n[i] for i in range(3)) / denom
+    t = sum((o[i] - origin[i]) * n[i] for i in range(3)) / denom
     return t, [origin[i] + t * direction[i] for i in range(3)]
 
 
-def plane_uv(on: str, world) -> tuple[float, float]:
-    """A world point's position (u, v) on the primary plane ``on``."""
-    u, v = in_plane(on)
-    return (sum(world[i] * AXES[u][i] for i in range(3)), sum(world[i] * AXES[v][i] for i in range(3)))
+def plane_uv(on, world) -> tuple[float, float]:
+    """A world point's position (u, v) on the plane ``on``."""
+    return uv_of(on, world)
+
+
+def _square_t(origin, direction, center, u, v, half: float) -> float | None:
+    """Where the line of sight meets a square (``center``, its axes ``u`` and ``v``, ``half`` its half size): its
+    parameter along the line, or None where it misses."""
+    n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    denom = sum(direction[i] * n[i] for i in range(3))
+    if abs(denom) < 1e-9:
+        return None
+    t = sum((center[i] - origin[i]) * n[i] for i in range(3)) / denom
+    p = [origin[i] + t * direction[i] - center[i] for i in range(3)]
+    if abs(sum(p[i] * u[i] for i in range(3))) <= half and abs(sum(p[i] * v[i] for i in range(3))) <= half:
+        return t
+    return None
+
+
+def face_under(core, x: int, y: int) -> tuple[float, dict[str, Any]] | None:
+    """The part's flat face under (x, y), the nearest one (an edge in front of it does not hide it): (where the line
+    of sight meets it, its sketch plane, ``references.basis``, with ``face`` (instance, index) and ``outline``). A round
+    face is not a plane: None (Q3 of "Sketch on any face")."""
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+
+    from .. import topology
+    from ..assembly.frames import flat_face_frame
+    from .dimension_tool import outline_edges, world_frame
+
+    core.ensure_selection()
+    ctx = core.context
+    ctx.MoveTo(x, y, core.view, False)
+    found = None
+    ctx.InitDetected()
+    while ctx.MoreDetected():  # nearest first
+        owner = ctx.DetectedCurrentOwner()  # a StdSelect_BRepOwner: its own sub-shape, where the part is shown
+        sub = owner.Shape() if hasattr(owner, "Shape") else None
+        obj = ctx.DetectedCurrentObject()
+        name = core._name_of(obj) if obj is not None else None
+        item = core.items.get(name) if name else None
+        if (item is not None and item.instance and not item.flat and sub is not None and not sub.IsNull()
+                and sub.ShapeType() == TopAbs_FACE):
+            found = (name, item, sub)
+            break
+        ctx.NextDetected()
+    if found is None:
+        return None
+    name, item, sub = found
+    trsf = item.trsf()
+    index, _local = topology.local_subshape(item.shape, sub, TopAbs_FACE, trsf)
+    if not index:
+        return None
+    local = core.snapper.maps(item.shape)["face"].FindKey(index)
+    fr = flat_face_frame(local)
+    if fr is None:
+        return None
+    w = world_frame(trsf, fr)
+    b = basis(w["origin"], w["z"], w.get("x"), {"instance": name, "kind": "face", "index": index})
+    c = list(w["origin"])
+    reach = 0.0
+    for e in outline_edges(local, "face", trsf):
+        for v in (TopExp.FirstVertex_s(TopoDS.Edge(e)), TopExp.LastVertex_s(TopoDS.Edge(e))):
+            if not v.IsNull():
+                p = BRep_Tool.Pnt_s(v)
+                reach = max(reach, math.dist([p.X(), p.Y(), p.Z()], c))
+    b.update(face=(name, index), center=c, half=reach)
+    origin, direction = _ray(core.view, x, y)
+    hit = _hit(origin, direction, b)
+    return (hit[0], b) if hit is not None else None
+
+
+def plane_pick(core, x: int, y: int) -> dict[str, Any] | None:
+    """The plane a tool's first click picks at (x, y): the nearest along the line of sight of a primary plane's square,
+    a reference plane's square, a part's plane datum (its dashed square) and a part's flat face under the cursor, as
+    a sketch plane (``references.basis``; ``half``: a drawn square's half size, its ``center``). What is hidden is
+    skipped; a round face or an edge picks nothing (Q1 and Q3 of "Sketch on any face")."""
+    from .annotations import _diag
+
+    ann = core.annotations
+    origin, direction = _ray(core.view, x, y)
+    half = ann.primary_half or ann.primary_size()
+    best: tuple[float, dict[str, Any]] | None = None
+
+    def consider(t, b) -> None:
+        nonlocal best
+        if t is not None and (best is None or t < best[0] - 1e-9):
+            best = (t, b)
+
+    for on in PRIMARY:
+        if f"reference:{on}" not in ann.hidden:
+            b = primary_basis(on)
+            consider(_square_t(origin, direction, b["origin"], b["u"], b["v"], half),
+                     {**b, "half": half, "center": [0.0, 0.0, 0.0]})
+    for name, fr in shown_references(core):
+        if fr["kind"] != "plane" or name in BUILTIN:
+            continue
+        b = plane_basis(fr, {"instance": "", "kind": "reference", "name": name})
+        z, xa = fr["z"], fr.get("x") or b["u"]
+        ya = [z[1] * xa[2] - z[2] * xa[1], z[2] * xa[0] - z[0] * xa[2], z[0] * xa[1] - z[1] * xa[0]]
+        center = ann.plane_center(fr)  # where its square is drawn
+        consider(_square_t(origin, direction, center, xa, ya, half),
+                 {**b, "half": half, "center": center, "square": (xa, ya)})
+    if ann.references_visible and ann.shows("datums"):
+        from .dimension_tool import world_frame
+
+        for name, item in core.items.items():
+            if not item.instance or item.flat:
+                continue
+            for dname, fr in (item.datums or {}).items():
+                if fr.get("kind") != "plane" or f"datum:{name}/{dname}" in ann.hidden:
+                    continue
+                w = world_frame(item.trsf(), fr)
+                h = 0.16 * _diag(ann._local_box(item.shape))
+                z, xa = w["z"], w["x"]
+                ya = [z[1] * xa[2] - z[2] * xa[1], z[2] * xa[0] - z[0] * xa[2], z[0] * xa[1] - z[1] * xa[0]]
+                b = plane_basis(w, {"instance": name, "kind": "frame", "name": dname})
+                consider(_square_t(origin, direction, w["origin"], xa, ya, h),
+                         {**b, "half": h, "center": list(w["origin"]), "square": (xa, ya), "datum": True})
+    face = face_under(core, x, y)
+    if face is not None:
+        consider(*face)
+    core.context.MoveTo(-10000, -10000, core.view, False)  # the tool draws what it lights, not OCCT's highlight
+    return best[1] if best else None
 
 
 def primary_hit(view, x: int, y: int, half: float, keep: str | None = None,
@@ -97,38 +237,61 @@ def primary_hit(view, x: int, y: int, half: float, keep: str | None = None,
     return {"on": on, "world": world, "at": (float(round(u)) + 0.0, float(round(v)) + 0.0)}
 
 
-def default_spec(kind: str, on: str, at=(0.0, 0.0), half: float = 50.0) -> dict[str, Any]:
+def default_spec(kind: str, on, at=(0.0, 0.0), half: float = 50.0) -> dict[str, Any]:
     """A new reference where its primary plane is picked: a point or axis starts where the click was, a line's
     first end there (its second is the next click), a plane a round distance off the primary one, parallel to it (so
     the preview shows apart from it). Nothing is locked: ``near`` is only where it starts."""
     at = [float(at[0]), float(at[1])]
-    spec: dict[str, Any] = {"kind": kind, "on": on, "near": at}
+    b = B(on)
+    spec: dict[str, Any] = {"kind": kind, "on": b["on"], "basis": b, "near": at}
     if kind == "axis":
         spec["along"] = "normal"
     if kind == "plane":
         spec.update(near=float(max(10, round(half / 10) * 10)), about=None)
     if kind == "line":  # the Line tool's chain: its points so far and what they join (app/line_chain.py)
-        spec = {"kind": "line", "on": on, "points": [at], "joins": []}
+        spec = {"kind": "line", "on": b["on"], "basis": b, "points": [at], "joins": []}
     return spec
 
 
 def spec_check(spec: dict[str, Any]) -> dict[str, Any]:
-    return check(spec["kind"], spec["on"], spec.get("near"), spec.get("along"), spec.get("about"))
+    out = check(spec["kind"], spec["on"], spec.get("near"), spec.get("along"), spec.get("about"))
+    if spec.get("basis") is not None:
+        out["basis"] = spec["basis"]
+    return out
+
+
+def plane_name(on) -> str:
+    """The sketch plane in words, with a primary plane's letters: ``Top (XY)``, ``base_plate face 7``."""
+    if isinstance(on, dict) and "label" in on and "on" in on:  # a basis
+        on = on["on"]
+    if isinstance(on, str) and on in PRIMARY:
+        return f"{PRIMARY[on]['label']} ({PRIMARY[on]['plane']})"
+    return on_label(on)
 
 
 def describe(spec: dict[str, Any]) -> str:
-    return f"{TITLE[spec['kind']]} on {PRIMARY[spec['on']]['label']} ({PRIMARY[spec['on']]['plane']})"
+    return f"{TITLE[spec['kind']]} on {plane_name(spec['on'])}"
 
 
 def held(spec: dict[str, Any]) -> str:
     """How its plane holds it, in words."""
-    on = PRIMARY[spec["on"]]["label"]
+    on = on_label(spec["on"])
     kind = spec["kind"]
     if kind == "axis":
         return f"square to {on}" if spec.get("along", "normal") == "normal" else f"in {on}"
     if kind == "plane":
         return f"parallel to {on}" if spec.get("about") is None else f"tilts about {str(spec['about']).upper()}"
     return f"on {on}"
+
+
+def axis_names(on) -> tuple[str, str]:
+    """The plane's own axes' names (``x``, ``y`` on Top; ``u``, ``v`` on a slanted face)."""
+    return tuple(B(on)["names"])
+
+
+def axis_word(name: str) -> str:
+    """An axis in the bar: ``X``; a slanted face's ``U (its edge)``, ``V (across)``."""
+    return {"u": "U (its edge)", "v": "V (across)"}.get(name, name.upper())
 
 
 # ---------------------------------------------------------------------- picks for the Dimension tool
@@ -203,7 +366,7 @@ def reference_near(core, x: int, y: int, radius: float, px, distance: bool = Fal
     return (max(best[0], 0.0), target) if distance else target
 
 
-def plane_under(core, x: int, y: int) -> dict[str, Any] | None:
+def plane_under(core, x: int, y: int) -> dict[str, Any] | None:  # noqa: D401
     """The reference or primary plane whose drawn square is under (x, y), the nearest along the line of sight."""
     origin, direction = _ray(core.view, x, y)
     half = core.annotations.primary_half or core.annotations.primary_size()
@@ -232,7 +395,7 @@ def _snap_key(snap: dict[str, Any] | None):
 SKETCH = ("point", "axis", "line")  # the tools that draw on the locked plane (Axis seen in iso) and share it
 
 
-def held_join(kind: str, along: str, on: str, snap: dict[str, Any] | None) -> dict[str, Any] | None:
+def held_join(kind: str, along: str, on, snap: dict[str, Any] | None) -> dict[str, Any] | None:
     """The ref a new point or axis is held coincident with where it snapped, or None when no one constraint says
     what the snap does: a point on anything it snaps to; an axis through a point; an axis square to its plane along
     an axis square to it too, or in a plane square to its plane. An axis that only passes where a slanted axis pierces
@@ -246,7 +409,7 @@ def held_join(kind: str, along: str, on: str, snap: dict[str, Any] | None) -> di
         return snap["join"]
     if along != "normal" or not el.get("d"):
         return None
-    n = PRIMARY[on]["n"]
+    n = B(on)["n"]
     dn = abs(sum(el["d"][i] * n[i] for i in range(3))) / max(math.sqrt(sum(c * c for c in el["d"])), 1e-12)
     if el.get("kind") == "axis" and abs(dn - 1.0) < 1e-6:
         return snap["join"]
@@ -263,8 +426,10 @@ class ReferenceTool:
     def __init__(self, core) -> None:
         self._core = weakref.ref(core)  # the core owns the tool (see Snapper)
         self.kind: str | None = None
-        self.hover: str | None = None  # the primary plane under the cursor
-        self.plane: str | None = None  # the locked plane: every click lands on it
+        self.hover: str | None = None  # the plane under the cursor, by its key (``top``, ``face:bracket/7``)
+        self.hover_basis: dict[str, Any] | None = None
+        self.plane: str | None = None  # the locked plane's key: every click lands on it (``basis`` is the plane)
+        self._basis: dict[str, Any] | None = None
         self.along = "normal"  # Axis: square to the plane or in it along one of its axes (the bar's choice)
         self.spec: dict[str, Any] | None = None  # Plane's values; Line's chain so far
         self.name = ""
@@ -289,25 +454,42 @@ class ReferenceTool:
         ann = self.core.annotations
         return ann.primary_half or ann.primary_size()
 
+    @property
+    def basis(self) -> dict[str, Any] | None:
+        """The locked sketch plane (``references.basis``): a primary plane, a part's flat face, a plane datum or a
+        reference plane; None while none is locked."""
+        if self.plane is None:
+            return None
+        if self._basis is not None and self._basis.get("key") == self.plane:
+            return self._basis
+        if self.plane in PRIMARY:
+            return {**primary_basis(self.plane), "half": self.half, "center": [0.0, 0.0, 0.0]}
+        return None
+
+    def lock(self, b: dict[str, Any] | None) -> None:
+        self._basis = b
+        self.plane = b["key"] if b is not None else None
+
     def set_kind(self, kind: str | None, keep_plane: bool = False) -> None:
         """Turn a tool on (or off with None). ``keep_plane``: Point, Axis and Line share the locked plane."""
         self.kind = kind if kind in KINDS else None
         if not (keep_plane and self.kind in SKETCH):
-            self.plane = None
+            self.lock(None)
         self.name = ""
-        self.hover, self.spec, self.snap, self.snap_at = None, None, None, None
+        self.hover, self.hover_basis, self.spec, self.snap, self.snap_at = None, None, None, None, None
         self._vertices.clear()
         self.draw()
 
     def at(self, x: int, y: int) -> dict[str, Any] | None:
         return primary_hit(self.core.view, x, y, self.half, keep=self.plane, hidden=self.core.annotations.hidden)
 
-    def pick_plane(self, x: int, y: int) -> str | None:
-        """The primary plane a click at (x, y) picks: the one whose square is under it, else (Point, Axis, Line) the
-        plane of a reference point or a line's end drawn near it."""
-        hit = primary_hit(self.core.view, x, y, self.half, hidden=self.core.annotations.hidden)
-        if hit is not None:
-            return hit["on"]
+    def pick_plane(self, x: int, y: int) -> dict[str, Any] | None:
+        """The plane a click at (x, y) picks (``plane_pick``: a primary plane, a reference plane, a plane datum or a
+        part's flat face, the nearest), else (Point, Axis, Line) the plane of a reference point or a line's end drawn
+        near it; as a sketch plane (``references.basis``)."""
+        b = plane_pick(self.core, x, y)
+        if b is not None:
+            return b
         if self.kind in SKETCH:
             from .line_chain import start_plane
 
@@ -319,7 +501,8 @@ class ReferenceTool:
         locked."""
         if self.plane is None:
             return False
-        self.plane, self.spec, self.snap, self.snap_at, self.hover = None, None, None, None, None
+        self.lock(None)
+        self.spec, self.snap, self.snap_at, self.hover, self.hover_basis = None, None, None, None, None
         self.snap_changed = True
         self.draw()
         return True
@@ -328,15 +511,16 @@ class ReferenceTool:
         if self.plane is not None and self.kind in SKETCH:
             self._chain_move(x, y)
             return
-        on = self.pick_plane(x, y) if self.plane is None else None
-        if on != self.hover:
-            self.hover = on
+        b = self.pick_plane(x, y) if self.plane is None else None
+        key = b["key"] if b is not None else None
+        if key != self.hover:
+            self.hover, self.hover_basis = key, b
             self.snap_changed = True
             self.draw()
 
     # ------------------------------------------------------------ the Line tool's chain
-    def part_vertices(self, item, on: str) -> list[tuple[list[float], int]]:
-        """A part's vertices that lie on the primary plane ``on`` (world, index), kept while it stays put."""
+    def part_vertices(self, item, on) -> list[tuple[list[float], int]]:
+        """A part's vertices that lie on the plane ``on`` (world, index), kept while it stays put."""
         from OCP.BRep import BRep_Tool
         from OCP.TopoDS import TopoDS
 
@@ -345,7 +529,8 @@ class ReferenceTool:
         trsf = item.trsf()
         key = tuple(round(trsf.Value(r, c), 9) for r in (1, 2, 3) for c in (1, 2, 3, 4))
         hit = self._vertices.get(item.name)
-        if hit is not None and hit[0] is item.shape and hit[1] == key and hit[2] == on:
+        plane = _plane_key(on)
+        if hit is not None and hit[0] is item.shape and hit[1] == key and hit[2] == plane:
             return hit[3]
         vmap = self.core.snapper.maps(item.shape)["vertex"]
         out = []
@@ -354,11 +539,11 @@ class ReferenceTool:
             w = [p.X(), p.Y(), p.Z()]
             if on_plane(on, w):
                 out.append((w, i))
-        self._vertices[item.name] = (item.shape, key, on, out)
+        self._vertices[item.name] = (item.shape, key, plane, out)
         return out
 
-    def part_pierces(self, item, on: str) -> list[tuple[list[float] | None, str, int, list[float], list[float]]]:
-        """Where a part's straight edges and round faces' axes cross the primary plane ``on``: (world point, "edge"
+    def part_pierces(self, item, on) -> list[tuple[list[float] | None, str, int, list[float], list[float]]]:
+        """Where a part's straight edges and round faces' axes cross the plane ``on``: (world point, "edge"
         or "face", index, a point on the line, its direction), and its flat faces that cut it: (None, "flat", index,
         a point on the face's plane, its normal); kept while the part stays put. Seen square-on, an edge that crosses
         the plane is a dot and a face that cuts it a line, behind the faces before them: these find them all the
@@ -369,14 +554,15 @@ class ReferenceTool:
 
         from ..assembly.frames import FrameError, ref_frame
         from .dimension_tool import world_frame
-        from .line_chain import _dot, _face_vertices, _sub, _unit, pierce
+        from .line_chain import _dot, _face_vertices, _sub, _unit, height, pierce
 
         trsf = item.trsf()
         key = ("pierce", *(round(trsf.Value(r, c), 9) for r in (1, 2, 3) for c in (1, 2, 3, 4)))
         hit = self._vertices.get(f"{item.name}\0pierce")
-        if hit is not None and hit[0] is item.shape and hit[1] == key and hit[2] == on:
+        plane = _plane_key(on)
+        if hit is not None and hit[0] is item.shape and hit[1] == key and hit[2] == plane:
             return hit[3]
-        n = PRIMARY[on]["n"]
+        n = B(on)["n"]
 
         def world(pt) -> list[float]:
             q = pt.Transformed(trsf)
@@ -402,7 +588,7 @@ class ReferenceTool:
             kind = BRepAdaptor_Surface(face).GetType()
             if kind not in (GeomAbs_Cylinder, GeomAbs_Cone, GeomAbs_Plane):
                 continue
-            ds = [_dot(world(BRep_Tool.Pnt_s(TopoDS.Vertex(v))), n) for v in _face_vertices(face)]
+            ds = [height(on, world(BRep_Tool.Pnt_s(TopoDS.Vertex(v)))) for v in _face_vertices(face)]
             if not ds or min(ds) > 1e-3 or max(ds) < -1e-3:
                 continue
             if kind == GeomAbs_Plane:  # a flat face across the plane: the point slides on the line it cuts
@@ -422,7 +608,7 @@ class ReferenceTool:
             got = pierce(on, fr["origin"], fr["z"], fr["origin"])
             if got is not None:
                 out.append((got[0], "face", i, list(fr["origin"]), list(fr["z"])))
-        self._vertices[f"{item.name}\0pierce"] = (item.shape, key, on, out)
+        self._vertices[f"{item.name}\0pierce"] = (item.shape, key, plane, out)
         return out
 
     def _find(self, x: int, y: int) -> dict[str, Any] | None:
@@ -432,7 +618,7 @@ class ReferenceTool:
         if self.plane is None:
             return None
         points = (self.spec or {}).get("points") or [] if self.kind == "line" else []
-        return find_snap(self.core, self, self.plane, x, y, points)
+        return find_snap(self.core, self, self.basis, x, y, points)
 
     def _chain_move(self, x: int, y: int) -> None:
         snap = self._find(x, y)
@@ -456,9 +642,10 @@ class ReferenceTool:
         snap = self._snap_at(x, y)
         if snap is None:
             return None
-        spec = {"kind": self.kind, "on": self.plane, "near": [float(snap["uv"][0]), float(snap["uv"][1])],
+        b = self.basis
+        spec = {"kind": self.kind, "on": b["on"], "basis": b, "near": [float(snap["uv"][0]), float(snap["uv"][1])],
                 "along": self.along if self.kind == "axis" else None, "about": None, "done": True}
-        join = held_join(self.kind, self.along, self.plane, snap)
+        join = held_join(self.kind, self.along, b, snap)
         spec["joins"] = [join] if join is not None else []
         spec["label"] = snap.get("label") or ""
         return spec
@@ -469,7 +656,7 @@ class ReferenceTool:
             return None
         uv = [float(snap["uv"][0]), float(snap["uv"][1])]
         if self.spec is None:
-            self.spec = default_spec("line", self.plane, uv)
+            self.spec = default_spec("line", self.basis, uv)
         else:
             points = self.spec["points"]
             if snap["marker"] == "chain":  # its own first point: closes the chain and ends it
@@ -512,14 +699,15 @@ class ReferenceTool:
         if self.kind is None:
             return None
         if self.plane is None:
-            on = self.pick_plane(x, y)
-            if on is None:
+            b = self.pick_plane(x, y)
+            if b is None:
                 return None
-            self.plane, self.hover, self.snap = on, None, None
-            self.spec = default_spec("plane", on, (0.0, 0.0), self.half) if self.kind == "plane" else None
+            self.lock(b)
+            self.hover, self.hover_basis, self.snap = None, None, None
+            self.spec = default_spec("plane", b, (0.0, 0.0), self.half) if self.kind == "plane" else None
             self.snap_changed = True
             self.draw()
-            return {**(self.spec or {}), "kind": self.kind, "on": on, "lock": True}
+            return {**(self.spec or {}), "kind": self.kind, "on": b["on"], "basis": b, "lock": True}
         if self.kind == "line":
             return self._chain_click(x, y)
         if self.kind in ("point", "axis"):
@@ -532,9 +720,9 @@ class ReferenceTool:
 
     def clear(self) -> None:
         """Plane's values written: the next pick starts again (Plane leaves its plane; the sketch tools keep it)."""
-        self.hover, self.spec, self.snap = None, None, None
+        self.hover, self.hover_basis, self.spec, self.snap = None, None, None, None
         if self.kind == "plane":
-            self.plane = None
+            self.lock(None)
         self.draw()
 
     # ---------------------------------------------------------------- drawing
@@ -550,11 +738,11 @@ class ReferenceTool:
         if self.kind is None:
             return
         picked = self.plane
-        if self.hover and self.hover != picked:  # a primary plane lit: its own colour, a little brighter
-            self._square(self.hover, LINE_HOVER, 0.75)
+        if self.hover and self.hover != picked and self.hover_basis is not None:  # lit: its own colour, a little brighter
+            self._light(self.hover_basis, LINE_HOVER, 0.75)
             self.drawn.append(f"hover:{self.hover}")
-        if picked:
-            self._square(picked, LINE_PICK, 0.85)
+        if picked and self.basis is not None:
+            self._light(self.basis, LINE_PICK, 0.85)
             self.drawn.append(f"pick:{picked}")
             if self.kind in SKETCH:
                 self._crossings()
@@ -565,20 +753,53 @@ class ReferenceTool:
             else:
                 self._place_preview()
 
-    def _square(self, on: str, step: float, transparency: float) -> None:
-        """A primary plane lit ``step`` (``theme.LINE_HOVER`` or ``LINE_PICK``): its square filled behind the parts in its
+    def _light(self, b: dict[str, Any], step: float, transparency: float) -> None:
+        """A sketch plane lit ``step``: a part's face filled over the part in its colour lifted and outlined (the part's
+        colour a step brighter); a primary plane's, a reference plane's or a datum's square in its own colour."""
+        if b.get("face") is not None:
+            self._face(b, step)
+            return
+        if b.get("square") is not None:
+            u, v = b["square"]
+            self._square(b["center"], u, v, b.get("half") or self.half, COLORS["datum"], step, transparency)
+            return
+        on = b["key"]
+        p = PRIMARY[on]
+        self._square([0.0, 0.0, 0.0], AXES[p["u"]], AXES[p["v"]], self.half, COLORS["primary"], step, transparency)
+
+    def _face(self, b: dict[str, Any], step: float) -> None:
+        """A part's flat face lit: filled over the part in the part's colour lifted (more when picked) and outlined."""
+        from OCP.TopLoc import TopLoc_Location
+
+        name, index = b["face"]
+        item = self.core.items.get(name)
+        if item is None:
+            return
+        pick = step == LINE_PICK
+        target = {"component": name, "topology": "face"}
+        tone = self.layer.tone(target, pick=pick)
+        local = self.core.snapper.maps(item.shape)["face"].FindKey(index)
+        fill = AIS_Shape(local.Moved(TopLoc_Location(item.trsf())))
+        fill.SetColor(_color(tone))
+        fill.SetTransparency(0.45 if pick else 0.6)
+        fill.Attributes().SetFaceBoundaryDraw(False)
+        fill.Attributes().ShadingAspect().Aspect().SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)
+        self._show(fill, AIS_DisplayMode.AIS_Shaded.value)
+        from .dimension_tool import outline_edges
+
+        self.layer._lines(outline_edges(local, "face", item.trsf()), tone, 3.0 if pick else 2.0)
+
+    def _square(self, center, u, v, h: float, base: str, step: float, transparency: float) -> None:
+        """A plane's square lit ``step`` (``theme.LINE_HOVER`` or ``LINE_PICK``): filled behind the parts in its
         colour lifted toward white (a fill toward black would blot out the light viewport), and outlined over them in
         its colour a step stronger."""
-        h = self.half
-        p = PRIMARY[on]
-        u, v = AXES[p["u"]], AXES[p["v"]]
         poly = BRepBuilderAPI_MakePolygon()
         for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-            poly.Add(_pnt([su * h * u[i] + sv * h * v[i] for i in range(3)]))
+            poly.Add(_pnt([center[i] + su * h * u[i] + sv * h * v[i] for i in range(3)]))
         poly.Close()
-        c = _color(stronger(COLORS["primary"], step))
+        c = _color(stronger(base, step))
         face = AIS_Shape(BRepBuilderAPI_MakeFace(poly.Wire(), True).Face())
-        face.SetColor(_color(lift(COLORS["primary"], step)))  # makes the shading aspect
+        face.SetColor(_color(lift(base, step)))  # makes the shading aspect
         face.SetTransparency(transparency)
         face.Attributes().SetFaceBoundaryDraw(False)
         face.Attributes().ShadingAspect().Aspect().SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit)  # as drawn
@@ -599,11 +820,11 @@ class ReferenceTool:
         out = []
         for _name, fr in shown_references(self.core):
             if fr["kind"] == "axis":
-                hit = pierce(self.plane, fr["origin"], fr["z"], fr["origin"])
+                hit = pierce(self.basis, fr["origin"], fr["z"], fr["origin"])
             elif fr["kind"] == "line" and fr.get("ends"):
                 a, b = fr["ends"]
                 d = _unit(_sub(b, a))
-                hit = pierce(self.plane, a, d, a, math.dist(a, b)) if d else None
+                hit = pierce(self.basis, a, d, a, math.dist(a, b)) if d else None
             else:
                 continue
             if hit is not None and hit[1] == 0:
@@ -621,7 +842,8 @@ class ReferenceTool:
         snap = self.snap
         if snap is None:
             return
-        self._preview({"kind": self.kind, "on": self.plane, "near": list(snap["uv"]),
+        b = self.basis
+        self._preview({"kind": self.kind, "on": b["on"], "basis": b, "near": list(snap["uv"]),
                        "along": self.along if self.kind == "axis" else None})
         t = snap.get("target")
         if t is not None:
@@ -672,8 +894,8 @@ class ReferenceTool:
         from .line_chain import world_of
 
         spec, snap = self.spec or {}, self.snap
-        on = spec.get("on") or (snap or {}).get("on")
-        pts = [world_of(on, p) for p in spec.get("points") or []]
+        on = spec.get("basis") or self.basis
+        pts = [world_of(on, p) for p in spec.get("points") or []] if on is not None else []
         c = _color(COLORS["datum"])
 
         def lines(edges, style, width) -> None:
@@ -725,6 +947,10 @@ class ReferenceTool:
 
 
 # ----------------------------------------------------------------------------------------- the bar
+def _plane_key(on) -> str:
+    return on if isinstance(on, str) else on.get("key", "")
+
+
 def _fmt(v: float) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".") if v != int(v) else str(int(v))
 
@@ -772,7 +998,7 @@ class ReferenceBar(QFrame):
         self.direction: dict[str, QToolButton] = {}
         self.direction_group = QButtonGroup(self)
         self.direction_group.setExclusive(True)
-        for key in ("normal", "x", "y", "z"):
+        for key in ("normal", "x", "y", "z", "u", "v"):
             b = QToolButton(checkable=True)
             b.setObjectName(f"reference_dir_{key}")
             b.clicked.connect(self._edited)
@@ -820,12 +1046,12 @@ class ReferenceBar(QFrame):
         super().keyPressEvent(event)
 
     # ------------------------------------------------------------------ state
-    def _chip(self, on: str | None) -> None:
-        """The locked plane's chip (its ✕ leaves it), or none."""
+    def _chip(self, on) -> None:
+        """The locked plane's chip (its ✕ leaves it), or none: ``Top (XY)``, ``base_plate face 7``."""
         if on is None:
             self.plane_chip.hide()
             return
-        self.plane_chip.setText(f"{PRIMARY[on]['label']} ({PRIMARY[on]['plane']})  ✕")
+        self.plane_chip.setText(f"{plane_name(on)}  ✕")
         self.plane_chip.show()
 
     def show_hint(self, kind: str, used: set[str]) -> None:
@@ -836,8 +1062,8 @@ class ReferenceBar(QFrame):
         self._chip(None)
         what = ("to add on, seen in iso" if kind == "axis" else "to draw on, seen square-on" if kind in SKETCH
                 else "it starts from")
-        self.label.setText(f"<b>{TITLE[kind]}</b>: pick a primary plane, Top, Front or Right, {what} "
-                           f'<span style="color:{MUTE}">(Esc ends)</span>')
+        self.label.setText(f"<b>{TITLE[kind]}</b>: pick a plane, Top, Front or Right, or a flat face or plane of the "
+                           f'model, {what} <span style="color:{MUTE}">(Esc ends)</span>')
         self.show()
 
     @staticmethod
@@ -859,7 +1085,7 @@ class ReferenceBar(QFrame):
         self.kind, self.spec, self.placing = "line", (dict(spec) if spec else None), None
         for w in self._fields:
             w.setVisible(False)
-        on = (spec or {}).get("on") or on
+        on = (spec or {}).get("basis") or on
         self._chip(on)
         mute = f'<span style="color:{MUTE}">'
         if spec is None:
@@ -867,12 +1093,12 @@ class ReferenceBar(QFrame):
         else:
             n = len(spec.get("points") or []) - 1
             done = f"{n} line{'s' if n != 1 else ''}" if n else "first point"
-            text = (f"<b>Line on {PRIMARY[spec['on']]['label']} ({PRIMARY[spec['on']]['plane']})</b>: {done} · click "
+            text = (f"<b>Line on {plane_name(spec['on'])}</b>: {done} · click "
                     f"the next point {mute}(double-click ends)</span>")
         self.label.setText(text + self._snapped(snap))
         self.show()
 
-    def show_place(self, kind: str, on: str, along: str, snap: dict[str, Any] | None, held: bool = True) -> None:
+    def show_place(self, kind: str, on, along: str, snap: dict[str, Any] | None, held: bool = True) -> None:
         """Point or Axis on its locked plane ``on``: a click adds one where the cursor snaps (Axis: square to the
         plane, or in it along one of its axes), and what it snaps to."""
         self.kind, self.spec, self.placing = kind, None, kind
@@ -880,13 +1106,13 @@ class ReferenceBar(QFrame):
             w.setVisible(False)
         self._chip(on)
         if kind == "axis":
-            u, v = in_plane(on)
-            label = PRIMARY[on]["label"]
+            u, v = axis_names(on)
+            label = on_label(B(on)["on"])
             for key, b in self.direction.items():
                 b.setVisible(key in ("normal", u, v))
-                b.setText(f"Square to {label}" if key == "normal" else f"Along {key.upper()}")
+                b.setText(f"Square to {label}" if key == "normal" else f"Along {axis_word(key)}")
                 b.setToolTip("Each axis square to the plane: it moves on it (2 free)" if key == "normal" else
-                             f"Each axis in {label}, starting along {key.upper()}: it moves and turns in it (2 free)")
+                             f"Each axis in {label}, starting along {axis_word(key)}: it moves and turns in it (2 free)")
                 b.setMinimumWidth(b.sizeHint().width())
             if along in self.direction:
                 self.direction[along].setChecked(True)
@@ -903,25 +1129,26 @@ class ReferenceBar(QFrame):
             self.show_chain(spec, None)
             return
         self.placing = None
-        self._chip(spec["on"])
+        self._chip(spec.get("basis") or spec["on"])
         same = self.spec is not None and self.spec.get("on") == spec["on"] and self.spec.get("kind") == spec["kind"]
         self.kind, self.spec = spec["kind"], dict(spec)
         if used is not None:
             self.used = set(used)
-        kind, on = spec["kind"], spec["on"]
-        u, v = in_plane(on)
-        label = PRIMARY[on]["label"]
+        kind = spec["kind"]
+        on = spec.get("basis") or spec["on"]
+        u, v = axis_names(on)
+        label = on_label(spec["on"])
         keys = ("normal", u, v) if kind in ("axis", "plane") else ()
         for key, b in self.direction.items():
             b.setVisible(key in keys)
             if kind == "axis":
-                b.setText(f"Square to {label}" if key == "normal" else f"In {label}, along {key.upper()}")
+                b.setText(f"Square to {label}" if key == "normal" else f"In {label}, along {axis_word(key)}")
                 b.setToolTip("The axis square to the plane: it moves on it (2 free)" if key == "normal" else
-                             f"The axis in the plane, starting along {key.upper()}: it moves and turns in it (2 free)")
+                             f"The axis in the plane, starting along {axis_word(key)}: it moves and turns in it (2 free)")
             elif kind == "plane":
-                b.setText(f"Parallel to {label}" if key == "normal" else f"Tilts about {key.upper()}")
+                b.setText(f"Parallel to {label}" if key == "normal" else f"Tilts about {axis_word(key)}")
                 b.setToolTip("The plane parallel: it moves along the normal (1 free)" if key == "normal" else
-                             f"The plane tilts about {key.upper()} and moves along its normal (2 free)")
+                             f"The plane tilts about {axis_word(key)} and moves along its normal (2 free)")
             b.setMinimumWidth(b.sizeHint().width())  # never elided: the label gives way first
         current = spec.get("along", "normal") if kind == "axis" else (spec.get("about") or "normal")
         if current in self.direction and kind in ("axis", "plane"):
@@ -981,7 +1208,8 @@ class ReferenceBar(QFrame):
             return
         if not name:  # unnamed: an id of its kind (point_3), which draws no tag
             name = next_name(spec["kind"], self.used)
-        self.addRequested.emit({"name": name, **{k: spec.get(k) for k in ("kind", "on", "near", "along", "about")}})
+        self.addRequested.emit({"name": name, **{k: spec.get(k) for k in ("kind", "on", "basis", "near", "along",
+                                                                       "about")}})
 
 
 def next_name(kind: str, used: set[str]) -> str:

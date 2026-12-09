@@ -1,5 +1,5 @@
-"""Reference geometry: the assembly's own points, axes, planes and lines, each placed on a primary plane and left
-floating. Pure Python.
+"""Reference geometry: the assembly's own points, axes, planes and lines, each placed on a plane and left floating.
+Pure Python.
 
 The three **primary planes** are the assembly's (world) planes through the origin, Z up: **Top** (XY, normal +Z),
 **Front** (XZ, normal -Y: the front view looks along +Y) and **Right** (YZ, normal +X). Each has two in-plane axes,
@@ -9,8 +9,17 @@ primary planes and the origin are built in: every project has them, also one wit
 2026-12-07: references and dimensions start in an empty project).
 
 A reference is placed on one of them (``ASSEMBLY.point/axis/plane/line`` in assembly.py, the toolbar's Point, Axis,
-Plane and Line in the app). The plane holds it; what the plane leaves free floats (decided with Faraz on
-2026-12-06, Scratchpad mockup "Floating references"):
+Plane and Line in the app), or on any other flat thing: a part's flat face (``face("bracket", 7, ...)``), a part's plane
+datum (``datum("arm", "centre")``) or a reference plane of the assembly's own defined before it
+(``reference("plane_1")``). That plane is the reference's **sketch plane** (its ``basis``): it follows the face, the
+datum or the plane when the part changes or moves, and a face a rebuild loses is an error (decided with Faraz on
+2026-12-08, Scratchpad mockup "Sketch on any face", all four answers A). A sketch plane parallel to a primary plane
+takes that plane's own axes (Top: X and Y); a slanted one has ``u`` along its longest straight edge (a datum's or a
+reference plane's own x) and ``v`` across it, so ``along`` and ``about`` name ``"u"`` or ``"v"`` there. Its origin is
+the world origin's foot on it, so on a face parallel to Top ``near=(40, 10)`` is X 40, Y 10.
+
+The plane holds it; what the plane leaves free floats (decided with Faraz on 2026-12-06, Scratchpad mockup
+"Floating references"):
 
 * a **point** lies on the plane: 2 free (its position on it);
 * an **axis** is square to the plane (``along="normal"``, the default) or lies in it (``along`` one of the plane's
@@ -44,8 +53,152 @@ BUILTIN = (*PRIMARY, ORIGIN)  # names every assembly has: no reference of its ow
 DEFAULT_LINE = ((0.0, 0.0), (50.0, 0.0))
 
 
+ON_KINDS = ("face", "frame", "reference")  # a sketch plane besides a primary one: a flat face, a plane datum, a plane
+LETTERS = ("x", "y", "z", "u", "v")  # what along and about can name before the sketch plane is known (a face's)
+
+
 class GeometryError(ValueError):
     pass
+
+
+def _dot(a, b) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b) -> list[float]:
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def on_value(on: Any) -> str | dict[str, Any]:
+    """What a reference is placed on, made whole: a primary plane's name, or a ref as a dict (a face, a part's datum or
+    frame, or the assembly's own reference plane, ``{"kind": "reference", "name": ...}``). A ``Ref`` (assembly.py's
+    ``face(...)``) reads as its dict; a name that is not a primary plane's is a reference plane's. Raises
+    ``GeometryError``."""
+    if hasattr(on, "to_dict"):
+        on = on.to_dict()
+    if isinstance(on, str):
+        if on.lower() in PRIMARY:
+            return on.lower()
+        if on.lower() == ORIGIN or not on:
+            raise GeometryError(f"on must be a plane, got {on!r}")
+        return {"instance": "", "kind": "reference", "name": on}
+    if isinstance(on, dict) and on.get("kind") in ON_KINDS:
+        if on["kind"] == "reference":
+            name = on.get("name")
+            if name in PRIMARY:
+                return name
+            if not isinstance(name, str) or not name or name == ORIGIN or on.get("at") is not None:
+                raise GeometryError(f"on must be a plane, got reference {name!r}" + (f" {on['at']}" if on.get("at")
+                                                                                       else ""))
+            return {"instance": "", "kind": "reference", "name": name}
+        if on["kind"] == "face" and (on.get("point") or isinstance(on.get("index"), bool)
+                                     or not isinstance(on.get("index"), int)):
+            raise GeometryError(f"on: a face needs its index, got {on!r}")
+        return {k: v for k, v in on.items() if k != "at"}
+    raise GeometryError(f"on must be a primary plane, {', '.join(map(repr, PRIMARY))}, a part's flat face, a plane "
+                        f"datum or a reference plane, got {on!r}")
+
+
+def on_label(on: Any) -> str:
+    """The sketch plane in words: ``Top``, ``bracket face 7``, ``arm · centre``, ``plane_1``."""
+    if isinstance(on, str):
+        return PRIMARY[on]["label"] if on in PRIMARY else on
+    kind = on.get("kind")
+    if kind == "reference":
+        return str(on.get("name"))
+    if kind == "face":
+        return f"{on.get('instance')} face {on.get('index')}"
+    return f"{on.get('instance')} · {on.get('name')}"
+
+
+def on_key(on: Any) -> str:
+    """A sketch plane's key, as the tools and the viewer name it: ``top``, ``face:bracket/7``, ``reference:plane_1``,
+    ``datum:arm/centre``."""
+    if isinstance(on, str):
+        return on
+    kind = on.get("kind")
+    if kind == "face":
+        return f"face:{on.get('instance')}/{on.get('index')}"
+    if kind == "reference":
+        return f"reference:{on.get('name')}"
+    return f"datum:{on.get('instance')}/{on.get('name')}"
+
+
+def on_text(on: Any) -> str:
+    """A sketch plane as the service's tools take it: ``top``, ``bracket/face/7``, ``ref:plane_1``,
+    ``arm/datum/centre``."""
+    if isinstance(on, str):
+        return on
+    kind = on.get("kind")
+    if kind == "face":
+        return f"{on.get('instance')}/face/{on.get('index')}"
+    if kind == "reference":
+        return f"ref:{on.get('name')}"
+    return f"{on.get('instance')}/datum/{on.get('name')}"
+
+
+def basis(point, normal, u_hint=None, on: Any = None) -> dict[str, Any]:
+    """A sketch plane through ``point`` with ``normal``: ``origin`` (the world origin's foot on it), ``u``, ``v``
+    (its own axes), ``n`` and ``names`` (the axes' names). Parallel to a primary plane it takes that plane's axes and
+    names (``x``, ``y``); else ``u`` is ``u_hint`` laid in the plane (a face's longest straight edge, a datum's x),
+    or the world axis that lies most in it, its largest part positive, and ``v`` is ``n`` x ``u`` (Q4 of "Sketch on
+    any face")."""
+    n = _unit(list(normal))
+    if not n:
+        raise GeometryError("a sketch plane needs a normal")
+    for p in PRIMARY.values():
+        if abs(abs(_dot(n, p["n"])) - 1.0) < 1e-7:
+            u, v, names = list(AXES[p["u"]]), list(AXES[p["v"]]), (p["u"], p["v"])
+            n = [float(round(c)) + 0.0 for c in n]
+            break
+    else:
+        u = []
+        if u_hint is not None:
+            u = _unit([u_hint[i] - n[i] * _dot(u_hint, n) for i in range(3)])
+        if not u:
+            ax = max(AXES.values(), key=lambda a: 1.0 - abs(_dot(a, n)))
+            u = _unit([ax[i] - n[i] * _dot(ax, n) for i in range(3)])
+        big = max(range(3), key=lambda i: abs(u[i]))
+        if u[big] < 0:
+            u = [-c for c in u]
+        v, names = _unit(_cross(n, u)), ("u", "v")
+    w = _dot(point, n)
+    return {"origin": [round(w * c, 9) + 0.0 for c in n], "u": [round(c, 12) + 0.0 for c in u],
+            "v": [round(c, 12) + 0.0 for c in v], "n": [round(c, 12) + 0.0 for c in n], "names": names,
+            "on": on, "label": on_label(on) if on is not None else "", "key": on_key(on) if on is not None else ""}
+
+
+def primary_basis(on: str) -> dict[str, Any]:
+    p = PRIMARY[on]
+    return {"origin": [0.0, 0.0, 0.0], "u": list(AXES[p["u"]]), "v": list(AXES[p["v"]]), "n": list(p["n"]),
+            "names": (p["u"], p["v"]), "on": on, "label": p["label"], "key": on}
+
+
+def plane_basis(fr: dict[str, Any], on: Any = None) -> dict[str, Any]:
+    """The sketch plane of a plane frame (a reference plane where the solver put it, a datum): its own x as ``u``."""
+    return basis(fr["origin"], fr["z"], fr.get("x"), on)
+
+
+def basis_of(spec: dict[str, Any]) -> dict[str, Any]:
+    """The reference's sketch plane: its ``basis`` (found by the kernel, or the tool) or its primary plane's."""
+    b = spec.get("basis")
+    if b is not None:
+        return b
+    on = spec.get("on")
+    if isinstance(on, str) and on in PRIMARY:
+        return primary_basis(on)
+    raise GeometryError(f"{spec.get('kind', 'reference')} on {on_label(on)}: its plane is not known here")
+
+
+def names_of(spec: dict[str, Any]) -> tuple[str, str]:
+    """The sketch plane's own axes' names, ``x``/``y`` on Top, ``u``/``v`` on a slanted face. Before the plane is known
+    (a face's, in a file just read), the names ``along`` or ``about`` give, else ``u``/``v``."""
+    on = spec.get("on")
+    if spec.get("basis") is not None:
+        return tuple(spec["basis"]["names"])
+    if isinstance(on, str) and on in PRIMARY:
+        return in_plane(on)
+    return ("u", "v")
 
 
 def _num(v: Any) -> bool:
@@ -78,11 +231,14 @@ def check(kind: str, on: Any, near: Any = None, along: Any = None, about: Any = 
     ``tilt`` are the fixed placement of a file written before references floated: they read as ``near``."""
     if kind not in KINDS:
         raise GeometryError(f"a reference is one of {', '.join(KINDS)}, got {kind!r}")
-    if not isinstance(on, str) or on.lower() not in PRIMARY:
-        raise GeometryError(f"{kind}: on must be a primary plane, {', '.join(map(repr, PRIMARY))}, got {on!r}")
-    on = on.lower()
-    u, v = in_plane(on)
-    label = PRIMARY[on]["label"]
+    try:
+        on = on_value(on)
+    except GeometryError as exc:
+        raise GeometryError(f"{kind}: {exc}") from None
+    primary = isinstance(on, str)
+    u, v = in_plane(on) if primary else ("u", "v")
+    label = on_label(on)
+    own = (u, v) if primary else LETTERS  # a face's own axes are known only where its plane is (the kernel)
     offset = 0.0 if offset is None else offset
     tilt = 0.0 if tilt is None else tilt
     if not _num(offset):
@@ -100,7 +256,7 @@ def check(kind: str, on: Any, near: Any = None, along: Any = None, about: Any = 
         out["near"] = (float(near[0]), float(near[1]))
     if kind == "axis":
         along = "normal" if along is None else along
-        if along not in ("normal", u, v):
+        if along not in ("normal", *own):
             raise GeometryError(f"axis: along must be 'normal', {u!r} or {v!r} (the {label} plane's own axes), "
                                 f"got {along!r}")
         out["along"] = along
@@ -115,7 +271,7 @@ def check(kind: str, on: Any, near: Any = None, along: Any = None, about: Any = 
     if kind == "plane":
         if about is None and tilt:
             about = u
-        if about is not None and about not in (u, v):
+        if about is not None and about not in own:
             raise GeometryError(f"plane: about must be {u!r} or {v!r} (the {label} plane's own axes), got {about!r}")
         if near is None:
             near = offset if about is None else (offset, tilt)
@@ -158,13 +314,13 @@ def start(spec: dict[str, Any]) -> list[float]:
 
 
 def _start_angle(spec: dict[str, Any]) -> float:
-    return 0.0 if spec["along"] == in_plane(spec["on"])[0] else 90.0
+    return 90.0 if spec["along"] == names_of(spec)[1] else 0.0
 
 
 def _on(spec: dict[str, Any], a: float, b: float, w: float = 0.0) -> list[float]:
-    p = PRIMARY[spec["on"]]
-    u, v, n = AXES[p["u"]], AXES[p["v"]], p["n"]
-    return [round(a * u[i] + b * v[i] + w * n[i], 9) + 0.0 for i in range(3)]
+    bs = basis_of(spec)
+    o, u, v, n = bs["origin"], bs["u"], bs["v"], bs["n"]
+    return [round(o[i] + a * u[i] + b * v[i] + w * n[i], 9) + 0.0 for i in range(3)]
 
 
 def _unit(a) -> list[float]:
@@ -178,8 +334,8 @@ def place(spec: dict[str, Any], x: list[float] | None = None) -> dict[str, Any]:
     to an axis); a line also has ``ends`` and ``length``."""
     x = start(spec) if x is None else [float(t) for t in x]
     kind = spec["kind"]
-    p = PRIMARY[spec["on"]]
-    u, v, n = list(AXES[p["u"]]), list(AXES[p["v"]]), list(p["n"])
+    bs = basis_of(spec)
+    o, u, v, n = bs["origin"], list(bs["u"]), list(bs["v"]), list(bs["n"])
     w = spec.get("offset", 0.0)
     if kind == "point" or (kind == "axis" and spec["along"] == "normal"):
         return {"kind": kind, "origin": _on(spec, x[0], x[1], w), "z": n, "x": u}
@@ -193,10 +349,11 @@ def place(spec: dict[str, Any], x: list[float] | None = None) -> dict[str, Any]:
         return {"kind": "axis", "origin": origin, "z": d, "x": n}
     if kind == "plane":
         if spec.get("about") is None:
-            return {"kind": "plane", "origin": [round(x[0] * n[i], 9) + 0.0 for i in range(3)], "z": n, "x": u}
-        pivot = AXES[spec["about"]]
+            return {"kind": "plane", "origin": [round(o[i] + x[0] * n[i], 9) + 0.0 for i in range(3)], "z": n, "x": u}
+        pivot = v if spec["about"] == bs["names"][1] else u
         z = list(_rotate(n, pivot, x[1]))
-        return {"kind": "plane", "origin": [round(x[0] * z[i], 9) + 0.0 for i in range(3)], "z": z, "x": list(pivot)}
+        return {"kind": "plane", "origin": [round(o[i] + x[0] * z[i], 9) + 0.0 for i in range(3)], "z": z,
+                "x": list(pivot)}
     a, b = _on(spec, x[0], x[1], w), _on(spec, x[2], x[3], w)
     d = _unit([b[i] - a[i] for i in range(3)]) or u
     side = [n[1] * d[2] - n[2] * d[1], n[2] * d[0] - n[0] * d[2], n[0] * d[1] - n[1] * d[0]]

@@ -277,15 +277,100 @@ def _foot(p, line) -> list[float]:
     return _add(line.p, _mul(line.d, _dot(_sub(p, line.p), line.d)))
 
 
+def sketch_basis(on: dict[str, Any], sources: dict[str, Any], asm: Assembly,
+                 placements: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """The sketch plane of a reference placed on a part's flat face or plane datum, in world coordinates at the solved
+    pose (``references.basis``), and what is wrong (None when nothing): a face a rebuild lost, or one that is not flat,
+    keeps the plane its signature recorded (its centre and normal), so the reference stays where it was and is an
+    error until it is placed again (Q2 of "Sketch on any face")."""
+    from .frames import flat_face_frame
+    from .model import ref_from
+    from .references import basis, on_label
+
+    ref = ref_from(on)
+    label = on_label(on)
+    trsf = placements.get(ref.instance)
+    inst = asm.instances.get(ref.instance)
+    src = sources.get(inst.source) if inst is not None else None
+    problem = None
+    fr = None
+    if inst is None:
+        problem = f"its plane, {label}, is on {ref.instance!r}, which is not a component of the assembly"
+    elif trsf is None:
+        problem = f"its plane, {label}: {ref.instance} is not placed (it does not build, or nothing joins it)"
+    elif ref.kind == "frame":
+        fr = (src.frames if src else {}).get(ref.name)
+        if fr is None:
+            problem = f"its plane: {ref.instance} has no datum or frame {ref.name!r}"
+        elif fr.get("kind") != "plane":
+            problem, fr = f"its plane, {label}, is a{'n' if fr.get('kind') == 'axis' else ''} {fr.get('kind')}", None
+    elif src is None or src.shape is None:
+        problem = f"its plane, {label}: {ref.instance}'s model is not built"
+    else:
+        found = find(src.shape, "face", ref.index, ref.signature)
+        if found["status"] == "lost":
+            problem = f"its face, {label}, cannot be found (gone after a rebuild?): place it on a face again"
+        else:
+            fr = flat_face_frame(found["shape"])
+            if fr is None:
+                problem = f"its face, {label}, is not flat: place it on a flat face or a plane"
+    if fr is not None:
+        w = pose.trsf_frame(pose.mul(trsf, pose.frame_trsf(fr)), "plane")
+        return basis(w["origin"], w["z"], w.get("x"), on), None
+    sig = ref.signature
+    center, normal = sig.get("center"), sig.get("normal")
+    if center and normal:  # where the face was, as recorded when it was picked
+        if trsf is not None:
+            w = pose.trsf_frame(pose.mul(trsf, pose.frame_trsf({"origin": list(center), "z": list(normal),
+                                                                   "kind": "plane"})), "plane")
+            center, normal = w["origin"], w["z"]
+        return basis(center, normal, None, on), problem
+    return basis([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], None, on), problem
+
+
 def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[str, Any],
                      tol: dict[str, float]) -> dict[str, Any]:
     """Move the references so the driving dimensions and constraints on them hold (``refsolve``); keeps their
     frames on ``asm.solved_references`` for everything measured after. Returns, per reference, its free and total
-    degrees of freedom, and the equations that conflict or cannot be measured."""
-    from .references import place, start
+    degrees of freedom, and the equations that conflict or cannot be measured. A reference on a part's face or datum
+    is placed on that plane where the part is now; one on a reference plane moves with it."""
+    from .references import GeometryError, names_of, place, plane_basis, start
     from .refsolve import Equation, Unknown, solve
 
-    unknowns = [Unknown(r.name, start(r.spec), lambda x, spec=r.spec: place(spec, x)) for r in asm.references.values()]
+    unknowns = []
+    on_errors: dict[str, str] = {}
+    for r in asm.references.values():
+        on = r.on
+        r.basis = None
+        if isinstance(on, dict) and on.get("kind") == "reference":
+            spec = dict(r.spec)
+
+            def on_plane(x, host_frame, spec=spec, on=on):
+                return place({**spec, "basis": plane_basis(host_frame, on)}, x)
+
+            host = on.get("name")
+            if host in asm.references:
+                unknowns.append(Unknown(r.name, start(spec), on_plane, host=host))
+                continue
+            on_errors[r.name] = f"its plane, {host!r}, is not a reference plane of the assembly"
+            r.basis = plane_basis({"origin": [0.0, 0.0, 0.0], "z": [0.0, 0.0, 1.0]}, on)
+        elif isinstance(on, dict):
+            r.basis, problem = sketch_basis(on, sources, asm, placements)
+            if problem:
+                on_errors[r.name] = problem
+        names = names_of(r.spec)
+        held = [w for w in (r.along if r.kind == "axis" and r.along != "normal" else None, r.about) if w]
+        if any(w not in names for w in held):
+            on_errors.setdefault(r.name, f"{held[0]!r} is not one of its plane's own axes, {names[0]} and "
+                                         f"{names[1]}: it is taken as {names[0]}")
+            fix = {"along": names[0]} if r.kind == "axis" else {"about": names[0]}
+            spec = {**r.spec, **fix}
+        else:
+            spec = r.spec
+        try:
+            unknowns.append(Unknown(r.name, start(spec), lambda x, spec=spec: place(spec, x)))
+        except GeometryError as exc:
+            on_errors.setdefault(r.name, str(exc))
     items: list[tuple[int, str, Any]] = [(d.line or 0, "dimension", d) for d in asm.dimensions.values()]
     items += [(c.line or 0, "constraint", c) for c in asm.constraints.values()]
     equations = []
@@ -305,6 +390,11 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
     groups = {g[0]: g for g in chains(asm).values()}
     result = solve(unknowns, equations, groups)
     asm.solved_references = result.frames
+    for u in unknowns:  # the sketch plane each reference on a reference plane found there
+        if u.host is not None:
+            host = result.frames.get(u.host)
+            ref = asm.references[u.name]
+            ref.basis = plane_basis(host, ref.on) if host else None
     drives: dict[str, list[str]] = {}
     for eq in equations:
         if eq.key in result.held:
@@ -312,7 +402,7 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
                 drives.setdefault(n, []).append(eq.key.split(":", 1)[1])
     return {"free": result.free, "values": result.values, "conflicts": result.conflicts, "errors": result.errors,
             "drives": drives, "equations": {eq.key: list(eq.names) for eq in equations},
-            "chain_free": result.group_free}
+            "chain_free": result.group_free, "on_errors": on_errors}
 
 
 def references(asm: Assembly, solved: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -330,6 +420,11 @@ def references(asm: Assembly, solved: dict[str, Any] | None = None) -> list[dict
                 "driven_by": (solved.get("drives") or {}).get(r.name, [])}
         if fr["kind"] == "line":
             item.update(ends=fr["ends"], length=fr["length"])
+        if r.basis is not None:
+            item["basis"] = {k: (list(v) if isinstance(v, tuple) else v) for k, v in r.basis.items()}
+        problem = (solved.get("on_errors") or {}).get(r.name)
+        if problem:
+            item["error"] = f"{r.kind} {r.name!r}: {problem}"
         out.append(item)
     groups = chains(asm)
     for item in out:
@@ -555,6 +650,10 @@ def measure(asm: Assembly, sources: dict[str, Any],
                 f"(off by {_off_text(c['off'])}; holds within {c['tol']['mm']:g} mm and {c['tol']['deg']:g}°)",
                 constraint=c["name"], components=comps, measured=c["off"]))
     refs = references(asm, solved)
+    for item in refs:
+        if item.get("error"):
+            comps = [item["on"]["instance"]] if isinstance(item.get("on"), dict) and item["on"].get("instance") else []
+            findings.append(_finding("error", item["error"], reference=item["name"], components=comps))
     groups = chains(asm)
     for c in cons:  # a coincident that joins two lines of one chain: the viewer shows the chain as one line
         con = asm.constraints.get(c["name"])

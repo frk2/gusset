@@ -1681,13 +1681,13 @@ class MainWindow(QMainWindow):
         if tool is None or tool.plane is None:
             self.reference_bar.show_hint(kind, self._annotation_names())
         elif kind == "line":
-            self.reference_bar.show_chain(tool.spec, tool.snap, tool.plane)
+            self.reference_bar.show_chain(tool.spec, tool.snap, tool.basis)
         elif kind in ("point", "axis"):
             from .reference_tool import held_join
 
             snap = tool.snap
-            held = snap is None or held_join(kind, tool.along, tool.plane, snap) is not None
-            self.reference_bar.show_place(kind, tool.plane, tool.along, snap, held)
+            held = snap is None or held_join(kind, tool.along, tool.basis, snap) is not None
+            self.reference_bar.show_place(kind, tool.basis, tool.along, snap, held)
 
     def leave_reference_plane(self) -> bool:
         """Leave the locked plane (Esc, the bar's chip): a chain being drawn is written first; the planes come back,
@@ -1714,14 +1714,16 @@ class MainWindow(QMainWindow):
         service = self.controller.service
         if service is None:
             return
+        from ..assembly.references import on_label, on_text
+
         kind, on = spec["kind"], spec["on"]
 
         def done(out: dict[str, Any]) -> None:
             held = f", coincident with {spec['label']}" if out.get("constraints") else ""
-            self.statusBar().showMessage(f"Added {kind} {out.get('name')} on the {on} plane{held}: add dimensions to "
+            self.statusBar().showMessage(f"Added {kind} {out.get('name')} on {on_label(on)}{held}: add dimensions to "
                                          "place it", 8000)
 
-        self.controller.run_async(service.add_reference, None, kind, on, near=spec["near"], along=spec.get("along"),
+        self.controller.run_async(service.add_reference, None, kind, on_text(on), near=spec["near"], along=spec.get("along"),
                                   joins=spec.get("joins") or None, busy=f"Adding a {kind}…", on_done=done)
 
     def _annotation_refusal(self, what: str) -> str | None:
@@ -1763,16 +1765,18 @@ class MainWindow(QMainWindow):
         if service is None:
             return
         joins = [{"at": j["at"], "to": j["to"]} for j in spec.get("joins") or []]
+        from ..assembly.references import on_label, on_text
+
         n = len(spec["points"]) - 1
         on = spec["on"]
 
         def done(out: dict[str, Any]) -> None:
             held = len(out.get("constraints") or []) - (n - 1)
             joined = f", {held} point{'s' if held != 1 else ''} joined" if held else ""
-            self.statusBar().showMessage(f"Added {', '.join(out.get('lines') or [])} on the {on} plane{joined}: "
+            self.statusBar().showMessage(f"Added {', '.join(out.get('lines') or [])} on {on_label(on)}{joined}: "
                                          "add dimensions to place them", 8000)
 
-        self.controller.run_async(service.add_polyline, on, spec["points"], joins=joins,
+        self.controller.run_async(service.add_polyline, on_text(on), spec["points"], joins=joins,
                                   busy=f"Adding {n} line{'s' if n != 1 else ''}…", on_done=done)
 
     def _on_reference_pick(self, spec: dict[str, Any]) -> None:
@@ -1796,6 +1800,8 @@ class MainWindow(QMainWindow):
         service = self.controller.service
         if service is None:
             return
+        from ..assembly.references import on_label, on_text
+
         name, kind = spec["name"], spec["kind"]
         if name in self._annotation_names():
             self.statusBar().showMessage(f"The name {name!r} is already used in the assembly: choose another", 8000)
@@ -1803,7 +1809,7 @@ class MainWindow(QMainWindow):
 
         def done(out: dict[str, Any]) -> None:
             free = (out.get("reference") or {}).get("free")
-            self.statusBar().showMessage(f"Added {kind} {name} on the {spec['on']} plane, floating ({free} DOF free): "
+            self.statusBar().showMessage(f"Added {kind} {name} on {on_label(spec['on'])}, floating ({free} DOF free): "
                                          "add dimensions to place it", 8000)
             if self.reference_kind:
                 core = self.viewer.core
@@ -1816,7 +1822,7 @@ class MainWindow(QMainWindow):
                 if focus is None or not focus.isVisible() or self.reference_bar.isAncestorOf(focus):
                     self.viewer.setFocus()  # Add is hidden again: Esc and the next pick go to the viewport
 
-        self.controller.run_async(service.add_reference, name, kind, spec["on"], near=spec.get("near"),
+        self.controller.run_async(service.add_reference, name, kind, on_text(spec["on"]), near=spec.get("near"),
                                   along=spec.get("along"), about=spec.get("about"),
                                   busy=f"Adding {kind} {name}…", on_done=done)
 

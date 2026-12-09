@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..assembly.references import on_label
 from .scene import TAG_COLORS, tag_group
 from .showme import PILL_ROW, SHOW_ME_COLUMN, add_show_me
 from .theme import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, DISABLED, ERROR, MUTE, OK, WARN
@@ -465,7 +466,7 @@ class ModelTree(QTreeWidget):
                 continue  # one row for the chain, its first line's
             group = chain or [r]
             shown += 1
-            on = {"top": "Top", "front": "Front", "right": "Right"}.get(r.get("on"), r.get("on"))
+            on = on_label(r.get("on"))  # Top, a part's face, a datum or a reference plane
             kind = r.get("kind")
             if kind == "axis":
                 where = [f"square to {on}" if r.get("along") in (None, "normal") else f"in {on}"]

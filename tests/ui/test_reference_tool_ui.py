@@ -78,7 +78,7 @@ def _set(qtbot, edit, text):
 
 def _added(qtbot, w, tool):
     """Add's callback clears the pick on the main thread; the reload that shows the new one can come before it."""
-    qtbot.waitUntil(lambda: tool.spec is None and "pick a primary plane" in w.reference_bar.label.text(),
+    qtbot.waitUntil(lambda: tool.spec is None and "pick a plane, Top, Front or Right" in w.reference_bar.label.text(),
                     timeout=10000)
 
 
@@ -135,7 +135,7 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     # round distance off, parallel, and floats along its normal
     w.reference_actions["plane"].trigger()
     assert tool.kind == "plane" and w.reference_bar.isVisible()
-    assert "pick a primary plane" in w.reference_bar.label.text()
+    assert "pick a plane, Top, Front or Right" in w.reference_bar.label.text()
     pt = w.viewer.point_to_widget("", (0, 0.6 * h, 0.6 * h))
     w.viewer.hover_at(pt.x(), pt.y())
     assert tool.hover == "right" and "hover:right" in tool.drawn
@@ -166,7 +166,8 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     # dot), and each click after adds an axis square to it, at once (no Add)
     w.reference_actions["axis"].trigger()
     assert tool.kind == "axis" and not w.reference_actions["plane"].isChecked()
-    _lock(w, (0.3 * h, 0.8 * h, 0), "top")  # where nothing nearer (Front) covers Top in the iso view
+    # where nothing nearer (Front, plane_1: any plane drawn in front picks first) covers Top in the iso view
+    _lock(w, (0.3 * h, -0.8 * h, 0), "top")
     assert _looks_along(w) == ISO and sorted(ann.drawn["primary"]) == ["origin", "top", "trace:front",
                                                                                 "trace:right"]
     assert bar.direction["normal"].isChecked() and bar.direction["y"].isVisible() and not bar.direction["z"].isVisible()
@@ -206,7 +207,7 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     assert tool.kind == "line" and tool.plane == "front" and bar.plane_chip.isVisible()
     bar.plane_chip.click()
     assert tool.plane is None and _looks_along(w) == iso
-    _lock(w, (0.3 * h, 0.8 * h, 0), "top")
+    _lock(w, (0.3 * h, -0.8 * h, 0), "top")
     _world_click(w, (0.6 * h, 0.78 * h, 0))
     assert tool.spec["on"] == "top" and len(tool.spec["points"]) == 1
     assert "Line on Top (XY)</b>: first point" in bar.label.text() and not bar.add.isVisible()

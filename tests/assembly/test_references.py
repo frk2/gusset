@@ -85,7 +85,8 @@ def test_a_file_from_before_references_floated_reads_as_where_they_start():
 
 
 @pytest.mark.parametrize("args, kw, why", [
-    (("plane", "side"), {}, "primary plane"),
+    (("plane", 3), {}, "primary plane"),
+    (("point", "origin"), {}, "must be a plane"),
     (("axis", "top", (1, 2), "z"), {}, "along must be"),
     (("plane", "front", None, None, "y"), {"tilt": 10}, "about must be"),
     (("point", "top", (1,)), {}, "near must be"),
@@ -653,3 +654,108 @@ def test_a_chain_is_one_line(tmp_path, kernel):
     assert len(s.history.steps()) == steps + 1
     s.history.undo()
     assert "line_3" in (root / "assembly.py").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------- on any face (Scratchpad "Sketch on any face")
+def _flat_face(shape, normal, z=None):
+    """The index of the flat face of ``shape`` with this outward normal (and centre height ``z``)."""
+    from OCP.TopAbs import TopAbs_FACE
+
+    from gusset.assembly.frames import flat_face_frame
+    from gusset.geometry import indexed_map
+
+    m = indexed_map(shape, TopAbs_FACE)
+    for i in range(1, m.Extent() + 1):
+        fr = flat_face_frame(m.FindKey(i))
+        if fr and fr["z"] == pytest.approx(normal, abs=1e-6) and (z is None or fr["origin"][2] == pytest.approx(z)):
+            return i, fr
+    raise AssertionError(f"no flat face with normal {normal}")
+
+
+def test_a_reference_on_a_part_face_follows_it(tmp_path, kernel):
+    """Point, Axis, Plane and Line on a part's flat face: placed on its plane (a face parallel to Top takes X and Y,
+    measured from the origin's foot; a slanted one u along its longest edge), written as face(...), following the
+    face when the part changes; on a reference plane, moving with it; a round face refused; removing the plane
+    removes what is on it (decided with Faraz on 2026-12-08: Scratchpad "Sketch on any face", all A)."""
+    import math
+
+    from gusset.service import ProjectService, ServiceError
+
+    root = tmp_path / "bracket"
+    shutil.copytree(REPO / "examples" / "demo_bracket", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    s = ProjectService(root, kernel)
+    s.regen()
+    top, _ = _flat_face(s._source_shape("base_plate"), [0, 0, 1], 8)
+    out = s.add_reference("p_top", "point", f"base_plate/face/{top}", near=[10, 5])
+    assert out["reference"]["origin"] == pytest.approx([10, 5, 8])
+    assert out["reference"]["basis"]["names"] == ["x", "y"] and "error" not in out["reference"]
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert f'ASSEMBLY.point("p_top", face("base_plate", {top}, type="plane"' in text
+    ax = s.add_reference("a_top", "axis", f"base_plate/face/{top}", near=[0, 20], along="y")["reference"]
+    assert ax["z"] == pytest.approx([0, 1, 0]) and ax["origin"][2] == pytest.approx(8)
+    pl = s.add_reference("pl_top", "plane", f"base_plate/face/{top}", near=12)["reference"]
+    assert pl["origin"] == pytest.approx([0, 0, 20]) and pl["z"] == pytest.approx([0, 0, 1])
+    ln = s.add_polyline(f"base_plate/face/{top}", [[0, 0], [20, 10]])["references"][0]
+    assert [*ln["ends"][0], *ln["ends"][1]] == pytest.approx([0, 0, 8, 20, 10, 8])
+    # a slanted chamfer face: u along its longest straight edge, v across it
+    r = 1 / math.sqrt(2)
+    cham, fr = _flat_face(s._source_shape("base_plate"), [r, 0, r])
+    p = s.add_reference("p_cham", "point", f"base_plate/face/{cham}", near=[3, 0])["reference"]
+    assert p["basis"]["names"] == ["u", "v"] and p["basis"]["u"] == pytest.approx([0, 1, 0])
+    assert sum((p["origin"][i] - fr["origin"][i]) * fr["z"][i] for i in range(3)) == pytest.approx(0, abs=1e-6)
+    tilted = s.add_reference("pl_cham", "plane", f"base_plate/face/{cham}", near=[0, 10], about="u")["reference"]
+    assert tilted["about"] == "u" and "error" not in tilted
+    # the part changes: the plate is 9 mm thick now, and what is on its top face rises with it
+    s.edit_part("base_plate", find="L, W, T = 80, 60, 8", replace="L, W, T = 80, 60, 9")
+    refs = {x["name"]: x for x in s.assembly["annotations"]["references"]}
+    assert refs["p_top"]["origin"] == pytest.approx([10, 5, 9]) and "error" not in refs["p_top"]
+    assert refs["pl_top"]["origin"] == pytest.approx([0, 0, 21])
+    # on a reference plane: it moves with the plane a dimension places
+    s.add_reference("shelf", "plane", "top", near=30)
+    q = s.add_reference("q", "point", "ref:shelf", near=[5, 5])["reference"]
+    assert q["origin"] == pytest.approx([5, 5, 30])
+    s.add_dimension("shelf_height", "ref:origin", "ref:shelf", value=40)
+    refs = {x["name"]: x for x in s.assembly["annotations"]["references"]}
+    assert refs["q"]["origin"] == pytest.approx([5, 5, 40]) and refs["shelf"]["status"] == "fixed"
+    assert 'ASSEMBLY.point("q", reference("shelf"), near=(5, 5))' in (root / "assembly.py").read_text(encoding="utf-8")
+    # what is not a plane is refused
+    bore = next(i for i in range(1, 60) if (s._ref(f"base_plate/face/{i}", what="ref on").get("signature") or {})
+                .get("type") == "cylinder")
+    with pytest.raises(ServiceError, match="not flat"):
+        s.add_reference(None, "point", f"base_plate/face/{bore}", near=[0, 0])
+    with pytest.raises(ServiceError, match="not a reference plane"):
+        s.add_reference(None, "point", "ref:p_top", near=[0, 0])
+    # renaming the plane renames it in what is on it; removing it removes them too
+    s.rename_annotation("shelf", "deck")
+    assert 'ASSEMBLY.point("q", reference("deck")' in (root / "assembly.py").read_text(encoding="utf-8")
+    assert set(s.remove("deck")["changed"]) == {"deck", "q", "shelf_height"}
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert '"q"' not in text and '"deck"' not in text
+
+
+def test_a_lost_face_keeps_its_place_and_is_an_error():
+    """A face a rebuild lost: the reference keeps the plane its signature recorded, and says so."""
+    from gusset.assembly.annotations import sketch_basis
+
+    asm = model.Assembly("t")
+    asm.add("plate")
+    on = model.face("plate", 4, type="plane", center=(0, 0, 8), normal=(0, 0, 1)).to_dict()
+    b, problem = sketch_basis(on, {}, asm, {})
+    assert "not placed" in problem and b["origin"] == pytest.approx([0, 0, 8]) and b["names"] == ("x", "y")
+    asm.point("p", model.face("plate", 4, type="plane", center=(0, 0, 8), normal=(0, 0, 1)), near=(1, 2))
+    item = _solve(asm)[1]["p"]
+    assert item["origin"] == pytest.approx([1, 2, 8]) and "not placed" in item["error"]
+    with pytest.raises(model.AssemblyError, match="reference plane defined above"):
+        asm.point("q", model.reference("nope"))
+
+
+def test_a_reference_on_a_plane_datum(service, swingarm):
+    """A part's plane datum is a sketch plane too; an axis datum is refused."""
+    from gusset.service import ServiceError
+
+    p = service.add_reference("mid", "point", "swingarm/datum/centre_plane", near=[0, 0])["reference"]
+    assert "error" not in p and p["basis"]["on"]["name"] == "centre_plane"
+    d = service.add_dimension("on_mid", "ref:mid", "swingarm/datum/centre_plane")["dimension"]
+    assert d["value"] == pytest.approx(0, abs=1e-6)
+    with pytest.raises(ServiceError, match="not a plane"):
+        service.add_reference(None, "point", "swingarm/datum/pivot", near=[0, 0])

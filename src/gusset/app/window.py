@@ -451,11 +451,18 @@ class MainWindow(QMainWindow):
         self.components = ComponentsPanel(read_vendors=False)  # read once the window is open (_after_open)
         self.components.set_kernel(self.controller.kernel)  # the built-in catalog's images render there
         self.components_dock = self._dock("Components", self.components, Qt.DockWidgetArea.RightDockWidgetArea, 380)
+        from .bom_panel import BomPanel
+
+        self.bom_panel = BomPanel()  # the bill of materials by maker and vendor (app/bom_panel.py)
+        self.bom_dock = self._dock("BOM", self.bom_panel, Qt.DockWidgetArea.RightDockWidgetArea, 380)
         self.tabifyDockWidget(self.agent_dock, self.tasks_dock)
         self.tabifyDockWidget(self.tasks_dock, self.components_dock)
+        self.tabifyDockWidget(self.components_dock, self.bom_dock)
         self.agent_dock.raise_()
-        # behind the Agent tab: Tasks builds its rows and Components reads the keyring when their tab shows
-        for dock, panel in ((self.tasks_dock, self.tasks_panel), (self.components_dock, self.components)):
+        # behind the Agent tab: Tasks builds its rows, Components reads the keyring and BOM reads its prices when their
+        # tab shows
+        for dock, panel in ((self.tasks_dock, self.tasks_panel), (self.components_dock, self.components),
+                            (self.bom_dock, self.bom_panel)):
             panel.on_screen = False
             dock.visibilityChanged.connect(panel.set_on_screen)
         QTimer.singleShot(0, self._unelide_dock_tabs)
@@ -557,6 +564,8 @@ class MainWindow(QMainWindow):
         self.components.importRequested.connect(self.import_step_file)
         self.components.addToLibraryRequested.connect(self.add_to_library)
         self.components.vendorFetchRequested.connect(self.fetch_vendor_part)
+        self.bom_panel.instanceActivated.connect(self._on_instance_activated)
+        self.bom_panel.pricesRequested.connect(self.fetch_bom_prices)
         self.components.vendorSearchRequested.connect(self.search_vendor_api)
         self.components.vendorSettingsRequested.connect(self.show_vendor_settings)
         self.components.refetchRequested.connect(self.refetch_model)
@@ -2433,6 +2442,8 @@ class MainWindow(QMainWindow):
         self.tree.set_model(event["items"], self.assembly)
         self.refresh_eyes()
         self.components.set_project_components(event["items"])
+        service, asm, results = self.controller.service, self.assembly, dict(self.items)
+        self.bom_panel.set_source((lambda: service.bom_view(asm, results)) if service is not None else None)
         self._vendor_state(first=self._first_load)
         self._refresh_history()
         self.animator.stop()
@@ -3077,6 +3088,33 @@ class MainWindow(QMainWindow):
         self.controller.run_async(lambda: service.vendor_fetch_cad(vendor, part_number, by_agent=False,
                                                                    place={"target": target}),
                                   busy=f"Fetching {part_number}…", on_done=self._on_imported)
+
+    def fetch_bom_prices(self) -> None:
+        """The BOM tab's Get prices: look up its bought parts' vendor part numbers on a thread, then show the prices."""
+        service = self.controller.service
+        if service is None:
+            self.bom_panel.set_fetching(False)
+            return
+
+        def run() -> dict[str, Any]:
+            try:
+                return service.bom_fetch_prices()
+            except Exception as exc:  # noqa: BLE001 - said in the status bar; the button comes back
+                return {"looked_up": 0, "errors": [str(exc) or type(exc).__name__]}
+
+        def done(result: dict[str, Any]) -> None:
+            self.bom_panel.set_fetching(False)
+            self.bom_panel.refresh()
+            errors = result.get("errors") or []
+            msg = f"Prices: looked up {result.get('looked_up', 0)} part(s)"
+            if errors:
+                msg += f" · {len(errors)} failed: {errors[0]}"
+                from ..activity import LOG
+
+                LOG.warn("app", f"Get prices: {len(errors)} part(s) failed", "\n".join(errors))
+            self.statusBar().showMessage(msg, 10000)
+
+        self.controller.run_async(run, busy="Getting prices…", on_done=done)
 
     def search_vendor_api(self, vendor: str, query: str) -> None:
         sec = self.components.vendor_sections.get(vendor)

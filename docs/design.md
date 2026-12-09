@@ -403,6 +403,19 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   process, material and stock; bought parts with vendor, part number or library generator
   and size, and the order reference (`order_as`, e.g. a McMaster part number as text).
   `exports/bom.csv` and `exports/bom.md`.
+- **BOM tab** (`app/bom_panel.py`, decided with Faraz on 2026-12-09, Scratchpad mockup "BOM tab mockup"): a tab of
+  the right dock beside Components, for its height. Every BOM line grouped by who it is ordered from: a maker for made
+  parts (the PEM hardware it presses in goes with it), a vendor for bought ones (a library part's `order_as` vendor),
+  "No vendor" for the user's own STEP parts, "To be decided" for mocks (last, in italics). Each group's line has its
+  piece count, lead time (the maker's `lead_time`, or a live quote's days) and the total of the prices Gusset has;
+  each part's line its quantity and total, with what it is and its unit price under its name. Total means cost:
+  the known prices add up, and the total says how many lines it leaves out ("+ N without a price"); "—" where Gusset
+  has no number. Prices come only from what Gusset already holds: a made part's cached live quote (OSH Cut, RMFG;
+  its Standard lead time) and a bought part's looked-up price (`vendor_lookup`'s project cache; whole packs at the
+  price break). A quote for another quantity is scaled and, like one from before the part changed, shown as an
+  estimate (≈, amber). Opening the tab reaches nothing; Get prices (the user's click) looks up each bought part that
+  has a vendor part number (a part ordered by search term has none, so no price). Double-click selects the line's
+  component; Copy CSV copies `bom.csv`'s columns. The view is `ProjectService.bom_view`, built while the tab shows.
 
 The UI's tree has **Parts** and **Joints**. Parts lists placed instances (tag, source,
 what holds it and the DOF it has left, and the source part's DFM badge) without a second row for each source.
@@ -1389,7 +1402,7 @@ uses the JSON endpoints mcmaster.com's own pages call, with a browser session's 
 Rules that hold:
 
 - **Only on request.** Gusset reaches McMaster only when the user presses Enter (or Search, a family chip, Drop
-  in, Get STEP, a re-fetch) or the agent calls `catalog_search(catalog="mcmaster")`, `vendor_lookup` or
+  in, Get STEP, a re-fetch, the BOM tab's Get prices) or the agent calls `catalog_search(catalog="mcmaster")`, `vendor_lookup` or
   `vendor_fetch_cad`; typing searches nothing. There is no request-rate limit of Gusset's own
   (`[mcmaster.client] min_interval_s = 0`, the user's decision); mcmaster-cli's error on a refusal is shown.
 - **The session.** mcmaster-cli opens its session with a real browser; Gusset gives it one from Qt WebEngine

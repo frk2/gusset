@@ -2613,15 +2613,16 @@ class MainWindow(QMainWindow):
 
     def _sync_selection_row(self) -> None:
         """The selection row shows while a project is open, at one height: the selection bar, or with nothing selected
-        the hint in its place (blank while a tool, Dimension, Measure, Point, Axis, Plane or Line, has the viewport: the
-        tool's own hint says what to pick). A pick, a click on empty space or a tool turned on never resizes the
-        viewport under it."""
+        the hint in its place, so a pick or a click on empty space never resizes the viewport under it. The Dimension
+        tool keeps it, blank (its hint is in the viewport's corner: the model does not move as it turns on); Measure,
+        Point, Axis, Plane and Line show their own bar in its place."""
         core = self.viewer.core
-        tool = bool(getattr(self, "reference_kind", None)) or (core is not None and core.dimension_mode)
+        tool_bar = bool(getattr(self, "reference_kind", None)) or self.measuring
+        dimension = core is not None and core.dimension_mode
         m = self.selection_row.layout().contentsMargins()
         self.selection_row.setFixedHeight(self.selection_bar.row_height() + m.top() + m.bottom())  # as styled now
-        self.selection_hint.setVisible(self.selection_bar.isHidden() and not tool)
-        self.selection_row.setVisible(self.controller.service is not None)
+        self.selection_hint.setVisible(self.selection_bar.isHidden() and not dimension)
+        self.selection_row.setVisible(self.controller.service is not None and not tool_bar)
 
     def _on_instance_activated(self, name: str) -> None:
         self.end_show_me()

@@ -404,7 +404,7 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
     loose = len(checks.get("undescribed") or []) + len(checks.get("unexplained") or [])
     if rev.get("auto") or loose:
         out.append(f'<p style="color:{WARN}; font-size:11px">{_pin("!", WARN)} Some changes have no note from the '
-                   "agent: the Scratchpad shows them.</p>")
+                   "agent: the Diff shows them.</p>")
     if checks.get("marks_open"):
         out.append(f'<p style="color:{WARN}; font-size:11px">Your markup regions not addressed: '
                    f'{_esc(", ".join(checks["marks_open"]))}</p>')
@@ -416,14 +416,14 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
     return "".join(out)
 
 
-PINNED_ACTIONS = ("approve", "taskdiff")  # on the task conversation's pinned review bar, not in its card
+PINNED_ACTIONS = ("approve", "reject", "taskdiff")  # on the task conversation's pinned review bar, not in its card
 
 
 def review_actions(task: dict[str, Any], busy: bool = False, rev_index: int = -1) -> list[tuple[str, str]]:
     """A task's review actions, in order, as (action, label): Approve (proposed, no errors, its agent idle),
-    Reject, Scratchpad (an open task's: what it stages, as a diff; a closed one's Changes, or View additions) and
-    Preview. There is no Change: Mark up (M) on the task's conversation, or a
-    reply to its agent, asks for changes."""
+    Reject and Diff (an open task's: what it stages; a closed one's Changes, or View additions). There is no
+    Change: Mark up (M) on the task's conversation, or a reply to its agent, asks for changes; and no Preview
+    (removed at the user's request, 2026-12-09: opening the task's conversation shows its staged model)."""
     status = task["status"]
     revs = task.get("revisions") or []
     rev = revs[rev_index] if revs else None
@@ -433,11 +433,9 @@ def review_actions(task: dict[str, Any], busy: bool = False, rev_index: int = -1
             actions.append(("approve", "Approve"))
         actions.append(("reject", "Reject"))
     if status in ("open", "proposed", "blocked", "changes"):
-        actions.append(("taskdiff", "Scratchpad"))
+        actions.append(("taskdiff", "Diff"))
     elif rev is not None and (rev.get("parts") or (rev.get("assembly") or {}).get("changes")):
         actions.append(("taskdiff", "View additions" if additions_only(rev) else "Changes"))
-    if status in ("open", "proposed", "blocked", "changes"):
-        actions.append(("preview", "Preview"))
     return actions
 
 

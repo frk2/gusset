@@ -377,7 +377,7 @@ The cards already show the pictures and numbers. Reply in two or three lines, es
 
 - what the task does, in one sentence;
 - anything the user should look at closely, by the part's name ("check `bracket`: the wall is now 73 mm
-  tall"; the task card has no note numbers, only its Scratchpad does), and any accepted warning;
+  tall"; the task card has no note numbers, only its Diff does), and any accepted warning;
 - If blocked, point to the part cards. Otherwise, say the user can approve or ask for changes.
 
 Never apply, approve or reject a task yourself. There is no tool for it: only the user's click

@@ -34,15 +34,20 @@ def turn(qtbot, w, text: str) -> None:
 
 
 def shown(qtbot, w, owner: str, evidence_dir, name: str) -> dict:
-    """Show ``owner``'s scratchpad with its button, wait for it, click the first Show me pill in the agent's reply."""
+    """Show ``owner``'s scratchpad (a task's with its review bar's Diff, the main agent's with its card's Show ›),
+    wait for it, click the first Show me pill in the agent's reply."""
     pads = w.controller.scratchpads
     record = pads.get(owner)
     assert record is not None, w.agent.transcript_text("*")
     (evidence_dir / f"{name}-scratchpad.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     conv = "" if owner == "main" else owner  # the main agent's conversation is ""
     w.agent.show_conversation(conv)
-    assert w.agent.scratch_button.isVisible()
-    w.agent.scratch_button.click()
+    if owner == "main":
+        assert 'href="gusset-scratchpad:"' in w.agent.transcript.toHtml()
+        w.agent.transcript.anchorClicked.emit(QUrl("gusset-scratchpad:"))
+    else:
+        assert w.agent.review_bar_buttons["taskdiff"].isVisible()
+        w.agent.review_bar_buttons["taskdiff"].click()
     qtbot.waitUntil(lambda: w.scratch is not None and (owner == "main" or w.diff is not None), timeout=600000)
     qtbot.wait(2000)
     QApplication.processEvents()

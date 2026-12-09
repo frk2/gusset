@@ -35,7 +35,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
 | Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP, Fabworks, Digital Metal or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
 | No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". Dimensions and constraints the user adds with the Dimension tool are direct too (they never change geometry); only a driving dimension's new value goes to the agent (decided with Faraz on 2026-12-05, "Dimensions by hand"). A Ctrl-drag of a component through its degrees of freedom is direct too: release writes where it left it (decided with Faraz on 2026-12-08, Q3 B of "Component DOF and Ctrl-drag"; see "Ctrl-drag"). |
-| Scratchpads | Every agent conversation has one **scratchpad** in the viewport. A task agent's is what it staged, coloured as a diff (green added, red removed, orange changed) as it stages; the main agent's is the project. The agent explains it with **Show me's**: blue pills that glide the camera there, turn the other parts see-through and draw its notes and Gusset's measured dimensions on the geometry. Every Show me in the app looks and behaves the same. Decided with Faraz on 2026-12-07 (replacing the 2026-12-04 proposals); see "Scratchpads" and "Show me". |
+| Scratchpads | Every agent conversation has one **scratchpad** in the viewport. A task agent's is what it staged, coloured as a diff (green added, red removed, orange changed) as it stages; the main agent's is the project. The agent explains it with **Show me's**: blue pills that glide the camera there, turn the other parts see-through and draw its notes and Gusset's measured dimensions on the geometry. Every Show me in the app looks and behaves the same. Decided with Faraz on 2026-12-07 (replacing the 2026-12-04 proposals); on 2026-12-09 the app named a task's the **Diff**, a toggle on its conversation's review bar beside Approve and Reject, and Preview went; see "Scratchpads" and "Show me". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (an agentic catalog: a search agent finds part numbers and product pages) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr through an in-app browser the user drives and, for approved accounts, its Product Information API. See "Catalogs", "Vendors" and "McMaster-Carr rules". |
 | Datums, dimensions, constraints | Design intent is drawn in the viewport at all times: **datums** (a part's `DATUMS`, a component's `[datums]`: a swing arm's pivot and axle axes) as cyan chain lines, dashed planes and crosses with name tags; **dimensions** and **constraints** (`ASSEMBLY.dimension`, `ASSEMBLY.constrain` in assembly.py) as drawing-style dimension lines and ∥ ⊥ ◎ ≡ badges, measured by the kernel on every solve. A target or constraint that no longer holds is an error (`assembly.constraint`) that blocks a task. The agent adds them (`add_dimension`, `add_constraint`, `component_frames(datums=)`) when it creates or imports a part, only the fewest that define the model (the kernel lists any that define nothing the rest does not as `redundant`, and the agent removes its own), named for the part's intent once the user confirms it (three guesses), generic (axis_1) until then. Drawn by OCCT in the scene (not a Qt overlay), so render_view and report pictures match the screen. The user adds reference points, axes, planes and lines with the toolbar's **Point**, **Axis**, **Plane** and **Line**, each placed on a primary plane (Top, Front, Right, drawn small and dimmed at the origin, which is drawn and picked as a point too) and left floating until driving dimensions place it (the kernel solves them on every change), also in an empty project before any part; the view bar's **Reference** toggle shows or hides all reference geometry. The user adds dimensions too, with the **Dimension** tool: hover snaps to vertices, midpoints, centres and axes; a dimension is **driving** (a target every model change must keep) or **variable** (display only). Decided with Faraz on 2026-12-05, 2026-12-06 and 2026-12-07; see "Datums, dimensions and constraints", "Dimensions by hand" and "Reference geometry". |
@@ -1705,10 +1705,10 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   new task titled after the shortcut. So do Send to agent for a made STEP import, Bridge, Mock…, Lock down… and
   + Add manufacturer…; Mark up on a task's conversation goes to the task's agent.
 - **The conversation.** A task's conversation opens with its brief task card, which scrolls with it (not pinned,
-  so the conversation keeps the panel's height; only the review bar with Approve and Diff is pinned), then the agent's messages, part cards and ready card. The main
+  so the conversation keeps the panel's height; only the review bar with Approve, Reject and Diff is pinned), then the agent's messages, part cards and ready card. The main
   agent's conversation opens with the list of open tasks. The message box is one line (it grows as you type, up
-  to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, its card's
-  Preview, the banner's Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back.
+  to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, the banner's
+  Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back and shows the project.
 - **While the agent works.** The open conversation's header shows Working… with three animated dots and goes
   back to Claude Code status when the turn ends, including after Stop. Hidden conversations do not animate.
   With reduced motion on, Working… stays visible with still dots.
@@ -1742,12 +1742,16 @@ things, and it is what it stages.
   a circle's or cylinder's diameter, a straight edge's length) when the scratchpad is written and again on the
   geometry shown; the agent never writes a number, and the tool returns the measured values for its reply. A ref
   not in the model, or a dimension Gusset cannot measure, fails the call with the reason.
-- **Show scratchpad.** It never opens by itself: each update leaves a "Scratchpad updated" card with its Show me
-  pills in the agent's conversation; the conversation's header has ▣ Show scratchpad (Hide when it is showing), and
-  a task's review bar and card have **Scratchpad**. Shown, the bar above the viewport has the blue Scratchpad tag,
-  its title, the diff's modes (Overlay, Before, After) and Hide scratchpad (Esc); the list beside it has STAGED
+- **Diff.** The app calls a task's scratchpad its **Diff**, since that is what it is (the user's request,
+  2026-12-09; only the agent's tool and the code keep the name scratchpad). It never opens by itself: each update
+  leaves a "Diff updated" card with Show diff › and its Show me pills in the agent's conversation, and the task's
+  pinned review bar has **Diff**, a toggle: while the diff shows it reads Hide diff and a click hides it (Esc too).
+  There is no ▣ Show scratchpad in the conversation's header. Shown, the bar above the viewport has the blue Diff
+  tag, its title, the diff's modes (Overlay, Before, After) and Hide diff (Esc); the list beside it has STAGED
   CHANGES and FROM THE AGENT (its Show me's). Hide, or previewing another task, puts back what the viewport showed.
-  A shown scratchpad refreshes in place when its agent stages more, proposes or writes it again.
+  A shown diff refreshes in place when its agent stages more, proposes or writes it again. The main agent's has no
+  review bar: its card reads "Show me's updated" with Show ›, the bar's tag is Show me's, and its Hide ✕ or Esc
+  hides it (decided with Faraz on 2026-12-09, Scratchpad mockup "Diff on the sticky bar — mockup": Q1 B, Q2 B).
 - **Lifetime.** A task's scratchpad record is saved in `tasks/T-n/scratchpad.json` and survives a restart; Approve,
   Reject (or a discarded task) releases it and a shown one closes. The main agent's is in
   `.gusset/scratchpad/main.json` until it writes another or the user presses New chat.
@@ -1759,7 +1763,8 @@ things, and it is what it stages.
   (`refresh_view`). A Show me whose parts, faces or edges are gone, or whose dimension cannot be measured, no longer
   applies: its pill is gray (the theme's `border` and `mute`), and a click says why in the status bar. The shown
   conversation's links are checked again after each change.
-- An applied or rejected task's diff, and ⇄ Versions, are **Changes**: the same view without the Scratchpad tag.
+- An applied or rejected task's diff, and ⇄ Versions, are **Changes**: the same view without the Diff tag; the
+  closed task's review bar's Changes toggles it the same way.
 - Without the app (the standalone MCP server) there are no scratchpads.
 
 ### Show me
@@ -1872,16 +1877,17 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **The task card** is brief and at the top of the task's conversation: per part a picture, its process,
   material and maker and the one-line why from its note; how the task's parts are joined (`joins_of`: each joint
   and how a rigid one is held, or "not joined yet"); one line when Approve is blocked (the first error) or a
-  change has no note; and the buttons **Reject** and **Preview**; a part's Show me pill opens the task's scratchpad
-  at that part's change. **Approve** and **Scratchpad** (**Changes** once the task is closed) are on the review bar
-  pinned under the conversation's header, beside the task's status, so they stay in reach however far the
-  conversation scrolls (the user asked for this, 2026-12-05). Approve and Reject wait until the task agent's turn
+  change has no note; no buttons; a part's Show me pill opens the task's Diff at that part's change. **Approve**,
+  **Reject** and **Diff** (**Changes** once the task is closed) are on the review bar pinned under the
+  conversation's header, beside the task's status, so they stay in reach however far the conversation scrolls (the
+  user asked for this, 2026-12-05; Reject moved there and Preview was removed, 2026-12-09). Approve and Reject wait until the task agent's turn
   ends. There is no Change button (removed at the user's request, 2026-12-05): to ask for changes the user replies
   to the task's agent or uses the toolbar's Mark up, which goes to the shown task. The DFM fixes, their options and material choices are
   not on it: they are the agent's part cards and ready card in the conversation. The Tasks tab shows the card's
   contents with the request and earlier revisions, leaving the title and status to the task row.
-- **Preview.** While a task is open, the viewport shows the previewed task's sandbox builds. A banner says
-  "Previewing T-n … not applied" (and how many more tasks are open) and has a Show project / Preview T-n toggle. The UI's direct actions (Drop in,
+- **Preview.** While a task's conversation is shown, the viewport shows that task's sandbox builds; ‹ Main agent
+  shows the project again. A banner says "Previewing T-n … not applied" (and how many more tasks are open) and has
+  Review; there is no Preview button (removed at the user's request, 2026-12-09). The UI's direct actions (Drop in,
   bought STEP import) act on the shown project, so one made while previewing joins the task.
 - **Apply.** Only the user's click applies a task, or the auto-apply switch (off by default). Apply
   first checks that no file the task touches changed in the project since it opened. It then writes the
@@ -1918,7 +1924,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   ("Today 1:55 PM", "Nov 28, 9:14 AM") and the parts it touched. Clicking a row highlights every part, component
   and instance the task touched in the viewport and expands or collapses its record directly below the row.
   One record is open at a time. It shows the request, revisions, pictures, user feedback, links and any available
-  actions, including **Scratchpad** (an open task) or **Changes** (the whole-task diff of a closed one),
+  actions, including **Diff** (an open task) or **Changes** (the whole-task diff of a closed one),
   **Conversation** and **Revert to…**. Double-clicking a task
   row opens its conversation even when it is collapsed. The auto-apply switch is here too.
 - **Revert to.** On an applied (or reverted) task, when the project is not as it was right after it: it puts
@@ -2018,7 +2024,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   it most plainly (its joint; then the screw or component it is about, or that one's source; then another instance
   it involves, so a note naming only the plate does not take the screws in it; on a tie, the note naming more of
   them), then the notes left in order, else "?" (Unexplained when the agent wrote
-  assembly notes). Components are diffed like parts. **Scratchpad** or **Changes** (the card or the Tasks tab) shows every
+  assembly notes). Components are diffed like parts. **Diff** or **Changes** (the review bar or the Tasks tab) shows every
   part the task touched where the assembly puts it, with its own diff colouring, the instances added (green),
   removed (red) or moved (amber, in place; Before shows where they were, the overlay a see-through red where a
   move is far), the change list's numbered bubbles, and the rest of the assembly dimmed (the Assembly slider);

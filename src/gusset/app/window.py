@@ -59,7 +59,7 @@ from ..versions import version_spec
 from . import motion, visibility
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
-from .annotations import REFERENCE_KIND, REFERENCE_KINDS
+from .annotations import REFERENCE_KIND, REFERENCE_KINDS, related_keys
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar, pairs_text
 from .bridge_panels import SelectionBar
 from .components_panel import ComponentsPanel, DropZone, ImportDialog
@@ -2443,6 +2443,7 @@ class MainWindow(QMainWindow):
         keep = [r for r in sel if kept(r)]
         if len(keep) != len(sel):
             self.controller.set_selection(keep)
+        self._update_related(keep)  # the rebuilt assembly's dimensions, constraints and references
         if self.pair is not None and core is not None and not self.symmetric_pending:  # the bar shows the new solve
             self._update_selection_bar(core.selection())
         if self.mate_bar.isVisible() and any(r.get("component") not in names for r in self.mate_bar.refs):
@@ -2547,9 +2548,22 @@ class MainWindow(QMainWindow):
                 name = last["component"]
                 self._show_item(last.get("source", name))
                 self.tree.select_name(name)
+        self._update_related(refs)
         self._update_mate(refs)
         self._update_selection_bar(refs)
         self._update_drop_target(refs)
+
+    def _update_related(self, refs: list[dict[str, Any]]) -> None:
+        """A component selected (its row in the model tree, or a click on it in the viewport: its face, edge or vertex
+        counts too): what relates to it (its datums, the references on it, the dimensions and constraints with an end on it and what they tie it
+        to) lit in the viewport, one step stronger as under the cursor, and its rows tinted light blue in the tree.
+        Only lit: none of it joins the agent's selection. Decided with Faraz on 2026-12-08 (Scratchpad mockup
+        "Related items for a clicked component": B; A in light blue; A)."""
+        names = [r["component"] for r in refs if r.get("component") and r.get("topology") not in MARKS
+                 and r.get("view") != "flat pattern"]
+        keys = related_keys((self.assembly or {}).get("annotations"), names) if names else []
+        self.tree.set_related(keys)
+        self.viewer.set_part_related(keys)
 
     def _update_selection_bar(self, refs: list[dict[str, Any]]) -> None:
         """'N selected · Bridge · Mate · Ask…' while something is selected; Bridge needs two or more

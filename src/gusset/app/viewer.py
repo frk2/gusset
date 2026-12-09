@@ -1368,6 +1368,13 @@ class ViewerCore:
             if k.startswith("joint:"):
                 self._style_glyph(k.split(":", 1)[1])
 
+    def set_part_related(self, keys: list[str]) -> None:
+        """Light what relates to the selected component (``annotations.related_keys``; none: the empty list), one step
+        stronger, as under the cursor. Drawn again only when it changes."""
+        if self.annotations.set_part_related(keys):
+            self._draw_annotations()
+            self.redraw()
+
     def pairs_with(self, key: str) -> bool:
         """Whether a plain click on ``key`` adds it to the selection as the second of a pair to constrain: it is
         reference geometry (a reference, a line's end, a primary plane, the Origin, a part's datum) and so is the one
@@ -2731,6 +2738,10 @@ class OCCViewerWidget(QWidget):
             self.core.select_body(name, add=add)
             self._sync_marks()
             self.selectionChanged.emit(self.core.selection())
+
+    def set_part_related(self, keys: list[str]) -> None:
+        if self.core is not None:
+            self.core.set_part_related(keys)
 
     def select_mark(self, key: str, toggle: bool = False) -> None:
         """Select a datum, reference, dimension, constraint or joint (its key), as a click on it does: drawn in the

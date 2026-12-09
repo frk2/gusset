@@ -300,6 +300,39 @@ def tag_text(d: dict[str, Any]) -> str:
     return value if value == f"{d['name']} ?" else f"{value}\n{d['name']}"
 
 
+def related_keys(ann: dict[str, Any] | None, components) -> list[str]:
+    """What relates to these components (instance names), as the viewport and the model tree key it: their datums, the
+    references placed on them, every dimension and constraint with an end on one of them (or on a reference placed on
+    one), and what those tie them to at their other end (a reference, a datum, a primary plane, the Origin). Decided
+    with Faraz on 2026-12-08 (Scratchpad mockup "Related items for a clicked component", Q3 A)."""
+    names = set(components)
+    ann = ann or {}
+    if not names or not ann:
+        return []
+    datums = {(d.get("instance"), d.get("name")) for d in ann.get("datums") or []}
+    out = [f"datum:{i}/{n}" for i, n in sorted(datums) if i in names]
+    on_them = {r["name"] for r in ann.get("references") or []
+               if isinstance(r.get("on"), dict) and r["on"].get("instance") in names}
+    out += [f"reference:{n}" for n in sorted(on_them)]
+
+    def key(t: dict[str, Any]) -> str | None:  # an end as the viewport draws it (a line's end: the line)
+        kind, name = t.get("kind"), t.get("name") or ""
+        if kind == "reference" and name:
+            return f"reference:{name}"
+        if kind == "frame" and (t.get("instance"), name) in datums:
+            return f"datum:{t['instance']}/{name}"
+        return None
+
+    for what in ("dimension", "constraint"):
+        for x in ann.get(f"{what}s") or []:
+            ends = x.get("targets") or []
+            if any(t.get("instance") in names or (t.get("kind") == "reference" and t.get("name") in on_them)
+                   for t in ends):
+                out.append(f"{what}:{x['name']}")
+                out += [k for k in map(key, ends) if k]
+    return list(dict.fromkeys(out))
+
+
 class Annotations:
     """What one viewer draws for datums, dimensions and constraints. ``items`` are the viewer's scene items by
     instance name (placement, shape, datums); ``data`` the assembly's ``annotations``."""
@@ -332,6 +365,8 @@ class Annotations:
         self.picked: list[str] = []
         self.hovered: str | None = None  # the one under the cursor: hover colour
         self._related: set[str] = set()  # the datums and references a selected constraint relates: pick colour too
+        # what relates to the selected component (``related_keys``): one step stronger, as under the cursor
+        self.part_related: set[str] = set()
         self.moving: dict[str, list[float]] = {}  # a dimension's tag being dragged: its name and the world point
         self.editing: dict[str, Any] | None = None  # a dimension's value typed on its tag: {"name", "edit": ValueEdit}
 
@@ -374,6 +409,15 @@ class Annotations:
         self.picked = keys
         return True
 
+    def set_part_related(self, keys) -> bool:
+        """Draw these (``related_keys``: what relates to the selected component) one step stronger at the next
+        ``draw``, as under the cursor; whether that changed anything."""
+        keys = {self.chain_key(k) for k in keys if k}
+        if keys == self.part_related:
+            return False
+        self.part_related = keys
+        return True
+
     def set_hover(self, key: str | None) -> bool:
         """Draw this one (its key) in the hover colour at the next ``draw``; None: none. Whether that changed it."""
         if key == self.hovered:
@@ -389,7 +433,9 @@ class Annotations:
             return "pick"
         if self._key in self._related:  # what a selected constraint relates
             return "pick"
-        return "hover" if self._key in (self.hovered, self.chain_key(self.hovered)) else None
+        if self._key in (self.hovered, self.chain_key(self.hovered)) or self._key in self.part_related:
+            return "hover"
+        return None
 
     def _accent(self, color, fg, bg) -> tuple:
         """The colours of the one being drawn (line, tag text, tag fill): its own, a little stronger when it is

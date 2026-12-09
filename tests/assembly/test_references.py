@@ -301,10 +301,52 @@ def test_what_two_references_offer(a, b, offered):
     tol = tolerances()
     got = pair_offer(els[0], els[1], tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], True)
     assert [f"{c['kind']}:{c['label']}" for c in got["constraints"]] == offered
-    # two fixed things (the Origin and a primary plane): only what holds now
+    assert not any(c["agent"] for c in got["constraints"])  # a reference moves: every one adds directly
+    # two things nothing can change (the Origin and a primary plane): only what holds now
     fixed = [_simple(model.reference(n), reference_frame(model.reference(n), asm)) for n in ("origin", "top")]
-    got = pair_offer(*fixed, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False)
+    got = pair_offer(*fixed, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False, False)
     assert [c["label"] for c in got["constraints"]] == ["On plane"] and got["constraints"][0]["holds"]
+    planes = [_simple(model.reference(n), reference_frame(model.reference(n), asm)) for n in ("top", "front")]
+    got = pair_offer(*planes, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False, False)
+    assert [c["kind"] for c in got["constraints"]] == ["perpendicular"]
+
+
+def test_two_fixed_parts_offer_every_constraint_the_agent_makes_hold():
+    """A part's faces, edges and vertices are fixed: every constraint of the pair is offered, one that does not hold
+    now marked ``agent`` (decided with Faraz on 2026-12-08, "Constrain any two" Q1 A); a straight edge is a line."""
+    from gusset.assembly.measure import Simple, constraint_options, pair_offer
+
+    tol = tolerances()
+    top = Simple("plane", [0, 0, 5], [0, 0, 1], "plate · face 1")
+    side = Simple("plane", [10, 0, 0], [1, 0, 0], "bracket · face 13")
+    got = pair_offer(top, side, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False)
+    assert {c["kind"]: (c["holds"], c["agent"]) for c in got["constraints"]} == {
+        "parallel": (False, True), "perpendicular": (True, False), "coincident": (False, True)}
+    assert [d["kind"] for d in got["dimensions"]] == ["angle"]
+    edge = Simple("axis", [0, 0, 2.5], [0, 0, 1], "plate · edge 40", [[0, 0, 0], [0, 0, 5]])
+    vertex = Simple("point", [0, 0, 5], [0, 0, 1], "plate · vertex 3")
+    assert [c["label"] for c in constraint_options(vertex, edge)] == ["On line", "Midpoint"]
+    got = pair_offer(vertex, edge, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False)
+    assert {c["kind"]: c["agent"] for c in got["constraints"]} == {"coincident": False, "midpoint": True}
+
+
+def test_a_straight_part_edge_is_measured_as_a_line():
+    """The kernel measures a part's straight edge with its two ends (midpoint, equal length), placed."""
+    from build123d import Box
+    from OCP.gp import gp_Trsf, gp_Vec
+
+    from gusset.assembly.annotations import _line_ends
+
+    box = Box(10, 20, 30)
+    move = gp_Trsf()
+    move.SetTranslation(gp_Vec(100, 0, 0))
+    lines = [_line_ends(e.wrapped, move) for e in box.edges()]
+    assert all(e is not None for e in lines)
+    assert sorted(round(abs(b[2] - a[2])) for a, b in lines)[-1] == 30
+    assert all(abs(abs(a[0]) - 100) <= 5 for a, _b in lines)
+    from build123d import Cylinder
+
+    assert any(_line_ends(e.wrapped, move) is None for e in Cylinder(5, 10).edges())
 
 
 def test_a_reference_follows_a_part_that_changes(service, swingarm):

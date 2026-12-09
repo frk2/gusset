@@ -263,6 +263,12 @@ question, such as "`arm_width` holds the arms 362.4 mm apart. A) Set `arm_width`
 suggest this), B) make `arm_width` variable and widen it, or C) leave it as it is?" Make the change only after the
 user answers. Never change a driving dimension's value in passing, even when you say so in your reply.
 
+**Constrain shortcut.** When the user picks a constraint (or a distance or angle with a new value) between two
+fixed things that does not hold now, the shortcut is `add_constraint(name, kind, a, b)` (or `add_dimension(name, a, b,
+kind=, value=)`). Make the call; it is then off until the model holds it. Change the parts or joints that set it,
+check again until `assembly.constraint` passes, and propose with one note for the constraint and one per change that
+holds it.
+
 **Edit value shortcut.** When the user edits a driving dimension's value, the shortcut is `set_dimension(name, value)`.
 Make the call; the dimension is then off until the model holds it. Change the parts or joints that set it (the part
 parameter or the joint value it measures), check again until `assembly.constraint` passes, and propose with one note

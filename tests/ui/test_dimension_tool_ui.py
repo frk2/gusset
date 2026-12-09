@@ -161,7 +161,10 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     assert core.snapper.picks and core.snapper.picks[0]["topology"] == "datum"
     _pick(w, "axle", (0, -6, 150))
     # and Symmetric…: two of one kind (two axes) can mirror about a third pick
-    assert set(w.dimension_bar.chip_buttons) == {"parallel", "symmetric"}, w.dimension_bar.chip_buttons
+    # the axle still spins on its revolute joint (1 DOF left), so every constraint of the pair is offered, as for a
+    # reference ("Constraints move components"); one its spin cannot reach is refused when added
+    assert set(w.dimension_bar.chip_buttons) == {"parallel", "perpendicular", "coaxial", "symmetric"}, \
+        w.dimension_bar.chip_buttons
     assert "Distance" in w.dimension_bar.label.text() and "420 mm" in w.dimension_bar.label.text()
     capture_window(w, w.viewer, evidence_dir / "dimension-datum-and-axis.png")
     w.dimension_bar.chip_buttons["parallel"].click()

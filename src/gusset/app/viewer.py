@@ -577,7 +577,8 @@ class ViewerCore:
         changes), and ``hide`` and ``hide_sources``, the scene's instances the diff draws itself.
         Both: ``mode`` (overlay: after with added material green and removed red; before; after; side: before and
         after next to each other, one part only) and ``context``: how see-through the rest of the scene is (0
-        solid, 1 hidden).
+        solid, 1 hidden). ``user_hidden``: the instances the user hid in the diff (Hide, Isolate): neither the scene's
+        nor the diff's build of them is drawn, and a change about nothing else loses its bubble.
 
         The build a diff shows of each scene instance it touched takes that instance's place in the scene
         (``_swap_in``): it is an ordinary body, so selection, Mark up, the Dimension and Measure tools and the
@@ -632,6 +633,7 @@ class ViewerCore:
         bodies = spec["bodies"] if task else [spec]
         hidden = set(spec.get("hide") or [])
         hidden_sources = set(spec.get("hide_sources") or [])
+        off = set(spec.get("user_hidden") or [])  # what the user hid in the diff: drawn neither way
         placed = []
         claimed: set[str] = set()
         for b in bodies:
@@ -659,14 +661,16 @@ class ViewerCore:
         focus = next((it for it in items if it["key"] == spec.get("focus")), None)
         shown = [focus] if focus is not None else items
         material = {i for it in shown for i in it["bodies"]} if bubbles else None
-        tints = self._diff_tints(shown, joined=focus is not None) if bubbles else {}
+        tints = {n: k for n, k in (self._diff_tints(shown, joined=focus is not None) if bubbles else {}).items()
+                 if n not in off}
         # one change shown alone: the parts around it a little see-through, so what they hide (a shaft in its
         # bearing, a pocket inside a part) shows through them; the parts the change is about stay solid
         around = FOCUS_AROUND if focus is not None else 0.0
         for name, ais in self.ais.items():
             self.context.Deactivate(ais)
             item = self.items[name]
-            if name in hidden or item.source in hidden_sources or (context >= 0.99 and name not in tints):
+            if (name in hidden or name in off or item.source in hidden_sources
+                    or (context >= 0.99 and name not in tints)):
                 self.context.Erase(ais, False)
             else:
                 if not self.context.IsDisplayed(ais):
@@ -692,6 +696,9 @@ class ViewerCore:
         captions = bool(spec.get("task") or spec.get("captions")) and not bubbles  # report thumbnails: numbers only
         self._diff_placed = []
         for i, (b, trsf, slot) in enumerate(placed):
+            if (b.get("instance") or slot) in off:
+                self._diff_placed.append(trsf)  # hidden by the user: not drawn (its changes keep their index)
+                continue
             where = self._diff_body(b, trsf, mode, box, outline=task and not additions and not bubbles,
                                     identify=task and additions and not bubbles, captions=captions, slot=slot,
                                     material=material is None or i in material,
@@ -701,14 +708,25 @@ class ViewerCore:
             self._diff_placed.append(where)
         if task:
             self._diff_weld_placements(spec, mode)
+        if off:  # a hidden part's weld beads go with it, as in the model
+            self.diff_welds = [w for w in self.diff_welds if w[0].get("instance") not in off]
         self._draw_diff_welds(box)
         for pin in spec.get("pins") or [] if task and not bubbles else []:
             self._pin(pin, gp_Trsf(), captions)
         self.diff_box = None if box.IsVoid() else box
         if bubbles:
             self.diff_items = items
+            owners = [b.get("instance") or slot for b, _, slot in placed]
+
+            def gone(it: dict[str, Any]) -> bool:
+                """A change about nothing the diff still shows: every instance and build it is about hidden."""
+                about = set(it["instances"]) | {owners[i] for i in it["bodies"] if i < len(owners)}
+                return bool(off) and bool(about) and about <= off
+
             if focus is None:
                 for it in items:
+                    if gone(it):
+                        continue
                     points = self._item_anchors(it)
                     if points:
                         self.diff_callouts.add(None, {"label": it["label"], "bubble": it["kind"]}, points)

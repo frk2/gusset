@@ -1751,6 +1751,14 @@ things, and it is what it stages.
 - **Lifetime.** A task's scratchpad record is saved in `tasks/T-n/scratchpad.json` and survives a restart; Approve,
   Reject (or a discarded task) releases it and a shown one closes. The main agent's is in
   `.gusset/scratchpad/main.json` until it writes another or the user presses New chat.
+- **Older links keep working** (asked for by Faraz on 2026-12-09: "after a change, older show me links stop working").
+  A write replaces the Show me's, but the record keeps the ones it dropped (`earlier`), and Approve or Reject moves a
+  task's into `tasks/T-n/showme.json`, so a link in an older reply still finds its Show me: on the scratchpad's model,
+  or a released task's on the project. Every face and edge a Show me names remembers a point on it and its kind of
+  surface or curve (`was`), so when a rebuild renumbers the part's faces and edges the link finds the same one again
+  (`refresh_view`). A Show me whose parts, faces or edges are gone, or whose dimension cannot be measured, no longer
+  applies: its pill is gray (the theme's `border` and `mute`), and a click says why in the status bar. The shown
+  conversation's links are checked again after each change.
 - An applied or rejected task's diff, and ⇄ Versions, are **Changes**: the same view without the Scratchpad tag.
 - Without the app (the standalone MCP server) there are no scratchpads.
 

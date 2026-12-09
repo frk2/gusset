@@ -1,6 +1,7 @@
 """Constraints move components in the window (decided with Faraz on 2026-12-08, Scratchpad mockup "Constraints move
 components", all three answers A): a floating block's corner selected with a reference point offers every constraint
-(the block can move), and Coincident moves the block onto the point; a hinged arm's axis datum with a tilted
+(the block can move), and Coincident moves the block onto the point, a point sketched on its top face riding along
+(drawn on the face where the block ends up); a hinged arm's axis datum with a tilted
 reference plane offers Parallel, which turns the arm about its hinge; the joint's slider then locks. Each is one
 undoable step, and the status bar says how far the part moved."""
 
@@ -84,6 +85,7 @@ def test_constraints_move_a_floating_and_a_jointed_component(qtbot, tmp_path, ev
     service.add_dimension("p_y", "ref:p", "ref:front", value=55, direct=True)
     service.add_reference("pl", "plane", "front", near=(0, 40), about="z")
     service.add_dimension("pl_tilt", "ref:pl", "ref:front", kind="angle", value=40, direct=True)
+    service.add_reference("q", "point", "block/face/1", near=(-10, 70))  # on the block's top face (z 35), its middle
     settings = app_settings()
     settings.setValue("view/annotations", True)
     settings.setValue("view/references", True)
@@ -98,6 +100,8 @@ def test_constraints_move_a_floating_and_a_jointed_component(qtbot, tmp_path, ev
     out = evidence_dir / "constraints-move"
     qtbot.wait(300)
     assert w.assembly["annotations"]["moving"] == {"block": 6, "arm": 1}
+    q0 = next(r for r in w.assembly["annotations"]["references"] if r["name"] == "q")
+    assert q0["origin"] == pytest.approx([-10, 70, 35], abs=1e-6)
     assert w.joints_panel.sliders["hinge"]["angle"].isEnabled()  # free: the slider poses
     _shot(w, out / "1-before.png")
 
@@ -121,6 +125,13 @@ def test_constraints_move_a_floating_and_a_jointed_component(qtbot, tmp_path, ev
     p = next(r for r in w.assembly["annotations"]["references"] if r["name"] == "p")
     assert p["origin"] == pytest.approx([85, -55, 0], abs=1e-6)  # the reference stayed: the part went to it
     assert "at=(-10, 70, 25)" in (root / "assembly.py").read_text()  # assembly.py keeps where it starts
+    # the point sketched on the block's top face rode along: on the face's middle where the block ended up
+    q = next(r for r in w.assembly["annotations"]["references"] if r["name"] == "q")
+    top = [a + b for a, b in zip(block["pose"]["position"], [0, 0, 10], strict=True)]
+    assert q["origin"] == pytest.approx(top, abs=1e-3) and "error" not in q  # the pose is given to 4 places
+    drawn = next(r for r in w.viewer.core.annotations.data["references"] if r["name"] == "q")
+    assert drawn["origin"] == pytest.approx(q["origin"])  # the viewport draws it there
+    assert any(t["key"] == "reference:q" for t in w.viewer.core.annotations.tags)
     qtbot.waitUntil(lambda: "block moved" in w.statusBar().currentMessage(), timeout=10000)
     qtbot.wait(600)  # the glide
     _shot(w, out / "3-block-moved-onto-the-point.png")

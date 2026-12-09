@@ -95,6 +95,36 @@ def test_a_floating_component_turns_too(project, kernel):
     assert _con(asm, "flat")["status"] == "ok" and block["free"] == 3
 
 
+def test_a_reference_on_its_face_rides_with_the_part(project, kernel):
+    """A point sketched on the block's top face (face 1, z 10) where the block starts: a constraint moves the block
+    40 mm over and 20 mm back, and the point rides along on the face, not left where the block was."""
+    asm = _solve(kernel, project, BLOCK + POINT
+                 + 'ASSEMBLY.constrain("on_p", "coincident", origin("block"), reference("p"))\n'
+                 + 'ASSEMBLY.point("q", face("block", 1, type="plane"), near=(3, 62))\n')
+    assert _inst(asm, "block")["pose"]["position"] == pytest.approx([40, 40, 0])
+    q = _ref(asm, "q")
+    assert q["origin"] == pytest.approx([43, 42, 10], abs=1e-6) and q["free"] == 2 and "error" not in q
+    assert q["basis"]["names"] == ["x", "y"] and q["basis"]["u"] == pytest.approx([1, 0, 0])
+    assert _ref(asm, "p")["origin"] == pytest.approx([40, 40, 0])  # the layout's own point stays
+
+
+def test_a_reference_on_its_face_turns_with_the_part_and_holds_its_dimension(project, kernel):
+    """A point sketched on the block's tilted top face, which a constraint lays on Top: the point is on Top where the
+    block ends up, not on the face's plane where it started, and its own dimension still holds there."""
+    body = (BLOCK.replace("at=(0, 60, 0)", "at=(0, 60, 0), rotate=(10, 0, 20)")
+            + 'ASSEMBLY.constrain("flat", "coincident", face("block", 1, type="plane"), reference("top"))\n'
+            + 'ASSEMBLY.point("q", face("block", 1, type="plane"), near=(40, 40))\n'
+            + 'ASSEMBLY.dimension("q_x", reference("q"), reference("right"), value=25)\n')
+    asm = _solve(kernel, project, body)
+    q = _ref(asm, "q")
+    assert q["origin"][2] == pytest.approx(0, abs=1e-6) and q["origin"][0] == pytest.approx(25, abs=1e-6)
+    assert [abs(c) for c in q["z"]] == pytest.approx([0, 0, 1], abs=1e-6)  # the face's plane where it ended up
+    assert q["free"] == 1 and q["driven_by"] == ["q_x"] and "error" not in q
+    assert _con(asm, "flat")["status"] == "ok" and _con(asm, "q_x")["status"] == "ok"
+    block = _inst(asm, "block")
+    assert block["pose"]["rotation"] == pytest.approx([0, 0, 20], abs=1e-4) and block["free"] == 3
+
+
 def test_fully_held_it_is_placed_by_its_constraints(project, kernel):
     body = (BLOCK + 'ASSEMBLY.constrain("flat", "coincident", face("block", 10, type="plane"), reference("top"))\n'
             'ASSEMBLY.constrain("square", "parallel", face("block", 9, type="plane"), reference("front"))\n'

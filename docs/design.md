@@ -787,6 +787,14 @@ solves them on every change.
     references. A step uses a costlier tier only for what the cheaper ones
     cannot do, so a part moves before it turns, and a reference moves only for what no part can take (a grounded
     part's face). A reference on a part therefore still follows a grounded part.
+  - **A reference sketched on a moved part rides with it.** When the solver moves a part that a reference is
+    sketched on (its face or plane datum), the references are solved again (`annotations.solve_references`' second
+    pass): every part stays where it ended up, and each such reference's sketch plane is the one where its part
+    started, carried by the part's move with its own axes, so `near` keeps its place on the face (a point on the
+    block's top face slides and turns with the block, not left on the plane where it was). The references'
+    dimensions and constraints are solved there. A reference never moves a part: what the first pass gave the parts
+    stays, and an equation between such a reference and a part that cannot hold once the part is placed is a
+    conflict (follow-up from #135, 2026-12-08).
   - **Direct and live.** As a reference keeps `near`, assembly.py keeps where a component starts (`at=`, `rotate=`,
     a joint's `angle=` or `position=`): every solve starts there and moves it so its dimensions and constraints hold.
     The user's add (the selection bar, the Dimension bar) is one undoable step with no agent; the component glides to

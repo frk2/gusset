@@ -161,7 +161,7 @@ class McMasterVendor(Vendor):
 
     # -------------------------------------------------------------- search, lookup, price, CAD
     def search_page(self, query: str, limit: int = 10, family: str | None = None,
-                    filters: dict[str, str] | None = None) -> dict[str, Any]:
+                    filters: dict[str, str] | None = None, every_row: bool = False) -> dict[str, Any]:
         from mcmaster.errors import NoResults
 
         query = (query or "").strip()
@@ -170,14 +170,16 @@ class McMasterVendor(Vendor):
 
         def run(c):
             try:
-                return c.search(query, limit=limit or None, family=family or None, filters=filters or None)
+                return c.search(query, limit=None if every_row else (limit or None), family=family or None,
+                                filters=filters or None)
             except NoResults:
                 return None
 
         res = self._call("search", run)
         if res is None:
             return {"products": [], "total": 0, "families": []}
-        products = [self._product(listing, res.product_family) for listing in res.listings[:limit or None]]
+        rows = res.listings[:int(_data()["client"]["filter_rows"])] if every_row else res.listings[:limit or None]
+        products = [self._product(listing, res.product_family, every_row) for listing in rows]
         families = [{"title": f.title, "count": int(f.product_count or 0)} for f in res.families if f.title]
         out: dict[str, Any] = {"products": products, "total": int(res.total or len(products)), "families": families}
         if res.product_family:
@@ -187,12 +189,13 @@ class McMasterVendor(Vendor):
     def search(self, query: str, limit: int = 10) -> list[Product]:
         return self.search_page(query, limit)["products"]
 
-    def _product(self, listing, family: str | None) -> Product:
+    def _product(self, listing, family: str | None, columns: bool = False) -> Product:
         pn = self.normalize(listing.part_number)
         specs = key_specs(listing.specs or {})
         fam = listing.product_family or family or ""
         return Product(part_number=pn, description=fam, product_url=listing.url or self.product_url(pn), specs=specs,
-                       price_text=_price_text(listing.price_text, listing.package_quantity), family=fam)
+                       price_text=_price_text(listing.price_text, listing.package_quantity), family=fam,
+                       columns=key_specs(listing.specs or {}, limit=10**6) if columns else {})
 
     def lookup(self, part_number: str) -> Product:
         pn = self.normalize(part_number)

@@ -15,7 +15,8 @@ Sections, as in the agreed mockups:
     a STEP file) or opens its exact product page;
   - catalogs searched on Enter, all at once, in the background: a vendor catalog (McMaster-Carr: McMaster's own
     search through mcmaster-cli) shows its parts with part number, price basis and specs, chips for the product
-    families a broad search spans (a click shows that family's parts) and Get STEP by part number; an agentic
+    families a broad search spans (a click shows that family's parts), value chips per spec column that narrow the
+    family's rows in memory (``catalog/spec_filters.py``) and Get STEP by part number; an agentic
     catalog shows what its search agent is reading, Stop, then its parts. Each part has Open ↗ (its exact
     product page, in the user's own browser) and Drop in (the vendor's STEP download, or the catalog's entry or
     file). The catalogs the agent adds to the user's folder appear without a restart.
@@ -60,7 +61,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import vendors
-from ..catalog import library
+from ..catalog import library, spec_filters
 from ..catalog.search import search
 from ..vendors.base import ORIGIN_DROPPED, Vendor
 from .agent_panel import FlowLayout
@@ -928,10 +929,13 @@ class CatalogGroup(QWidget):
     cancelRequested = Signal(str)  # catalog id
     familyRequested = Signal(str, str)  # catalog id, product family
     fetchRequested = Signal(str, str)  # vendor id, part number (a vendor catalog's Get STEP)
+    filtersChanged = Signal()  # a spec filter picked or cleared: the rows changed (the panel lays out again)
 
     KIND = {"library": "OFFLINE", "local": "YOUR CATALOG · OFFLINE", "agentic": "AGENTIC · PRESS ENTER",
             "vendor": "PRESS ENTER"}
     FAMILY_CHIPS = 6  # the product families shown as chips (the largest first, as the vendor lists them)
+    FILTER_COLUMNS = 3  # spec columns with value chips before "More filters"
+    FILTER_VALUES = 8  # a column's value chips before "+N"
 
     def __init__(self, cat, parent: QWidget | None = None, thumbs: ThumbLoader | None = None):
         super().__init__(parent)
@@ -967,6 +971,21 @@ class CatalogGroup(QWidget):
         lay.addWidget(self.families)
         self.family_chips: list[QPushButton] = []
         self.shown_families: list[dict[str, Any]] = []
+        self.filters = QWidget()  # a vendor catalog's spec filters: a row of value chips per spec column
+        self.filters.setObjectName(f"catalogFilters_{cat.id}")
+        self.filters_box = QVBoxLayout(self.filters)
+        self.filters_box.setContentsMargins(0, 2, 0, 4)
+        self.filters_box.setSpacing(3)
+        self.filters.hide()
+        lay.addWidget(self.filters)
+        self.filter_rows: dict[str, list[QPushButton]] = {}  # column → its chips (value chips, then "+N")
+        self.more_filters_chip: QPushButton | None = None
+        self.clear_filters_chip: QPushButton | None = None
+        self.all_rows: list[dict[str, Any]] = []  # every row of the family shown (in memory, never on disk)
+        self.picks: dict[str, str] = {}  # spec column → the value picked
+        self.open_columns: set[str] = set()  # columns whose "+N" was clicked: every value shown
+        self.all_filters = False  # "More filters" open: every column
+        self.shown: dict[str, Any] = {}  # what the rows were found for: query, family, total, when
         self.results_box = QVBoxLayout()
         self.results_box.setSpacing(0)
         lay.addLayout(self.results_box)
@@ -1025,6 +1044,152 @@ class CatalogGroup(QWidget):
             self.family_chips.append(chip)
         self.families.setVisible(bool(self.family_chips))
 
+    @staticmethod
+    def _chip(text: str, name: str, checked: bool = False, more: bool = False) -> QPushButton:
+        chip = QPushButton(text)
+        chip.setObjectName(name)
+        chip.setCheckable(not more)
+        chip.setChecked(checked)
+        style = "dashed" if more else "solid"
+        chip.setStyleSheet(f"QPushButton#{name} {{ border:1px {style} {BORDER_SOFT}; border-radius:9px; padding:1px 8px; "
+                           f"font-size:11px; }} QPushButton#{name}:checked {{ border-color:{ACCENT}; "
+                           f"background:{ACCENT_TINT}; }}" + (f" QPushButton#{name} {{ color:{MUTE}; }}" if more else ""))
+        return chip
+
+    def show_rows(self, out: dict[str, Any], families: list[dict[str, Any]], when: str) -> None:
+        """A vendor family's rows: every row the vendor sent (``out["rows"]``) is kept, the first few shown, with
+        value chips per spec column that narrow them here, without asking the vendor again."""
+        picked = out.get("picked_family") or out.get("family")
+        self.clear()
+        self.set_families(families, picked)
+        self.all_rows = list(out.get("rows") or out.get("results") or [])
+        self.shown = {"query": out.get("query", ""), "where": out.get("family") or out.get("picked_family") or "",
+                      "total": max(int(out.get("total") or 0), len(self.all_rows)), "when": when}
+        self._apply_filters()
+
+    def pick(self, column: str, value: str | None) -> None:
+        """Pick a column's value (``None``, or the value already picked: clear it); the rows narrow at once."""
+        if value is None or self.picks.get(column) == value:
+            self.picks.pop(column, None)
+        else:
+            self.picks[column] = value
+        self._apply_filters()
+
+    def clear_filters(self) -> None:
+        self.picks.clear()
+        self._apply_filters()
+
+    def _apply_filters(self) -> None:
+        rows = spec_filters.matching(self.all_rows, self.picks)
+        limit = int(self.cat.definition.get("results", 8))
+        self._set_rows(rows[:limit])
+        self._build_filters()
+        info = self.shown
+        where = f"{info['where']} · " if info["where"] else ""
+        total, n, shown = info["total"], len(rows), min(len(rows), limit)
+        if self.picks:
+            note = where + f"{n:,} of {total:,} parts" + (f", showing {shown}" if n > shown else "")
+            if len(self.all_rows) < total:
+                note += f" (among the first {len(self.all_rows):,})"
+        elif total > shown:
+            note = where + f"{total:,} parts, showing {shown}"
+        else:
+            note = where + f"{shown} part{'s' if shown != 1 else ''}"
+        self.set_idle(note + f" for “{info['query']}”" + info["when"])
+        self.filtersChanged.emit()
+
+    def _clear_filter_widgets(self) -> None:
+        while self.filters_box.count():
+            w = self.filters_box.takeAt(0).widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)  # out of the group at once: never shown again by its show()
+                w.deleteLater()
+        self.filter_rows = {}
+        self.more_filters_chip = self.clear_filters_chip = None
+
+    def _build_filters(self) -> None:
+        """A row per spec column worth a filter: its name, then its values (sizes in order) with how many parts
+        each leaves; values that would leave none are not shown. The first columns, then "More filters"."""
+        self._clear_filter_widgets()
+        facets = spec_filters.facets(self.all_rows, self.picks) if len(self.all_rows) > 1 else []
+        shown = facets if self.all_filters else \
+            [f for i, f in enumerate(facets) if i < self.FILTER_COLUMNS or f["column"] in self.picks]
+        hidden = [f["column"] for f in facets if f not in shown]
+        for facet in shown:
+            col = facet["column"]
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(6)
+            label = QLabel(col)
+            label.setObjectName("filterColumn")
+            label.setWordWrap(True)
+            label.setFixedWidth(84)
+            label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+            label.setStyleSheet(f"color:{MUTE}; font-size:11px; padding-top:2px")
+            line.addWidget(label, 0, Qt.AlignmentFlag.AlignTop)
+            area = QWidget()
+            flow = FlowLayout(area, spacing=4)
+            values = facet["values"]
+            picked = self.picks.get(col)
+            if col not in self.open_columns and len(values) > self.FILTER_VALUES + 1:
+                cut = values[:self.FILTER_VALUES]
+                if picked is not None and all(v != picked for v, _ in cut):
+                    cut = cut[:-1] + [next(x for x in values if x[0] == picked)]
+                rest = len(values) - len(cut)
+            else:
+                cut, rest = values, 0
+            chips = []
+            for value, count in cut:
+                chip = self._chip(f"{value} ({count:,})", "filterValue", checked=value == picked)
+                chip.setToolTip(f"Clear {col}" if value == picked else
+                                f"Show only {col} {value} ({count:,} part{'s' if count != 1 else ''})")
+                chip.clicked.connect(lambda _=False, c=col, v=value: self.pick(c, v))
+                flow.addWidget(chip)
+                chips.append(chip)
+            if rest:
+                more = self._chip(f"+{rest}", "filterMoreValues", more=True)
+                more.setToolTip(f"Show every {col}")
+                more.clicked.connect(lambda _=False, c=col: self._open_column(c))
+                flow.addWidget(more)
+                chips.append(more)
+            line.addWidget(area, 1)
+            self.filters_box.addWidget(row)
+            self.filter_rows[col] = chips
+        if hidden or (self.all_filters and len(facets) > self.FILTER_COLUMNS):
+            text = ("More filters: " + ", ".join(hidden) + " ▾") if hidden else "Fewer filters ▴"
+            self.more_filters_chip = self._chip(text, "moreFilters", more=True)
+            self.more_filters_chip.clicked.connect(self._toggle_all_filters)
+        if self.picks:
+            self.clear_filters_chip = self._chip("✕ Clear filters", "clearFilters", more=True)
+            self.clear_filters_chip.setToolTip("Show every part of the family again")
+            self.clear_filters_chip.clicked.connect(self.clear_filters)
+        extra = [c for c in (self.more_filters_chip, self.clear_filters_chip) if c is not None]
+        if extra:
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(90, 0, 0, 0)
+            line.setSpacing(4)
+            for c in extra:
+                line.addWidget(c)
+            line.addStretch(1)
+            self.filters_box.addWidget(row)
+        self.filters.setVisible(bool(shown or extra))
+        if self.isVisible():
+            for i in range(self.filters_box.count()):
+                self.filters_box.itemAt(i).widget().show()
+
+    def _open_column(self, column: str) -> None:
+        self.open_columns.add(column)
+        self._build_filters()
+        self.filtersChanged.emit()
+
+    def _toggle_all_filters(self) -> None:
+        self.all_filters = not self.all_filters
+        self._build_filters()
+        self.filtersChanged.emit()
+
     def _search_clicked(self) -> None:
         if self.running:
             self.cancelRequested.emit(self.cat.id)
@@ -1033,6 +1198,12 @@ class CatalogGroup(QWidget):
 
     def clear(self) -> None:
         self.set_families([])
+        self.all_rows, self.picks, self.open_columns, self.all_filters, self.shown = [], {}, set(), False, {}
+        self._clear_filter_widgets()
+        self.filters.hide()
+        self._set_rows([])
+
+    def _set_rows(self, hits: list[dict[str, Any]]) -> None:
         for r in self.rows:
             if self.thumbs is not None:
                 self.thumbs.release(r)
@@ -1040,11 +1211,6 @@ class CatalogGroup(QWidget):
             r.hide()
             r.deleteLater()
         self.rows = []
-
-    def set_hits(self, hits: list[dict[str, Any]], note: str = "", families: list[dict[str, Any]] | None = None,
-                 picked: str | None = None) -> None:
-        self.clear()
-        self.set_families(families or [], picked)
         for hit in hits:
             row = HitRow(hit, thumbs=self.thumbs)
             row.dropRequested.connect(self.dropRequested)
@@ -1053,6 +1219,12 @@ class CatalogGroup(QWidget):
             if self.isVisible():
                 row.show()
             self.rows.append(row)
+
+    def set_hits(self, hits: list[dict[str, Any]], note: str = "", families: list[dict[str, Any]] | None = None,
+                 picked: str | None = None) -> None:
+        self.clear()
+        self.set_families(families or [], picked)
+        self._set_rows(hits)
         self.set_idle(note)
 
     def set_idle(self, text: str) -> None:
@@ -1107,7 +1279,7 @@ class AgenticRun(QObject):
         if cat.kind == "vendor":
             from ..catalog.vendor_search import VendorSearch
 
-            self.search = VendorSearch(cat, query, progress=progress, family=family)
+            self.search = VendorSearch(cat, query, progress=progress, family=family, rows=True)
         else:
             from ..catalog.agentic import AgenticSearch
 
@@ -1409,6 +1581,7 @@ class ComponentsPanel(QWidget):
             group.searchRequested.connect(lambda cid: self.search_agentic([cid]))
             group.cancelRequested.connect(self.cancel_agentic)
             group.familyRequested.connect(lambda cid, fam: self.search_agentic([cid], family=fam))
+            group.filtersChanged.connect(self.relayout)
             group.fetchRequested.connect(self.vendorFetchRequested)
             self.body.insertWidget(0, group)
             self.catalog_groups[c.id] = group
@@ -1503,6 +1676,10 @@ class ComponentsPanel(QWidget):
         if out.get("picked_family") and not families:
             families = group.shown_families  # a family picked: its siblings stay, to switch to another
         when = " (from a search a moment ago)" if out.get("cached") else f" · {out.get('seconds', 0):g} s"
+        if hits and "rows" in out:  # a vendor family's rows: shown with its spec filters
+            group.show_rows(out, families, when)
+            self.relayout()
+            return
         if hits:
             total = int(out.get("total") or 0)
             where = out.get("family") or out.get("picked_family")

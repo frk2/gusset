@@ -500,6 +500,9 @@ def vendor_hit(cat: Catalog, product: Any, index: int) -> dict[str, Any]:
     if product.specs:
         hit["specs"] = {str(k)[:40]: (v if isinstance(v, (int, float)) else str(v)[:80])
                         for k, v in list(product.specs.items())[:12]}
+    columns = getattr(product, "columns", None)
+    if columns:  # every spec column of a search row: the Components panel's spec filters (never sent to the agent)
+        hit["columns"] = {str(k)[:40]: str(v)[:80] for k, v in columns.items()}
     api = _vendor_cad(cat.vendor) if pn else None
     if api:
         hit["drop"] = api | {"part_number": pn}

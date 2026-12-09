@@ -161,3 +161,24 @@ def test_api_version_from_the_page_or_the_cookie():
     assert mcmaster_session._api_version('<script src="/mv1796676537/WebParts/x.js">', {}) == "mv1796676537"
     assert mcmaster_session._api_version("", {"volver": "mv1796676537"}) == "mv1796676537"
     assert mcmaster_session._api_version("", {}) == ""
+
+
+def test_the_panel_gets_every_row_with_its_columns_the_agent_only_the_rows_shown(mcmaster_standin, service):
+    """McMaster sends the family's whole table: the panel's search keeps every row (with every spec column, for its
+    filter chips, in memory); the agent's catalog_search still gets the first rows, without the columns."""
+    from gusset.catalog import sources
+    from gusset.catalog.vendor_search import VendorSearch
+
+    v = vendors.get("mcmaster")
+    page = v.search_page("socket head screw", 8, every_row=True)
+    assert len(page["products"]) == page["total"] == 23
+    assert page["products"][0].columns == {"Thread Size": "M3", "Lg.": "6 mm", "Threading": "Fully Threaded",
+                                           "Material": "Black-Oxide Alloy Steel", "Drive Size": "2.5 mm",
+                                           "Thread Pitch": "0.5 mm"}  # no group_1
+    assert len(v.search_page("socket head screw", 8)["products"]) == 8
+    panel = VendorSearch(sources.get("mcmaster"), "socket head screw", rows=True).run()
+    assert len(panel["results"]) == 8 and len(panel["rows"]) == 23 and panel["rows"][5]["columns"]["Lg."] == "12 mm"
+    agent = service.catalog_search("socket head screw", catalog="mcmaster")
+    assert len(agent["results"]) == 8 and "rows" not in agent
+    assert all("columns" not in h for h in agent["results"]) and agent["results"][0]["specs"]["Thread Size"] == "M3"
+    assert [c["call"] for c in standin.calls(mcmaster_standin)] == ["search"] * 3  # the agent's: the panel's cache

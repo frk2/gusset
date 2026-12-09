@@ -1,6 +1,6 @@
 """The Components panel (Ctrl+Shift+K): search, Drop in onto the selected face with the suggested
 joint, McMaster-Carr's own search on Enter (mcmaster-cli; the stand-in client here) with its product families,
-Drop in and Get STEP of a McMaster part, the STEP import dialog, My library (a McMaster download is refused) and the
+its spec filter chips, Drop in and Get STEP of a McMaster part, the STEP import dialog, My library (a McMaster download is refused) and the
 opt-in Downloads offer."""
 
 from __future__ import annotations
@@ -301,6 +301,89 @@ def test_mcmaster_search_families_drop_in_and_get_step(qtbot, plate_project, my_
     assert w.last_import["provenance"]["part_number"] == "12345A679"
     asked = [c["call"] for c in standin.calls(mcmaster_standin)]
     assert asked[:2] == ["search", "search"] and asked.count("download_cad") == 2, asked
+    assert opened == []
+
+
+@pytest.mark.pr_ui
+def test_mcmaster_spec_filter_chips_narrow_the_rows_in_memory(qtbot, plate_project, my_library, fake_cli, opened,
+                                                             mcmaster_standin, evidence_dir):
+    """A broad McMaster family lists its rows in McMaster's order: value chips per spec column (sizes in order, with
+    how many parts each leaves) narrow them at once, in memory, without asking McMaster again; a value that would
+    leave nothing is hidden; a second click clears a pick, Clear filters clears them all, "+N" shows a column's every
+    value and "More filters" its other columns; a new search starts without picks."""
+    from tests.fixtures import mcmaster_standin as standin
+
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
+    panel = w.components
+    w.show_components()
+    w.components_dock.setMinimumWidth(420)
+    panel.search_box.setText("socket head screw")
+    panel.run_search()
+    mc = panel.catalog_groups["mcmaster"]
+    qtbot.keyClick(panel.search_box, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: bool(mc.filter_rows) and not mc.running, timeout=30000)
+    assert mc.filters.isVisible() and len(panel.hit_rows("mcmaster")) == 8
+    assert "Socket Head Screws · 23 parts, showing 8" in mc.status.text()
+
+    def texts(col):
+        return [c.text() for c in mc.filter_rows[col]]
+
+    def chip(col, prefix):
+        return next(c for c in mc.filter_rows[col] if c.text().startswith(prefix + " ("))
+
+    def capture(name):  # the McMaster group at the panel's top (the built-in screws come first)
+        from PySide6.QtCore import QPoint
+
+        panel.relayout()
+        panel.scroll.verticalScrollBar().setValue(mc.mapTo(panel.body_widget, QPoint(0, 0)).y())
+        capture_window(w, w.viewer, evidence_dir / name)
+
+    assert list(mc.filter_rows) == ["Thread Size", "Lg.", "Threading"]  # McMaster's column order, the first three
+    assert texts("Thread Size") == ["M2 (3)", "M2.5 (3)", "M3 (12)", "M4 (3)", "M10 (2)"]  # sizes in order
+    assert texts("Lg.") == ["4 mm (1)", "6 mm (3)", "8 mm (4)", "10 mm (4)", "12 mm (2)", "16 mm (2)", "20 mm (2)",
+                            "25 mm (1)", "+3"]
+    assert mc.more_filters_chip.text() == "More filters: Material, Drive Size, Thread Pitch ▾"
+    assert mc.clear_filters_chip is None
+    assert_panel_reflows(panel)
+    capture("ui-mcmaster-filters.png")
+    chip("Thread Size", "M3").click()
+    qtbot.waitUntil(lambda: "12 of 23 parts" in mc.status.text(), timeout=5000)
+    rows = panel.hit_rows("mcmaster")
+    assert len(rows) == 8 and all("Thread Size M3" in r.title.text() for r in rows)
+    assert chip("Thread Size", "M3").isChecked() and mc.picks == {"Thread Size": "M3"}
+    assert texts("Lg.") == ["6 mm (1)", "8 mm (2)", "10 mm (2)", "12 mm (1)", "16 mm (1)", "20 mm (1)", "25 mm (1)",
+                            "30 mm (1)", "+2"]  # counts among the M3 screws; 4 mm would leave none: hidden
+    chip("Lg.", "10 mm").click()
+    qtbot.waitUntil(lambda: len(panel.hit_rows("mcmaster")) == 2, timeout=5000)
+    assert "2 of 23 parts for “socket head screw”" in mc.status.text()
+    assert "Threading" not in mc.filter_rows  # both are fully threaded: nothing to choose
+    assert mc.clear_filters_chip.isVisible()
+    assert_panel_reflows(panel)
+    capture("ui-mcmaster-filters-picked.png")
+    chip("Thread Size", "M3").click()  # again: clears it, the length stays
+    qtbot.waitUntil(lambda: len(panel.hit_rows("mcmaster")) == 4, timeout=5000)
+    assert mc.picks == {"Lg.": "10 mm"} and "4 of 23 parts" in mc.status.text()
+    mc.clear_filters_chip.click()
+    qtbot.waitUntil(lambda: not mc.picks and "23 parts, showing 8" in mc.status.text(), timeout=5000)
+    mc.filter_rows["Lg."][-1].click()  # "+3": every length
+    qtbot.waitUntil(lambda: texts("Lg.")[-1] == "40 mm (2)", timeout=5000)
+    mc.more_filters_chip.click()
+    qtbot.waitUntil(lambda: "Material" in mc.filter_rows, timeout=5000)
+    assert texts("Material") == ["18-8 Stainless Steel (2)", "Black-Oxide Alloy Steel (21)"]
+    assert mc.more_filters_chip.text() == "Fewer filters ▴"
+    assert_panel_reflows(panel)
+    capture("ui-mcmaster-filters-all.png")
+    chip("Material", "18-8 Stainless Steel").click()
+    qtbot.waitUntil(lambda: len(panel.hit_rows("mcmaster")) == 2, timeout=5000)
+    assert [c["call"] for c in standin.calls(mcmaster_standin)] == ["search"]  # every pick narrowed in memory
+    # a new search starts without picks; the family without filters shows none
+    panel.search_box.setText("flanged bushing")
+    panel.run_search()
+    qtbot.keyClick(panel.search_box, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: len(panel.hit_rows("mcmaster")) == 2 and not mc.running, timeout=30000)
+    assert not mc.picks and list(mc.filter_rows) == ["Lg."]  # its rows differ only in length
+    assert texts("Lg.") == ["10 mm (1)", "12 mm (1)"]
     assert opened == []
 
 

@@ -3,13 +3,15 @@
 agentic catalog (same interface as ``agentic.AgenticSearch``). ``family`` picks one of the product families a broad
 search spans.
 
-The result: ``results`` (hits, ``sources.vendor_hit``), ``total``, ``family`` and ``families`` (``title``, ``count``).
-It is kept in memory for the catalog's ``cache_minutes`` (default 10), never on disk: a vendor's data stays out of
-global caches.
+The result: ``results`` (hits, ``sources.vendor_hit``), ``total``, ``family`` and ``families`` (``title``, ``count``);
+for the panel (``rows=True``) also ``rows``: every row of the family the vendor sent (McMaster sends its whole table),
+each hit with its ``columns``, which the panel's spec filter chips narrow in memory (``spec_filters``). It is kept in
+memory for the catalog's ``cache_minutes`` (default 10), never on disk: a vendor's data stays out of global caches.
 """
 
 from __future__ import annotations
 
+import inspect
 import threading
 import time
 from collections.abc import Callable
@@ -34,7 +36,8 @@ class VendorSearch:
     """One search of one vendor catalog. ``progress(text)`` is called from the run's thread."""
 
     def __init__(self, cat: Catalog, query: str, progress: Callable[[str], None] | None = None,
-                 family: str | None = None, by_agent: bool = False, filters: dict[str, str] | None = None):
+                 family: str | None = None, by_agent: bool = False, filters: dict[str, str] | None = None,
+                 rows: bool = False):
         if cat.kind != "vendor":
             raise CatalogSourceError(f"{cat.id} is not a vendor catalog")
         self.cat = cat
@@ -43,6 +46,7 @@ class VendorSearch:
         self.filters = {str(k).strip(): str(v).strip() for k, v in (filters or {}).items() if str(k).strip()} or None
         self.progress = progress or (lambda _t: None)
         self.by_agent = by_agent  # the agent's catalog_search: the vendor's policy must allow the agent
+        self.rows = rows  # the panel: every row, for its spec filters
         self.cancelled = False
 
     def cancel(self) -> None:
@@ -63,7 +67,7 @@ class VendorSearch:
             with _LOCK:
                 hit = _CACHE.get(self._key())
             if hit and time.time() - hit[0] < minutes * 60:
-                return {**hit[1], "cached": True}
+                return self._shown({**hit[1], "cached": True})
         v = vendors.get(self.cat.vendor or "")
         if v is None:
             raise VendorSearchError(f"{self.cat.name}: vendor {self.cat.vendor!r} is not registered")
@@ -72,13 +76,15 @@ class VendorSearch:
         self.progress(f"searching {v.name} for “{self.query}”" + (f" in {self.family}" if self.family else "") + "…")
         try:
             v.require("search", by_agent=self.by_agent)
-            page = v.search_page(self.query, limit, family=self.family, filters=self.filters)
+            every = "every_row" in inspect.signature(v.search_page).parameters  # an addon may predate it
+            page = v.search_page(self.query, limit, family=self.family, filters=self.filters,
+                                 **({"every_row": True} if every else {}))
         except vendors.VendorError as exc:
             raise VendorSearchError(str(exc)) from exc
         if self.cancelled:
             raise VendorSearchError("cancelled")
         hits = [vendor_hit(self.cat, p, i) for i, p in enumerate(page.get("products") or [])]
-        result: dict[str, Any] = {"catalog": self.cat.id, "query": self.query, "results": hits,
+        result: dict[str, Any] = {"catalog": self.cat.id, "query": self.query, "results": hits[:limit], "rows": hits,
                                   "total": int(page.get("total") or len(hits)), "families": page.get("families") or [],
                                   "seconds": round(time.monotonic() - started, 1)}
         if page.get("family"):
@@ -90,4 +96,12 @@ class VendorSearch:
         if hits or result["families"]:
             with _LOCK:
                 _CACHE[self._key()] = (time.time(), result)
-        return result
+        return self._shown(result)
+
+    def _shown(self, result: dict[str, Any]) -> dict[str, Any]:
+        """The result for this caller: the panel gets every row; the agent only the rows shown, without columns."""
+        if self.rows:
+            return result
+        out = {k: v for k, v in result.items() if k != "rows"}
+        out["results"] = [{k: v for k, v in h.items() if k != "columns"} for h in result["results"]]
+        return out

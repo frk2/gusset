@@ -90,6 +90,9 @@ def test_a_component_lights_what_relates_to_it(qtbot, tmp_path, evidence_dir):
                 'ASSEMBLY.plane("plane_1", "front", near=60)\n')  # nobody's: never lit
     app_settings().setValue("view/annotations", True)
     app_settings().setValue("view/references", True)
+    from gusset.activity import LOG
+
+    start = LOG.seq
     w = open_window(qtbot, root, count=2)
     try:
         qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
@@ -150,5 +153,7 @@ def test_a_component_lights_what_relates_to_it(qtbot, tmp_path, evidence_dir):
         qtbot.waitUntil(lambda: selected() == [], timeout=5000)
         assert tree.related == set() and ann.part_related == set()
         capture_window(w, w.viewer, evidence_dir / "related-cleared.png")
+        errors = [f"{e.source}: {e.message}" for e in LOG.since(start) if e.level == "error"]
+        assert not errors, errors  # nothing failed on the way (the Status tab's log)
     finally:
         w.close()

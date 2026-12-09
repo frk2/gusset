@@ -103,6 +103,21 @@ def edge_points(edge) -> list[tuple[str, str | None, list[float]]]:
     return out
 
 
+def line_ends(edge, trsf: gp_Trsf | None = None) -> list[list[float]] | None:
+    """A straight edge's two ends (placed by ``trsf``), or None (any other edge): the kernel measures a part's
+    straight edge as a line with these ends too (``assembly.annotations.element``)."""
+    from OCP.GeomAbs import GeomAbs_Line
+
+    c = BRepAdaptor_Curve(TopoDS.Edge(edge))
+    a, b = c.FirstParameter(), c.LastParameter()
+    if c.GetType() != GeomAbs_Line or not (math.isfinite(a) and math.isfinite(b)):
+        return None
+    pts = [c.Value(a), c.Value(b)]
+    if trsf is not None:
+        pts = [p.Transformed(trsf) for p in pts]
+    return [_xyz(p) for p in pts]
+
+
 def shape_maps(shape) -> dict[str, Any]:
     """A shape's face, edge and vertex maps (``indexed_map``), as the references number them."""
     return {k: indexed_map(shape, t) for k, t in TOPABS.items()}
@@ -330,7 +345,24 @@ class Snapper:
                     "marker": c["marker"], "world": c["world"], "outline": outline_edges(maps[topo].FindKey(index), topo,
                                                                                          trsf),
                     "element": {"kind": "point", "p": c["world"], "d": [0.0, 0.0, 1.0]}}
+        return self.part_target(name, topo, index)
+
+    def part_target(self, name: str, topo: str, index: int) -> dict[str, Any] | None:
+        """Face, edge or vertex ``index`` of the scene's ``name`` as a pick (its world element: a plane, a round
+        face's or edge's axis, a straight edge's line with its two ends, a vertex's point), or None (gone, or nothing
+        to measure, such as a free-form face)."""
+        item = self.core.items.get(name)
+        if item is None or item.flat:
+            return None
+        trsf = item.trsf()
+        maps = self.maps(item.shape)
+        if not 1 <= index <= maps[topo].Extent():
+            return None
         sub = maps[topo].FindKey(index)
+        if topo == "vertex":
+            w = _xyz(BRep_Tool.Pnt_s(TopoDS.Vertex(sub)).Transformed(trsf))
+            return {"component": name, "topology": "vertex", "index": index, "point": None, "marker": "vertex",
+                    "world": w, "element": {"kind": "point", "p": w, "d": [0.0, 0.0, 1.0]}}
         outline = outline_edges(sub, topo, trsf)
         try:
             fr = ref_frame(sub, topo)
@@ -342,6 +374,9 @@ class Snapper:
                "marker": "axis" if fr["kind"] == "axis" and sig.get("type") != "line" else topo,
                "world": world["origin"], "element": {"kind": world["kind"], "p": world["origin"], "d": world["z"]},
                "outline": outline}
+        ends = line_ends(sub, trsf) if topo == "edge" else None
+        if ends:  # a straight edge is a line: its ends (Midpoint, Collinear, Equal length)
+            out["element"]["ends"] = ends
         if sig.get("radius") and sig.get("type") in ("cylinder", "circle"):
             out["radius"] = sig["radius"]
         if out["marker"] == "axis":

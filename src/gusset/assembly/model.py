@@ -275,6 +275,14 @@ def origin(component: Any) -> Ref:
     return Ref(_instance_name(component), "origin")
 
 
+def ref_from(d: dict[str, Any]) -> Ref:
+    """A ref from its dict (``Ref.to_dict``)."""
+    at = d.get("at")
+    return Ref(d.get("instance") or "", d.get("kind", "origin"), index=d.get("index"), name=d.get("name"),
+               signature=dict(d.get("signature") or {}), at=tuple(at) if isinstance(at, list) else at,
+               point=bool(d.get("point")))
+
+
 def reference(name: str, at: str | None = None) -> Ref:
     """A point, axis, plane or line of the assembly itself (``ASSEMBLY.point/axis/plane/line``), a primary plane:
     ``"top"`` (XY), ``"front"`` (XZ) or ``"right"`` (YZ), or ``"origin"``, the point where they meet. ``at`` picks a point of a line: ``"start"``, ``"mid"`` or
@@ -499,23 +507,27 @@ class Constraint:
 
 @dataclass
 class Reference:
-    """A point, axis, plane or line of the assembly, placed on a primary plane and left floating
-    (``assembly/references.py``): its plane holds it, and the kernel's solver (``refsolve.py``) moves it so the
+    """A point, axis, plane or line of the assembly, placed on a plane and left floating (``assembly/references.py``):
+    a primary plane (``on`` its name) or a part's flat face, a plane datum or a reference plane above it (``on`` that
+    ref as a dict), its sketch plane. The plane holds it, and the kernel's solver (``refsolve.py``) moves it so the
     driving dimensions and constraints on it hold. ``near`` is where it starts. Drawn in the viewport like a datum; it
-    never changes a part."""
+    never changes a part. ``basis`` is its sketch plane in world coordinates where the kernel found it."""
 
     name: str
     kind: str
-    on: str
+    on: Any
     near: Any = None
     along: str | None = None
     about: str | None = None
     offset: float = 0.0  # the plane that holds a point, axis or line, moved (a file from before references floated)
     line: int | None = None
+    basis: dict[str, Any] | None = None
 
     @property
     def spec(self) -> dict[str, Any]:
         out: dict[str, Any] = {"kind": self.kind, "on": self.on, "near": self.near}
+        if self.basis is not None:
+            out["basis"] = self.basis
         if self.kind == "axis":
             out["along"] = self.along
         if self.kind == "plane":
@@ -533,7 +545,10 @@ class Reference:
     def to_dict(self) -> dict[str, Any]:
         near = self.near
         near = [list(p) for p in near] if self.kind == "line" else list(near) if isinstance(near, tuple) else near
-        out: dict[str, Any] = {"name": self.name, "kind": self.kind, "on": self.on, "near": near, "line": self.line}
+        on = self.on if isinstance(self.on, str) or self.on is None else dict(self.on)
+        if self.on is None:  # a free axis: its point and direction
+            near = [list(p) for p in self.near]
+        out: dict[str, Any] = {"name": self.name, "kind": self.kind, "on": on, "near": near, "line": self.line}
         if self.kind == "axis":
             out["along"] = self.along
         if self.kind == "plane":
@@ -720,26 +735,29 @@ class Assembly:
         return con
 
     # --------------------------------------------------------- reference geometry
-    def plane(self, name: str, on: str, *, near: Any = None, about: str | None = None, offset: float = 0.0,
+    def plane(self, name: str, on: Any, *, near: Any = None, about: str | None = None, offset: float = 0.0,
               tilt: float = 0.0, at=None) -> Reference:
-        """A reference plane parallel to the primary plane ``on`` (``"top"``, ``"front"`` or ``"right"``), floating
+        """A reference plane parallel to the plane ``on`` (a primary plane, ``"top"``, ``"front"`` or ``"right"``, or
+        ``face(...)`` of a part, a plane ``datum(...)`` or ``reference("plane_1")`` defined above), floating
         along its normal (1 free); with ``about`` (one of the plane's own axes) it also tilts about that axis (2
         free). ``near`` is where it starts: its offset (mm), or (offset, tilt °) when it tilts. ``offset``, ``tilt``
         and ``at`` are the fixed placement of a file from before references floated, read as ``near``."""
         return self._reference(name, "plane", on, near=near, about=about, at=at, offset=offset, tilt=tilt)
 
-    def axis(self, name: str, on: str, *, near: Any = None, along: str = "normal", offset: float = 0.0,
+    def axis(self, name: str, on: Any = None, *, near: Any = None, along: str | None = None, offset: float = 0.0,
              at=None) -> Reference:
-        """A reference axis square to the primary plane ``on`` (``along="normal"``), or lying in it, starting along
-        one of its own axes (``along="x"``...): 2 free either way. ``near`` = (u, v) on the plane, where it starts."""
+        """A reference axis square to the plane ``on`` (``along="normal"``, the default), or lying in it, starting along
+        one of its own axes (``along="x"``...): 2 free either way. ``near`` = (u, v) on the plane, where it starts.
+        With no ``on``, an axis made from geometry: ``near`` = ((x, y, z), (dx, dy, dz)), 4 free, held by the
+        constraints written with it."""
         return self._reference(name, "axis", on, near=near, along=along, at=at, offset=offset)
 
-    def point(self, name: str, on: str, *, near: Any = None, offset: float = 0.0, at=None) -> Reference:
+    def point(self, name: str, on: Any, *, near: Any = None, offset: float = 0.0, at=None) -> Reference:
         """A reference point on the primary plane ``on``, floating on it (2 free); ``near`` = (u, v), where it
         starts."""
         return self._reference(name, "point", on, near=near, at=at, offset=offset)
 
-    def line(self, name: str, on: str, *, near: Any = None, offset: float = 0.0) -> Reference:
+    def line(self, name: str, on: Any, *, near: Any = None, offset: float = 0.0) -> Reference:
         """A reference line, a segment on the primary plane ``on``, each end floating on it (4 free); ``near`` =
         ((u, v), (u, v)), its ends where it starts. ``reference(name, "start")`` (``"mid"``, ``"end"``) is a point
         on it, and a dimension on it alone is its length."""
@@ -757,6 +775,10 @@ class Assembly:
             a = check(kind, on, **kw)
         except GeometryError as exc:
             raise AssemblyError(f"{kind}({name!r}): {exc}") from exc
+        host = a["on"].get("name") if isinstance(a["on"], dict) and a["on"]["kind"] == "reference" else None
+        if host is not None and getattr(self.references.get(host), "kind", None) != "plane":
+            raise AssemblyError(f"{kind}({name!r}): on={host!r} must be a reference plane defined above it (or a "
+                                "primary plane, a part's flat face or a plane datum)")
         ref = Reference(name, kind, a["on"], a["near"], a.get("along"), a.get("about"), a.get("offset", 0.0),
                         line=_caller_line())
         self.references[name] = ref

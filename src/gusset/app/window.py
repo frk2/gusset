@@ -515,6 +515,7 @@ class MainWindow(QMainWindow):
         self.tree.annotationActivated.connect(self._on_annotation_activated)
         self.reference_bar.changed.connect(self._on_reference_edited)
         self.reference_bar.addRequested.connect(self.add_reference)
+        self.reference_bar.geoAddRequested.connect(self._geo_add)
         self.reference_bar.dismissed.connect(self._reference_dismissed)
         self.reference_bar.leaveRequested.connect(self.leave_reference_plane)
         self.reference_bar.alongChanged.connect(self._on_reference_along)
@@ -780,10 +781,11 @@ class MainWindow(QMainWindow):
             bar.pills.append(btn)
             return btn
 
-        for kind, label, icon in (("body", "Bodies", "bodies"), ("face", "Faces", "faces"), ("edge", "Edges", "edges")):
+        for kind, label, icon in (("body", "Bodies", "bodies"), ("face", "Faces", "faces"), ("edge", "Edges", "edges"),
+                                  ("vertex", "Vertices", "vertices")):
             btn = pill(label, icon)
             btn.setObjectName(f"filter_{kind}")
-            btn.setChecked(self.viewer.core.filters[kind] if self.viewer.core else kind != "edge")
+            btn.setChecked(self.viewer.core.filters[kind] if self.viewer.core else kind in ("body", "face"))
             btn.toggled.connect(lambda on, k=kind: self.viewer.set_filter(k, on))
             layout.addWidget(btn)
             self.filter_buttons[kind] = btn
@@ -853,8 +855,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.references_button)
         layout.addSpacing(10)
         layout.addStretch(1)
-        bar.drop = [clear, self.flat_button, self.glyph_button, self.cosmetics_button, self.filter_buttons["edge"],
-                    self.filter_buttons["face"], self.filter_buttons["body"]]
+        bar.drop = [clear, self.flat_button, self.glyph_button, self.cosmetics_button, self.filter_buttons["vertex"],
+                    self.filter_buttons["edge"], self.filter_buttons["face"], self.filter_buttons["body"]]
         for btn in bar.pills:  # named in its tooltip, for when the bar is too narrow for the names
             btn.setToolTip(f"{btn.text()}: {btn.toolTip()}" if btn.toolTip() else btn.text())
         return bar
@@ -1135,10 +1137,16 @@ class MainWindow(QMainWindow):
             return
         a, b = pair["refs"][:2]
         about = pair["refs"][2] if kind == "symmetric" else None
-        label = next((c["label"] for c in (pair.get("offer") or {}).get("constraints") or [] if c["kind"] == kind),
-                     kind)
+        opt = next((c for c in (pair.get("offer") or {}).get("constraints") or [] if c["kind"] == kind), {})
+        label = opt.get("label", kind)
         keep = [r["id"] for r in self.selection_bar.refs]
         what = f" about {pair['names'][2]}" if about is not None else ""
+        if opt.get("agent"):  # two fixed things that do not hold it now: the agent changes the model (a shortcut)
+            args = {"name": name, "kind": kind, "a": a, "b": b, **({"about": about} if about is not None else {})}
+            self.send_shortcut(f"Make {pair['names'][0]} {label.lower()} {pair['names'][1]}{what}: add constraint "
+                               f"{name} and change the model so it holds", "add_constraint", args, "constraint",
+                               refs=self.selection_bar.refs)
+            return
 
         def done(out: dict[str, Any]) -> None:
             self.show_annotations("the new constraint")
@@ -1183,6 +1191,22 @@ class MainWindow(QMainWindow):
         if not pair or len(pair["refs"]) != 2:
             return
         keep = [r["id"] for r in self.selection_bar.refs]
+        dim = next((d for d in (pair.get("offer") or {}).get("dimensions") or [] if d["kind"] == spec["kind"]), None)
+        from .constrain import movable
+        from .dimension_tool import tolerances
+
+        tol = tolerances()["constraint_angle" if spec["kind"] == "angle" else "constraint_distance"]
+        moving = ((self.assembly or {}).get("annotations") or {}).get("moving")
+        if dim is not None and not any(movable(r, moving) for r in self.selection_bar.refs) and abs(
+                spec["value"] - dim["value"]) > tol:
+            # nothing the solver moves, and a new value: the agent changes the model so it holds (as Edit value…)
+            unit = "°" if spec["kind"] == "angle" else " mm"
+            self.send_shortcut(f"Set the {spec['kind']} {pair['names'][0]} ↔ {pair['names'][1]} to {spec['value']:g}"
+                               f"{unit}: add dimension {spec['name']} and change the model so it holds",
+                               "add_dimension", {"name": spec["name"], "a": pair["refs"][0], "b": pair["refs"][1],
+                                                 "kind": spec["kind"], "value": spec["value"]}, "dimension",
+                               refs=self.selection_bar.refs)
+            return
         self.add_dimension({"name": spec["name"], "kind": spec["kind"], "a": pair["refs"][0], "b": pair["refs"][1],
                             "value": spec["value"], "tol": None}, after=lambda: self._reselect(keep))
 
@@ -1190,7 +1214,16 @@ class MainWindow(QMainWindow):
         """After an add from the selection bar: while the pair is still what is selected, show it again with what the
         new solve says (the constraint now added, where the references moved). A selection made meanwhile stays."""
         core = self.viewer.core
-        if core is None or core.marks != keys:
+        if core is None:
+            return
+        parts = [k.split("/") for k in keys if ":" not in k]  # a part's face, edge or vertex: component/topology/n
+        if parts and core.marks == [k for k in keys if ":" in k] and not any(
+                r.get("topology") in ("face", "edge", "vertex", "body") for r in core.selection()):
+            # the scene shown again after the add cleared the bodies' selection: the pair's faces, edges, vertices back
+            for name, topo, index in parts:
+                core.select_sub(name, topo, int(index))
+            core.context.UpdateCurrentViewer()
+        if [r.get("id") for r in core.selection()] != keys:
             return
         self.viewer._sync_marks()
         self.viewer.selectionChanged.emit(core.selection())
@@ -1509,7 +1542,8 @@ class MainWindow(QMainWindow):
         if _builtin_or_end(key):
             self.tree.select_annotation(key.split("/", 1)[0])
             self.statusBar().showMessage(f"{(self.pair or {}).get('names', [name])[0]}: selected; click another "
-                                         "reference, datum, plane or the Origin to constrain them", 8000)
+                                         "reference, datum, plane, the Origin, or a part's face, edge or vertex to "
+                                         "constrain them", 8000)
             return
         what = f"{kind.capitalize()} {name}"
         if kind == "reference":
@@ -1683,16 +1717,18 @@ class MainWindow(QMainWindow):
         tool = core.reftool if core is not None else None
         if kind is None:
             return
-        if tool is None or tool.plane is None:
+        if tool is not None and tool.from_geometry and (tool.geo or tool.geo_hover is not None):
+            self.reference_bar.show_geo(tool.geo, tool.geo_hover)  # Axis from geometry
+        elif tool is None or tool.plane is None:
             self.reference_bar.show_hint(kind, self._annotation_names())
         elif kind == "line":
-            self.reference_bar.show_chain(tool.spec, tool.snap, tool.plane)
+            self.reference_bar.show_chain(tool.spec, tool.snap, tool.basis)
         elif kind in ("point", "axis"):
             from .reference_tool import held_join
 
             snap = tool.snap
-            held = snap is None or held_join(kind, tool.along, tool.plane, snap) is not None
-            self.reference_bar.show_place(kind, tool.plane, tool.along, snap, held)
+            held = snap is None or held_join(kind, tool.along, tool.basis, snap) is not None
+            self.reference_bar.show_place(kind, tool.basis, tool.along, snap, held)
 
     def leave_reference_plane(self) -> bool:
         """Leave the locked plane (Esc, the bar's chip): a chain being drawn is written first; the planes come back,
@@ -1719,15 +1755,33 @@ class MainWindow(QMainWindow):
         service = self.controller.service
         if service is None:
             return
+        from ..assembly.references import on_label, on_text
+
         kind, on = spec["kind"], spec["on"]
+        if on is None:
+            self._show_reference_state()  # Axis from geometry: nothing is held now
 
         def done(out: dict[str, Any]) -> None:
+            if on is None:  # Axis from geometry: its constraints hold it
+                self.statusBar().showMessage(f"Added axis {out.get('name')}, {spec['label']}", 8000)
+                return
             held = f", coincident with {spec['label']}" if out.get("constraints") else ""
-            self.statusBar().showMessage(f"Added {kind} {out.get('name')} on the {on} plane{held}: add dimensions to "
+            self.statusBar().showMessage(f"Added {kind} {out.get('name')} on {on_label(on)}{held}: add dimensions to "
                                          "place it", 8000)
 
-        self.controller.run_async(service.add_reference, None, kind, on, near=spec["near"], along=spec.get("along"),
-                                  joins=spec.get("joins") or None, busy=f"Adding a {kind}…", on_done=done)
+        self.controller.run_async(service.add_reference, None, kind, None if on is None else on_text(on),
+                                  near=spec["near"], along=spec.get("along"), joins=spec.get("joins") or None,
+                                  busy=f"Adding a {kind}…", on_done=done)
+
+    def _geo_add(self) -> None:
+        """The Reference bar's Add with one edge held (Axis from geometry): the axis along it, or a circle's on its
+        axis."""
+        core = self.viewer.core
+        spec = core.reftool.geo_add() if core is not None else None
+        if spec is not None:
+            core.redraw()
+            self._show_reference_state()
+            self.place_reference(spec)
 
     def _annotation_refusal(self, what: str) -> str | None:
         """Why the Dimension, Point, Axis, Plane or Line tool cannot start, or None. A project with no part (no
@@ -1744,6 +1798,11 @@ class MainWindow(QMainWindow):
         """Esc in the viewport steps back: Line ends the chain it is drawing (written when it has a line); else the
         locked plane is left (the view turns back); else the tool ends."""
         if self.viewer.finish_line():
+            return
+        core = self.viewer.core
+        if core is not None and core.reftool.drop_geo():  # Axis from geometry: let go of what is held
+            core.redraw()
+            self._show_reference_state()
             return
         if not self.leave_reference_plane():
             self.set_reference_tool(None)
@@ -1768,16 +1827,18 @@ class MainWindow(QMainWindow):
         if service is None:
             return
         joins = [{"at": j["at"], "to": j["to"]} for j in spec.get("joins") or []]
+        from ..assembly.references import on_label, on_text
+
         n = len(spec["points"]) - 1
         on = spec["on"]
 
         def done(out: dict[str, Any]) -> None:
             held = len(out.get("constraints") or []) - (n - 1)
             joined = f", {held} point{'s' if held != 1 else ''} joined" if held else ""
-            self.statusBar().showMessage(f"Added {', '.join(out.get('lines') or [])} on the {on} plane{joined}: "
+            self.statusBar().showMessage(f"Added {', '.join(out.get('lines') or [])} on {on_label(on)}{joined}: "
                                          "add dimensions to place them", 8000)
 
-        self.controller.run_async(service.add_polyline, on, spec["points"], joins=joins,
+        self.controller.run_async(service.add_polyline, on_text(on), spec["points"], joins=joins,
                                   busy=f"Adding {n} line{'s' if n != 1 else ''}…", on_done=done)
 
     def _on_reference_pick(self, spec: dict[str, Any]) -> None:
@@ -1801,6 +1862,8 @@ class MainWindow(QMainWindow):
         service = self.controller.service
         if service is None:
             return
+        from ..assembly.references import on_label, on_text
+
         name, kind = spec["name"], spec["kind"]
         if name in self._annotation_names():
             self.statusBar().showMessage(f"The name {name!r} is already used in the assembly: choose another", 8000)
@@ -1808,7 +1871,7 @@ class MainWindow(QMainWindow):
 
         def done(out: dict[str, Any]) -> None:
             free = (out.get("reference") or {}).get("free")
-            self.statusBar().showMessage(f"Added {kind} {name} on the {spec['on']} plane, floating ({free} DOF free): "
+            self.statusBar().showMessage(f"Added {kind} {name} on {on_label(spec['on'])}, floating ({free} DOF free): "
                                          "add dimensions to place it", 8000)
             if self.reference_kind:
                 core = self.viewer.core
@@ -1821,7 +1884,7 @@ class MainWindow(QMainWindow):
                 if focus is None or not focus.isVisible() or self.reference_bar.isAncestorOf(focus):
                     self.viewer.setFocus()  # Add is hidden again: Esc and the next pick go to the viewport
 
-        self.controller.run_async(service.add_reference, name, kind, spec["on"], near=spec.get("near"),
+        self.controller.run_async(service.add_reference, name, kind, on_text(spec["on"]), near=spec.get("near"),
                                   along=spec.get("along"), about=spec.get("about"),
                                   busy=f"Adding {kind} {name}…", on_done=done)
 
@@ -2359,7 +2422,7 @@ class MainWindow(QMainWindow):
             return
         from .constrain import is_pair, offer
 
-        if is_pair(refs) and core is not None:  # reference geometry: what relates two of them (or three: symmetric)
+        if is_pair(refs, mirror=pending) and core is not None:  # reference geometry: what relates two of them (or three: symmetric)
             ann = (self.assembly or {}).get("annotations") or {}
             got = offer(core, refs, ann)
             if got is not None:

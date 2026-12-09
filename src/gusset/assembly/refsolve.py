@@ -36,11 +36,14 @@ ITERATIONS = 60
 
 @dataclass
 class Unknown:
-    """A reference's free values: ``x0`` where it starts; ``place(x)`` its world frame at ``x``."""
+    """A reference's free values: ``x0`` where it starts; ``place(x)`` its world frame at ``x``. One placed on another
+    (a point on a reference plane) names it ``host``, listed before it, and is placed ``place(x, host_frame)``: it moves
+    with its plane."""
 
     name: str
     x0: list[float]
-    place: Callable[[list[float]], dict[str, Any]]
+    place: Callable[..., dict[str, Any]]
+    host: str | None = None  # the frame it is placed on (another unknown's, or ``derive``'s), passed to ``place``
     tiers: list[int] | None = None  # each value's tier (see the module's text); None: a reference's (2)
     label: str = ""  # in words, for a conflict's message (its name when blank)
 
@@ -84,9 +87,26 @@ class _System:
         self.size = i
 
     def frames(self, x: np.ndarray) -> dict[str, dict[str, Any]]:
-        out = {u.name: u.place(list(x[self.slices[u.name]])) for u in self.unknowns}
+        out: dict[str, Any] = {}
+        later = []
+        for u in self.unknowns:
+            vals = list(x[self.slices[u.name]])
+            if u.host is None:
+                out[u.name] = u.place(vals)
+            elif u.host in out:
+                out[u.name] = u.place(vals, out[u.host])
+            else:
+                later.append((u, vals))
         if self.derive is not None:
             out.update(self.derive(out))
+        while later:  # placed on what derive gives (a part's face), or on one of those
+            left = [(u, vals) for u, vals in later if u.host not in out]
+            for u, vals in later:
+                if u.host in out:
+                    out[u.name] = u.place(vals, out[u.host])
+            if len(left) == len(later):
+                raise ValueError(f"{left[0][0].name}: its plane {left[0][0].host!r} is not placed")
+            later = left
         return out
 
     def residuals(self, x: np.ndarray, equations: list[Equation]) -> np.ndarray:

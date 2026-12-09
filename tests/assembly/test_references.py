@@ -85,7 +85,8 @@ def test_a_file_from_before_references_floated_reads_as_where_they_start():
 
 
 @pytest.mark.parametrize("args, kw, why", [
-    (("plane", "side"), {}, "primary plane"),
+    (("plane", 3), {}, "primary plane"),
+    (("point", "origin"), {}, "must be a plane"),
     (("axis", "top", (1, 2), "z"), {}, "along must be"),
     (("plane", "front", None, None, "y"), {"tilt": 10}, "about must be"),
     (("point", "top", (1,)), {}, "near must be"),
@@ -300,10 +301,52 @@ def test_what_two_references_offer(a, b, offered):
     tol = tolerances()
     got = pair_offer(els[0], els[1], tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], True)
     assert [f"{c['kind']}:{c['label']}" for c in got["constraints"]] == offered
-    # two fixed things (the Origin and a primary plane): only what holds now
+    assert not any(c["agent"] for c in got["constraints"])  # a reference moves: every one adds directly
+    # two things nothing can change (the Origin and a primary plane): only what holds now
     fixed = [_simple(model.reference(n), reference_frame(model.reference(n), asm)) for n in ("origin", "top")]
-    got = pair_offer(*fixed, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False)
+    got = pair_offer(*fixed, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False, False)
     assert [c["label"] for c in got["constraints"]] == ["On plane"] and got["constraints"][0]["holds"]
+    planes = [_simple(model.reference(n), reference_frame(model.reference(n), asm)) for n in ("top", "front")]
+    got = pair_offer(*planes, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False, False)
+    assert [c["kind"] for c in got["constraints"]] == ["perpendicular"]
+
+
+def test_two_fixed_parts_offer_every_constraint_the_agent_makes_hold():
+    """A part's faces, edges and vertices are fixed: every constraint of the pair is offered, one that does not hold
+    now marked ``agent`` (decided with Faraz on 2026-12-08, "Constrain any two" Q1 A); a straight edge is a line."""
+    from gusset.assembly.measure import Simple, constraint_options, pair_offer
+
+    tol = tolerances()
+    top = Simple("plane", [0, 0, 5], [0, 0, 1], "plate · face 1")
+    side = Simple("plane", [10, 0, 0], [1, 0, 0], "bracket · face 13")
+    got = pair_offer(top, side, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False)
+    assert {c["kind"]: (c["holds"], c["agent"]) for c in got["constraints"]} == {
+        "parallel": (False, True), "perpendicular": (True, False), "coincident": (False, True)}
+    assert [d["kind"] for d in got["dimensions"]] == ["angle"]
+    edge = Simple("axis", [0, 0, 2.5], [0, 0, 1], "plate · edge 40", [[0, 0, 0], [0, 0, 5]])
+    vertex = Simple("point", [0, 0, 5], [0, 0, 1], "plate · vertex 3")
+    assert [c["label"] for c in constraint_options(vertex, edge)] == ["On line", "Midpoint"]
+    got = pair_offer(vertex, edge, tol["parallel"], tol["constraint_distance"], tol["constraint_angle"], False)
+    assert {c["kind"]: c["agent"] for c in got["constraints"]} == {"coincident": False, "midpoint": True}
+
+
+def test_a_straight_part_edge_is_measured_as_a_line():
+    """The kernel measures a part's straight edge with its two ends (midpoint, equal length), placed."""
+    from build123d import Box
+    from OCP.gp import gp_Trsf, gp_Vec
+
+    from gusset.assembly.annotations import _line_ends
+
+    box = Box(10, 20, 30)
+    move = gp_Trsf()
+    move.SetTranslation(gp_Vec(100, 0, 0))
+    lines = [_line_ends(e.wrapped, move) for e in box.edges()]
+    assert all(e is not None for e in lines)
+    assert sorted(round(abs(b[2] - a[2])) for a, b in lines)[-1] == 30
+    assert all(abs(abs(a[0]) - 100) <= 5 for a, _b in lines)
+    from build123d import Cylinder
+
+    assert any(_line_ends(e.wrapped, move) is None for e in Cylinder(5, 10).edges())
 
 
 def test_a_reference_follows_a_part_that_changes(service, swingarm):
@@ -653,3 +696,228 @@ def test_a_chain_is_one_line(tmp_path, kernel):
     assert len(s.history.steps()) == steps + 1
     s.history.undo()
     assert "line_3" in (root / "assembly.py").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------- on any face (Scratchpad "Sketch on any face")
+def _flat_face(shape, normal, z=None):
+    """The index of the flat face of ``shape`` with this outward normal (and centre height ``z``)."""
+    from OCP.TopAbs import TopAbs_FACE
+
+    from gusset.assembly.frames import flat_face_frame
+    from gusset.geometry import indexed_map
+
+    m = indexed_map(shape, TopAbs_FACE)
+    for i in range(1, m.Extent() + 1):
+        fr = flat_face_frame(m.FindKey(i))
+        if fr and fr["z"] == pytest.approx(normal, abs=1e-6) and (z is None or fr["origin"][2] == pytest.approx(z)):
+            return i, fr
+    raise AssertionError(f"no flat face with normal {normal}")
+
+
+def test_a_reference_on_a_part_face_follows_it(tmp_path, kernel):
+    """Point, Axis, Plane and Line on a part's flat face: placed on its plane (a face parallel to Top takes X and Y,
+    measured from the origin's foot; a slanted one u along its longest edge), written as face(...), following the
+    face when the part changes; on a reference plane, moving with it; a round face refused; removing the plane
+    removes what is on it (decided with Faraz on 2026-12-08: Scratchpad "Sketch on any face", all A)."""
+    import math
+
+    from gusset.service import ProjectService, ServiceError
+
+    root = tmp_path / "bracket"
+    shutil.copytree(REPO / "examples" / "demo_bracket", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    s = ProjectService(root, kernel)
+    s.regen()
+    top, _ = _flat_face(s._source_shape("base_plate"), [0, 0, 1], 8)
+    out = s.add_reference("p_top", "point", f"base_plate/face/{top}", near=[10, 5])
+    assert out["reference"]["origin"] == pytest.approx([10, 5, 8])
+    assert out["reference"]["basis"]["names"] == ["x", "y"] and "error" not in out["reference"]
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert f'ASSEMBLY.point("p_top", face("base_plate", {top}, type="plane"' in text
+    ax = s.add_reference("a_top", "axis", f"base_plate/face/{top}", near=[0, 20], along="y")["reference"]
+    assert ax["z"] == pytest.approx([0, 1, 0]) and ax["origin"][2] == pytest.approx(8)
+    pl = s.add_reference("pl_top", "plane", f"base_plate/face/{top}", near=12)["reference"]
+    assert pl["origin"] == pytest.approx([0, 0, 20]) and pl["z"] == pytest.approx([0, 0, 1])
+    ln = s.add_polyline(f"base_plate/face/{top}", [[0, 0], [20, 10]])["references"][0]
+    assert [*ln["ends"][0], *ln["ends"][1]] == pytest.approx([0, 0, 8, 20, 10, 8])
+    # a slanted chamfer face: u along its longest straight edge, v across it
+    r = 1 / math.sqrt(2)
+    cham, fr = _flat_face(s._source_shape("base_plate"), [r, 0, r])
+    p = s.add_reference("p_cham", "point", f"base_plate/face/{cham}", near=[3, 0])["reference"]
+    assert p["basis"]["names"] == ["u", "v"] and p["basis"]["u"] == pytest.approx([0, 1, 0])
+    assert sum((p["origin"][i] - fr["origin"][i]) * fr["z"][i] for i in range(3)) == pytest.approx(0, abs=1e-6)
+    tilted = s.add_reference("pl_cham", "plane", f"base_plate/face/{cham}", near=[0, 10], about="u")["reference"]
+    assert tilted["about"] == "u" and "error" not in tilted
+    # the part changes: the plate is 9 mm thick now, and what is on its top face rises with it
+    s.edit_part("base_plate", find="L, W, T = 80, 60, 8", replace="L, W, T = 80, 60, 9")
+    refs = {x["name"]: x for x in s.assembly["annotations"]["references"]}
+    assert refs["p_top"]["origin"] == pytest.approx([10, 5, 9]) and "error" not in refs["p_top"]
+    assert refs["pl_top"]["origin"] == pytest.approx([0, 0, 21])
+    # on a reference plane: it moves with the plane a dimension places
+    s.add_reference("shelf", "plane", "top", near=30)
+    q = s.add_reference("q", "point", "ref:shelf", near=[5, 5])["reference"]
+    assert q["origin"] == pytest.approx([5, 5, 30])
+    s.add_dimension("shelf_height", "ref:origin", "ref:shelf", value=40)
+    refs = {x["name"]: x for x in s.assembly["annotations"]["references"]}
+    assert refs["q"]["origin"] == pytest.approx([5, 5, 40]) and refs["shelf"]["status"] == "fixed"
+    assert 'ASSEMBLY.point("q", reference("shelf"), near=(5, 5))' in (root / "assembly.py").read_text(encoding="utf-8")
+    # what is not a plane is refused
+    bore = next(i for i in range(1, 60) if (s._ref(f"base_plate/face/{i}", what="ref on").get("signature") or {})
+                .get("type") == "cylinder")
+    with pytest.raises(ServiceError, match="not flat"):
+        s.add_reference(None, "point", f"base_plate/face/{bore}", near=[0, 0])
+    with pytest.raises(ServiceError, match="not a reference plane"):
+        s.add_reference(None, "point", "ref:p_top", near=[0, 0])
+    # renaming the plane renames it in what is on it; removing it removes them too
+    s.rename_annotation("shelf", "deck")
+    assert 'ASSEMBLY.point("q", reference("deck")' in (root / "assembly.py").read_text(encoding="utf-8")
+    assert set(s.remove("deck")["changed"]) == {"deck", "q", "shelf_height"}
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert '"q"' not in text and '"deck"' not in text
+
+
+def test_a_lost_face_keeps_its_place_and_is_an_error():
+    """A face a rebuild lost: the reference keeps the plane its signature recorded, and says so."""
+    from gusset.assembly.annotations import sketch_basis
+
+    asm = model.Assembly("t")
+    asm.add("plate")
+    on = model.face("plate", 4, type="plane", center=(0, 0, 8), normal=(0, 0, 1)).to_dict()
+    b, problem = sketch_basis(on, {}, asm, {})
+    assert "not placed" in problem and b["origin"] == pytest.approx([0, 0, 8]) and b["names"] == ("x", "y")
+    asm.point("p", model.face("plate", 4, type="plane", center=(0, 0, 8), normal=(0, 0, 1)), near=(1, 2))
+    item = _solve(asm)[1]["p"]
+    assert item["origin"] == pytest.approx([1, 2, 8]) and "not placed" in item["error"]
+    with pytest.raises(model.AssemblyError, match="reference plane defined above"):
+        asm.point("q", model.reference("nope"))
+
+
+def test_a_reference_on_a_plane_datum(service, swingarm):
+    """A part's plane datum is a sketch plane too; an axis datum is refused."""
+    from gusset.service import ServiceError
+
+    p = service.add_reference("mid", "point", "swingarm/datum/centre_plane", near=[0, 0])["reference"]
+    assert "error" not in p and p["basis"]["on"]["name"] == "centre_plane"
+    d = service.add_dimension("on_mid", "ref:mid", "swingarm/datum/centre_plane")["dimension"]
+    assert d["value"] == pytest.approx(0, abs=1e-6)
+    with pytest.raises(ServiceError, match="not a plane"):
+        service.add_reference(None, "point", "swingarm/datum/pivot", near=[0, 0])
+
+
+def _faces_edges(shape):
+    """The plate's round faces ((index, radius, centre)), circle edges ((index, radius, centre)), straight edges
+    ((index, start, end)) and vertices ((index, point)), local coordinates."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
+    from OCP.TopoDS import TopoDS
+
+    from gusset.geometry import indexed_map
+
+    def xyz(p):
+        return [p.X(), p.Y(), p.Z()]
+
+    faces, circles, lines, verts = [], [], [], []
+    m = indexed_map(shape, TopAbs_FACE)
+    for i in range(1, m.Extent() + 1):
+        sf = BRepAdaptor_Surface(TopoDS.Face(m.FindKey(i)))
+        if sf.GetType() == GeomAbs_Cylinder:
+            faces.append((i, sf.Cylinder().Radius(), xyz(sf.Cylinder().Location())))
+    m = indexed_map(shape, TopAbs_EDGE)
+    for i in range(1, m.Extent() + 1):
+        e = TopoDS.Edge(m.FindKey(i))
+        if BRep_Tool.Degenerated_s(e):
+            continue
+        c = BRepAdaptor_Curve(e)
+        if c.GetType() == GeomAbs_Circle:
+            circles.append((i, c.Circle().Radius(), xyz(c.Circle().Location())))
+        elif c.GetType() == GeomAbs_Line:
+            lines.append((i, xyz(c.Value(c.FirstParameter())), xyz(c.Value(c.LastParameter()))))
+    m = indexed_map(shape, TopAbs_VERTEX)
+    for i in range(1, m.Extent() + 1):
+        verts.append((i, xyz(BRep_Tool.Pnt_s(TopoDS.Vertex(m.FindKey(i))))))
+    return faces, circles, lines, verts
+
+
+def _on_line(p, o, d) -> float:
+    """How far ``p`` is from the line through ``o`` along the unit ``d``."""
+    import math
+
+    w = [p[i] - o[i] for i in range(3)]
+    t = sum(w[i] * d[i] for i in range(3))
+    return math.dist(p, [o[i] + t * d[i] for i in range(3)])
+
+
+def test_an_axis_made_from_geometry(tmp_path, kernel):
+    """An axis on no plane, held by the constraints written with it in one step (requested by Faraz on 2026-12-08,
+    Scratchpad mockup "Axis from geometry", Q5 and Q6 both A): coaxial with a round face; coincident with a straight
+    edge; through two circles' centres; midway between two parallel edges; through a point along an edge, or square to
+    a flat face. Each starts a little off, and the solver puts it where its constraints say: 0 DOF."""
+    import math
+
+    from gusset.service import ProjectService, ServiceError
+
+    root = tmp_path / "bracket"
+    shutil.copytree(REPO / "examples" / "demo_bracket", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    s = ProjectService(root, kernel)
+    s.regen()
+    faces, circles, lines, verts = _faces_edges(s._source_shape("base_plate"))  # the plate sits at the origin
+    bore = max(faces, key=lambda f: f[1])
+    # a round face: coaxial with it
+    out = s.add_reference(None, "axis", None, near=[[1, 1, 4], [0.05, 0, 1]],
+                          joins=[{"constraint": "coaxial", "to": f"base_plate/face/{bore[0]}"}])
+    a = out["reference"]
+    assert a["on"] is None and a["dof"] == 4 and a["free"] == 0, a
+    assert abs(a["z"][2]) == pytest.approx(1, abs=1e-6) and a["origin"][:2] == pytest.approx(bore[2][:2], abs=1e-5)
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert 'ASSEMBLY.axis("axis_1", near=((1, 1, 4), (0.0499, 0, 0.9988)))' in text
+    assert f'ASSEMBLY.constrain("coaxial_1", "coaxial", reference("axis_1"), face("base_plate", {bore[0]}' in text
+    # a straight edge: along it
+    e = next(x for x in lines if abs(x[1][0] - x[2][0]) > 10)  # an edge along X
+    d = [(e[2][i] - e[1][i]) / math.dist(e[1], e[2]) for i in range(3)]
+    a = s.add_reference("along_edge", "axis", None, near=[[e[1][0], e[1][1] + 0.5, e[1][2]], d],
+                        joins=[{"constraint": "coincident", "to": f"base_plate/edge/{e[0]}"}])["reference"]
+    assert a["free"] == 0 and _on_line(e[1], a["origin"], a["z"]) < 1e-5 and _on_line(e[2], a["origin"], a["z"]) < 1e-5
+    # two circle edges: through both centres (two small holes' top rims)
+    small = sorted((c for c in circles if c[1] < 3 and c[2][2] > 7), key=lambda c: (c[2][0], c[2][1]))
+    c1, c2 = small[0], small[-1]
+    d = [c2[2][i] - c1[2][i] for i in range(3)]
+    a = s.add_reference("through", "axis", None, near=[[c1[2][0] + 1, c1[2][1], c1[2][2]], d],
+                        joins=[f"base_plate/edge/{c1[0]}/center", f"base_plate/edge/{c2[0]}/center"])["reference"]
+    assert a["free"] == 0 and _on_line(c1[2], a["origin"], a["z"]) < 1e-5 and _on_line(c2[2], a["origin"], a["z"]) < 1e-5
+    # two parallel straight edges: midway, parallel to them (the plate's two long top edges)
+    top_x = sorted((x for x in lines if abs(x[1][0] - x[2][0]) > 50 and x[1][2] > 7.9 and x[2][2] > 7.9),
+                   key=lambda x: x[1][1])
+    e1, e2 = top_x[0], top_x[-1]
+    mid = [(e1[1][i] + e2[1][i]) / 2 for i in range(3)]
+    d = [(e1[2][i] - e1[1][i]) / math.dist(e1[1], e1[2]) for i in range(3)]
+    a = s.add_reference("midway", "axis", None, near=[[mid[0], mid[1] + 2, mid[2]], [d[0], d[1] + 0.05, d[2]]],
+                        joins=[{"constraint": "parallel", "to": f"base_plate/edge/{e1[0]}"},
+                               {"constraint": "symmetric", "between": [f"base_plate/edge/{e1[0]}",
+                                                                        f"base_plate/edge/{e2[0]}"]}])["reference"]
+    assert a["free"] == 0 and _on_line(mid, a["origin"], a["z"]) < 1e-4 and abs(abs(a["z"][0]) - 1) < 1e-6, a
+    text = (root / "assembly.py").read_text(encoding="utf-8")
+    assert 'ASSEMBLY.constrain("symmetric_1", "symmetric", edge("base_plate"' in text and 'about=reference("midway")' \
+        in text
+    # a point, then a straight edge: through the point, parallel to the edge
+    v = next(x for x in verts if x[1][2] > 7.9)
+    a = s.add_reference("pt_edge", "axis", None, near=[[v[1][0], v[1][1] + 1, v[1][2]], [1, 0.05, 0.1]],
+                        joins=[f"base_plate/vertex/{v[0]}",
+                               {"constraint": "parallel", "to": f"base_plate/edge/{e[0]}"}])["reference"]
+    assert a["free"] == 0 and _on_line(v[1], a["origin"], a["z"]) < 1e-5 and abs(abs(a["z"][0]) - 1) < 1e-6
+    # a point, then a flat face: through the point, square to the face
+    top, _ = _flat_face(s._source_shape("base_plate"), [0, 0, 1], 8)
+    a = s.add_reference("pt_face", "axis", None, near=[[v[1][0], v[1][1] + 1, v[1][2]], [0.1, 0, 1]],
+                        joins=[f"base_plate/vertex/{v[0]}",
+                               {"constraint": "perpendicular", "to": f"base_plate/face/{top}"}])["reference"]
+    assert a["free"] == 0 and _on_line(v[1], a["origin"], a["z"]) < 1e-5 and abs(abs(a["z"][2]) - 1) < 1e-6
+    # an axis on no plane is the only reference without one; a bad join undoes the whole step
+    with pytest.raises(ServiceError, match="only an axis made from geometry has none"):
+        s.add_reference("p", "point", None, near=[[0, 0, 0], [0, 0, 1]])
+    with pytest.raises(ServiceError, match="constraint is coincident, coaxial"):
+        s.add_reference("x", "axis", None, near=[[0, 0, 0], [0, 0, 1]], joins=[{"constraint": "equal", "to": "ref:top"}])
+    # the file reads back: the free axes keep their place after a regenerate
+    s.regen()
+    refs = {x["name"]: x for x in s.assembly["annotations"]["references"]}
+    assert {n: refs[n]["free"] for n in ("axis_1", "along_edge", "through", "midway", "pt_edge", "pt_face")} == dict.fromkeys(
+        ("axis_1", "along_edge", "through", "midway", "pt_edge", "pt_face"), 0)

@@ -1,14 +1,16 @@
-"""Bridge UI: the selection bar ("2 selected · Bridge · Mate · Ask…"; for two references "line_1 ↔ Top plane ·
-∥ Parallel · ⊥ Perpendicular · ≡ In plane · ↔ Distance… · Ask…") and the variant cards the agent panel shows after
+"""Bridge UI: the selection bar ("2 selected · Bridge · Mate · Ask…"; for two things a constraint relates "line_1 ↔
+Top plane · ∥ Parallel · ⊥ Perpendicular · ≡ In plane · ↔ Distance…") and the variant cards the agent panel shows after
 ``propose_bridge`` (letter, process, description, mass, flex; hover or click shows the ghost, Use asks the agent to
 apply it in a task)."""
 
 from __future__ import annotations
 
 import html
+import re
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from . import motion
@@ -20,10 +22,14 @@ PROCESS_NAMES = {"sheet_metal": "Sheet metal", "machined": "Machined", "printed"
                  "turned": "Turned", "cast": "Cast"}
 
 
+PAIR_NAMES_PX = 300  # the pair's names in the selection bar, at most (elided in the middle; whole in the tooltip)
+
+
 class SelectionBar(QFrame):
-    """Shown while something is selected: how many, and Bridge / Mate / Mock… / Ask… for it. For reference geometry
-    (the assembly's references, a line's end, a primary plane, the Origin, a part's datum) it offers what relates two
-    of them instead: their constraints and a distance or angle (``show_pair``)."""
+    """Shown while something is selected: how many, and Bridge / Mate / Mock… / Ask… for it. For two things a
+    constraint relates (the assembly's references, a line's end, a primary plane, the Origin, a part's datum, face,
+    edge or vertex) it offers only what relates them: their constraints and a distance or angle (``show_pair``;
+    decided with Faraz on 2026-12-08, "Constrain any two" Q4 B: no Bridge, Mate, Mock or Ask)."""
 
     bridgeRequested = Signal()
     mockRequested = Signal()
@@ -108,15 +114,17 @@ class SelectionBar(QFrame):
             self.hide()
             return
         self.count.setText(f"<b>{len(refs)} selected</b>")
+        self.count.setToolTip("")
         self.can = (can_bridge, why, can_mate, can_mock)
         self._apply()
         self.show()
 
     def show_pair(self, refs: list[dict[str, Any]], names: list[str], offer: dict[str, Any] | None,
                   existing: dict[str, str], used: set[str], why: str = "") -> None:
-        """Reference geometry selected: one (``offer`` None) says to pick a second; two offer the constraints of the
-        pair (``measure.pair_offer``: a tick where one holds now; one already in assembly.py, ``existing`` kind ->
-        its name, shown as added) and a distance or angle. ``names`` are the picks in words."""
+        """Geometry a constraint relates selected: one (``offer`` None) says to pick a second; two offer the
+        constraints of the pair (``measure.pair_offer``: a tick where one holds now; one already in assembly.py,
+        ``existing`` kind -> its name, shown as added; one between fixed things that does not hold, ``agent``, dashed
+        with ↗: the agent changes the model so it holds) and a distance or angle. ``names`` are the picks in words."""
         self.refs, self.used = list(refs), set(used)
         self.pair = {"names": list(names), "offer": offer, "existing": dict(existing)}
         self._pair_mode(True)
@@ -128,29 +136,47 @@ class SelectionBar(QFrame):
             w.hide()
         if offer is None:
             self.count.setText(f"<b>{html.escape(names[0])}</b>")
-            self.why.setText(html.escape(why or "selected · click another reference, datum, plane or the Origin to "
-                                                "constrain them"))
+            self.count.setToolTip("")
+            self.why.setText(html.escape(why or "selected · click another reference, datum, plane, the Origin, or a "
+                                                "part's face, edge or vertex to constrain them"))
             self.show()
             return
-        about = f" about {html.escape(names[2])}" if len(names) > 2 else ""
-        self.count.setText(f"<b>{html.escape(names[0])} ↔ {html.escape(names[1])}{about}</b>")
+        about = f" about {names[2]}" if len(names) > 2 else ""
+        full = f"{names[0]} ↔ {names[1]}{about}"
+        short = re.sub(r" \([a-z_ ]+\)(?= ↔| about|$)", "", full)  # a face's or edge's type: the buttons say it
+        font = self.count.font()
+        font.setBold(True)
+        short = QFontMetrics(font).elidedText(short, Qt.TextElideMode.ElideMiddle, round(PAIR_NAMES_PX))
+        self.count.setText(f"<b>{html.escape(short)}</b>")
+        self.count.setToolTip(full)
         for opt in offer.get("constraints") or []:
             kind = opt["kind"]
             done = existing.get(kind)
             text = f"{opt['symbol']} {opt['label']}"
-            b = QPushButton(f"{opt['symbol']} {done}" if done else text + (" ✓" if opt.get("holds") else ""))
+            b = QPushButton(f"{opt['symbol']} {done}" if done else text + (" ✓" if opt.get("holds") else
+                                                                            " ↗" if opt.get("agent") else ""))
             b.setObjectName(f"pair_{kind}")
             if done:
                 b.setEnabled(False)
                 b.setToolTip(f"{done} already holds them {opt['label'].lower()}")
                 b.setStyleSheet(f"QPushButton:disabled {{ color:{OK}; border-color:{OK}; }}")
+            elif opt.get("agent"):
+                b.setToolTip(f"Not {opt['label'].lower()} now, and parts never move by hand: ask the agent to add "
+                             f"the constraint ({kind}) and change the model so it holds, in a task you review")
+                b.setStyleSheet(f"QPushButton {{ border-style:dashed; color:{MUTE}; }}"
+                                f" QPushButton:hover {{ border-color:{ACCENT}; color:{TEXT}; }}")
             else:
-                b.setToolTip(f"Add a {opt['label'].lower()} constraint ({kind}): the reference moves so it holds"
-                             + (" (it holds now)" if opt.get("holds") else ""))
+                fixed = "it holds now: the model must keep it" if not any(
+                    r.get("topology") == "reference" and not r.get("builtin") for r in self.refs) else \
+                    "the reference moves so it holds" + (" (it holds now)" if opt.get("holds") else "")
+                b.setToolTip(f"Add a {opt['label'].lower()} constraint ({kind}): {fixed}")
                 if opt.get("holds"):
                     b.setStyleSheet(f"QPushButton {{ border-color:{OK}; }}")
+            if not done:
                 b.clicked.connect(lambda _=False, k=kind: self.constrainRequested.emit(k, _next_name(k, self.used)))
             self.pair_row.addWidget(b)
+            b.ensurePolished()  # the bar's style sheet (its padding) first
+            b.setMinimumWidth(b.sizeHint().width())  # never cut short: the names give way first
             self.pair_buttons[kind] = b
         sym = offer.get("symmetric")
         if sym and len(names) == 2:  # three picks: the mirror is clicked after
@@ -213,7 +239,7 @@ class SelectionBar(QFrame):
 
     def _pair_mode(self, on: bool) -> None:
         self.pair_box.setVisible(on)
-        for b in (self.bridge, self.mate, self.mock):
+        for b in (self.bridge, self.mate, self.mock, self.ask):
             b.setVisible(not on)
         if not on:
             self.pair = None
@@ -238,7 +264,7 @@ class SelectionBar(QFrame):
     def text(self) -> str:
         if self.pair is not None:
             return " · ".join([self.count.text(), *(b.text() for b in self.pair_buttons.values() if b.isVisible()),
-                               "Ask…", self.why.text()])
+                               self.why.text()])
         return (f"{self.count.text()} · Bridge{'' if self.bridge.isEnabled() else ' (off)'} · Mate · "
                 f"Mock…{'' if self.mock.isEnabled() else ' (off)'} · Ask… {self.why.text()}")
 

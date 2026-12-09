@@ -21,7 +21,10 @@ workspace Scratchpad "Gusset — design & mockups".
 | Viewport hover | Hover highlights for bodies, faces and edges use the scene's depth, so opaque geometry in front hides the covered portions. Datums, references, dimensions, constraints and joint glyphs, drawn over the parts, take the hover and the click before the part behind them. Every hover, snap and pick keeps the colour of what it lights, a little brighter, never a colour of its own: a part's finish lifted toward white (a small step under the cursor, a larger one selected); a datum's, reference's, dimension's, constraint's or joint glyph's lines and tag a step away from the viewport (toward white on the dark theme, toward black on the light one), and a little wider; the Dimension, Measure, Point, Axis, Plane and Line tools' snaps and picks in the colour of the part (or datum) they are on. Findings, Show me and diffs keep their own colours, which say what they mean. The amounts live in `app/theme.py` (`HOVER_LIFT`, `PICK_LIFT`, `SNAP_LIFT`, ...). Asked for by Faraz on 2026-12-08 ("the yellow is too much"). |
 | Selecting design intent | A datum, reference, dimension, constraint or joint is selected like a part: a click on it in the viewport or on its model tree row draws it in the pick colour, selects its row, and puts it in the agent's selection (a chip; `topology` datum, reference, dimension, constraint or joint). Hovering it in the viewport draws it in the hover colour, as a part. Asked for by Faraz on 2026-12-07; see "Datums, dimensions and constraints". |
 | Sketch on a picked plane | With Point, Axis or Line the first click picks a primary plane and locks it: the other primary planes hide (their traces stay, dotted), the view glides square to it (for Axis, to the iso view, so an axis square to the plane shows as a line), and every click after adds on it (Point and Axis one at each click, at once, unnamed; Line its chain), snapped to what crosses the plane, the origin included, and held coincident with it. The three tools share the plane; Esc ends a chain, then leaves the plane (the view glides back), then ends the tool; the bar's plane chip leaves too. Plane picks its plane and hides the others but keeps the 3D view. Requested by Faraz on 2026-12-08 (Scratchpad mockup "Sketch on a picked plane", all four answers A); see "Reference geometry". |
+| Sketch on any face | Point, Axis, Plane and Line pick any flat thing as their plane, not only Top, Front and Right: a part's flat face, a reference plane, a part's plane datum (the nearest under the cursor; a face lights in its part's colour a step brighter, a round face or an edge does not light). The reference is held on that plane and follows it when the part changes or moves (`on=face("bracket", 7, ...)`); a face a rebuild loses is an error, the reference keeping the plane the face had. A plane parallel to Top, Front or Right takes its axes; a slanted one has U along its longest straight edge and V across it. Locked on a face, all three primary planes hide (their traces on it stay) and the view looks square at it (Axis: the same three-quarter view of it as iso is of Top). Requested by Faraz on 2026-12-08 (Scratchpad mockup "Sketch on any face", all four answers A); see "Reference geometry". |
+| Axis from geometry | Axis makes an axis from what is clicked, with the constraints that hold it: a round face (coaxial, at once), a straight edge (Add: along it), two parallel edges (midway), two circles or two points (through both), a point and an edge or axis (parallel) or a flat face or plane (square to it). No mode: a flat face or plane with nothing held locks a sketch plane as before. The axis lies on no plane (4 free) and its constraints hold it at 0 DOF. Requested by Faraz on 2026-12-08 (Scratchpad mockup "Axis from geometry", Q5 and Q6 both A); see "Reference geometry". |
 | Constraining two references | The Origin, the primary planes and a line's ends are selected like references; with one selected, a plain click on another reference, datum, plane or the Origin adds it, and the selection bar offers that pair's CAD constraints (Coincident, On line, Midpoint, Parallel, Perpendicular, Concentric, Collinear, In plane, Equal length) and a distance or angle, added directly and solved. **Symmetric** takes three: two of one kind and the plane, axis or line they mirror about (the pair's ⇋ Symmetric…, then a click on the mirror). Decided with Faraz on 2026-12-07 and 2026-12-08; see "Reference geometry". |
+| Constraining any two | A part's faces, edges and vertices pair too, with each other and with reference geometry: with one face, edge, vertex or reference selected, a plain click on another adds it, and the selection bar under the view bar's pills offers every constraint of the pair and a distance or angle, in place of Bridge, Mate, Mock and Ask (the Mate bar still offers a joint). Vertices are picked with the view bar's **Vertices** pill (off by default). A straight edge is a line (Midpoint, Collinear, Equal length), a round face or edge its axis. Between two fixed things (a component with freedom left is not fixed: "Constraints move components") a constraint that holds now adds directly; one that does not is dashed with ↗, and its click is a UI shortcut: the agent adds it and changes the model so it holds. Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constrain any two": Q1 A, Q2 A, Q3 A, Q4 B); see "Reference geometry". |
 | Constraints move components | A driving dimension or constraint moves a component within its degrees of freedom, as it moves a reference: a floating component (no joint to the grounded one) in all six, a jointed one only through the free values of the joints between it and the grounded one (what hangs on it moves too); the grounded component and a fixed one never move. Parts follow the layout: a part moves before it turns, and a reference moves only for what no part can take. Direct and live: the constraint is one undoable step, the part glides to where the solver puts it and the status bar says how far, and assembly.py keeps where it starts. A joint its constraints hold has its slider locked. Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constraints move components", all three answers A); see "Constraints move components". |
 | Constraints and dimensions apart | The model tree lists REFERENCES (datums and reference geometry), DIMENSIONS and CONSTRAINTS as three sections. In the viewport a constraint is a badge just beside what it relates, with no leader; one nobody named (`parallel_2`, `constraint_4`) shows its symbol alone. A click on a constraint (its badge or its row) lights the elements it relates. Reference lines are solid, never dotted, whether they float or not. Asked for by Faraz on 2026-12-08. |
 | Hide anything | Every model tree row (each part, joint, datum, reference, dimension and constraint, and the Origin and the three primary planes, now rows at the top of REFERENCES) has an eye: a click hides or shows it in the viewport. A right-click in the viewport hides what is under it: a part (**Hide**, **Isolate**: the other parts hide), a joint's glyph, a datum, reference, dimension or constraint (**Hide** above its menu), the Origin or a primary plane (**Hide** alone); on nothing, **Show all hidden (N)**. **H** hides the selection. A section's eye is its view-bar pill, the big switch (JOINTS: Joint axes; REFERENCES: Reference; DIMENSIONS and CONSTRAINTS: Dimensions; PARTS has none, so its eye hides every part): off, its rows' eyes grey out, each keeping its own state, and those hidden stay hidden when it comes back. Hiding is a view setting, kept in the project's `.gusset/view.json` (no undo step, nothing for the agent). Asked for by Faraz on 2026-12-08 (Scratchpad mockup "Hide anything": Q1 C, Q3 A, Q4 A named Isolate; the pill is the big switch); see "Hiding one thing at a time". |
@@ -653,17 +656,48 @@ solves them on every change.
   references span, at least 200 mm, so the planes are 25 mm half size), and Point, Axis, Plane, Line, Dimension and
   Measure all work. The first reference or dimension added writes `assembly.py` (an assembly with no components);
   only an `assembly.py` that does not run stops the tools.
+- **Any face** (requested by Faraz on 2026-12-08; Scratchpad mockup "Sketch on any face", all four answers A). A
+  reference's plane, its **sketch plane** (`references.basis`), is a primary plane or any other flat thing: a part's
+  flat face (`ASSEMBLY.point("p", face("bracket", 7, type="plane", ...), near=(10, 5))`, the tools' `"bracket/face/7"`),
+  a part's plane datum (`datum("arm", "centre_plane")`, `"arm/datum/centre_plane"`) or a reference plane defined above
+  it (`reference("plane_1")`, `"ref:plane_1"`). It follows that plane: the kernel finds the face (by its signature,
+  as a dimension's) at the solved pose on every solve, so the reference moves with the part; one on a reference plane
+  moves with it (the solver places the plane first). A face a rebuild loses, or one no longer flat, is an
+  `assembly.constraint` error and the reference keeps the plane the face had (its signature's centre and normal). A
+  round face, an edge or an axis datum is not a plane and is refused. A sketch plane parallel to a primary plane takes
+  its axes (a face parallel to Top: X and Y, `near` measured from the world origin's foot on it, so it reads as world X
+  and Y); a slanted one has `u` along its longest straight edge (a datum's or reference plane's own x) and `v` across
+  it, which `along` and `about` name. A reference plane on such a plane is drawn over the model (its square centred
+  where the model's middle meets it), not over the world origin. Removing the part removes what is on its faces;
+  removing or renaming a reference plane takes what is on it along.
+- **Axis from geometry** (requested by Faraz on 2026-12-08; Scratchpad mockup "Axis from geometry", Q5 and Q6 both
+  A). Axis also makes an axis straight from what is clicked, with the constraints that hold it, written in the same
+  undoable step; no mode: what is clicked says what is meant (`reference_tool.geo_axis`). A round face adds one on its
+  axis at once (coaxial). A straight edge or a circle edge is held: the bar's Add takes it alone (along the edge,
+  coincident; on the circle's axis, coaxial), a second edge parallel to it makes one midway between them (parallel to
+  the first, symmetric about the axis between the two), a second circle one through both centres (coincident with
+  each). A point (a vertex, a circle's centre, a reference point, a datum, the origin) is held: a second point makes
+  one through both, an edge or axis one through the point parallel to it, a flat face or plane one through the point
+  square to it (coincident, then parallel or perpendicular). A small hole's rim snaps to its centre, so two holes
+  give the axis through their centres either way. A flat face or plane with nothing held still locks it as the sketch
+  plane. Such an axis lies on no plane: `ASSEMBLY.axis("axis_1", near=((x, y, z), (dx, dy, dz)))`, 4 free (moved
+  across itself and turned, from where it starts), held at 0 DOF by its constraints; the model tree says "from
+  geometry". Esc lets go of what is held.
 - **What holds it.** A **point** lies on its plane (2 free: its position on it). An **axis** is square to the plane,
   or lies in it starting along one of its axes (2 free either way: a position, or an offset and an angle). A
   **plane** is parallel to it (1 free: its offset), or tilts about one of its axes (2 free: offset and angle). A
   **line** is a segment on the plane (4 free: each end's position); a dimension on the line alone is its **length**,
   and its `start`, `mid` and `end` are points a dimension can pick (`reference("line_1", "end")`,
   `"ref:line_1/end"`).
-- **The tools.** Each starts with a primary plane: hovering one lights it (its own colour a little stronger), and the
-  first click picks it (a step stronger again) and **locks** it, as a sketch plane (requested by Faraz on 2026-12-08;
-  Scratchpad mockup "Sketch on a picked plane", all four answers A). The other primary planes hide, leaving only their
-  traces on it, dotted and named; with Point and Line the view glides square to the plane (Top looks down −Z,
-  Front along +Y, Right along −X) and fits the model; with Axis it glides to the iso view and fits the model, so an
+- **The tools.** Each starts with a plane: a primary plane, or a part's flat face, a reference plane or a plane datum,
+  the nearest along the line of sight (`reference_tool.plane_pick`); a round face or an edge picks nothing. Hovering
+  one lights it (a primary plane, a reference plane or a datum in its own colour a little stronger, a face in its
+  part's colour a step brighter, filled and outlined), and the first click picks it (a step stronger again) and
+  **locks** it, as a sketch plane (requested by Faraz on 2026-12-08;
+  Scratchpad mockup "Sketch on a picked plane", all four answers A). The other primary planes hide (on a face all
+  three), leaving only their traces on it, dotted and named; with Point and Line the view glides square to the plane
+  (Top looks down −Z, Front along +Y, Right along −X; a face against its normal, its `v` up) and fits the model; with
+  Axis it glides to the iso view (on a face, the same three-quarter view of it, along `n + u − v`) and fits the model, so an
   axis square to the plane shows as a line rather than a dot (Faraz, 2026-12-08). From then on every click lands on that plane, wherever the
   cursor is: **Point** and **Axis** add one at each click, at once (one undoable step each, unnamed, `add_reference`
   with `joins`), where the cursor snaps (below), previewed dashed under the cursor; the bar offers Axis's hold
@@ -790,6 +824,20 @@ solves them on every change.
   adds it directly (`add_constraint`, one undoable step, no agent); the solver moves the reference so it holds, and
   one that over-defines it is refused and undone. The Dimension bar offers the same constraints for two reference
   picks.
+- **Any two** (decided with Faraz on 2026-12-08, Scratchpad mockup "Constrain any two": Q1 A, Q2 A, Q3 A, Q4 B).
+  A part's faces, edges and vertices of the assembly's instances pair as references do: with one face, edge, vertex
+  or reference selected, a plain click on another face, edge, vertex or reference adds it (Ctrl still adds or takes
+  away; a body's click still replaces; a third click starts a new pair). The view bar's **Vertices** pill (off by
+  default, beside Bodies, Faces and Edges) makes vertices pickable. A plane face is a plane, a round face or edge
+  its axis, a straight edge a line with its two ends (so On line, Midpoint, Collinear and Equal length apply, and the
+  kernel measures it the same way), a vertex a point; a free-form face relates nothing and keeps the usual bar. The
+  bar then shows only the pair's constraints and its Distance… or Angle… (no Bridge, Mate, Mock or Ask; Mate's own
+  bar still offers a joint for two faces). Between two fixed things (parts' faces, edges, vertices and datums) every
+  constraint of the pair is offered: one that holds now adds directly (a target the parts must keep), one that does
+  not is dashed with ↗ and its click is a UI shortcut, `add_constraint` sent to the agent, which adds it and changes
+  the parts or joints so it holds, in a task the user reviews (as Edit value… does); a Distance… or Angle… typed with
+  a new value goes to the agent the same way (`add_dimension`). Between the Origin and the primary planes alone
+  (nothing can change them) only what holds now.
 - **Symmetric** (decided with Faraz on 2026-12-08, Scratchpad mockup "Symmetric constraint", both answers A;
   `measure.symmetry`). Two of one kind, two points (a line's start or end, the Origin, a point datum), two axes or
   lines, or two planes, are mirror images **about** a plane, or about an axis or line: a half turn about it, which is

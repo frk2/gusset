@@ -48,7 +48,7 @@ from OCP.OpenGl import OpenGl_GraphicDriver
 from OCP.Prs3d import Prs3d_Drawer, Prs3d_LineAspect, Prs3d_TypeOfHighlight
 from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_AsciiString
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
 from OCP.V3d import V3d_TypeOfOrientation, V3d_View, V3d_Viewer
 from PySide6.QtCore import QCoreApplication, QEasingCurve, QPoint, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QMouseEvent, QOpenGLContext, QWheelEvent
@@ -83,15 +83,38 @@ VIEWS = {
 }
 
 
-def sketch_view(kind: str | None, plane: str) -> str:
-    """The view a tool takes of its locked primary plane: Point and Line see it square-on, to draw on it; Axis sees
-    it in the iso view, so an axis square to the plane shows as a line, not a dot (requested by Faraz on 2026-12-08)."""
+def sketch_view(kind: str | None, plane) -> Any:
+    """The view a tool takes of its locked plane (a primary plane's name, or a sketch plane, ``references.basis``):
+    Point and Line see it square-on, to draw on it; Axis sees it in the iso view, so an axis square to the plane shows
+    as a line, not a dot (requested by Faraz on 2026-12-08). Any other plane (a part's face, a datum, a reference
+    plane) is seen from its own side, as ``("eye", eye, up)``: square-on against its normal with its ``v`` up; for
+    Axis tilted 45° from its normal toward the iso view, world Z up, so a face that looks away from the iso view is
+    still seen from the front."""
+    if isinstance(plane, dict):
+        key = plane.get("key")
+        if key in VIEWS and key in ("top", "front", "right"):
+            return "iso" if kind == "axis" else key
+        n, v = list(plane["n"]), list(plane["v"])
+        if kind != "axis":
+            return ("eye", tuple(n), tuple(v))
+        iso = [1.0, -1.0, 1.0]
+        along = sum(iso[i] * n[i] for i in range(3))
+        side = [iso[i] - along * n[i] for i in range(3)]
+        size = math.sqrt(sum(c * c for c in side))
+        side = [c / size for c in side] if size > 1e-9 else list(plane["u"])
+        eye = [n[i] + side[i] for i in range(3)]
+        up = [0.0, 0.0, 1.0]
+        norm = math.sqrt(sum(c * c for c in eye))
+        if abs(eye[2]) / norm > 0.999:
+            up = [0.0, 1.0, 0.0]
+        return ("eye", tuple(round(c / norm, 9) for c in eye), tuple(up))
     return "iso" if kind == "axis" else plane
 
 
 MODE_BODY = 0
 MODE_FACE = AIS_Shape.SelectionMode_s(TopAbs_FACE)
 MODE_EDGE = AIS_Shape.SelectionMode_s(TopAbs_EDGE)
+MODE_VERTEX = AIS_Shape.SelectionMode_s(TopAbs_VERTEX)
 CLICK_SLOP = 4
 MARK_SLOP = 6  # how near (pixels) the cursor must come to a datum's, dimension's or joint glyph's line to hover it
 MARKS = ("datum", "reference", "dimension", "constraint", "joint")  # what the viewer selects besides bodies
@@ -366,7 +389,7 @@ class ViewerCore:
         self.show_me_marks = Annotations(self.context, scale)
         self.show_me_marks.references_visible = False
         self.show_me_state: dict[str, Any] | None = None
-        self.filters = {"body": True, "face": True, "edge": False}
+        self.filters = {"body": True, "face": True, "edge": False, "vertex": False}
         # The bodies' selection (what hover and picks find) is made after a scene shows, not with it: it builds a
         # sensitive copy of each face's triangles, ~0.06 s of a big model's first view. ``defer_selection`` (the
         # widget's ``next_turn``) runs ``ensure_selection`` in a later turn; anything that picks makes it at once.
@@ -1348,14 +1371,64 @@ class ViewerCore:
         thing selected now (decided with Faraz on 2026-12-07, Scratchpad mockup "Constrain two references", Q1). A
         third click starts a new pair; Ctrl still adds or takes away. After the pair's Symmetric… (``mirror_pick``) a
         plane, axis or line is the third: the mirror (Scratchpad mockup "Symmetric constraint", Q2 A)."""
-        if self.mirror_pick and len(self.marks) == 2 and is_geometry(key) and key not in self.marks and all(
-                is_geometry(k) for k in self.marks):
-            if not self.can_mirror(key):
-                return False
-        elif not is_geometry(key) or len(self.marks) != 1 or key in self.marks or not is_geometry(self.marks[0]):
+        if not is_geometry(key) or key in self.marks:
             return False
+        picked = self._picked()
+        if self.mirror_pick and len(picked) == 2 and all(picked):
+            return self.can_mirror(key)
+        return picked == [True]
+
+    def _picked(self) -> list[bool]:
+        """What is selected now, one entry each (the marks, then the bodies' selection): whether it is geometry a
+        constraint takes (reference geometry, or a part's face, edge or vertex)."""
+        out = [is_geometry(k) for k in self.marks]
         self.context.InitSelected()
-        return not self.context.MoreSelected()
+        while self.context.MoreSelected():
+            out.append(self._part_geometry(self.context.SelectedInteractive(), self.context.SelectedOwner(),
+                                           self.context.SelectedShape() if self.context.HasSelectedShape() else None))
+            self.context.NextSelected()
+        return out
+
+    def _part_geometry(self, interactive, owner, sub) -> bool:
+        """Whether a selected (or detected) owner is a face, edge or vertex of a part (not a body, a flat pattern)."""
+        name = self._name_of(interactive) if interactive is not None else None
+        if name is None or self.items[name].flat or sub is None:
+            return False
+        mode = owner.SelectionMode() if owner is not None and hasattr(owner, "SelectionMode") else None
+        return mode != MODE_BODY and sub.ShapeType() in (TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX)
+
+    def select_sub(self, name: str, topo: str, index: int) -> bool:
+        """Add face, edge or vertex ``index`` of the scene's ``name`` to the selection (its owner in the body's
+        selection, while that kind is pickable): a pair stays selected after the scene is shown again."""
+        self.ensure_selection()
+        ais, item = self.ais.get(name), self.items.get(name)
+        mode = {"face": MODE_FACE, "edge": MODE_EDGE, "vertex": MODE_VERTEX}.get(topo)
+        if ais is None or item is None or mode is None or not ais.HasSelection(mode):
+            return False
+        maps = self.snapper.maps(item.shape)
+        if not 1 <= index <= maps[topo].Extent():
+            return False
+        sub = maps[topo].FindKey(index)
+        for entity in ais.Selection(mode).Entities():
+            owner = entity.BaseSensitive().OwnerId()
+            if hasattr(owner, "Shape") and owner.HasShape() and owner.Shape().IsSame(sub):
+                if not owner.IsSelected():
+                    self.context.AddOrRemoveSelected(owner, False)
+                return True
+        return False
+
+    def pairs_with_detected(self) -> bool:
+        """Whether a plain click on the face, edge or vertex under the cursor adds it as the pair's second: one face,
+        edge, vertex or reference is selected, and this is another (decided with Faraz on 2026-12-08, Scratchpad
+        mockup "Constrain any two", Q3 A). A body, a third click, or the same one again: it replaces, as before."""
+        if not (self.context.HasDetected() and self.context.HasDetectedShape()):
+            return False
+        owner = self.context.DetectedOwner()
+        if not self._part_geometry(self.context.DetectedInteractive(), owner, self.context.DetectedShape()):
+            return False
+        if owner is not None and owner.IsSelected():
+            return False
+        return self._picked() == [True]
 
     def can_mirror(self, key: str) -> bool:
         """Whether a mark is reference geometry two others can be symmetric about: a plane, an axis or a line."""
@@ -1662,8 +1735,8 @@ class ViewerCore:
             self.context.Deactivate(ais)
             if self.diff_spec is not None and not self.context.IsDisplayed(ais):
                 continue  # a diff hides it (the build it shows of it takes its place)
-            if (self.dimension_mode or self.reftool.kind in ("point", "axis", "line")) and not self.items[name].flat:
-                # the Dimension tool snaps on faces and edges, and so do Point, Axis and Line
+            if (self.dimension_mode or self.reftool.kind in ("point", "axis", "plane", "line")) and not self.items[name].flat:
+                # the Dimension tool snaps on faces and edges, and so do Point, Axis and Line; all four pick a face
                 self._style_highlights(name, local=True)
                 self.context.Activate(ais, MODE_FACE, False)
                 self.context.Activate(ais, MODE_EDGE, False)
@@ -1677,6 +1750,8 @@ class ViewerCore:
                 self.context.Activate(ais, MODE_FACE, False)
             if self.filters["edge"]:
                 self.context.Activate(ais, MODE_EDGE, False)
+            if self.filters.get("vertex"):
+                self.context.Activate(ais, MODE_VERTEX, False)
 
     def base_color(self, name: str) -> tuple[float, float, float] | None:
         """The finish colour (linear RGB) of the scene instance ``name``: what its highlights brighten."""
@@ -1693,6 +1768,13 @@ class ViewerCore:
         drawer.SetZLayer(style.ZLayer())
         drawer.SetTransparency(style.Transparency())
         drawer.SetColor(_color(color))
+        from OCP.Prs3d import Prs3d_PointAspect
+
+        from .annotations import DOT_PX, disc
+
+        px = max(5, int(round(DOT_PX * self.scale)))
+        px += 1 - px % 2  # a vertex (the Vertices pill) lit as a dot, the size of a reference point's
+        drawer.SetPointAspect(Prs3d_PointAspect(_color(color), px, px, disc(px)))
         return drawer
 
     def _style_highlights(self, name: str, local: bool) -> None:
@@ -1723,8 +1805,14 @@ class ViewerCore:
         if redraw:
             self.redraw()
 
-    def set_view(self, name: str, redraw: bool = True) -> None:
-        self.view.SetProj(VIEWS[name])
+    def set_view(self, name: Any, redraw: bool = True) -> None:
+        """A named view, or ``("eye", eye, up)``: looking from ``eye`` (a direction) toward the model, ``up`` up."""
+        if isinstance(name, tuple):
+            _, eye, up = name
+            self.view.SetProj(*eye)
+            self.view.SetUp(*up)
+        else:
+            self.view.SetProj(VIEWS[name])
         self.fit(redraw)
 
     # ----------------------------------------------------------------- camera
@@ -2001,6 +2089,8 @@ class ViewerCore:
                     refs.append(topology.reference(name, item.kind, "face", item.shape, sub, item.trsf()))
                 elif mode == MODE_EDGE or (sub is not None and sub.ShapeType() == TopAbs_EDGE and mode != MODE_BODY):
                     refs.append(topology.reference(name, item.kind, "edge", item.shape, sub, item.trsf()))
+                elif mode == MODE_VERTEX or (sub is not None and sub.ShapeType() == TopAbs_VERTEX and mode != MODE_BODY):
+                    refs.append(topology.reference(name, item.kind, "vertex", item.shape, sub, item.trsf()))
                 else:
                     refs.append(topology.reference(name, item.kind, "body", item.shape))
                 if item.source != name:
@@ -2084,7 +2174,7 @@ class ViewerCore:
 
     def show_sketch_plane(self) -> None:
         """The primary planes as the tool's locked plane says: only it (the others' traces on it), or all three."""
-        on = self.reftool.plane
+        on = self.reftool.basis
         if self.annotations.primary_only != on:
             self.annotations.primary_only = on
             self._draw_annotations()
@@ -2112,9 +2202,12 @@ class ViewerCore:
             self.context.MoveTo(-10000, -10000, self.view, False)
             self.select_mark(key, toggle or self.pairs_with(key))
             return False
-        scheme = AIS_SelectionScheme.AIS_SelectionScheme_XOR if toggle else AIS_SelectionScheme.AIS_SelectionScheme_Replace
+        pair = not toggle and self.pairs_with_detected()
+        scheme = (AIS_SelectionScheme.AIS_SelectionScheme_XOR if toggle else
+                  AIS_SelectionScheme.AIS_SelectionScheme_Add if pair else
+                  AIS_SelectionScheme.AIS_SelectionScheme_Replace)
         self.context.SelectDetected(scheme)
-        if not toggle:
+        if not (toggle or pair):
             self.set_marks([])
         self.context.UpdateCurrentViewer()
         return False
@@ -2628,12 +2721,12 @@ class OCCViewerWidget(QWidget):
         core = self.ensure_core()
         tool = core.reftool
         locked = tool.plane is not None
-        was = sketch_view(tool.kind, tool.plane) if locked else None
+        was = sketch_view(tool.kind, tool.basis) if locked else None
         core.set_reference_mode(kind, keep_plane=keep_plane)
         if locked and tool.plane is None:
             self.restore_sketch_view()  # the tool ended or changed: the view from before its plane was locked
-        elif locked and sketch_view(tool.kind, tool.plane) != was:  # Axis <-> Point or Line on the same plane
-            view = sketch_view(tool.kind, tool.plane)
+        elif locked and sketch_view(tool.kind, tool.basis) != was:  # Axis <-> Point or Line on the same plane
+            view = sketch_view(tool.kind, tool.basis)
             self.glide(lambda c: c.set_view(view, redraw=False))
         self._sync_marks()
         self.selectionChanged.emit([])
@@ -2666,7 +2759,7 @@ class OCCViewerWidget(QWidget):
         core.show_sketch_plane()
         if turn and core.reftool.plane is not None:
             self._sketch_camera = core.camera()
-            view = sketch_view(core.reftool.kind, core.reftool.plane)
+            view = sketch_view(core.reftool.kind, core.reftool.basis)
             self.glide(lambda c: c.set_view(view, redraw=False))
 
     def leave_plane(self) -> bool:

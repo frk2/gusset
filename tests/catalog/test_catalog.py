@@ -1,7 +1,7 @@
 """The catalog: every generator builds with provenance and frames, search ranks the expected
 entries first, drop in adds the component and the suggested joint as one history step, STEP
 import (mm, inch, several solids, frames and spec), My library (refuses McMaster), frame edits,
-and no McMaster network access outside the in-app browser and the API client."""
+and no McMaster network access outside its vendor addon (mcmaster-cli)."""
 
 from __future__ import annotations
 
@@ -403,19 +403,18 @@ def test_catalog_search_tool_gives_the_vendor_paths(service):
     hit = service.catalog_search("deep groove bearing 10 mm bore sealed")
     assert hit["exact"] and hit["results"][0]["title"] == "6000-2RS"
     mc = {v["vendor"]: v for v in hit["vendors"]}["mcmaster"]
-    assert mc["search_term"] == "6000-2RS bearing" and mc["available"] == ["browse"]
+    assert mc["search_term"] == "6000-2RS bearing" and mc["available"] == ["cad", "lookup", "price", "search"]
     miss = service.catalog_search("6215-2RS bearing 75 mm bore")
     assert not miss["exact"] and "Never browse or fetch a vendor's website yourself" in miss["note"]
-    assert "vendor_browse" in miss["note"] and "vendor_fetch_cad" in miss["note"]
+    assert 'catalog="mcmaster"' in miss["note"] and "vendor_fetch_cad" in miss["note"]
+    assert "vendor_browse" not in json.dumps(miss)
     mc = {v["vendor"]: v for v in miss["vendors"]}["mcmaster"]
-    assert mc["browse_url_text"] == "https://www.mcmaster.com/6215-2RS%20bearing%2075%20mm%20bore/"
-    assert mc["api"].startswith("API not configured") and "results" not in mc
+    assert "catalog='mcmaster'" in mc["search"] and "results" not in mc  # searched on request, not here
     assert miss["not_in_catalog"] == "Not in the built-in catalog: nothing near bore 75 mm (the nearest here is 50 mm)."
     assert miss["note"].startswith(miss["not_in_catalog"])
 
 
 def test_mcmaster_helpers_build_text_only():
-    assert mcmaster.search_url("6000-2RS bearing") == "https://www.mcmaster.com/6000-2RS%20bearing/"
     assert mcmaster.product_url("91290a115") == "https://www.mcmaster.com/91290A115/"
     assert mcmaster.from_filename("91290A115_Black-Oxide Alloy Steel Socket Head Screw.STEP") == {
         "part_number": "91290A115", "description": "Black Oxide Alloy Steel Socket Head Screw"}
@@ -436,14 +435,14 @@ def test_library_folder_per_platform(monkeypatch):
 
 
 def test_no_code_path_requests_mcmaster(service, step_files, no_mcmaster, my_library):
-    """Search, drop in, import, library and the search link run with a guard that fails on any
-    lookup of or connection to mcmaster.com, and no external host is looked up at all."""
+    """Search, drop in, import and library run with a guard that fails on any lookup of or connection to
+    mcmaster.com, and no external host is looked up at all: McMaster is searched only when the user presses Enter
+    or the agent asks its catalog (catalog_search(catalog="mcmaster"))."""
     service.catalog_search("6215-2RS bearing")
     service.place("deep_groove/6000", target=_face(service, "plate", "cylinder", radius=13))
     mc = service.import_step(str(step_files["mcmaster_named"]))
     with pytest.raises(ServiceError):
         service.my_library("add", mc["component"])
-    mcmaster.search_url("anything")
     hosts = {c[1] for c in no_mcmaster if c[0] == "getaddrinfo"}
     assert hosts <= {None, "localhost", "127.0.0.1", "::1"}, hosts
 
@@ -451,43 +450,46 @@ def test_no_code_path_requests_mcmaster(service, step_files, no_mcmaster, my_lib
 NETWORK = re.compile(r"^\s*(?:import|from)\s+(urllib\.request|http\.client|requests|httpx|aiohttp|urllib3|socket)\b",
                      re.M)
 WEBENGINE = re.compile(r"QtWebEngine")
-PAGE_SCRIPTING = re.compile(r"runJavaScript|QWebEngineScript|scripts\(\)|toHtml|toPlainText|findText|"
-                            r"QWebChannel|setHtml|triggerAction|sendEvent|postEvent|QTest")
 
 
-def test_grep_mcmaster_network_only_in_the_api_client_and_the_browser():
-    """Over the source: the McMaster API client (vendors/mcmaster_api.py) and the control channel
-    (localhost) are the only modules with a network client, besides the makers' stock client
-    (makers/stock/http.py), the live makers' one request (makers/live.py, after the user allowed it for the
-    project; tests/makers guards both) and the agentic catalogs' background browser (catalog/browser_server.py:
-    robots.txt of the catalog's own hosts) and the one image download of the panel's result images (catalog/images.py:
-    the catalog's hosts only, never a vendor whose policy keeps its images out); Qt WebEngine is in the in-app browser (app/vendor_browser.py, which
-    never scripts or reads the page the user drives) and the background browser of agentic catalogs, which reads
-    pages for a search agent and keeps to the catalog's hosts; McMaster's URLs are data (data/vendors.toml), not
-    code."""
+MCMASTER_CLI = re.compile(r"^\s*(?:import|from)\s+mcmaster\b", re.M)
+
+
+def test_grep_mcmaster_network_only_in_its_vendor_addon():
+    """Over the source: McMaster-Carr is reached only through mcmaster-cli in its vendor addon (vendors/mcmaster.py)
+    and the Qt WebEngine page that opens McMaster's session (vendors/mcmaster_session.py); the control channel
+    (localhost) and these have a network client besides the makers' stock client (makers/stock/http.py), the live
+    makers' one request (makers/live.py, after the user allowed it for the project; tests/makers guards both), the
+    agentic catalogs' background browser (catalog/browser_server.py: robots.txt of the catalog's own hosts) and the
+    one image download of the panel's result images (catalog/images.py: the catalog's hosts only, never a vendor
+    whose policy keeps its images out); Qt WebEngine is in McMaster's session, the background browser of agentic
+    catalogs and the smoke test; McMaster's URLs are data (data/vendors.toml), not code."""
     src = REPO / "src" / "gusset"
-    sockets, engines = [], []
+    sockets, engines, cli = [], [], []
     for path in src.rglob("*.py"):
         rel = path.relative_to(src).as_posix()
         text = path.read_text(encoding="utf-8")
-        nets = NETWORK.findall(text)
-        if nets:
+        if NETWORK.findall(text):
             sockets.append(rel)
         if WEBENGINE.search(text):
             engines.append(rel)
+        if MCMASTER_CLI.search(text):
+            cli.append(rel)
     # besides: the makers' public stock data (makers/stock/http.py), the live makers' one request
     # (makers/live.py, after the user allowed it for the project) and the installed-build smoke test, which loads
     # a page it serves on 127.0.0.1 and chrome://sandbox in Qt WebEngine (smoke.py); none of them names McMaster
     assert sorted(sockets) == ["agent/control.py", "catalog/browser_server.py", "catalog/images.py", "makers/live.py",
-                               "makers/stock/http.py", "vendors/mcmaster_api.py"], sockets
-    assert sorted(engines) == ["app/vendor_browser.py", "catalog/browser_server.py", "smoke.py", "webguard.py"], engines
+                               "makers/stock/http.py"], sockets
+    assert sorted(cli) == ["vendors/mcmaster.py", "vendors/mcmaster_session.py"], cli
+    assert sorted(engines) == ["catalog/browser_server.py", "smoke.py", "vendors/mcmaster_session.py",
+                               "webguard.py"], engines
     for other in ("makers/live.py", "makers/stock/http.py", "makers/stock/oshcut.py", "smoke.py",
                   "catalog/browser_server.py", "catalog/agentic.py", "catalog/images.py", "catalog/thumbnail.py"):
         assert "mcmaster" not in (src / other).read_text(encoding="utf-8").lower(), other
-    browser = (src / "app" / "vendor_browser.py").read_text(encoding="utf-8")
-    code = re.sub(r'"""[\s\S]*?"""', "", browser)  # the docstrings may name what it does not do
-    assert PAGE_SCRIPTING.findall(code) == []
-    assert code.count(".setUrl(") == 1 and "def open(self, url: str)" in code  # the one navigation: open()
+    session = re.sub(r'"""[\s\S]*?"""', "", (src / "vendors" / "mcmaster_session.py").read_text(encoding="utf-8"))
+    # the session page loads McMaster's home page once and reads only its HTML (the api version); never a script
+    assert re.findall(r"runJavaScript|QWebEngineScript|QWebChannel|setUserAgent|setHttpUserAgent", session) == []
+    assert session.count(".load(") == 1
     urls = []
     for path in src.rglob("*"):
         if path.suffix not in (".py", ".toml"):
@@ -496,4 +498,4 @@ def test_grep_mcmaster_network_only_in_the_api_client_and_the_browser():
             for url in re.findall(r"https?://[^\s\"'`]*mcmaster[^\s\"'`]*", line, re.I):
                 urls.append((path.relative_to(src).as_posix(), url))
     code_urls = [u for u in urls if u[0] != "data/vendors.toml"]
-    assert [(f, u.rstrip("),.")) for f, u in code_urls] == [("vendors/mcmaster_api.py", "https://www.mcmaster.com/help/api/")], code_urls
+    assert code_urls == [], code_urls

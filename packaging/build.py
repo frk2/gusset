@@ -119,7 +119,7 @@ def trim(app: Path) -> dict[str, int]:
 DROP_QT_PLUGINS = ["qmltooling", "position", "printsupport", "generic", "sceneparsers", "renderers",
                    "geometryloaders", "sqldrivers", "multimedia", "texttospeech", "sensors", "canbus",
                    "assetimporters", "renderplugins", "designer", "scxmldatamodel", "webview"]
-# Chromium page-string locales kept for the in-app browser: English (Chromium falls back to en-US).
+# Chromium page-string locales kept for Qt WebEngine (catalog browser, McMaster's session): English (Chromium falls back to en-US).
 KEEP_WEBENGINE_LOCALES = {"en-US.pak", "en-GB.pak"}
 
 

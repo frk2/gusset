@@ -56,7 +56,7 @@ from ..history import HistoryError
 from ..project import PROJECT_FILE
 from ..scratchpad import MAIN as SCRATCH_MAIN
 from ..tasks import OPEN, TASKS_DIR, TaskError
-from ..vendors.base import ORIGIN_IN_APP, VendorError
+from ..vendors.base import VendorError
 from ..versions import version_spec
 from . import motion, visibility
 from .agent_panel import AgentPanel
@@ -556,7 +556,6 @@ class MainWindow(QMainWindow):
         self.components.placeRequested.connect(lambda name: self.drop_in(name, {}))
         self.components.importRequested.connect(self.import_step_file)
         self.components.addToLibraryRequested.connect(self.add_to_library)
-        self.components.browseRequested.connect(lambda vid, term: self.open_vendor_browser(vid, query=term or None))
         self.components.vendorFetchRequested.connect(self.fetch_vendor_part)
         self.components.vendorSearchRequested.connect(self.search_vendor_api)
         self.components.vendorSettingsRequested.connect(self.show_vendor_settings)
@@ -564,10 +563,7 @@ class MainWindow(QMainWindow):
         self.components.unsubscribeRequested.connect(self.unsubscribe_vendor_part)
         self.components.hitDropRequested.connect(self.drop_in_hit)
         self.components.hitOpenRequested.connect(self.open_hit)
-        self.vendor_browsers: dict[str, Any] = {}  # vendor id -> VendorBrowser (WebEngine loads on first use)
-        self.vendor_docks: dict[str, QDockWidget] = {}
         self._vendor_parts: set[tuple[str, str, str]] | None = None
-        c.vendor_browser = self.open_vendor_browser
         c.consent_prompt = self.ask_live_consent
         self.agent.variants.previewChanged.connect(self.preview_variant)
         self.agent.variants.applyRequested.connect(self.apply_variant)
@@ -2996,19 +2992,12 @@ class MainWindow(QMainWindow):
             self.fetch_vendor_part(drop["vendor_cad"], hit["part_number"])
 
     def open_hit(self, hit: dict[str, Any]) -> None:
-        """Open a part's exact product page: in Gusset's browser for a vendor it has (the STEP the user downloads
-        there comes in with that page), else in the user's own browser."""
+        """Open a part's exact product page in the user's own browser."""
         url = hit.get("url")
-        if not url:
-            return
-        v = vendors.get(hit.get("vendor"))
-        if v is not None and "browse" in v.capabilities:
-            try:
-                self.open_vendor_browser(v.id, url=url)
-                return
-            except VendorError as exc:
-                self.statusBar().showMessage(str(exc), 8000)
-                return
+        if url:
+            self.open_external(url)
+
+    def open_external(self, url: str) -> None:
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
 
@@ -3049,7 +3038,7 @@ class MainWindow(QMainWindow):
         values = {k: v for k, v in values.items() if k != "path"}
         rebuild = bool(values.pop("rebuild", False))
         if values.pop("kind", None) == "made":
-            if staged:  # in-app downloads never leave the bought-component path
+            if staged:  # a staged vendor download never leaves the bought-component path
                 Path(path).unlink(missing_ok=True)
                 return
             ready, why = self.shortcut_ready()
@@ -3077,68 +3066,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"importing {Path(path).name}…", 8000)
 
     # --------------------------------------------------------------- vendors
-    def _download_dir(self) -> Path | None:
-        service = self.controller.service
-        return service.root / ".gusset" / "staging" / "downloads" if service is not None else None
-
-    def open_vendor_browser(self, vendor: str = "mcmaster", query: str | None = None,
-                            part_number: str | None = None, url: str | None = None) -> dict[str, Any]:
-        """Open the vendor in Gusset's browser at the search for ``query``, a part's page or a page of its site
-        (``url``: a catalog's hit; the user's or the agent's request); the user browses and downloads there."""
-        v = vendors.require(vendor)
-        if "browse" not in v.capabilities:
-            raise VendorError(f"{v.name} has no browser page")
-        if url:
-            import urllib.parse
-
-            from ..webguard import host_in
-
-            parts = urllib.parse.urlsplit(url)
-            if parts.scheme != "https" or not host_in(parts.hostname, v.web_hosts):
-                raise VendorError(f"{url} is not a page of {v.name}")
-        else:
-            url = v.product_url(v.normalize(part_number)) if part_number else v.browse_url(query)
-        browser = self.vendor_browsers.get(v.id)
-        if browser is None:
-            from .vendor_browser import VendorBrowser
-
-            browser = VendorBrowser(v, self._download_dir)
-            browser.stepDownloaded.connect(self._on_vendor_download)
-            browser.message.connect(lambda text: self.statusBar().showMessage(text, 8000))
-            dock = self._dock(v.name, browser, Qt.DockWidgetArea.RightDockWidgetArea, 560)
-            dock.setObjectName(f"dock_vendor_{v.id}")
-            dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable
-                             | QDockWidget.DockWidgetFeature.DockWidgetClosable
-                             | QDockWidget.DockWidgetFeature.DockWidgetFloatable)
-            self.tabifyDockWidget(self.components_dock, dock)
-            self.vendor_browsers[v.id] = browser
-            self.vendor_docks[v.id] = dock
-        dock = self.vendor_docks[v.id]
-        dock.show()
-        dock.raise_()
-        self.resizeDocks([dock], [max(dock.width(), 620)], Qt.Orientation.Horizontal)
-        browser.open(url)
-        self.agent.add_entry("info", f"Opened {v.name} in Gusset's browser: {url}")
-        return {"vendor": v.id, "opened": True, "url_text": url,
-                "note": f"{v.name} is open in Gusset's browser for the user. They search and download there; the STEP "
-                        "they download is imported into this project (you will see the import). Do not open or "
-                        "fetch the page yourself."}
-
-    def _on_vendor_download(self, info: dict[str, Any]) -> None:
-        service = self.controller.service
-        if service is None:
-            Path(info["path"]).unlink(missing_ok=True)
-            return
-        prefill = {k: info.get(k) for k in ("vendor", "part_number", "description", "filename", "page_url")}
-        prefill["origin"] = ORIGIN_IN_APP
-        missing = [m for m in service.missing_vendor_models()
-                   if m["vendor"] == info["vendor"] and m["part_number"] == info.get("part_number")]
-        if missing:
-            prefill["name"] = missing[0]["component"]  # back into the component that lacks its model
-        self.import_step_file(info["path"], prefill=prefill, staged=True)
-
     def fetch_vendor_part(self, vendor: str, part_number: str) -> None:
-        """Get STEP by part number through the vendor's API, imported and dropped in as one step."""
+        """Get STEP by part number from the vendor (McMaster: mcmaster-cli), imported and dropped in as one step."""
         service = self.controller.service
         if service is None:
             return
@@ -3238,7 +3167,9 @@ class MainWindow(QMainWindow):
 
         def done(out: dict[str, Any]) -> None:
             if out.get("browse"):
-                self.open_vendor_browser(out["vendor"], part_number=out["part_number"])
+                self.open_external(out["browse"])
+                self.statusBar().showMessage(f"{component}: download its STEP on the page that opened and drop it into "
+                                             "the Components panel", 12000)
             else:
                 self._on_imported(out)
 
@@ -3299,7 +3230,8 @@ class MainWindow(QMainWindow):
                f"{', '.join(info.get('file_units') or ['?'])}{', healed' if info.get('healed') else ''}) · frames "
                f"{', '.join(out.get('frames') or {})}" + (f" · spec {spec}" if spec else ""))
         if out.get("fetched"):
-            msg = f"Fetched {out['fetched']['part_number']} through the {out['fetched']['vendor']} API · " + msg
+            v = vendors.get(out["fetched"]["vendor"])
+            msg = f"Fetched {out['fetched']['part_number']} from {v.name if v else out['fetched']['vendor']} · " + msg
         if out.get("refetched"):
             msg = f"{out['component']}'s model is back · " + msg
         self.agent.add_entry("info", msg)
@@ -4804,8 +4736,6 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.components.shutdown()
-        for browser in self.vendor_browsers.values():
-            browser.shutdown()
         self.animator.stop()
         self.session.shutdown()
         self._drop_spare()

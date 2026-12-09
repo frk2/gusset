@@ -73,7 +73,7 @@ STATUSES = (*OPEN, "applied", "undone", "reverted", "rejected", "failed")
 READ_TOOLS = frozenset({
     "list_project", "get_selection", "read_part", "regen", "dfm", "materials", "list_assembly",
     "joint_frames", "check_assembly", "bridge_context", "propose_bridge", "history", "catalog_search",
-    "my_library", "vendor_lookup", "vendor_browse", "makers", "compare_makers", "maker_quote", "maker_page", "mocks",
+    "my_library", "vendor_lookup", "makers", "compare_makers", "maker_quote", "maker_page", "mocks",
     "render_view", "part_diff", "catalogs", "inspect_step_parts", "repair_options",
     "try_part", "scratchpad", "step_faces", "skills",
 })

@@ -2,8 +2,7 @@
 
 Set ``GUSSET_REDUCED_MOTION=1`` (or ``GUSSET_ANIMATIONS=0``) to make every transition instant.
 A fade lends its widget a ``QGraphicsOpacityEffect`` only while it runs, so nothing stays
-composited afterwards; never fade a widget that holds a native window (the OCCT viewport, the
-vendor browser).
+composited afterwards; never fade a widget that holds a native window (the OCCT viewport).
 """
 
 from __future__ import annotations

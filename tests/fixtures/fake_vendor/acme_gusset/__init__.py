@@ -19,7 +19,7 @@ class AcmeVendor(Vendor):
     id = "acme"
     name = "Acme Parts"
     homepage = "https://parts.acme.invalid/"
-    capabilities = frozenset({"browse", "search", "lookup", "cad"})
+    capabilities = frozenset({"search", "lookup", "cad"})
     needs_settings = frozenset({"search", "lookup", "cad"})
     policy = VendorPolicy(cad_redistributable=True, may_add_to_library=True, may_cache_globally=True,
                           agent_may_fetch=True, terms="Acme's CAD is free to share")
@@ -28,9 +28,6 @@ class AcmeVendor(Vendor):
 
     def settings_schema(self):
         return [SettingField("api_key", "API key", kind="password", secret=True)]
-
-    def browse_url(self, query=None):
-        return self.homepage + ("search?q=" + urllib.parse.quote(query) if query else "")
 
     def product_url(self, part_number):
         return f"{self.homepage}p/{part_number}"

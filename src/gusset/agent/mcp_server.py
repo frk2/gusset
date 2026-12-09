@@ -48,10 +48,10 @@ INSTRUCTIONS = (
     "the user's own, kept in their folder) "
     "and the user's skills (skills, skill_save, skill_remove: user:*, theirs in every project, saved on approval; "
     "Gusset's gusset:* skills take precedence) "
-    "include agentic ones such as McMaster-Carr, searched by catalog_search(catalog=...) with a background browser "
-    "agent; vendors (McMaster-Carr, addons): vendor_lookup and vendor_fetch_cad through a configured vendor API, "
-    "vendor_browse opens a vendor's page in Gusset's browser for the user. Never fetch a vendor's site yourself "
-    "outside catalog_search. A part whose source is not decided yet is a mock: "
+    "include McMaster-Carr, searched by catalog_search(catalog=\"mcmaster\") (McMaster's own catalog search: part "
+    "numbers, prices, specs), and agentic ones searched with a background browser agent; vendors (McMaster-Carr, "
+    "addons): vendor_lookup (specs, price breaks) and vendor_fetch_cad (the STEP, into the project). Never fetch a "
+    "vendor's site yourself outside these tools. A part whose source is not decided yet is a mock: "
     "new_mock (PART = mock(...), plain build123d, joined at its attach points), mocks, lock_mock (to a bought "
     "component). In the Gusset app the main agent is a dispatcher: it answers and hands each change to a task agent "
     "(start_task, message_task). A task agent's tools work on its task's staged copy, and propose_task(title, summary, "
@@ -818,20 +818,27 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     # ------------------------------------------------------------------ catalog
     @server.tool(structured_output=True)
     def catalog_search(query: str, category: str | None = None, limit: int = 10,
-                       catalog: str | None = None) -> dict[str, Any]:
+                       catalog: str | None = None, family: str | None = None,
+                       filters: dict[str, str] | None = None) -> dict[str, Any]:
         """Search the catalogs of bought parts. Without catalog: Gusset's built-in parametric catalog offline
         (bd_warehouse and Gusset's own generators: bearings, screws, nuts, washers, heat-set inserts, O-rings,
         retaining rings, keys, gears, sprockets, couplings, collars, shafts, NEMA steppers, T-slot and V-slot
         extrusions, PEM hardware, pipe, flanges), the user's My library and their local catalogs, plus how to run
-        each agentic catalog. The query is text with parameters: "deep groove bearing 10 mm bore sealed", "M4 x 12
+        each catalog searched on Enter. The query is text with parameters: "deep groove bearing 10 mm bore sealed", "M4 x 12
         socket head", "nema 17", "608", "2020 extrusion 300 mm". Returns ranked entries (id, title, specs, choices such
         as length or seals, the McMaster order term as text), "vendors" (each vendor's search term and what it can do
         now) and "catalogs". "unmatched" on a result and exact=false mean the built-in catalog lacks it. catalog=<id>
-        searches that one catalog; an agentic one (McMaster-Carr: catalog="mcmaster") runs a search agent with a
-        background browser on the vendor's site and returns parts with their part number and exact product page (it
-        takes a while; run it when the built-in catalog lacks the part or the user asks). category: bearing, screw,
-        nut, washer, insert, motor, extrusion, shaft, coupler, gear, ..."""
-        return call("catalog_search", query=query, category=category, limit=limit, catalog=catalog)
+        searches that one catalog. catalog="mcmaster" searches McMaster-Carr's own catalog (a few seconds): parts with
+        part number, McMaster's price basis ("$13.23 per pack of 100") and specs, each with drop (vendor_fetch_cad
+        brings its STEP in); a broad query ("608 bearing") lists product families instead (families: title, count):
+        search again with family=<a title>, or with more specific words ("ball bearing 8 mm shaft 22 mm od"). Its rows
+        come in McMaster's order, not by the query's sizes: filters={<spec column>: <value>} narrows them on McMaster's
+        side by the columns the rows' specs show, e.g. {"Thread Size": "M3", "Lg.": "10"} (several at once). An
+        agentic catalog runs a search agent with a background browser (it takes a while). Run a vendor's search when
+        the built-in catalog lacks the part or the user asks. category: bearing, screw, nut, washer, insert, motor,
+        extrusion, shaft, coupler, gear, ..."""
+        return call("catalog_search", query=query, category=category, limit=limit, catalog=catalog, family=family,
+                    filters=filters)
 
     @server.tool(structured_output=True)
     def catalogs(catalog: str | None = None) -> dict[str, Any]:
@@ -1016,27 +1023,20 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     # ------------------------------------------------------------------ vendors
     @server.tool(structured_output=True)
     def vendor_lookup(vendor: str, part_number: str, price: bool = True) -> dict[str, Any]:
-        """Look a known part number up through the vendor's API (McMaster-Carr: the user's approved API
-        account, configured in Settings → Vendors): description, specifications, the CAD formats it offers and
-        the price. Refused when the vendor has no API, it is not configured, or its policy forbids it - then
-        offer vendor_browse instead. Never retry a refusal or a rate limit."""
+        """Look a known part number up at the vendor (McMaster-Carr: its catalog, no account needed; an addon: its
+        API, when configured): description, every specification, the CAD formats it offers and the price breaks.
+        Refused when the vendor has no lookup, it is not configured, or its policy forbids it - then give the user
+        the product page to download the STEP. Never retry a refusal or a rate limit."""
         return call("vendor_lookup", vendor=vendor, part_number=part_number, price=price)
 
     @server.tool(structured_output=True)
     def vendor_fetch_cad(vendor: str, part_number: str, name: str | None = None,
                          description: str | None = None) -> dict[str, Any]:
-        """Fetch a part's STEP through the vendor's API and import it into this project as one undoable step
+        """Fetch a part's STEP from the vendor and import it into this project as one undoable step
         (provenance: the vendor, part number, product URL, cad_origin "vendor_api"), with proposed frames and
         spec. Then place(name, target=...). Same refusals as vendor_lookup."""
         return call("vendor_fetch_cad", vendor=vendor, part_number=part_number, name=name, description=description)
 
-    @server.tool(structured_output=True)
-    def vendor_browse(vendor: str = "mcmaster", query: str | None = None,
-                      part_number: str | None = None) -> dict[str, Any]:
-        """Open the vendor's site in Gusset's in-app browser for the user, at the search for query or at a
-        part number's page. Only when the user agrees or asked. The user drives the page; the STEP they
-        download there is imported into the project and reported to you. You never read the page."""
-        return call("vendor_browse", vendor=vendor, query=query, part_number=part_number)
 
     return server
 

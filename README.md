@@ -38,8 +38,8 @@ poses the assembly with sliders and exports a BOM with provenance. M4 adds Bridg
 components (or faces of them) and the agent proposes 2–3 new parts on different processes, each
 previewed as a ghost with its mass and an FE stiffness estimate; applying one adds the part, its
 rigid joints, library screws and PEM nuts as one step, and every change can be undone
-byte-for-byte (Ctrl+Z). M5 adds the catalog of bought parts and vendor addons (McMaster-Carr in an in-app
-browser), and M6 the installers and release CI (`CHANGELOG.md`). See `docs/design.md` for the
+byte-for-byte (Ctrl+Z). M5 adds the catalog of bought parts and vendor addons (McMaster-Carr's search and STEP
+files through mcmaster-cli), and M6 the installers and release CI (`CHANGELOG.md`). See `docs/design.md` for the
 design and milestones and `AGENTS.md` to build and run.
 
 ```bash

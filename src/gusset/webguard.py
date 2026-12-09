@@ -1,5 +1,4 @@
-"""What every Qt WebEngine browser in Gusset shares (the in-app vendor browser the user drives and the
-background browser of agentic catalogs): the test rewrites and the test guard.
+"""What every Qt WebEngine browser in Gusset shares (the background browser of agentic catalogs): the test rewrites and the test guard.
 
 Tests: ``GUSSET_BROWSER_REWRITE="<a site>=http://127.0.0.1:8000"`` serves that site's pages from a local
 stand-in, and ``GUSSET_BROWSER_BLOCK="mcmaster.com"`` blocks (and records) any request to those hosts, so no

@@ -1,37 +1,35 @@
 # Vendor addons (gusset.vendors): the built-in vendors' URLs and limits. Addons from other packages
 # register through the `gusset.vendors` entry point group and carry their own data.
 #
-# McMaster-Carr (researched 2026-11-29, https://www.mcmaster.com/help/api/ updated 11/13/25, and the
-# terms of use; re-checked 2026-11-30): the terms allow only a robot that names itself "bot" and is used to
-# decide what to buy, robots.txt bars AI training crawlers, mcmaster.com sends a robot (GussetBot) an empty
-# page, and CAD models may not be redistributed. So Gusset reaches McMaster only two ways (its catalog,
-# data/catalogs/mcmaster.toml, finds part numbers with a web search of the site and never loads its pages):
-#   * the in-app browser (app/vendor_browser.py): the user browses mcmaster.com themselves; Gusset
-#     opens the search or product page they asked for and takes the STEP they download. It never
-#     scripts the page (no injected JavaScript, no DOM reading, no automated clicks or navigation).
-#   * the Product Information API (vendors/mcmaster_api.py), for McMaster-approved customers with a
-#     client certificate: look up a known part number, its price and its CAD. There is no search.
+# McMaster-Carr (decided 2026-12-09, replacing the in-app browser and the Product Information API): Gusset
+# searches McMaster's catalog, reads its prices and downloads its STEP files with mcmaster-cli (the `mcmaster`
+# package, github.com/frk2/mcmaster-cli), the JSON endpoints McMaster's own web app calls. The session those
+# endpoints need is made by Gusset's Qt WebEngine (vendors/mcmaster_session.py: an off-the-record offscreen page,
+# Qt's own user agent). A search runs when the user presses Enter or the agent calls catalog_search / vendor_lookup /
+# vendor_fetch_cad. McMaster's terms keep its CAD for deciding what to buy and bar redistributing it: its STEP stays
+# in the project (git-ignored, never in My library or a cache outside the project).
 
 [mcmaster]
 name = "McMaster-Carr"
 homepage = "https://www.mcmaster.com/"
-# Text and the in-app browser's addresses. Provenance keeps the product URL as text.
-search_url = "https://www.mcmaster.com/{query}/"
+# A part's product page, kept as text in component.toml ([source] url) and opened in the user's own browser.
 product_url = "https://www.mcmaster.com/{part_number}/"
-# The URL the API subscribes to for a part number (PUT/DELETE /v1/products {"URL": ...}).
-api_product_url = "https://mcmaster.com/{part_number}"
 web_hosts = ["mcmaster.com", "www.mcmaster.com"]
 # A McMaster part number as it appears in a page URL or a downloaded file's name, e.g. 91290A115.
 part_number = '^[0-9]{3,5}[A-Z][0-9]{1,4}$'
 
-[mcmaster.api]
-base = "https://api.mcmaster.com"
-# The token lasts 24 h; Gusset renews it this long before it expires.
-token_margin_s = 600
-# After a 429 (or a limit message) Gusset makes no McMaster API request until the backoff has
-# passed: base backoff, doubled on each consecutive limit, capped. Never a retry loop.
-backoff_s = 900
-backoff_max_s = 86400
-timeout_s = 30
-# Which link of a product is its STEP model (GET /v1/products/<pn> "Links").
-cad_links = { step = ["3-D STEP", "STEP", "3D STEP"] }
+[mcmaster.session]
+# The page Qt WebEngine loads once to get the session, and the cookies that say McMaster's script has run.
+home = "https://www.mcmaster.com/"
+cookies = ["bid", "volver", "ak_bmsc", "cat"]
+timeout_s = 40
+# mcmaster-cli makes a new session when the cached one is older than this (or McMaster rejects it).
+max_age_h = 6
+
+[mcmaster.client]
+# No wait between requests (the user's decision, 2026-12-09); mcmaster-cli's own default is 1 s.
+min_interval_s = 0
+timeout_s = 40
+# Rows a search shows, and how many of a row's spec columns the result line names (McMaster's grid order).
+results = 8
+spec_columns = 5

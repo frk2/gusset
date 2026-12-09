@@ -111,7 +111,7 @@ code-signing certificate) removes the publisher warning; SmartScreen reputation 
   `apt install ./gusset_<version>_amd64.deb` pulls them in.
 - **Wayland and X11.** OCCT's viewer needs an X11 window, so Gusset runs on xcb: on a Wayland session through
   XWayland, with the hardware GPU (Mesa or the NVIDIA driver's GLX). `QT_QPA_PLATFORM` overrides it.
-- **In-app browser sandbox.** Ubuntu 24.04+ restricts unprivileged user namespaces to programs with an AppArmor
+- **Qt WebEngine sandbox** (an agentic catalog's background browser, McMaster-Carr's session). Ubuntu 24.04+ restricts unprivileged user namespaces to programs with an AppArmor
   profile, which Chromium's namespace sandbox needs. The package installs `/etc/apparmor.d/gusset` (like Ubuntu's
   own profiles for Chrome and the system QtWebEngineProcess: unconfined, `userns`) for `/opt/gusset/gusset`, whose
   browser process creates the sandboxed zygote, and for the bundled `QtWebEngineProcess`, and loads it.
@@ -122,7 +122,7 @@ code-signing certificate) removes the publisher warning; SmartScreen reputation 
   (`~/.config/gusset`, `~/.config/Gusset`, the keyring) in place, and says so.
 
 **AppImage** (`Gusset-<version>-x86_64.AppImage`): the same build, for other distributions. It needs FUSE
-(`fuse3`) or `--appimage-extract-and-run`; no AppArmor profile can name its mount point, so the in-app browser
+(`fuse3`) or `--appimage-extract-and-run`; no AppArmor profile can name its mount point, so Qt WebEngine
 runs with Chromium's seccomp sandbox only on Ubuntu 24.04+.
 
 ## Pull request and release CI
@@ -219,7 +219,8 @@ was available. On a Windows 11 PC with a GPU:
 3. File ▸ Open example ▸ catalog_demo: it builds (10 items, 1 DOF), the viewer rotates smoothly, faces select.
 4. Within a minute of the first start the status bar says the OSH Cut stock list was updated; the sheet bracket's
    DFM panel shows the OSH Cut gauge.
-5. Components ▸ McMaster-Carr's Search in Gusset ↗ opens mcmaster.com in the in-app browser; a STEP download imports.
+5. Components ▸ type `socket head cap screw M3` and press Enter: McMaster-Carr's group lists part numbers and prices
+   (its session opens in the background, no window); Drop in on a row imports its STEP into the project.
 6. Without Claude Code installed, the agent panel shows the install and sign-in steps; the links open in the
    default browser. After installing (`irm https://claude.ai/install.ps1 | iex`) and `claude auth login`,
    Check again, then ask the agent for a part: it works (the MCP server is `gusset-cli.exe`).

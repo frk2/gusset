@@ -15,7 +15,9 @@ dependencies = [
     "scikit-fem>=12.0.2",
     "keyring>=25",
     "pyside6-webengine==6.12.0.140",
-    "cryptography>=43",
+    # McMaster-Carr's search, prices and CAD (vendors/mcmaster.py); its session comes from Qt WebEngine
+    # (vendors/mcmaster_session.py), so not its Playwright extra.
+    "mcmaster",
     # OCCT 8.0.1 with two Boolean fixes (packaging/source/): its Common finds a tube cope's overlap with a cylinder,
     # also at exact contact, that PyPI's build misses. The wheels are in [tool.uv.sources]; Apple silicon keeps PyPI's.
     "cadquery-ocp-novtk==8.0.1.1.0+frk2.6289747; sys_platform == 'linux' and platform_machine == 'x86_64'",
@@ -42,6 +44,7 @@ package = [
 ]
 
 [tool.uv.sources]
+mcmaster = { git = "https://github.com/frk2/mcmaster-cli.git", rev = "0c802851311063687edea76c8bea8714d14a434b" }
 # Built from OCCT V8_0_1 + frk2/OCCT 62897471d2 (fixes #1-#3) with ocp-build-system's release recipe (release notes there).
 cadquery-ocp-novtk = [
     { url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-manylinux_2_28_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" },

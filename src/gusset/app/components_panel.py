@@ -1,5 +1,5 @@
 """Components panel (Ctrl+Shift+K): search every catalog at once and drop parts in, the vendors
-(McMaster-Carr and addons: the in-app browser, their APIs), the project's imported STEP components,
+(McMaster-Carr and addons: their search, lookup and STEP downloads), the project's imported STEP components,
 and My library.
 
 Sections, as in the agreed mockups:
@@ -13,14 +13,15 @@ Sections, as in the agreed mockups:
     (length, seals) and Drop in; the top result's McMaster order term as text;
   - MY LIBRARY and the user's local catalogs - searched as the user types; each hit drops in (a catalog entry,
     a STEP file) or opens its exact product page;
-  - agentic catalogs (McMaster-Carr) - run when the user presses Enter, all at once, in the background: what
-    the search agent is reading, Stop, then its parts with Open ↗ (the exact product page, in Gusset's browser
-    for a vendor it has) or Drop in (the vendor's API, when configured). The catalogs the agent adds to the
-    user's folder appear without a restart.
-* One section per registered vendor (``gusset.vendors``): "Search in Gusset ↗" opens the vendor in
-  the in-app browser at the search for the query (the user browses and downloads; the STEP is
-  imported), the API status (Settings → Vendors) and, when the API is configured, "Get STEP" by part
-  number; a vendor whose API searches lists its results. Notices: a vendor model missing from the
+  - catalogs searched on Enter, all at once, in the background: a vendor catalog (McMaster-Carr: McMaster's own
+    search through mcmaster-cli) shows its parts with part number, price basis and specs, chips for the product
+    families a broad search spans (a click shows that family's parts) and Get STEP by part number; an agentic
+    catalog shows what its search agent is reading, Stop, then its parts. Each part has Open ↗ (its exact
+    product page, in the user's own browser) and Drop in (the vendor's STEP download, or the catalog's entry or
+    file). The catalogs the agent adds to the user's folder appear without a restart.
+* One section per registered vendor (``gusset.vendors``) that no vendor catalog covers: the API status
+  (Settings → Vendors) and, when the API is configured, "Get STEP" by part number; a vendor whose API searches
+  lists its results. Notices: a vendor model missing from the
   project (git-ignored CAD) offers a re-fetch; a part that left the project offers to release its
   API subscription.
 * STEP FILES - a drop zone for STEP files the user downloaded elsewhere (also "Choose STEP
@@ -61,7 +62,8 @@ from PySide6.QtWidgets import (
 from .. import vendors
 from ..catalog import library
 from ..catalog.search import search
-from ..vendors.base import ORIGIN_DROPPED, ORIGIN_IN_APP, Vendor
+from ..vendors.base import ORIGIN_DROPPED, Vendor
+from .agent_panel import FlowLayout
 from .panels import MUTE
 from .settings import app_settings
 from .theme import (
@@ -69,7 +71,6 @@ from .theme import (
     ACCENT_SOFT,
     ACCENT_TINT,
     BORDER_SOFT,
-    DISABLED,
     ERROR,
     NOTICE_BG,
     NOTICE_BORDER,
@@ -108,6 +109,8 @@ def spec_text(specs: dict[str, Any], limit: int = 5) -> str:
             bits.append(f"{label} {v}".strip())
         if len(bits) >= limit:
             break
+    if not bits:  # a vendor's own columns (McMaster's "Thread Size", "Length"…): its names, in its order
+        bits = [f"{k} {v}" for k, v in specs.items() if v not in (None, "")][:limit]
     return " · ".join(bits)
 
 
@@ -538,13 +541,11 @@ class ImportDialog(QDialog):
         description = prefill.get("description") or (v.description_from(filename) if v else None) or Path(filename).stem
         outer = QVBoxLayout(self)
         title = f"<b>{html.escape(filename)}</b>"
-        if self.origin == ORIGIN_IN_APP and v is not None:
-            title += f"<br><span style='color:{MUTE}'>downloaded in Gusset's {html.escape(v.name)} browser</span>"
         head = QLabel(title)
         head.setTextFormat(Qt.TextFormat.RichText)
         outer.addWidget(head)
 
-        # In-app downloads and recognized restricted vendor CAD stay on the bought path.
+        # Recognized restricted vendor CAD stays on the bought path.
         kind_row = QHBoxLayout()
         kind_row.addWidget(QLabel("Is this bought or made?"))
         self.kind_bought = QPushButton("Bought")
@@ -622,7 +623,7 @@ class ImportDialog(QDialog):
         self.vendor.currentIndexChanged.connect(self._refresh)
         self.part_number.textChanged.connect(self._refresh)
         self.kind_group.buttonToggled.connect(lambda *_: self._kind_changed())
-        if self.origin == ORIGIN_IN_APP or (v is not None and not v.policy.cad_redistributable):
+        if v is not None and not v.policy.cad_redistributable:
             self.kind_bought.setChecked(True)
             self.kind_made.setEnabled(False)
             self.kind_made.setToolTip("Vendor CAD is imported as a bought component.")
@@ -715,10 +716,10 @@ class ImportDialog(QDialog):
 
 
 class VendorSection(QWidget):
-    """One registered vendor in the panel: the in-app browser, the API status, Get STEP by part
-    number (API configured), and the vendor's own search results (an API with search)."""
+    """One registered vendor in the panel: the API status, Get STEP by part number (API configured), and the
+    vendor's own search results (an API with search). A vendor that a vendor catalog searches (McMaster-Carr) has
+    its Get STEP in that catalog's group instead, and this section stays hidden."""
 
-    browseRequested = Signal(str)  # vendor id (the panel adds the term)
     fetchRequested = Signal(str, str)  # vendor id, part number
     searchRequested = Signal(str)  # vendor id (API search with the panel's query)
     settingsRequested = Signal(str)  # vendor id
@@ -738,25 +739,6 @@ class VendorSection(QWidget):
         lay.setSpacing(2)
         self.header = section_label(vendor.name.upper())
         lay.addWidget(self.header)
-        row = QHBoxLayout()
-        self.browse_button = QPushButton("Search in Gusset ↗")
-        self.browse_button.setObjectName(f"browse_{vendor.id}")
-        self.browse_button.setFlat(True)
-        self.browse_button.setStyleSheet(f"QPushButton {{ color:{ACCENT}; text-align:left; padding:2px 0; border:0; }}"
-                                         f" QPushButton:disabled {{ color:{DISABLED}; }}")
-        self.browse_button.setToolTip(f"Opens {vendor.name} in Gusset's browser at the search for this. You browse and "
-                                      "download; the STEP you download is imported into this project.")
-        self.browse_button.clicked.connect(lambda: self.browseRequested.emit(vendor.id))
-        self.browse_button.setVisible("browse" in vendor.capabilities)
-        row.addWidget(self.browse_button)
-        row.addStretch(1)
-        lay.addLayout(row)
-        self.browse_hint = QLabel(f"Opens {vendor.name} in Gusset's browser: you browse and download, Gusset imports "
-                                  "the STEP into this project.")
-        self.browse_hint.setWordWrap(True)
-        self.browse_hint.setStyleSheet(f"color:{MUTE}; font-size:11px")
-        self.browse_hint.setVisible("browse" in vendor.capabilities)
-        lay.addWidget(self.browse_hint)
         api = QHBoxLayout()
         self.api_status = QLabel()
         self.api_status.setObjectName(f"apiStatus_{vendor.id}")
@@ -802,18 +784,6 @@ class VendorSection(QWidget):
         lay.addWidget(self.message)
         self.refresh(wait=False, read=read)
 
-    LINK = (f"QPushButton {{ color:{ACCENT}; text-align:left; padding:2px 0; border:0; }}"
-            f" QPushButton:disabled {{ color:{DISABLED}; }}")
-    PRIMARY = (f"QPushButton {{ color:{ON_ACCENT}; background:{ACCENT}; text-align:left; padding:4px 10px; border:0; "
-               "border-radius:4px; font-weight:600; }")
-
-    def set_leading(self, on: bool) -> None:
-        """First in the panel when the built-in catalog has nothing close: the browser is the way."""
-        self.browse_button.setStyleSheet(self.PRIMARY if on else self.LINK)
-        self.browse_button.ensurePolished()
-        self.browse_button.updateGeometry()  # the padding changed its size
-        self.browse_button.setMinimumWidth(self.browse_button.sizeHint().width())
-
     def refresh(self, wait: bool = True, read: bool = True) -> None:
         """Show the API's status and what the vendor can do now. Both ask the OS keyring, whose first use loads its
         backends and calls the secret service (most of a tenth of a second as the window opened): ``wait=False`` asks
@@ -855,8 +825,8 @@ class VendorSection(QWidget):
                                     + ("" if ok else " (approved accounts only)"))
         self.fetch_row.setVisible("cad" in avail)
         self.search_button.setVisible("search" in avail)
-        self.header.setText(" · ".join([self.vendor.name.upper()] + (["IN-APP BROWSER"] if "browse" in avail else [])
-                                       + (["API"] if avail & {"lookup", "cad", "search"} else [])))
+        self.header.setText(" · ".join([self.vendor.name.upper()] + (["API"] if avail & {"lookup", "cad", "search"}
+                                                                     else [])))
         return True
 
     def _fetch(self) -> None:
@@ -924,7 +894,7 @@ class HitRow(QFrame):
         col.addWidget(self.title)
         row = QHBoxLayout()
         row.setSpacing(6)
-        bits = [hit.get("part_number") or "", hit.get("description") or ""]
+        bits = [hit.get("part_number") or "", hit.get("price") or "", hit.get("description") or ""]
         self.detail = QLabel(" · ".join(b for b in bits if b)[:200])
         self.detail.setTextFormat(Qt.TextFormat.PlainText)
         self.detail.setWordWrap(True)
@@ -932,7 +902,7 @@ class HitRow(QFrame):
         row.addWidget(self.detail, 1)
         self.open = QPushButton("Open ↗")
         self.open.setObjectName("hitOpen")
-        self.open.setToolTip(f"Open its page: {hit.get('url', '')}")
+        self.open.setToolTip(f"Open its page in your browser: {hit.get('url', '')}")
         self.open.setVisible(bool(hit.get("url")))
         self.open.clicked.connect(lambda: self.openRequested.emit(self.hit))
         row.addWidget(self.open)
@@ -947,15 +917,21 @@ class HitRow(QFrame):
 
 
 class CatalogGroup(QWidget):
-    """One catalog's results in the panel. An offline catalog searches as the user types; an agentic one when
-    they press Enter (or click Search), in the background, with what it is reading and its results here."""
+    """One catalog's results in the panel. An offline catalog searches as the user types; an agentic or vendor one
+    when they press Enter (or click Search), in the background, with what it is doing and its results here. A vendor
+    catalog also shows the product families a broad search spans (a click searches that family) and Get STEP by
+    part number."""
 
     dropRequested = Signal(dict)
     openRequested = Signal(dict)
     searchRequested = Signal(str)  # catalog id
     cancelRequested = Signal(str)  # catalog id
+    familyRequested = Signal(str, str)  # catalog id, product family
+    fetchRequested = Signal(str, str)  # vendor id, part number (a vendor catalog's Get STEP)
 
-    KIND = {"library": "OFFLINE", "local": "YOUR CATALOG · OFFLINE", "agentic": "AGENTIC · PRESS ENTER"}
+    KIND = {"library": "OFFLINE", "local": "YOUR CATALOG · OFFLINE", "agentic": "AGENTIC · PRESS ENTER",
+            "vendor": "PRESS ENTER"}
+    FAMILY_CHIPS = 6  # the product families shown as chips (the largest first, as the vendor lists them)
 
     def __init__(self, cat, parent: QWidget | None = None, thumbs: ThumbLoader | None = None):
         super().__init__(parent)
@@ -977,16 +953,39 @@ class CatalogGroup(QWidget):
         top.addWidget(self.status, 1)
         self.search_button = QPushButton("Search")
         self.search_button.setObjectName(f"catalogSearch_{cat.id}")
-        self.search_button.setToolTip(f"Search {cat.name} with a search agent in a background browser (your Claude "
+        self.search_button.setToolTip(f"Search {cat.name}'s own catalog" if cat.kind == "vendor" else
+                                      f"Search {cat.name} with a search agent in a background browser (your Claude "
                                       "subscription)")
         self.search_button.clicked.connect(self._search_clicked)
-        self.search_button.setVisible(cat.agentic)
+        self.search_button.setVisible(cat.on_enter)
         top.addWidget(self.search_button)
         lay.addLayout(top)
+        self.families = QWidget()  # a vendor catalog's product families: chips that wrap
+        self.families.setObjectName(f"catalogFamilies_{cat.id}")
+        self.families_box = FlowLayout(self.families, spacing=4)
+        self.families.hide()
+        lay.addWidget(self.families)
+        self.family_chips: list[QPushButton] = []
+        self.shown_families: list[dict[str, Any]] = []
         self.results_box = QVBoxLayout()
         self.results_box.setSpacing(0)
         lay.addLayout(self.results_box)
         self.rows: list[HitRow] = []
+        self.fetch_row = QWidget()  # a vendor catalog: Get STEP by part number
+        fetch = QHBoxLayout(self.fetch_row)
+        fetch.setContentsMargins(0, 4, 0, 0)
+        self.part_number = QLineEdit()
+        self.part_number.setObjectName(f"partNumber_{cat.id}")
+        self.part_number.setPlaceholderText("part number, e.g. 91290A115")
+        self.fetch_button = QPushButton("Get STEP")
+        self.fetch_button.setObjectName(f"fetch_{cat.id}")
+        self.fetch_button.setToolTip(f"Download the part's STEP from {cat.name} into this project and drop it in")
+        self.fetch_button.clicked.connect(self._fetch)
+        self.part_number.returnPressed.connect(self._fetch)
+        fetch.addWidget(self.part_number, 1)
+        fetch.addWidget(self.fetch_button)
+        self.fetch_row.setVisible(cat.kind == "vendor")
+        lay.addWidget(self.fetch_row)
         self.query: str | None = None  # what the rows were found for (an offline catalog)
         self.running = False
         self.started = 0.0
@@ -995,6 +994,37 @@ class CatalogGroup(QWidget):
         self.ticker.timeout.connect(self._tick)
         self.set_idle("")
 
+    def _fetch(self) -> None:
+        pn = self.part_number.text().strip()
+        if pn and self.cat.vendor:
+            self.fetchRequested.emit(self.cat.vendor, pn)
+
+    def set_families(self, families: list[dict[str, Any]], picked: str | None = None) -> None:
+        """The product families a vendor's search spans, as chips; the one shown is checked."""
+        for chip in self.family_chips:
+            self.families_box.removeWidget(chip)
+            chip.hide()
+            chip.deleteLater()
+        self.family_chips = []
+        self.shown_families = list(families)
+        for fam in families[:self.FAMILY_CHIPS]:
+            title = str(fam.get("title") or "")
+            count = int(fam.get("count") or 0)
+            chip = QPushButton(f"{title} {count:,}" if count else title)
+            chip.setObjectName("familyChip")
+            chip.setCheckable(True)
+            chip.setChecked(bool(picked) and title.lower() == picked.lower())
+            chip.setToolTip(f"Show {title}" + (f" ({count:,} parts)" if count else ""))
+            chip.setStyleSheet(f"QPushButton#familyChip {{ border:1px solid {BORDER_SOFT}; border-radius:9px; "
+                               f"padding:1px 8px; font-size:11px; }} QPushButton#familyChip:checked {{ "
+                               f"border-color:{ACCENT}; background:{ACCENT_TINT}; }}")
+            chip.clicked.connect(lambda _=False, t=title: self.familyRequested.emit(self.cat.id, t))
+            self.families_box.addWidget(chip)
+            if self.isVisible():
+                chip.show()
+            self.family_chips.append(chip)
+        self.families.setVisible(bool(self.family_chips))
+
     def _search_clicked(self) -> None:
         if self.running:
             self.cancelRequested.emit(self.cat.id)
@@ -1002,6 +1032,7 @@ class CatalogGroup(QWidget):
             self.searchRequested.emit(self.cat.id)
 
     def clear(self) -> None:
+        self.set_families([])
         for r in self.rows:
             if self.thumbs is not None:
                 self.thumbs.release(r)
@@ -1010,8 +1041,10 @@ class CatalogGroup(QWidget):
             r.deleteLater()
         self.rows = []
 
-    def set_hits(self, hits: list[dict[str, Any]], note: str = "") -> None:
+    def set_hits(self, hits: list[dict[str, Any]], note: str = "", families: list[dict[str, Any]] | None = None,
+                 picked: str | None = None) -> None:
         self.clear()
+        self.set_families(families or [], picked)
         for hit in hits:
             row = HitRow(hit, thumbs=self.thumbs)
             row.dropRequested.connect(self.dropRequested)
@@ -1058,19 +1091,27 @@ class CatalogGroup(QWidget):
 
 
 class AgenticRun(QObject):
-    """One agentic catalog's search on a background thread; its signals reach the panel on the UI thread."""
+    """One search of a catalog searched on Enter (an agentic catalog's agent, a vendor catalog's search) on a
+    background thread; its signals reach the panel on the UI thread."""
 
     progress = Signal(str, str)  # catalog id, what it is doing
     finished = Signal(str, dict)  # catalog id, the result
     failed = Signal(str, str)  # catalog id, why
 
-    def __init__(self, cat, query: str, parent: QObject | None = None):
+    def __init__(self, cat, query: str, parent: QObject | None = None, family: str | None = None):
         super().__init__(parent)
-        from ..catalog.agentic import AgenticSearch
-
         self.cat = cat
         self.query = query
-        self.search = AgenticSearch(cat, query, progress=lambda text: self.progress.emit(cat.id, text))
+        self.family = family
+        progress = lambda text: self.progress.emit(cat.id, text)  # noqa: E731
+        if cat.kind == "vendor":
+            from ..catalog.vendor_search import VendorSearch
+
+            self.search = VendorSearch(cat, query, progress=progress, family=family)
+        else:
+            from ..catalog.agentic import AgenticSearch
+
+            self.search = AgenticSearch(cat, query, progress=progress)
 
     def start(self) -> None:
         import threading
@@ -1079,10 +1120,11 @@ class AgenticRun(QObject):
 
     def _run(self) -> None:
         from ..catalog.agentic import AgenticError
+        from ..catalog.vendor_search import VendorSearchError
 
         try:
             out = self.search.run()
-        except AgenticError as exc:
+        except (AgenticError, VendorSearchError) as exc:
             if not self.search.cancelled:
                 self.failed.emit(self.cat.id, str(exc))
             return
@@ -1103,8 +1145,7 @@ class ComponentsPanel(QWidget):
     placeRequested = Signal(str)  # a project component or "lib:<name>"
     importRequested = Signal(str)  # a STEP path (the window asks for the details)
     addToLibraryRequested = Signal(str)  # a project component
-    browseRequested = Signal(str, str)  # vendor id, search term: the in-app browser
-    vendorFetchRequested = Signal(str, str)  # vendor id, part number: through the vendor's API
+    vendorFetchRequested = Signal(str, str)  # vendor id, part number: the vendor's STEP download
     vendorSearchRequested = Signal(str, str)  # vendor id, query: the vendor's API search
     vendorSettingsRequested = Signal(str)  # vendor id
     refetchRequested = Signal(str)  # a component whose vendor model is missing
@@ -1125,7 +1166,6 @@ class ComponentsPanel(QWidget):
         self.project_rows: dict[str, QFrame] = {}
         self.project_root: Path | None = None  # where Import STEP's file picker opens (the window sets it)
         self.library_rows: dict[str, QFrame] = {}
-        self.opened_urls: list[str] = []  # what "Search in Gusset" opened (tests read it)
         self.vendor_sections: dict[str, VendorSection] = {}
         self.notices: dict[str, QFrame] = {}
         self.offered: list[str] = []  # Downloads files offered for import
@@ -1189,7 +1229,6 @@ class ComponentsPanel(QWidget):
         self.notice_box.setSpacing(3)
         for v in vendors.vendors().values():
             sec = VendorSection(v, read=read_vendors)
-            sec.browseRequested.connect(self.search_vendor)
             sec.fetchRequested.connect(self.vendorFetchRequested)
             sec.searchRequested.connect(lambda vid: self.vendorSearchRequested.emit(vid, self.search_box.text().strip()))
             sec.settingsRequested.connect(self.vendorSettingsRequested)
@@ -1197,8 +1236,6 @@ class ComponentsPanel(QWidget):
             self.body.addWidget(sec)
             self.sections[f"vendor:{v.id}"] = sec
             self.vendor_sections[v.id] = sec
-        mc = self.vendor_sections.get("mcmaster")
-        self.mcmaster_button = mc.browse_button if mc else None
 
         lay = self._section("step_files")
         lay.addWidget(section_label("STEP FILES · YOU DOWNLOADED"))
@@ -1306,13 +1343,11 @@ class ComponentsPanel(QWidget):
             return
         self.vendors_lead = on
         self._apply_order()
-        for sec in self.vendor_sections.values():
-            sec.set_leading(on)
 
     def _apply_order(self) -> None:
         names = list(self.order_default)
         if self.vendors_lead:
-            lead = [n for n in names if n.startswith("catalog:") and self.catalog_groups[n[8:]].cat.agentic]
+            lead = [n for n in names if n.startswith("catalog:") and self.catalog_groups[n[8:]].cat.on_enter]
             lead += [n for n in names if n.startswith("vendor:")]
             names = ["notices", *lead] + [n for n in names if n not in lead and n != "notices"]
         for n in names:
@@ -1373,6 +1408,8 @@ class ComponentsPanel(QWidget):
             group.openRequested.connect(self.hitOpenRequested)
             group.searchRequested.connect(lambda cid: self.search_agentic([cid]))
             group.cancelRequested.connect(self.cancel_agentic)
+            group.familyRequested.connect(lambda cid, fam: self.search_agentic([cid], family=fam))
+            group.fetchRequested.connect(self.vendorFetchRequested)
             self.body.insertWidget(0, group)
             self.catalog_groups[c.id] = group
             self.sections[f"catalog:{c.id}"] = group
@@ -1380,6 +1417,9 @@ class ComponentsPanel(QWidget):
         rest = [n for n in self.order_default if n in self.sections and n not in ordered and n != "builtin"
                 and not n.startswith("catalog:")]
         self.order_default = ordered + rest + (["builtin"] if builtin is None else [])
+        searched = {c.vendor for c in cats if c.kind == "vendor"}
+        for vid, sec in self.vendor_sections.items():  # its search and Get STEP are in its catalog's group
+            sec.setVisible(vid not in searched)
         self._apply_order()
         self._search_offline_catalogs(self.search_box.text().strip())
         self.relayout()
@@ -1389,10 +1429,10 @@ class ComponentsPanel(QWidget):
 
         for group in self.catalog_groups.values():
             cat = group.cat
-            if cat.agentic:
+            if cat.on_enter:
                 if group.running:
                     continue
-                if not group.rows:
+                if not group.rows and not group.family_chips:  # nothing found yet (rows or families stay)
                     group.set_idle(f"Press Enter to search {cat.name}" if query else
                                    f"Type a search and press Enter: {cat.definition.get('description', '')}")
                 continue
@@ -1407,25 +1447,27 @@ class ComponentsPanel(QWidget):
             group.set_hits(hits, "" if hits or not query else "No matches")
             group.setVisible(bool(query))
 
-    def search_agentic(self, ids: list[str] | None = None) -> None:
-        """Run the agentic catalogs (all, or ``ids``) for the search box's text, all at once, in the background.
-        A new search stops the one before it."""
+    def search_agentic(self, ids: list[str] | None = None, family: str | None = None) -> None:
+        """Run the catalogs searched on Enter (all, or ``ids``) for the search box's text, all at once, in the
+        background; ``family``: a vendor catalog's product family. A new search stops the one before it."""
         query = self.search_box.text().strip()
         if not query:
             return
         for cid, group in self.catalog_groups.items():
-            if not group.cat.agentic or (ids is not None and cid not in ids):
+            if not group.cat.on_enter or (ids is not None and cid not in ids):
                 continue
             if cid in self.runs:
                 self.runs.pop(cid).cancel()
-            run = AgenticRun(group.cat, query, self)
+            run = AgenticRun(group.cat, query, self, family=family)
             run.progress.connect(self._agentic_progress)
             run.finished.connect(self._agentic_done)
             run.failed.connect(self._agentic_failed)
             self.runs[cid] = run
+            kept = group.shown_families if family else []  # a family picked: its siblings stay, that one checked
             group.clear()
+            group.set_families(kept, family)
             group.activity = ""
-            group.set_running(f"searching {group.cat.name} for “{query}”…")
+            group.set_running(f"searching {group.cat.name} for “{query}”" + (f" in {family}" if family else "") + "…")
             run.start()
         self.relayout()
 
@@ -1457,13 +1499,22 @@ class ComponentsPanel(QWidget):
             return
         hits = out.get("results") or []
         q = out.get("query", "")
+        families = out.get("families") or []
+        if out.get("picked_family") and not families:
+            families = group.shown_families  # a family picked: its siblings stay, to switch to another
+        when = " (from a search a moment ago)" if out.get("cached") else f" · {out.get('seconds', 0):g} s"
         if hits:
-            note = f"{len(hits)} part{'s' if len(hits) != 1 else ''} for “{q}”"
-            note += " (from a search a moment ago)" if out.get("cached") else f" · {out.get('seconds', 0):g} s"
+            total = int(out.get("total") or 0)
+            where = out.get("family") or out.get("picked_family")
+            note = (f"{where} · " if where else "") + (f"{total:,} parts, showing {len(hits)}" if total > len(hits)
+                                                         else f"{len(hits)} part{'s' if len(hits) != 1 else ''}")
+            note += f" for “{q}”" + when
+        elif families:
+            note = f"“{q}” spans {len(families)} product famil{'ies' if len(families) != 1 else 'y'}: pick one" + when
         else:
             why = out.get("agent_said") or "; ".join(out.get("problems") or []) or ""
             note = f"Nothing found for “{q}”" + (f": {why}" if why else ".")
-        group.set_hits(hits, note)
+        group.set_hits(hits, note, families, out.get("picked_family") or out.get("family"))
         self.relayout()
 
     def _agentic_failed(self, cid: str, why: str) -> None:
@@ -1574,8 +1625,8 @@ class ComponentsPanel(QWidget):
             self.empty.setText("Type what you need: a bearing, a screw, a motor, an extrusion …")
             self.order.setText("")
         elif not self.results:
-            self.empty.setText("Nothing in the built-in catalog. Press Enter to search McMaster-Carr, open it in Gusset's "
-                               "browser below and download the STEP there, or drop a STEP here.")
+            self.empty.setText("Nothing in the built-in catalog. Press Enter to search McMaster-Carr, or drop a STEP "
+                               "here.")
             self.order.setText("")
         else:
             top = self.results[0]
@@ -1592,7 +1643,6 @@ class ComponentsPanel(QWidget):
                 self.order.setText(f"Order as: McMaster search \"{html.escape(top['order_as']['search'])}\" · stored as "
                                    "text in the BOM")
         for sec in self.vendor_sections.values():
-            sec.browse_button.setEnabled(True)
             sec.search_button.setEnabled(bool(query))
         self.empty.setVisible(bool(self.empty.text()))
         self.order.setVisible(bool(self.order.text()))
@@ -1600,26 +1650,10 @@ class ComponentsPanel(QWidget):
         self._lead_with_vendors(self.far)
         self.relayout()
 
-    def mcmaster_term(self) -> str:
-        return self.vendor_term()
-
     def vendor_term(self) -> str:
         query = self.search_box.text().strip()
         top = self.results[0] if self.results else None
         return top["order_as"]["search"] if top and not top.get("unmatched") else query
-
-    def search_vendor(self, vendor_id: str) -> None:
-        """Open the vendor in Gusset's browser at the search for the query (its home page without
-        one); the user browses and downloads there."""
-        v = vendors.get(vendor_id)
-        if v is None:
-            return
-        term = self.vendor_term()
-        self.opened_urls.append(v.browse_url(term or None))
-        self.browseRequested.emit(vendor_id, term)
-
-    def search_mcmaster(self) -> None:
-        self.search_vendor("mcmaster")
 
     def refresh_vendors(self) -> None:
         for sec in self.vendor_sections.values():
@@ -1671,7 +1705,8 @@ class ComponentsPanel(QWidget):
         for key in [k for k in self.notices if k.startswith("missing:")]:
             self.clear_notice(key)
         for it in items:
-            how = "through its API" if it.get("can_fetch") else "in Gusset's browser (you download it)"
+            how = (f"from {html.escape(it['vendor_name'])}" if it.get("can_fetch") else
+                   "on its product page (you download it and drop it here)")
             self._notice(f"missing:{it['component']}",
                          f"<b>{html.escape(it['component'])}</b>: its {html.escape(it['vendor_name'])} model is not in "
                          f"this project ({html.escape(it['vendor_name'])} CAD is git-ignored). Re-fetch "

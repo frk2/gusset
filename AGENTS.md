@@ -38,8 +38,9 @@ The rest of this file describes the full checks; where it says what a PR runs, d
 - Python 3.12 (pinned in `.python-version`), managed with [uv](https://docs.astral.sh/uv/).
   The lock file is `uv.lock`; use `uv sync --locked`.
 - `uv sync` installs build123d 0.13 (OCP 8 / OCCT 8 with AIS, V3d, OpenGl), PySide6 Essentials,
-  bd_warehouse, the MCP SDK (2.x), gmsh and scikit-fem (bridge stiffness), PySide6-WebEngine (the in-app
-  vendor browser), keyring and cryptography (vendor credentials). On Linux gmsh needs libGLU, libXcursor,
+  bd_warehouse, the MCP SDK (2.x), gmsh and scikit-fem (bridge stiffness), PySide6-WebEngine (an agentic
+  catalog's background browser, McMaster-Carr's session), mcmaster-cli (McMaster-Carr's search, prices and STEP;
+  from GitHub, `[tool.uv.sources]`, without its Playwright extra) and keyring (vendor credentials). On Linux gmsh needs libGLU, libXcursor,
   libXft and libXinerama; Qt WebEngine needs libnss3 and the X11 libraries in `.github/workflows/ci.yml`.
 - OCCT is 8.0.1 with two Boolean fixes on Linux x86_64, Windows and Intel macOS:
   `cadquery-ocp-novtk==8.0.1.1.0+frk2.6289747`, wheels from the frk2/OCCT release in `[tool.uv.sources]`
@@ -136,10 +137,12 @@ scripts/platform_backlog.py prints the Windows and macOS testing to do (docs/pla
                     images (images.py: cache, memory, the guarded image fetch; thumbnail.py: the kernel's render), STEP
                     import (stepfile.py), My library (library.py), service tools (tools.py); catalogs
                     (sources.py: data/catalogs/*.toml and the user's <config>/catalogs), agentic catalogs' search
-                    agent (agentic.py), its background browser (browser_server.py) and robots.txt (robots.py)
+                    agent (agentic.py), its background browser (browser_server.py) and robots.txt (robots.py), a
+                    vendor catalog's search (vendor_search.py: McMaster-Carr's own search on Enter, cached in memory)
   webguard.py       what Gusset's Qt WebEngine browsers share: the tests' rewrites and McMaster guard
   vendors/          vendor addons: the Vendor interface (base.py), registry (built-ins + entry points),
-                    settings (keyring), McMaster-Carr (mcmaster.py, API client mcmaster_api.py), tools.py
+                    settings (keyring), McMaster-Carr (mcmaster.py: mcmaster-cli; its session from Qt WebEngine in a
+                    child process, mcmaster_session.py), tools.py
   assembly/         assembly.py model (model.py), joint frames (frames.py, library.py), pose math (pose.py),
                     solver and checks (solve.py, kernel only), datums, dimensions and constraints measured
                     (annotations.py, kernel only, data/annotations.toml; the pure math in measure.py), the assembly's reference points,
@@ -168,8 +171,7 @@ scripts/platform_backlog.py prints the Windows and macOS testing to do (docs/pla
                     (dimension_tool.py: on the main toolbar; hover snaps, picks, the Dimension bar; the Measure tool and its bar,
                     which save nothing), the Point, Axis, Plane and Line tools (reference_tool.py: a primary plane picked, the
                     Reference bar; the view bar's Reference toggle; line_chain.py: Line's chain, what its points snap
-                    to and join), in-app vendor browser
-                    (Qt WebEngine), the Show me pill every "show me" uses (showme.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
+                    to and join), the Show me pill every "show me" uses (showme.py) and Settings → Vendors, the Manufacturers tab and Settings → Manufacturers
                     (maker_dialog.py), agent panel (the main agent's and each task's conversation, opened by its
                     task card; the one-line message box), agent sessions (one per agent), controller,
                     the Status tab (status_panel.py: the activity log, what runs now, unseen errors on its tab),
@@ -227,12 +229,13 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   read or ask for `ANTHROPIC_API_KEY`; Gusset strips it from the CLI's environment.
 - Vendors are addons (`src/gusset/vendors/`, the `gusset.vendors` entry point group); Gusset's core
   talks only to the `Vendor` interface and applies the vendor's policy. McMaster-Carr is reached only
-  through the in-app browser the user drives (`app/vendor_browser.py`: never inject JavaScript, read
-  the page or navigate for the user) and the Product Information API for approved accounts
-  (`vendors/mcmaster_api.py`); no other code may reach McMaster. The McMaster-Carr catalog finds parts with a
-  web search of its site (`search = "web"`), never by loading its pages: mcmaster.com sends GussetBot an empty
-  page, and Gusset never hides that it is a robot (design.md, "McMaster-Carr rules"). Tests and CI never contact mcmaster.com or api.mcmaster.com (mock API, local stand-in
-  pages). McMaster's CAD stays in its project (git-ignored, never in My library or a global cache);
+  through mcmaster-cli in `vendors/mcmaster.py`, with a session `vendors/mcmaster_session.py` opens in Qt WebEngine
+  (Qt's own user agent, never a script in the page), and only when the user presses Enter (or Search, a family
+  chip, Drop in, Get STEP, a re-fetch) or the agent calls `catalog_search(catalog="mcmaster")`, `vendor_lookup` or
+  `vendor_fetch_cad`; no other code may reach McMaster, and it needs no account or credential (design.md,
+  "McMaster-Carr rules", decided 2026-12-09: no in-app browser, no Product Information API, no request-rate
+  limit). Tests and CI never contact mcmaster.com (the `mcmaster_standin` fixture: a stand-in client with made-up
+  parts; `GUSSET_NO_NETWORK` refuses the real one). McMaster's CAD stays in its project (git-ignored, never in My library or a global cache);
   never commit McMaster CAD. Vendor secrets live only in the OS keyring. McMaster URLs are data in
   `data/vendors.toml`.
 - Catalogs are data (`data/catalogs/*.toml`, the user's `<config>/catalogs/*.toml`), never code; the agent writes
@@ -295,5 +298,5 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
 - Version: `src/gusset/__init__.py` only; add a `CHANGELOG.md` entry with each release.
 - Colours come from `app/theme.py` (its constants such as `ACCENT` and `MUTE`, or `$token` placeholders
   filled by `qss()`), never as literals in widget code; `tests/unit/test_theme.py` checks it. Fade only widgets without a
-  native window (never the OCCT viewport or the vendor browser).
+  native window (never the OCCT viewport).
 - Keep the code ready for the later milestones in `docs/design.md`, and extend `gusset-verify` with each one.

@@ -77,7 +77,7 @@ def test_the_addon_registers_through_its_entry_point(acme):
     reg = vendors.vendors()
     assert list(reg)[:2] == ["mcmaster", "acme"] and vendors.load_errors() == []
     v = reg["acme"]
-    assert type(v).__module__ == "acme_gusset" and v.available() == {"browse"}
+    assert type(v).__module__ == "acme_gusset" and v.available() == set()  # all needs its API key
     assert v.status()["text"].startswith("API not configured")
 
 
@@ -96,13 +96,14 @@ def test_second_vendor_end_to_end(acme, service, plate_project, my_library, evid
         service.vendor_lookup("acme", "AC-1001")
     assert acme["seen"] == []
     v.settings.set("api_key", "acme-key")
-    assert v.available() == {"browse", "search", "lookup", "cad"}
+    assert v.available() == {"search", "lookup", "cad"}
     # catalog_search lists every vendor; the catalog lacks the part, so Acme's own search answers
     found = service.catalog_search("flanged bushing 8 mm bore bronze")
     rows = {r["vendor"]: r for r in found["vendors"]}
     assert set(rows) == {"mcmaster", "acme"} and not found["exact"]
     assert rows["acme"]["results"][0]["part_number"] == "AC-1001"
-    assert "results" not in rows["mcmaster"] and "browse_url_text" in rows["mcmaster"]
+    # McMaster's own search is its catalog's (catalog_search(catalog="mcmaster")), never run here
+    assert "results" not in rows["mcmaster"] and "catalog='mcmaster'" in rows["mcmaster"]["search"]
     info = service.vendor_lookup("acme", "ac-1001")
     assert info["description"] == "Acme flanged bushing 8 mm" and info["price"] == [{"Amount": 1.5}]
     out = service.vendor_fetch_cad("acme", "AC-1001")
@@ -140,9 +141,11 @@ def test_policy_flags_drive_library_and_gitignore(acme, service, plate_project, 
     assert service.vendor_lookup("acme", "AC-1001", by_agent=False)["part_number"] == "AC-1001"
 
 
-def test_mcmaster_import_is_gitignored_and_refetched(service, plate_project, step_files, mcmaster_api, evidence_dir):
+def test_mcmaster_import_is_gitignored_and_refetched(service, plate_project, step_files, mcmaster_standin,
+                                                     evidence_dir):
     """A McMaster STEP (dropped) is git-ignored; on a machine without it, reopening the project
-    offers the re-fetch, and the API brings the model back into the same component."""
+    offers the re-fetch, and McMaster's STEP download (mcmaster-cli; the stand-in here) brings the model back into
+    the same component."""
     out = service.import_step(str(step_files["mcmaster_named"]))
     comp = out["component"]
     assert out["provenance"]["cad_origin"] == "user_download" and out["gitignored"] == f"components/{comp}/model.step"
@@ -165,14 +168,6 @@ def test_mcmaster_import_is_gitignored_and_refetched(service, plate_project, ste
         (missing,) = s2.missing_vendor_models()
         assert missing["component"] == comp and missing["part_number"] == "12345A678" and missing["can_fetch"]
         assert missing["product_url"] == "https://www.mcmaster.com/12345A678/"
-        vendors.get("mcmaster").settings.set("username", None)  # no API: the browser at the product page
-        vendors.get("mcmaster").reset()
-        assert s2.refetch_model(comp) == {"component": comp, "browse": "https://www.mcmaster.com/12345A678/",
-                                          "vendor": "mcmaster", "part_number": "12345A678"}
-        from tests.fixtures.mock_mcmaster import USER
-
-        vendors.get("mcmaster").settings.set("username", USER)
-        vendors.get("mcmaster").reset()
         back = s2.refetch_model(comp)
         assert back["refetched"] and back["component"] == comp and back["provenance"]["cad_origin"] == "vendor_api"
         assert (clone / "components" / comp / "model.step").is_file() and s2.missing_vendor_models() == []

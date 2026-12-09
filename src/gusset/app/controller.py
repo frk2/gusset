@@ -115,8 +115,6 @@ class AppController(QObject):
         self.report_renderer = None  # task_report.ReportRenderer, made on first use
         self.selection: list[dict[str, Any]] = []
         self.viewer = None  # OCCViewerWidget, set by the window
-        # opens the in-app vendor browser (set by the window): vendor_browse(vendor, query, part_number)
-        self.vendor_browser: Callable[..., dict[str, Any]] | None = None
         # asks the user whether this project may send geometry to a maker's API (set by the window):
         # consent_prompt(maker_name, part) -> bool. The agent's maker_quote waits for the answer.
         self.consent_prompt: Callable[[str, str | None], bool] | None = None
@@ -582,11 +580,6 @@ class AppController(QObject):
                     tasks.sandbox(agent)
                     self.run_on_main(lambda: self.set_preview(agent))
             return self.run_on_main(lambda: self.render_view(**args))
-        if tool == "vendor_browse":
-            clean = {k: v for k, v in args.items() if v is not None}
-            if self.vendor_browser is None:
-                return service.vendor_browse(**clean)
-            return self.run_on_main(lambda: self.vendor_browser(**clean))
         if tool in AGENT_TOOLS:
             clean = {k: v for k, v in args.items() if not k.startswith("_") and (v is not None or tool == "regen")}
             fn = getattr(service, ALIASES.get(tool, tool))

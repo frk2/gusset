@@ -1,13 +1,12 @@
 """The vendor addon interface. A vendor is a class like ``McMasterVendor``: what it can do
 (``capabilities``), what its terms allow (``policy``), the settings it needs (secrets go to the OS
-keyring), the pages the in-app browser opens, and, where the vendor offers an API, search, lookup,
-price and CAD fetch. Gusset's core (the catalog tools, the Components panel, My library, the import
+keyring), its product pages (as text, opened in the user's own browser), and, where the vendor offers
+them, search, lookup, price and CAD fetch. Gusset's core (the catalog tools, the Components panel, My library, the import
 path, the agent tools) only talks to this interface, so a new vendor is one class registered
 through the ``gusset.vendors`` entry point group (see ``registry``).
 
 Capabilities:
-  browse  the in-app browser shows the vendor's site; the user downloads a STEP there
-  search  ``search(query)`` returns products (an API with search)
+  search  ``search(query)`` returns products (``search_page`` also the product families it spans)
   lookup  ``lookup(part_number)`` returns one product's description, specs and CAD links
   cad     ``fetch_cad(part_number, dest)`` saves the product's STEP for the import
   price   ``price(part_number)``
@@ -22,11 +21,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
-CAPABILITIES = ("browse", "search", "lookup", "cad", "price")
-# How a vendor's CAD entered a project ([source] cad_origin).
+CAPABILITIES = ("search", "lookup", "cad", "price")
+# How a vendor's CAD entered a project ([source] cad_origin; provenance.py also accepts "in_app_download", a STEP
+# downloaded in the in-app browser Gusset had until 2026-12-09).
 ORIGIN_DROPPED = "user_download"  # a file the user downloaded with their own browser and dropped
-ORIGIN_IN_APP = "in_app_download"  # a STEP the user downloaded in Gusset's in-app browser
-ORIGIN_API = "vendor_api"  # fetched through the vendor's API (vendor_fetch_cad)
+ORIGIN_API = "vendor_api"  # fetched through the vendor addon (vendor_fetch_cad; McMaster: mcmaster-cli)
 
 
 class VendorError(RuntimeError):
@@ -60,8 +59,7 @@ class VendorPolicy:
                          re-fetch it by part number when it is missing
     may_add_to_library   the component may go into My library (reused across projects)
     may_cache_globally   the CAD or data may be cached outside the project
-    agent_may_fetch      the agent may call the vendor's API tools (lookup, fetch, search) itself;
-                         never a scraper: browsing is always the user's
+    agent_may_fetch      the agent may call the vendor's tools (lookup, fetch, search) itself
     product_images       Gusset may fetch the vendor's product images for catalog results (an agentic
                          catalog's background browser, a local catalog's image URL); when false no image is
                          ever fetched from the vendor's hosts and its rows show a placeholder
@@ -101,6 +99,8 @@ class Product:
     product_url: str = ""
     specs: dict[str, Any] = field(default_factory=dict)
     price: list[dict[str, Any]] | None = None
+    price_text: str = ""  # the vendor's own price and basis, e.g. "$13.23 per pack of 100"
+    family: str = ""  # the vendor's product family, e.g. "Ball Bearings"
     cad: list[str] = field(default_factory=list)  # formats offered, e.g. ["step"]
     status: str = ""
 
@@ -120,7 +120,7 @@ class Vendor:
     policy: ClassVar[VendorPolicy] = VendorPolicy()
     requires_part_number: ClassVar[bool] = False  # an import of this vendor's CAD needs its part number
     part_number_pattern: ClassVar[str] = r"^[A-Z0-9][A-Z0-9\-./]{2,40}$"
-    web_hosts: ClassVar[tuple[str, ...]] = ()  # the hosts of browse_url/product_url
+    web_hosts: ClassVar[tuple[str, ...]] = ()  # the hosts of product_url
 
     def __init__(self) -> None:
         from .settings import VendorSettings
@@ -162,10 +162,7 @@ class Vendor:
     def test_connection(self) -> dict[str, Any]:
         raise NotSupported(f"{self.name} has nothing to test")
 
-    # -------------------------------------------------------------- browsing
-    def browse_url(self, query: str | None = None) -> str:
-        return self.homepage
-
+    # -------------------------------------------------------------- pages and part numbers
     def product_url(self, part_number: str) -> str:
         return ""
 
@@ -203,8 +200,20 @@ class Vendor:
         raise NotSupported(f"{self.name} has no search" + (" (its API looks parts up by part number only)"
                                                           if "lookup" in self.capabilities else ""))
 
+    def search_page(self, query: str, limit: int = 10, family: str | None = None,
+                    filters: dict[str, str] | None = None) -> dict[str, Any]:
+        """A search as the Components panel shows it: ``products``, and where the vendor has them ``total`` (how
+        many parts matched), ``family`` (the product family shown) and ``families`` (``title``, ``count``: the
+        others the query spans; ``family=`` picks one). ``filters``: spec column → value, where the vendor can narrow by
+        them (this default ignores them)."""
+        return {"products": self.search(query, limit)}
+
     def lookup(self, part_number: str) -> Product:
         raise NotSupported(f"{self.name} has no part lookup")
+
+    def title(self, part_number: str) -> str:
+        """The part's name for a component's description (by default its lookup's description)."""
+        return self.lookup(part_number).description
 
     def price(self, part_number: str) -> list[dict[str, Any]]:
         raise NotSupported(f"{self.name} has no price lookup")
@@ -213,7 +222,7 @@ class Vendor:
         raise NotSupported(f"{self.name} has no CAD download")
 
     def forget(self, part_number: str) -> dict[str, Any]:
-        """Release what the vendor keeps for a part (McMaster: the API subscription)."""
+        """Release what the vendor keeps for a part (an API subscription)."""
         return {"part_number": part_number, "released": False}
 
     def subscriptions(self) -> list[str]:
@@ -233,11 +242,11 @@ class Vendor:
             raise NotSupported(f"{self.name} does not offer {capability}")
         if capability in self.needs_settings and not self.configured():
             raise NotConfigured(f"{self.name}'s API is not configured: the user adds their credentials in Settings "
-                                f"→ Vendors → {self.name}. Until then, open {self.name} in Gusset's browser for "
-                                "the user (vendor_browse) and let them download the STEP there")
-        if by_agent and capability != "browse" and not self.policy.agent_may_fetch:
-            raise NotAllowed(f"{self.name}'s terms do not allow the agent to fetch from it; open it in Gusset's "
-                             "browser for the user (vendor_browse)")
+                                f"→ Vendors → {self.name}. Until then, give the user the product page to download "
+                                "the STEP themselves; they drop it into Gusset")
+        if by_agent and not self.policy.agent_may_fetch:
+            raise NotAllowed(f"{self.name}'s terms do not allow the agent to fetch from it; give the user the product "
+                             "page to download the STEP themselves")
 
 
 def _host_ok(host: str | None, allowed: tuple[str, ...]) -> bool:

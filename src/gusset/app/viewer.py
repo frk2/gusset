@@ -2479,6 +2479,9 @@ class ViewerCore:
         return out
 
 
+# ms a resize's or a paint event's frame waits, so the resize, Qt's paint event and the window system's expose of the
+# resized window (a few ms later on X11) draw one frame between them, not three
+REDRAW_AFTER = 10
 START_AFTER = 500  # ms after the viewport shows that its view starts if no paint started it first
 
 
@@ -2524,6 +2527,7 @@ class OCCViewerWidget(QWidget):
         self.core: ViewerCore | None = None
         self._started = False  # the core showed its pending scene and the widget emitted ready
         self._start_queued = False  # a step of starting the view waits for its turn (_start_core)
+        self._redraw_queued = False  # a resize's or a paint event's frame waits for its turn (_queue_redraw)
         self._pending: dict[str, Any] | None = None  # the scene to show once the view exists (set_scene's arguments)
         self._marking = False  # a pen line is being drawn (Mark up)
         self._press: QPoint | None = None
@@ -2613,14 +2617,27 @@ class OCCViewerWidget(QWidget):
         if self.core is None:
             self._queue_start()  # the window is on screen: start the view
         elif self._started:  # (the first frame draws in a turn of its own: _first_frame)
-            self.core.redraw()
+            self._queue_redraw()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if self.core is not None:
             self.core.view.MustBeResized()
             if self._started:
-                self.core.redraw()
+                self._queue_redraw()
+
+    def _queue_redraw(self) -> None:
+        """Draw the model once, ``REDRAW_AFTER`` from now: a resize brought its own redraw and two paint events (Qt's,
+        and the window system's expose a few ms later), each a full frame (about 250 ms at 1600 x 1000 on llvmpipe), so
+        a bar shown above the viewport drew the model three times."""
+        if not self._redraw_queued:
+            self._redraw_queued = True
+            QTimer.singleShot(REDRAW_AFTER, self._queued_redraw)
+
+    def _queued_redraw(self) -> None:
+        self._redraw_queued = False
+        if self.view_started and not self.core.closed:
+            self.core.redraw()
 
     # ----------------------------------------------------------------- camera
     def glide(self, change) -> None:

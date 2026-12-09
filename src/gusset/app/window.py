@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QSizePolicy,
     QSplitter,
     QTabBar,
     QTabWidget,
@@ -380,6 +381,8 @@ class MainWindow(QMainWindow):
         self.selection_hint = QLabel(SELECTION_HINT)
         self.selection_hint.setObjectName("selectionHint")
         self.selection_hint.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        # cut off in a narrow window rather than widen it: its width is not the window's minimum
+        self.selection_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         sel_layout.addWidget(self.selection_hint)
         sel_layout.addStretch(1)
         self.selection_row = sel_row
@@ -2286,7 +2289,8 @@ class MainWindow(QMainWindow):
         self.assembly_panel.set_assembly(None)
         self.joints_panel.set_assembly(None)
         self.mate_bar.hide()
-        self.selection_row.hide()
+        self.selection_bar.hide()
+        self._sync_selection_row()  # (it stays: hiding it here and showing it again resized the viewport twice)
         self.loose_shown.clear()
         self.agent.variants.clear()
         self.viewer.set_ghost(None)
@@ -2575,6 +2579,9 @@ class MainWindow(QMainWindow):
             self.selection_bar.hide()
             self._sync_selection_row()
             return
+        # the hint goes before the bar shows: both in the row at once made it 1045 px wide for a moment, and the window
+        # grew (or its docks shrank) to fit it, so the viewport widened at a pick
+        self.selection_hint.hide()
         from .constrain import is_pair, offer
 
         if is_pair(refs, mirror=pending) and core is not None:  # reference geometry: what relates two of them (or three: symmetric)

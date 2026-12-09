@@ -261,6 +261,11 @@ class MakersPanel(QWidget):
         self.buttons.setLayout(buttons)
         buttons.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.buttons)
+        # It starts as the project's list shows it (the overview alone): with both tables in it, its minimum height was
+        # 68 px taller until it first showed something, and the bottom tabs took it, so the viewport above them
+        # resized at the first pick.
+        for w in (self.table, self.again, self.buttons):
+            w.hide()
         self.show_part(None)
 
     # ---------------------------------------------------------------- what it shows

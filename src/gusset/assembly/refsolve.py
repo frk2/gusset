@@ -13,7 +13,8 @@ each reference has left.
 Components move too (decided with Faraz on 2026-12-08, Scratchpad mockup "Constraints move components", all three
 answers A): a floating component's pose and the free values of the joints that hang a component on the grounded one
 are unknowns as well (``layout.py``). Each value has a **tier**: a component's translations and joint values (0), a
-floating component's rotations (1), the references (2). A step is the least-squares step that uses the costlier tiers
+floating group root's translations (0.5: after the joints on it), a floating component's rotations (1), a group
+root's (1.5), the references (2). A step is the least-squares step that uses the costlier tiers
 only for what the cheaper ones cannot do (each the least it can): parts move before they turn, and references are the
 layout, moved only for what no part can take.
 
@@ -329,7 +330,8 @@ def solve(unknowns: list[Unknown], equations: list[Equation], groups: dict[str, 
             free, _ = _free(system, x, held)
             loose = sorted(n for n in eq.names if n in parts and free.get(n, 0))
             if loose and not _fixed_for(system, x, held, eq, loose):  # a part that can still move did not get there: not reached, not over-defined
-                turns = [n for n in loose if 1 in (next(u for u in unknowns if u.name == n).tiers or [])]
+                turns = [n for n in loose  # a floating pose: it turns (a lone part's tier 1, a group root's 1.5)
+                         if any(0 < t < REFERENCE_TIER for t in next(u for u in unknowns if u.name == n).tiers or [])]
                 unreached[eq.key] = conflicts[eq.key] = (
                     "the solver found no pose of " + ", ".join(f"{labels[n]} ({free[n]} degrees of freedom free)"
                                                                for n in turns) + " where it holds" if turns

@@ -167,3 +167,78 @@ def test_constraints_move_a_floating_and_a_jointed_component(qtbot, tmp_path, ev
 
 def service_of(w):
     return w.controller.service
+
+
+# a floating group: a second plate nothing joins to the grounded one, with the block welded on it (decided with Faraz on
+# 2026-12-08: the group hangs on its root and moves as one)
+GROUP = ('ASSEMBLY.add("base", "plate", at=(-40, 90, 30))\n'
+         'ASSEMBLY.add("block", "stop_block")\n'
+         'ASSEMBLY.rigid("seat", frame("base", "block_seat"), origin("block"), '
+         'join=welded(edge("block", 24, type="line", center=(0, -5, 0))))\n')
+
+
+@pytest.mark.pr_ui
+def test_a_childs_constraint_moves_its_floating_root(qtbot, tmp_path, evidence_dir, kernel):
+    """The block hangs on a floating plate by a rigid joint: Coincident of its corner with a reference point moves the
+    plate, and the block with it, still on its seat; Undo puts both back."""
+    from gusset.app.window import MainWindow
+    from gusset.assembly import pose
+    from gusset.service import ProjectService
+
+    root = _project(tmp_path / "group")
+    (root / "assembly.py").write_text(HEAD + GROUP, encoding="utf-8")
+    service = ProjectService(root, kernel)
+    service.regen()
+    service.add_reference("p", "point", "top", near=(85, -55))
+    service.add_dimension("p_x", "ref:p", "ref:right", value=85, direct=True)
+    service.add_dimension("p_y", "ref:p", "ref:front", value=55, direct=True)
+    settings = app_settings()
+    settings.setValue("view/annotations", True)
+    settings.setValue("view/references", True)
+    w = MainWindow()
+    w._qtbot = qtbot
+    qtbot.addWidget(w)
+    w.show()
+    qtbot.waitExposed(w)
+    w.open_project(root)
+    qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")) and not w._first_load, timeout=90000)
+    w.resize(1500, 950)
+    out = evidence_dir / "constraints-move-group"
+    qtbot.wait(300)
+    assert w.assembly["annotations"]["moving"] == {"base": 6, "block": 6}
+    assert _joint(w, "seat")["status"] == "ok" and _inst(w, "block")["placed_by"] == "seat"
+    start = {n: _inst(w, n)["placement"] for n in ("base", "block")}
+
+    def shot(path):
+        core = w.viewer.core
+        core.fit_to(["plate", "base", "block"])
+        core.redraw()
+        qtbot.wait(150)
+        capture_window(w, w.viewer, path)
+
+    shot(out / "1-before.png")
+    w.viewer.clear_selection()
+    _click(w, qtbot, "datum:block/corner")
+    _click(w, qtbot, "reference:p")
+    bar = w.selection_bar
+    assert "coincident" in [k for k, b in bar.pair_buttons.items() if b.isVisible()], bar.text()
+    before = set(_cons(w))
+    bar.pair_buttons["coincident"].click()
+    qtbot.waitUntil(lambda: len(set(_cons(w)) - before) == 1, timeout=90000)
+    name = (set(_cons(w)) - before).pop()
+    con = _cons(w)[name]
+    assert con["status"] == "ok" and "unreached" not in con and "base" in con["drives"]
+    base, block = _inst(w, "base"), _inst(w, "block")
+    assert base["moved"]["mm"] > 10 and block["moved"]["mm"] > 10
+    poses = pose.repose(w.assembly)  # the block still sits on its seat on the moved plate
+    assert pose.to_list(poses["block"]) == pytest.approx(block["placement"], abs=1e-6)
+    assert 'at=(-40, 90, 30)' in (root / "assembly.py").read_text()  # assembly.py keeps where the root starts
+    qtbot.waitUntil(lambda: "base moved" in w.statusBar().currentMessage(), timeout=10000)
+    qtbot.wait(600)  # the glide
+    shot(out / "2-group-moved-onto-the-point.png")
+
+    w.controller.run_async(service_of(w).undo)
+    qtbot.waitUntil(lambda: name not in _cons(w), timeout=90000)
+    for n in ("base", "block"):
+        assert _inst(w, n)["placement"] == pytest.approx(start[n], abs=1e-6)
+    w.close()

@@ -7,6 +7,10 @@ Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constraints move components
   centre (its bounding box's, where it starts). A component on the joint tree moves only through the free values of
   the joints between it and the grounded one (a revolute's angle, a linear's position, a cylindrical's two, a ball's
   three; a rigid joint none), and what hangs on it moves with it.
+* **A floating group moves as one** (decided with Faraz on 2026-12-08): components joined to each other but not to
+  the grounded one hang on the group's root (the first of them in assembly.py) as on the grounded tree, and the root
+  floats. One of them moves through the joints between it and the root, then the root's pose: what its own joints
+  cannot reach moves the whole group (the root's tiers come after the joints').
 * **Parts follow the layout.** The solver (``refsolve.py``) moves a part before it turns it, and moves a reference only
   for what no part can take (the tiers of ``refsolve``).
 * **Direct and live.** Like a reference's ``near``, assembly.py keeps where a component starts (``at=``, ``rotate=``,
@@ -68,18 +72,18 @@ class Layout:
 
     def __init__(self, joints: dict[str, dict[str, Any]], tree: list[dict[str, Any]], placements: dict[str, Any],
                  floating: list[str], centres: dict[str, list[float]]):
+        """``floating``: the components whose own pose moves (a lone floating one, or a floating group's root)."""
         self.joints = joints
         self.tree = tree
         self.base = dict(placements)
         self.floating = [n for n in floating if n in placements]
         self.centres = centres
         self.parent_step = {s["child"]: s for s in tree}
+        self.groups = {s["parent"] for s in tree} & set(self.floating)  # the roots with components on them
 
     def movers(self, instance: str) -> list[str]:
-        """The unknowns that move ``instance``: its own pose when it floats, else the free joints between it and the
-        grounded component (none: it stays)."""
-        if instance in self.floating:
-            return [pose_name(instance)]
+        """The unknowns that move ``instance``: the free joints between it and the grounded component or its floating
+        root, then that root's pose (none: it stays)."""
         out, seen, cur = [], set(), instance
         while cur in self.parent_step and cur not in seen:
             seen.add(cur)
@@ -88,6 +92,8 @@ class Layout:
             if jd.get("dof") and jd["type"] in JOINT_KEYS:
                 out.append(joint_name(step["joint"]))
             cur = step["parent"]
+        if cur in self.floating:
+            out.append(pose_name(cur))
         return out
 
     def unknowns(self, names: set[str]):
@@ -97,8 +103,9 @@ class Layout:
         out = []
         for n in sorted(names):
             if n.startswith("@"):
-                out.append(Unknown(n, [0.0] * 6, _pose_values, tiers=[0, 0, 0, 1, 1, 1], label=words(n),
-                                   seeds=_pose_seeds))
+                # a group's root moves for what the joints on it cannot do, and turns after a lone part turns
+                tiers = [0.5] * 3 + [1.5] * 3 if n[1:] in self.groups else [0] * 3 + [1] * 3
+                out.append(Unknown(n, [0.0] * 6, _pose_values, tiers=tiers, label=words(n), seeds=_pose_seeds))
             elif n.startswith("~"):
                 jd = self.joints[n[1:]]
                 keys = JOINT_KEYS[jd["type"]]

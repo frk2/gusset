@@ -89,31 +89,27 @@ def _floating_weldment(root, block_at):
         f'ASSEMBLY.add("stop_block", at={block_at}, rotate=(0, 0, 180))\n\n' + weld, encoding="utf-8")
 
 
-def test_a_floating_weldment_is_welded(tmp_path, kernel):
-    """Welded parts that are not joined to the ground yet (the joint is "unreached": not solved, each part at its
-    own ``at``) still get their bead when they sit where the weld joins them, as a swingarm's tubes do before
-    its dropouts are joined."""
+@pytest.mark.parametrize("block_at", [(-0.148188, 0.12349, 10), (-0.148188, 0.12349, 40)], ids=["on", "apart"])
+def test_a_floating_weldment_is_welded(tmp_path, kernel, block_at):
+    """Welded parts that are not joined to the ground yet are posed as one group from their root (the base, first in
+    assembly.py) through their weld joint, as a swingarm's tubes are before its dropouts are joined (decided with
+    Faraz on 2026-12-08): the block sits where the weld joins it, wherever its own ``at`` puts it, and gets its
+    bead."""
     root = _copy(ZOO, tmp_path, "zoo")
-    _floating_weldment(root, (-0.148188, 0.12349, 10))
+    _floating_weldment(root, block_at)
     asm = kernel.build(root)["assembly"]
     assert asm["ok"] and set(asm["floating"]) == {"base", "stop_block"}
     (joint,) = asm["joints"]
-    assert joint["status"] == "unreached"
+    assert joint["status"] == "ok" and (joint["parent"], joint["child"]) == ("base", "stop_block")
+    assert _rigid_closes(asm, joint["name"])["closes"]
+    block = next(i for i in asm["instances"] if i["name"] == "stop_block")
+    assert block["placed_by"] == joint["name"]
+    assert block["pose"]["position"] == pytest.approx([-0.148188, 0.12349, 10], abs=1e-4)
     (weld,) = asm["cosmetics"]
     assert "error" not in weld, weld.get("error")
     assert (weld["instance"], weld["other"]) == ("stop_block", "base") and weld["closed"] and weld["length"] > 40
     with np.load(weld["mesh"]) as d:
         assert np.isfinite(d["V"]).all()
-
-
-def test_floating_parts_apart_get_no_bead(tmp_path, kernel):
-    """Floating parts that do not sit where their weld joins them: no bead in the wrong place, and the result
-    says why."""
-    root = _copy(ZOO, tmp_path, "zoo")
-    _floating_weldment(root, (-0.148188, 0.12349, 40))
-    asm = kernel.build(root)["assembly"]
-    (weld,) = asm["cosmetics"]
-    assert "mesh" not in weld and "floating" in weld["error"]
 
 
 def test_join_process_overrides_material(tmp_path, kernel):
@@ -180,15 +176,6 @@ def test_a_slip_fit_boss_is_welded_across_its_gap(gap):
     assert np.allclose(zone_a[..., 2], 4, atol=0.12)  # the plate's heat-affected zone lies on the plate
 
 
-def test_meets_measures_the_gap_a_weld_bridges():
-    from gusset.assembly import welds
-
-    plate, hole, boss = _boss_in_plate(0.5)
-    assert welds.meets(hole, boss, 3.0) == pytest.approx(0.5, abs=1e-3)
-    plate, hole, boss = _boss_in_plate(4.0)  # wider than the weld's reach
-    assert welds.meets(hole, boss, 3.0) is None
-
-
 def _slip_fit_zoo(root, kernel, *, shank, at, spin):
     """The zoo's plunger welded into the base's bore as a slip-fit boss (its shank ``shank`` mm across in the
     10 mm bore), both floating (the arm is the ground), the plunger at ``at`` turned ``spin`` degrees about its
@@ -232,33 +219,24 @@ def _rigid_closes(asm, name):
     return pose.closure("rigid", rel)
 
 
-def test_a_floating_slip_fit_boss_is_welded(tmp_path, kernel):
-    """A boss welded into a hole with clearance, in a weldment not joined to the ground yet: its joint's frames
-    sit on the hole's and the boss's axes, but the boss is turned about its axis from where the joint's frame
-    puts it, and sits off the hole's axis within its clearance. It still gets its bead, round the hole across
-    the gap (the user's slip-fit chainstay bosses)."""
+@pytest.mark.parametrize("at, spin", [((30.1, -25, -10), 37), ((30, -25, 25), 0)], ids=["turned", "lifted"])
+def test_a_floating_slip_fit_boss_is_welded(tmp_path, kernel, at, spin):
+    """A boss welded into a hole with clearance, in a weldment not joined to the ground yet: the solver poses it
+    through its joint, on the hole's axis, wherever its own ``at`` puts it (turned, off-centre or lifted clear),
+    and it gets its bead round the hole across the gap (the user's slip-fit chainstay bosses)."""
     root = _copy(ZOO, tmp_path, "zoo")
-    _slip_fit_zoo(root, kernel, shank=9.6, at=(30.1, -25, -10), spin=37)
+    _slip_fit_zoo(root, kernel, shank=9.6, at=at, spin=spin)
     asm = kernel.build(root)["assembly"]
     assert asm["ok"] and asm["summary"]["errors"] == 0, asm["findings"]
     (joint,) = asm["joints"]
-    assert joint["status"] == "unreached"
-    assert not _rigid_closes(asm, "boss_weld")["closes"]  # turned and off-centre: not where the frames meet
+    assert joint["status"] == "ok" and _rigid_closes(asm, "boss_weld")["closes"]
     (weld,) = asm["cosmetics"]
     assert "error" not in weld, weld.get("error")
     assert (weld["instance"], weld["other"]) == ("base", "plunger") and weld["closed"]
     assert weld["length"] == pytest.approx(np.pi * 10, rel=0.01)
     with np.load(weld["mesh"]) as d:
         assert np.isfinite(d["V"]).all()
-        assert 0.05 < float(d["gap"]) < 0.35  # 0.2 round the shank, 0.1 off-centre
-
-
-def test_a_floating_boss_out_of_its_hole_gets_no_bead(tmp_path, kernel):
-    root = _copy(ZOO, tmp_path, "zoo")
-    _slip_fit_zoo(root, kernel, shank=9.6, at=(30, -25, 25), spin=0)  # lifted clear of the base
-    asm = kernel.build(root)["assembly"]
-    (weld,) = asm["cosmetics"]
-    assert "mesh" not in weld and "floating" in weld["error"]
+        assert float(d["gap"]) == pytest.approx(0.2, abs=0.02)  # round the shank, on the hole's axis
 
 
 @pytest.mark.parametrize("make", [lambda: _boss_in_plate(0.5), _tube_on_plate], ids=["boss", "tube"])

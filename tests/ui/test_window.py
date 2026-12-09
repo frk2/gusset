@@ -158,9 +158,9 @@ def test_layout_a_regions(qtbot, demo_project, evidence_dir, fake_cli):
     assert [w.bottom_tabs.tabText(i).split(" ✓")[0] for i in range(4)] == [
         "Process / DFM", "Manufacturers", "Assembly checks", "Joints"]
     assert w.viewer.geometry().width() > 300 and w.process_panel.height() > 60
-    assert {d.windowTitle() for d in w.findChildren(QDockWidget)} == {"Model", "Agent", "Tasks", "Components"}
-    assert not w.agent_dock.visibleRegion().isEmpty()  # the agent panel shows; Tasks and Components are tabs beside it
-    assert set(w.tabifiedDockWidgets(w.agent_dock)) == {w.tasks_dock, w.components_dock}
+    assert {d.windowTitle() for d in w.findChildren(QDockWidget)} == {"Model", "Agent", "Tasks", "Components", "BOM"}
+    assert not w.agent_dock.visibleRegion().isEmpty()  # the agent panel shows; Tasks, Components, BOM are tabs beside it
+    assert set(w.tabifiedDockWidgets(w.agent_dock)) == {w.tasks_dock, w.components_dock, w.bom_dock}
     capture_window(w, w.viewer, evidence_dir / "ui-layout.png")
 
 

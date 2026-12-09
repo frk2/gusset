@@ -164,7 +164,8 @@ scripts/platform_backlog.py prints the Windows and macOS testing to do (docs/pla
                     agent's built-in skills (gusset:gusset-task), loaded with --plugin-dir
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes, studio lighting, quality tiers and the shadow ground in look.py), panels,
                     assembly panels (checks, joints, Mate), bridge panels (selection bar, variant cards), components
-                    panel (Ctrl+Shift+K), task report cards (task_report.py), Tasks tab (task_panel.py), diff
+                    panel (Ctrl+Shift+K), the BOM tab beside it (bom_panel.py: lines by maker and vendor, lead times,
+                    known prices and totals), task report cards (task_report.py), Tasks tab (task_panel.py), diff
                     mode for a part or a whole task and its numbered change list (diff_view.py), markup (markup.py), cosmetics the viewer draws
                     that are not parts, such as weld beads and threads (cosmetics.py; the view bar's Cosmetics toggle), datums,
                     dimensions and constraints (annotations.py; the view bar's Dimensions toggle), the Dimension tool
@@ -231,7 +232,7 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   talks only to the `Vendor` interface and applies the vendor's policy. McMaster-Carr is reached only
   through mcmaster-cli in `vendors/mcmaster.py`, with a session `vendors/mcmaster_session.py` opens in Qt WebEngine
   (Qt's own user agent, never a script in the page), and only when the user presses Enter (or Search, a family
-  chip, Drop in, Get STEP, a re-fetch) or the agent calls `catalog_search(catalog="mcmaster")`, `vendor_lookup` or
+  chip, Drop in, Get STEP, a re-fetch, the BOM tab's Get prices) or the agent calls `catalog_search(catalog="mcmaster")`, `vendor_lookup` or
   `vendor_fetch_cad`; no other code may reach McMaster, and it needs no account or credential (design.md,
   "McMaster-Carr rules", decided 2026-12-09: no in-app browser, no Product Information API, no request-rate
   limit). Tests and CI never contact mcmaster.com (the `mcmaster_standin` fixture: a stand-in client with made-up

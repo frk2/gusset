@@ -8,6 +8,7 @@ the kernel. A change that makes the file fail to run is rolled back and reported
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -1244,6 +1245,68 @@ class AssemblyToolsMixin:
         found = next((x for x in (asm.get("annotations") or {}).get(table, []) if x["name"] == name), None)
         return {"changed": [name], "code": [line], table[:-1]: _brief(found) if found else None,
                 "summary": asm.get("summary")}
+
+    def bom_view(self, assembly: dict[str, Any] | None = None,
+                 results: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+        """The BOM panel's groups (``bom.groups``) of the solved assembly (default: the project's last build), with the
+        prices Gusset already has: each made part's cached live quote at OSH Cut or RMFG, each vendor part's looked-up
+        price (``vendor_lookup``'s cache). Reads files only: nothing reaches a maker or a vendor."""
+        from ..makers import live
+        from ..makers import registry as makers
+        from ..vendors import registry as vendors
+
+        asm = self.assembly if assembly is None else assembly
+        results = self.results if results is None else results
+        if not asm or not asm.get("ok"):
+            return {**bom.groups([]), "error": (asm or {}).get("error") if asm else None}
+        hardware = {n: hw for n, r in results.items() if (hw := (r.get("process_info") or {}).get("hardware"))}
+        sizes = {n: ((r.get("metrics") or {}).get("bbox") or {}).get("size") for n, r in results.items()
+                 if (r.get("provenance") or {}).get("kind") == "mock"}
+        table = bom.rows(asm, hardware, sizes)
+        prices: dict[str, dict[str, Any]] = {}
+        leads: dict[str, str] = {}
+        for r in table:
+            if r["kind"] == "made":
+                m = makers.get(r["maker_id"])
+                if m is None:
+                    continue
+                leads.setdefault(r["supplier"], m.lead_time)
+                cached = live.read_cached(self.root, m.id, r["name"]) if m.quote == "live" else None
+                if not cached or not cached.get("price"):
+                    continue
+                try:
+                    prov = (results.get(r["name"]) or {}).get("provenance") or {}
+                    stale = cached.get("hash") != self._live_spec(r["name"], m, prov, 1)["hash"]
+                except Exception:  # noqa: BLE001 - the part's file is gone: its quote is old
+                    stale = True
+                got = bom.live_price(int(r["qty"]), cached, stale)
+                if got:
+                    prices[r["name"]] = got
+            elif r.get("buy_pn"):
+                v = vendors.get(r["buy_vendor"])
+                if v is None:
+                    continue
+                try:
+                    data = json.loads(self._vendor_cache(v, v.normalize(r["buy_pn"])).read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                got = bom.vendor_price(int(r["qty"]), {**data, "vendor_name": v.name})
+                if got:
+                    prices[r["name"]] = got
+        return bom.groups(table, prices, leads)
+
+    def bom_fetch_prices(self) -> dict[str, Any]:
+        """The user's Get prices in the BOM panel: look up each bought part that has a vendor part number (McMaster:
+        mcmaster-cli), which keeps its price in this project's vendor cache for ``bom_view``. Never an agent tool."""
+        view = self.bom_view()
+        wanted = sorted({(r["buy_vendor"], r["buy_pn"]) for g in view["groups"] for r in g["rows"] if r.get("buy_pn")})
+        errors = []
+        for vendor, pn in wanted:
+            try:
+                self.vendor_lookup(vendor, pn, price=True, by_agent=False)
+            except Exception as exc:  # noqa: BLE001 - one part's failure is reported, the rest go on
+                errors.append(f"{pn}: {exc}")
+        return {"looked_up": len(wanted) - len(errors), "errors": errors}
 
     def export_bom(self, kind: str = "all") -> dict[str, Any]:
         """Write the bill of materials (exports/bom.csv and bom.md) from the assembly's instances."""

@@ -33,6 +33,7 @@ BUSY_GEAR = ("test_busy_gear_ui.py",)
 PART_DRAG = ("test_part_drag_ui.py",)
 TREE_DOF = ("test_tree_dof_ui.py", "test_checks_dof_ui.py")  # the tree, the Checks panel and status bar
 SKILLS = ("test_skills_ui.py",)
+BOM = ("test_bom_ui.py",)  # the BOM tab beside Components
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -56,6 +57,7 @@ SOURCE_AREAS = (
     (BRIDGE + MOCK + ASSEMBLY + ANNOTATIONS, ("app/bridge_panels.py",)),  # the selection bar: pairs too
     (BRIDGE, ("bridge/", "data/bridge.toml", "data/mechanics.toml")),
     (CATALOG + PART_IMPORT + VENDOR, ("app/components_panel.py",)),
+    (BOM, ("app/bom_panel.py", "assembly/bom.py", "assembly/tools.py")),
     (CATALOG + THREADS + TREE_DOF, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),

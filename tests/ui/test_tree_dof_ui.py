@@ -78,6 +78,7 @@ def test_every_held_component_shows_its_dof(qtbot, tmp_path, evidence_dir, kerne
         text = w.tree.instance_text(name)
         assert all(c.lower() in text.lower() for c in colours), (name, text)
     assert "floating" not in "".join(w.tree.instance_text(n) for n in ("arm", "lever", "block", "seated"))
+    qtbot.waitUntil(lambda: not w.tree._unattached, timeout=10000)  # every row's label in, for the picture
     _grab(w.tree_dock, out / "1-tree-wide.png")
 
     # narrow: the mark has the second line to itself, or its DOF the third too; the source and maker follow
@@ -85,15 +86,20 @@ def test_every_held_component_shows_its_dof(qtbot, tmp_path, evidence_dir, kerne
     qtbot.waitUntil(lambda: "1 DOF" in w.tree.instance_text("arm").split("<br>")[1]
                     and "7 DOF" not in w.tree.instance_text("wheel").split("<br>")[0], timeout=10000)
     assert "constrained" in w.tree.instance_text("block").split("<br>")[1]
+    # the rows made again while the panel is narrow (a rebuild): each fits as its label goes in, with the tree's font
+    w.tree.set_model(list(w.items.values()), w.assembly)
+    qtbot.waitUntil(lambda: not w.tree._unattached and "7 DOF" not in w.tree.instance_text("wheel").split("<br>")[0],
+                    timeout=10000)
+    qtbot.wait(200)
     for name in ("arm", "lever", "block", "wheel"):  # the line with the DOF fits the name's column whole
-        row, label = w.tree.instance_rows[name], w.tree.instance_labels[name]
+        label = w.tree.instance_labels[name]
         lines = label.text().split("<br>")
         line = next(ln for ln in lines if "DOF" in ln)
         doc = QTextDocument()
         doc.setDefaultFont(label.font())
         doc.setDocumentMargin(0)
         doc.setHtml(line)
-        room = w.tree.visualRect(w.tree.indexFromItem(row, 0)).width()
+        room = label.contentsRect().width()  # what the label really has, after any scroll bar
         assert doc.idealWidth() <= room, (name, doc.idealWidth(), room)
         assert lines[-1].count("JLCCNC") or lines[-1].count("Homegrown"), lines  # the source line is last
     _grab(w.tree_dock, out / "3-tree-narrowest-dof-below.png")

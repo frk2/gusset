@@ -375,8 +375,8 @@ class ModelTree(QTreeWidget):
         self.labels: dict[str, QLabel] = {}
         self.instance_rows: dict[str, QTreeWidgetItem] = {}
         self.instance_labels: dict[str, QLabel] = {}
-        # an instance row with a mark (floating, its DOF): its first line, then its text on two lines as made and with
-        # the mark moved to the start of the second line, for a panel too narrow to show it after the name (``_fit``)
+        # an instance row with a mark (what holds it, its DOF): its layouts, the mark after the name, on its own line,
+        # its DOF on the next, for a name's column too narrow for the one before (``_fit``)
         self.instance_fit: dict[str, list[tuple[str, str]]] = {}  # the row's layouts, widest first: (probe, text)
         self.joint_rows: dict[str, QTreeWidgetItem] = {}
         self.joint_labels: dict[str, QLabel] = {}
@@ -445,10 +445,10 @@ class ModelTree(QTreeWidget):
         deadline = time.monotonic() + ATTACH_SLICE
         while self._unattached and time.monotonic() < deadline:
             row, label = self._unattached.pop(0)
+            self.setItemWidget(row, 0, label)
             name = row.data(0, Qt.ItemDataRole.UserRole)
             if row.data(0, Qt.ItemDataRole.UserRole + 1) == "instance" and name in self.instance_fit:
                 self._fit_row(name, row, label)  # its lines final as it goes in: no row grows a moment later
-            self.setItemWidget(row, 0, label)
             row.setSizeHint(0, label.sizeHint())
         if self._unattached:
             next_turn(self._attach_labels)
@@ -475,6 +475,7 @@ class ModelTree(QTreeWidget):
         room = self.visualRect(self.indexFromItem(row, 0)).width()  # the name's column, not the eye's
         if room <= 0:
             return False
+        label.ensurePolished()  # the tree's style sheet's font, not the default one, even before it is shown
         m = label.contentsMargins()
         room -= m.left() + m.right() + 2 * label.margin() + 2
         doc = QTextDocument()

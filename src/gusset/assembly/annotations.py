@@ -644,6 +644,8 @@ def measure_dimension(dim: Dimension, sources, asm, placements, tol: dict[str, f
     out: dict[str, Any] = {"name": dim.name, "kind": dim.kind, "line": dim.line,
                            "refs": [r.label() if isinstance(r, Ref) else str(r) for r in dim.refs],
                            "unit": "deg" if dim.kind == "angle" else "mm"}
+    # what it measures, as references: a component's tree row lights the dimensions with an end on it
+    out["targets"] = [r.to_dict() for r in dim.refs if isinstance(r, Ref)]
     if dim.value is not None:
         out["target"] = dim.value
         out["tol"] = dim.tol if dim.tol is not None else tol["angle" if dim.kind == "angle" else "distance"]

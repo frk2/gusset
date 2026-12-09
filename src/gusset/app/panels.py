@@ -24,7 +24,20 @@ from PySide6.QtWidgets import (
 from ..assembly.references import on_label
 from .scene import TAG_COLORS, tag_group
 from .showme import PILL_ROW, SHOW_ME_COLUMN, add_show_me
-from .theme import ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TINT, BORDER_SOFT, DISABLED, ERROR, MUTE, OK, WARN
+from .theme import (
+    ACCENT,
+    ACCENT_HOVER,
+    ACCENT_SOFT,
+    ACCENT_TINT,
+    BORDER_SOFT,
+    DISABLED,
+    ERROR,
+    MUTE,
+    OK,
+    RELATED,
+    RELATED_TINT,
+    WARN,
+)
 from .turns import next_turn
 
 ERROR_COLOR = ERROR
@@ -339,6 +352,8 @@ class ModelTree(QTreeWidget):
         # each row's eye: "shown", "hidden" (its own eye) or "off" (shown, but its view-bar pill or kind is off), and
         # "hidden off"; set by the window (``set_eye``) after every model
         self.eyes: dict[str, str] = {}
+        # the rows (their keys) of what relates to the selected component: light blue (``set_related``)
+        self.related: set[str] = set()
         self.itemSelectionChanged.connect(self._on_selection)
 
     def _roots(self) -> tuple[QTreeWidgetItem, ...]:
@@ -360,6 +375,9 @@ class ModelTree(QTreeWidget):
         elif self.selectionModel().isSelected(index):
             painter.fillRect(rect, QColor(ACCENT_SOFT))
             painter.fillRect(rect.x(), rect.y(), 3, rect.height(), QColor(ACCENT))
+        elif self.related and index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole) in self.related:
+            painter.fillRect(rect, QColor(RELATED_TINT))
+            painter.fillRect(rect.x(), rect.y(), 3, rect.height(), QColor(RELATED))
         elif option.state & state.State_MouseOver:
             painter.fillRect(rect, QColor(ACCENT_TINT))
         super().drawRow(painter, option, index)
@@ -672,6 +690,20 @@ class ModelTree(QTreeWidget):
             self.scrollToItem(row)
             self.viewport().update()
 
+    def set_related(self, keys: list[str]) -> None:
+        """Tint the rows of what relates to the selected component (``annotations.related_keys``; none: the empty
+        list) light blue, with a light blue bar: decided with Faraz on 2026-12-08 (Scratchpad mockup "Related items
+        for a clicked component", Q2 A in light blue)."""
+        rows = {row.data(0, Qt.ItemDataRole.UserRole) for row in map(self.dims_row, keys) if row is not None}
+        if rows != self.related:
+            self.related = rows
+            self.viewport().update()
+
+    def related_rows(self) -> list[str]:
+        """The keys of the rows tinted as related, in the tree's order (for tests)."""
+        return [root.child(i).data(0, Qt.ItemDataRole.UserRole) for root in self._annotation_roots()
+                for i in range(root.childCount()) if root.child(i).data(0, Qt.ItemDataRole.UserRole) in self.related]
+
     def dims_row(self, key: str) -> QTreeWidgetItem | None:
         """The row of a datum, reference, dimension or constraint (its key), in its section; a line of a chain and a
         line's end: the chain's, the line's."""
@@ -817,7 +849,10 @@ class ModelTree(QTreeWidget):
         self.blockSignals(False)
 
     def _on_selection(self) -> None:
-        row = self.currentItem()
+        # the selected row, not the current one: a click selects its row before it makes it current, so after a click
+        # on a section's heading (or the tree taking the focus) the current row is still the one before
+        picked = self.selectedItems()
+        row = picked[0] if picked else None
         name = row.data(0, Qt.ItemDataRole.UserRole) if row else None
         kind = row.data(0, Qt.ItemDataRole.UserRole + 1) if row else None
         if not name:

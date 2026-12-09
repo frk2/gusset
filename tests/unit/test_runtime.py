@@ -158,6 +158,26 @@ def test_bundle_check_allows_gussets_own_task_skill_only_at_its_bundled_path(tmp
     assert [finding["file"] for finding in report["findings"]] == [lookalike.relative_to(internal).as_posix()]
 
 
+def test_bundle_check_allows_mcmaster_cli_in_the_license_inventory_only_by_name(tmp_path):
+    from check_bundle import check
+
+    app = tmp_path / "gusset"
+    inventory = app / "_internal" / "licenses" / "inventory.json"
+    inventory.parent.mkdir(parents=True)
+    entry = {"name": "mcmaster", "version": "0.1.0", "license": "MIT", "files": ["LICENSE"]}
+    inventory.write_text(json.dumps([{"name": "mcp", "version": "2.3.0", "license": "MIT", "files": []}, entry],
+                                    indent=1), encoding="utf-8")
+    report = check(app)
+    assert report["ok"], report["findings"]
+
+    entry["files"].append("mcmaster_catalog.csv")
+    inventory.write_text(json.dumps([entry], indent=1), encoding="utf-8")
+    report = check(app)
+    assert not report["ok"]
+    assert [(f["file"], f["text"]) for f in report["findings"]] == [("licenses/inventory.json",
+                                                                    '"mcmaster_catalog.csv"')]
+
+
 def test_bundle_check_flags_mcmaster_content(tmp_path):
     from check_bundle import check
 

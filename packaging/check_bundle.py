@@ -45,6 +45,8 @@ ALLOWED_DATA = {
     # the examples' bought components: the McMaster search term Gusset wrote for ordering
     "component.toml": re.compile(r"order_as\s*=", re.I),
     "licenses/licenses.md": re.compile(r".*"),
+    # the license inventory (packaging/licenses.py) lists mcmaster-cli by its package name, ALLOWED_PACKAGE
+    "licenses/inventory.json": re.compile(r'^\s*"name":\s*"mcmaster",?\s*$'),
 }
 ALLOWED_MODULE_PREFIX = "gusset."
 # mcmaster-cli (the ``mcmaster`` package): McMaster-Carr's client Gusset searches and downloads with; it names McMaster

@@ -68,6 +68,7 @@ from .diff_view import STYLE as DIFF_STYLE
 from .diff_view import DiffBar, DiffList
 from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree
+from .part_drag import PartDrag
 from .scene import flat_variant, loose_names
 from .settings import SETTING_QUICK, SETTING_READY, app_settings
 from .task_panel import TasksPanel, task_parts
@@ -503,6 +504,11 @@ class MainWindow(QMainWindow):
         self.viewer.draftEntered.connect(self.add_draft)
         self.viewer.draftMenuRequested.connect(self.draft_menu)
         self.viewer.dimensionMoved.connect(self.move_dimension)
+        self.part_drag = PartDrag(self)  # Ctrl-drag a component through its degrees of freedom
+        self.viewer.componentDragStarted.connect(self.part_drag.start)
+        self.viewer.componentDragged.connect(self.part_drag.move)
+        self.viewer.componentDropped.connect(self.part_drag.drop)
+        self.viewer.componentDragCancelled.connect(self.part_drag.cancel)
         self.viewer.dimensionEditRequested.connect(self.start_value_edit)
         self.viewer.dimensionValueEntered.connect(self._value_entered)
         self.tree.annotationMenuRequested.connect(self.annotation_menu)

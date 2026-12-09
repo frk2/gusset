@@ -889,6 +889,53 @@ class AssemblyToolsMixin:
             line = src.find(self._source_text(), name)
             return self._annotation_result(name, self._source_text()[line.start:line.end] if line else "", "dimensions")
 
+    # ------------------------------------------------------------ Ctrl-drag
+    def drag_start(self, instance: str, grab: list[float]) -> dict[str, Any]:
+        """The user's Ctrl-press on ``instance`` at ``grab`` (a world point on it): a drag through its degrees of
+        freedom starts in the kernel (``assembly/drag.py``). Its DOF left, or an error when it cannot move."""
+        from ..kernel.client import KernelError
+
+        try:
+            return self.kernel.drag_start(self.root, instance, grab)
+        except KernelError as exc:
+            raise self._error(str(exc).removeprefix("DragError: ")) from exc
+
+    def drag_move(self, origin: list[float], direction: list[float]) -> dict[str, Any]:
+        """The cursor's line of sight during a drag: the components the pull moved and where (placement lists)."""
+        from ..kernel.client import KernelError
+
+        try:
+            return self.kernel.drag_move(origin, direction)
+        except KernelError as exc:
+            raise self._error(str(exc).removeprefix("DragError: ")) from exc
+
+    def drag_end(self, keep: bool = True) -> dict[str, Any]:
+        """The drag's release: with ``keep``, where it left the components is written into assembly.py (each floating
+        root's ``at`` and ``rotate``, each joint's values) as one undoable step, without the agent (decided with Faraz
+        on 2026-12-08, Q3 B of "Component DOF and Ctrl-drag"). Returns what changed."""
+        from ..kernel.client import KernelError
+
+        try:
+            out = self.kernel.drag_end()
+        except KernelError as exc:
+            raise self._error(str(exc)) from exc
+        if not keep or not (out.get("poses") or out.get("joints")):
+            return {**out, "written": False}
+        with self._lock:
+            text = self._source_text()
+            for name, p in out["poses"].items():
+                at = [round(float(v), 3) + 0.0 for v in p["at"]]
+                rotate = [round(float(v), 3) + 0.0 for v in p["rotate"]]
+                text = src.set_kwargs(text, name, {"at": src.vec(at) if any(at) else None,
+                                                   "rotate": src.vec(rotate) if any(rotate) else None})
+            for name, values in out["joints"].items():
+                stmt = src.find(text, name)
+                if stmt is None or stmt.kind != "joint":
+                    continue
+                text = src.set_kwargs(text, name, src.joint_kwargs(stmt.method, values=values))
+            self._write(text, f"drag {out.get('instance', 'component')}")
+        return {**out, "written": True}
+
     def rename_annotation(self, name: str, new_name: str) -> dict[str, Any]:
         """Rename a dimension, constraint or reference point, axis or plane in assembly.py (a reference's dimensions
         and constraints follow it)."""

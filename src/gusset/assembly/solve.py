@@ -392,17 +392,9 @@ def _solve_layout(asm: Assembly, sources: dict[str, _Src], joints: dict[str, dic
     ``annotations.solve_references``, with each floating root's ``centres`` (what it turns about). ``floating``: the
     floating components whose own pose moves (a lone one, or the root of a group joined to each other)."""
     from .annotations import solve_references, tolerances
+    from .drag import centres as centres_of
 
-    centres: dict[str, list[float]] = {}
-    for n in floating:
-        shape = sources[asm.instances[n].source].shape
-        if shape is not None:
-            box = _bbox(_located(shape, placements[n]))
-            if not box.IsVoid():
-                lo, hi = box.CornerMin(), box.CornerMax()
-                centres[n] = [(lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, (lo.Z() + hi.Z()) / 2]
-                continue
-        centres[n] = pose.trsf_frame(placements[n])["origin"]
+    centres = centres_of(asm, sources, placements, floating)
     lay = layout.Layout(joints, tree, placements, floating, centres)
     out = solve_references(asm, sources, placements, tolerances(), lay)
     out["centres"] = centres
@@ -626,6 +618,10 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                                          f"({', '.join(jd['held_by'])}) put {key} at {v:g}{unit}, outside its limits "
                                          f"({lo:g}..{hi:g}{unit})", joint=jname, measured=v, limit=[lo, hi],
                                          unit=unit))
+
+    # what a Ctrl-drag starts from (drag.py): the components where the layout put them, and how each can move
+    asm.drag_state = {"sources": sources, "tree": tree, "placements": dict(placements), "floating": group_roots,
+                      "joints": {n: {**jd, "values": dict(jd["values"])} for n, jd in joints.items()}}
 
     # loop-closing joints: is the pose the tree gives consistent with them?
     for name in loops:

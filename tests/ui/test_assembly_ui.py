@@ -6,13 +6,13 @@ import shutil
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 
 from gusset import topology
 from gusset.app.capture import capture_window
 from gusset.geometry import indexed_map
 from tests.conftest import REPO, read_log
-from tests.ui.helpers import approve_task, click_point, open_window, wait_agents
+from tests.ui.helpers import Resizes, approve_task, click_point, open_window, wait_agents
 
 pytestmark = pytest.mark.gl
 
@@ -211,6 +211,52 @@ def test_animate_sweeps_a_joint(qtbot, tmp_path, fake_cli, evidence_dir):
     assert _pos(w, "slider") == start  # back where assembly.py has it
 
 
+@pytest.mark.pr_ui
+def test_the_mate_card_drops_down_without_resizing_the_viewport(qtbot, demo_project, fake_cli, evidence_dir,
+                                                                 monkeypatch):
+    """Faces on two components offer a Mate on the selection bar's chip ("Mate: Revolute ▾"); a click drops its card
+    down over the model, a popup (decided with Faraz on 2026-12-09, "Mate bar: options" A). The Mate bar was a row
+    under the selection row: the viewport shrank 46 px at such a pick and grew back at its clearing, drawing the
+    model each time (about 0.8 s on llvmpipe). Two round faces also make a pair the bar offers constraints for: its
+    buttons and the chip fit the row (the chip says "Mate ▾" when short of room)."""
+    w = open_window(qtbot, demo_project)
+    agent_ready(qtbot, w)
+    qtbot.wait(300)  # the open's own layout settles
+    size = w.viewer.size()
+    resizes = Resizes()
+    w.viewer.installEventFilter(resizes)
+    sent = []
+    monkeypatch.setattr(w, "send_shortcut", lambda *a, **k: sent.append(a) or True)
+    chip = w.selection_bar.mate_chip
+    window = w.size()
+    w.controller.set_selection([_face_ref(w, "shaft", 4), _face_ref(w, "knob", 28)])
+    assert chip.isVisible() and chip.text() == "Mate: Revolute ▾" and not w.mate_bar.isVisible()
+    qtbot.wait(300)  # the layout's posted requests run
+    # the pair's buttons and the chip fit the row: the window does not widen (its docks gave way, and the viewport
+    # resized), the bar squeezes its own text
+    assert w.size() == window and resizes.count == 0 and w.viewer.size() == size
+    bar = w.selection_bar
+    assert bar.width() <= w.selection_row.width() and all(b.width() >= b.sizeHint().width()
+                                                         for b in bar.pair_buttons.values())
+    qtbot.mouseClick(chip, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(w.mate_bar.isVisible, timeout=3000)
+    card = w.mate_bar.geometry()
+    under = chip.mapToGlobal(QPoint(chip.width(), chip.height()))
+    assert card.top() >= under.y() and abs(card.right() + 1 - under.x()) <= 1  # under the chip, right-aligned
+    capture_window(w, w.viewer, evidence_dir / "ui-mate-card.png")
+    qtbot.keyClick(w.mate_bar, Qt.Key.Key_Escape)  # Esc closes the card; the chip stays with the picks
+    assert not w.mate_bar.isVisible() and chip.isVisible()
+    chip.click()
+    w.mate_bar.choose("rigid")
+    assert chip.text() == "Mate: Rigid ▾"  # the chip says the joint the card will add
+    w.mate_bar.button.click()
+    assert len(sent) == 1 and sent[0][1] == "add_joint" and sent[0][2]["type"] == "rigid"
+    assert not w.mate_bar.isVisible() and not chip.isVisible() and w.viewer.selection() == []
+    qtbot.wait(300)  # the layout's posted requests run
+    assert resizes.count == 0 and w.viewer.size() == size
+    w.viewer.removeEventFilter(resizes)
+
+
 def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     text = (demo_project / "assembly.py").read_text(encoding="utf-8")
     start = text.index('ASSEMBLY.rigid("knob_on_shaft"')
@@ -224,19 +270,23 @@ def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     assert "floating" in w.tree.instance_text("knob")
     # selecting two faces on one component offers no mate
     click_point(w, "base_plate", (25, 0, 8))
-    assert not w.mate_bar.isVisible()
-    # two flat faces on two components: rigid is suggested
+    chip = w.selection_bar.mate_chip
+    assert not w.mate_bar.offered and not chip.isVisible()
+    # two flat faces on two components: rigid is suggested, on the selection bar's Mate chip
     click_point(w, "bracket", (12, 0, 1.6), toggle=True)
-    assert w.mate_bar.isVisible() and w.mate_bar.suggested == "rigid"
-    w.mate_bar.dismiss()
+    assert w.mate_bar.offered and w.mate_bar.suggested == "rigid"
+    assert chip.isVisible() and chip.text() == "Mate: Rigid ▾" and not w.mate_bar.isVisible()
     # the shaft's 8 mm end and the knob's bore: round faces, revolute suggested; the user picks rigid
     w.controller.set_selection([_face_ref(w, "shaft", 4), _face_ref(w, "knob", 28)])
-    assert w.mate_bar.isVisible() and w.mate_bar.suggested == "revolute"
+    assert w.mate_bar.offered and w.mate_bar.suggested == "revolute" and chip.text() == "Mate: Revolute ▾"
+    chip.click()  # the Mate card drops down under the chip
+    assert w.mate_bar.isVisible()
     assert "shaft · face 4 (cylinder)" in w.mate_bar.text() and "knob · face 28 (cylinder)" in w.mate_bar.text()
     assert not w.mate_bar.held.isVisibleTo(w.mate_bar)  # a revolute joint moves: no join
     capture_window(w, w.viewer, evidence_dir / "ui-mate-bar.png")
     w.mate_bar.choose("rigid")
-    # rigid: the bar asks how the two are held (two made parts: fastened is offered first); no edge is
+    assert chip.text() == "Mate: Rigid ▾"  # the chip follows the card's joint type
+    # rigid: the card asks how the two are held (two made parts: fastened is offered first); no edge is
     # selected, so it cannot be welded
     assert w.mate_bar.held.isVisibleTo(w.mate_bar) and w.mate_bar.held.currentData() == "fastened"
     welded = w.mate_bar.held.findData("welded")
@@ -246,11 +296,12 @@ def test_mate_flow_adds_a_joint(qtbot, demo_project, fake_cli, evidence_dir):
     capture_window(w, w.viewer, evidence_dir / "ui-mate-held-by.png")
     # Mate is a shortcut: the agent adds the joint in a task; the project changes when it is approved
     w.mate_bar.button.click()
+    assert not w.mate_bar.isVisible() and not chip.isVisible()  # the picks go with the Mate
     qtbot.waitUntil(lambda: w.agents_idle() and w.controller.tasks.open_id is not None, timeout=120000)
     sc = shortcut_of(fake_cli)
     assert sc["shortcut"] == "mate" and sc["tool"] == "add_joint" and sc["args"]["type"] == "rigid"
     assert {sc["args"]["a"]["component"], sc["args"]["b"]["component"]} == {"shaft", "knob"}
-    assert sc["args"]["join"] == {"kind": "clamped", "clamps": []}  # the Mate bar's "Held by" goes with it
+    assert sc["args"]["join"] == {"kind": "clamped", "clamps": []}  # the Mate card's "Held by" goes with it
     assert "<gusset-selection>" in read_log(fake_cli)[-1]["prompt"]
     assert "knob_rigid" not in (demo_project / "assembly.py").read_text(encoding="utf-8")
     assert "Mate: rigid joint" in w.agent.transcript_text("*")

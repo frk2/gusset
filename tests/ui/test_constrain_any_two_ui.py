@@ -127,14 +127,18 @@ def _any(sub, trsf):
     return True
 
 
-def _bar(w, offered):
+def _bar(w, offered, mate=None):
+    """The pair's bar offers ``offered``; ``mate``: the Mate chip's joint, for faces or edges of two components."""
     bar = w.selection_bar
     assert bar.isVisible() and bar.pair is not None and bar.pair["offer"] is not None, bar.text()
     shown = [k for k, btn in bar.pair_buttons.items() if btn.isVisible()]
     assert shown == offered, bar.text()
-    # Q4 B: only the pair's constraints and dimensions
-    for b in (bar.bridge, bar.mate, bar.mock, bar.ask):
+    # Q4 B: only the pair's constraints and dimensions, and for two components' faces or edges the Mate chip
+    for b in (bar.bridge, bar.mock, bar.ask):
         assert not b.isVisible()
+    assert bar.mate_chip.isVisible() == (mate is not None), bar.text()
+    if mate:
+        assert bar.mate_chip.text() == f"Mate: {mate} ▾"
     assert w.selection_row.isVisible()
     # under the view bar's pills, in the viewport's column
     assert w.selection_row.mapTo(w, w.selection_row.rect().topLeft()).y() >= w.view_bar.mapTo(
@@ -196,7 +200,7 @@ def test_any_two_entities_offer_their_constraints(qtbot, tmp_path, evidence_dir,
     assert w.selection_bar.bridge.isVisible()  # one face: the usual bar
     _click_sub(w, qtbot, "bracket", "face", _plane((1, 0, 0)))  # Q3 A: a plain click adds it as the second
     assert [(r["component"], r["topology"]) for r in core.selection()] == [("base_plate", "face"), ("bracket", "face")]
-    bar = _bar(w, ["parallel", "perpendicular", "coincident", "symmetric", "angle"])
+    bar = _bar(w, ["parallel", "perpendicular", "coincident", "symmetric", "angle"], mate="Rigid")
     offer = {c["kind"]: c for c in bar.pair["offer"]["constraints"]}
     assert offer["perpendicular"]["holds"] and not offer["perpendicular"].get("agent")
     assert offer["parallel"]["agent"] and "↗" in bar.pair_buttons["parallel"].text()

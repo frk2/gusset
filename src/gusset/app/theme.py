@@ -35,7 +35,7 @@ class Theme:
     accent_hover: str  # the primary action under the mouse or pressed
     on_accent: str  # text on the accent
     accent_soft: str  # selected rows
-    accent_tint: str  # chips, the Mate bar, a selected card
+    accent_tint: str  # chips, the Mate card, a selected card
     brand: str  # the GUSSET word in the tool bar
     show: str  # Show me: its pill, the faces and edges it points at, in every theme family (never the accent)
     show_hover: str

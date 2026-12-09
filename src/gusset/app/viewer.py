@@ -50,7 +50,7 @@ from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
 from OCP.TCollection import TCollection_AsciiString
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
 from OCP.V3d import V3d_TypeOfOrientation, V3d_View, V3d_Viewer
-from PySide6.QtCore import QCoreApplication, QEasingCurve, QPoint, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QCoreApplication, QEasingCurve, QEvent, QPoint, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QMouseEvent, QOpenGLContext, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
@@ -2479,9 +2479,11 @@ class ViewerCore:
         return out
 
 
-# ms a resize's or a paint event's frame waits, so the resize, Qt's paint event and the window system's expose of the
-# resized window (a few ms later on X11) draw one frame between them, not three
+# ms a paint event's frame waits, so the paint events that come together draw one frame between them
 REDRAW_AFTER = 10
+# ms at most a resize's frame waits for the window system's expose of the resized window (10 ms later on X11, at times
+# over 100 ms while the app is busy): the resize, Qt's paint event and the expose draw one frame between them, not three
+EXPOSE_WAIT = 150
 START_AFTER = 500  # ms after the viewport shows that its view starts if no paint started it first
 
 
@@ -2527,7 +2529,11 @@ class OCCViewerWidget(QWidget):
         self.core: ViewerCore | None = None
         self._started = False  # the core showed its pending scene and the widget emitted ready
         self._start_queued = False  # a step of starting the view waits for its turn (_start_core)
-        self._redraw_queued = False  # a resize's or a paint event's frame waits for its turn (_queue_redraw)
+        # a resize's or a paint event's frame waits for its turn (_queue_redraw); a resize's, for the window's expose
+        self._redraw_timer = QTimer(self, singleShot=True)
+        self._redraw_timer.timeout.connect(self._queued_redraw)
+        self._expose_wait = False
+        self._resized = False  # the view sizes itself to the window again at the resize's frame (_queued_redraw)
         self._pending: dict[str, Any] | None = None  # the scene to show once the view exists (set_scene's arguments)
         self._marking = False  # a pen line is being drawn (Mark up)
         self._press: QPoint | None = None
@@ -2548,8 +2554,10 @@ class OCCViewerWidget(QWidget):
         return self.core is not None and self._started
 
     def redraw_overlay(self) -> None:
-        """Draw the immediate layers again (the busy gears, app/busy_gear.py) over the last frame of the model."""
-        if self.view_started and not self.core.closed:
+        """Draw the immediate layers again (the busy gears, app/busy_gear.py) over the last frame of the model. Not while
+        a resize's frame waits (``_queue_redraw``): the view has no frame at its new size yet to draw them over (its
+        blit failed, GL_INVALID_OPERATION), and that frame draws them."""
+        if self.view_started and not self.core.closed and not self._resized:
             self.core.view.RedrawImmediate()
 
     def ensure_core(self) -> ViewerCore:
@@ -2569,6 +2577,7 @@ class OCCViewerWidget(QWidget):
                                show=not self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen))
         self.core.defer_selection = next_turn  # a scene's bodies show first, their selection a turn later
         self._started = False
+        self.windowHandle().installEventFilter(self)  # its expose after a resize (_queue_redraw)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -2624,19 +2633,33 @@ class OCCViewerWidget(QWidget):
         if self.core is not None:
             self.core.view.MustBeResized()
             if self._started:
-                self._queue_redraw()
+                self._expose_wait = self._resized = True
+                self._redraw_timer.start(EXPOSE_WAIT)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - the native window's expose
+        if self._expose_wait and event.type() == QEvent.Type.Expose and obj is self.windowHandle():
+            self._expose_wait = False
+            self._redraw_timer.start(0)  # its paint event comes at once, and draws nothing more
+        return False
 
     def _queue_redraw(self) -> None:
-        """Draw the model once, ``REDRAW_AFTER`` from now: a resize brought its own redraw and two paint events (Qt's,
-        and the window system's expose a few ms later), each a full frame (about 250 ms at 1600 x 1000 on llvmpipe), so
-        a bar shown above the viewport drew the model three times."""
-        if not self._redraw_queued:
-            self._redraw_queued = True
-            QTimer.singleShot(REDRAW_AFTER, self._queued_redraw)
+        """Draw the model once, ``REDRAW_AFTER`` from now (a resize's frame: at the window's expose, ``EXPOSE_WAIT`` at
+        most). A resize brought its own redraw and two paint events (Qt's, and the window system's expose a few ms
+        later), each a full frame (about 250 ms at 1600 x 1000 on llvmpipe), so a bar shown above the viewport drew the
+        model three times."""
+        if not self._redraw_timer.isActive():
+            self._redraw_timer.start(REDRAW_AFTER)
 
     def _queued_redraw(self) -> None:
-        self._redraw_queued = False
-        if self.view_started and not self.core.closed:
+        self._expose_wait = False
+        # not after its window closed or hid (its next paint event draws, sized as it is then)
+        if self.view_started and not self.core.closed and self.isVisible():
+            resized, self._resized = self._resized, False
+            if resized:
+                # OCCT reads the window's size from the X server on a connection of its own: at the resize, before Qt
+                # flushed its request, it could read the old size; its multisampled frame then did not fit the
+                # resized window ("FBO blitting has failed", GL_INVALID_OPERATION). By the expose, it has the new one.
+                self.core.view.MustBeResized()
             self.core.redraw()
 
     # ----------------------------------------------------------------- camera

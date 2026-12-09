@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import QPushButton
 
 from gusset.app.window import MainWindow
@@ -18,6 +19,18 @@ def open_window(qtbot, project, wait_ms: int = 60000, count: int = 7) -> MainWin
     # the model shows before the interference pairs are all checked (``regen(early=True)``): wait for the checks
     qtbot.waitUntil(lambda: not (window.assembly or {}).get("pending"), timeout=wait_ms)
     return window
+
+
+class Resizes(QObject):
+    """Counts a widget's resize events (install it as the widget's event filter)."""
+
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        self.count += event.type() == QEvent.Type.Resize
+        return False
 
 
 def click_point(window, name: str, xyz, toggle: bool = False) -> None:

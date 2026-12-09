@@ -579,7 +579,7 @@ The user adds dimensions and constraints in the viewport (`app/dimension_tool.py
 Variable act directly, and only a driving dimension's new value goes to the agent; "maintained by model changes"
 means a driving dimension is a locked target (not a solver that moves components).
 
-- **The tool.** The main toolbar's **Dimension** (D; also Insert ▸ Dimension) turns it on: a tool that adds to
+- **The tool.** The main toolbar's **Dimension** (D) turns it on: a tool that adds to
   the model sits with the toolbar's actions, not in the view bar, which only changes what is shown. Turning it on
   shows the Dimensions display if it was off (a dimension added with it off would be saved but never drawn) and
   the Dimension bar, which says what to pick and stays while the tool is on, so the viewport keeps its size between
@@ -620,7 +620,7 @@ means a driving dimension is a locked target (not a solver that moves components
   rebuild, every solve measures it, and a change that breaks it blocks its task (`assembly.constraint`). The
   gusset-task skill tells the agent to keep every driving dimension when it changes the model, and never to make one
   variable or change its value unless asked.
-- **Measure.** The main toolbar's **Measure** (R, a ruler; M is Mark up's; also Insert ▸ Measure), beside Dimension, measures without
+- **Measure.** The main toolbar's **Measure** (R, a ruler; M is Mark up's), beside Dimension, measures without
   saving anything (requested by Faraz on 2026-12-05). It picks exactly as the Dimension tool does (the same snaps,
   outlines, a third pick starting over, Esc clearing the picks) and shows the result in the **Measure bar**, at the
   Dimension bar's height: a distance with its ΔX, ΔY and ΔZ, an angle, or one round face's or edge's diameter and
@@ -631,7 +631,7 @@ means a driving dimension is a locked target (not a solver that moves components
 ### Reference geometry
 
 The user adds the assembly's own **reference points, axes, planes and lines** with the main toolbar's **Point**,
-**Axis**, **Plane** and **Line** (also in Insert; `app/reference_tool.py`). Decided with Faraz on 2026-12-06
+**Axis**, **Plane** and **Line** (`app/reference_tool.py`). Decided with Faraz on 2026-12-06
 (Scratchpad mockup "Reference points, axes and planes"): reference geometry is the assembly's, in world coordinates,
 added directly (one undoable step, no agent, like a dimension), and always placed on a primary plane. Changed with
 Faraz the same day (Scratchpad mockup "Floating references", all four answers A): a reference is never created at an
@@ -950,8 +950,10 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   face with its `end_a`. The rules are `suggest_drop` next to the Mate suggestion
   (`assembly/suggest.py`). All of it is one history step, rolled back if `assembly.py` fails to run.
   Without a target the component floats beside the assembly.
-- **One STEP import.** Insert ▸ Import STEP…, the Components file picker, file drops and Downloads offers
-  use the same dialog. A local STEP starts with a choice, **Bought** or **Made**. Recognized restricted vendor
+- **One STEP import.** The main toolbar's **Import STEP**, the Components file picker, file drops and Downloads
+  offers use the same dialog. Its file picker always opens in the project's root folder, never the last folder
+  used. Gusset has no Insert menu (removed 2026-12-08: every item in it was on the toolbar or in the Components
+  panel). A local STEP starts with a choice, **Bought** or **Made**. Recognized restricted vendor
   CAD and in-app vendor downloads stay on the bought path. Downloads watching is opt-in, only offers new
   files and asks first.
 - **Bought STEP** (`import_step`, kernel op `inspect_step`): Gusset asks for the vendor, part
@@ -1082,7 +1084,7 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   says `may_add_to_library = false` (McMaster) is refused with the vendor's reason; a catalog component
   needs no entry. Drop in copies the entry into the
   project.
-- **Components panel** (Ctrl+Shift+K, Insert ▸ Components; docked with the agent panel): the search
+- **Components panel** (Ctrl+Shift+K; docked with the agent panel): the search
   box, one group per catalog in the catalogs' order (see "Catalogs" below): BD_WAREHOUSE · BUILT-IN ·
   PARAMETRIC · OFFLINE (rows with specs, a choice and Drop in, the top result's order term), MY LIBRARY ·
   OFFLINE, MCMASTER-CARR · AGENTIC · PRESS ENTER and the user's catalogs; then a section per registered vendor (MCMASTER-CARR · IN-APP BROWSER [· API]: "Search in Gusset ↗",

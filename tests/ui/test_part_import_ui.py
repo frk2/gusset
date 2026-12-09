@@ -8,7 +8,7 @@ import math
 
 import pytest
 from PySide6.QtCore import QRect, Qt, QTimer
-from PySide6.QtWidgets import QDialogButtonBox, QFileDialog, QPushButton
+from PySide6.QtWidgets import QDialogButtonBox, QFileDialog, QPushButton, QToolBar
 
 from gusset.app.capture import capture_window
 from gusset.app.components_panel import ImportDialog
@@ -264,10 +264,15 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     w.resize(1600, 1030)
     w.resizeDocks([w.agent_dock], [560], Qt.Orientation.Horizontal)
     qtbot.waitUntil(lambda: w.shortcut_ready()[0] and bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
-    insert = next(act.menu() for act in w.menuBar().actions() if act.text() == "&Insert")
-    assert [a.text() for a in insert.actions() if "STEP" in a.text()] == ["Import STEP…"]
+    # Import STEP is a main toolbar button (there is no Insert menu); its file picker opens in the project's root
+    assert "&Insert" not in [a.text() for a in w.menuBar().actions()]
+    bar = w.findChild(QToolBar, "mainToolbar")
+    assert w.act_import_step in bar.actions()
+    button = bar.widgetForAction(w.act_import_step)
+    assert button.objectName() == "import_step_button" and button.text() == "Import STEP"
     source = step_files["made_assembly"]
-    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(source), ""))
+    opened_in = []
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: opened_in.append(a[2]) or (str(source), ""))
     original_assembly = (plate_project / "assembly.py").read_bytes()
 
     def choose_made():
@@ -285,7 +290,8 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
                 dialog.reject()
 
     QTimer.singleShot(0, choose_made)
-    w.act_import_step.trigger()
+    button.click()
+    assert opened_in == [str(plate_project)]
 
     tasks = w.controller.tasks
     qtbot.waitUntil(lambda: not tasks.turn_active and w.agents_idle(), timeout=60000)

@@ -380,3 +380,44 @@ def test_the_fewest_still_define_the_model(service, swingarm):
     assert [(d["name"], d["status"]) for d in after["dimensions"]] == [("pivot_to_axle", "ok")]
     assert after["datums"] == {"swingarm": ["axle (axis)", "pivot (axis)"]}
     assert not [f for f in after["findings"] if f["severity"] == "error"]
+
+
+# ---------------------------------------------------------- where its value sits (the Dimension tool's placement)
+def test_a_dimension_keeps_where_the_user_placed_it(service, swingarm):
+    """``at=`` (the first ref's component's coordinates) is written, kept by set_dimension, moved by place_dimension
+    (one undoable step), and passed through by the kernel as ``place``; a bad one is refused."""
+    assert dimension_code("gap", [{"kind": "reference", "name": "origin"}], at=(1.234, -5, 0.004)) \
+        .endswith('at=(1.23, -5, 0))')
+    with pytest.raises(model.AssemblyError, match="at must be"):
+        model.Assembly("t").dimension("bad", model.face("a", 1), at=(1, 2))
+    out = service.add_dimension("ends", "axle/edge/1/center", "axle/edge/3/center", value=400, at=[60, 0, 200])
+    assert out["dimension"]["status"] == "ok"
+    line = next(x for x in (swingarm / "assembly.py").read_text(encoding="utf-8").splitlines() if '"ends"' in x)
+    assert line.endswith("value=400, at=(60, 0, 200))"), line
+    d = next(x for x in service.assembly["annotations"]["dimensions"] if x["name"] == "ends")
+    assert d["place"] == ["axle", [60.0, 0.0, 200.0]]
+    service.set_dimension("ends", tol=0.2)
+    assert "at=(60, 0, 200)" in (swingarm / "assembly.py").read_text(encoding="utf-8")
+    service.place_dimension("ends", [-40.5, 10, 100])
+    d = next(x for x in service.assembly["annotations"]["dimensions"] if x["name"] == "ends")
+    assert d["place"] == ["axle", [-40.5, 10.0, 100.0]] and d["value"] == pytest.approx(400)
+    service.undo()
+    assert "at=(60, 0, 200)" in (swingarm / "assembly.py").read_text(encoding="utf-8")
+    with pytest.raises(Exception, match="no dimension named"):
+        service.place_dimension("axle_on_axis", [0, 0, 0])
+
+
+def test_iso2768_tolerances_by_size():
+    """The right-click's tolerances: the default, then ISO 2768-1 f, m, c and v at the dimension's size."""
+    from gusset.app.dimension_tool import iso2768, tolerance_choices
+
+    assert iso2768("distance", 400) == [("f", "fine", 0.2), ("m", "medium", 0.5), ("c", "coarse", 1.2),
+                                        ("v", "very coarse", 2.5)]
+    assert [t for _c, _n, t in iso2768("distance", 12)] == [0.1, 0.2, 0.5, 1.0]
+    assert [t for _c, _n, t in iso2768("distance", 2)] == [0.05, 0.1, 0.2, None]  # v sets none under 3 mm
+    assert [t for _c, _n, t in iso2768("distance", 3000)] == [None, 2.0, 4.0, 8.0]
+    assert [t for _c, _n, t in iso2768("angle", 30)] == [0.5, 0.5, 1.0, 2.0]
+    got = tolerance_choices("distance", 46, {"distance": 0.01, "angle": 0.01})
+    assert [c["label"] for c in got] == ["±0.01 mm (default)", "ISO 2768-f (fine): ±0.15 mm",
+                                         "ISO 2768-m (medium): ±0.3 mm", "ISO 2768-c (coarse): ±0.8 mm",
+                                         "ISO 2768-v (very coarse): ±1.5 mm"]

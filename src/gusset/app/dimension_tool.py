@@ -1,21 +1,29 @@
-"""The Dimension tool: the user adds dimensions and constraints by picking in the viewport. OCP and Qt only.
+"""The Dimension tool: the user adds dimensions by picking in the viewport and placing them there, as in SolidWorks or
+Fusion. OCP and Qt only.
 
 With the tool on (the main toolbar's **Dimension**, D), the cursor snaps to what it is near on the face or edge
 under it: a **vertex**, an edge's **midpoint**, a circle's **centre**, or a cylinder's or circle's **axis**, besides
 the face or edge itself and the components' datums (an axis or point datum near the cursor; any datum from the model
 tree's REFERENCES section). The snap shows as a marker, and the face or edge it is on as an outline, in the part's own
-colour a little brighter (a datum's in its own). The first pick stays (a little brighter still, and wider); with the
-second, the Dimension bar shows what the two measure now (a
-distance, or an angle), the constraints that hold between them, a Driving / Variable switch, the value, tolerance and
-name. One round face or edge gives its diameter. The bar stays while the tool is on (it says what to pick), so the
-viewport keeps its size between picks.
+colour a little brighter (a datum's in its own). The first pick stays (a little brighter still, and wider). The
+viewport's bottom-left corner says what to do (``ViewerCore.set_hint``); no bar opens over the viewport.
+
+With the second pick (or one round face or edge: its diameter; one reference line: its length) the dimension is a
+**draft** (``Draft``): drawn as it will be saved, with its value and name, it follows the cursor (``cursor_place``);
+a click, or a press, drag and release, places it there, and its value is typed on its tag (``ValueEdit``, the measured
+value selected first). **Enter** adds it where it was placed (``add_dimension(..., at=)``, one undoable step, no
+agent); Esc cancels. A right-click gives **Name…**, **Tolerance** (the default and the ISO 2768-1 classes f, m, c and
+v at its size: ``tolerance_choices``, data/annotations.toml) and **Driving** / **Variable**. A driving dimension is a
+target every model change must keep; a variable one only measures. A value typed that differs from the measured one
+is its new value: on the assembly's own reference geometry it places it, on parts the agent changes the model in a
+task (``MainWindow.edit_dimension_value``). Constraints are added from the selection (the bar under the pills), not
+here.
+
+Outside the tools a saved dimension's tag is dragged to move it (``place_dimension``) and double-clicked to type its
+value there.
 
 The Measure tool (the main toolbar's **Measure**, R) picks the same way and only shows what the picks measure (the
 Measure bar, and a dashed line with the value in the viewport): it saves nothing.
-
-Add writes the dimension or constraint straight into assembly.py as one undoable step (``add_dimension``,
-``add_constraint``): a dimension never changes geometry (design.md, "Datums, dimensions and constraints"). A
-driving dimension is a target every model change must keep; a variable one only measures.
 """
 
 from __future__ import annotations
@@ -46,7 +54,6 @@ from OCP.TopoDS import TopoDS
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -61,7 +68,7 @@ from ..assembly import pose
 from ..assembly.frames import FrameError, ref_frame
 from ..assembly.measure import SYMBOLS, Simple, pair_offer, symmetric_pair, what_fits
 from ..geometry import indexed_map
-from .annotations import COLORS, _color, _compound, _pnt, label_font
+from .annotations import COLORS, Annotations, _color, _compound, _pnt, label_font
 from .theme import (
     ACCENT,
     ACCENT_TINT,
@@ -69,7 +76,6 @@ from .theme import (
     LINE_HOVER,
     LINE_PICK,
     MUTE,
-    ON_ACCENT,
     PICK_WIDTH,
     SNAP_LIFT,
     SNAP_PICK_LIFT,
@@ -261,8 +267,10 @@ class Snapper:
         self.hover: dict[str, Any] | None = None
         self.hover_at: tuple[int, int] | None = None  # where the hover was found (physical pixels)
         self.picks: list[dict[str, Any]] = []
-        self.mirror = False  # Symmetric…: the next pick is a third, the mirror
-        self.preview: dict[str, Any] | None = None  # {"points": [pa, pb], "text"}
+        self.preview: dict[str, Any] | None = None  # Measure's: {"points": [pa, pb], "text"}
+        self.draft: Draft | None = None  # the Dimension tool's dimension being placed and typed, before Enter adds it
+        self.draft_marks = Annotations(core.context, core.scale)  # draws it as the saved one will be drawn
+        self.draft_marks.references_visible = False
         self._maps: dict[int, tuple[Any, dict[str, Any]]] = {}  # id(shape) -> (shape, its maps): hover is per move
 
     def maps(self, shape) -> dict[str, Any]:
@@ -405,13 +413,8 @@ class Snapper:
         return self.hover if math.dist(self.hover_at, (x, y)) <= slop else None
 
     def pick(self, target: dict[str, Any]) -> list[dict[str, Any]]:
-        """Add a pick: a third pick starts over with it, except after Symmetric… (``mirror``): then it is the
-        mirror."""
-        if self.mirror and len(self.picks) == 2:
-            if not any(_same(p, target) for p in self.picks):
-                self.picks.append(target)
-                self.mirror = False
-            return list(self.picks)
+        """Add a pick: a third pick starts over with it."""
+        self.draft = None
         if len(self.picks) >= 2:
             self.picks = []
         if self.picks and _same(self.picks[0], target):
@@ -420,11 +423,40 @@ class Snapper:
         return list(self.picks)
 
     def clear(self) -> None:
-        self.hover, self.hover_at, self.picks, self.preview, self.mirror = None, None, [], None, False
+        self.hover, self.hover_at, self.picks, self.preview, self.draft = None, None, [], None, None
         self.draw()
 
     def draw(self) -> None:
-        self.layer.draw(self.hover, self.picks, self.preview)
+        self.layer.draw(None if self.draft is not None else self.hover, self.picks, self.preview)
+        self.draw_draft()
+
+    def draw_draft(self) -> None:
+        """The draft dimension, drawn by an ``Annotations`` of its own as the kernel's will be once it is added."""
+        core = self.core
+        if self.draft is None:
+            if self.draft_marks.data:
+                self.draft_marks.set_data(None)
+            return
+        self.draft_marks.items = dict(core.annotations.items) if core is not None else {}
+        self.draft_marks.set_data({"dimensions": [self.draft.spec()]})
+
+    def place_draft(self, x: int, y: int) -> bool:
+        """The draft follows the cursor at (x, y), physical pixels: whether it moved."""
+        core = self.core
+        if self.draft is None or core is None:
+            return False
+        at = cursor_place(core.view, x, y, self.draft.geo)
+        if at is None:
+            return False
+        self.draft.place = at
+        self.draw_draft()
+        return True
+
+    def draft_tag_at(self, x: float, y: float) -> bool:
+        """Whether (x, y), physical pixels, is on the draft's tag."""
+        core = self.core
+        return (self.draft is not None and core is not None
+                and self.draft_marks.tag_at(core.view, x, y, pad=8.0) is not None)
 
 
 def _same(a: dict[str, Any], b: dict[str, Any]) -> bool:
@@ -558,178 +590,226 @@ def bar_height(label: QLabel) -> int:
                QLineEdit().sizeHint().height()) + 12
 
 
-class DimensionBar(QFrame):
-    """Shown while the Dimension tool has picks: what they measure, Driving / Variable, value, tolerance and name,
-    Add, and the constraints that hold between the two picks."""
+# ------------------------------------------------------------------------------- placing and typing
+def iso2768(kind: str, size: float) -> list[tuple[str, str, float | None]]:
+    """The ISO 2768-1 general tolerance classes for a dimension of ``size`` (mm; an angle's shorter leg): each class's
+    letter, name and ± (mm, or degrees for an angle), None where the class sets none for that size
+    (``data/annotations.toml``'s ``[iso2768]``)."""
+    from ..processes import data
 
-    addDimension = Signal(dict)  # {"name", "kind", "a", "b", "value", "tol"} (value None: variable)
-    addConstraint = Signal(str, str)  # kind, name
-    symmetricRequested = Signal()  # Symmetric…: the next pick is the mirror
-    dismissed = Signal()
+    iso = data.load("annotations")["iso2768"]
+    rows = iso["angular" if kind == "angle" else "linear"]
+    size = abs(size)
+    row = next((r for r in rows if size <= r[1]), rows[-1])
+    if kind != "angle" and size < rows[0][0]:  # under the table's first size: its first row
+        row = rows[0]
+    return [(c, iso["names"][c], (row[2 + i] or None)) for i, c in enumerate(iso["classes"])]
 
-    def __init__(self, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setObjectName("dimensionBar")
-        self.setStyleSheet(f"QFrame#dimensionBar {{ background:{ACCENT_TINT}; border-bottom:1px solid {ACCENT}; }}"
-                           " QLabel { background:transparent; }")
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 4, 10, 4)
-        layout.setSpacing(6)
-        self.label = QLabel()
-        self.label.setObjectName("dimensionWhat")
-        self.label.setTextFormat(Qt.TextFormat.RichText)
-        self.label.setWordWrap(True)
-        layout.addWidget(self.label, 1)
-        self.driving = QToolButton(text="Driving", checkable=True)
-        self.driving.setObjectName("dimensionDriving")
-        self.driving.setToolTip("Driving: the design must keep this value. A model change that breaks it is an error "
-                                "that blocks its task")
-        self.variable = QToolButton(text="Variable", checkable=True)
-        self.variable.setObjectName("dimensionVariable")
-        self.variable.setToolTip("Variable: a measurement for display only, re-measured after every change")
-        group = QButtonGroup(self)
-        group.setExclusive(True)
-        for b in (self.driving, self.variable):
-            group.addButton(b)
-            layout.addWidget(b)
-        self.driving.setChecked(True)
-        self.driving.toggled.connect(self._sync)
-        self.field_labels = [QLabel("value"), QLabel("±"), QLabel("name")]
-        layout.addWidget(self.field_labels[0])
-        self.value = QLineEdit()
-        self.value.setObjectName("dimensionValue")
-        self.value.setFixedWidth(80)
-        layout.addWidget(self.value)
-        layout.addWidget(self.field_labels[1])
-        self.tol = QLineEdit()
-        self.tol.setObjectName("dimensionTol")
-        self.tol.setFixedWidth(52)
-        layout.addWidget(self.tol)
-        layout.addWidget(self.field_labels[2])
-        self.name = QLineEdit()
-        self.name.setObjectName("dimensionName")
-        self.name.setFixedWidth(120)
-        layout.addWidget(self.name)
-        self.add = QPushButton("Add")
-        self.add.setObjectName("dimensionAdd")
-        self.add.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ON_ACCENT}; background:{ACCENT}; "
-                               "border-radius:5px; padding:3px 14px; font-weight:600; }")
-        self.add.clicked.connect(self._add)
-        layout.addWidget(self.add)
-        self.chips_box = QWidget()
-        self.chips = QHBoxLayout(self.chips_box)
-        self.chips.setContentsMargins(6, 0, 0, 0)
-        self.chips.setSpacing(4)
-        layout.addWidget(self.chips_box)
-        close = QToolButton(text="✕")
-        close.setObjectName("dimensionClose")
-        close.setToolTip("Close the Dimension tool (D); Esc clears the picks")
-        close.clicked.connect(self.dismissed.emit)
-        layout.addWidget(close)
-        self.picks: list[dict[str, Any]] = []
-        self.offer: dict[str, Any] = {}
-        self.used: set[str] = set()
-        self.default_tol: dict[str, float] = {}
-        self.chip_buttons: dict[str, QToolButton] = {}
-        # one height whatever it shows (the hint, a pick, the fields), so the viewport below never jumps between picks
-        self.setFixedHeight(bar_height(self.label))
 
-    def show_hint(self) -> None:
-        """The tool is on and nothing is picked: say what to pick."""
-        self.picks, self.offer = [], {}
-        for b in self.chip_buttons.values():
-            b.deleteLater()
-        self.chip_buttons = {}
-        for w in (self.driving, self.variable, self.value, self.tol, self.name, self.add, self.chips_box):
-            w.setVisible(False)
-        for w in self.field_labels:
-            w.setVisible(False)
-        self.label.setText("<b>Dimension:</b> pick two of a vertex, midpoint, centre, axis, face, datum or reference, "
-                           "one round face for its diameter or one reference line for its length "
-                           f'<span style="color:{MUTE}">(Esc clears the picks; D or ✕ ends)</span>')
-        self.show()
+def tolerance_choices(kind: str, size: float, default: dict[str, float]) -> list[dict[str, Any]]:
+    """What a right-click on a dimension offers for its tolerance: the default (``data/annotations.toml``), then the
+    ISO 2768-1 classes f, m, c and v at its size; each ``{"label", "tol"}`` (tol None: not defined at this size)."""
+    unit = "°" if kind == "angle" else " mm"
+    base = default.get("angle" if kind == "angle" else "distance", 0.01)
+    out = [{"label": f"±{base:g}{unit} (default)", "tol": base, "default": True}]
+    for letter, name, tol in iso2768(kind, size):
+        text = f"±{tol:.4g}{unit}" if tol else "not defined at this size"
+        out.append({"label": f"ISO 2768-{letter} ({name}): {text}", "tol": tol, "iso": letter})
+    return out
 
-    def show_for(self, picks: list[dict[str, Any]], offer: dict[str, Any], used: set[str],
-                 default_tol: dict[str, float]) -> None:
-        self.picks, self.offer, self.used, self.default_tol = list(picks), dict(offer), set(used), default_tol
-        what = " ↔ ".join(f"<b>{describe(p)}</b>" for p in picks)
-        dim = offer.get("dimension")
-        for b in self.chip_buttons.values():
-            b.deleteLater()
-        self.chip_buttons = {}
-        for w in (self.driving, self.variable, self.value, self.tol, self.name, self.add, *self.field_labels):
-            w.setVisible(dim is not None)
-        if dim is not None:
-            kind = dim["kind"]
-            text = ("⌀" if kind == "diameter" else "") + fmt(dim["value"], dim["unit"])
-            note = f' <span style="color:{MUTE}">({dim["note"]})</span>' if dim.get("note") else ""
-            self.label.setText(f"{kind.capitalize()} {what} = <b>{text}</b>{note}")
-            self.value.setText(f"{dim['value']:.4f}".rstrip("0").rstrip("."))
-            self.tol.setPlaceholderText(f"{default_tol.get('angle' if kind == 'angle' else 'distance', 0.01):g}")
-            self.tol.clear()
-            self.name.setText(next_name(kind, used))
-            self.driving.setChecked(True)
-        elif len(picks) == 1:
-            self.label.setText(f"{what}: pick a second vertex, point, edge, face, axis or datum "
-                               f'<span style="color:{MUTE}">(Esc clears)</span>')
+
+def value_text(value: float) -> str:
+    return f"{value:.4f}".rstrip("0").rstrip(".")
+
+
+class ValueEdit:
+    """A dimension's value typed in the viewport, on its tag (OCCT draws it; the viewer sends the keys): the
+    measured value starts selected, so the first digit typed replaces it."""
+
+    ALLOWED = set("0123456789.-")
+
+    def __init__(self, value: float, unit: str) -> None:
+        self.measured = value
+        self.unit = unit
+        self.text = value_text(value)
+        self.selected = True
+
+    def key(self, key: int, text: str) -> str | None:
+        """One key: "enter" (Enter or Return), "cancel" (Esc), "changed", or None (a key it does not take)."""
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            return "enter"
+        if key == Qt.Key.Key_Escape:
+            return "cancel"
+        if key == Qt.Key.Key_Backspace:
+            self.text = "" if self.selected else self.text[:-1]
+            self.selected = False
+            return "changed"
+        if text and len(text) == 1 and text in self.ALLOWED:
+            self.text = (text if self.selected else self.text + text)
+            self.selected = False
+            return "changed"
+        return None
+
+    def value(self) -> float | None:
+        try:
+            v = float(self.text)
+        except ValueError:
+            return None
+        return v if math.isfinite(v) else None
+
+    def changed(self) -> bool:
+        """Whether the value typed is not the measured one (as shown, to 4 decimals)."""
+        v = self.value()
+        return v is not None and abs(v - round(self.measured, 4)) > 1e-9
+
+    def shown(self, prefix: str = "") -> str:
+        unit = "°" if self.unit == "deg" else " mm"
+        return f"{prefix}{self.text}{unit}" if self.selected else f"{prefix}{self.text}▏{unit.strip()}"
+
+
+def _closest(p1, d1, p2, d2) -> list[float]:
+    """The point on line 1 nearest line 2 (line 1's point when they are parallel)."""
+    w = [p1[i] - p2[i] for i in range(3)]
+    a, b, c = _dot3(d1, d1), _dot3(d1, d2), _dot3(d2, d2)
+    d, e = _dot3(d1, w), _dot3(d2, w)
+    den = a * c - b * b
+    if abs(den) < 1e-12:
+        return list(p1)
+    t = (b * e - c * d) / den
+    return [p1[i] + d1[i] * t for i in range(3)]
+
+
+def _dot3(a, b) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _unit3(a) -> list[float]:
+    n = math.sqrt(_dot3(a, a))
+    return [x / n for x in a] if n > 1e-12 else [0.0, 0.0, 0.0]
+
+
+def draft_geometry(picks: list[dict[str, Any]], dim: dict[str, Any]) -> dict[str, Any] | None:
+    """What the Dimension tool draws for the picks' dimension before it is added, as the kernel will measure it: its
+    two anchors (world points), a round pick's centre and axis, an angle's vertex and directions."""
+    kind = dim["kind"]
+    if kind == "distance" and dim.get("points"):
+        return {"kind": kind, "anchors": [list(dim["points"][0]), list(dim["points"][1])]}
+    el = picks[0].get("element") or {}
+    if kind == "length":
+        ends = el.get("ends") or picks[0].get("ends")
+        return {"kind": kind, "anchors": [list(ends[0]), list(ends[1])]} if ends else None
+    if kind in ("diameter", "radius"):
+        c, axis, r = list(el["p"]), _unit3(el["d"]), dim["value"] / 2
+        radial = _unit3(_cross3(axis, [0.0, 0.0, 1.0] if abs(axis[2]) < 0.9 else [1.0, 0.0, 0.0]))
+        a = [c[i] - radial[i] * r for i in range(3)] if kind == "diameter" else c
+        b = [c[i] + radial[i] * r for i in range(3)]
+        return {"kind": kind, "anchors": [a, b], "center": c, "axis": axis}
+    if kind == "angle" and len(picks) == 2:
+        ea, eb = (p.get("element") or {} for p in picks)
+        da, db = _unit3(ea["d"]), _unit3(eb["d"])
+        vertex = list(ea["p"])
+        if ea.get("kind") == "axis" and eb.get("kind") == "axis":
+            vertex = _closest(ea["p"], da, eb["p"], db)
+        if _dot3(da, db) < 0 and not (ea.get("kind") == "plane" and eb.get("kind") == "plane"):
+            db = [-x for x in db]
+        return {"kind": kind, "anchors": [list(ea["p"]), list(eb["p"])], "vertex": vertex, "da": da, "db": db}
+    return None
+
+
+def _cross3(a, b) -> list[float]:
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def cursor_place(view, x: int, y: int, geo: dict[str, Any]) -> list[float] | None:
+    """Where the cursor at (x, y) (physical pixels) puts a dimension's value: on the plane that holds what it
+    measures and faces the screen most (a distance: the plane through its line; a diameter or radius: through its
+    axis, so its circle slides along it to the cursor; an angle: the plane of its two directions), or the screen's
+    plane through it when that plane is seen edge-on."""
+    from .reference_tool import _ray
+
+    o, v = _ray(view, x, y)
+    v = _unit3(v)
+    kind = geo["kind"]
+    a, b = geo["anchors"]
+    if kind == "angle":
+        p0, n = geo["vertex"], _unit3(_cross3(geo["da"], geo["db"]))
+    else:  # the plane through its line (a round one's: its axis, the circle slides along it) facing the screen
+        p0, line = (geo["center"], geo["axis"]) if kind in ("diameter", "radius") else (
+            a, _unit3([b[i] - a[i] for i in range(3)]))
+        k = _dot3(v, line)
+        n = _unit3([v[i] - line[i] * k for i in range(3)])
+    if _dot3(n, n) < 0.5 or abs(_dot3(n, v)) < 0.08:  # seen edge-on: the screen's plane through its middle
+        p0, n = [(a[i] + b[i]) / 2 for i in range(3)], v
+    den = _dot3(v, n)
+    if abs(den) < 1e-12:
+        return None
+    t = _dot3([p0[i] - o[i] for i in range(3)], n) / den
+    return [o[i] + v[i] * t for i in range(3)]
+
+
+def anchor_instance(picks: list[dict[str, Any]]) -> str:
+    """The component whose coordinates a dimension's ``at`` is in: its first ref's ("" for the assembly's reference
+    geometry, in world coordinates), as the kernel's ``place``."""
+    return picks[0].get("component") or ""
+
+
+class Draft:
+    """The Dimension tool's dimension between the picks and Enter: it follows the cursor (``place``) until a click
+    sets it there ("place", then "edit"), its value typed on its tag (``edit``); a right-click names it, sets its
+    tolerance (``tolerance_choices``) and makes it driving or variable."""
+
+    def __init__(self, picks: list[dict[str, Any]], dim: dict[str, Any], geo: dict[str, Any], name: str) -> None:
+        self.picks = list(picks)
+        self.dim = dim
+        self.kind = dim["kind"]
+        self.geo = geo
+        self.name = name
+        self.tol: float | None = None  # None: the default
+        self.driving = True
+        self.place: list[float] | None = None
+        self.phase = "place"
+        self.edit = ValueEdit(dim["value"], dim["unit"])
+
+    def size(self) -> float:
+        """The size the ISO 2768 classes are read at: the value (an angle: its shorter leg, how far its value sits from
+        the vertex, at least 1 mm)."""
+        if self.kind == "angle":
+            v = self.geo["vertex"]
+            legs = [math.dist(v, p) for p in self.geo["anchors"] if math.dist(v, p) > 1e-6]
+            if self.place is not None:
+                legs.append(math.dist(v, self.place))
+            return max(min(legs, default=1.0), 1.0)
+        return self.dim["value"]
+
+    def text(self) -> str:
+        """The tag's value as drawn (being typed in "edit"; a variable one in brackets) and ±tolerance (its name goes
+        under it, as on every dimension: ``annotations.tag_text``)."""
+        prefix = "⌀" if self.kind == "diameter" else "R" if self.kind == "radius" else ""
+        if self.phase == "edit" and self.driving:
+            value = self.edit.shown(prefix)
         else:
-            self.label.setText(f"{what}: {offer.get('error') or 'nothing to measure between these'}")
-        options = offer.get("options")
-        if options is None:
-            options = [{"kind": k, "label": k, "symbol": SYMBOL[k], "holds": True} for k in offer.get("constraints") or []]
-        for opt in options:
-            kind = opt["kind"]
-            chip = QToolButton(text=f"{opt['symbol']} {opt['label']}" + (" ✓" if opt["holds"] and "options" in offer
-                                                                        else ""))
-            chip.setObjectName(f"constraint_{kind}")
-            chip.setToolTip(f"Add a {opt['label'].lower()} constraint ({kind}): every model change must keep it"
-                            + ("" if opt["holds"] else "; the reference moves so it holds"))
-            chip.clicked.connect(lambda _=False, k=kind: self.addConstraint.emit(k, next_name(k, self.used)))
-            self.chips.addWidget(chip)
-            self.chip_buttons[kind] = chip
-        sym = offer.get("symmetric")
-        if sym and len(picks) == 2:
-            chip = QToolButton(text=f"{sym['symbol']} {sym['label']}")
-            chip.setObjectName("constraint_symmetric")
-            chip.setToolTip("Symmetric: then pick the plane, axis or line the two mirror about (it is added at once)")
-            chip.clicked.connect(self.symmetricRequested)
-            self.chips.addWidget(chip)
-            self.chip_buttons["symmetric"] = chip
-        self.chips_box.setVisible(bool(self.chip_buttons))
-        self._sync()
-        self.show()
+            unit = "°" if self.dim["unit"] == "deg" else " mm"
+            value = f"{prefix}{self.edit.text}{unit}"
+            if not self.driving:
+                value = f"({value})"
+        if self.tol is not None and self.driving:
+            value += f" ±{self.tol:g}"
+        return value
 
-    def show_mirror_prompt(self) -> None:
-        """Symmetric… clicked: the bar asks for the third pick, the mirror."""
-        what = " ↔ ".join(f"<b>{describe(p)}</b>" for p in self.picks)
-        for w in (self.driving, self.variable, self.value, self.tol, self.name, self.add, *self.field_labels):
-            w.setVisible(False)
-        for kind, b in self.chip_buttons.items():
-            b.setVisible(kind == "symmetric")
-            b.setEnabled(kind != "symmetric")
-        self.label.setText(f"{what}: <b>{SYMBOLS['symmetric']} Symmetric</b> about: pick a plane, axis or line "
-                           f'<span style="color:{MUTE}">(Esc cancels)</span>')
-
-    def _sync(self) -> None:
-        driving = self.driving.isChecked()
-        self.value.setEnabled(driving)
-        self.tol.setEnabled(driving)
-
-    def _add(self) -> None:
-        dim = self.offer.get("dimension")
-        if dim is None:
-            return
-        value = tol = None
-        if self.driving.isChecked():
-            try:
-                value = float(self.value.text())
-                tol = float(self.tol.text()) if self.tol.text().strip() else None
-            except ValueError:
-                self.value.setFocus()
-                return
-        refs = [ref_of(p) for p in self.picks]
-        self.addDimension.emit({"name": self.name.text().strip(), "kind": dim["kind"], "a": refs[0],
-                                "b": refs[1] if len(refs) > 1 else None, "value": value, "tol": tol})
+    def spec(self) -> dict[str, Any]:
+        """The dimension as ``app.annotations`` draws one from the kernel, in world coordinates (instance "")."""
+        g = self.geo
+        out: dict[str, Any] = {"name": self.name, "kind": self.kind, "status": "draft", "text": self.text(),
+                               "anchors": [["", list(g["anchors"][0])], ["", list(g["anchors"][1])]]}
+        if self.phase == "edit" and self.driving:
+            out["editing"] = "selected" if self.edit.selected else "typing"
+        if self.kind in ("diameter", "radius"):
+            out.update(center=["", g["center"]], axis=g["axis"])
+        if self.kind == "angle":
+            out.update(vertex=["", g["vertex"]], dirs=[g["da"], g["db"]])
+        if self.place is not None:
+            out["place"] = ["", list(self.place)]
+        return out
 
 
 class MeasureBar(QFrame):

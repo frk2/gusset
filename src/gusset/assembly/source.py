@@ -466,9 +466,9 @@ def fasten_code(screw: str, hole: dict[str, Any], seat: dict[str, Any] | None = 
 
 
 def dimension_code(name: str, refs: list[dict[str, Any]], kind: str | None = None, value: float | None = None,
-                   tol: float | None = None) -> str:
-    """``ASSEMBLY.dimension("name", a, b, value=..., tol=...)``; ``kind`` only where it is not the default
-    (distance for two refs, diameter for one)."""
+                   tol: float | None = None, at=None) -> str:
+    """``ASSEMBLY.dimension("name", a, b, value=..., tol=..., at=(x, y, z))``; ``kind`` only where it is not the
+    default (distance for two refs, diameter for one)."""
     default = "diameter" if len(refs) == 1 else "distance"
     if kind is not None and kind not in DIMENSION_KINDS:
         raise SourceError(f"a dimension's kind is one of {', '.join(DIMENSION_KINDS)}, got {kind!r}")
@@ -479,7 +479,17 @@ def dimension_code(name: str, refs: list[dict[str, Any]], kind: str | None = Non
         args.append(f"value={num(value)}")
     if tol is not None:
         args.append(f"tol={num(tol)}")
+    if at is not None:
+        args.append(f"at={point_code(at)}")
     return f"{VAR}.dimension({', '.join(args)})"
+
+
+def point_code(p) -> str:
+    """``(x, y, z)``, each to 0.01 mm: where a dimension's value sits needs no finer."""
+    if not (isinstance(p, (list, tuple)) and len(p) == 3 and all(isinstance(v, (int, float)) and math.isfinite(v)
+                                                                   for v in p)):
+        raise SourceError(f"a place is (x, y, z), got {p!r}")
+    return "(" + ", ".join(num(round(float(v), 2)) for v in p) + ")"
 
 
 def constraint_code(name: str, kind: str, a: dict[str, Any], b: dict[str, Any], tol: float | None = None,

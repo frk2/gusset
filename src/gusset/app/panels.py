@@ -814,7 +814,10 @@ class ModelTree(QTreeWidget):
         self.blockSignals(False)
 
     def _on_selection(self) -> None:
-        row = self.currentItem()
+        # the selected row, not the current one: a click selects its row before it makes it current, so after a click
+        # on a section's heading (or the tree taking the focus) the current row is still the one before
+        picked = self.selectedItems()
+        row = picked[0] if picked else None
         name = row.data(0, Qt.ItemDataRole.UserRole) if row else None
         kind = row.data(0, Qt.ItemDataRole.UserRole + 1) if row else None
         if not name:

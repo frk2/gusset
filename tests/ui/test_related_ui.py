@@ -22,8 +22,7 @@ AXLE = {"constraint:axle_on_axis", "constraint:coaxial_1", "datum:swingarm/axle"
 
 
 def _select_row(qtbot, w, row, want: str) -> None:
-    """A real click on a tree row until the selection is ``want`` (an id). ``_tree_click`` waits for the row to be
-    current, which the first row already is when the tree took the focus before the click landed."""
+    """A real click on a tree row until the selection is ``want`` (an id); a click Qt drops is clicked again."""
     from PySide6.QtCore import Qt
 
     w.tree.scrollToItem(row)
@@ -36,7 +35,19 @@ def _select_row(qtbot, w, row, want: str) -> None:
             return
         except Exception:  # noqa: BLE001 - pytest-qt's TimeoutError: the click did not arrive; click again
             continue
-    raise AssertionError(f"{want} not selected: {[r['id'] for r in w.controller.selection]}")
+    from PySide6.QtWidgets import QApplication
+
+    raise AssertionError(f"{want} not selected: {[r['id'] for r in w.controller.selection]}; tree selected "
+                         f"{[i.data(0, Qt.ItemDataRole.UserRole) for i in w.tree.selectedItems()]}, current "
+                         f"{w.tree.currentItem() and w.tree.currentItem().data(0, Qt.ItemDataRole.UserRole)}, focus "
+                         f"{QApplication.focusWidget()}, active {QApplication.activeWindow()}, at "
+                         f"{w.tree.itemAt(w.tree.visualItemRect(row).center()) is row}, popup "
+                         f"{QApplication.activePopupWidget()}, modal {QApplication.activeModalWidget()}; viewer: items "
+                         f"{[i.name for i in w.viewer.core.items_for(want.split('/')[0])]}, due "
+                         f"{getattr(w.viewer.core, '_selection_due', None)}, nsel {w.viewer.core.context.NbSelected()}, "
+                         f"dim {w.viewer.core.dimension_mode}, tool {w.viewer.core.reftool.kind}, filters "
+                         f"{w.viewer.core.filters}, marks {w.viewer.core.marks}, diff {w.viewer.core.diff_spec}, "
+                         f"showing {getattr(w, 'showing_me', None) and w.showing_me.get('key')}")
 
 
 def _lit(qtbot, w, want: set[str]) -> None:
@@ -93,7 +104,16 @@ def test_a_component_lights_what_relates_to_it(qtbot, tmp_path, evidence_dir):
             return [r["id"] for r in w.controller.selection]
 
         # the swing arm's row: its three datums, the dimension, its four constraints and the line one ties it to
-        tree.setFocus()  # as in a long run: the tree has the focus, its first row (the swing arm's) current
+        # a click on a part's row while the window is not active (another window had the focus, as in a long test
+        # run) selects the row before it makes it current, the PARTS heading still current: the part is selected
+        tree.setCurrentItem(tree.parts_root)
+        tree.instance_rows["swingarm"].setSelected(True)
+        qtbot.waitUntil(lambda: selected() == ["swingarm/body"], timeout=5000)
+        _lit(qtbot, w, SWINGARM)
+        w.viewer.clear_selection()
+        tree.clear_pick()
+        _lit(qtbot, w, set())
+        # and a plain click on its row
         _select_row(qtbot, w, tree.instance_rows["swingarm"], "swingarm/body")
         _lit(qtbot, w, SWINGARM)
         assert selected() == ["swingarm/body"] and core.marks == []  # lit only: not in the agent's selection

@@ -105,6 +105,7 @@ def test_a_click_on_empty_space_clears_a_pick_without_resizing_the_viewport(qtbo
     monkeypatch.setattr(ViewerCore, "redraw", lambda core: (redraws.append(1), draw(core))[1])
     assert w.selection_row.isVisible() and w.selection_hint.isVisible() and not w.selection_bar.isVisible()
     size = w.viewer.size()
+    w.viewer.setFocus()  # as the click that picks does (the window is active: a focus change repaints the viewport)
     w.viewer.select_body("plate")
     assert w.selection_bar.isVisible() and not w.selection_hint.isVisible()
     qtbot.wait(300)  # the pick's panels settle (the DFM tab's first part can change its height once)

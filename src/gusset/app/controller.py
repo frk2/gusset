@@ -446,6 +446,20 @@ class AppController(QObject):
 
         QThreadPool.globalInstance().start(_Job(job))
 
+    def run_quiet(self, fn: Callable[..., Any], *args: Any, on_done: Callable[[Any], None] | None = None) -> None:
+        """``run_async`` for a check the user did not ask for: no busy status, and no error for a failure (the next
+        check runs again)."""
+
+        def job() -> None:
+            try:
+                result = fn(*args)
+            except Exception:  # noqa: BLE001 - the next check tries again
+                return
+            if on_done is not None:
+                self._report(self.jobDone, on_done, result)
+
+        QThreadPool.globalInstance().start(_Job(job))
+
     # ------------------------------------------------------------- selection
     def set_selection(self, refs: list[dict[str, Any]]) -> None:
         self.selection = list(refs)

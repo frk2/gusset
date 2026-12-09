@@ -418,6 +418,8 @@ class AgentPanel(QWidget):
         self.crumb = QLabel("", objectName="agentCrumb")
         self.crumb.setTextFormat(Qt.TextFormat.RichText)
         self.scratchpads: set[str] = set()  # the conversations that have a scratchpad ("" the main agent's)
+        # each conversation's Show me's that no longer apply to the model (id: why): their pills are gray
+        self.gone_links: dict[str, dict[str, str]] = {}
         self.scratch_shown: str | None = None  # the conversation whose scratchpad is showing
         self.scratch_button = QToolButton(text="▣ Show scratchpad", objectName="scratchpadButton")
         self.scratch_button.setToolTip("This conversation's scratchpad: what its agent staged, coloured as a diff, "
@@ -581,6 +583,15 @@ class AgentPanel(QWidget):
             if conv_id == self.current:
                 self._render_timer.start()
         self.set_scratchpad_shown(self.scratch_shown if shown is None else shown)
+
+    def set_gone_links(self, conv_id: str, gone: dict[str, str]) -> None:
+        """The Show me's of a conversation that no longer apply to the model (the window checks them after each
+        change): their pills turn gray, and back to blue when they apply again."""
+        if self.gone_links.get(conv_id, {}) == gone:
+            return
+        self.gone_links[conv_id] = dict(gone)
+        if conv_id == self.current:
+            self._render_timer.start()
 
     def has_scratchpad(self, conv_id: str) -> bool:
         """Every open task's conversation has its scratchpad (what it staged); the main agent's once it writes one."""
@@ -952,7 +963,8 @@ class AgentPanel(QWidget):
                     f"{who}{chips}{html.escape(text).replace(chr(10), '<br>')}</td></tr></table>"
                 )
             elif role == "assistant":
-                words = pill_links(markdown_html(text, width, fm.horizontalAdvance))  # its Show me links: pills
+                words = pill_links(markdown_html(text, width, fm.horizontalAdvance),  # its Show me links: pills
+                                   gone=self.gone_links.get(self.current))
                 parts.append(f'<div style="margin-top:6px">{words}</div>')
             elif role == "tool":
                 if tools := groups.get(e["tool_link"]):
@@ -1029,11 +1041,13 @@ class AgentPanel(QWidget):
 
     def _scratchpad_html(self, e: dict[str, Any]) -> str:
         """The card the agent's latest scratchpad leaves in its conversation: Show scratchpad and its Show me's."""
-        if not self.has_scratchpad(self.current):
-            return (f'<div style="color:{MUTE}; font-size:11px; margin-top:6px">▣ Scratchpad: '
-                    f'{html.escape(e.get("title") or "")} (released)</div>')
-        views = " ".join(pill_html(f"gusset:view/{v['id']}", v["label"]) for v in e.get("views") or [])
+        gone = self.gone_links.get(self.current) or {}
+        views = " ".join(pill_html(f"gusset:view/{v['id']}", v["label"], gone=gone.get(v["id"]))
+                         for v in e.get("views") or [])
         views = f'<br>{views}' if views else ""
+        if not self.has_scratchpad(self.current):  # its Show me's still show on the project, or are gray
+            return (f'<div style="color:{MUTE}; font-size:11px; margin-top:6px">▣ Scratchpad: '
+                    f'{html.escape(e.get("title") or "")} (released){views}</div>')
         return (f'<table width="100%" cellpadding="7" style="background:{SURFACE_ALT}; border:1px solid {BORDER};'
                 f' margin-top:8px"><tr><td><b>▣ Scratchpad updated</b><br>'
                 f'<span style="color:{MUTE}">{html.escape(e.get("title") or "")}</span><br>'

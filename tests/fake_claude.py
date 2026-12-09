@@ -124,6 +124,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return await revise_task(call, prompt)
         if "gland, grip and knob" in low:
             return await whole_task(call)
+        if "raise the cable hole" in low:
+            return await raise_hole_task(call)
         if "scratchpad" in low:
             return await scratchpad_task(call)
         if "cable hole" in low:
@@ -510,6 +512,33 @@ async def scratchpad_task(call) -> str:
         return f"propose_task failed: {rep}"
     hole = next((m["dimensions"][0] for m in pad["measured"] if m["view"] == "hole"), "?")
     return SCRATCH_REPLY.format(hole=hole)
+
+
+async def raise_hole_task(call) -> str:
+    """A follow-up in the scratchpad task: the agent moves the hole up 4 mm and writes a new scratchpad with a new
+    Show me. The older reply's links stay: its screws' Show me still applies, its hole's wall at 18 mm is gone."""
+    ok, out = await call("edit_part", {"name": "bracket", "find": "sm.hole(10.5, at=(0, 18)",
+                                       "replace": "sm.hole(10.5, at=(0, 22)"})
+    if not ok:
+        return f"edit_part failed: {out}"
+    ok, diff = await call("part_diff", {"part": "bracket"})
+    at = next((c["at"] for c in (diff.get("changes") or []) if c.get("at") and "new hole" in c.get("change", "")),
+              None) if ok else None
+    if at is None:
+        return f"part_diff found no new hole: {diff}"
+    wall = {"component": "bracket", "topology": "face", "near": at}
+    ok, pad = await call("scratchpad", {
+        "title": "Cable hole 4 mm higher",
+        "views": [{"id": "raised", "label": "Raised hole", "parts": ["bracket"], "refs": [wall],
+                   "dimensions": [{"of": wall}], "direction": "left"}]})
+    if not ok:
+        return f"scratchpad failed: {pad}"
+    ok, rep = await call("propose_task", {
+        "title": "Bigger cable hole in the bracket, 4 mm higher", "summary": "Ø10.5 for an M8 gland, raised.",
+        "changes": [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5, 4 mm higher", "why": "gland clearance"}]})
+    if not ok:
+        return f"propose_task failed: {rep}"
+    return "I raised the cable hole 4 mm: [the raised hole](gusset:view/raised)."
 
 
 async def whole_task(call) -> str:

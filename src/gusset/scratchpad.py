@@ -13,6 +13,11 @@ parts see-through and draws its notes and dimensions until Esc.
 * **Lifetime.** A task's record is kept in ``tasks/T-n/scratchpad.json`` until the task is applied or rejected
   (``release``); the main agent's in ``.gusset/scratchpad/main.json`` until it writes another or the user starts a
   new chat.
+* **Older links keep working.** A write replaces the scratchpad's Show me's, but the ones it drops stay in the record
+  (``earlier``), and a released task's go to ``tasks/T-n/showme.json``, so a link in an older reply still finds its
+  Show me (``find_view``). Every face and edge it names remembers a point on it and its kind of surface or curve
+  (``was``), so after a rebuild renumbers them ``refresh_view`` finds them again; a Show me whose parts, faces or
+  edges are gone no longer applies, and its pill is drawn gray (``gone_links``).
 """
 
 from __future__ import annotations
@@ -33,6 +38,8 @@ MAIN = "main"  # the main agent's (the dispatcher's) scratchpad
 MAX_VIEWS = 24
 MAX_NOTES = 6  # text notes on the geometry per Show me
 MAX_DIMENSIONS = 6
+MAX_EARLIER = 48  # Show me's an agent's later scratchpads dropped, kept for the links in its older replies
+REFIND_TOL = 0.01  # mm: a face or edge is the same one when the point it remembers is on it (and of its kind)
 VIEWS = ("iso", "front", "back", "top", "bottom", "left", "right")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 
@@ -209,6 +216,107 @@ def _pin_refs(view: dict[str, Any], lookup) -> None:
             d["between"] = [pin(e) for e in d["between"]]
 
 
+def _refs_of(view: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every face, edge or body ref in a Show me: its refs, its notes' and its dimensions' ends."""
+    out = [r for r in view.get("refs") or []]
+    out += [n["at"] for n in view.get("notes") or [] if isinstance(n.get("at"), dict)]
+    for d in view.get("dimensions") or []:
+        out += [e for e in ([d["of"]] if d.get("of") else d.get("between") or []) if isinstance(e, dict)]
+    return out
+
+
+def _kind(sub) -> str:
+    """A face's kind of surface or an edge's kind of curve (``GeomAbs_Plane``, ``GeomAbs_Circle``, ...)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopoDS import TopoDS
+
+    if sub.ShapeType() == TopAbs_FACE:
+        return str(BRepAdaptor_Surface(TopoDS.Face(sub)).GetType().name)
+    return str(BRepAdaptor_Curve(TopoDS.Edge(sub)).GetType().name)
+
+
+def _sub(shape, topology: str, index: int):
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+
+    from .geometry import indexed_map
+
+    m = indexed_map(shape, TopAbs_FACE if topology == "face" else TopAbs_EDGE)
+    return m.FindKey(index) if 1 <= index <= m.Extent() else None
+
+
+def _remember_refs(view: dict[str, Any], lookup) -> None:
+    """Each face or edge ref remembers a point on it (in the part's own coordinates) and its kind (``was``), so a
+    rebuild that renumbers the part's faces and edges does not lose it (``refresh_view``)."""
+    from .showme_geometry import anchor
+
+    for ref in _refs_of(view):
+        if ref.get("topology") not in ("face", "edge") or not ref.get("index"):
+            continue
+        found = lookup(ref["component"])
+        sub = _sub(found[0], ref["topology"], int(ref["index"])) if found is not None else None
+        if sub is not None:
+            ref["was"] = {"at": [round(c, 6) for c in anchor(sub)], "kind": _kind(sub)}
+
+
+def _same(sub, was: dict[str, Any]) -> bool:
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.gp import gp_Pnt
+
+    if sub is None or _kind(sub) != was.get("kind"):
+        return False
+    dist = BRepExtrema_DistShapeShape(sub, BRepBuilderAPI_MakeVertex(gp_Pnt(*was["at"])).Vertex())
+    return dist.IsDone() and dist.Value() <= REFIND_TOL
+
+
+def refresh_view(view: dict[str, Any], lookup) -> tuple[dict[str, Any], str | None]:
+    """A Show me as it applies to the model ``lookup`` gives (``showme_geometry``): a copy whose faces and edges are
+    found again where a rebuild renumbered them, and None; or the view and why it no longer applies (a part it
+    names, or a face or edge it points at, is gone; a dimension cannot be measured)."""
+    import copy
+
+    from .showme_geometry import MeasureError, index_near, measure
+
+    out = copy.deepcopy(view)
+    for name in view_names(out):
+        if lookup(name) is None:
+            return view, f"{name} is no longer in the model"
+    for ref in _refs_of(out):
+        topo = ref.get("topology")
+        if topo not in ("face", "edge"):
+            continue
+        shape = lookup(ref["component"])[0]
+        index, was = int(ref.get("index") or 0), ref.get("was")
+        if was is None:  # written before refs remembered a point: its number is all there is
+            if _sub(shape, topo, index) is None:
+                return view, f"{ref['component']} has no {topo} {index} now"
+            continue
+        if _same(_sub(shape, topo, index), was):
+            continue
+        again = index_near(shape, topo, was["at"])
+        if not again or not _same(_sub(shape, topo, again), was):
+            return view, f"the {topo} of {ref['component']} it points at is gone"
+        ref["index"], ref["id"] = again, f"{ref['component']}/{topo}/{again}"
+    for d in out.get("dimensions") or []:
+        try:
+            measure(d, lookup)
+        except MeasureError as exc:
+            return view, str(exc)
+    return out, None
+
+
+def _earlier(views: list[dict[str, Any]], old: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The Show me's a write drops (an id it does not use again), newest first, for the links in older replies."""
+    ids = {v["id"] for v in views}
+    out: list[dict[str, Any]] = []
+    for v in list((old or {}).get("views") or []) + list((old or {}).get("earlier") or []):
+        if v["id"] not in ids:
+            ids.add(v["id"])
+            out.append(v)
+    return out[:MAX_EARLIER]
+
+
 class Scratchpads:
     """Every conversation's scratchpad record (its title and Show me's) in an open project.
 
@@ -282,6 +390,7 @@ class Scratchpads:
                                       "(name parts, components or assembly instances)")
             try:
                 _pin_refs(v, lookup)  # a ref by its nearest point: the face's or edge's index, as the viewer needs it
+                _remember_refs(v, lookup)  # and a point on it, to find it again after a rebuild renumbers it
                 for n in v["notes"]:
                     point_of(n["at"], lookup)  # the ref exists
                 dims = []
@@ -294,8 +403,11 @@ class Scratchpads:
                 measured.append({"view": v["id"], "dimensions": dims})
         with self._lock:
             old = self.get(agent)
-            record = {"agent": agent, "title": title[:120], "views": views, "updated": _now(),
-                      "seq": int((old or {}).get("seq", 0)) + 1}
+            seq = int((old or {}).get("seq", 0)) + 1
+            for v in views:
+                v["seq"] = seq
+            record = {"agent": agent, "title": title[:120], "views": views, "updated": _now(), "seq": seq,
+                      "earlier": _earlier(views, old)}
             self._save(agent, record)
         self._emit(agent, record)
         staged = ("your task's staged model, coloured as a diff against the project as it stands; stage with your "
@@ -308,11 +420,62 @@ class Scratchpads:
                         "decide (the measured ones above), your pick and why, linking [a label](gusset:view/<id>). "
                         "It replaces your earlier scratchpad."}
 
+    # ------------------------------------------------------------ older links
+    def archive_path(self, agent: str) -> Path:
+        """A released task's Show me's, for the links in its conversation."""
+        return self.root / TASKS_DIR / agent / "showme.json"
+
+    def all_views(self, agent: str) -> list[dict[str, Any]]:
+        """Every Show me a link in ``agent``'s conversation can name, newest first: its scratchpad's, then the ones
+        its later scratchpads dropped, else (a released task) the archived ones."""
+        record = self.get(agent)
+        if record is None:
+            if agent == MAIN:
+                return []
+            try:
+                return list(json.loads(self.archive_path(agent).read_text(encoding="utf-8")).get("views") or [])
+            except (OSError, json.JSONDecodeError):
+                return []
+        return list(record.get("views") or []) + list(record.get("earlier") or [])
+
+    def find_view(self, agent: str, vid: str) -> tuple[dict[str, Any], bool] | None:
+        """The Show me ``gusset:view/<vid>`` names in ``agent``'s conversation and whether it is in its scratchpad
+        now (an older link: the newest Show me of that id, as it was written)."""
+        record = self.get(agent) or {}
+        current = {v["id"] for v in record.get("views") or []}
+        view = next((v for v in self.all_views(agent) if v["id"] == vid), None)
+        return (view, vid in current) if view is not None else None
+
+    def gone_links(self, agent: str) -> dict[str, str]:
+        """The Show me's of ``agent``'s conversation that no longer apply to the model its scratchpad shows (a
+        released task's: the project), by id, with the reason: their parts, faces or edges are gone."""
+        from .showme_geometry import instance_lookup
+
+        views = self.all_views(agent)
+        if not views:
+            return {}
+        svc = self.base(agent)
+        lookup = instance_lookup(svc.results, scene_of(svc.assembly))
+        out: dict[str, str] = {}
+        for v in views:
+            if v["id"] not in out:
+                _view, why = refresh_view(v, lookup)
+                if why:
+                    out[v["id"]] = why
+        return out
+
     # ---------------------------------------------------------------- release
     def release(self, agent: str) -> bool:
-        """Remove ``agent``'s scratchpad (its task was applied or rejected, or the main agent's chat was reset)."""
+        """Remove ``agent``'s scratchpad (its task was applied or rejected, or the main agent's chat was reset). A
+        task's Show me's stay in ``showme.json`` for the links in its conversation."""
         with self._lock:
             had = self.path(agent).is_file()
+            if had and agent != MAIN and (views := self.all_views(agent)):
+                archive = self.archive_path(agent)
+                tmp = archive.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps({"agent": agent, "views": views, "released": _now()}, indent=1),
+                               encoding="utf-8")
+                os.replace(tmp, archive)
             try:
                 self.path(agent).unlink()
             except FileNotFoundError:

@@ -95,7 +95,8 @@ def test_a_task_scratchpad_is_its_staged_diff_with_show_mes(qtbot, scratch_task,
     assert set(w.viewer.core.show_me_state["keep"]) == {"screw_1", "screw_2"}
     faded = list(w.viewer.core.show_me_state["faded"])
     eye = camera_eye(w)
-    w._escape()  # Esc in the viewport (its shortcut needs the window active, which Xvfb has no manager for)
+    w.viewer.setFocus()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)  # the viewport's Esc shortcut (window._escape), not its key handler
     assert w.showing_me is None and w.viewer.core.show_me_state is None and camera_eye(w) == eye
     assert all(abs(ais.Transparency() - was) < 1e-6 for ais, was in faded)
 
@@ -107,6 +108,57 @@ def test_a_task_scratchpad_is_its_staged_diff_with_show_mes(qtbot, scratch_task,
     assert not w.diff_list.isVisible() and pads.get("T-1") is None
     assert not w.agent.has_scratchpad("T-1")
     assert "sm.hole(10.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")
+    w.close()
+
+
+@pytest.mark.pr_ui
+def test_older_show_me_links_refresh_or_turn_gray(qtbot, scratch_task, evidence_dir):
+    """After a change the older reply's links still work: a Show me the new scratchpad dropped shows on the model as
+    it is now; one whose face is gone (the hole moved) is a gray pill and says why; after Approve the task's links
+    show on the project."""
+    from gusset.app.showme import _pill_data
+    from gusset.app.theme import CURRENT
+
+    w, tasks = scratch_task
+    pads = w.controller.scratchpads
+    w.agent.show_conversation("T-1")
+    qtbot.waitUntil(lambda: not tasks.in_turn("T-1"), timeout=10000)
+    run_turn(qtbot, w, "raise the cable hole 4 mm")
+    qtbot.waitUntil(lambda: [v["id"] for v in (pads.get("T-1") or {}).get("views") or []] == ["raised"],
+                    timeout=60000)
+    qtbot.waitUntil(lambda: set(w.agent.gone_links.get("T-1") or {}) == {"hole"}, timeout=30000)
+    assert "gone" in w.agent.gone_links["T-1"]["hole"]
+    gray, blue = (_pill_data("cable hole", CURRENT.name, 2.0, gone)[0] for gone in (True, False))
+    qtbot.waitUntil(lambda: gray in w.agent.transcript.toHtml(), timeout=5000)
+    html = w.agent.transcript.toHtml()
+    assert blue not in html and _pill_data("two M5 screws", CURRENT.name, 2.0, False)[0] in html
+
+    # the older reply's screws: dropped by the new scratchpad, still on the model: it shows (refreshed)
+    click(w, "gusset:view/screws")
+    qtbot.waitUntil(shown_me(w, "view:screws"), timeout=60000)
+    state = w.viewer.core.show_me_state
+    assert set(state["keep"]) == {"screw_1", "screw_2"} and not state["missing"]
+    assert [m["label"] for m in state["measured"]] == ["apart"]
+    QApplication.processEvents()
+    capture_window(w, w.viewer, evidence_dir / "older-link-refreshed.png")
+
+    # the older reply's hole: its Ø10.5 wall at 18 mm is gone: nothing shows, the status bar says why
+    w.end_show_me()
+    click(w, "gusset:view/hole")
+    assert w.showing_me is None and "no longer applies" in w.statusBar().currentMessage()
+    QApplication.processEvents()
+    capture_window(w, w.viewer, evidence_dir / "older-link-gray.png")
+
+    # Approve releases the scratchpad: the task's links show on the project; the gone one stays gray
+    qtbot.waitUntil(lambda: not tasks.in_turn("T-1"), timeout=10000)
+    w.task_action("approve", "T-1")
+    qtbot.waitUntil(lambda: tasks.get("T-1")["status"] == "applied", timeout=60000)
+    qtbot.waitUntil(lambda: w.scratch is None and pads.get("T-1") is None, timeout=10000)
+    w.agent.show_conversation("T-1")
+    click(w, "gusset:view/raised")
+    qtbot.waitUntil(shown_me(w, "view:raised"), timeout=30000)
+    assert w.diff is None and [m["text"] for m in w.viewer.core.show_me_state["measured"]] == ["Ø10.5 mm"]
+    qtbot.waitUntil(lambda: set(w.agent.gone_links.get("T-1") or {}) == {"hole"}, timeout=30000)
     w.close()
 
 

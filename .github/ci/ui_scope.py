@@ -32,6 +32,7 @@ VISIBILITY = ("test_visibility_ui.py",)
 BUSY_GEAR = ("test_busy_gear_ui.py",)
 PART_DRAG = ("test_part_drag_ui.py",)
 TREE_DOF = ("test_tree_dof_ui.py",)
+SKILLS = ("test_skills_ui.py",)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -84,6 +85,7 @@ SOURCE_AREAS = (
     (STATUS, ("app/status_panel.py",)),
     (STATUS + BUSY_GEAR, ("activity.py",)),
     (BUSY_GEAR, ("app/busy_gear.py",)),
+    (SKILLS, ("skills.py", "app/skills_dialog.py")),
 )
 TEST_AREAS = {
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},

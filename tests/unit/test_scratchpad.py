@@ -3,7 +3,7 @@ are checked against the model and their dimensions measured by Gusset; released 
 
 import pytest
 
-from gusset.scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key, link_target, view_names
+from gusset.scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key, link_target, refresh_view, view_names
 from gusset.service import ProjectService
 from gusset.taskdiff import change_items
 from gusset.tasks import TaskManager
@@ -131,6 +131,55 @@ def test_a_ref_by_its_nearest_point_is_pinned_to_an_index(setup):
     assert out["measured"] == [{"view": "h", "dimensions": ["Ø10.5 mm", "Ø10.5 mm"]}]
     saved = [d["of"] for d in pads.get(task["id"])["views"][0]["dimensions"]]
     assert all("near" not in r and r["index"] >= 1 and r["id"].endswith(f"/{r['index']}") for r in saved)
+
+
+def test_older_links_find_their_show_me_again_or_no_longer_apply(setup):
+    """A later scratchpad drops the earlier Show me's, a rebuild renumbers faces and Approve releases the record: a
+    link in an older reply still finds its Show me (its faces again by the point each remembers), and one whose
+    face is gone no longer applies."""
+    from gusset.showme_geometry import instance_lookup
+    from gusset.taskdiff import scene_of
+
+    _service, tasks, pads = setup
+    task = tasks.start("Bigger hole", "bigger hole")
+    tid = task["id"]
+    sb = tasks.ensure_open(tid)
+    sb.edit_part("bracket", find="sm.hole(8.5, at=(0, 18)", replace="sm.hole(10.5, at=(0, 18)")
+    at = tasks.staged_diff("bracket", tid)["changes"][0]["at"]
+    wall = {"component": "bracket", "topology": "face", "near": at}
+    top = {"component": "bracket", "topology": "face", "near": [12, 0, 1.6]}  # the base's top face
+    pads.write(tid, "Hole", views=[{"id": "hole", "refs": [wall], "dimensions": [{"of": wall}]},
+                                   {"id": "base", "refs": [top], "notes": [{"text": "flat", "at": top}]},
+                                   {"id": "screws", "parts": ["screw_1", "screw_2"]}])
+    first = pads.get(tid)["views"]
+    assert all(r["was"]["kind"] for v in first for r in v["refs"])  # each face remembers a point and its kind
+    base_index = first[1]["refs"][0]["index"]
+    assert pads.gone_links(tid) == {}
+
+    # the agent moves the hole, adds two holes before it (the faces renumber) and writes a new scratchpad
+    sb.edit_part("bracket", find="sm.hole(10.5, at=(0, 18)",
+                 replace="sm.hole(4, at=[(18, -8), (18, 8)], on=base)\nsm.hole(10.5, at=(0, 22)")
+    pads.write(tid, "Lower hole", views=[{"id": "lower", "parts": ["bracket"]}])
+    record = pads.get(tid)
+    assert [v["id"] for v in record["views"]] == ["lower"]
+    assert [v["id"] for v in record["earlier"]] == ["hole", "base", "screws"]  # kept for the older links
+    view, current = pads.find_view(tid, "base")
+    assert not current and view["refs"][0]["index"] == base_index
+    lookup = instance_lookup(sb.results, scene_of(sb.assembly))
+    fresh, why = refresh_view(view, lookup)
+    assert why is None and fresh["refs"][0]["index"] != base_index  # found again: renumbered, the same face
+    assert fresh["notes"][0]["at"]["index"] == fresh["refs"][0]["index"]
+    gone = pads.gone_links(tid)
+    assert set(gone) == {"hole"} and "gone" in gone["hole"]  # the Ø10.5 wall at 18 mm is not there now
+    assert pads.find_view(tid, "lower") == (record["views"][0], True)
+
+    # released with its task: the links in its conversation still find their Show me's, on the project
+    tasks.propose(changes=[{"part": "bracket", "what": "Lower hole", "why": "x"}], task_id=tid)
+    tasks.apply(tid)
+    assert pads.release(tid) and pads.get(tid) is None
+    assert {v["id"] for v in pads.all_views(tid)} == {"lower", "hole", "base", "screws"}
+    assert pads.find_view(tid, "screws")[1] is False
+    assert set(pads.gone_links(tid)) == {"hole"}
 
 
 def test_every_agent_has_the_tool_and_the_skill_says_how():

@@ -600,6 +600,14 @@ class MainWindow(QMainWindow):
         self.agent.scratchpadHideRequested.connect(self.hide_scratchpad)
         self.agent.scratchpadLinkClicked.connect(
             lambda conv, kind, target: self.scratchpad_link(kind, target, conv or SCRATCH_MAIN))
+        # the shown conversation's Show me links, checked against the model after each change: gray when gone
+        self._link_check = QTimer(self)
+        self._link_check.setSingleShot(True)
+        self._link_check.setInterval(300)
+        self._link_check.timeout.connect(self.check_show_me_links)
+        self.agent.conversationChanged.connect(lambda _c: self._link_check.start())
+        c.scratchpadChanged.connect(lambda *_a: self._link_check.start())
+        c.resultsReady.connect(lambda _ev: self._link_check.start())
         self.session.event.connect(lambda ev: self.agent.on_event(ev, ""))
         self.session.statusChanged.connect(self._on_cli_status)
         self.agent.setup.recheckRequested.connect(self.session.refresh_status)
@@ -721,6 +729,10 @@ class MainWindow(QMainWindow):
         self.act_maker_settings = QAction(action_icon("manufacturers"), "Manufacturers…", self,
                                           triggered=lambda: self.show_maker_settings(None))
         settings_menu.addAction(self.act_maker_settings)
+        self.act_skill_settings = QAction(action_icon("skills"), "Skills…", self, triggered=self.show_skill_settings)
+        self.act_skill_settings.setToolTip("Your own skills for Gusset's agent, in every project, and Gusset's "
+                                           "built-in ones")
+        settings_menu.addAction(self.act_skill_settings)
         from .stock import StockRefresher
 
         self.stock = StockRefresher(self, service_getter=lambda: self.controller.service)
@@ -2109,8 +2121,8 @@ class MainWindow(QMainWindow):
         for sess in self.task_sessions.values():
             sess.model, sess.effort = model, effort
         spare = self._spare
-        if spare is not None and (spare.model, spare.effort) != (model, effort):
-            self._drop_spare()
+        if spare is not None and ((spare.model, spare.effort) != (model, effort) or spare.stale_skills):
+            self._drop_spare()  # (or it loaded the user's skills before they changed)
         if not self.session.busy and self.session.started and not self.session.ready:
             self.session.shutdown()  # an idle main agent started with the old options
         QTimer.singleShot(0, self._prewarm_agents)
@@ -3159,6 +3171,14 @@ class MainWindow(QMainWindow):
         dialog.exec()
         self.makers_refresh()
 
+    def show_skill_settings(self) -> None:
+        from .skills_dialog import SkillSettingsDialog
+
+        dialog = SkillSettingsDialog(self)
+        self.skill_settings_dialog = dialog
+        dialog.exec()
+        self._apply_turn_options()  # a skill removed: agents load the rest from their next message
+
     def show_vendor_settings(self, vendor: str | None = None) -> None:
         from .vendor_settings import VendorSettingsDialog
 
@@ -3857,6 +3877,8 @@ class MainWindow(QMainWindow):
             self._sync_variant_cards()
         if kind == "applied" and task.get("revisions") and task["revisions"][-1].get("makers"):
             self.makers_refresh()  # a maker the user approved: compare again with it
+        if kind == "applied" and task.get("revisions") and task["revisions"][-1].get("skills"):
+            self._apply_turn_options()  # the user's skills changed: agents load them from their next message
         self._refresh_tasks(select=task["id"])
         self._update_task_banner()
         if self.scratch is not None and self.scratch["owner"] == task["id"]:
@@ -3867,7 +3889,10 @@ class MainWindow(QMainWindow):
         msg = {"opened": f"{task['id']}: staging the agent's changes in a copy of the project",
                "proposed": f"{task['id']} is ready for your review",
                "applied": (f"Applied {task['id']} as one step (Ctrl+Z undoes it)" if task.get("step") or not
-                           (task.get("revisions") or [{}])[-1].get("makers") else
+                           ((task.get("revisions") or [{}])[-1].get("makers")
+                            or (task.get("revisions") or [{}])[-1].get("skills")) else
+                           f"Applied {task['id']}: your skills changed (Settings → Skills)" if
+                           (task.get("revisions") or [{}])[-1].get("skills") else
                            f"Applied {task['id']}: the manufacturer is saved for you (Settings → Manufacturers "
                            "removes it)"),
                "rejected": f"Rejected {task['id']}: the project did not change"}.get(kind)
@@ -4574,19 +4599,43 @@ class MainWindow(QMainWindow):
 
     def scratchpad_link(self, kind: str, target: str, owner: str | None = None) -> None:
         """A Show me link in an agent's conversation (``owner``'s; default: the shown scratchpad's):
-        ``gusset:view/<id>`` shows the scratchpad if it is not shown, then that Show me."""
+        ``gusset:view/<id>`` shows the scratchpad if it is not shown, then that Show me. A link in an older reply
+        finds its Show me too: one a later scratchpad dropped, on the scratchpad's model, or a released task's, on
+        the project; its faces and edges are found again on the model as it is now (``focus_view``)."""
         owner = owner or (self.scratch or {}).get("owner")
-        if not owner or not self.has_scratchpad(owner):
-            self.statusBar().showMessage("That scratchpad was released", 6000)
+        pads = self.controller.scratchpads
+        found = pads.find_view(owner, target) if owner and pads is not None and kind == "view" else None
+        if found is None:
+            self.statusBar().showMessage(f"No Show me {target!r} in this conversation", 6000)
             return
-        view = next((v for v in self.scratchpad_record(owner).get("views") or [] if v["id"] == target), None)
-        if kind != "view" or view is None:
-            self.statusBar().showMessage(f"The scratchpad has no Show me {target!r}", 6000)
+        view, _current = found
+        if self.has_scratchpad(owner):
+            if self.scratch is None or self.scratch["owner"] != owner:
+                self.show_scratchpad(owner, then=lambda: self.focus_view(view))
+            else:
+                self.focus_view(view)
             return
-        if self.scratch is None or self.scratch["owner"] != owner:
-            self.show_scratchpad(owner, then=lambda: self._list_picked(f"view:{target}"))
+        # its task was applied or rejected: the Show me on the project as it is now
+        if self.scratch is not None:
+            self.hide_scratchpad()
+        if self.diff is not None:
+            self.exit_diff()
+        if self.controller.preview_id is not None:
+            self.controller.set_preview(None)
+            QTimer.singleShot(0, lambda: self.focus_view(view))
         else:
-            self._list_picked(f"view:{target}")
+            self.focus_view(view)
+
+    def check_show_me_links(self) -> None:
+        """Check the shown conversation's Show me's against the model (off the UI thread): the pills of those whose
+        parts, faces or edges are gone turn gray (``AgentPanel.set_gone_links``)."""
+        pads = self.controller.scratchpads
+        conv = self.agent.current or ""
+        owner = conv or SCRATCH_MAIN
+        if pads is None or not pads.all_views(owner):
+            self.agent.set_gone_links(conv, {})
+            return
+        self.controller.run_quiet(pads.gone_links, owner, on_done=lambda gone: self.agent.set_gone_links(conv, gone))
 
     def _focus_part(self, part: str) -> None:
         """Show me one part of the shown changes: its first change in the list, else the part itself."""
@@ -4613,7 +4662,15 @@ class MainWindow(QMainWindow):
         """Show me one of the agent's points of interest: the camera glides there, everything it does not name turns
         see-through (a staged change keeps its colour), its faces and edges are drawn on top, and its notes and
         measured dimensions sit on the geometry."""
+        from ..scratchpad import refresh_view
+
         key = f"view:{view['id']}"
+        label = view.get("label") or view["id"]
+        view, gone = refresh_view(view, self.viewer.ensure_core().lookup)  # its faces found again after a rebuild
+        if gone:
+            self.statusBar().showMessage(f"{label}: no longer applies: {gone}", 8000)
+            self._link_check.start()  # its pill turns gray
+            return False
         if self.diff is not None and self.diff.get("focus") is not None:
             self.diff["focus"] = None
             self._apply_diff()

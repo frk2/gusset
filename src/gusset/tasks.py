@@ -51,6 +51,13 @@ def maker_summary(mid: str, table: dict[str, Any]) -> dict[str, Any]:
 
     return summary(mid, table)
 
+
+def skill_summary(name: str, entry: dict[str, str] | None) -> dict[str, Any]:
+    from .skills import summary
+
+    return summary(name, entry)
+
+
 TASKS_DIR = Path("tasks")
 LEGACY_TASKS_DIR = Path(".gusset") / "tasks"  # where records were kept before they moved into the project
 STAGING_DIR = Path(".gusset") / "staging" / "tasks"
@@ -68,7 +75,7 @@ READ_TOOLS = frozenset({
     "joint_frames", "check_assembly", "bridge_context", "propose_bridge", "history", "catalog_search",
     "my_library", "vendor_lookup", "vendor_browse", "makers", "compare_makers", "maker_quote", "maker_page", "mocks",
     "render_view", "part_diff", "catalogs", "inspect_step_parts", "repair_options",
-    "try_part", "scratchpad", "step_faces",
+    "try_part", "scratchpad", "step_faces", "skills",
 })
 # Exports write manufacturing files for the user (exports/, not a project file): in a task they are written from
 # its staged parts and copied to the project's exports/ when it is applied.
@@ -723,13 +730,29 @@ class TaskManager:
         except Exception:  # noqa: BLE001 - a damaged staged file adds nothing
             return {}
 
+    def staged_skills(self, task_id: str | None = None) -> dict[str, dict[str, str] | None]:
+        """The user's skills the task adds, changes (name -> {description, body}) or removes (None): not project
+        files, written to the user's skills folder when the task is applied (``skills.py``)."""
+        from . import skills
+
+        task_id = task_id or self.open_id
+        if task_id is None:
+            return {}
+        return skills.staged(self.sandbox_root(task_id))
+
+    def _staged_user(self, task_id: str) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, str] | None]]:
+        """What a task changes for the user rather than the project: its makers and skills."""
+        return self.staged_makers(task_id), self.staged_skills(task_id)
+
     def _fingerprint(self, files: list[dict[str, str]], task_id: str | None = None) -> str:
         from .makers.added import STAGED
+        from .skills import STAGED as STAGED_SKILLS
 
         root = self.sandbox_root(task_id or self.open_id or "")
         h = hashlib.sha256()
-        if (root / STAGED).is_file():
-            h.update(_sha((root / STAGED).read_bytes()).encode())
+        for staged in (STAGED, STAGED_SKILLS):
+            if (root / staged).is_file():
+                h.update(_sha((root / staged).read_bytes()).encode())
         for f in files:
             h.update(f["path"].encode())
             p = root / f["path"]
@@ -759,8 +782,8 @@ class TaskManager:
             task = self._load(tid)
             sb = self.sandbox(tid)
             files = self.changed_files(tid)
-            makers = self.staged_makers(tid)
-            if not files and not makers:
+            makers, skills = self._staged_user(tid)
+            if not files and not makers and not skills:
                 raise TaskError(f"{task['id']} has no changes to propose")
             if asked := asking_position(task):
                 raise TaskError(f"you asked the user whether to hold {', '.join(asked)} at a position: end your turn "
@@ -882,6 +905,7 @@ class TaskManager:
                       for side, asm in assemblies.items()},
             "other": touched["other"],
             "makers": [maker_summary(mid, t) for mid, t in makers.items()],
+            "skills": [skill_summary(n, e) for n, e in self.staged_skills(tid).items()],
             "assembly_notes": [c["what"] for c in asm_notes],
             "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open,
                        "unexplained": unexplained, "no_change": no_change},
@@ -967,8 +991,8 @@ class TaskManager:
                 return None
             sb = self.sandbox(task_id)
             files = self.changed_files(task_id)
-            makers = self.staged_makers(task_id)
-            if not files and not makers:
+            makers, skills = self._staged_user(task_id)
+            if not files and not makers and not skills:
                 return None
             fingerprint = self._fingerprint(files, task_id)
             last = (task.get("revisions") or [None])[-1]
@@ -1156,6 +1180,7 @@ class TaskManager:
         return {"task": task["id"], "rev": r["rev"], "status": task["status"], "title": r["title"],
                 "files": r["files"], "parts": [compact_entry(e) for e in r["parts"]], "assembly": asm,
                 **({"makers": r["makers"]} if r.get("makers") else {}),
+                **({"skills": r["skills"]} if r.get("skills") else {}),
                 "checks": r["checks"], "errors": r.get("errors") or [],
                 "note": ("Shown to the user as a card with part pictures. Wait for them to approve, ask "
                          "for changes or reject it; never apply it yourself.") if task["status"] == "proposed" else
@@ -1185,11 +1210,12 @@ class TaskManager:
                 return None
             task = self._load(tid)
             files = self.changed_files(tid)
-            makers = self.staged_makers(tid)
+            makers, skills = self._staged_user(tid)
+            for_user = bool(makers or skills)  # staged for the user rather than the project
             last = task["revisions"][-1] if task["revisions"] else None
-            stale = bool(files or makers) and (
+            stale = bool(files or for_user) and (
                 task.get("draft_pending") or not (last and last.get("fingerprint") == self._fingerprint(files, tid)))
-            if not files and not makers and not task["revisions"]:
+            if not files and not for_user and not task["revisions"]:
                 if keep_empty:
                     return task
                 with self._project_lock:  # a new task may not take this number while its folders go
@@ -1626,8 +1652,8 @@ class TaskManager:
         with self._lock, self._project_lock:
             task = self._require_open(task_id)
             files = self.changed_files(task_id)
-            makers = self.staged_makers(task_id)
-            if not files and not makers:
+            makers, skills = self._staged_user(task_id)
+            if not files and not makers and not skills:
                 raise TaskError(f"{task_id} has no changes to apply")
             if blocking(task):
                 raise TaskError(f"{task_id} cannot be applied: it adds errors ({errors_text(blocking(task))}). "
@@ -1657,12 +1683,16 @@ class TaskManager:
                 info["bridges"] = bridges  # the bridge variants the task applied: their cards show Applied
             if makers:
                 info["makers"] = sorted(makers)
+            if skills:
+                info["skills"] = sorted(skills)
             step = None
             with main._lock:
                 if files:
                     step = self._apply_files(task_id, main, files, sandbox, touched, title, info, had, sb_root)
                 if makers:
                     self._save_makers(main, makers)
+                if skills:
+                    self._save_skills(skills)
             exported = self._copy_exports(sb_root)
             if sandbox is not None:  # a variant its agent proposed stays usable, and undo reaches its card
                 main.adopt_bridge_proposals(sandbox)
@@ -1676,7 +1706,8 @@ class TaskManager:
             self._save(task)
         self._emit("applied", task)
         return {"task": task_id, "applied": True, "rev": rev, "step": task["step"], "files": paths,
-                "makers": sorted(makers), "exports": exported, "assembly": assembly_snapshot(main.assembly)}
+                "makers": sorted(makers), "skills": sorted(skills), "exports": exported,
+                "assembly": assembly_snapshot(main.assembly)}
 
     def _apply_files(self, task_id: str, main, files: list[dict[str, str]], sandbox, touched: dict[str, Any],
                      title: str, info: dict[str, Any], had: dict[str, int], sb_root: Path) -> dict[str, Any] | None:
@@ -1722,6 +1753,16 @@ class TaskManager:
         users = [n for n, i in main.results.items() if (i.get("provenance") or {}).get("maker") in makers]
         if users:
             main.regen(users)
+
+    @staticmethod
+    def _save_skills(skills: dict[str, dict[str, str] | None]) -> None:
+        """The skills a task adds, changes or removes are the user's (every project), not the project's."""
+        from . import skills as user_skills
+
+        try:
+            user_skills.apply_staged(skills)
+        except (user_skills.SkillError, OSError) as exc:
+            raise TaskError(f"the skill could not be saved: {exc}") from exc
 
     def _forget_versions(self, had: dict[str, int]) -> None:
         """An apply that rolled back: drop the versions its rebuild recorded."""

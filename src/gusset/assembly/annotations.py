@@ -335,23 +335,28 @@ def solve_references(asm: Assembly, sources: dict[str, Any], placements: dict[st
         refs = tuple(item.refs)
         if item.error or (what == "dimension" and (item.value is None or item.kind in ("diameter", "radius"))):
             continue
-        names = {n for n in (_floating(r, asm) for r in refs) if n}
+        each: list[set[str]] = []  # what moves each ref
         moving: dict[int, tuple[str, Any]] = {}
         try:
             fixed = {}
             for i, r in enumerate(refs):
                 if _floating(r, asm):
+                    each.append({_floating(r, asm)})
                     continue
                 el = element(r, sources, asm, placements)
                 inst = r.instance if isinstance(r, Ref) and r.kind != "reference" else ""
                 ways = layout.movers(inst) if layout is not None and inst else []
+                each.append(set(ways))
                 if ways:
                     moving[i] = (inst, _local(el, placements[inst]))
-                    names.update(ways)
                 else:
                     fixed[i] = el
         except _Fail:
             continue  # measured as an error after
+        # a component's pose or joint that moves every side alike moves them together and changes nothing the
+        # equation measures (two points of one component, two components on one joint): not an unknown of it
+        together = set.intersection(*each) if len(each) > 1 else set()
+        names = set().union(*each) - {n for n in together if n[:1] in "@~"}  # a reference's ends move apart
         if not names:
             continue
         movers.update(n for n in names if n[:1] in "@~")

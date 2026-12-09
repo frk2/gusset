@@ -189,24 +189,6 @@ def reach_for(leg: float, mesh: dict[str, Any]) -> float:
     return max(float(mesh["reach"]) * leg, 1.0)
 
 
-def meets(edge, shape_b, reach: float, samples: int = 12) -> float | None:
-    """The widest gap between ``edge`` and ``shape_b`` (in the same coordinates) along the edge, or None when some
-    of the edge strays farther than ``reach`` from it (the parts do not meet there)."""
-    e = _Edge(edge)
-    widest = 0.0
-    box = _bbox(shape_b, reach)
-    if _bbox(edge).IsOut(box):
-        return None
-    for k in range(samples + 1):
-        u = e.u0 + (e.u1 - e.u0) * k / samples
-        d = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(e.curve.Value(u)).Vertex(), shape_b)
-        d.Perform()
-        if not d.IsDone() or d.Value() > reach:
-            return None
-        widest = max(widest, d.Value())
-    return widest
-
-
 def _edges_near(shape_a, shape_b, reach: float) -> list[_Edge]:
     """A's edges (longer than a speck) that lie within ``reach`` of B along their length."""
     box_b = _bbox(shape_b, reach)
@@ -607,21 +589,9 @@ def _hash_of(path: str | None) -> str | None:
     return _file_hash(str(path), st.st_mtime_ns, st.st_size)
 
 
-def holds(jd: dict[str, Any], instances: dict[str, dict[str, Any]]) -> bool:
-    """Whether a rigid joint holds at its components' placements. A joint between two floating components (a
-    weldment not yet joined to the ground, status "unreached") is not solved: each sits at its own ``at``, and
-    its weld is drawn only when they already sit where the joint puts them, as a consistent loop does."""
-    a, b = jd["a"]["instance"], jd["b"]["instance"]
-    la, lb = pose.joint_parts(jd)
-    rel = pose.mul(pose.inv(pose.mul(pose.from_list(instances[a]["placement"]), la)),
-                   pose.from_list(instances[b]["placement"]), lb)
-    return bool(pose.closure("rigid", rel)["closes"])
-
-
 def build(result: dict[str, Any], asm, sources: dict[str, Any], cache_dir: Path) -> list[dict[str, Any]]:
-    """A weld for each welded rigid joint that holds (``result`` is ``solve``'s), also between two floating
-    components that already sit where the joint puts them (``holds``) or whose weld edge meets the other part
-    across a gap the weld bridges (``meets``: a slip-fit boss turned in its hole): {"kind": "weld", "joint",
+    """A weld for each welded rigid joint that holds (``result`` is ``solve``'s), also in a weldment not joined to the
+    grounded component yet (the solver poses a floating group through its joints): {"kind": "weld", "joint",
     "instance" (the weld edge's component: the mesh is in its coordinates), "other", "process", "label",
     "tint", "roughness", "leg", "length", "closed", "mesh" (the .npz), "seconds"}, or {"kind": "weld",
     "joint", "error"} when its bead cannot be built."""
@@ -636,7 +606,7 @@ def build(result: dict[str, Any], asm, sources: dict[str, Any], cache_dir: Path)
         join = jd.get("join") or {}
         if jd.get("type") != "rigid" or join.get("kind") != "welded" or not jd.get("join_ok"):
             continue
-        if jd.get("status") not in ("ok", "loop_ok", "unreached"):
+        if jd.get("status") not in ("ok", "loop_ok"):
             continue
         t0 = time.perf_counter()
         edge_ref = join.get("edge") or {}
@@ -672,12 +642,6 @@ def build(result: dict[str, Any], asm, sources: dict[str, Any], cache_dir: Path)
                     raise WeldError("the weld edge is lost")
                 edge = TopoDS.Edge(found["shape"])
                 shape_b = src_b.shape.Moved(TopLoc_Location(rel))
-                # Floating parts (the joint is not solved) get a bead where they sit, when that is where the weld
-                # joins them, or when the weld edge meets the other part across a gap the weld bridges: a slip-fit
-                # boss turned in its hole, or off its joint's frame by its clearance
-                if jd["status"] == "unreached" and not holds(jd, instances) and \
-                        meets(edge, shape_b, reach_for(leg, cfg["mesh"])) is None:
-                    raise WeldError("both parts are floating and do not sit where the weld joins them")
                 arrays = mesh_for(src_a.shape, edge, shape_b, process=process, leg=leg, lift=lift)
                 cache_dir.mkdir(parents=True, exist_ok=True)
                 tmp = path.with_suffix(".tmp.npz")

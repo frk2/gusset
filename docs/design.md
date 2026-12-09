@@ -25,7 +25,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Axis from geometry | Axis makes an axis from what is clicked, with the constraints that hold it: a round face (coaxial, at once), a straight edge (Add: along it), two parallel edges (midway), two circles or two points (through both), a point and an edge or axis (parallel) or a flat face or plane (square to it). No mode: a flat face or plane with nothing held locks a sketch plane as before. The axis lies on no plane (4 free) and its constraints hold it at 0 DOF. Requested by Faraz on 2026-12-08 (Scratchpad mockup "Axis from geometry", Q5 and Q6 both A); see "Reference geometry". |
 | Constraining two references | The Origin, the primary planes and a line's ends are selected like references; with one selected, a plain click on another reference, datum, plane or the Origin adds it, and the selection bar offers that pair's CAD constraints (Coincident, On line, Midpoint, Parallel, Perpendicular, Concentric, Collinear, In plane, Equal length) and a distance or angle, added directly and solved. **Symmetric** takes three: two of one kind and the plane, axis or line they mirror about (the pair's ⇋ Symmetric…, then a click on the mirror). Decided with Faraz on 2026-12-07 and 2026-12-08; see "Reference geometry". |
 | Constraining any two | A part's faces, edges and vertices pair too, with each other and with reference geometry: with one face, edge, vertex or reference selected, a plain click on another adds it, and the selection bar under the view bar's pills offers every constraint of the pair and a distance or angle, in place of Bridge, Mate, Mock and Ask (the Mate bar still offers a joint). Vertices are picked with the view bar's **Vertices** pill (off by default). A straight edge is a line (Midpoint, Collinear, Equal length), a round face or edge its axis. Between two fixed things (a component with freedom left is not fixed: "Constraints move components") a constraint that holds now adds directly; one that does not is dashed with ↗, and its click is a UI shortcut: the agent adds it and changes the model so it holds. Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constrain any two": Q1 A, Q2 A, Q3 A, Q4 B); see "Reference geometry". |
-| Constraints move components | A driving dimension or constraint moves a component within its degrees of freedom, as it moves a reference: a floating component (no joint to the grounded one) in all six, a jointed one only through the free values of the joints between it and the grounded one (what hangs on it moves too); the grounded component and a fixed one never move. Parts follow the layout: a part moves before it turns, and a reference moves only for what no part can take. Direct and live: the constraint is one undoable step, the part glides to where the solver puts it and the status bar says how far, and assembly.py keeps where it starts. A joint its constraints hold has its slider locked. Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constraints move components", all three answers A); see "Constraints move components". |
+| Constraints move components | A driving dimension or constraint moves a component within its degrees of freedom, as it moves a reference: a floating component (no joint to the grounded one) in all six, a jointed one only through the free values of the joints between it and the grounded one (what hangs on it moves too); a floating group (joined to each other, not to the grounded one) hangs on its root and moves as one, so what a child's own joints cannot reach moves the root; the grounded component and a fixed one never move. Parts follow the layout: a part moves before it turns, and a reference moves only for what no part can take. Direct and live: the constraint is one undoable step, the part glides to where the solver puts it and the status bar says how far, and assembly.py keeps where it starts. A joint its constraints hold has its slider locked. Decided with Faraz on 2026-12-08 (Scratchpad mockup "Constraints move components", all three answers A); see "Constraints move components". |
 | Constraints and dimensions apart | The model tree lists REFERENCES (datums and reference geometry), DIMENSIONS and CONSTRAINTS as three sections. In the viewport a constraint is a badge just beside what it relates, with no leader; one nobody named (`parallel_2`, `constraint_4`) shows its symbol alone. A click on a constraint (its badge or its row) lights the elements it relates. Reference lines are solid, never dotted, whether they float or not. Asked for by Faraz on 2026-12-08. |
 | Hide anything | Every model tree row (each part, joint, datum, reference, dimension and constraint, and the Origin and the three primary planes, now rows at the top of REFERENCES) has an eye: a click hides or shows it in the viewport. A right-click in the viewport hides what is under it: a part (**Hide**, **Isolate**: the other parts hide), a joint's glyph, a datum, reference, dimension or constraint (**Hide** above its menu), the Origin or a primary plane (**Hide** alone); on nothing, **Show all hidden (N)**. **H** hides the selection. A section's eye is its view-bar pill, the big switch (JOINTS: Joint axes; REFERENCES: Reference; DIMENSIONS and CONSTRAINTS: Dimensions; PARTS has none, so its eye hides every part): off, its rows' eyes grey out, each keeping its own state, and those hidden stay hidden when it comes back. Hiding is a view setting, kept in the project's `.gusset/view.json` (no undo step, nothing for the agent). Asked for by Faraz on 2026-12-08 (Scratchpad mockup "Hide anything": Q1 C, Q3 A, Q4 A named Isolate; the pill is the big switch); see "Hiding one thing at a time". |
 | Viewport highlights | A highlighted body (a joint's two components, an assembly check's, a task's or a view's parts) is tinted in the scene's depth, so nearer parts still cover it; a finding's faces and edges draw over everything, since they can sit inside a part or behind another. A click in the scene (a pick or empty space, not the view cube), another row in the tree, or Clear dismisses a highlight; an empty click also deselects the tree, so the same joint can be clicked again. |
@@ -305,7 +305,10 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   rotation. This is build123d's `connect_to` (tests compare against it); build123d's
   `LinearJoint` keeps the moving part's orientation, here the frames also align.
 - **Solving.** A breadth-first walk from the grounded component places every component
-  reached through valid joints (a joint is traversed from either side). Values outside
+  reached through valid joints (a joint is traversed from either side). Then each group of
+  components joined to each other but not to the grounded one is walked the same way from its
+  root (the first of them in assembly.py), which stays where assembly.py puts it: the group is
+  posed through its joints and moves as one (decided with Faraz on 2026-12-08). Values outside
   their limits are errors and are clamped. Defaults: revolute 0..360°, linear 0..100 mm,
   cylindrical both, ball ±45° per axis.
 - **Loops.** No general loop solver in M3: a joint whose two components are already placed
@@ -314,7 +317,8 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   info, with the joint value that closes them).
 - **DOF.** Rigid 0, revolute 1, linear 1, cylindrical 2, ball 3 per joint; the total is the
   tree's sum minus `6 - f` per consistent loop. A component not connected to the grounded
-  one is `assembly.floating` (6 free DOF, reported apart).
+  one is `assembly.floating`, reported apart: a lone one or a group's root 6 free DOF, a
+  component on a floating group its joint's.
 - **Interference** at the current pose: every pair of placed components whose boxes
   overlap is intersected with `BRepAlgoAPI_Common` (in OCCT's parallel mode, which gives the
   same result as the serial Boolean in about half the time) and adaptive volume integration.
@@ -447,11 +451,10 @@ and Gusset's own renders and captures leave them out. Their colours are the them
   B-rep, DFM, mass, interference, BOM or STEP export, and a cosmetic that cannot be built is left out
   rather than reported as an error. The first cosmetic is the weld bead. Each rigid joint held by
   `welded(edge(...))` that holds at the solved pose gets a fillet-weld mesh, built in the kernel after
-  the solve. So does a weldment not yet joined to the grounded component (a welded joint between two floating
-  components, which the solver leaves unsolved) when its parts already sit where the weld joins them: where the
-  joint's frames meet, or where the weld edge meets the other part across a gap the weld bridges (its `reach`
-  in `welds.toml`). A slip-fit boss turned in its hole, or off the hole's axis within its clearance, gets its
-  bead. Parts that sit apart get no bead, and the result's cosmetic entry says why:
+  the solve. So does a weldment not yet joined to the grounded component: the solver poses a floating group through its
+  joints from its root, so its parts sit where their welds join them (a slip-fit boss on its hole's axis, its
+  clearance round it), wherever their own `at=` puts them. The bead bridges a gap up to its `reach` in
+  `welds.toml`; one it cannot build is left out, and the result's cosmetic entry says why:
   - The bead follows the smooth run of the weld edge's component edges along the other component (both
     halves of a cope). When that edge is a bore's (a tube coped to the other's inside), the weld moves to
     the outer loop of the same cut faces.
@@ -774,8 +777,14 @@ solves them on every change.
     rotations about its own centre (its bounding box's, where it starts). A component on the joint tree moves only
     through the free values of the joints between it and the grounded one (a revolute's angle, a linear's position,
     a cylindrical's two, a ball's three; rigid none), and what hangs on it moves with it.
+  - **A floating group moves as one** (decided with Faraz on 2026-12-08). Components joined to each other but not
+    to the grounded one hang on the group's root (the first of them in assembly.py) as on the grounded tree, and the
+    root floats. One of them moves through the joints between it and the root first, then the root's pose: what a
+    child's own joints cannot reach moves the whole group, and it is not a target. A child they hold fully places
+    the root (`placed_by: "constraints"`), and the group is no longer floating.
   - **Parts follow the layout.** Each unknown has a tier: a component's translations and joint values, then a
-    floating component's rotations, then the references. A step uses a costlier tier only for what the cheaper ones
+    floating group root's translations, then a floating component's rotations, then a group root's, then the
+    references. A step uses a costlier tier only for what the cheaper ones
     cannot do, so a part moves before it turns, and a reference moves only for what no part can take (a grounded
     part's face). A reference on a part therefore still follows a grounded part.
   - **Direct and live.** As a reference keeps `near`, assembly.py keeps where a component starts (`at=`, `rotate=`,
@@ -788,7 +797,8 @@ solves them on every change.
     added directly). A joint's `held` and `held_by` say what its constraints take: a joint held fully has its
     slider locked ("held by …") and no motion sweep, and the DOF count drops by what they hold. A solved angle
     outside a joint's limits is an `assembly.limits` error.
-  - **What cannot reach.** One that only components could move for, and whose joints cannot reach it, is a target
+  - **What cannot reach.** One that only components could move for, and whose joints cannot reach it (on the grounded
+    tree: a floating group's root moves for it), is a target
     (`unreached`, an `assembly.constraint` error until the model holds it): the agent's add keeps it and changes the
     parts or joints, while the user's own add is refused and undone. One that over-defines a reference is refused as
     before. The whole-task diff shows a component a constraint moved as moved.

@@ -174,3 +174,70 @@ def test_moves_needs_a_moving_side_apart():
     assert moves([face, other], moving) and moves([face, top], moving) and moves([other, p], moving)
     assert not moves([face], moving) and not moves([face, dict(face, index=3)], moving)
     assert not moves([other, top], moving) and not moves([face, other], {})
+
+
+# ----------------------------------------------------------------------------- a floating group (2026-12-08)
+# a second plate that nothing joins to the grounded one, with the arm hinged on it: a group posed from its root
+GROUP = ('ASSEMBLY.add("base", "plate", at=(0, 0, 80))\nASSEMBLY.add("arm")\n'
+         'ASSEMBLY.revolute("hinge", frame("base", "hinge"), face("arm", 10, type="cylinder", radius=3, '
+         'center=(-20, 0, 2.5)), angle=0, limits=(0, 120))\n')
+
+
+def _on_its_joints(asm):
+    """Every component sits where the joint tree puts it from its parent (the solved joint values)."""
+    poses = pose.repose(asm)
+    return all(pose.to_list(poses[i["name"]]) == pytest.approx(i["placement"], abs=1e-6) for i in asm["instances"])
+
+
+def test_a_floating_group_hangs_on_its_root(project, kernel):
+    asm = _solve(kernel, project, GROUP)
+    hinge = next(j for j in asm["joints"] if j["name"] == "hinge")
+    assert hinge["status"] == "ok" and (hinge["parent"], hinge["child"]) == ("base", "arm")
+    assert _inst(asm, "arm")["placed_by"] == "hinge" and _on_its_joints(asm)
+    assert _inst(asm, "arm")["pose"]["position"][2] == pytest.approx(90)  # on the base's hinge, not at its own at
+    assert set(asm["floating"]) == {"base", "arm"}
+    assert asm["dof"]["floating"] == {"base": 6, "arm": 1} and asm["dof"]["total"] == 0
+    assert asm["annotations"]["moving"] == {"base": 6, "arm": 7}
+    found = next(f for f in asm["findings"] if f["rule"] == "assembly.floating" and "arm" in f["message"])
+    assert found["severity"] == "warning" and "joined to base" in found["message"]
+
+
+def test_what_a_childs_joint_cannot_reach_moves_its_floating_root(project, kernel):
+    """The arm's origin on a point its hinge cannot swing it to: the root (the base) moves, and the arm stays on its
+    hinge, instead of a target the model must meet."""
+    asm = _solve(kernel, project, GROUP + POINT
+                 + 'ASSEMBLY.constrain("on_p", "coincident", origin("arm"), reference("p"))\n')
+    on_p = _con(asm, "on_p")
+    assert on_p["status"] == "ok" and "unreached" not in on_p
+    assert {"base", "joint hinge"} <= set(on_p["drives"])
+    assert _inst(asm, "arm")["pose"]["position"] == pytest.approx([40, 40, 0], abs=1e-6)
+    assert _ref(asm, "p")["origin"] == pytest.approx([40, 40, 0])  # the layout stays: the group goes to it
+    assert _inst(asm, "base")["moved"]["mm"] > 1 and _on_its_joints(asm)
+    assert 'ASSEMBLY.add("base", "plate", at=(0, 0, 80))' in (project / "assembly.py").read_text()
+
+
+def test_a_childs_own_joint_moves_before_its_root(project, kernel):
+    """What the hinge can do alone (turn the arm parallel to a tilted plane) turns the hinge; the root stays."""
+    asm = _solve(kernel, project, GROUP + TILTED + ALONG)
+    assert _con(asm, "arm_along")["status"] == "ok"
+    hinge = next(j for j in asm["joints"] if j["name"] == "hinge")
+    assert hinge["values"]["angle"] == pytest.approx(40, abs=1e-6) and hinge["held_by"] == ["arm_along"]
+    assert "moved" not in _inst(asm, "base") and _on_its_joints(asm)
+
+
+def test_a_child_held_fully_places_its_floating_root(project, kernel):
+    """A block welded on a floating plate, held fully by its constraints: the plate goes where the block must be."""
+    body = ('ASSEMBLY.add("base", "plate", at=(0, 0, 80))\nASSEMBLY.add("block", "stop_block")\n'
+            'ASSEMBLY.rigid("seat", frame("base", "block_seat"), origin("block"), '
+            'join=welded(edge("block", 24, type="line", center=(0, -5, 0))))\n'
+            'ASSEMBLY.constrain("flat", "coincident", face("block", 10, type="plane"), reference("top"))\n'
+            'ASSEMBLY.constrain("square", "parallel", face("block", 9, type="plane"), reference("front"))\n'
+            'ASSEMBLY.constrain("at_o", "coincident", origin("block"), reference("origin"))\n')
+    asm = _solve(kernel, project, body)
+    assert all(_con(asm, n)["status"] == "ok" for n in ("flat", "square", "at_o"))
+    assert _inst(asm, "block")["pose"]["position"] == pytest.approx([0, 0, 0], abs=1e-6)
+    assert _inst(asm, "base")["placed_by"] == "constraints" and _inst(asm, "base")["moved"]["mm"] > 1
+    assert _inst(asm, "block")["placed_by"] == "seat" and _on_its_joints(asm)
+    assert not asm["floating"] and not asm["annotations"]["moving"]
+    found = [f for f in asm["findings"] if f["rule"] == "assembly.floating"]
+    assert found and all(f["severity"] == "info" for f in found)

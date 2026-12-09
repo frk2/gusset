@@ -257,7 +257,9 @@ edge is gone) is an error too: point it at the same feature in the new geometry 
 
 **Constraints move components.** A driving dimension or constraint on a component that has freedom left moves it:
 a floating component (no joint to the grounded one) in all six, a jointed one through the free values of the joints
-above it; the grounded and fixed ones never move. assembly.py keeps where it starts (`at=`, a joint's `angle=`): do not
+above it; parts joined to each other but not to the grounded one hang on their root (the first of them in assembly.py)
+and move as one, so what a child's own joints cannot reach moves the root; the grounded and fixed ones never move.
+assembly.py keeps where it starts (`at=`, a joint's `angle=`): do not
 copy the solved pose into it. To place a floating part against the layout, a constraint to a reference or a primary
 plane is enough. One its joints cannot reach is reported `unreached` (an `assembly.constraint` error): change the parts
 or joints so it holds, as for a broken driving dimension.

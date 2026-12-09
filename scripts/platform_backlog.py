@@ -74,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         if not problems:
             print(f"platform backlog: {len(found)} entries, all well formed")
     else:
+        sys.stdout.reconfigure(encoding="utf-8")  # the entries hold ⌘, ⚠ and ∥; a Windows console is cp1252
         sys.stdout.write(render(found))
     return 1 if problems else 0
 

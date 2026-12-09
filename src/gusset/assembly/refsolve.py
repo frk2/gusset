@@ -17,6 +17,17 @@ floating component's rotations (1), the references (2). A step is the least-squa
 only for what the cheaper ones cannot do (each the least it can): parts move before they turn, and references are the
 layout, moved only for what no part can take.
 
+A part may have to turn far (decided 2026-12-08 for "Solver can't rotate a floating component"): where two directions
+are square, a cross product is at its largest and a dot product at zero, flat in every direction a turn can take, so
+Gauss-Newton from there cannot start turning a part (a shaft at 90° to the axis it must be coaxial with). An unknown
+may name other starts (``seeds``: a floating pose turned a quarter or half turn about each axis, a joint's angle a
+quarter or half turn on): when an equation does not hold from where the parts are, or holds only by moving a
+reference, the solver tries again from each, and keeps the result that moves the references least, then turns the
+parts least, then moves them least. An equation that still does not hold is over-defined only where nothing left
+free can change it (``_fixed_for``: the parts it moves, moved within what the other equations leave them, leave it
+the same); where a part's freedom does change it, the solver only did not reach it, and says so, naming the part
+(``Result.unreached``).
+
 OCCT has no general 3D constraint solver, and OCP cannot pass Python equations to OCCT's ``math_NewtonFunctionSetRoot``
 (its classes cannot be subclassed from Python): decided with Faraz on 2026-12-06 (Q1 of "Floating references").
 """
@@ -46,6 +57,7 @@ class Unknown:
     host: str | None = None  # the frame it is placed on (another unknown's, or ``derive``'s), passed to ``place``
     tiers: list[int] | None = None  # each value's tier (see the module's text); None: a reference's (2)
     label: str = ""  # in words, for a conflict's message (its name when blank)
+    seeds: Callable[[list[float]], list[list[float]]] | None = None  # other starts from these values (see the text)
 
 
 @dataclass
@@ -68,6 +80,8 @@ class Result:
     errors: dict[str, str] = field(default_factory=dict)  # equations that cannot be measured at the start
     group_free: dict[str, int] = field(default_factory=dict)  # the freedom left to each group's references together
     derived: dict[str, Any] = field(default_factory=dict)  # what ``derive`` gave at the solution
+    unreached: dict[str, str] = field(default_factory=dict)  # of the conflicts, those a part with freedom left did not
+    # reach (the solver found no place for it where the equation holds): not over-defined
 
 
 REFERENCE_TIER = 2
@@ -169,10 +183,12 @@ def _step(jac: np.ndarray, r: np.ndarray, tiers: list[int]) -> np.ndarray:
     """The least-squares step for ``jac @ dx = -r`` in which each tier, costliest first, takes only what the cheaper
     tiers together cannot, the least it can (one tier: the plain least-norm step)."""
     levels = sorted(set(tiers))
+    # absolute: what a cheaper tier took leaves only noise, and so does a value where the residual is flat (a turn at
+    # 90°: its finite difference is noise, and a step through it would fling the value round)
+    cutoff = 1e-7 * max(1.0, float(np.abs(jac).max())) if jac.size else 0.0
     if len(levels) <= 1:
-        return np.linalg.lstsq(jac, -r, rcond=1e-10)[0]
+        return _lsq(jac, -r, cutoff)
     tiers_a = np.array(tiers)
-    cutoff = 1e-7 * max(1.0, float(np.abs(jac).max()))  # absolute: what a cheaper tier took leaves only noise
     target = -r
     dx = np.zeros(jac.shape[1])
     for k in range(len(levels) - 1, -1, -1):
@@ -219,6 +235,75 @@ def _free(system: _System, x: np.ndarray, equations: list[Equation],
     return {u.name: left([u.name]) for u in system.unknowns}, {k: left(v) for k, v in groups.items()}
 
 
+def _holds(r: np.ndarray) -> bool:
+    return not len(r) or float(np.max(np.abs(r))) <= HOLDS
+
+
+def _cost(system: _System, x0: np.ndarray, x: np.ndarray) -> tuple[float, ...]:
+    """How far a solution moved from ``x0``, costliest tier first (the references, the turns, the moves)."""
+    tiers = np.array(system.tiers)
+    d = x - x0
+    return tuple(round(float(np.linalg.norm(d[tiers == k])), 6) for k in sorted(set(system.tiers), reverse=True))
+
+
+def _reach(system: _System, x: np.ndarray, equations: list[Equation], eq: Equation) -> tuple[np.ndarray, np.ndarray]:
+    """``_newton`` for ``equations`` (the last ``eq``, the one added) from ``x``, and where it does not hold, or holds
+    only by moving a reference, again from each seed of the unknowns ``eq`` moves (see the module's text)."""
+    trial, r = _newton(system, x, equations)
+    seeded = [u for u in system.unknowns if u.seeds is not None and u.name in eq.names]
+    tiers = np.array(system.tiers)
+    if not seeded or (_holds(r) and not np.any(np.abs((trial - x)[tiers == REFERENCE_TIER]) > 1e-9)):
+        return trial, r
+    found = [(trial, r)] if _holds(r) else []
+    for u in seeded:
+        sl = system.slices[u.name]
+        for values in u.seeds(list(x[sl])):
+            start = x.copy()
+            start[sl] = values
+            try:
+                t, rt = _newton(system, start, equations)
+            except (ValueError, ArithmeticError):
+                continue
+            if _holds(rt):
+                found.append((t, rt))
+    return min(found, key=lambda f: _cost(system, x, f[0])) if found else (trial, r)
+
+
+PROBE = 10.0  # mm or degrees: how far ``_fixed_for`` moves a part's value to see whether an equation follows
+
+
+def _fixed_for(system: _System, x: np.ndarray, held: list[Equation], eq: Equation, names: list[str]) -> bool:
+    """Whether ``eq`` is the same wherever the parts ``names`` go while ``held`` hold: each moved to its seeds and
+    ``PROBE`` either way in each value, then put back on ``held``. Then the freedom they have left cannot serve it,
+    and it over-defines them; else the solver only did not reach it."""
+    try:
+        r0 = system.residuals(x, [eq])
+    except (ValueError, ArithmeticError):
+        return True
+    starts = []
+    for n in names:
+        u = next(u for u in system.unknowns if u.name == n)
+        sl = system.slices[n]
+        for values in (u.seeds(list(x[sl])) if u.seeds else []):
+            start = x.copy()
+            start[sl] = values
+            starts.append(start)
+        for i in range(sl.start, sl.stop):
+            for d in (PROBE, -PROBE):
+                start = x.copy()
+                start[i] += d
+                starts.append(start)
+    for start in starts:
+        try:
+            t, r = _newton(system, start, held)
+            # by how far it is off (a part turned over flips a distance's sign, not how far it is)
+            if _holds(r) and abs(float(np.linalg.norm(system.residuals(t, [eq]))) - float(np.linalg.norm(r0))) > 1e-4:
+                return False
+        except (ValueError, ArithmeticError):
+            continue
+    return True
+
+
 def solve(unknowns: list[Unknown], equations: list[Equation], groups: dict[str, list[str]] | None = None,
           derive: Callable[[dict[str, Any]], dict[str, Any]] | None = None) -> Result:
     """Place the references (and move the components) so the equations hold, adding them one at a time (see the
@@ -227,9 +312,11 @@ def solve(unknowns: list[Unknown], equations: list[Equation], groups: dict[str, 
     placements from their poses and joint values)."""
     system = _System(unknowns, derive)
     labels = {u.name: u.label or u.name for u in unknowns}
+    parts = {u.name for u in unknowns if u.tiers is not None and REFERENCE_TIER not in u.tiers}
     x = np.array([v for u in unknowns for v in u.x0], dtype=float)
     held: list[Equation] = []
     conflicts: dict[str, str] = {}
+    unreached: dict[str, str] = {}
     errors: dict[str, str] = {}
     for eq in equations:
         try:
@@ -237,8 +324,17 @@ def solve(unknowns: list[Unknown], equations: list[Equation], groups: dict[str, 
         except (ValueError, ArithmeticError) as exc:
             errors[eq.key] = str(exc)
             continue
-        trial, r = _newton(system, x, [*held, eq])
-        if len(r) and float(np.max(np.abs(r))) > HOLDS:
+        trial, r = _reach(system, x, [*held, eq], eq)
+        if not _holds(r):
+            free, _ = _free(system, x, held)
+            loose = sorted(n for n in eq.names if n in parts and free.get(n, 0))
+            if loose and not _fixed_for(system, x, held, eq, loose):  # a part that can still move did not get there: not reached, not over-defined
+                turns = [n for n in loose if 1 in (next(u for u in unknowns if u.name == n).tiers or [])]
+                unreached[eq.key] = conflicts[eq.key] = (
+                    "the solver found no pose of " + ", ".join(f"{labels[n]} ({free[n]} degrees of freedom free)"
+                                                               for n in turns) + " where it holds" if turns
+                    else f"{', '.join(labels[n] for n in loose)} cannot move so it holds")
+                continue
             names = sorted(labels.get(n, n) for n in {n for e in held for n in e.names} & set(eq.names))
             with_ = [e.key.split(":", 1)[-1] for e in held if set(e.names) & set(eq.names)]
             conflicts[eq.key] = (f"it cannot hold with {', '.join(with_)} ({', '.join(names)} has no freedom left "
@@ -251,4 +347,4 @@ def solve(unknowns: list[Unknown], equations: list[Equation], groups: dict[str, 
     return Result(frames={k: v for k, v in frames.items() if k in system.slices},
                   values={u.name: [round(float(v), 9) + 0.0 for v in x[system.slices[u.name]]] for u in unknowns},
                   free=free, held=[e.key for e in held], conflicts=conflicts, errors=errors, group_free=group_free,
-                  derived={k: v for k, v in frames.items() if k not in system.slices})
+                  derived={k: v for k, v in frames.items() if k not in system.slices}, unreached=unreached)

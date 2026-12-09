@@ -159,3 +159,18 @@ def test_the_users_add_is_refused_where_the_agents_is_kept(project, kernel):
     assert out["constraint"]["status"] == "ok"
     hinge = next(j for j in service.assembly["joints"] if j["name"] == "hinge")
     assert hinge["values"]["angle"] == pytest.approx(40, abs=1e-6)
+
+
+def test_moves_needs_a_moving_side_apart():
+    """The bar's test of what the solver changes: a free component against anything else, or a reference; never a
+    diameter or two faces of one component (moving it carries both)."""
+    from gusset.app.constrain import moves
+
+    moving = {"block": 6}
+    face = {"topology": "face", "component": "block", "index": 1}
+    other = {"topology": "face", "component": "plate", "index": 2}
+    top = {"topology": "reference", "name": "top"}
+    p = {"topology": "reference", "name": "p"}
+    assert moves([face, other], moving) and moves([face, top], moving) and moves([other, p], moving)
+    assert not moves([face], moving) and not moves([face, dict(face, index=3)], moving)
+    assert not moves([other, top], moving) and not moves([face, other], {})

@@ -152,30 +152,13 @@ def test_symmetric_three_picks(qtbot, tmp_path, evidence_dir, kernel):
     bar = w.selection_bar
     assert "about plane_1" in bar.count.text() and not bar.pair_buttons["symmetric"].isEnabled()
 
-    # the Dimension tool: two picks, the chip, the mirror (the Front plane) as the third pick
+    # two points about a primary plane (Front), by the selection bar too (the Dimension tool offers no constraints)
     w.viewer.clear_selection()
-    w.act_dimension.setChecked(True)
-    for key in ("reference:point_3", "reference:point_4"):
-        w._on_annotation_activated(key)
-    dbar = w.dimension_bar
-    assert "symmetric" in dbar.chip_buttons and dbar.chip_buttons["symmetric"].isVisible()
-    _shot(w, out / "sym-3-dimension-two-picks.png")
-    dbar.chip_buttons["symmetric"].click()
-    assert core.snapper.mirror and "pick a plane, axis or line" in dbar.label.text()
-    _shot(w, out / "sym-3-dimension-pick-mirror.png")
-    before = set(_cons(w))
-    w._on_annotation_activated("reference:front")
-    qtbot.waitUntil(lambda: len(set(_cons(w)) - before) == 1, timeout=60000)
-    name = (set(_cons(w)) - before).pop()
-    assert _cons(w)[name]["status"] == "ok" and _cons(w)[name]["about"] == "Front plane"
-    qtbot.waitUntil(lambda: not core.snapper.picks, timeout=10000)
+    _symmetric_by_bar(w, qtbot, "reference:point_3", "reference:point_4", "reference:front", out, "sym-3-front")
     refs = _refs(w)
     p3, p4 = refs["point_3"]["origin"], refs["point_4"]["origin"]
     assert p4 == pytest.approx([p3[0], -p3[1], p3[2]], abs=1e-6)
-    w.act_dimension.setChecked(False)
     w.viewer.clear_selection()
-    _shot(w, out / "sym-3-dimension-solved.png")
-    _shot_top(w, out / "sym-3-dimension-solved-top.png")
 
     # every constraint holds
     assert all(c["status"] == "ok" for c in _cons(w).values())

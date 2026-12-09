@@ -114,9 +114,9 @@ def test_main_toolbar_and_menus(qtbot, demo_project, fake_cli):
     qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")), timeout=60000)
     w.viewer.setFocus()
     qtbot.keyClick(w.viewer, Qt.Key.Key_D)
-    assert w.act_dimension.isChecked() and w.viewer.core.dimension_mode and w.dimension_bar.isVisible()
+    assert w.act_dimension.isChecked() and w.viewer.core.dimension_mode and w.viewer.core.hint
     qtbot.keyClick(w.viewer, Qt.Key.Key_D)
-    assert not w.act_dimension.isChecked() and not w.viewer.core.dimension_mode and not w.dimension_bar.isVisible()
+    assert not w.act_dimension.isChecked() and not w.viewer.core.dimension_mode and not w.viewer.core.hint
     # R the Measure tool (M is Mark up's): no two actions share a shortcut (Qt would run neither)
     keys = [a.shortcut().toString() for a in w.findChildren(QAction) if not a.shortcut().isEmpty()]
     assert len(keys) == len(set(keys)), sorted(keys)

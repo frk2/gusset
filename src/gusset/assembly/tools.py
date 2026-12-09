@@ -803,15 +803,16 @@ class AssemblyToolsMixin:
 
     # -------------------------------------------------------- dimensions and constraints
     def add_dimension(self, name: str, a: Any, b: Any = None, kind: str | None = None, value: float | None = None,
-                      tol: float | None = None, direct: bool = False) -> dict[str, Any]:
+                      tol: float | None = None, at: Any = None, direct: bool = False) -> dict[str, Any]:
         """Add (or, under the name of an existing one, replace) a dimension in assembly.py: the distance or angle
         between two refs, or the diameter or radius of one round face or edge. ``value`` makes it a target the
-        design must hold within ``tol``. The viewport draws it; returns what it measures. ``direct``: the user's own
-        add (no agent), refused too when the components it would move cannot move so it holds."""
+        design must hold within ``tol``; ``at`` (x, y, z in the first ref's component's coordinates) is where the
+        viewport draws its value (the Dimension tool's placement). Returns what it measures. ``direct``: the user's
+        own add (no agent), refused too when the components it would move cannot move so it holds."""
         with self._lock:
             refs = [self._ref(a, what="ref a")] + ([self._ref(b, what="ref b")] if b is not None else [])
             try:
-                line = src.dimension_code(name, refs, kind, value, tol)
+                line = src.dimension_code(name, refs, kind, value, tol, at)
             except src.SourceError as exc:
                 raise self._error(str(exc)) from exc
             text = self._annotation_text(name, line)
@@ -867,6 +868,24 @@ class AssemblyToolsMixin:
             new = src.set_kwargs(text, name, kw)
             what = "variable" if variable else f"driving {value:g}"
             self._write(new, f"dimension {name} {what}", check=lambda asm: _refused(asm, name, "dimensions"))
+            line = src.find(self._source_text(), name)
+            return self._annotation_result(name, self._source_text()[line.start:line.end] if line else "", "dimensions")
+
+    def place_dimension(self, name: str, at: Any) -> dict[str, Any]:
+        """Move where dimension ``name``'s value is drawn (a drag of its tag in the viewport): ``at``, x, y, z in its
+        first ref's component's coordinates. One undoable step; nothing it measures changes."""
+        with self._lock:
+            if not self.has_assembly():
+                raise self._error("the project has no assembly.py")
+            text = self._source_text()
+            stmt = src.find(text, name)
+            if stmt is None or stmt.method != "dimension":
+                raise self._error(f"assembly.py has no dimension named {name!r}")
+            try:
+                new = src.set_kwargs(text, name, {"at": src.point_code(at)})
+            except src.SourceError as exc:
+                raise self._error(str(exc)) from exc
+            self._write(new, f"move dimension {name}", check=lambda asm: _refused(asm, name, "dimensions"))
             line = src.find(self._source_text(), name)
             return self._annotation_result(name, self._source_text()[line.start:line.end] if line else "", "dimensions")
 

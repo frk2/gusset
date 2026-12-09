@@ -433,6 +433,8 @@ class ViewerCore:
         self._diff_swapped: dict[str, tuple[Any, Any]] = {}  # instance -> the scene's own (item, presentation)
         self.diff_owner: dict[int, str] = {}  # id(a diff presentation) -> the instance or part it shows (Show me)
         self.gear = None  # the busy gears in the corner (app/busy_gear.py: GearOverlay), made when they first show
+        self.hint_label = None  # a tool's hint in the bottom-left corner (``set_hint``): the Dimension tool's
+        self.hint = ""  # its text
 
     def _material(self, provenance: dict[str, Any]) -> Graphic3d_MaterialAspect:
         name = look.finish_name(provenance)
@@ -483,6 +485,7 @@ class ViewerCore:
         self.glyph_joints = _glyph_joints(self.joints)
         self.cosmetic_specs = welds(cosmetics)
         self.annotations.data = annotations or {}
+        self.annotations.moving = {}  # a dragged dimension's new place is saved in what came now
         self.set_items(items, fit=fit)
 
     def set_items(self, items: list[SceneItem], fit: bool | list[str] = False) -> None:
@@ -1508,6 +1511,7 @@ class ViewerCore:
         """The assembly's ``annotations`` (dimensions and constraints, measured by the kernel); datums come with the
         scene items. Drawn while ``annotations.visible``, hidden in a diff."""
         self.annotations.data = data or {}
+        self.annotations.moving = {}  # a dragged dimension's new place is saved in what came now
         self._draw_annotations()
         if redraw:
             self.redraw()
@@ -2127,6 +2131,11 @@ class ViewerCore:
             self.redraw()
             return
         if self.dimension_mode:
+            draft = self.snapper.draft
+            if draft is not None:  # the dimension follows the cursor until a click places it; then it stays
+                if draft.phase == "place" and self.snapper.place_draft(x, y):
+                    self.redraw()
+                return
             self.snapper.set_hover(self.snapper.snap(x, y), (x, y))
             self.redraw()
             return
@@ -2147,6 +2156,77 @@ class ViewerCore:
             self.redraw()
             return
         self.context.MoveTo(x, y, self.view, True)
+
+    def set_hint(self, text: str | None) -> None:
+        """A tool's hint, a line in the viewport's bottom-left corner (the Dimension tool's: what to pick, how to place
+        and add); None or "" hides it. Drawn by OCCT, never pickable, left out of Gusset's renders."""
+        from OCP.AIS import AIS_TextLabel
+        from OCP.Aspect import Aspect_TODT_SUBTITLE, Aspect_TOTP_LEFT_LOWER
+        from OCP.collections import Vec2_int
+        from OCP.Graphic3d import Graphic3d_TMF_2d, Graphic3d_TransformPers, Graphic3d_ZLayerId_TopOSD
+        from OCP.TCollection import TCollection_ExtendedString
+
+        from .annotations import COLORS, _color, label_font
+        from .theme import CURRENT
+
+        self.hint = text or ""
+        if not text:
+            if self.hint_label is not None:
+                self.context.Remove(self.hint_label, False)
+                self.hint_label = None
+            return
+        if self.hint_label is None:
+            label = AIS_TextLabel()
+            label.SetHeight(max(11.0, 12.5 * self.scale))
+            label.SetFont(label_font())
+            label.SetColor(_color(CURRENT.mute))
+            label.SetDisplayType(Aspect_TODT_SUBTITLE)
+            label.SetColorSubTitle(_color(COLORS["dimension_fill"]))
+            label.SetZLayer(Graphic3d_ZLayerId_TopOSD)
+            label.SetTransformPersistence(Graphic3d_TransformPers(
+                Graphic3d_TMF_2d, Aspect_TOTP_LEFT_LOWER, Vec2_int(round(14 * self.scale), round(16 * self.scale))))
+            self.hint_label = label
+        self.hint_label.SetText(TCollection_ExtendedString(f" {text} ", True))
+        if self.context.IsDisplayed(self.hint_label):
+            self.context.Redisplay(self.hint_label, False)
+        else:
+            self.context.Display(self.hint_label, 0, -1, False)
+            self.context.Deactivate(self.hint_label)
+
+    def dimension_geometry(self, name: str) -> dict[str, Any] | None:
+        """A saved dimension's geometry in world coordinates, as the Dimension tool's draft has it
+        (``dimension_tool.cursor_place``): its anchors, a round one's centre and axis, an angle's vertex and
+        directions; None when it is not drawn."""
+        ann = self.annotations
+        d = next((x for x in ann.data.get("dimensions") or [] if x.get("name") == name), None)
+        if d is None:
+            return None
+        anchors = [ann._anchor(a) for a in d.get("anchors") or []]
+        if len(anchors) != 2 or any(p is None for p in anchors):
+            return None
+        geo: dict[str, Any] = {"kind": d.get("kind"), "anchors": anchors, "instance": d["anchors"][0][0]}
+        if d.get("center") and d.get("axis"):
+            geo.update(center=ann._anchor(d["center"]), axis=ann._local_dir(d["center"][0], d["axis"]))
+            if geo["kind"] == "radius":
+                geo["center"] = anchors[0]
+            else:
+                geo["center"] = [(anchors[0][i] + anchors[1][i]) / 2 for i in range(3)]
+        if geo["kind"] == "angle":
+            if not (d.get("vertex") and d.get("dirs")):
+                return None
+            geo.update(vertex=ann._anchor(d["vertex"]), da=ann._local_dir(d["vertex"][0], d["dirs"][0]),
+                       db=ann._local_dir(d["vertex"][0], d["dirs"][1]))
+        return geo
+
+    def to_local(self, instance: str, world) -> list[float]:
+        """A world point in ``instance``'s own coordinates ("" or an instance not shown: the world's)."""
+        item = self.items.get(instance) if instance else None
+        if item is None:
+            return [float(v) for v in world]
+        from OCP.gp import gp_Pnt
+
+        q = gp_Pnt(*[float(v) for v in world]).Transformed(item.trsf().Inverted())
+        return [q.X(), q.Y(), q.Z()]
 
     def set_dimension_mode(self, on: bool) -> None:
         """The Dimension tool on or off: on, faces and edges are pickable and the cursor snaps."""
@@ -2317,10 +2397,11 @@ class ViewerCore:
         finally:
             self.view.SetImmediateUpdate(old)
 
-    def render_png(self, path: str | Path, width: int, height: int, redraw: bool = True) -> Path:
+    def render_png(self, path: str | Path, width: int, height: int, redraw: bool = True, hint: bool = False) -> Path:
         """Render the current view offscreen at the given size and save it as PNG. ``redraw=False``: the caller
         draws the window again itself (after putting back a camera or scene it changed for this render), so the
-        screen never shows the render's view."""
+        screen never shows the render's view. ``hint``: keep a tool's hint in the corner (a capture of the window, as
+        the user sees it); Gusset's other renders leave it out."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         image = Image_AlienPixMap()
@@ -2334,8 +2415,16 @@ class ViewerCore:
             self._project_callouts(width, height, self.scale * (factor if rescale else 1.0))
             if self.ground is not None:
                 self.ground.update(self.view)
-            with self.gear.hidden() if self.gear is not None else nullcontext():  # the busy gears are the app's
-                ok = self.view.ToPixMap(image, width, height, Graphic3d_BufferType.Graphic3d_BT_RGB)
+            hint = not hint and self.hint_label is not None and self.context.IsDisplayed(self.hint_label)
+            if hint:  # a tool's hint is the app's, as the gears are
+                self.context.Erase(self.hint_label, False)
+            try:
+                with self.gear.hidden() if self.gear is not None else nullcontext():  # the busy gears are the app's
+                    ok = self.view.ToPixMap(image, width, height, Graphic3d_BufferType.Graphic3d_BT_RGB)
+            finally:
+                if hint:
+                    self.context.Display(self.hint_label, 0, -1, False)
+                    self.context.Deactivate(self.hint_label)
         finally:
             if rescale:
                 self._scale_cube(self.scale)
@@ -2402,6 +2491,12 @@ class OCCViewerWidget(QWidget):
     ready = Signal()
     dimensionPicked = Signal(dict)  # the Dimension tool's pick (app/dimension_tool.py)
     dimensionCancelled = Signal()  # Esc with the Dimension tool on
+    draftChanged = Signal()  # the Dimension tool's draft dimension was placed, or its value typed
+    draftEntered = Signal()  # Enter on the draft dimension: add it
+    draftMenuRequested = Signal(object)  # right-click with a draft dimension: its menu at this global position
+    dimensionMoved = Signal(str, list)  # a saved dimension's tag dragged: its name and the world point it was left at
+    dimensionEditRequested = Signal(str)  # a double-click on a saved dimension's tag: type its value there
+    dimensionValueEntered = Signal(str, float)  # Enter on a saved dimension's value typed in the viewport
     referencePicked = Signal(dict)  # a primary plane picked and locked (Plane: its values)
     referencePlaced = Signal(dict)  # Point or Axis: a click on the locked plane adds one
     referenceCancelled = Signal()  # Esc with Point, Axis or Plane on
@@ -2434,6 +2529,7 @@ class OCCViewerWidget(QWidget):
         self._press: QPoint | None = None
         self._button = Qt.MouseButton.NoButton
         self._dragging = False
+        self._moving: tuple[str, str] | None = None  # a dimension being dragged: ("draft" or "dimension", its name)
         self._glide: QVariantAnimation | None = None
         # the last datum, reference, dimension or constraint selected (Delete deletes it), or None
         self.selected_annotation: str | None = None
@@ -2806,8 +2902,19 @@ class OCCViewerWidget(QWidget):
             self.referenceHovered.emit()
 
     def _dimension_click(self, x: int, y: int) -> None:
-        """A click with the Dimension tool on: pick what the cursor snaps to (physical pixels)."""
+        """A click with the Dimension tool on: pick what the cursor snaps to (physical pixels); with a draft dimension
+        following the cursor, place it there and type its value (Enter adds it)."""
         core = self.ensure_core()
+        draft = core.snapper.draft
+        if draft is not None and not self.measuring_tool():
+            if draft.phase == "place":
+                core.snapper.place_draft(x, y)
+                draft.phase = "edit"
+                core.snapper.draw_draft()
+                core.redraw()
+                self.setFocus()
+                self.draftChanged.emit()
+            return
         core.ensure_selection()
         core.context.MoveTo(x, y, core.view, False)
         if core.context.HasDetected() and core.context.DetectedInteractive() is not None and (
@@ -2826,6 +2933,28 @@ class OCCViewerWidget(QWidget):
         core.snapper.draw()
         core.redraw()
         self.dimensionPicked.emit(target)
+
+    def measuring_tool(self) -> bool:
+        """Whether the picks are the Measure tool's (no draft dimension: it saves nothing)."""
+        return bool(getattr(self.window(), "measuring", False))
+
+    def drag_at(self, start: tuple[int, int], end: tuple[int, int], steps: int = 6) -> None:
+        """Programmatic press, drag and release of the left button in logical pixels (tests and evidence)."""
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QMouseEvent as Ev
+
+        def send(kind, x, y, buttons):
+            ev = Ev(kind, QPointF(x, y), self.mapToGlobal(QPointF(x, y)), Qt.MouseButton.LeftButton, buttons,
+                    Qt.KeyboardModifier.NoModifier)
+            {Ev.Type.MouseButtonPress: self.mousePressEvent, Ev.Type.MouseMove: self.mouseMoveEvent,
+             Ev.Type.MouseButtonRelease: self.mouseReleaseEvent}[kind](ev)
+
+        send(Ev.Type.MouseButtonPress, *start, Qt.MouseButton.LeftButton)
+        for i in range(1, steps + 1):
+            x = start[0] + (end[0] - start[0]) * i / steps
+            y = start[1] + (end[1] - start[1]) * i / steps
+            send(Ev.Type.MouseMove, x, y, Qt.MouseButton.LeftButton)
+        send(Ev.Type.MouseButtonRelease, *end, Qt.MouseButton.NoButton)
 
     def hover_at(self, x: int, y: int) -> None:
         """Programmatic hover in logical pixels (tests)."""
@@ -2850,8 +2979,11 @@ class OCCViewerWidget(QWidget):
         Returns the key: the mark's, ``part:<name>``, or "" for nothing."""
         core = self.ensure_core()
         r = self.devicePixelRatioF()
-        hit = core.mark_at(x * r, y * r)
         at = self.mapToGlobal(QPoint(x, y))
+        if core.dimension_mode and core.snapper.draft is not None:  # the draft's name, tolerance, driving or variable
+            self.draftMenuRequested.emit(at)
+            return "draft"
+        hit = core.mark_at(x * r, y * r)
         if hit and not hit.startswith("joint:"):
             self.annotationMenuRequested.emit(hit, at)
             return hit
@@ -2916,6 +3048,7 @@ class OCCViewerWidget(QWidget):
         self._press = event.position().toPoint()
         self._button = event.button()
         self._dragging = False
+        self._moving = self._grab(*self._px(self._press)) if event.button() == Qt.MouseButton.LeftButton else None
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self.core is None:
@@ -2932,12 +3065,17 @@ class OCCViewerWidget(QWidget):
             return
         if not self._dragging and (pos - self._press).manhattanLength() > CLICK_SLOP:
             self._dragging = True
+            if self._moving is not None:  # a dimension's tag (or the draft) is dragged, not the camera
+                self._move_dimension(x, y)
+                return
             px, py = self._px(self._press)
             if self._button == Qt.MouseButton.LeftButton and not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
                 self.core.view.StartRotation(px, py)
             self._last = (px, py)
         if self._dragging:
-            if self._button == Qt.MouseButton.LeftButton and not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            if self._moving is not None:
+                self._move_dimension(x, y)
+            elif self._button == Qt.MouseButton.LeftButton and not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
                 self.core.move_camera(self.core.view.Rotation, x, y)
             else:
                 lx, ly = self._last
@@ -2951,6 +3089,11 @@ class OCCViewerWidget(QWidget):
             self._marking = False
             self._stroke("end", *self._px(event.position()))
             return
+        if self._dragging and self._moving is not None:
+            self._drop_dimension()
+            self._press, self._dragging, self._button, self._moving = None, False, Qt.MouseButton.NoButton, None
+            return
+        self._moving = None
         if not self._dragging and self._button == Qt.MouseButton.LeftButton and self._press is not None:
             toggle = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
             x, y = self._px(self._press)
@@ -2971,6 +3114,53 @@ class OCCViewerWidget(QWidget):
         self._dragging = False
         self._button = Qt.MouseButton.NoButton
 
+    def type_key(self, key: int, text: str = "") -> bool:
+        """A key for a dimension's value being typed in the viewport: the Dimension tool's draft (a digit typed while
+        it follows the cursor places it there), or a saved dimension's (a double-click on its tag). Enter adds or sets
+        it, Esc cancels. Whether the key was taken."""
+        core = self.core
+        draft = core.snapper.draft if core.dimension_mode and not self.measuring_tool() else None
+        editing = core.annotations.editing
+        edit = draft.edit if draft is not None and draft.driving else None
+        if draft is not None and edit is None:  # variable: no value to type; Enter adds it, Esc cancels
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.draftEntered.emit()
+                return True
+            return False
+        if edit is None and editing is not None:
+            edit = editing["edit"]
+        if edit is None:
+            return False
+        got = edit.key(key, text)
+        if got is None:
+            return False
+        if got == "cancel":
+            if draft is not None:
+                return False  # Esc: the tool's own (the picks and the draft go)
+            core.annotations.editing = None
+            core.annotations.draw()
+            core.redraw()
+            return True
+        if got == "enter":
+            if draft is not None:
+                self.draftEntered.emit()
+            elif edit.value() is not None:
+                name = editing["name"]
+                core.annotations.editing = None
+                core.annotations.draw()
+                core.redraw()
+                self.dimensionValueEntered.emit(name, edit.value())
+            return True
+        if draft is not None:
+            if draft.phase == "place":
+                draft.phase = "edit"
+                self.draftChanged.emit()
+            core.snapper.draw_draft()
+        else:
+            core.annotations.draw()
+        core.redraw()
+        return True
+
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         # the first click of the two added the point: the double-click ends the Line tool's chain there
         if (self.core is not None and event.button() == Qt.MouseButton.LeftButton and self.core.reftool.kind == "line"
@@ -2978,7 +3168,73 @@ class OCCViewerWidget(QWidget):
             self._press, self._dragging, self._button = None, False, Qt.MouseButton.NoButton
             self.finish_line()
             return
+        if self.core is not None and event.button() == Qt.MouseButton.LeftButton and self.double_click_tag(
+                *self._px(event.position().toPoint())):
+            self._press, self._dragging, self._button = None, False, Qt.MouseButton.NoButton
+            return
         super().mouseDoubleClickEvent(event)
+
+    def double_click_tag(self, x: float, y: float) -> bool:
+        """A double-click at (x, y), physical pixels, on a saved dimension's tag (outside the tools): type its value
+        there (``dimensionEditRequested``)."""
+        core = self.core
+        if core.dimension_mode or core.reftool.kind or core.markup_mode:
+            return False
+        key = core.annotations.tag_at(core.view, x, y)
+        if not key or not key.startswith("dimension:"):
+            return False
+        self.dimensionEditRequested.emit(key.split(":", 1)[1])
+        return True
+
+    # ------------------------------------------------------------ dragging a dimension
+    def _grab(self, x: int, y: int) -> tuple[str, str] | None:
+        """What a left press at (x, y), physical pixels, drags instead of the camera: the Dimension tool's draft
+        (while it follows the cursor, or on its tag once placed), or outside the tools a saved dimension's tag."""
+        core = self.core
+        if core is None or core.reftool.kind or core.markup_mode:
+            return None
+        if core.dimension_mode:
+            draft = core.snapper.draft
+            if draft is not None and not self.measuring_tool() and (
+                    draft.phase == "place" or core.snapper.draft_tag_at(x, y)):
+                return ("draft", draft.name)
+            return None
+        key = core.annotations.tag_at(core.view, x, y)
+        if key and key.startswith("dimension:") and core.dimension_geometry(key.split(":", 1)[1]) is not None:
+            return ("dimension", key.split(":", 1)[1])
+        return None
+
+    def _move_dimension(self, x: int, y: int) -> None:
+        from .dimension_tool import cursor_place
+
+        core = self.core
+        what, name = self._moving
+        if what == "draft":
+            if core.snapper.place_draft(x, y):
+                core.redraw()
+            return
+        geo = core.dimension_geometry(name)
+        at = cursor_place(core.view, x, y, geo) if geo is not None else None
+        if at is not None:
+            core.annotations.moving[name] = at
+            core.annotations.draw()
+            core.redraw()
+
+    def _drop_dimension(self) -> None:
+        core = self.core
+        what, name = self._moving
+        if what == "draft":
+            draft = core.snapper.draft
+            if draft is not None:
+                draft.phase = "edit"
+                core.snapper.draw_draft()
+                core.redraw()
+                self.setFocus()
+                self.draftChanged.emit()
+            return
+        at = core.annotations.moving.get(name)
+        if at is not None:
+            self.dimensionMoved.emit(name, list(at))
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         if self.core is None or self.markup_held():
@@ -2990,6 +3246,8 @@ class OCCViewerWidget(QWidget):
         self.core.move_camera(self.core.view.ZoomAtPoint, x, y, x + step, y + step)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
+        if self.core is not None and self.type_key(event.key(), event.text()):
+            return
         if event.key() == Qt.Key.Key_F and self.core:
             self.fit()
         elif event.key() == Qt.Key.Key_Escape and self.core and self.core.reftool.kind:

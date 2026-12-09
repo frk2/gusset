@@ -13,3 +13,29 @@ constraint_distance = 0.01   # mm
 constraint_angle = 0.01      # degrees
 # Two axes or planes closer to parallel than this measure a distance between them (else their nearest approach).
 parallel = 0.001       # degrees
+
+# The tolerances a right-click on a dimension offers (the Dimension tool): the default above, and the four general
+# tolerance classes of ISO 2768-1 (decided with Faraz on 2026-12-08). A class's ± depends on the nominal size: a length
+# by the size itself, an angle by its shorter leg. The menu writes the number (tol=), never the class.
+[iso2768]
+classes = ["f", "m", "c", "v"]
+names = { f = "fine", m = "medium", c = "coarse", v = "very coarse" }
+# linear: [over, up to] mm and the ± for f, m, c, v (0: the class sets none for that size)
+linear = [
+    [0.5, 3, 0.05, 0.1, 0.2, 0],
+    [3, 6, 0.05, 0.1, 0.3, 0.5],
+    [6, 30, 0.1, 0.2, 0.5, 1.0],
+    [30, 120, 0.15, 0.3, 0.8, 1.5],
+    [120, 400, 0.2, 0.5, 1.2, 2.5],
+    [400, 1000, 0.3, 0.8, 2.0, 4.0],
+    [1000, 2000, 0.5, 1.2, 3.0, 6.0],
+    [2000, 4000, 0, 2.0, 4.0, 8.0],
+]
+# angular: the shorter leg [over, up to] mm and the ± in degrees for f, m, c, v
+angular = [
+    [0, 10, 1.0, 1.0, 1.5, 3.0],
+    [10, 50, 0.5, 0.5, 1.0, 2.0],
+    [50, 120, 0.3333, 0.3333, 0.5, 1.0],
+    [120, 400, 0.1667, 0.1667, 0.25, 0.5],
+    [400, 1e9, 0.0833, 0.0833, 0.1667, 0.3333],
+]

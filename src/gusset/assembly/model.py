@@ -464,12 +464,17 @@ class Dimension:
     tol: float | None = None
     error: str | None = None
     line: int | None = None
+    # where its value sits, placed by the user (the Dimension tool): a point in the first ref's component's own
+    # coordinates (world for the assembly's reference geometry), so it moves with that component; None: Gusset's place
+    at: tuple[float, float, float] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = {"name": self.name, "kind": self.kind, "refs": [_side(r) for r in self.refs], "line": self.line}
         for key in ("value", "tol", "error"):
             if getattr(self, key) is not None:
                 out[key] = getattr(self, key)
+        if self.at is not None:
+            out["at"] = list(self.at)
         return out
 
 
@@ -685,10 +690,12 @@ class Assembly:
 
     # ------------------------------------------------------ dimensions and constraints
     def dimension(self, name: str, a: Any, b: Any = None, *, kind: str | None = None, value: float | None = None,
-                  tol: float | None = None) -> Dimension:
+                  tol: float | None = None, at=None) -> Dimension:
         """A dimension drawn in the viewport. Two refs: ``distance`` (default; between points, axes and planes, e.g.
         a swing arm's pivot to axle) or ``angle`` (degrees between two axes or planes). One ref, a round face or
-        edge: ``diameter`` (default) or ``radius``. ``value`` makes it a target to hold within ``tol``."""
+        edge: ``diameter`` (default) or ``radius``. ``value`` makes it a target to hold within ``tol``. ``at`` is
+        where its value is drawn (x, y, z in the first ref's component's coordinates; the Dimension tool sets it),
+        never part of what it measures."""
         self._check_name(name, "dimension")
         self._free(name, "dimension")
         refs = (a,) if b is None else (a, b)
@@ -701,8 +708,10 @@ class Assembly:
             raise AssemblyError(f"dimension({name!r}): value must be a number, got {value!r}")
         if tol is not None and not (_num(tol) and tol >= 0):
             raise AssemblyError(f"dimension({name!r}): tol must be a number >= 0, got {tol!r}")
+        if at is not None and not (isinstance(at, (tuple, list)) and len(at) == 3 and all(_num(v) for v in at)):
+            raise AssemblyError(f"dimension({name!r}): at must be (x, y, z), got {at!r}")
         dim = Dimension(name, kind, refs, None if value is None else float(value), None if tol is None else float(tol),
-                        line=_caller_line())
+                        line=_caller_line(), at=None if at is None else tuple(float(v) for v in at))
         need = 1 if kind in ("diameter", "radius", "length") else 2
         if len(refs) != need:
             one = "one reference line" if kind == "length" else "one round face or edge"

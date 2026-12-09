@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -357,10 +357,7 @@ class MainWindow(QMainWindow):
         self.busy_gear = BusyGear(self.viewer)  # turns in the viewport's corner while the kernel or an agent works
         self.view_bar = self._build_view_bar()
         self.mate_bar = MateBar()
-        from .dimension_tool import DimensionBar, MeasureBar
-
-        self.dimension_bar = DimensionBar()
-        self.dimension_bar.hide()
+        from .dimension_tool import MeasureBar
         from .reference_tool import ReferenceBar
 
         self.reference_bar = ReferenceBar()  # Point, Axis and Plane (app/reference_tool.py)
@@ -380,7 +377,6 @@ class MainWindow(QMainWindow):
         sel_row.hide()
         motion.fade_on_show(sel_row)
         motion.fade_on_show(self.mate_bar)
-        motion.fade_on_show(self.dimension_bar)
         motion.fade_on_show(self.measure_bar)
         viewport = QWidget()
         vlayout = QVBoxLayout(viewport)
@@ -399,7 +395,6 @@ class MainWindow(QMainWindow):
         vlayout.addWidget(self.diff_bar)
         vlayout.addWidget(sel_row)
         vlayout.addWidget(self.mate_bar)
-        vlayout.addWidget(self.dimension_bar)
         vlayout.addWidget(self.measure_bar)
         vlayout.addWidget(self.reference_bar)
         view_row = QWidget(objectName="viewRow")
@@ -492,13 +487,15 @@ class MainWindow(QMainWindow):
         self.joints_panel.resetRequested.connect(self.reset_pose)
         self.joints_panel.animateToggled.connect(self.animate_joint)
         self.mate_bar.mateRequested.connect(self.mate)
-        self.dimension_bar.addDimension.connect(self.add_dimension)
-        self.dimension_bar.addConstraint.connect(self.add_constraint)
-        self.dimension_bar.symmetricRequested.connect(self.start_symmetric_pick)
-        self.dimension_bar.dismissed.connect(lambda: self.act_dimension.setChecked(False))
         self.measure_bar.dismissed.connect(lambda: self.act_measure.setChecked(False))
         self.viewer.dimensionPicked.connect(self._on_dimension_pick)
-        self.viewer.dimensionCancelled.connect(lambda: self._tool_bar().show_hint())
+        self.viewer.dimensionCancelled.connect(self._show_pick_hint)
+        self.viewer.draftChanged.connect(self._draft_hint)
+        self.viewer.draftEntered.connect(self.add_draft)
+        self.viewer.draftMenuRequested.connect(self.draft_menu)
+        self.viewer.dimensionMoved.connect(self.move_dimension)
+        self.viewer.dimensionEditRequested.connect(self.start_value_edit)
+        self.viewer.dimensionValueEntered.connect(self._value_entered)
         self.tree.annotationMenuRequested.connect(self.annotation_menu)
         self.viewer.annotationMenuRequested.connect(self.annotation_menu)
         self.tree.sceneMenuRequested.connect(self.scene_menu)
@@ -916,10 +913,8 @@ class MainWindow(QMainWindow):
             self.mate_bar.hide()
             self.selection_row.hide()
             self.show_annotations("the Dimension tool")
-            self.dimension_bar.show_hint()
-        else:
-            self.dimension_bar.hide()
         self.viewer.set_dimension_mode(on)
+        self._show_pick_hint()
 
     def set_measure_tool(self, on: bool) -> None:
         """The Measure tool: the Dimension tool's picks, and what they measure in the Measure bar and the viewport.
@@ -942,10 +937,42 @@ class MainWindow(QMainWindow):
             self.measure_bar.hide()
         self.measuring = on
         self.viewer.set_dimension_mode(on)
+        self._show_pick_hint()
 
-    def _tool_bar(self):
-        """The bar of the picking tool that is on: Measure's or Dimension's."""
-        return self.measure_bar if self.measuring else self.dimension_bar
+    def _set_hint(self, text: str | None) -> None:
+        core = self.viewer.core
+        if core is not None:
+            core.set_hint(text)
+            core.redraw()
+
+    def _show_pick_hint(self) -> None:
+        """The Dimension tool's hint in the viewport's corner, with nothing picked (none for Measure: its bar says)."""
+        core = self.viewer.core
+        if core is None:
+            return
+        if self.measuring:
+            self.measure_bar.show_hint()
+            self._set_hint(None)
+        elif core.dimension_mode:
+            self._set_hint("Dimension: pick two of a vertex, midpoint, centre, axis, face or datum, or one round face  ·  "
+                           "Esc clears  ·  D ends")
+        else:
+            self._set_hint(None)
+
+    def _draft_hint(self) -> None:
+        """The hint while a dimension is placed and typed (``dimension_tool.Draft``)."""
+        core = self.viewer.core
+        draft = core.snapper.draft if core is not None else None
+        if draft is None:
+            self._show_pick_hint()
+            return
+        menu = "right-click: name, tolerance, driving"
+        if draft.phase == "place":
+            self._set_hint(f"{draft.kind.capitalize()}: move to place it, click to set  ·  {menu}  ·  Enter adds  ·  "
+                           "Esc cancels")
+        else:
+            value = "type the value, " if draft.driving else ""
+            self._set_hint(f"{draft.kind.capitalize()}: {value}drag to move  ·  {menu}  ·  Enter adds  ·  Esc cancels")
 
     def show_annotations(self, why: str) -> None:
         """Turn the view bar's Dimensions display on (the Dimension tool, an added dimension): with it off, a new
@@ -961,9 +988,8 @@ class MainWindow(QMainWindow):
             core.snapper.clear()
             core.redraw()
         if core is not None and core.dimension_mode:
-            self._tool_bar().show_hint()
+            self._show_pick_hint()
         else:
-            self.dimension_bar.hide()
             self.measure_bar.hide()
 
     def _annotation_names(self) -> set[str]:
@@ -974,7 +1000,7 @@ class MainWindow(QMainWindow):
                 | {r["name"] for r in ann.get("references") or []} | set(BUILTIN))
 
     def _on_dimension_pick(self, target: dict[str, Any]) -> None:
-        from .dimension_tool import fmt, offer, tolerances
+        from .dimension_tool import Draft, describe, draft_geometry, next_name, offer, tolerances
 
         core = self.viewer.core
         if core is None:
@@ -985,22 +1011,33 @@ class MainWindow(QMainWindow):
         if target["component"] and not self._instance_info(target["component"]):
             core.snapper.clear()
             core.redraw()
-            self.dimension_bar.show_hint()
+            self._show_pick_hint()
             self.statusBar().showMessage(f"{target['component']} is not in the assembly: dimensions are between its "
                                          "components", 8000)
             return
         picks = list(core.snapper.picks)
-        if len(picks) == 3:  # Symmetric…'s third pick: the mirror
-            self._add_symmetric_picks(picks)
+        what = offer(picks, tolerances(), self._moving())
+        dim = what.get("dimension")
+        geo = draft_geometry(picks, dim) if dim else None
+        if geo is None:
+            core.snapper.draw()
+            if len(picks) == 1:
+                self._set_hint(f"{describe(picks[0])}: pick a second vertex, point, edge, face, axis or datum  ·  "
+                               "Esc clears")
+            else:
+                why = what.get("error") or "nothing to measure between these"
+                self._set_hint(f"{' and '.join(describe(p) for p in picks)}: {why}  ·  pick again  ·  Esc clears")
+            core.redraw()
             return
-        tol = tolerances()
-        what = offer(picks, tol, ((self.assembly or {}).get("annotations") or {}).get("moving"))
-        dim = what.get("dimension") or {}
-        core.snapper.preview = ({"points": dim["points"], "text": fmt(dim["value"], dim["unit"])}
-                                if dim.get("points") else None)
+        # the dimension follows the cursor from where it is now; a click places it, Enter adds it
+        core.snapper.draft = Draft(picks, dim, geo, next_name(dim["kind"], self._annotation_names()))
+        pos = self.viewer.mapFromGlobal(QCursor.pos())
+        r = self.viewer.devicePixelRatioF()
+        if self.viewer.rect().contains(pos):
+            core.snapper.place_draft(int(pos.x() * r), int(pos.y() * r))
         core.snapper.draw()
         core.redraw()
-        self.dimension_bar.show_for(picks, what, self._annotation_names(), tol)
+        self._draft_hint()
 
     def _on_measure_pick(self) -> None:
         """A Measure pick: what the picks measure, in the bar and as a dashed line with its value; nothing saved."""
@@ -1043,9 +1080,11 @@ class MainWindow(QMainWindow):
             core.redraw()
             self._on_dimension_pick(target)
 
-    def add_dimension(self, spec: dict[str, Any], after: Callable[[], None] | None = None) -> None:
-        """The Dimension bar's Add: the dimension into assembly.py, one undoable step (no agent: no geometry
-        changes)."""
+    def add_dimension(self, spec: dict[str, Any], after: Callable[[], None] | None = None,
+                      on_added: Callable[[dict[str, Any]], None] | None = None) -> None:
+        """A dimension into assembly.py (the Dimension tool's Enter, a pair's Distance… or Angle…), one undoable step
+        (no agent: no geometry changes); ``spec["at"]``, where its value sits, in its first ref's component's
+        coordinates."""
         service = self.controller.service
         if service is None:
             return
@@ -1056,76 +1095,177 @@ class MainWindow(QMainWindow):
         def done(out: dict[str, Any]) -> None:
             d = out.get("dimension") or {}
             self.show_annotations("the new dimension")
-            self.statusBar().showMessage(f"Added {what} dimension {spec['name']}: {d.get('text', '?')} (right-click its "
-                                         "tag to change or delete it)" + self._moved_suffix(), 8000)
+            self.statusBar().showMessage(f"Added {what} dimension {spec['name']}: {d.get('text', '?')} (drag its value to "
+                                         "move it, double-click to change it, right-click for more)" + self._moved_suffix(), 8000)
             self.clear_dimension_picks()
             if after is not None:
                 after()
+            if on_added is not None:
+                on_added(out)
 
         self.controller.run_async(service.add_dimension, spec["name"], spec["a"], spec.get("b"), kind=kind,
-                                  value=spec.get("value"), tol=spec.get("tol"), direct=True, busy="Adding the dimension…",
-                                  on_done=done)
+                                  value=spec.get("value"), tol=spec.get("tol"), at=spec.get("at"), direct=True,
+                                  busy="Adding the dimension…", on_done=done)
 
-    def add_constraint(self, kind: str, name: str) -> None:
-        service = self.controller.service
+    def add_draft(self) -> None:
+        """Enter on the Dimension tool's draft: add it where it was placed. A driving one holds what it measures; a
+        value typed that differs is its new value: on the assembly's own reference geometry it is saved as typed (the
+        solver moves the reference), else it is the agent's change after the dimension is added, as Edit value… sets
+        one (``edit_dimension_value``)."""
+        from .dimension_tool import anchor_instance, ref_of
+
         core = self.viewer.core
-        if service is None or core is None or len(core.snapper.picks) != 2:
+        draft = core.snapper.draft if core is not None else None
+        if draft is None:
             return
-        from .dimension_tool import ref_of
-
-        a, b = (ref_of(p) for p in core.snapper.picks)
-
-        def done(out: dict[str, Any]) -> None:
-            self.show_annotations("the new constraint")
-            self.statusBar().showMessage(f"Added constraint {name}: {kind}" + self._moved_suffix(), 8000)
-            self.clear_dimension_picks()
-
-        self.controller.run_async(service.add_constraint, name, kind, a, b, direct=True, busy="Adding the constraint…",
-                                  on_done=done)
-
-    def start_symmetric_pick(self) -> None:
-        """The Dimension bar's Symmetric…: the next pick is the plane, axis or line the two picks mirror about."""
-        core = self.viewer.core
-        if core is None or len(core.snapper.picks) != 2:
+        typed = draft.edit.value() if draft.driving else None
+        if draft.driving and typed is None:
+            self.statusBar().showMessage(f"{draft.edit.text!r} is not a number: type the value, or Esc", 8000)
             return
-        core.snapper.mirror = True
-        core.snapper.preview = None
+        refs = [ref_of(p) for p in draft.picks]
+        at = None
+        if draft.place is not None:
+            at = [round(v, 2) for v in core.to_local(anchor_instance(draft.picks), draft.place)]
+        new_value = typed if draft.driving and draft.edit.changed() else None
+        # a value typed on a dimension of something the solver moves (the assembly's own reference geometry, a
+        # component with freedom left) places it: no part changes, so it is saved as typed (one step; refused if the
+        # component cannot move so it holds); on fixed parts it is the agent's change, after
+        from .constrain import moves
+
+        moving = self._moving()
+        floats = moves(draft.picks, moving)
+        value = (new_value if new_value is not None and floats else round(draft.dim["value"], 4)) if draft.driving \
+            else None
+        if floats:
+            new_value = None
+        spec = {"name": draft.name, "kind": draft.kind, "a": refs[0], "b": refs[1] if len(refs) > 1 else None,
+                "value": value, "tol": draft.tol if draft.driving else None, "at": at}
+        core.snapper.draft = None  # added: the kernel's draws it from now
         core.snapper.draw()
         core.redraw()
-        self.dimension_bar.show_mirror_prompt()
 
-    def _add_symmetric_picks(self, picks: list[dict[str, Any]]) -> None:
-        """Two picks and their mirror: the symmetric constraint straight into assembly.py (one undoable step). A
-        third pick that is no plane, axis or line is dropped and the bar asks again."""
-        from .constrain import movable, symmetric_offer
-        from .dimension_tool import element, next_name, ref_of
+        def added(out: dict[str, Any]) -> None:
+            if new_value is not None:
+                self.edit_dimension_value(spec["name"], new_value, out.get("dimension"))
+
+        self.add_dimension(spec, on_added=added)
+
+    def draft_menu(self, pos) -> QMenu | None:
+        """Right-click with a draft dimension: Name…, its tolerance (the default and the ISO 2768-1 classes at its
+        size), Driving or Variable, Cancel."""
+        from .dimension_tool import tolerance_choices, tolerances
 
         core = self.viewer.core
-        service = self.controller.service
-        els = [element(p) for p in picks]
-        moving = ((self.assembly or {}).get("annotations") or {}).get("moving")
-        got = symmetric_offer(*els, any(movable(p, moving) for p in picks))
-        if got is None or service is None:
-            core.snapper.picks = picks[:2]
-            core.snapper.mirror = True
-            core.snapper.draw()
-            core.redraw()
-            self.dimension_bar.show_mirror_prompt()
-            why = ("pick a plane, axis or line to mirror about" if els[2].kind not in ("plane", "axis")
-                   else "they are not symmetric about it, and none of them can move")
-            self.statusBar().showMessage(f"Symmetric: {why}", 8000)
+        draft = core.snapper.draft if core is not None else None
+        if draft is None:
+            return None
+        menu = QMenu(self)
+        menu.setObjectName("draftMenu")
+        menu.addAction(f"Name… ({draft.name})", self._name_draft).setObjectName("draftName")
+        tol_menu = menu.addMenu("Tolerance")
+        tol_menu.setObjectName("draftTolerance")
+        tol_menu.setEnabled(draft.driving)
+        default = tolerances()
+        group = QActionGroup(tol_menu)
+        for choice in tolerance_choices(draft.kind, draft.size(), default):
+            act = tol_menu.addAction(choice["label"])
+            act.setCheckable(True)
+            act.setEnabled(choice["tol"] is not None)
+            act.setChecked(choice.get("default", False) if draft.tol is None else (
+                choice["tol"] is not None and not choice.get("default") and abs(choice["tol"] - draft.tol) < 1e-9))
+            group.addAction(act)
+            act.triggered.connect(lambda _=False, t=choice["tol"], dflt=choice.get("default", False):
+                                  self._set_draft(tol=None if dflt else t))
+        menu.addSeparator()
+        for label, driving in (("Driving", True), ("Variable (display only)", False)):
+            act = menu.addAction(label, lambda d=driving: self._set_draft(driving=d))
+            act.setCheckable(True)
+            act.setChecked(draft.driving == driving)
+        menu.addSeparator()
+        menu.addAction("Cancel (Esc)", self.clear_dimension_picks)
+        if pos is not None:
+            menu.popup(pos)
+        return menu
+
+    def _set_draft(self, **changes: Any) -> None:
+        core = self.viewer.core
+        draft = core.snapper.draft if core is not None else None
+        if draft is None:
             return
-        name = next_name("symmetric", self._annotation_names())
-        a, b, about = (ref_of(p) for p in picks)
+        for key, value in changes.items():
+            setattr(draft, key, value)
+        core.snapper.draw_draft()
+        core.redraw()
+        self._draft_hint()
+        self.viewer.setFocus()
 
-        def done(out: dict[str, Any]) -> None:
-            self.show_annotations("the new constraint")
-            self.statusBar().showMessage(f"Added constraint {name}: symmetric (Undo, Ctrl+Z, takes it back)"
-                                         + self._moved_suffix(), 8000)
-            self.clear_dimension_picks()
+    def _name_draft(self, name: str | None = None) -> bool:
+        """Name… on the draft's menu: a name not used in the assembly (lowercase letters, digits and _)."""
+        from ..assembly.model import NAME_RE
 
-        self.controller.run_async(service.add_constraint, name, "symmetric", a, b, about=about, direct=True,
-                                  busy="Adding the constraint…", on_done=done)
+        core = self.viewer.core
+        draft = core.snapper.draft if core is not None else None
+        if draft is None:
+            return False
+        if name is None:
+            name, ok = QInputDialog.getText(self, "Name the dimension", "Name (lowercase letters, digits and _):",
+                                            text=draft.name)
+            if not ok:
+                return False
+        name = name.strip()
+        if not NAME_RE.match(name) or (name != draft.name and name in self._annotation_names()):
+            self.statusBar().showMessage(f"{name!r}: a name is lowercase letters, digits and _, starting with a letter, "
+                                         "and not one the assembly uses", 8000)
+            return False
+        self._set_draft(name=name)
+        return True
+
+    def move_dimension(self, name: str, world: list[float]) -> None:
+        """A saved dimension's tag dragged and left at ``world``: its new place in assembly.py (``at=``, in its first
+        ref's component's coordinates), one undoable step, nothing it measures changed."""
+        service = self.controller.service
+        core = self.viewer.core
+        d = self._annotation("dimensions", name)
+        if service is None or core is None or not d or not d.get("anchors"):
+            return
+        at = [round(v, 2) for v in core.to_local(d["anchors"][0][0], world)]
+        self.controller.run_async(service.place_dimension, name, at, busy=f"Moving {name}…",
+                                  on_done=lambda _out: self.statusBar().showMessage(
+                                      f"Moved {name} (Undo, Ctrl+Z, puts it back)", 6000))
+
+    def start_value_edit(self, name: str) -> bool:
+        """Type dimension ``name``'s value on its tag in the viewport (a double-click on it, or Edit value…): Enter
+        sets it (``_value_entered``), Esc leaves it. Whether it is drawn to type on."""
+        from .dimension_tool import ValueEdit
+
+        core = self.viewer.core
+        d = self._annotation("dimensions", name)
+        if core is None or not d or f"dimension:{name}" in self.hidden or name not in core.annotations.drawn[
+                "dimensions"]:
+            return False
+        value = d.get("target", d.get("value"))
+        if value is None:
+            return False
+        core.annotations.editing = {"name": name, "edit": ValueEdit(float(value), d.get("unit", "mm"))}
+        core.annotations.draw()
+        core.redraw()
+        self.viewer.setFocus()
+        self.statusBar().showMessage(f"{name}: type its value, Enter sets it, Esc leaves it", 8000)
+        return True
+
+    def _value_entered(self, name: str, value: float) -> None:
+        """Enter on a dimension's value typed in the viewport: the value it holds already changes nothing; a variable
+        one's measured value makes it driving; any other is a new value (``edit_dimension_value``)."""
+        d = self._annotation("dimensions", name)
+        service = self.controller.service
+        if not d or service is None:
+            return
+        if "target" in d and abs(d["target"] - value) < 1e-9:
+            return
+        if "target" not in d and d.get("value") is not None and abs(round(d["value"], 4) - value) < 1e-9:
+            self.controller.run_async(service.set_dimension, name, busy="Making it driving…")
+            return
+        self.edit_dimension_value(name, value)
 
     def constrain_pair(self, kind: str, name: str) -> None:
         """A constraint from the selection bar between the two selected references (a symmetric one: the two and
@@ -1151,8 +1291,7 @@ class MainWindow(QMainWindow):
         def done(out: dict[str, Any]) -> None:
             self.show_annotations("the new constraint")
             self.statusBar().showMessage(f"Added constraint {name}: {pair['names'][0]} {label.lower()} "
-                                         f"{pair['names'][1]}{what} (Undo, Ctrl+Z, takes it back)"
-                                         + self._moved_suffix(), 8000)
+                                         f"{pair['names'][1]}{what} (Undo, Ctrl+Z, takes it back)" + self._moved_suffix(), 8000)
             self._reselect(keep)
 
         self.controller.run_async(service.add_constraint, name, kind, a, b, about=about, direct=True,
@@ -1192,12 +1331,11 @@ class MainWindow(QMainWindow):
             return
         keep = [r["id"] for r in self.selection_bar.refs]
         dim = next((d for d in (pair.get("offer") or {}).get("dimensions") or [] if d["kind"] == spec["kind"]), None)
-        from .constrain import movable
+        from .constrain import moves
         from .dimension_tool import tolerances
 
         tol = tolerances()["constraint_angle" if spec["kind"] == "angle" else "constraint_distance"]
-        moving = ((self.assembly or {}).get("annotations") or {}).get("moving")
-        if dim is not None and not any(movable(r, moving) for r in self.selection_bar.refs) and abs(
+        if dim is not None and not moves(self.selection_bar.refs, self._moving()) and abs(
                 spec["value"] - dim["value"]) > tol:
             # nothing the solver moves, and a new value: the agent changes the model so it holds (as Edit value…)
             unit = "°" if spec["kind"] == "angle" else " mm"
@@ -1260,7 +1398,7 @@ class MainWindow(QMainWindow):
                                    lambda: self.controller.run_async(service.set_dimension, name,
                                                                      busy="Making it driving…"))
             else:
-                menu.addAction("Edit value…", lambda: self.edit_dimension_value(name))
+                menu.addAction("Edit value…", lambda: self.start_value_edit(name) or self.edit_dimension_value(name))
                 menu.addAction("Make variable (display only)",
                                lambda: self.controller.run_async(service.set_dimension, name, variable=True,
                                                                  busy="Making it variable…"))
@@ -1600,11 +1738,12 @@ class MainWindow(QMainWindow):
         self.controller.run_async(service.remove, names if len(names) > 1 else name, busy=f"Deleting {name}…",
                                   on_done=done)
 
-    def edit_dimension_value(self, name: str, value: float | None = None) -> bool:
+    def edit_dimension_value(self, name: str, value: float | None = None, d: dict[str, Any] | None = None) -> bool:
         """A driving dimension's new value. On one that places the assembly's reference geometry (its ``drives``),
         it acts directly: the reference moves, no part changes. Otherwise it is a shortcut: the agent sets it and
-        changes the model so it holds, in a task the user reviews."""
-        d = self._annotation("dimensions", name)
+        changes the model so it holds, in a task the user reviews. ``d``: the dimension as measured (else the
+        assembly's)."""
+        d = d or self._annotation("dimensions", name)
         if d is None:
             return False
         unit = "°" if d.get("unit") == "deg" else " mm"
@@ -2213,6 +2352,10 @@ class MainWindow(QMainWindow):
 
         t = a.TranslationPart()
         return moved(a, b, [t.X(), t.Y(), t.Z()])
+
+    def _moving(self) -> dict[str, int] | None:
+        """The components with freedom left (the kernel's ``annotations["moving"]``): their geometry moves."""
+        return ((self.assembly or {}).get("annotations") or {}).get("moving")
 
     def _on_results(self, event: dict[str, Any]) -> None:
         old = set(self.items)

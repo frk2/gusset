@@ -624,6 +624,8 @@ def measure_dimension(dim: Dimension, sources, asm, placements, tol: dict[str, f
     except _Fail as exc:
         out.update(status="error", error=f"dimension {dim.name!r}: {exc}")
         return out
+    if dim.at is not None:  # the user's place for its value: in the first ref's component's coordinates
+        out["place"] = [els[0].instance, list(dim.at)]
     out["value"] = round(value, 6)
     out["text"] = ("⌀" if dim.kind == "diameter" else "R" if dim.kind == "radius" else "") + _fmt(value, out["unit"])
     if dim.value is None:

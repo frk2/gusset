@@ -73,11 +73,11 @@ def test_live_dimension_tool_driving_then_variable(qtbot, tmp_path, evidence_dir
     assert a and a[0]["marker"] == "axis", a
     b = _pick(w, "swingarm", (WIDTH - 12.7, 0, 120))  # the second arm's
     assert len(b) == 2 and b[1]["marker"] == "axis", b
-    assert f"{WIDTH:g} mm" in w.dimension_bar.label.text(), w.dimension_bar.label.text()
-    w.dimension_bar.name.setText("arm_width")
-    assert w.dimension_bar.driving.isChecked()
+    draft = w.viewer.core.snapper.draft
+    assert draft is not None and draft.dim["value"] == pytest.approx(WIDTH) and draft.driving
+    assert w._name_draft("arm_width")
     capture_window(w, w.viewer, evidence_dir / "live-dimension-0-picked.png")
-    w.dimension_bar.add.click()
+    w.add_draft()
     qtbot.waitUntil(lambda: _dims(w).get("arm_width", {}).get("status") == "ok", timeout=60000)
     w.dimension_button.click()
     assert _dims(w)["arm_width"]["target"] == pytest.approx(WIDTH)

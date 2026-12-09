@@ -74,7 +74,7 @@ def _shot(w, path):
 
     img = QImage(str(full))
     ratio = img.devicePixelRatio() or 1.0
-    above = next((b for b in (w.selection_row, w.dimension_bar) if b.isVisible()), w.viewer)  # the bar shown, if any
+    above = w.selection_row if w.selection_row.isVisible() else w.viewer  # the bar shown, if any
     top = above.mapTo(w, above.rect().topLeft())
     bottom = w.viewer.mapTo(w, w.viewer.rect().bottomRight())
     left = w.viewer.mapTo(w, w.viewer.rect().topLeft()).x()

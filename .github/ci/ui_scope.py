@@ -31,7 +31,7 @@ RENDER = ("test_render_view_screen.py",)
 VISIBILITY = ("test_visibility_ui.py",)
 BUSY_GEAR = ("test_busy_gear_ui.py",)
 PART_DRAG = ("test_part_drag_ui.py",)
-TREE_DOF = ("test_tree_dof_ui.py",)
+TREE_DOF = ("test_tree_dof_ui.py", "test_checks_dof_ui.py")  # the tree, the Checks panel and status bar
 SKILLS = ("test_skills_ui.py",)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
@@ -56,7 +56,7 @@ SOURCE_AREAS = (
     (BRIDGE + MOCK + ASSEMBLY + ANNOTATIONS, ("app/bridge_panels.py",)),  # the selection bar: pairs too
     (BRIDGE, ("bridge/", "data/bridge.toml", "data/mechanics.toml")),
     (CATALOG + PART_IMPORT + VENDOR, ("app/components_panel.py",)),
-    (CATALOG + THREADS, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
+    (CATALOG + THREADS + TREE_DOF, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
     (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF, ("app/panels.py",)),

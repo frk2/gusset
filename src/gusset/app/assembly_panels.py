@@ -1,4 +1,4 @@
-"""Assembly UI: the checks panel (DOF, floating, loops, interference), the joints panel with a
+"""Assembly UI: the checks panel (DOF, what holds each component, loops, interference), the joints panel with a
 slider per joint value and an animate action, and the Mate bar."""
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..assembly.holds import holds_of
 from ..assembly.model import JOIN_KINDS
 from ..assembly.suggest import JOINT_CHOICES
 from .panels import ERROR_COLOR, MUTE, SEVERITY_STYLE, joint_sides_text, joint_value_text
@@ -40,6 +41,14 @@ CHECK_RULES = [
     ("assembly.interference", "No interference at the current pose"),
     ("assembly.motion_interference", "No interference over the range of motion"),
 ]
+
+
+def floating_count_text(asm: dict[str, Any]) -> str:
+    """``2 floating`` or ``nothing floating``: only what nothing holds, as in the model tree (holds.py); one that
+    dimensions or constraints partly hold, or that is joined to a floating one, has its own finding."""
+    holds = holds_of(asm)
+    alone = [n for n in asm.get("floating") or [] if holds.get(n, {"kind": "floating"})["kind"] == "floating"]
+    return f"{len(alone)} floating" if alone else "nothing floating"
 
 
 def pairs_text(n: int) -> str:
@@ -114,7 +123,7 @@ class AssemblyPanel(QWidget):
             + f'<br>{lead}<span style="color:{MUTE}"> · {s["warnings"]} warning(s) · '
             f'{inter_text}'
             f'{", sampled over " + str(sum(m["samples"] for m in asm.get("motion", []))) + " poses" if asm.get("motion") else ""}'
-            f' · {len(asm["floating"])} floating</span>')
+            f' · {floating_count_text(asm)}</span>')
         for f in asm["findings"]:
             mark, color = SEVERITY_STYLE[f["severity"]]
             row = QTreeWidgetItem([f"{mark}  {f['rule']}", f["message"], self._measure(f)])

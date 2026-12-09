@@ -146,6 +146,7 @@ scripts/platform_backlog.py prints the Windows and macOS testing to do (docs/pla
                     axes, planes and lines placed on the primary planes and left floating (references.py, pure math), the solver that places
                     them from their dimensions (refsolve.py, numpy), how a rigid joint is held (joins.py, data/joins.toml),
                     weld beads, a cosmetic mesh per welded joint (welds.py, kernel only, data/welds.toml),
+                    what holds a component in the tree's words, for the checks and status bar (holds.py),
                     file edits (source.py), tools (tools.py), BOM, Mate
   geometry.py       BREP/STEP I/O and metrics (OCP only)
   topology.py       selection references (component, topology, index, geometry)

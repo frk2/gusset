@@ -762,7 +762,7 @@ class BridgeToolsMixin:
                 "joints": v.get("joints"), "screws": v.get("screws"), "fasteners": v.get("fasteners"),
                 "dfm": dfm, "dfm_findings": [{k: f[k] for k in ("rule", "severity", "message") if k in f}
                                              for f in new_dfm["findings"] if f["severity"] != "info"],
-                "checks": {"dof": check["dof"], "floating": check["floating"],
+                "checks": {"dof": check["dof"], "floating": check["floating"], "holds": check["holds"],
                            "interference": check["interference"], "motion_interference": check["motion_interference"],
                            "errors": check["errors"], "summary": check["summary"]},
                 "mass_g": v.get("mass_g"), "flex_mm": v.get("flex_mm"), "flex_case": v.get("flex_case"),

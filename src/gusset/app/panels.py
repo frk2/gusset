@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..assembly.holds import hold_words
 from ..assembly.references import on_label
 from .scene import TAG_COLORS, tag_group
 from .showme import PILL_ROW, SHOW_ME_COLUMN, add_show_me
@@ -226,19 +227,16 @@ def hold_parts(hold: dict[str, Any]) -> tuple[str, str]:
     component's row"). Red for floating (nothing holds it), dull yellow for what is partly held, green for fully
     constrained; a joint's type in the joints' accent."""
     kind = hold["kind"]
-    dof = f'<span style="color:{WARN}">{hold.get("free", 0)} DOF</span>'
+    words, free = hold_words(hold)
+    words = html.escape(words)
+    dof = f'<span style="color:{WARN}">{free}</span>' if free else ""
     if kind == "full":
-        return f'<span style="color:{OK}; font-weight:700">✓ fully constrained</span>', ""
-    if kind == "floating":
-        return f'<span style="color:{ERROR_COLOR}; font-weight:700">⚠ floating</span>', ""
-    if kind == "on_floating":
-        return (f'<span style="color:{ERROR_COLOR}; font-weight:700">⚠ on floating {html.escape(hold["on"])}</span>',
-                dof)
+        return f'<span style="color:{OK}; font-weight:700">✓ {words}</span>', ""
+    if kind in ("floating", "on_floating"):
+        return f'<span style="color:{ERROR_COLOR}; font-weight:700">⚠ {words}</span>', dof
     if kind == "joint":
-        return f'<span style="color:{ACCENT}; font-weight:700">{html.escape(hold["joint"])}</span>', dof
-    if kind == "on":
-        return f'<span style="color:{WARN}">on {html.escape(hold["on"])}</span>', dof
-    return f'<span style="color:{WARN}">constrained</span>', dof
+        return f'<span style="color:{ACCENT}; font-weight:700">{words}</span>', dof
+    return f'<span style="color:{WARN}">{words}</span>', dof
 
 
 def hold_html(hold: dict[str, Any]) -> str:

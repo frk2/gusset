@@ -152,6 +152,7 @@ IPython, are left out of the build where Gusset never imports them):
 
 | Package | Version | License |
 |---|---|---|
+| annotated-doc | 0.0.7 | MIT |
 | annotated-types | 0.8.0 | MIT |
 | anyio | 4.16.0 | MIT |
 | anytree | 2.13.0 | Apache-2.0 |
@@ -175,7 +176,9 @@ IPython, are left out of the build where Gusset never imports them):
 | fonttools | 4.69.1 | MIT |
 | gmsh | 4.15.2 | GPLv2+ |
 | h11 | 0.16.0 | MIT |
+| httpcore | 1.0.9 | BSD-3-Clause |
 | httpcore2 | 2.16.2 | BSD-3-Clause |
+| httpx | 0.29.0 | BSD-3-Clause |
 | httpx2 | 2.16.2 | BSD-3-Clause |
 | idna | 3.20 | BSD-3-Clause |
 | ipython | 9.19.1 | BSD-3-Clause |
@@ -189,10 +192,13 @@ IPython, are left out of the build where Gusset never imports them):
 | jsonschema-specifications | 2025.9.1 | MIT |
 | keyring | 25.7.0 | MIT |
 | lib3mf | 2.5.0 | BSD License |
+| markdown-it-py | 4.3.0 | MIT |
 | marshmallow | 3.26.2 | MIT License |
 | matplotlib-inline | 0.2.2 | BSD-3-Clause |
+| mcmaster (mcmaster-cli, github.com/frk2/mcmaster-cli) | 0.1.0 | MIT |
 | mcp | 2.3.0 | MIT |
 | mcp-types | 2.3.0 | MIT |
+| mdurl | 0.1.2 | MIT |
 | more-itertools | 11.2.1 | MIT |
 | mpmath | 1.3.0 | BSD |
 | mypy_extensions | 1.2.0 | MIT |
@@ -218,11 +224,13 @@ IPython, are left out of the build where Gusset never imports them):
 | python-multipart | 0.0.34 | Apache-2.0 |
 | referencing | 0.37.0 | MIT |
 | requests | 2.34.2 | Apache-2.0 |
+| rich | 15.0.0 | MIT |
 | rpds-py | 2026.9.1 | MIT |
 | scikit-fem | 12.0.2 | BSD License |
 | scikit-learn | 1.9.1 | BSD-3-Clause |
 | scipy | 1.18.1 | BSD License |
 | SecretStorage | 3.5.0 | BSD-3-Clause |
+| shellingham | 1.5.4 | ISC |
 | shiboken6 | 6.12.0 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only |
 | sse-starlette | 3.7.1 | BSD-3-Clause |
 | stack-data | 0.6.3 | MIT |
@@ -236,9 +244,10 @@ IPython, are left out of the build where Gusset never imports them):
 | traitlets | 5.16.1 | BSD License |
 | trianglesolver | 1.2 | MIT |
 | truststore | 0.10.5 | MIT |
-| typing_extensions | 4.16.0 | PSF-2.0 |
+| typer | 0.29.3 | MIT |
 | typing-inspect | 0.9.0 | MIT |
 | typing-inspection | 0.4.5 | MIT |
+| typing_extensions | 4.16.0 | PSF-2.0 |
 | urllib3 | 2.8.0 | MIT |
 | uvicorn | 0.55.0 | BSD-3-Clause |
 | webcolors | 24.8.0 | BSD-3-Clause |

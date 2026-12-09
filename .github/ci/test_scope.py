@@ -45,7 +45,7 @@ class PathsTest(unittest.TestCase):
             "tests/fixtures/stock/sources/oshcut_mcp.json": ALL,
             "src/gusset/verify/run.py": VERIFY,
             "tests/conftest.py": VERIFY,
-            "tests/ui/test_vendor_browser.py": VERIFY,
+            "tests/ui/test_catalog_ui.py": VERIFY,
             "scripts/catalog_index.py": VERIFY,
             "packaging/linux/build_deb.py": LINUX | {"lint"},
             "packaging/icons/gusset-256.png": LINUX | {"lint"},
@@ -225,9 +225,9 @@ class GitEventTest(unittest.TestCase):
         self.assertEqual(self.push(), VERIFY)
 
     def test_leaf_features_are_unioned_even_when_no_ui_test_was_edited(self):
-        self.commit("src/gusset/app/vendor_browser.py", "src/gusset/mocks.py", "src/gusset/app/mock_dialog.py")
+        self.commit("src/gusset/vendors/mcmaster.py", "src/gusset/mocks.py", "src/gusset/app/mock_dialog.py")
         self.assertEqual(self.pr(), PR_SHARED)
-        self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "test_mock_ui.py,test_vendor_browser.py"))
+        self.assertEqual(self.ui_targets, dict.fromkeys(VERIFY_RUNNERS, "test_catalog_ui.py,test_mock_ui.py"))
 
     def test_scratchpad_routes_to_its_probe_and_the_task_probes(self):
         self.commit("src/gusset/scratchpad.py", "src/gusset/app/scratchpad_view.py")

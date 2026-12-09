@@ -303,17 +303,18 @@ part file (a mock, below, is the one exception: a stand-in for a part not chosen
      or collar onto a shaft from its tip, e.g. target "stepper/frame/shaft_tip"; joint="revolute" lets it
      turn). Use the user's selected face as the target. Then check that nothing floats.
   3. Not in the catalog (exact=false, or the user wants a vendor's part): catalog_search(query,
-     catalog="mcmaster") runs McMaster-Carr's search agent (slow: once, with a good query) and returns
-     part numbers and product pages. A hit with "drop" (API configured): vendor_fetch_cad(vendor,
-     part_number), then place it. Otherwise offer the part in Gusset's browser: vendor_browse(vendor,
-     part_number=...) once the user agrees; Gusset imports the STEP they download there. A STEP the user
-     names on disk: import_step(path, part_number=..., url=...). Refine frames with component_frames.
+     catalog="mcmaster") searches McMaster-Carr's own catalog (a few seconds) and returns parts with
+     part number, McMaster's price basis and specs; a broad query returns product families: search
+     again with family=<title> or more specific words. vendor_lookup(vendor, part_number) gives one
+     part's full specs and price breaks. A hit with "drop": vendor_fetch_cad(vendor, part_number), then
+     place it. A STEP the user names on disk: import_step(path, part_number=..., url=...). Refine frames
+     with component_frames.
   4. When the user asks, add or change their catalogs: catalogs(), catalog_save, catalog_remove (their
      folder, never the project). The Components panel searches all catalogs at once.
   Vendor rules: never fetch or search a vendor's website yourself (no web fetch, no scripted browser)
-  except through catalog_search(catalog=...), and never import CAD by URL. vendor_browse only opens the
-  page for the user. Use a vendor's API only through vendor_lookup and vendor_fetch_cad; on a refusal or
-  a rate limit, say so and offer the browser. McMaster's CAD stays in its project (never in My library).
+  except through catalog_search(catalog=...), vendor_lookup and vendor_fetch_cad, and never import CAD
+  by URL. On a refusal or a rate limit, say so and give the user the product page (they download the
+  STEP and drop it in). McMaster's CAD stays in its project (never in My library).
   The user's own STEP parts can go into My library (my_library("add", component)).
 
 MOCK PARTS (source not decided yet)

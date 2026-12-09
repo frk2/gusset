@@ -424,8 +424,8 @@ def read_page(url: str) -> dict[str, Any]:
         raise MakerError(f"maker_page reads an http(s) page, not {url!r}")
     host = (parts.hostname or "").removeprefix("www.")
     if any(host == b or host.endswith("." + b) for b in _blocked_hosts()):
-        raise MakerError(f"{host} is a vendor's site; Gusset never reads it for the agent (the user browses it in "
-                         "Gusset's browser)")
+        raise MakerError(f"{host} is a vendor's site; maker_page never reads it (McMaster-Carr: catalog_search, "
+                         "vendor_lookup and vendor_fetch_cad)")
     http = Http()
     robots = urllib.robotparser.RobotFileParser()
     robots_url = urllib.parse.urlunsplit((parts.scheme, parts.netloc, "/robots.txt", "", ""))

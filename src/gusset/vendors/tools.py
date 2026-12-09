@@ -1,11 +1,11 @@
 """Vendor operations of the project service, shared by the agent tools and the app:
-``vendor_status``, ``vendor_lookup``, ``vendor_fetch_cad``, ``vendor_browse`` and, for the app,
+``vendor_status``, ``vendor_lookup``, ``vendor_fetch_cad`` and, for the app,
 ``vendor_unsubscribe``, ``vendor_components``, ``missing_vendor_models`` and ``refetch_model``.
 Mixed into ``gusset.service.ProjectService``.
 
 Every call checks the vendor's capabilities, configuration and policy first
 (``Vendor.require``): the agent gets a refusal with the way forward (Settings → Vendors, or the
-in-app browser for the user) instead of a request. API data stays in the project
+product page for the user to download from) instead of a request. API data stays in the project
 (``.gusset/vendors/<vendor>/<part number>.json``); fetched CAD is staged under ``.gusset/staging``
 and imported through ``import_step`` (one history step), then the staged file is removed.
 """
@@ -44,8 +44,8 @@ class VendorToolsMixin:
         return self.root / ".gusset" / "vendors" / v.id / f"{safe}.json"
 
     def vendor_lookup(self, vendor: str, part_number: str, price: bool = True, by_agent: bool = True) -> dict[str, Any]:
-        """A known part number through the vendor's API: description, specs, the CAD formats offered
-        and (when the vendor gives it) the price. Kept in this project only."""
+        """A known part number at the vendor (McMaster: mcmaster-cli; an addon: its API): description, specs, the
+        CAD formats offered and (when the vendor gives it) the price. Kept in this project only."""
         v = self._vendor(vendor, "lookup", by_agent)
         pn = v.normalize(part_number)
         if not v.is_part_number(pn):
@@ -71,7 +71,7 @@ class VendorToolsMixin:
 
     def vendor_fetch_cad(self, vendor: str, part_number: str, name: str | None = None, description: str | None = None,
                          by_agent: bool = True, place: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Fetch a part's STEP through the vendor's API and import it into this project (one
+        """Fetch a part's STEP from the vendor and import it into this project (one
         history step), with provenance cad_origin "vendor_api". Into a component whose model is
         missing (same part number) it restores the model only."""
         v = self._vendor(vendor, "cad", by_agent)
@@ -91,26 +91,22 @@ class VendorToolsMixin:
             path = v.fetch_cad(pn, staging)
         except VendorError as exc:
             raise self._error(str(exc)) from exc
+        if description is None and "lookup" in v.available():
+            try:  # the part's title (McMaster: the item mcmaster-cli just read for the download, no new request)
+                description = v.title(pn) or None
+            except VendorError:
+                pass
         try:
             out = self.import_step(str(path), name=name, vendor=v.id, part_number=pn, description=description,
                                    cad_origin=ORIGIN_API, place=place)
         finally:
             path.unlink(missing_ok=True)
-        out["fetched"] = {"vendor": v.id, "part_number": pn, "via": "API"}
+        out["fetched"] = {"vendor": v.id, "part_number": pn, "via": "vendor download"}
         return out
 
-    def vendor_browse(self, vendor: str = "mcmaster", query: str | None = None,
-                      part_number: str | None = None) -> dict[str, Any]:
-        """Without a Gusset window there is no in-app browser: the page as text for the user."""
-        v = self._vendor(vendor, "browse", by_agent=False)
-        url = v.product_url(v.normalize(part_number)) if part_number else v.browse_url(query)
-        return {"vendor": v.id, "url_text": url, "opened": False,
-                "note": "no Gusset window is attached: give the user this link for their own browser; they download "
-                        "the STEP and import_step(path) imports it. Never open or fetch it yourself."}
-
     def vendor_unsubscribe(self, vendor: str, part_number: str) -> dict[str, Any]:
-        """Release the vendor's hold for a part that left the project (McMaster: the API subscription,
-        which counts against the account's cap). The app offers it; it never happens by itself."""
+        """Release the vendor's hold for a part that left the project (an addon's API subscription, which may count
+        against the account's cap). The app offers it; it never happens by itself."""
         v = self._vendor(vendor, "lookup", by_agent=False)
         try:
             return v.forget(v.normalize(part_number))
@@ -147,8 +143,8 @@ class VendorToolsMixin:
         return out
 
     def refetch_model(self, component: str) -> dict[str, Any]:
-        """Get a missing vendor model back: through the vendor's API when configured, else the
-        product page for the in-app browser (the user downloads it and it lands in this component)."""
+        """Get a missing vendor model back: from the vendor when it has a CAD download (McMaster), else the
+        product page for the user's own browser (they download it and drop it in)."""
         found = next((c for c in self.missing_vendor_models() if c["component"] == component), None)
         if found is None:
             raise self._error(f"{component} is not a vendor component with a missing model")

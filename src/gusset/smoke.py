@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 EXPECTED_TOOLS = {"list_project", "get_selection", "read_part", "new_part", "edit_part", "regen", "render_view",
-                  "dfm", "catalog_search", "place", "import_step", "check_assembly", "vendor_browse"}
+                  "dfm", "catalog_search", "place", "import_step", "check_assembly", "vendor_fetch_cad"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 

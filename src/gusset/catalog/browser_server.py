@@ -21,8 +21,7 @@ profile per run). It says who it is: ``GussetBot/<version>`` is added to the bro
 
 Configuration comes from ``GUSSET_CATALOG_BROWSER`` (JSON: hosts, max_pages, results, out, settle_s,
 page_timeout_s, text_limit, links_limit, user_agent, images, images_limit, image_max_kb, image_timeout_s). Tests serve the site from a local stand-in
-(``GUSSET_BROWSER_REWRITE``) and block the guarded vendor hosts (``GUSSET_BROWSER_BLOCK``), as for the in-app
-browser.
+(``GUSSET_BROWSER_REWRITE``) and block the guarded vendor hosts (``GUSSET_BROWSER_BLOCK``).
 """
 
 from __future__ import annotations

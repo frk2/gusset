@@ -50,7 +50,7 @@ jobs:
       PR_STEPS: ${{ matrix.pr_steps }}
       PR_UI_TESTS: ${{ matrix.pr_ui }}
       QT_DEBUG_PLUGINS: "0"
-      # Qt WebEngine (the in-app vendor browser, tested on local pages only): no GPU on the runners, and
+      # Qt WebEngine (an agentic catalog's background browser and McMaster's session, tested on local pages only): no GPU on the runners, and
       # ubuntu-latest's AppArmor blocks Chromium's user-namespace sandbox
       QTWEBENGINE_CHROMIUM_FLAGS: "--disable-gpu"
       QTWEBENGINE_DISABLE_SANDBOX: "1"
@@ -118,7 +118,7 @@ jobs:
             libxcb-xfixes0 libxcb-xkb1 libfontconfig1 libdbus-1-3 libxrender1 libxi6 \
             libglu1-mesa libxcursor1 libxft2 libxinerama1 \
             libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbfile1 libxshmfence1 libgbm1 \
-            libasound2t64  # gmsh (bridge stiffness); Qt WebEngine (in-app vendor browser)
+            libasound2t64  # gmsh (bridge stiffness); Qt WebEngine (catalog browser, McMaster's session)
 
       - name: Windows software OpenGL (Mesa llvmpipe)
         if: runner.os == 'Windows' && (github.event_name != 'pull_request' || env.PR_STEPS != '')

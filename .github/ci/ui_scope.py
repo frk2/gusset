@@ -16,7 +16,7 @@ MAKERS = ("test_makers_ui.py",)
 MOCK = ("test_mock_ui.py",)
 PART_IMPORT = ("test_part_import_ui.py",)
 TASKS = ("test_task_panel_ui.py", "test_tasks_ui.py", "test_task_diff_ui.py", *AGENT, *DIFF)
-VENDOR = ("test_vendor_browser.py",)
+VENDOR = CATALOG  # McMaster-Carr through mcmaster-cli: its probe is in the Components panel's
 SCRATCHPAD = ("test_scratchpad_ui.py",)
 ANNOTATIONS = ("test_annotations_ui.py", "test_dimension_tool_ui.py", "test_reference_tool_ui.py",
                "test_empty_project_references.py", "test_constrain_pair_ui.py", "test_symmetric_ui.py",
@@ -79,7 +79,7 @@ SOURCE_AREAS = (
     (DIFF + WELD_DIFF, ("cosmeticdiff.py",)),
     (SCRATCHPAD, ("app/showme.py", "showme_geometry.py")),
     (RENDER, ("render.py",)),
-    (VENDOR, ("app/vendor_browser.py", "app/vendor_settings.py", "vendors/", "data/vendors.toml")),
+    (VENDOR, ("app/vendor_settings.py", "vendors/", "data/vendors.toml")),
     (FIRST_RUN, ("app/external.py",)),
     (SCRATCHPAD + TASKS, ("scratchpad.py", "app/scratchpad_view.py")),
     (STATUS, ("app/status_panel.py",)),

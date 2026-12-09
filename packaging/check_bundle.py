@@ -5,8 +5,8 @@ allow redistribution, and SendCutSend's, whose terms bar it).
 
 McMaster's CAD and API data may not be redistributed (docs/design.md, "McMaster-Carr rules"). Only
 Gusset's own text may name McMaster: the URL templates in ``gusset/data/vendors.toml``, the search terms
-(``order_as``) in the catalog data, Gusset's own modules (the vendor addon, the in-app browser, the
-prompt), the bundled task skill and the license notes. The check fails on
+(``order_as``) in the catalog data, Gusset's own modules (the vendor addon, the prompt),
+mcmaster-cli (McMaster's client: code and package metadata, no data), the bundled task skill and the license notes. The check fails on
 
   - a CAD or vendor-data file (STEP, IGES, STL, SolidWorks, Parasolid, 3MF, a ``.gusset`` folder) outside
     the bundled examples, or an example component whose ``component.toml`` says ``vendor = "mcmaster"``,
@@ -47,6 +47,9 @@ ALLOWED_DATA = {
     "licenses/licenses.md": re.compile(r".*"),
 }
 ALLOWED_MODULE_PREFIX = "gusset."
+# mcmaster-cli (the ``mcmaster`` package): McMaster-Carr's client Gusset searches and downloads with; it names McMaster
+# (its endpoints, its errors) and carries none of its data, CAD or a session.
+ALLOWED_PACKAGE = "mcmaster"
 # No maker's stock ships: every stock_<maker>.toml (and its .meta.json) is downloaded on the user's machine
 # (gusset.makers.stock). Gusset's own curated data (data/jlccnc.toml) is not a stock file.
 STOCK_FILE = re.compile(r"^stock_[a-z0-9_]+\.(toml|meta\.json)$")
@@ -140,8 +143,8 @@ def check(app: Path, out: Path | None = None) -> dict:
         if f.suffix in (".so", ".dll", ".pyd", ".exe", "") and f.parent == app and f.name.lower().startswith("gusset"):
             continue  # the executables embed the PYZ (checked below)
         pattern = ALLOWED_DATA.get("component.toml" if f.name == "component.toml" else rel)
-        if re.fullmatch(r"gusset-[^/]+\.dist-info/METADATA", rel):
-            pattern = re.compile(r".*")  # Gusset's own README, as its package description
+        if re.fullmatch(r"gusset-[^/]+\.dist-info/METADATA|mcmaster-[^/]+\.dist-info/[^/]+", rel):
+            pattern = re.compile(r".*")  # Gusset's own README; mcmaster-cli's package metadata (README, file list)
         if pattern is None:
             findings.append({"file": rel, "why": "names McMaster outside Gusset's own data and modules",
                              "sample": NEEDLE.search(data).group(0).decode("latin-1")})
@@ -164,7 +167,8 @@ def check(app: Path, out: Path | None = None) -> dict:
             module_count += 1
             text = "\n".join(_strings(code))
             if NEEDLE.search(text.encode("utf-8", "replace")):
-                if name == "gusset" or name.startswith(ALLOWED_MODULE_PREFIX) or name in ALLOWED_MODULES:
+                if (name in ("gusset", ALLOWED_PACKAGE) or name.startswith((ALLOWED_MODULE_PREFIX, ALLOWED_PACKAGE + "."))
+                        or name in ALLOWED_MODULES):
                     modules_named.append(name)
                 else:
                     findings.append({"module": name, "why": "a compiled module that is not Gusset's names McMaster"})

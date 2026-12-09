@@ -21,8 +21,9 @@ import pytest
 from gusset.qtenv import prepare_qt_platform
 
 prepare_qt_platform()
-# the in-app vendor browser blocks (and records) any request to McMaster in tests: pages come from
-# local stand-ins (GUSSET_BROWSER_REWRITE), never mcmaster.com
+# the agentic catalogs' background browser blocks (and records) any request to McMaster in tests: pages come from
+# local stand-ins (GUSSET_BROWSER_REWRITE), never mcmaster.com. McMaster's client (vendors/mcmaster.py) refuses the
+# network under GUSSET_NO_NETWORK (below) unless a test gives it the stand-in (the mcmaster_standin fixture).
 os.environ.setdefault("GUSSET_BROWSER_BLOCK", "mcmaster.com")
 # transitions (camera glides, fades) are instant unless a test turns them on, so a capture or a click
 # right after a view change sees the final view
@@ -259,8 +260,7 @@ def vendor_sandbox(tmp_path_factory, monkeypatch):
             store.delete_password(service, username)
 
     monkeypatch.setenv("GUSSET_CONFIG", str(tmp_path_factory.mktemp("config")))
-    monkeypatch.delenv("GUSSET_MCMASTER_API", raising=False)
-    monkeypatch.delenv("GUSSET_MCMASTER_CA", raising=False)
+    monkeypatch.delenv("GUSSET_MCMASTER_STANDIN", raising=False)
     monkeypatch.delenv("GUSSET_OSHCUT_API", raising=False)  # live makers: only the mocks below
     monkeypatch.delenv("GUSSET_RMFG_API", raising=False)
     previous = keyring.get_keyring()
@@ -287,24 +287,18 @@ def vendor_sandbox(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture
-def mcmaster_api(tmp_path, step_files, monkeypatch):
-    """The mock McMaster API (tests/fixtures/mock_mcmaster.py) with Gusset's McMaster settings
-    pointing at it: the client certificate, its password, the user name and password."""
-    from gusset import vendors
-    from tests.fixtures.mock_mcmaster import PASSWORD, PFX_PASSWORD, USER, MockMcMaster
+def mcmaster_standin(tmp_path, step_files, monkeypatch):
+    """McMaster-Carr's client serves the stand-in (tests/fixtures/mcmaster_standin.py: made-up searches and items, the
+    synthetic bushing as every STEP) in this process and in the child processes it starts (the MCP server). Returns
+    the stand-in's JSON path (``mcmaster_standin.calls(path)``: what Gusset asked)."""
+    from gusset.catalog import vendor_search
+    from tests.fixtures import mcmaster_standin as standin
 
-    mock = MockMcMaster(tmp_path / "mock_mcmaster", step_files["bushing_mm"].read_bytes())
-    monkeypatch.setenv("GUSSET_MCMASTER_API", mock.url)
-    monkeypatch.setenv("GUSSET_MCMASTER_CA", str(mock.certs["ca"]))
-    v = vendors.get("mcmaster")
-    v.settings.set("certificate", str(mock.certs["client_pfx"]))
-    v.settings.set("certificate_password", PFX_PASSWORD)
-    v.settings.set("username", USER)
-    v.settings.set("password", PASSWORD)
-    v.reset()
-    yield mock
-    v.reset()
-    mock.close()
+    path = standin.write(tmp_path / "mcmaster_standin", step_files["bushing_mm"])
+    monkeypatch.setenv("GUSSET_MCMASTER_STANDIN", str(path))
+    vendor_search.clear_cache()
+    yield path
+    vendor_search.clear_cache()
 
 
 @pytest.fixture
@@ -333,7 +327,7 @@ def no_mcmaster(monkeypatch):
 
 @pytest.fixture
 def standin_mcmaster(monkeypatch, step_files):
-    """McMaster's pages in the in-app browser come from a local stand-in (tests/fixtures/
+    """McMaster's pages for an agentic catalog's background browser come from a local stand-in (tests/fixtures/
     standin_site.py); requests to McMaster itself are blocked by the browser's test guard."""
     from tests.fixtures.standin_site import StandinSite
 

@@ -6,7 +6,7 @@ The package installs
     /opt/gusset/                        the frozen app (packaging/build.py)
     /usr/bin/gusset                     a link to /opt/gusset/gusset
     /usr/share/applications/gusset.desktop, the hicolor icons, the gusset.toml MIME type
-    /etc/apparmor.d/gusset              lets the in-app browser use Chromium's namespace sandbox
+    /etc/apparmor.d/gusset              lets Qt WebEngine use Chromium's namespace sandbox
     /usr/share/doc/gusset/              copyright (pointing at /opt/gusset/_internal/licenses), changelog
 
 Depends is computed: every shared library the bundle links to that it does not carry, mapped to its
@@ -181,7 +181,7 @@ def build_appimage(out_dir: Path) -> Path | None:
     (appdir / "AppRun").write_text(
         '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\n'
         '# No AppArmor profile can name an AppImage\'s mount point, so on Ubuntu 24.04+ Chromium\'s user\n'
-        '# namespace sandbox is unavailable to the in-app browser; its seccomp sandbox still applies.\n'
+        '# namespace sandbox is unavailable to Qt WebEngine; its seccomp sandbox still applies.\n'
         'exec "$HERE/opt/gusset/gusset" "$@"\n', encoding="utf-8")
     (appdir / "AppRun").chmod(0o755)
     (appdir / "gusset.desktop").write_text((HERE / "gusset.desktop").read_text().replace("@EXEC@", "gusset")

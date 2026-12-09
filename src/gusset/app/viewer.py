@@ -265,7 +265,7 @@ def release_qt_gl() -> None:
 
     OCCT makes its own GLX/WGL context current behind Qt's back. Qt caches which of its contexts is
     current per thread and skips ``makeCurrent`` when it believes its context still is, so once Qt
-    composites a window with OpenGL (any Qt WebEngine view, such as the vendor browser) it would issue
+    composites a window with OpenGL (any Qt WebEngine view) it would issue
     its GL calls into OCCT's context: OCCT's buffers and textures then fail ("glBufferData ... failed",
     "Main FBO ... initialization has failed") and the window flickers. Releasing Qt's context first
     clears that cache, so Qt makes its own context current again before its next GL call."""

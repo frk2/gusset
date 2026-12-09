@@ -41,10 +41,11 @@ from typing import Any
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "catalogs"
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-KINDS = ("builtin", "library", "local", "agentic")
+KINDS = ("builtin", "library", "local", "agentic", "vendor")
 SPECIAL = ("builtin", "library")  # Gusset's own offline catalogs: implemented here, not by their data
 COMMON_KEYS = {"id", "name", "kind", "description", "enabled", "order", "vendor"}
 LOCAL_KEYS = COMMON_KEYS | {"part"}
+VENDOR_KEYS = COMMON_KEYS | {"results", "cache_minutes"}
 AGENTIC_KEYS = COMMON_KEYS | {"prompt", "search", "start_url", "hosts", "max_pages", "results", "timeout_s", "model",
                               "effort", "cache_minutes", "settle_s", "page_timeout_s"}
 SEARCH_MODES = ("browser", "web")
@@ -53,7 +54,7 @@ PART_KEYS = {"id", "title", "description", "part_number", "url", "keywords", "sp
 SCHEMA = (
     "A catalog is a TOML file in the user's catalogs folder: id (a-z, 0-9, _), name, kind, description, "
     "enabled (default true), order (lower first), vendor (optional: a registered vendor id such as \"mcmaster\"; "
-    "its in-app browser opens the hits and its API, when configured, drops them in). kind \"local\": [[part]] "
+    "its CAD download, when it has one, drops the hits in by part number). kind \"local\": [[part]] "
     "tables with title (required), description, part_number, url (the exact product page), keywords (list), "
     "specs (table), and how Drop in brings it in: component (a built-in catalog id such as "
     "\"bearing_deep_groove/M8-22-7\", with size and choices) or step (a STEP file path, relative to the catalog "
@@ -62,8 +63,9 @@ SCHEMA = (
     "the user's search), search (\"browser\": a background browser on the site, which says it is GussetBot and "
     "keeps to robots.txt; \"web\": a web search engine's results for the site, for a site that serves robots "
     "nothing), hosts (the site: the only hosts the browser may open and results may point to), start_url (with "
-    "{query}; default: the vendor's search page), max_pages (pages or web searches per search), results, timeout_s, "
-    "model, effort, cache_minutes, settle_s (defaults in data/catalog.toml [agentic]). For a built-in catalog's id, save only the fields to "
+    "{query}), max_pages (pages or web searches per search), results, timeout_s, "
+    "model, effort, cache_minutes, settle_s (defaults in data/catalog.toml [agentic]). kind \"vendor\": vendor (a "
+    "registered vendor whose own search finds the parts, run on Enter), results, cache_minutes. For a built-in catalog's id, save only the fields to "
     "change (enabled = false hides it).")
 
 
@@ -111,6 +113,12 @@ class Catalog:
     def agentic(self) -> bool:
         return self.kind == "agentic"
 
+    @property
+    def on_enter(self) -> bool:
+        """Searched when the user presses Enter, in the background (an agent's turn, or a vendor's search over the
+        network), not as they type."""
+        return self.kind in ("agentic", "vendor")
+
     def setting(self, key: str) -> Any:
         """An agentic catalog's setting: its own value, else Gusset's default (``[agentic]``)."""
         if key in self.definition:
@@ -133,12 +141,6 @@ class Catalog:
         tmpl = self.definition.get("start_url")
         if tmpl:
             return tmpl.replace("{query}", urllib.parse.quote(query.strip()))
-        if self.vendor:
-            from .. import vendors
-
-            v = vendors.get(self.vendor)
-            if v is not None and "browse" in v.capabilities:
-                return v.browse_url(query)
         return None
 
     def summary(self) -> dict[str, Any]:
@@ -153,6 +155,9 @@ class Catalog:
             out["search"] = self.definition.get("search", "browser")
             out["hosts"] = self.hosts()
             out["runs"] = "when the user presses Enter, or catalog_search(catalog=<id>)"
+        if self.kind == "vendor":
+            out["runs"] = ("when the user presses Enter, or catalog_search(catalog=<id>): the vendor's own search, "
+                           "with part numbers, prices and the product families it spans")
         if self.path is not None:
             out["path"] = str(self.path)
         if self.error:
@@ -192,11 +197,12 @@ def validate(cid: str, doc: dict[str, Any], builtin: dict[str, Any] | None = Non
     if builtin is not None and kind != builtin.get("kind"):
         raise CatalogSourceError(f"{cid}: a built-in catalog keeps its kind ({builtin.get('kind')!r})")
     if kind not in KINDS or (builtin is None and kind in SPECIAL):
-        allowed = KINDS if builtin is not None else ("local", "agentic")
+        allowed = KINDS if builtin is not None else ("local", "agentic", "vendor")
         raise CatalogSourceError(f"{cid}: kind must be one of {', '.join(allowed)}")
     if not str(eff.get("name") or "").strip():
         raise CatalogSourceError(f"{cid}: give the catalog a name")
-    keys = {"builtin": COMMON_KEYS, "library": COMMON_KEYS, "local": LOCAL_KEYS, "agentic": AGENTIC_KEYS}[kind]
+    keys = {"builtin": COMMON_KEYS, "library": COMMON_KEYS, "local": LOCAL_KEYS, "agentic": AGENTIC_KEYS,
+            "vendor": VENDOR_KEYS}[kind]
     unknown = sorted(set(eff) - keys)
     if unknown:
         raise CatalogSourceError(f"{cid}: unknown field(s) {', '.join(unknown)} for {'an' if kind[0] in 'aeiou' else 'a'} {kind} catalog")
@@ -217,7 +223,7 @@ def validate(cid: str, doc: dict[str, Any], builtin: dict[str, Any] | None = Non
             raise CatalogSourceError(f"{cid}: hosts is a list of host names, e.g. [\"www.example.com\"]")
         if not hosts and not eff.get("vendor"):
             raise CatalogSourceError(f"{cid}: an agentic catalog needs hosts (the only sites its browser may open)")
-        if eff.get("search", "browser") == "browser" and not eff.get("start_url") and not eff.get("vendor"):
+        if eff.get("search", "browser") == "browser" and not eff.get("start_url"):
             raise CatalogSourceError(f"{cid}: an agentic catalog needs a start_url with {{query}}")
         caps = agentic_defaults()
         for key, cap in (("max_pages", "max_pages_cap"), ("results", "results_cap"), ("timeout_s", "timeout_cap_s")):
@@ -227,6 +233,19 @@ def validate(cid: str, doc: dict[str, Any], builtin: dict[str, Any] | None = Non
                     raise CatalogSourceError(f"{cid}: {key} must be a positive number")
                 if caps.get(cap) and v > caps[cap]:
                     raise CatalogSourceError(f"{cid}: {key} is at most {caps[cap]}")
+    if kind == "vendor":
+        from .. import vendors
+
+        v = vendors.get(eff.get("vendor") or "")
+        if v is None or "search" not in v.capabilities:
+            raise CatalogSourceError(f"{cid}: a vendor catalog names a registered vendor with a search (vendor = ...)")
+        for key in ("results", "cache_minutes"):
+            val = eff.get(key)
+            if val is not None and (not isinstance(val, (int, float)) or isinstance(val, bool) or val <= 0):
+                raise CatalogSourceError(f"{cid}: {key} must be a positive number")
+        cap = agentic_defaults().get("results_cap")
+        if cap and (eff.get("results") or 0) > cap:
+            raise CatalogSourceError(f"{cid}: results is at most {cap}")
     if kind == "local":
         parts = eff.get("part") or []
         if not isinstance(parts, list):
@@ -400,7 +419,7 @@ def _local_hit(cat: Catalog, part: dict[str, Any], index: int) -> dict[str, Any]
 
 
 def _vendor_cad(vendor_id: str) -> dict[str, Any] | None:
-    """Drop in through the vendor's API when the user configured it (else the hit is opened)."""
+    """Drop in through the vendor's CAD download when it has one usable now (else the hit is opened)."""
     from .. import vendors
 
     v = vendors.get(vendor_id)
@@ -462,7 +481,29 @@ def search_offline(cat: Catalog, query: str, limit: int = 8) -> list[dict[str, A
         return search_library(query, limit)
     if cat.kind == "local":
         return search_local(cat, query, limit)
-    raise CatalogSourceError(f"{cat.id} is an agentic catalog: run it with catalog/agentic.py")
+    raise CatalogSourceError(f"{cat.id} is searched on Enter: run it with catalog/agentic.py or "
+                             "catalog/vendor_search.py")
+
+
+def vendor_hit(cat: Catalog, product: Any, index: int) -> dict[str, Any]:
+    """A vendor's product (``vendors.Product``) as a hit of its catalog: the part number, the vendor's price basis
+    and key specs, its product page (opened in the user's own browser) and Drop in by part number."""
+    pn = product.part_number
+    hit: dict[str, Any] = {"catalog": cat.id, "id": f"{cat.id}/{pn or index + 1}", "vendor": cat.vendor,
+                           "title": (product.family or product.description or pn)[:160], "part_number": pn}
+    if product.product_url:
+        hit["url"] = product.product_url
+    if product.price_text:
+        hit["price"] = product.price_text
+    if product.description and product.description != hit["title"]:
+        hit["description"] = product.description[:400]
+    if product.specs:
+        hit["specs"] = {str(k)[:40]: (v if isinstance(v, (int, float)) else str(v)[:80])
+                        for k, v in list(product.specs.items())[:12]}
+    api = _vendor_cad(cat.vendor) if pn else None
+    if api:
+        hit["drop"] = api | {"part_number": pn}
+    return hit
 
 
 def finish_agentic_hit(cat: Catalog, raw: dict[str, Any], index: int) -> dict[str, Any] | None:

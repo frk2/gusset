@@ -31,8 +31,8 @@ Steps (each one a pytest group or a direct check):
               ISO 15 deep groove bearing builds with the standard's dimensions; search ranks the expected
               entries (a designation names its bearing type); drop in adds the component, instance and
               suggested joint as one step; STEP import in mm and inches, several solids, frames and spec;
-              My library refuses a McMaster download; McMaster network code only in the API client and
-              the in-app browser, which never scripts the page (a network guard and a source grep)
+              My library refuses a McMaster download; McMaster network code only in vendors/mcmaster.py
+              (mcmaster-cli) and its Qt WebEngine session (a network guard and a source grep)
   makers      every maker's data loads (OSH Cut and RMFG from the test snapshots in tests/fixtures/stock,
               JLCCNC curated; TraceFrame reference only); each maker's own tooling for
               one gauge; the ranking of compare_makers; a part built at every maker in staging; set_maker as
@@ -60,7 +60,7 @@ Steps (each one a pytest group or a direct check):
               hardware-GPU check)
   ui          pytest-qt smoke tests of the main window, depth-tested body/face/edge hover and body highlights
               (a joint's highlight clears on the next click), selection and chips,
-              the Components panel and the in-app vendor browser on a local stand-in site (GL, Qt WebEngine);
+              the Components panel with McMaster-Carr's search and Get STEP from a stand-in client (GL);
               agent tasks: a request
               staged as a task with its report card and Tasks tab row, pen markup in the live view sent from the
               chat's region pill with the faces under a region, the agent's revision, Approve as one step, undo, Reject; scratchpads: a task's

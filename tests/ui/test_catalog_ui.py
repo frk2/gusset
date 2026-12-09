@@ -1,6 +1,7 @@
 """The Components panel (Ctrl+Shift+K): search, Drop in onto the selected face with the suggested
-joint, McMaster's "Search in Gusset" (the in-app browser, on a local stand-in), the STEP import
-dialog, My library (a McMaster download is refused) and the opt-in Downloads offer."""
+joint, McMaster-Carr's own search on Enter (mcmaster-cli; the stand-in client here) with its product families,
+Drop in and Get STEP of a McMaster part, the STEP import dialog, My library (a McMaster download is refused) and the
+opt-in Downloads offer."""
 
 from __future__ import annotations
 
@@ -11,11 +12,9 @@ from PySide6.QtCore import QMimeData, Qt, QUrl
 from PySide6.QtWidgets import QDialog
 
 from gusset import topology
-from gusset.app import theme
 from gusset.app.capture import capture_window
 from gusset.app.components_panel import DropZone, ImportDialog
 from gusset.geometry import indexed_map
-from gusset.vendors import mcmaster
 from tests.ui.helpers import assert_panel_reflows, open_window
 
 pytestmark = pytest.mark.gl
@@ -57,13 +56,16 @@ def face_ref(w, instance, kind, radius=None, normal=None):
 
 @pytest.fixture
 def opened(monkeypatch):
+    """Pages opened in the user's own browser (recorded, never opened)."""
+    from PySide6.QtGui import QDesktopServices
+
     urls = []
-    monkeypatch.setattr("gusset.app.vendor_browser.QDesktopServices.openUrl", lambda url: urls.append(bytes(url.toEncoded()).decode()))
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: urls.append(bytes(url.toEncoded()).decode()))
     return urls
 
 
-def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project, my_library, fake_cli, opened,
-                                                            no_mcmaster, standin_mcmaster, evidence_dir):
+def test_components_panel_search_drop_in_and_mcmaster_search(qtbot, plate_project, my_library, fake_cli, opened,
+                                                             no_mcmaster, mcmaster_standin, evidence_dir):
     w = open_window(qtbot, plate_project, count=1)
     qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
     panel = w.components
@@ -99,17 +101,14 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     w.act_undo.trigger()
     qtbot.waitUntil(lambda: "bearing" not in w.tree.instance_rows, timeout=60000)
     assert not (plate_project / "components" / "bearing_6000_2rs").exists()
-    # not in the catalog: McMaster opens in Gusset's browser at the search (a local stand-in here)
-    from gusset.app import vendor_browser as vb
-
+    # not in the catalog: Enter searches McMaster-Carr's own catalog (the stand-in client here)
     panel.search_box.setText("6215-2RS bearing 75 mm bore")
     panel.run_search()
     # nothing close (ISO 15 stops at 50 mm): said plainly, the nearest bore first, McMaster leads
     assert "Not in the built-in catalog: press Enter to search McMaster-Carr" in panel.empty.text()
     assert panel.rows[0].result["specs"]["bore"] == 50 and panel.rows[0].result["far"].startswith("bore 75 mm")
     order = assert_panel_reflows(panel)
-    assert order.index("catalog:mcmaster") < order.index("vendor:mcmaster") < order.index("builtin"), order
-    assert f"background:{theme.ACCENT}" in panel.mcmaster_button.styleSheet()  # the primary (filled) style
+    assert order.index("catalog:mcmaster") < order.index("builtin") and "vendor:mcmaster" not in order, order
     capture_window(w, w.viewer, evidence_dir / "ui-components-not-in-catalog.png")
     # narrow: the same, reflowed
     wide = panel.scroll.viewport().width()
@@ -121,15 +120,13 @@ def test_components_panel_search_drop_in_and_mcmaster_link(qtbot, plate_project,
     assert_panel_reflows(panel)
     capture_window(w, w.viewer, evidence_dir / "ui-components-narrow.png")
     w.resizeDocks([w.components_dock], [420], Qt.Orientation.Horizontal)
-    panel.mcmaster_button.click()
-    want = mcmaster.search_url("6215-2RS bearing 75 mm bore")
-    assert panel.opened_urls == [want] and want.startswith("https://www.mcmaster.com/")
-    browser = w.vendor_browsers["mcmaster"]
-    qtbot.waitUntil(lambda: browser.current_url() == want and not browser.view.page().isLoading(), timeout=30000)
-    assert opened == [] and vb.BLOCKED == []  # not the user's own browser; McMaster itself never asked
+    qtbot.keyClick(panel.search_box, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: bool(panel.hit_rows("mcmaster")), timeout=30000)
+    hit = panel.hit_rows("mcmaster")[0]
+    assert hit.hit["part_number"] == "54321K215" and "$61.20 Each" in hit.detail.text() and hit.drop.isVisible()
+    assert opened == []  # nothing opened in the user's browser
     hosts = {c[1] for c in no_mcmaster if c[0] == "getaddrinfo"}
-    assert not any("mcmaster" in str(h) for h in hosts)
-    w.components_dock.raise_()  # back from behind the browser: laid out at once, before it paints
+    assert not any("mcmaster" in str(h) for h in hosts)  # the stand-in client: McMaster itself never asked
     assert_panel_reflows(panel)
     capture_window(w, w.viewer, evidence_dir / "ui-components-mcmaster.png")
     # a NEMA 17 onto the plate's underside: its pilot on the 22.5 mm hole; a coupling on its shaft
@@ -249,12 +246,70 @@ def test_catalog_groups_in_order_with_a_user_catalog(qtbot, my_library):
     assert not mc.running and panel.hit_rows("mcmaster") == [] and "Press Enter" in mc.status.text()
 
 
-def test_catalogs_search_at_once_grouped_with_drop_in_and_open(qtbot, plate_project, my_library, fake_cli,
-                                                              standin_mcmaster, evidence_dir, monkeypatch):
+@pytest.mark.pr_ui
+def test_mcmaster_search_families_drop_in_and_get_step(qtbot, plate_project, my_library, fake_cli, opened,
+                                                       mcmaster_standin, evidence_dir):
+    """McMaster-Carr in the Components panel, without a browser: Enter searches its own catalog (the stand-in client
+    for mcmaster-cli); a broad search shows its product families as chips, a chip shows that family's parts with
+    part number, price and specs; Drop in downloads the part's STEP into the project (git-ignored) and places it as
+    one undoable step; Get STEP does the same by part number."""
+    from tests.fixtures import mcmaster_standin as standin
+
+    w = open_window(qtbot, plate_project, count=1)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok"), timeout=60000)
+    panel = w.components
+    w.show_components()
+    w.components_dock.setMinimumWidth(420)
+    panel.search_box.setText("bushing")
+    panel.run_search()
+    mc = panel.catalog_groups["mcmaster"]
+    assert mc.search_button.isVisible() and mc.fetch_row.isVisible() and not mc.families.isVisible()
+    assert standin.calls(mcmaster_standin) == []  # typing searches nothing at McMaster
+    qtbot.keyClick(panel.search_box, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: bool(mc.family_chips) and not mc.running, timeout=30000)
+    assert [c.text() for c in mc.family_chips] == ["Sleeve Bearings 320", "Flanged Sleeve Bearings 120",
+                                                   "Thrust Bearings 40"]
+    assert panel.hit_rows("mcmaster") == [] and "spans 3 product families" in mc.status.text()
+    assert_panel_reflows(panel)
+    capture_window(w, w.viewer, evidence_dir / "ui-mcmaster-families.png")
+    mc.family_chips[1].click()
+    qtbot.waitUntil(lambda: len(panel.hit_rows("mcmaster")) == 2, timeout=30000)
+    rows = panel.hit_rows("mcmaster")
+    assert mc.family_chips[1].isChecked() and "Flanged Sleeve Bearings · 2 parts" in mc.status.text()
+    assert "12345A678 · $4.10 per pack of 2" in rows[0].detail.text() and rows[0].drop.isVisible()
+    assert "For Shaft Dia. 8 mm · OD 12 mm · Lg. 10 mm" in rows[0].title.text()  # McMaster's own columns
+    assert_panel_reflows(panel)
+    capture_window(w, w.viewer, evidence_dir / "ui-mcmaster-family-parts.png")
+    # Drop in: McMaster's STEP into this project, placed, one undo step
+    rows[0].drop.click()
+    qtbot.waitUntil(lambda: getattr(w, "last_import", None) is not None, timeout=60000)
+    comp = w.last_import["component"]
+    qtbot.waitUntil(lambda: any(i.startswith(comp) for i in w.tree.instance_rows), timeout=60000)
+    assert w.last_import["provenance"]["part_number"] == "12345A678"
+    assert (plate_project / "components" / comp / "model.step").is_file()
+    assert f"/components/{comp}/model.step" in (plate_project / ".gitignore").read_text(encoding="utf-8")
+    assert "Fetched 12345A678 from McMaster-Carr" in w.agent.transcript_text("*")
+    assert "McMaster 12345A678 · fetched, this project only" in w.tree.tag_of(comp)
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit_to(["plate", next(i for i in w.tree.instance_rows if i.startswith(comp))])
+    capture_window(w, w.viewer, evidence_dir / "ui-mcmaster-dropped-in.png")
+    # Get STEP by part number
+    w.last_import = None
+    mc.part_number.setText("12345a679")
+    mc.fetch_button.click()
+    qtbot.waitUntil(lambda: getattr(w, "last_import", None) is not None, timeout=60000)
+    assert w.last_import["provenance"]["part_number"] == "12345A679"
+    asked = [c["call"] for c in standin.calls(mcmaster_standin)]
+    assert asked[:2] == ["search", "search"] and asked.count("download_cad") == 2, asked
+    assert opened == []
+
+
+def test_catalogs_search_at_once_grouped_with_drop_in_and_open(qtbot, plate_project, my_library, fake_cli, opened,
+                                                              mcmaster_standin, evidence_dir, monkeypatch):
     """Every catalog searches the box's text, each in its own group: the offline ones as the user types (the
-    built-in parametric catalog, My library, a catalog the agent added to the user's folder), the agentic one
-    (McMaster-Carr: a search agent, the mock CLI here) on Enter. A hit drops in the way its catalog says, or opens
-    its exact product page in Gusset's browser (the stand-in site)."""
+    built-in parametric catalog, My library, a catalog the agent added to the user's folder), McMaster-Carr's (its
+    own search, the stand-in client here) on Enter. A hit drops in the way its catalog says, or opens its exact
+    product page in the user's own browser."""
     from gusset.catalog import agentic, sources
 
     agentic.clear_cache()
@@ -277,30 +332,21 @@ def test_catalogs_search_at_once_grouped_with_drop_in_and_open(qtbot, plate_proj
     assert not bin_rows[0].drop.isVisible() and bin_rows[0].open.isVisible()  # only a page: opened
     assert bin_rows[1].drop.isVisible() and not bin_rows[1].open.isVisible()
     mc = panel.catalog_groups["mcmaster"]
-    assert mc.header.text() == "MCMASTER-CARR · AGENTIC · PRESS ENTER" and panel.hit_rows("mcmaster") == []
+    assert mc.header.text() == "MCMASTER-CARR · PRESS ENTER" and panel.hit_rows("mcmaster") == []
     assert "Press Enter to search McMaster-Carr" in mc.status.text()
-    # Enter: the agentic catalog runs in the background while the panel stays live
+    # Enter: McMaster's search runs in the background while the panel stays live
     qtbot.keyClick(panel.search_box, Qt.Key.Key_Return)
     assert mc.running and "searching McMaster-Carr" in mc.status.text() and mc.search_button.text() == "Stop"
     qtbot.waitUntil(lambda: bool(panel.hit_rows("mcmaster")), timeout=90000)
     hit = panel.hit_rows("mcmaster")[0]
     assert hit.hit["part_number"] == "12345A678" and hit.hit["url"] == "https://www.mcmaster.com/12345A678/"
-    assert "1 part for “sleeve bearing”" in mc.status.text() and not mc.running
-    assert hit.open.isVisible() and not hit.drop.isVisible()  # no McMaster API here: opened, not dropped in
+    assert "for “sleeve bearing”" in mc.status.text() and not mc.running
+    assert hit.open.isVisible() and hit.drop.isVisible()  # Drop in: McMaster's STEP, by part number
     assert_panel_reflows(panel)
     capture_window(w, w.viewer, evidence_dir / "ui-catalogs-grouped.png")
-    # Open: the exact product page in Gusset's browser, where the user downloads the STEP (the browser itself
-    # loading pages is test_vendor_browser.py's; no Qt WebEngine here, so this probe leaves no GL state behind)
-    opened_pages = []
-    w.open_vendor_browser = lambda vendor, **kw: opened_pages.append((vendor, kw))  # the window's own, recorded
+    # Open: the exact product page in the user's own browser
     hit.open.click()
-    del w.open_vendor_browser  # the real method again (only this instance attribute was set)
-    assert opened_pages == [("mcmaster", {"url": "https://www.mcmaster.com/12345A678/"})]
-    from gusset.vendors.base import VendorError
-
-    with pytest.raises(VendorError, match="not a page of McMaster-Carr"):
-        w.open_vendor_browser("mcmaster", url="https://example.com/12345A678/")
-    assert "mcmaster" not in w.vendor_browsers
+    assert opened == ["https://www.mcmaster.com/12345A678/"]
     # Drop in from the user's catalog: its built-in entry, with the seals the catalog chose
     w.last_placed = None
     panel.hit_rows("shop_bin")[1].drop.click()
@@ -316,11 +362,12 @@ def test_catalogs_search_at_once_grouped_with_drop_in_and_open(qtbot, plate_proj
 
 
 @pytest.mark.pr_ui
-def test_result_images_in_the_grouped_panel(qtbot, plate_project, my_library, fake_cli, standin_shop, evidence_dir):
+def test_result_images_in_the_grouped_panel(qtbot, plate_project, my_library, fake_cli, standin_shop, mcmaster_standin,
+                                            evidence_dir):
     """Every result row starts with the part's image: the built-in catalog's renders (the kernel worker, cached in
     the user's cache folder), a local catalog's image file, a browser-mode agentic catalog's image that its
-    background browser fetched from the stand-in site (in memory); McMaster-Carr's rows (web search) keep the
-    placeholder. The panel stays live while they fill in."""
+    background browser fetched from the stand-in site (in memory); McMaster-Carr's rows keep the placeholder (its
+    policy: no product images). The panel stays live while they fill in."""
     from gusset.catalog import agentic, images, sources
     from tests.fixtures.standin_site import PART_IMAGE, png
 
@@ -351,7 +398,7 @@ def test_result_images_in_the_grouped_panel(qtbot, plate_project, my_library, fa
     drawer = {r.hit["title"]: r for r in panel.hit_rows("drawer")}
     qtbot.waitUntil(lambda: drawer["Skate bearing from the drawer"].thumb.has_image, timeout=10000)
     assert not drawer["Unlabelled bearing"].thumb.has_image  # no image: the placeholder
-    # Enter: the agentic catalogs run; the stand-in shop's part comes with its picture, McMaster's without
+    # Enter: the shop's agent and McMaster's search run; the shop's part comes with its picture, McMaster's without
     qtbot.keyClick(panel.search_box, Qt.Key.Key_Return)
     qtbot.waitUntil(lambda: bool(panel.hit_rows("shop")) and bool(panel.hit_rows("mcmaster")), timeout=90000)
     shop = panel.hit_rows("shop")[0]

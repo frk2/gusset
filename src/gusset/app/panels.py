@@ -81,7 +81,8 @@ def provenance_detail(prov: dict[str, Any]) -> str:
         pn = prov.get("part_number")
         rebuilt = " · rebuilt" if prov.get("geometry") == "rebuild" else ""
         if prov.get("vendor") == "mcmaster":
-            return f"McMaster {pn} · your download, this project only{rebuilt}"
+            how = "fetched" if prov.get("cad_origin") == "vendor_api" else "your download"
+            return f"McMaster {pn} · {how}, this project only{rebuilt}"
         if prov.get("vendor") == "own":
             return f"own part · STEP{rebuilt}"
         return (f"{prov.get('vendor')} {pn} · STEP" if pn else f"{prov.get('vendor')} · STEP") + rebuilt

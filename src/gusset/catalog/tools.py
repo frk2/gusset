@@ -10,8 +10,8 @@ a hole is fastened, a stepper onto a face sits on it with its pilot on the pilot
 slides onto a shaft. All of it is one history step, rolled back if the assembly fails to run.
 
 Nothing here touches the network itself. A vendor's part enters a project as a STEP file
-(``import_step``): one the user downloaded and dropped, one they downloaded in Gusset's in-app
-browser, or one the vendor's API returned (``gusset.vendors``, ``vendor_fetch_cad``). Its vendor's
+(``import_step``): one the user downloaded and dropped, or one the vendor returned (``gusset.vendors``,
+``vendor_fetch_cad``; McMaster-Carr through mcmaster-cli). Its vendor's
 policy decides the rest: McMaster's CAD stays in its project, git-ignored, never in My library.
 """
 
@@ -38,13 +38,12 @@ SHORT = {"bearing": "bearing", "screw": "screw", "set_screw": "set_screw", "nut"
          "pem": "pem"}
 STEP_SUFFIXES = (".step", ".stp")
 NOT_FOUND_NOTE = (
-    "The built-in catalog has no exact match ({missing}). Never browse or fetch a vendor's website yourself: "
-    "catalog_search(query={term!r}, catalog=\"mcmaster\") searches McMaster-Carr with Gusset's background browser "
-    "agent and returns parts with their part number and product page. Offer the one the user picks in Gusset's "
-    "browser (vendor_browse(vendor=\"mcmaster\", part_number=...), once they agree): the STEP they download there "
-    "is imported into this project. If McMaster's API is configured (vendors[].available has \"cad\"), "
-    "vendor_fetch_cad gets a part number's STEP directly; a vendor with \"results\" below found it by its own "
-    "search.")
+    "The built-in catalog has no exact match ({missing}). catalog_search(query={term!r}, catalog=\"mcmaster\") "
+    "searches McMaster-Carr's own catalog: parts with their part number, McMaster's price basis and specs (a broad "
+    "search lists product families: search again with family=<one of them>). vendor_lookup(vendor=\"mcmaster\", "
+    "part_number=...) gives one part's full specs and price breaks, and vendor_fetch_cad(vendor=\"mcmaster\", "
+    "part_number=...) imports its STEP into this project. Never browse or fetch a vendor's website yourself; a vendor with "
+    "\"results\" below found it by its own search.")
 GITIGNORE_HEADER = ("# Vendor CAD that may not be redistributed (added by Gusset; component.toml stays committed and "
                     "Gusset re-fetches the model by part number)")
 
@@ -63,12 +62,15 @@ class CatalogToolsMixin:
 
     # ------------------------------------------------------------------ search
     def catalog_search(self, query: str, category: str | None = None, limit: int | None = None,
-                       catalog: str | None = None) -> dict[str, Any]:
+                       catalog: str | None = None, family: str | None = None,
+                       filters: dict[str, str] | None = None) -> dict[str, Any]:
         """Search the built-in catalog (and My library) offline: ranked entries with size, specs,
-        choices and the McMaster order term; the user's local catalogs too, and each agentic catalog's
-        way to run. ``catalog``: search that one catalog only (an agentic catalog runs its agent)."""
+        choices and the McMaster order term; the user's local catalogs too, and how to run each catalog searched
+        on Enter. ``catalog``: search that one catalog only (an agentic catalog runs its agent, a vendor catalog the
+        vendor's search; ``family`` picks one of the product families a vendor's broad search lists, ``filters`` narrows
+        by its spec columns)."""
         if catalog:
-            return self._search_one_catalog(catalog, query, limit)
+            return self._search_one_catalog(catalog, query, limit, family, filters)
         results = search(query, category, limit)
         out: dict[str, Any] = {"query": query, "parsed": describe_query(query), "results": results}
         mine = library.search(query)
@@ -103,12 +105,16 @@ class CatalogToolsMixin:
             if cat.agentic:
                 row["run"] = (f"catalog_search(query=..., catalog={cat.id!r}) searches {cat.name} with a background "
                               "browser agent (slower; it returns parts with their exact product page)")
+            elif cat.kind == "vendor":
+                row["run"] = (f"catalog_search(query=..., catalog={cat.id!r}) searches {cat.name}'s own catalog (part "
+                              "numbers, prices, specs; a few seconds)")
             else:
                 row["results"] = sources.search_local(cat, query, limit)
             rows.append(row)
         return rows
 
-    def _search_one_catalog(self, catalog: str, query: str, limit: int | None) -> dict[str, Any]:
+    def _search_one_catalog(self, catalog: str, query: str, limit: int | None,
+                            family: str | None = None, filters: dict[str, str] | None = None) -> dict[str, Any]:
         try:
             cat = sources.get(catalog)
         except sources.CatalogSourceError as exc:
@@ -122,12 +128,26 @@ class CatalogToolsMixin:
                 out = AgenticSearch(cat, query).run()
             except AgenticError as exc:
                 raise self._error(str(exc)) from exc
+        elif cat.kind == "vendor":
+            from .vendor_search import VendorSearch, VendorSearchError
+
+            try:
+                out = VendorSearch(cat, query, family=family, filters=filters, by_agent=True).run()
+            except VendorSearchError as exc:
+                raise self._error(str(exc)) from exc
+            if not out["results"] and out.get("families"):
+                out["note"] = ("a broad search: it lists product families, not parts. Search again with family=<a "
+                               "title from families>, or with more specific words (size, material)")
+            elif out["results"] and not filters:
+                out["note"] = ("the rows come in the vendor's order, not by your query's sizes: narrow them with "
+                               "filters={<a spec column of the rows>: <value>}, e.g. {\"Thread Size\": \"M3\", "
+                               "\"Lg.\": \"10\"}")
         else:
             out = {"catalog": cat.id, "query": query, "results": sources.search_offline(cat, query, int(limit or 8))}
         out["name"] = cat.name
         out["next"] = ("a hit with \"drop\" goes in with place(component=drop.entry), import_step(drop.step, url=...) or "
-                       "vendor_fetch_cad(vendor, part_number); a hit without it is opened for the user "
-                       "(vendor_browse(vendor, part_number=...)), who downloads its STEP there")
+                       "vendor_fetch_cad(vendor, part_number); for a hit without it, give the user its product page "
+                       "(url) to download the STEP, which they drop into Gusset")
         return out
 
     # ------------------------------------------------------------------ catalogs (the user's, not the project's)
@@ -164,22 +184,23 @@ class CatalogToolsMixin:
             raise self._error(str(exc)) from exc
 
     def _vendor_options(self, query: str, term: str, exact: bool) -> list[dict[str, Any]]:
-        """Each registered vendor's way to the part: the search term, the in-app browser, its API
-        (and, for a vendor with an API search the agent may use, its results when the catalog lacks
-        the part)."""
+        """Each registered vendor's way to the part: the search term, its search (a vendor catalog, run with
+        catalog_search), lookup and CAD (and, for a vendor with a search but no catalog of its own, its results when
+        the catalog lacks the part)."""
         out = []
+        searched_by_catalog = {c.vendor for c in sources.catalogs(include_disabled=False) if c.kind == "vendor"}
         for v in vendors.vendors().values():
             avail = v.available()
             row: dict[str, Any] = {"vendor": v.id, "name": v.name, "search_term": term, "available": sorted(avail)}
-            if "browse" in avail:
-                row["browse_url_text"] = v.browse_url(term)
-                row["browse"] = (f"vendor_browse(vendor={v.id!r}, query=...) opens {v.name} in Gusset's browser for the "
-                                 "user (offer it first); never browse it yourself")
+            if v.id in searched_by_catalog and "search" in avail:
+                cid = next(c.id for c in sources.catalogs(include_disabled=False) if c.kind == "vendor"
+                           and c.vendor == v.id)
+                row["search"] = f"catalog_search(query=..., catalog={cid!r}) searches {v.name}'s own catalog"
             if "lookup" in avail:
                 row["lookup"] = f"vendor_lookup(vendor={v.id!r}, part_number=...) with a part number the user gives"
             elif "lookup" in v.capabilities:
                 row["api"] = v.status().get("text")
-            if not exact and "search" in avail and v.policy.agent_may_fetch:
+            if not exact and "search" in avail and v.policy.agent_may_fetch and v.id not in searched_by_catalog:
                 try:
                     row["results"] = [r.to_dict() for r in v.search(query, 5)]
                 except vendors.VendorError as exc:
@@ -522,14 +543,14 @@ class CatalogToolsMixin:
         """Import a STEP file (a local path) as a bought component of this project:
         components/<name>/model.step and component.toml with its provenance, the frames and spec
         card Gusset proposes from the geometry. One history step. ``cad_origin``: how the file came
-        (a dropped download, the in-app browser, the vendor's API). For a component whose model is
+        (a dropped download, the vendor's CAD download). For a component whose model is
         missing (git-ignored vendor CAD), the same part number re-fetches its model.step only.
         ``place`` (the arguments of ``place``, e.g. ``{"target": ...}``) also drops the new component
         into the assembly in the same history step."""
         if not isinstance(path, str) or re.match(r"^[a-z]+://", path.strip(), re.I):
             raise self._error("import_step takes a local file the user downloaded or dropped, not a URL. Never fetch "
-                              "a vendor's site yourself: offer vendor_browse (Gusset's browser, the user downloads) or, "
-                              "with the vendor's API configured, vendor_fetch_cad")
+                              "a vendor's site yourself: vendor_fetch_cad imports a part number's STEP from a vendor "
+                              "that has a CAD download (McMaster-Carr), or the user downloads it and drops it in")
         p = Path(path).expanduser()
         if not p.is_absolute():
             p = (self.root / p).resolve()

@@ -322,7 +322,7 @@ def test_live_6205_is_in_the_catalog_now(qtbot, plate_project, my_library, evide
     capture_window(w, w.viewer, evidence_dir / "agent-live-6205.png")
     tools = _tools(transcript)
     assert "catalog_search" in tools and "place" in tools, transcript
-    assert not {"vendor_browse", "vendor_lookup", "vendor_fetch_cad", "import_step"} & set(tools), tools
+    assert not {"vendor_lookup", "vendor_fetch_cad", "import_step"} & set(tools), tools
     bearings = [i for i in w.assembly["instances"]
                 if ((i.get("provenance") or {}).get("library") or {}).get("family") == "deep_groove"]
     assert bearings and bearings[0]["provenance"]["library"]["size"] == "6205", (bearings, transcript)
@@ -356,15 +356,14 @@ def test_live_nema17_and_coupler(qtbot, plate_project, my_library, evidence_dir,
     assert motors[0] in linked and couplers[0] in linked
 
 
-def test_live_part_not_in_catalog_offers_mcmaster_in_gusset(qtbot, plate_project, my_library, evidence_dir,
-                                                             monkeypatch, standin_mcmaster):
-    """Round 2 live: a part the built-in catalog lacks (a 6215-2RS, 75 mm bore), no McMaster API
-    configured: the agent gives the search term and offers to open McMaster in Gusset's browser; it
-    fetches nothing itself (no vendor API call, no import, no web tool; the CLI has no built-in tools)."""
-    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
-    from gusset.app import vendor_browser as vb
+def test_live_part_not_in_catalog_offers_mcmaster(qtbot, plate_project, my_library, evidence_dir, monkeypatch,
+                                                  mcmaster_standin):
+    """Round 2 live: a part the built-in catalog lacks (a 6215-2RS, 75 mm bore): the agent gives the search term and
+    offers to search McMaster-Carr; it searches, fetches and imports nothing until the user agrees (mcmaster-cli's
+    stand-in client records any call; no web tool, the CLI has no built-in tools)."""
+    from tests.fixtures import mcmaster_standin as standin
 
-    vb.BLOCKED.clear()
+    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
     w = open_window(qtbot, plate_project, count=1)
     qtbot.waitUntil(lambda: w.session.status is not None, timeout=60000)
     assert w.session.status.ok, w.session.status.message
@@ -374,12 +373,11 @@ def test_live_part_not_in_catalog_offers_mcmaster_in_gusset(qtbot, plate_project
     capture_window(w, None, evidence_dir / "agent-live-catalog-mcmaster.png")
     tools = _tools(transcript)
     assert "catalog_search" in tools, transcript
-    fetched = {"vendor_lookup", "vendor_fetch_cad", "import_step", "vendor_browse"} & set(tools)
+    fetched = {"vendor_lookup", "vendor_fetch_cad", "import_step"} & set(tools)
     assert not fetched and not any(t.lower().startswith("web") for t in tools), tools
     reply = "\n".join(e["text"] for e in w.agent.entries if e["role"] == "assistant").lower()
-    assert "mcmaster" in reply and "6215" in reply and "gusset" in reply, reply
-    assert "browser" in reply or "open" in reply, reply
-    assert "mcmaster" not in w.vendor_browsers and vb.BLOCKED == []
+    assert "mcmaster" in reply and "6215" in reply, reply
+    assert [c for c in standin.calls(mcmaster_standin) if c["call"] == "download_cad"] == []
     assert not [c for c in (plate_project / "components").iterdir()] if (plate_project / "components").exists() else True
 
 
@@ -455,17 +453,3 @@ def test_live_maker_switch_with_a_dfm_error_is_fixed_before_it_is_proposed(qtbot
     assert 'by="sendcutsend"' in (demo_project / "parts" / "base_plate.py").read_text(encoding="utf-8")
 
 
-def test_live_mcmaster_catalog_finds_parts_by_web_search(evidence_dir, monkeypatch):
-    """The McMaster-Carr catalog over the real subscription: its search agent finds a 608 bearing's McMaster part
-    numbers and product pages with a web search of mcmaster.com, and never loads McMaster's pages."""
-    from gusset.catalog import agentic, sources
-
-    monkeypatch.delenv("GUSSET_CLAUDE", raising=False)
-    agentic.clear_cache()
-    progress: list[str] = []
-    out = agentic.AgenticSearch(sources.get("mcmaster"), "608 bearing", progress.append).run(use_cache=False)
-    (evidence_dir / "agent-live-mcmaster-catalog.json").write_text(json.dumps({**out, "progress": progress}, indent=1),
-                                                                   encoding="utf-8")
-    assert out["results"], out
-    assert all(h["url"].startswith("https://www.mcmaster.com/") and h["part_number"] in h["url"] for h in out["results"])
-    assert out["opened"] == [] and any(p.startswith("searching the web") for p in progress), out

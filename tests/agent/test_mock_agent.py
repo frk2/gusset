@@ -224,7 +224,9 @@ def test_stepper_and_coupler_from_the_catalog(qtbot, plate_project, my_library, 
     capture_window(w, w.viewer, evidence_dir / "agent-mock-catalog-stepper.png")
 
 
-def test_part_not_in_the_catalog_goes_to_the_user(qtbot, plate_project, my_library, fake_cli, standin_mcmaster):
+def test_part_not_in_the_catalog_goes_to_the_user(qtbot, plate_project, my_library, fake_cli, mcmaster_standin):
+    from tests.fixtures import mcmaster_standin as standin
+
     w = open_window(qtbot, plate_project, count=1)
     qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=60000)
     run_turn(qtbot, w, "I need a 6215-2RS bearing here")
@@ -232,15 +234,15 @@ def test_part_not_in_the_catalog_goes_to_the_user(qtbot, plate_project, my_libra
     assert [c["tool"] for c in log["tool_calls"]] == ["catalog_search"]
     result = log["tool_calls"][0]["result"]
     assert result["exact"] is False and "Never browse or fetch a vendor's website yourself" in result["note"]
-    assert "open McMaster in Gusset's browser" in w.agent.transcript_text("*")
-    assert "mcmaster" not in w.vendor_browsers  # offered, not opened
-    run_turn(qtbot, w, "yes, open McMaster")
+    assert "search McMaster-Carr" in w.agent.transcript_text("*")
+    assert standin.calls(mcmaster_standin) == []  # offered, not searched
+    run_turn(qtbot, w, "yes, search McMaster")
     log = read_log(fake_cli)[-1]
-    assert [c["tool"] for c in log["tool_calls"]] == ["vendor_browse"]
-    assert log["tool_calls"][0]["result"]["opened"] is True
-    browser = w.vendor_browsers["mcmaster"]
-    qtbot.waitUntil(lambda: "6215" in browser.current_url(), timeout=30000)
-    assert browser.current_url() == "https://www.mcmaster.com/6215-2RS%20bearing/"
+    assert [c["tool"] for c in log["tool_calls"]][:3] == ["catalog_search", "vendor_fetch_cad", "place"], log
+    assert log["tool_calls"][0]["result"]["results"][0]["part_number"] == "54321K215"
+    asked = [c["call"] for c in standin.calls(mcmaster_standin)]
+    assert asked[0] == "search" and "download_cad" in asked, asked
+    assert "Brought in McMaster-Carr 54321K215" in w.agent.transcript_text("*")
 
 
 def test_main_agent_and_a_spare_task_agent_start_before_the_request(qtbot, demo_project, fake_cli, tmp_path,

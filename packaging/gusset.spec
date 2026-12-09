@@ -31,6 +31,9 @@ hiddenimports = (
     + collect_submodules("ocp_gordon")
     + collect_submodules("ocpsvg")
     + collect_submodules("keyring.backends")
+    # mcmaster-cli: Gusset imports it inside functions (vendors/mcmaster.py); its CLI (typer, rich) is not used
+    + ["mcmaster", "mcmaster.api", "mcmaster.client", "mcmaster.models", "mcmaster.errors", "mcmaster._parse",
+       "mcmaster._browse"]
     + ["gmsh", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineCore", "PySide6.QtOpenGL",
        "PySide6.QtOpenGLWidgets", "PySide6.QtSvg"]
 )
@@ -46,7 +49,7 @@ datas = [
     (str(BUILD / "examples"), "examples"),
     (str(BUILD / "licenses"), "licenses"),
 ]
-for dist in ("gusset", "mcp", "keyring", "build123d", "bd_warehouse", "pydantic", "anyio", "httpx2",
+for dist in ("gusset", "mcmaster", "httpx", "mcp", "keyring", "build123d", "bd_warehouse", "pydantic", "anyio", "httpx2",
              "jsonschema", "scikit-fem", "numpy", "scipy", "cryptography", "PySide6_Essentials", "shiboken6"):
     try:
         datas += copy_metadata(dist)

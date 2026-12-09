@@ -1,4 +1,4 @@
-# Gusset's in-app browser (Qt WebEngine) runs Chromium's sandbox, which needs unprivileged user
+# Gusset's Qt WebEngine (catalog browser, McMaster-Carr's session) runs Chromium's sandbox, which needs unprivileged user
 # namespaces. Ubuntu 24.04 and later allow them only to programs with an AppArmor profile that says so,
 # as Ubuntu's own profiles do for Chrome and the system QtWebEngineProcess. These profiles allow
 # everything (like those) and only grant the user namespace: to Gusset itself, whose browser process

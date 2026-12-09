@@ -61,11 +61,13 @@ def test_agentic_hit_image_keeps_to_the_catalog_site():
     raw = {"title": "Sleeve", "url": SHOP + "/12345A678/"}
     assert sources.finish_agentic_hit(shop, raw | {"image": SHOP + "/img/a.png"}, 0)["image"] == SHOP + "/img/a.png"
     assert "image" not in sources.finish_agentic_hit(shop, raw | {"image": "https://elsewhere.example/a.png"}, 0)
-    mc = sources.get("mcmaster")  # McMaster: never an image, even one on its own site
+    mc = sources.save("mcweb", {"name": "McMaster by web search", "kind": "agentic", "vendor": "mcmaster",
+                                "prompt": "Find {query}", "search": "web"})  # McMaster: never an image, even its own
     hit = sources.finish_agentic_hit(mc, {"title": "Ball bearing", "part_number": "2349K744",
                                           "image": "https://www.mcmaster.com/img/2349K744.png"}, 0)
     assert hit is not None and "image" not in hit
-    assert not agentic.images_allowed(mc) and not agentic.images_allowed(sources.save("mcmaster", {"search": "browser"}))
+    assert not agentic.images_allowed(mc) and not agentic.images_allowed(
+        sources.save("mcweb", {"search": "browser", "start_url": "https://www.mcmaster.com/{query}/"}))
     assert agentic.images_allowed(shop)
     assert not agentic.images_allowed(sources.save("shop", {"search": "web"}))
 
@@ -137,7 +139,8 @@ def test_browser_catalog_reports_the_parts_images_fetched_once_into_memory(fake_
 
 
 def test_browser_mode_mcmaster_gets_no_images(fake_cli, standin_mcmaster):
-    cat = sources.save("mcmaster", {"search": "browser", "settle_s": 0.2, "page_timeout_s": 20})
+    cat = sources.save("mcweb", {"name": "McMaster's site", "kind": "agentic", "vendor": "mcmaster", "prompt": "Find {query}",
+                                 "start_url": "https://www.mcmaster.com/{query}/", "settle_s": 0.2, "page_timeout_s": 20})
     out = agentic.AgenticSearch(cat, "sleeve bearing").run()
     assert out["results"] and all("image" not in h for h in out["results"])
     assert images.recall("https://www.mcmaster.com/img/12345A678.png") is None

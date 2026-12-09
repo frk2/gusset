@@ -402,7 +402,8 @@ def mock(description: str, *, becomes: str = "either", mass: float | None = None
 # ------------------------------------------------------------------------- bought
 
 # user_download: a file the user downloaded with their own browser and dropped; in_app_download: a STEP
-# the user downloaded in Gusset's in-app vendor browser; vendor_api: fetched through the vendor's API
+# the user downloaded in the in-app vendor browser Gusset had until 2026-12-09 (older projects); vendor_api:
+# fetched from the vendor by Gusset (McMaster-Carr: mcmaster-cli; an addon: its API)
 # (gusset.vendors); user_step: the user's own part; parametric: a catalog generator.
 CAD_ORIGINS = ("user_download", "in_app_download", "vendor_api", "parametric", "user_step")
 VENDOR_ORIGINS = ("user_download", "in_app_download", "vendor_api")

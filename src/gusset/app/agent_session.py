@@ -50,6 +50,7 @@ class AgentSession(QObject):
         self.effort: str | None = None
         self._proc: QProcess | None = None
         self._proc_options: tuple[str | None, str | None] = (None, None)  # model and effort it started with
+        self._proc_skills: tuple = ()  # the user's skills it loaded (skills.signature)
         self._input_open = False  # it takes more messages
         self._turn = False
         self._pending: str | None = None  # a message waiting for the previous process to exit
@@ -78,9 +79,17 @@ class AgentSession(QObject):
 
     @property
     def ready(self) -> bool:
-        """A started process waits for its first or next message, with the session's model and effort."""
+        """A started process waits for its first or next message, with the session's model and effort and the
+        user's skills as they are now."""
         return (self._proc is not None and self._input_open and not self.busy
-                and self._proc_options == (self.model, self.effort))
+                and self._proc_options == (self.model, self.effort) and not self.stale_skills)
+
+    @property
+    def stale_skills(self) -> bool:
+        """Its process loaded the user's skills before they changed (a task approved, Settings → Skills)."""
+        from ..skills import signature
+
+        return self._proc is not None and self._proc_skills != signature()
 
     def reset(self) -> None:
         """A new conversation: the next turn starts a new Claude session (an idle process of the old one ends)."""
@@ -149,7 +158,10 @@ class AgentSession(QObject):
         proc.readyReadStandardError.connect(lambda p=proc: self._on_stderr(p))
         proc.finished.connect(lambda code, _status, p=proc: self._on_finished(p, code))
         proc.errorOccurred.connect(lambda error, p=proc: self._on_error(p, error))
+        from ..skills import signature
+
         self._proc, self._proc_options, self._input_open = proc, (self.model, self.effort), True
+        self._proc_skills = signature()
         self._buffer, self._stderr = b"", b""
         proc.start(cmd[0], [*cmd[1:], *turn_args(config_path, self.session_id, self.model, self.effort,
                                                          dispatcher=self.agent == "dispatcher")])

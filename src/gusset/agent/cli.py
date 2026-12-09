@@ -16,10 +16,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..skills import BUILTIN_PLUGIN, agent_plugin_dir
 from .prompt import DISPATCHER_PROMPT, SYSTEM_PROMPT
 
-# Gusset's built-in skills (gusset:gusset-task), a Claude Code plugin loaded with --plugin-dir for each turn
-PLUGIN_DIR = Path(__file__).resolve().parent / "plugin"
+# Gusset's built-in skills (gusset:gusset-task), a Claude Code plugin loaded with --plugin-dir for each turn; with the
+# user's own skills (skills.py) the one --plugin-dir is a folder of both plugins (agent_plugin_dir)
+PLUGIN_DIR = BUILTIN_PLUGIN
 
 ENV_CLI = "GUSSET_CLAUDE"  # override the CLI (tests point it at a mock)
 STRIPPED_ENV = ("ANTHROPIC_API_KEY",)
@@ -240,7 +242,7 @@ def turn_args(
         str(mcp_config_path),
         "--strict-mcp-config",
         "--plugin-dir",
-        str(PLUGIN_DIR),
+        str(agent_plugin_dir()),
         "--tools",  # no built-in tool but Skill (Gusset's own skills) and WebSearch (finding a maker's site)
         "Skill",
         *([] if dispatcher else ["WebSearch"]),

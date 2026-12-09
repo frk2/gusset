@@ -100,8 +100,10 @@ def add_show_me(tree, row, on_click, text: str = "Show me") -> ShowMeButton:
     return button
 
 
-def pill_image(text: str, ratio: float = 2.0, height: int = 18, font: QFont | None = None) -> QImage:
-    """The pill as an image, for rich text (a QTextBrowser cannot round a span's corners)."""
+def pill_image(text: str, ratio: float = 2.0, height: int = 18, font: QFont | None = None,
+               gone: bool = False) -> QImage:
+    """The pill as an image, for rich text (a QTextBrowser cannot round a span's corners). ``gone``: gray, a Show
+    me that no longer applies to the model (what it points at is not there now)."""
     f = QFont(font) if font is not None else QFont()
     f.setPixelSize(11)
     f.setBold(True)
@@ -115,9 +117,9 @@ def pill_image(text: str, ratio: float = 2.0, height: int = 18, font: QFont | No
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(CURRENT.show))
+    p.setBrush(QColor(CURRENT.border if gone else CURRENT.show))
     p.drawRoundedRect(QRectF(0, 0, width, height), height / 2, height / 2)
-    ink = QColor(CURRENT.on_show)
+    ink = QColor(CURRENT.mute if gone else CURRENT.on_show)
     _crosshair(p, QPointF(6 + icon / 2, height / 2), icon / 2, ink)
     p.setPen(ink)
     p.setFont(f)
@@ -127,10 +129,10 @@ def pill_image(text: str, ratio: float = 2.0, height: int = 18, font: QFont | No
 
 
 @lru_cache(maxsize=256)
-def _pill_data(text: str, theme: str, ratio: float) -> tuple[str, int, int]:
+def _pill_data(text: str, theme: str, ratio: float, gone: bool = False) -> tuple[str, int, int]:
     from PySide6.QtCore import QBuffer, QByteArray
 
-    img = pill_image(text, ratio)
+    img = pill_image(text, ratio, gone=gone)
     data = QByteArray()
     buf = QBuffer(data)
     buf.open(QBuffer.OpenModeFlag.WriteOnly)
@@ -139,26 +141,32 @@ def _pill_data(text: str, theme: str, ratio: float) -> tuple[str, int, int]:
             round(img.height() / ratio))
 
 
-def pill_html(href: str, text: str, ratio: float = 2.0) -> str:
+def pill_html(href: str, text: str, ratio: float = 2.0, gone: str | None = None) -> str:
     """``<a href><img></a>``: the pill in rich text (a data URI, so any QTextBrowser or QLabel shows it) linking to
-    ``href``. The label stays in the image's alt text, so a copy of the conversation keeps it."""
+    ``href``. The label stays in the image's alt text, so a copy of the conversation keeps it. ``gone`` (why it no
+    longer applies) draws it gray, the reason in its tooltip; a click still says why."""
     text = " ".join(text.split())[:60] or "Show me"
     from PySide6.QtGui import QGuiApplication
 
+    title = f' title="{html_lib.escape("No longer applies: " + gone)}"' if gone else ""
     if QGuiApplication.instance() is None:  # no fonts to draw with (a card rendered outside the app): the words
-        return (f'<a href="{html_lib.escape(href)}" style="color:{CURRENT.show}; text-decoration:none">'
-                f'⌖ {html_lib.escape(text)}</a>')
-    b64, w, h = _pill_data(text, CURRENT.name, ratio)
-    return (f'<a href="{html_lib.escape(href)}" style="text-decoration:none">'
-            f'<img src="data:image/png;base64,{b64}" width="{w}" height="{h}" alt="⌖ {html_lib.escape(text)}" '
-            'style="vertical-align:middle"></a>')
+        return (f'<a href="{html_lib.escape(href)}"{title} style="color:{CURRENT.mute if gone else CURRENT.show}; '
+                f'text-decoration:none">⌖ {html_lib.escape(text)}</a>')
+    b64, w, h = _pill_data(text, CURRENT.name, ratio, bool(gone))
+    return (f'<a href="{html_lib.escape(href)}"{title} style="text-decoration:none">'
+            f'<img src="data:image/png;base64,{b64}" width="{w}" height="{h}" alt="⌖ {html_lib.escape(text)}"'
+            f'{title} style="vertical-align:middle"></a>')
 
 
-def pill_links(html: str, ratio: float = 2.0) -> str:
-    """Every ``gusset:view/<id>`` link in ``html`` (the agent's words, a card) drawn as a pill."""
+def pill_links(html: str, ratio: float = 2.0, gone: dict[str, str] | None = None) -> str:
+    """Every ``gusset:view/<id>`` link in ``html`` (the agent's words, a card) drawn as a pill; gray for an id in
+    ``gone`` (its Show me no longer applies to the model, by id, with the reason)."""
+    from ..scratchpad import link_target
 
     def one(m: re.Match) -> str:
         label = re.sub(r"<[^>]+>", "", m.group(2))
-        return pill_html(html_lib.unescape(m.group(1)), html_lib.unescape(label), ratio)
+        href = html_lib.unescape(m.group(1))
+        target = link_target(href)
+        return pill_html(href, html_lib.unescape(label), ratio, (gone or {}).get(target[1]) if target else None)
 
     return LINK.sub(one, html)

@@ -419,6 +419,8 @@ class AgentPanel(QWidget):
         self.crumb.setTextFormat(Qt.TextFormat.RichText)
         self.scratchpads: set[str] = set()  # the conversations whose agent wrote its Show me's ("" the main agent's)
         self.diff_shown: str | None = None  # the conversation whose diff (or the main agent's Show me's) is showing
+        # each conversation's Show me's that no longer apply to the model (id: why): their pills are gray
+        self.gone_links: dict[str, dict[str, str]] = {}
         crumb = QHBoxLayout()
         crumb.addWidget(self.back)
         crumb.addWidget(self.crumb, 1)
@@ -578,6 +580,15 @@ class AgentPanel(QWidget):
                 self._render_timer.start()
         if shown is not None:
             self.set_diff_shown(shown)
+
+    def set_gone_links(self, conv_id: str, gone: dict[str, str]) -> None:
+        """The Show me's of a conversation that no longer apply to the model (the window checks them after each
+        change): their pills turn gray, and back to blue when they apply again."""
+        if self.gone_links.get(conv_id, {}) == gone:
+            return
+        self.gone_links[conv_id] = dict(gone)
+        if conv_id == self.current:
+            self._render_timer.start()
 
     def has_scratchpad(self, conv_id: str) -> bool:
         """Every open task's conversation has its diff (what it staged); the main agent's once it writes Show me's."""
@@ -961,7 +972,8 @@ class AgentPanel(QWidget):
                     f"{who}{chips}{html.escape(text).replace(chr(10), '<br>')}</td></tr></table>"
                 )
             elif role == "assistant":
-                words = pill_links(markdown_html(text, width, fm.horizontalAdvance))  # its Show me links: pills
+                words = pill_links(markdown_html(text, width, fm.horizontalAdvance),  # its Show me links: pills
+                                   gone=self.gone_links.get(self.current))
                 parts.append(f'<div style="margin-top:6px">{words}</div>')
             elif role == "tool":
                 if tools := groups.get(e["tool_link"]):
@@ -1038,13 +1050,15 @@ class AgentPanel(QWidget):
 
     def _scratchpad_html(self, e: dict[str, Any]) -> str:
         """The card the agent's latest scratchpad leaves in its conversation: a task's "Diff updated" with Show diff,
-        the main agent's "Show me's updated" with Show, and its Show me's."""
+        the main agent's "Show me's updated" with Show, and its Show me's (gray when they no longer apply)."""
         what, show = ("Diff", "Show diff ›") if self.current else ("Show me's", "Show ›")
-        if not self.has_scratchpad(self.current):
-            return (f'<div style="color:{MUTE}; font-size:11px; margin-top:6px">▣ {what}: '
-                    f'{html.escape(e.get("title") or "")} (released)</div>')
-        views = " ".join(pill_html(f"gusset:view/{v['id']}", v["label"]) for v in e.get("views") or [])
+        gone = self.gone_links.get(self.current) or {}
+        views = " ".join(pill_html(f"gusset:view/{v['id']}", v["label"], gone=gone.get(v["id"]))
+                         for v in e.get("views") or [])
         views = f'<br>{views}' if views else ""
+        if not self.has_scratchpad(self.current):  # its Show me's still show on the project, or are gray
+            return (f'<div style="color:{MUTE}; font-size:11px; margin-top:6px">▣ {what}: '
+                    f'{html.escape(e.get("title") or "")} (released){views}</div>')
         return (f'<table width="100%" cellpadding="7" style="background:{SURFACE_ALT}; border:1px solid {BORDER};'
                 f' margin-top:8px"><tr><td><b>▣ {what} updated</b><br>'
                 f'<span style="color:{MUTE}">{html.escape(e.get("title") or "")}</span><br>'

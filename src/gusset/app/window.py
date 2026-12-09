@@ -779,10 +779,11 @@ class MainWindow(QMainWindow):
             bar.pills.append(btn)
             return btn
 
-        for kind, label, icon in (("body", "Bodies", "bodies"), ("face", "Faces", "faces"), ("edge", "Edges", "edges")):
+        for kind, label, icon in (("body", "Bodies", "bodies"), ("face", "Faces", "faces"), ("edge", "Edges", "edges"),
+                                  ("vertex", "Vertices", "vertices")):
             btn = pill(label, icon)
             btn.setObjectName(f"filter_{kind}")
-            btn.setChecked(self.viewer.core.filters[kind] if self.viewer.core else kind != "edge")
+            btn.setChecked(self.viewer.core.filters[kind] if self.viewer.core else kind in ("body", "face"))
             btn.toggled.connect(lambda on, k=kind: self.viewer.set_filter(k, on))
             layout.addWidget(btn)
             self.filter_buttons[kind] = btn
@@ -852,8 +853,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.references_button)
         layout.addSpacing(10)
         layout.addStretch(1)
-        bar.drop = [clear, self.flat_button, self.glyph_button, self.cosmetics_button, self.filter_buttons["edge"],
-                    self.filter_buttons["face"], self.filter_buttons["body"]]
+        bar.drop = [clear, self.flat_button, self.glyph_button, self.cosmetics_button, self.filter_buttons["vertex"],
+                    self.filter_buttons["edge"], self.filter_buttons["face"], self.filter_buttons["body"]]
         for btn in bar.pills:  # named in its tooltip, for when the bar is too narrow for the names
             btn.setToolTip(f"{btn.text()}: {btn.toolTip()}" if btn.toolTip() else btn.text())
         return bar
@@ -1134,10 +1135,16 @@ class MainWindow(QMainWindow):
             return
         a, b = pair["refs"][:2]
         about = pair["refs"][2] if kind == "symmetric" else None
-        label = next((c["label"] for c in (pair.get("offer") or {}).get("constraints") or [] if c["kind"] == kind),
-                     kind)
+        opt = next((c for c in (pair.get("offer") or {}).get("constraints") or [] if c["kind"] == kind), {})
+        label = opt.get("label", kind)
         keep = [r["id"] for r in self.selection_bar.refs]
         what = f" about {pair['names'][2]}" if about is not None else ""
+        if opt.get("agent"):  # two fixed things that do not hold it now: the agent changes the model (a shortcut)
+            args = {"name": name, "kind": kind, "a": a, "b": b, **({"about": about} if about is not None else {})}
+            self.send_shortcut(f"Make {pair['names'][0]} {label.lower()} {pair['names'][1]}{what}: add constraint "
+                               f"{name} and change the model so it holds", "add_constraint", args, "constraint",
+                               refs=self.selection_bar.refs)
+            return
 
         def done(out: dict[str, Any]) -> None:
             self.show_annotations("the new constraint")
@@ -1181,6 +1188,21 @@ class MainWindow(QMainWindow):
         if not pair or len(pair["refs"]) != 2:
             return
         keep = [r["id"] for r in self.selection_bar.refs]
+        dim = next((d for d in (pair.get("offer") or {}).get("dimensions") or [] if d["kind"] == spec["kind"]), None)
+        from .constrain import movable
+        from .dimension_tool import tolerances
+
+        tol = tolerances()["constraint_angle" if spec["kind"] == "angle" else "constraint_distance"]
+        if dim is not None and not any(movable(r) for r in self.selection_bar.refs) and abs(
+                spec["value"] - dim["value"]) > tol:
+            # nothing the solver moves, and a new value: the agent changes the model so it holds (as Edit value…)
+            unit = "°" if spec["kind"] == "angle" else " mm"
+            self.send_shortcut(f"Set the {spec['kind']} {pair['names'][0]} ↔ {pair['names'][1]} to {spec['value']:g}"
+                               f"{unit}: add dimension {spec['name']} and change the model so it holds",
+                               "add_dimension", {"name": spec["name"], "a": pair["refs"][0], "b": pair["refs"][1],
+                                                 "kind": spec["kind"], "value": spec["value"]}, "dimension",
+                               refs=self.selection_bar.refs)
+            return
         self.add_dimension({"name": spec["name"], "kind": spec["kind"], "a": pair["refs"][0], "b": pair["refs"][1],
                             "value": spec["value"], "tol": None}, after=lambda: self._reselect(keep))
 
@@ -1188,7 +1210,16 @@ class MainWindow(QMainWindow):
         """After an add from the selection bar: while the pair is still what is selected, show it again with what the
         new solve says (the constraint now added, where the references moved). A selection made meanwhile stays."""
         core = self.viewer.core
-        if core is None or core.marks != keys:
+        if core is None:
+            return
+        parts = [k.split("/") for k in keys if ":" not in k]  # a part's face, edge or vertex: component/topology/n
+        if parts and core.marks == [k for k in keys if ":" in k] and not any(
+                r.get("topology") in ("face", "edge", "vertex", "body") for r in core.selection()):
+            # the scene shown again after the add cleared the bodies' selection: the pair's faces, edges, vertices back
+            for name, topo, index in parts:
+                core.select_sub(name, topo, int(index))
+            core.context.UpdateCurrentViewer()
+        if [r.get("id") for r in core.selection()] != keys:
             return
         self.viewer._sync_marks()
         self.viewer.selectionChanged.emit(core.selection())
@@ -1507,7 +1538,8 @@ class MainWindow(QMainWindow):
         if _builtin_or_end(key):
             self.tree.select_annotation(key.split("/", 1)[0])
             self.statusBar().showMessage(f"{(self.pair or {}).get('names', [name])[0]}: selected; click another "
-                                         "reference, datum, plane or the Origin to constrain them", 8000)
+                                         "reference, datum, plane, the Origin, or a part's face, edge or vertex to "
+                                         "constrain them", 8000)
             return
         what = f"{kind.capitalize()} {name}"
         if kind == "reference":
@@ -2295,7 +2327,7 @@ class MainWindow(QMainWindow):
             return
         from .constrain import is_pair, offer
 
-        if is_pair(refs) and core is not None:  # reference geometry: what relates two of them (or three: symmetric)
+        if is_pair(refs, mirror=pending) and core is not None:  # reference geometry: what relates two of them (or three: symmetric)
             ann = (self.assembly or {}).get("annotations") or {}
             got = offer(core, refs, ann)
             if got is not None:

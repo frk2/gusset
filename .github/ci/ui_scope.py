@@ -19,7 +19,8 @@ TASKS = ("test_task_panel_ui.py", "test_tasks_ui.py", "test_task_diff_ui.py", *A
 VENDOR = ("test_vendor_browser.py",)
 SCRATCHPAD = ("test_scratchpad_ui.py",)
 ANNOTATIONS = ("test_annotations_ui.py", "test_dimension_tool_ui.py", "test_reference_tool_ui.py",
-               "test_empty_project_references.py", "test_constrain_pair_ui.py", "test_symmetric_ui.py")
+               "test_empty_project_references.py", "test_constrain_pair_ui.py", "test_symmetric_ui.py",
+               "test_constrain_any_two_ui.py")
 THREADS = ("test_threads_ui.py",)
 STATUS = ("test_status_ui.py",)
 LINE_CHAIN = ("test_line_chain_ui.py", "test_sketch_plane_ui.py")
@@ -49,7 +50,7 @@ SOURCE_AREAS = (
     (AGENT + FIRST_RUN + TASKS, ("app/agent_session.py", "agent/")),
     (AGENT + TASKS + BRIDGE + SCRATCHPAD, ("app/agent_panel.py",)),
     (ASSEMBLY + BRIDGE + MOCK + DIFF + ANNOTATIONS, ("assembly/", "app/assembly_panels.py", "data/joins.toml")),
-    (BRIDGE + MOCK + ASSEMBLY, ("app/bridge_panels.py",)),
+    (BRIDGE + MOCK + ASSEMBLY + ANNOTATIONS, ("app/bridge_panels.py",)),  # the selection bar: pairs too
     (BRIDGE, ("bridge/", "data/bridge.toml", "data/mechanics.toml")),
     (CATALOG + PART_IMPORT + VENDOR, ("app/components_panel.py",)),
     (CATALOG + THREADS, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),

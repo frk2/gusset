@@ -145,7 +145,21 @@ def element(ref: Ref, sources: dict[str, Any], asm: Assembly, placements: dict[s
     world = pose.trsf_frame(pose.mul(trsf, pose.frame_trsf(fr)), fr.get("kind", "frame"))
     kind = fr.get("kind", "frame")
     kind = "point" if kind == "frame" else kind
-    return Element(ref, kind, world["origin"], world["z"], trsf, radius)
+    el = Element(ref, kind, world["origin"], world["z"], trsf, radius)
+    if ref.kind == "edge" and not ref.point and kind == "axis":
+        el.ends = _line_ends(found["shape"], trsf)  # a straight edge is a line (midpoint, equal length)
+    return el
+
+
+def _line_ends(edge, trsf) -> list | None:
+    """A straight edge's two ends in world coordinates, or None (any other edge)."""
+    from OCP.GeomAbs import GeomAbs_Line
+
+    curve = BRepAdaptor_Curve(TopoDS.Edge(edge))
+    a, b = curve.FirstParameter(), curve.LastParameter()
+    if curve.GetType() != GeomAbs_Line or not (math.isfinite(a) and math.isfinite(b)):
+        return None
+    return [[q.X(), q.Y(), q.Z()] for q in (curve.Value(t).Transformed(trsf) for t in (a, b))]
 
 
 def _reference_element(ref: Ref, asm: Assembly) -> Element:

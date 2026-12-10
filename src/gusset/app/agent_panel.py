@@ -398,10 +398,12 @@ class AgentPanel(QWidget):
         self.markup_pill: QToolButton | None = None
         self._models: dict[str, ModelOption] = {}
 
-        self.status = QLabel("Checking Claude Code…")
+        # Parented now: the stack below shows its current page, and a parentless page would go on the desktop as a
+        # window of its own for a moment (the dock then lost Gusset's icon; tests/ui/test_startup_ui.py).
+        self.status = QLabel("Checking Claude Code…", self)
         self.status.setObjectName("agentStatus")
         self.status.setWordWrap(True)
-        self.working = QWidget()
+        self.working = QWidget(self)
         working = QHBoxLayout(self.working)
         working.setContentsMargins(0, 0, 0, 0)
         working.addWidget(_ActivityDots())

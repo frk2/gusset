@@ -55,3 +55,18 @@ def test_invalid_checkout_does_not_install(tmp_path):
     assert result.returncode == 2
     assert "not a Gusset checkout" in result.stderr
     assert not data.exists()
+
+
+def test_app_identity_matches_the_launcher():
+    """The app names itself before its QApplication exists (Qt registers the desktop portal's app ID as it starts),
+    and that name and class are the launcher's: GNOME matches the window to gusset.desktop by them."""
+    probe = (
+        "from gusset.qtenv import set_app_identity\n"
+        "from PySide6.QtGui import QGuiApplication\n"
+        "set_app_identity()\n"
+        "assert QGuiApplication.instance() is None\n"
+        "app = QGuiApplication(['gusset', '-platform', 'offscreen'])\n"
+        "print(app.desktopFileName(), app.applicationName())\n"
+    )
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout.split()
+    assert out == ["gusset", "Gusset"]  # gusset.desktop; WM_CLASS's class, the entry's StartupWMClass

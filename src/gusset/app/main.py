@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from ..qtenv import prepare_qt_platform
+from ..qtenv import prepare_qt_platform, set_app_identity
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,11 +33,9 @@ def main(argv: list[str] | None = None) -> int:
     from .settings import app_settings
     from .window import MainWindow
 
+    set_app_identity()  # before the QApplication: Qt registers the app ID with the desktop portal as it starts
     app = QApplication(sys.argv[:1])
-    app.setApplicationName("Gusset")
-    app.setOrganizationName("Gusset")
     app.setApplicationVersion(__version__)
-    app.setDesktopFileName("gusset")  # the .desktop entry's name (Wayland app id, X11 class)
     app.setWindowIcon(brand_icon())  # an installed build carries it too
     app.setStyle("Fusion")
     theme.apply(app)

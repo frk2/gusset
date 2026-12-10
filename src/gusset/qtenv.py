@@ -57,3 +57,18 @@ def prepare_qt_platform() -> None:
 
     if QCoreApplication.instance() is None:
         QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+
+
+def set_app_identity() -> None:
+    """Name the desktop app before the QApplication exists.
+
+    On Linux Qt registers the desktop file name with the desktop portal (``org.freedesktop.host.portal.Registry``)
+    while the QApplication starts, and the portal takes one app ID per connection. Set after the QApplication, the
+    name comes too late: the portal has already tied the connection to an unnamed app, so Qt logs "Failed to register
+    with host portal". The same name is the window's app ID (``_GTK_APPLICATION_ID``) that matches ``gusset.desktop``.
+    """
+    from PySide6.QtGui import QGuiApplication
+
+    QGuiApplication.setApplicationName("Gusset")
+    QGuiApplication.setOrganizationName("Gusset")
+    QGuiApplication.setDesktopFileName("gusset")

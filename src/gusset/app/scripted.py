@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
-    from ..qtenv import prepare_qt_platform
+    from ..qtenv import prepare_qt_platform, set_app_identity
 
     prepare_qt_platform()
     from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
@@ -45,10 +45,8 @@ def main(argv: list[str] | None = None) -> int:
     from .external import install as install_link_opener
     from .window import MainWindow
 
+    set_app_identity()
     app = QApplication(sys.argv[:1])
-    app.setApplicationName("Gusset")
-    app.setOrganizationName("Gusset")
-    app.setDesktopFileName("gusset")
     app.setStyle("Fusion")
     from . import theme
 

@@ -54,7 +54,9 @@ def main() -> None:
         "Icon=gusset\n"
         "Terminal=false\n"
         "Categories=Graphics;Engineering;\n"
-        "StartupWMClass=Gusset\n",
+        "StartupWMClass=Gusset\n"
+        # the desktop shows Gusset as starting from the click; Qt ends the sequence when the first window maps
+        "StartupNotify=true\n",
         encoding="utf-8",
     )
     print(f"Installed {entry} and {icon}")

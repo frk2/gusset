@@ -38,6 +38,7 @@ def test_install_desktop_launcher(tmp_path):
     assert app["Exec"] == f'"{uv}" run --locked gusset'
     assert app["Path"] == str(checkout)
     assert app["StartupWMClass"] == "Gusset"
+    assert app.getboolean("StartupNotify")
     assert not app.getboolean("Terminal")
     icon = data / "icons/hicolor/scalable/apps" / f"{app['Icon']}.svg"
     assert icon.read_bytes() == (REPO / "src/gusset/app/gusset.svg").read_bytes()

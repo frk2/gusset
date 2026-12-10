@@ -34,6 +34,7 @@ PART_DRAG = ("test_part_drag_ui.py",)
 TREE_DOF = ("test_tree_dof_ui.py", "test_checks_dof_ui.py")  # the tree, the Checks panel and status bar
 SKILLS = ("test_skills_ui.py",)
 BOM = ("test_bom_ui.py",)  # the BOM tab beside Components
+STARTUP = ("test_startup_ui.py",)  # the startup window, on screen before the main window loads
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -88,6 +89,7 @@ SOURCE_AREAS = (
     (STATUS + BUSY_GEAR, ("activity.py",)),
     (BUSY_GEAR, ("app/busy_gear.py",)),
     (SKILLS, ("skills.py", "app/skills_dialog.py")),
+    (STARTUP, ("app/main.py", "app/startup.py")),
 )
 TEST_AREAS = {
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},

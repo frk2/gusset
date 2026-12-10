@@ -37,7 +37,9 @@ import json
 import os
 import shutil
 import threading
+import tomllib
 from collections.abc import Callable
+from importlib.resources import files
 from pathlib import Path
 from time import sleep
 from typing import Any
@@ -83,7 +85,7 @@ EXPORT_TOOLS = frozenset({"export", "export_bom"})
 # Tools that act on the user's setup rather than the project: always the project's service.
 PROJECT_TOOLS = frozenset({"maker_stock", "versions", "catalog_save", "catalog_remove"})
 TASK_TOOLS = frozenset({"propose_task", "get_task", "view_markup", "show_part_options", "show_ready_parts",
-                        "preview_staged", "ask_position"})
+                        "preview_staged", "ask_position", "ask_interference"})
 # The dispatcher's own tools: it hands requests to task agents and never changes the project itself.
 DISPATCH_TOOLS = frozenset({"start_task", "message_task", "list_tasks"})
 
@@ -168,6 +170,35 @@ def asking_position(task: dict[str, Any]) -> list[str]:
     """The components whose position card the user has not answered yet (the task waits for them)."""
     cards = (task.get("cards") or {}).get("positions") or {}
     return sorted(n for n, c in cards.items() if c.get("answer") is None)
+
+
+# An interference the user allowed on its card (``interference_card``) stops blocking the task: the rules it covers,
+# and how much more than the volume the card showed a later build of the pair may overlap (data/interference.toml).
+INTERFERENCE_RULES = ("assembly.interference", "assembly.motion_interference")
+_INTERFERENCE = tomllib.loads(files("gusset.data").joinpath("interference.toml").read_text(encoding="utf-8"))
+ALLOWED_SLACK, _MIN_VOLUME = _INTERFERENCE["allowed_slack"], _INTERFERENCE["min_volume"]
+
+
+def pair_key(a: str, b: str) -> str:
+    """An interference card's key: the pair's two instance names, sorted, as ``a/b``."""
+    return "/".join(sorted((a, b)))
+
+
+def asking_interference(task: dict[str, Any]) -> list[str]:
+    """The pairs (``a/b``) whose interference card the user has not answered yet (the task waits for them)."""
+    cards = (task.get("cards") or {}).get("interferences") or {}
+    return sorted(k for k, c in cards.items() if c.get("answer") is None)
+
+
+def interference_allowed(finding: dict[str, Any], grants: dict[str, dict[str, Any]]) -> bool:
+    """Whether the user allowed this interference error: its pair's card said Allow, and it overlaps no more than the
+    volume the card showed (``ALLOWED_SLACK`` above it for a rebuild's noise)."""
+    comps = finding.get("components") or []
+    if finding.get("rule") not in INTERFERENCE_RULES or finding.get("severity", "error") != "error" or len(comps) != 2:
+        return False
+    grant = grants.get(pair_key(*comps))
+    return grant is not None and float(finding.get("measured") or 0) <= (
+        float(grant["volume"]) * (1 + ALLOWED_SLACK) + _MIN_VOLUME)
 
 
 def is_mutating(tool: str, args: dict[str, Any] | None = None) -> bool:
@@ -369,10 +400,12 @@ def _new_by_rule(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> l
 
 
 def added_errors(touched: dict[str, Any], before: dict[str, dict[str, Any]], after: dict[str, dict[str, Any]],
-                 asm_before: dict[str, Any] | None, asm_after: dict[str, Any] | None) -> list[dict[str, Any]]:
+                 asm_before: dict[str, Any] | None, asm_after: dict[str, Any] | None,
+                 allowed: Callable[[dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
     """The errors a staged change adds to the project: a changed part or component that does not build, a DFM error
     its project build did not have, an assembly that stops building or an assembly check error it did not have.
-    Errors the project already had do not count. A revision with any of them cannot be approved."""
+    Errors the project already had do not count, nor an assembly error ``allowed`` accepts (an interference the user
+    allowed on its card). A revision with any of them cannot be approved."""
     out: list[dict[str, Any]] = []
     for name, status in sorted({**touched["parts"], **touched["components"]}.items()):
         if status == "deleted":
@@ -393,7 +426,8 @@ def added_errors(touched: dict[str, Any], before: dict[str, dict[str, Any]], aft
                             "message": f"does not build: {str(asm_after.get('error') or 'no result')[:300]}"})
         else:
             old = _error_findings((asm_before or {}).get("findings")) if (asm_before or {}).get("ok") else []
-            for f in _new_by_rule(old, _error_findings(asm_after.get("findings"))):
+            new = [f for f in _error_findings(asm_after.get("findings")) if not (allowed and allowed(f))]
+            for f in _new_by_rule(old, new):
                 out.append(_blocker("assembly", f, "assembly"))
     return out
 
@@ -788,6 +822,9 @@ class TaskManager:
             if asked := asking_position(task):
                 raise TaskError(f"you asked the user whether to hold {', '.join(asked)} at a position: end your turn "
                                 "and wait for their answer before you propose")
+            if asked := asking_interference(task):
+                raise TaskError(f"you asked the user whether to allow the overlap of {', '.join(asked)}: end your "
+                                "turn and wait for their answer before you propose")
             last = (task.get("revisions") or [None])[-1]
             draft = task.get("proposal_draft") or {}
             remembered = draft.get("changes") or []
@@ -843,7 +880,12 @@ class TaskManager:
                 sb.regen(parts, components=[n for n in names if n in touched["components"]] or None)
             built = dict(sb.results)
         main = self.service
-        errors = added_errors(touched, main.results, built, main.assembly, sb.assembly)
+        grants = self.interference_grants(tid)
+        errors = added_errors(touched, main.results, built, main.assembly, sb.assembly,
+                              allowed=lambda f: interference_allowed(f, grants))
+        allowed = [{"rule": f["rule"], "components": sorted(f["components"]), "measured": f.get("measured"),
+                    "message": f.get("message", ""), "volume": grants[pair_key(*f["components"])]["volume"]}
+                   for f in _error_findings((sb.assembly or {}).get("findings")) if interference_allowed(f, grants)]
         entries = []
         for kind, group in (("part", touched["parts"]), ("component", touched["components"])):
             for name, status in sorted(group.items()):
@@ -909,7 +951,7 @@ class TaskManager:
             "assembly_notes": [c["what"] for c in asm_notes],
             "checks": {"unmatched": unmatched, "undescribed": undescribed, "marks_open": marks_open,
                        "unexplained": unexplained, "no_change": no_change},
-            "errors": errors, "auto": auto and not notes, "images": {}, "feedback": None,
+            "errors": errors, "allowed": allowed, "auto": auto and not notes, "images": {}, "feedback": None,
             "fingerprint": self._fingerprint(files, tid), "joins": joins_of(after_asm, scene_of(after_asm),
                                                                              {n for n, st in touched_all.items()
                                                                               if st != "deleted"}),
@@ -1182,10 +1224,15 @@ class TaskManager:
                 **({"makers": r["makers"]} if r.get("makers") else {}),
                 **({"skills": r["skills"]} if r.get("skills") else {}),
                 "checks": r["checks"], "errors": r.get("errors") or [],
+                **({"allowed": r["allowed"]} if r.get("allowed") else {}),
                 "note": ("Shown to the user as a card with part pictures. Wait for them to approve, ask "
                          "for changes or reject it; never apply it yourself.") if task["status"] == "proposed" else
                         "Shown as a blocked card with your notes and options. No approval is possible until "
-                        "the new errors are resolved." if task["status"] == "blocked" else
+                        "the new errors are resolved." + (
+                            " If an overlap is meant (a press fit, a deliberate crush), ask the user to allow it with "
+                            "ask_interference(a, b, why); never ask to dodge one you can fix."
+                            if any(e.get("rule") in INTERFERENCE_RULES for e in r.get("errors") or []) else "")
+                        if task["status"] == "blocked" else
                         f"{task['id']} is {task['status']}"}
 
     def begin_turn(self, task_id: str | None, request: str = "") -> None:
@@ -1223,8 +1270,8 @@ class TaskManager:
                     shutil.rmtree(self.task_dir(tid), ignore_errors=True)
                 self._emit("discarded", task)
                 return None
-            if asking_position(task):
-                return task  # the agent asked the user about a position: the task waits for their answer, unproposed
+            if asking_position(task) or asking_interference(task):
+                return task  # the agent asked the user (a position, an overlap): the task waits for their answer
             status = "blocked" if blocking(task) else "proposed"
             if not stale and task["status"] != status:
                 self._set_status(task, status)
@@ -1660,6 +1707,64 @@ class TaskManager:
         cards = (task.get("cards") or {}).get("positions") or {}
         return {n: {"at": c["at"], "rotate": c["rotate"]} for n, c in cards.items() if c.get("answer") == "allow"}
 
+    # ---------------------------------------------------------- interferences
+    def interference_card(self, task_id: str | None, a: str, b: str, why: str = "") -> dict[str, Any]:
+        """The agent asks the user to allow an interference its change makes on purpose (a press fit, a crush rib):
+        a card in the task's conversation with the pair's overlap now and over motion, the agent's why, Fix the
+        overlap and Allow this overlap. Only the user's click answers it (``answer_interference``); allowed, the pair's
+        interference errors up to the volume shown stop blocking the task. Asking again replaces the card and its
+        answer."""
+        tid = self._id(task_id)
+        if not isinstance(why, str) or not why.strip():
+            raise TaskError("say why the overlap is meant (why=...): the user decides on it")
+        if not a or not b or a == b:
+            raise TaskError("name the two components that overlap (a, b)")
+        asm = self.sandbox(tid).assembly or {}
+        found = [f for f in _error_findings(asm.get("findings")) if f.get("rule") in INTERFERENCE_RULES
+                 and sorted(f.get("components") or []) == sorted((a, b))]
+        if not found:
+            raise TaskError(f"check_assembly shows no interference between {a} and {b} in this task: nothing to allow")
+        key = pair_key(a, b)
+        volume = max(float(f.get("measured") or 0) for f in found)
+        with self._lock:
+            task = self._load(tid)
+            cards = task.setdefault("cards", {}).setdefault("interferences", {})
+            cards[key] = {"pair": key, "components": sorted((a, b)), "volume": round(volume, 3),
+                          "found": [f.get("message", "") for f in found], "why": why.strip(), "answer": None,
+                          "seq": self._card_seq(task), "when": _now()}
+            self._save(task)
+        self._emit("card", task)
+        first, second = sorted((a, b))
+        return {"task": tid, "pair": key, "volume": round(volume, 3), "asked": True,
+                "note": f"Shown to the user as a card: allow {first} and {second} to overlap (up to {volume:.2f} mm³)? "
+                        "with Fix the overlap and Allow this overlap. End your turn now and say in one line what you "
+                        "asked and why; their click comes back as your next message. Until they allow it, the task "
+                        "stays blocked by this interference."}
+
+    def answer_interference(self, task_id: str, pair: str, allow: bool) -> dict[str, Any]:
+        """The user's click on an interference card: ``allow`` lets the pair overlap in this task up to the volume the
+        card showed; Fix the overlap does not."""
+        with self._lock:
+            task = self._load(task_id)
+            card = ((task.get("cards") or {}).get("interferences") or {}).get(pair)
+            if card is None:
+                raise TaskError(f"{task_id} has not asked about the overlap of {pair!r}")
+            card["answer"] = "allow" if allow else "fix"
+            card["answered"] = _now()
+            self._save(task)
+        self._emit("card", task)
+        return dict(card)
+
+    def interference_grants(self, task_id: str) -> dict[str, dict[str, Any]]:
+        """The overlaps the user allowed in a task: {"a/b": {"components", "volume"}}."""
+        try:
+            task = self._load(task_id)
+        except TaskError:
+            return {}
+        cards = (task.get("cards") or {}).get("interferences") or {}
+        return {k: {"components": c["components"], "volume": c["volume"]} for k, c in cards.items()
+                if c.get("answer") == "allow"}
+
     # ------------------------------------------------------------------ apply
     def _require_open(self, task_id: str) -> dict[str, Any]:
         if self.in_turn(task_id):
@@ -1683,6 +1788,11 @@ class TaskManager:
             if blocking(task):
                 raise TaskError(f"{task_id} cannot be applied: it adds errors ({errors_text(blocking(task))}). "
                                 "Ask its agent to fix them (reply, or Mark up), or reject it")
+            grants = self.interference_grants(task_id)
+            if lost := [a for a in (task["revisions"][-1].get("allowed") if task["revisions"] else None) or []
+                        if not interference_allowed({**a, "severity": "error"}, grants)]:
+                raise TaskError(f"{task_id} cannot be applied: you no longer allow the overlap of "
+                                f"{', '.join(pair_key(*a['components']) for a in lost)}; ask its agent to propose again")
             base = task.get("base", {})
             conflicts = []
             for f in files:

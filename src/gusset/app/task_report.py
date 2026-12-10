@@ -400,6 +400,15 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
         out.append(f'<p style="color:{ERROR}; font-size:11px"><b>Cannot be approved yet</b>: '
                    f'{_esc(first["part"])}: {_esc(first.get("message") or first.get("rule") or "")}{more}. '
                    "Its agent's part cards show the fixes.</p>")
+    seen = set()
+    for a in rev.get("allowed") or []:
+        key = tuple(a["components"])
+        if key in seen:
+            continue
+        seen.add(key)
+        worst = max(float(x.get("measured") or 0) for x in rev["allowed"] if tuple(x["components"]) == key)
+        out.append(f'<p style="color:{WARN}; font-size:11px">⚠ Overlap of {_esc(key[0])} and {_esc(key[1])} '
+                   f"allowed by you ({worst:.2f} mm³)</p>")
     checks = rev.get("checks") or {}
     loose = len(checks.get("undescribed") or []) + len(checks.get("unexplained") or [])
     if rev.get("auto") or loose:
@@ -644,6 +653,39 @@ def position_card_html(task: dict[str, Any], card: dict[str, Any], width: int, *
     elif buttons and open_:
         acts = [("position_joint", "Use a joint instead"), ("position_allow", "Allow: fix in place")]
         ref = f"{task['id']}/{card['component']}"
+        out.append("<br>" + buttons(ref, acts) if not busy else
+                   f'<br><span style="color:{MUTE}; font-size:11px">Answer when the agent\'s turn ends</span>')
+    out.append("</td></tr></table>")
+    return "".join(out)
+
+
+def interference_card_html(task: dict[str, Any], card: dict[str, Any], width: int, *,
+                           buttons: Callable[[str, list[tuple[str, str]]], str] | None, busy: bool = False) -> str:
+    """The agent asks the user to allow an interference its change makes on purpose: the pair, the overlap it found
+    (now and over motion), the agent's why, and the user's two answers, Fix the overlap and Allow this overlap (only
+    their click answers it)."""
+    open_ = task["status"] in ("open", "proposed", "blocked", "changes")
+    card_width = min(width, PART_CARD_WIDTH)
+    edge = f"border-left:3px solid {NOTICE_BORDER}; border-right:5px solid {BORDER}"
+    a, b = card["components"]
+    out = [f'<table width="{card_width}" cellspacing="0" cellpadding="8" style="margin-top:10px; margin-bottom:10px; '
+           f'border-collapse:collapse"><tr><td style="background:{ACCENT_TINT}; border-top:3px solid {NOTICE_BORDER}; '
+           f'border-bottom:5px solid {BORDER}; {edge}">'
+           f'<b>Allow {_esc(a)} and {_esc(b)} to overlap?</b><br>'
+           f'<span style="color:{MUTE}; font-size:11px">Up to {float(card["volume"]):.2f} mm³. Allowed, it stops '
+           "blocking this task and shows as ⚠ allowed; a bigger overlap or another pair still blocks.</span>"]
+    for found in card.get("found") or []:
+        out.append(f'<br><span style="color:{MUTE}; font-size:11px">{_esc(found)}</span>')
+    if card.get("why"):
+        out.append(f"<br>{_esc(card['why'])}")
+    answer = card.get("answer")
+    if answer == "allow":
+        out.append(f'<br><span style="color:{WARN}">⚠ You allowed this overlap</span>')
+    elif answer == "fix":
+        out.append(f'<br><span style="color:{MUTE}">You asked to fix the overlap</span>')
+    elif buttons and open_:
+        acts = [("overlap_fix", "Fix the overlap"), ("overlap_allow", "Allow this overlap")]
+        ref = f"{task['id']}/{card['pair']}"
         out.append("<br>" + buttons(ref, acts) if not busy else
                    f'<br><span style="color:{MUTE}; font-size:11px">Answer when the agent\'s turn ends</span>')
     out.append("</td></tr></table>")

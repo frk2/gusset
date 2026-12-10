@@ -3944,6 +3944,8 @@ class MainWindow(QMainWindow):
             self.card_action(action, task_id)
         elif action in ("position_allow", "position_joint"):
             self.answer_position(task_id, action == "position_allow")
+        elif action in ("overlap_allow", "overlap_fix"):
+            self.answer_interference(task_id, action == "overlap_allow")
         elif action == "approve":
             self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…", on_done=self._on_task_approved)
         elif action == "reject":
@@ -4001,6 +4003,37 @@ class MainWindow(QMainWindow):
         title = f"Use a joint for {component}, not a position"
         text = (f"{title}: join it by a face, frame or edge of what should hold it (add_joint, fasten or place), or "
                 "ask me what should hold it.")
+        return self._send_to_task(title, lambda task: compose_message(text, [], task=task), task_id=tid)
+
+    def answer_interference(self, ref: str, allow: bool) -> bool:
+        """The user's answer on an interference card (``ref`` is ``T-n/a/b``): Allow records their yes in the task (the
+        pair may overlap up to the volume the card showed) and tells the agent to propose; Fix the overlap tells it to
+        fix the geometry. Only this click answers it: the agent has no tool that does."""
+        from ..agent.prompt import compose_message
+
+        tasks = self.controller.tasks
+        try:
+            tid, pair = ref.split("/", 1)
+            card = ((tasks.get(tid).get("cards") or {}).get("interferences") or {})[pair]
+        except (ValueError, KeyError, TaskError, AttributeError) as exc:
+            self.statusBar().showMessage(f"no interference card {ref}: {exc}", 8000)
+            return False
+        ok, why = self.shortcut_ready()
+        if ok and self.task_session(tid).busy:
+            ok, why = False, f"{tid}'s agent is working: wait for its turn to end"
+        if not ok:
+            self.statusBar().showMessage(why, 8000)
+            return False
+        tasks.answer_interference(tid, pair, allow)
+        a, b = card["components"]
+        if allow:
+            title = f"Allow: {a} and {b} may overlap"
+            text = (f"{title} (up to {float(card['volume']):.2f} mm³) in this task, as you asked. Their interference "
+                    "no longer blocks it: run check_assembly, then propose_task with a note on the overlap and why.")
+        else:
+            title = f"Fix the overlap of {a} and {b}"
+            text = (f"{title}: change the geometry or the joints so they no longer overlap, check_assembly, then "
+                    "propose the task; or ask me if you cannot.")
         return self._send_to_task(title, lambda task: compose_message(text, [], task=task), task_id=tid)
 
     def card_action(self, action: str, ref: str) -> None:

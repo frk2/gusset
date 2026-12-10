@@ -662,3 +662,83 @@ def test_a_position_needs_the_users_answer_on_its_card(setup, demo_project):
     assert 'ASSEMBLY.add("spare", "bracket", at=(0, 0, 120), fixed=True)' in (sb.root / "assembly.py").read_text(
         encoding="utf-8")
     assert not (demo_project / "assembly.py").read_text(encoding="utf-8").count("spare")  # the project is untouched
+
+
+def knob_down_the_shaft(sb) -> None:
+    """The knob slid 22 mm down the shaft: it overlaps the shaft's wider section, and so does its set screw."""
+    path = sb.root / "assembly.py"
+    path.write_text(path.read_text(encoding="utf-8").replace("at=(0, 0, 52)", "at=(0, 0, 30)"), encoding="utf-8")
+    sb.regen()
+
+
+def test_an_interference_needs_the_users_allow_on_its_card(setup, demo_project):
+    """An interference blocks the task; ask_interference puts a card in it, and only the user's Allow
+    (answer_interference) lets that pair's overlap, up to the volume shown, through. Another pair still blocks, asking
+    again takes the answer back, and apply refuses a revision whose overlap the user no longer allows."""
+    service, tasks = setup
+    events = []
+    tasks.listeners.append(lambda kind, task: events.append(kind))
+    tasks.turn_active = True
+    sb = tasks.ensure_open()
+    knob_down_the_shaft(sb)
+    note = [{"part": "assembly", "what": "knob 22 mm lower on the shaft", "why": "a press fit"}]
+    out = tasks.propose(title="Press the knob on", summary="x", changes=note)
+    assert out["status"] == "blocked"
+    assert {tuple(e["components"]) for e in out["errors"]} == {("knob", "shaft"), ("knob_set_screw", "shaft")}
+    assert "ask_interference" in out["note"]
+
+    with pytest.raises(TaskError, match="say why"):
+        tasks.interference_card(None, "knob", "shaft")
+    with pytest.raises(TaskError, match="no interference between knob and base_plate"):
+        tasks.interference_card(None, "knob", "base_plate", why="x")
+    asked = tasks.interference_card(None, "shaft", "knob", why="the knob is pressed onto the shaft")
+    assert asked["pair"] == "knob/shaft" and asked["volume"] > 100 and "End your turn" in asked["note"]
+    card = tasks.get("T-1")["cards"]["interferences"]["knob/shaft"]
+    assert card["answer"] is None and card["components"] == ["knob", "shaft"] and events[-1] == "card"
+    assert "knob and shaft overlap" in card["found"][0]
+    with pytest.raises(TaskError, match="wait for their answer"):
+        tasks.propose(title="Press the knob on", summary="x", changes=note)
+    assert tasks.end_turn()["status"] == "blocked"  # not proposed again while the question is open
+    assert tasks.interference_grants("T-1") == {}
+
+    tasks.turn_active = True
+    tasks.answer_interference("T-1", "knob/shaft", allow=False)  # Fix the overlap: still blocked
+    assert tasks.interference_grants("T-1") == {}
+    assert tasks.propose(title="Press the knob on", summary="x", changes=note)["status"] == "blocked"
+
+    tasks.answer_interference("T-1", "knob/shaft", allow=True)
+    out = tasks.propose(title="Press the knob on", summary="x", changes=note)
+    assert out["status"] == "blocked"  # the set screw's overlap was not allowed
+    assert [tuple(e["components"]) for e in out["errors"]] == [("knob_set_screw", "shaft")]
+    assert [a["components"] for a in out["allowed"]] == [["knob", "shaft"]]
+
+    tasks.interference_card(None, "knob_set_screw", "shaft", why="the set screw bites the shaft")
+    tasks.answer_interference("T-1", "knob_set_screw/shaft", allow=True)
+    out = tasks.propose(title="Press the knob on", summary="x", changes=note)
+    assert out["status"] == "proposed" and out["errors"] == []
+    assert {tuple(a["components"]) for a in out["allowed"]} == {("knob", "shaft"), ("knob_set_screw", "shaft")}
+
+    tasks.interference_card(None, "knob", "shaft", why="asked again")  # a new question takes the answer back
+    tasks.end_turn()
+    with pytest.raises(TaskError, match="no longer allow the overlap of knob/shaft"):
+        tasks.apply("T-1")
+    tasks.turn_active = True
+    tasks.answer_interference("T-1", "knob/shaft", allow=True)
+    assert tasks.end_turn()["status"] == "proposed"
+    tasks.apply("T-1")
+    assert "at=(0, 0, 30)" in (demo_project / "assembly.py").read_text(encoding="utf-8")
+
+
+def test_an_allowed_overlap_covers_only_its_volume():
+    """A grant covers the pair's interference up to the volume the card showed (and a rebuild's noise), not more,
+    and no other rule or pair."""
+    from gusset.tasks import interference_allowed
+
+    grants = {"knob/shaft": {"components": ["knob", "shaft"], "volume": 100.0}}
+    hit = {"rule": "assembly.interference", "severity": "error", "components": ["shaft", "knob"]}
+    assert interference_allowed({**hit, "measured": 100.5}, grants)
+    assert interference_allowed({**hit, "rule": "assembly.motion_interference", "measured": 60}, grants)
+    assert not interference_allowed({**hit, "measured": 120}, grants)
+    assert not interference_allowed({**hit, "components": ["knob", "bracket"], "measured": 1}, grants)
+    assert not interference_allowed({**hit, "rule": "assembly.floating", "measured": 1}, grants)
+    assert not interference_allowed({**hit, "measured": 1}, {})

@@ -178,6 +178,22 @@ spot in space):
 Never ask to dodge a joint you could make, and never use a position "for now". A fixed component has 0 DOF and is
 not floating; `fix_position(component, release=True)` takes the position away before you join it after all.
 
+## An interference the design means: ask first
+
+An interference blocks the task: the user cannot approve it until no two components overlap. Fix every overlap you
+can. Only when the overlap is the design (a press or interference fit, a crush rib, a part the user asked to
+overlap another):
+
+1. `ask_interference(a, b, why)`: the two instances `check_assembly` says overlap (now or over motion) and what the
+   overlap is for. Gusset shows the user a card with the overlap's volume, **Fix the overlap** and **Allow this
+   overlap**.
+2. End your turn with one line saying what you asked. Do not propose the task while the question is open.
+3. Their click is your next message. Allowed: that pair's interference, up to the volume the card showed, no longer
+   blocks the task; `propose_task` with a note on the overlap and why. A bigger overlap or another pair still
+   blocks (ask again if it is meant too). Fix: change the geometry or the joints so they no longer overlap.
+
+Never ask to dodge an overlap you can fix, one the user did not ask for, or one between parts that move apart.
+
 ## Datums, dimensions and constraints
 
 Gusset draws these in the viewport at all times (the view bar's **Dimensions** toggle hides them), in render_view
@@ -335,7 +351,8 @@ lists the errors with its notes. Errors the project already had before the task 
 - When a fix is a choice the user should make (another maker or material, a design change they did not ask for),
   stage the one you recommend and show the others on the part's card.
 - If the assembly or anything with joints changed, run `check_assembly()`. Fix interference and
-  unintended floating parts (join them; a position only with the user's yes, above), and know the DOF.
+  unintended floating parts (join them; a position only with the user's yes, above), and know the DOF. An
+  overlap the design means stays only with the user's yes (below).
 - Use `render_view` when you need to see the shape. It renders the staged project.
 - Run `part_diff(part)` on each changed part. It is Gusset's own measurement of what you changed: material
   added and removed, and changed holes and bosses ("hole Ø8.5 → Ø10.5", "hole Ø5.5 moved 2 mm ×2"). Every

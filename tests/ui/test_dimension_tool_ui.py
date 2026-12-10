@@ -162,7 +162,8 @@ def test_dimension_tool(qtbot, tmp_path, evidence_dir):
     text = _assembly_text(root)
     line = next(x for x in text.splitlines() if "distance_1" in x)
     assert "value=" not in line and ", at=(" in line, line
-    assert core.snapper.draft is None and _hint(w)
+    # the tool's hint is back once the add is done (on Windows the model's refresh can come first)
+    qtbot.waitUntil(lambda: core.snapper.draft is None and _hint(w), timeout=10000)
     qtbot.waitUntil(lambda: "distance_1" in core.annotations.drawn["dimensions"], timeout=10000)
     tag = next(t for t in core.annotations.tags if t["key"] == "dimension:distance_1")
     x, y = _screen(core, tag["at"])

@@ -870,6 +870,8 @@ class LiveChanges:
 
         def frame(ms: float) -> None:
             phase, t = phase_at(ms, JOIN_PHASES)
+            if phase == "out" and "landed" not in entered:
+                phase = "landed"  # a slow frame skipped it: it lands, and says so, before the camera leaves
             cam = None
             if phase == "zoom":
                 now = pose.between(start, off, smooth(t)) if start is not None else off

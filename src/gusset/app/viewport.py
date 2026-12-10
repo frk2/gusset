@@ -801,6 +801,14 @@ class OCCViewerWidget(QWidget):
         self._dragging = False
         self._button = Qt.MouseButton.NoButton
 
+    def cancel_component_drag(self) -> bool:
+        """Esc during a Ctrl-drag: the component goes back and nothing is written. Whether a drag was cancelled."""
+        if self._part is None or not self._part[0] or not self._dragging:
+            return False
+        self._part = ("", [])  # the rest of the drag moves nothing, and the release is not a click
+        self.componentDragCancelled.emit()
+        return True
+
     def type_key(self, key: int, text: str = "") -> bool:
         """A key for a dimension's value being typed in the viewport: the Dimension tool's draft (a digit typed while
         it follows the cursor places it there), or a saved dimension's (a double-click on its tag). Enter adds or sets
@@ -942,9 +950,8 @@ class OCCViewerWidget(QWidget):
             self.referenceCancelled.emit()
         elif event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.selected_annotation:
             self.annotationDeleteRequested.emit(self.selected_annotation)
-        elif event.key() == Qt.Key.Key_Escape and self._part is not None and self._part[0] and self._dragging:
-            self._part = ("", [])  # the rest of the drag moves nothing, and the release is not a click
-            self.componentDragCancelled.emit()
+        elif event.key() == Qt.Key.Key_Escape and self.cancel_component_drag():
+            pass
         elif event.key() == Qt.Key.Key_Escape and self.core and self.core.dimension_mode:
             self.core.snapper.clear()
             self.core.redraw()

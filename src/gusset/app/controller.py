@@ -21,6 +21,7 @@ from ..scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key
 from ..service import ProjectService, ServiceError
 from ..taskdiff import TASK_ID
 from ..tasks import DISPATCH_TOOLS, PROJECT_TOOLS, TASK_TOOLS, TaskError, TaskManager, is_mutating
+from .incoming import USE_TOOLS, change_words, named_in
 from .scene import items_from_results, prepare_scene
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
@@ -90,6 +91,8 @@ class AppController(QObject):
     taskMessage = Signal(str, str, str)
     # an agent wrote or released its scratchpad: "main" or a task id, and the record (None: released)
     scratchpadChanged = Signal(str, object)
+    # a task agent's change landed in its sandbox: the task id and a line saying what it did (the viewport's ticker)
+    agentChanged = Signal(str, str)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -516,6 +519,7 @@ class AppController(QObject):
         args = dict(args)
         agent = args.pop("_agent", None) or None
         agent = self.agent_alias.get(agent, agent) if agent else None  # a spare task agent: the task that took it
+        use = args.pop("use", None) if tool in USE_TOOLS else None  # what a new part is for: the Incoming row's label
         self.toolCalled.emit(tool)
         service = self.project_service
         if service is None:
@@ -547,10 +551,16 @@ class AppController(QObject):
             except TaskError as exc:
                 raise ServiceError(str(exc)) from exc
             if is_mutating(tool, args):
+                tid = mine or tasks.open_id
                 try:
-                    return self._call_service(tool, args, service, agent=mine)
+                    out = self._call_service(tool, args, service, agent=mine)
                 finally:
-                    tasks.note_drawn(mine or tasks.open_id)
+                    tasks.note_drawn(tid)
+                if tid:
+                    if use:
+                        tasks.note_use(tid, named_in(args, out), str(use))
+                    self._report(self.agentChanged, tid, change_words(tool, args, out))
+                return out
         return self._call_service(tool, args, service, agent=mine)
 
     def _call_service(self, tool: str, args: dict[str, Any], service: ProjectService, agent: str | None = None) -> Any:

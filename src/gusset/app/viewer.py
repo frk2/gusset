@@ -388,6 +388,16 @@ class ViewerCore:
         self.drag_marks: list[AIS_Shape] = []  # a Ctrl-drag: the ghost where it started, the band (``set_drag``)
         self.drag_ghost: AIS_Shape | None = None
         self.diff_callouts = DiffCallouts(self.viewer.StructureManager())
+        from .incoming import IncomingOverlay
+
+        # the Incoming row (app/incoming.py): what waits there ({"name", "use"}, in order), where each waiting body is
+        # drawn (its row placement: only drawn, never written), its labels and the ticker, and the changes' pulses
+        self.incoming: list[dict[str, Any]] = []
+        self.row_trsf: dict[str, Any] = {}
+        self.row_labels: list[dict[str, Any]] = []
+        self.row_caption: tuple[tuple[float, float, float], str] | None = None
+        self.incoming_overlay = IncomingOverlay(self.viewer.StructureManager())
+        self.pulses: list[tuple[str, AIS_Shape]] = []
         from .markup import MarkupOverlay
 
         self.markup = MarkupOverlay(self.viewer.StructureManager(), scale)  # Mark up's pen lines
@@ -483,7 +493,9 @@ class ViewerCore:
         for ais in [a for n, a in self.ais.items() if kept.get(n) is not a] + self.overlays + list(self.glyphs.values()):
             self.context.Remove(ais, False)
         self.items, self.ais, self.overlays, self.glyphs = {}, {}, [], {}
+        self.clear_pulse(redraw=False)
         arrange(items)
+        items = self._lay_row(items)
         for item in items:
             ais = kept.get(item.name)
             if ais is not None:
@@ -529,6 +541,202 @@ class ViewerCore:
         elif fit:
             self.fit(redraw=False)
         self.redraw()
+
+    # ------------------------------------------------------------- incoming
+    def set_incoming(self, entries: list[dict[str, Any]] | None) -> None:
+        """What waits in the Incoming row ({"name", "use"}, in order; app/incoming.py): laid out by the next
+        ``set_items``. None or [] empties the row."""
+        self.incoming = [dict(e) for e in entries or []]
+
+    def _lay_row(self, items: list[SceneItem]) -> list[SceneItem]:
+        """The waiting items moved to their slots in the row, in copies (the scene's own keep their placement), with
+        the row's tray and labels; the others as they are."""
+        from dataclasses import replace
+
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon
+        from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec
+        from OCP.TopLoc import TopLoc_Location
+
+        from .incoming import row_axes, row_layout
+        from .scene import TAG_COLORS
+
+        self.row_trsf, self.row_labels, self.row_caption = {}, [], None
+        wanted = {e["name"]: e for e in self.incoming}
+        waiting = [i for i in items if i.name in wanted and not i.flat] if self.diff_spec is None else []
+        if not waiting:
+            self._row_overlay()
+            return items
+
+        def box(shape) -> tuple[tuple[float, float, float], tuple[float, float, float]] | None:
+            b = Bnd_Box()
+            BRepBndLib.Add_s(shape, b)
+            if b.IsVoid():
+                return None
+            lo, hi = b.CornerMin(), b.CornerMax()
+            return (lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())
+
+        rest = Bnd_Box()
+        for item in items:
+            if item.name not in wanted:
+                BRepBndLib.Add_s(item.shape.Moved(TopLoc_Location(item.trsf())), rest)
+        placed = None
+        if not rest.IsVoid():
+            lo, hi = rest.CornerMin(), rest.CornerMax()
+            placed = ((lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z()))
+        turns, boxes = [], []
+        for item in waiting:
+            turn = gp_Trsf()
+            if item.placement is not None:
+                turn.SetRotation(item.placement.GetRotation())  # a part keeps the way it is turned
+            turns.append(turn)
+            boxes.append(box(item.shape.Moved(TopLoc_Location(turn))) or ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)))
+        cam = self.view.Camera()
+        d, up = cam.Direction(), cam.Up()
+        right = (d.Y() * up.Z() - d.Z() * up.Y(), d.Z() * up.X() - d.X() * up.Z(), d.X() * up.Y() - d.Y() * up.X())
+        axis, front = row_axes(right, (-d.X(), -d.Y(), -d.Z()), (up.X(), up.Y(), up.Z()))
+        row = row_layout(placed, boxes, axis, front, self._row_pitch())
+        out = list(items)
+        where = {id(item): k for k, item in enumerate(items)}
+        for item, turn, move, at in zip(waiting, turns, row["moves"], row["anchors"], strict=True):
+            t = gp_Trsf()
+            t.SetTranslation(gp_Vec(*move))
+            t.Multiply(turn)
+            moved = replace(item, placement=t) if item.placement is not None else replace(item, offset=tuple(move))
+            out[where[id(item)]] = moved
+            self.row_trsf[item.name] = moved.trsf()
+            self.row_labels.append({"at": at, "name": item.name, "use": wanted[item.name].get("use") or "",
+                                    "tag": TAG_COLORS.get(tag_group(item.tag), MUTE)})
+        poly = BRepBuilderAPI_MakePolygon()
+        for corner in row["tray"]:
+            poly.Add(gp_Pnt(*corner))
+        poly.Close()
+        tray = AIS_Shape(poly.Wire())
+        tray.SetColor(_hex_color(MUTE))
+        tray.Attributes().SetWireAspect(Prs3d_LineAspect(_hex_color(MUTE), Aspect_TOL_DASH, 1.5))
+        self.context.Display(tray, AIS_DisplayMode.AIS_WireFrame.value, -1, False)  # never picked
+        self.overlays.append(tray)
+        self.row_caption = (row["caption"], f"INCOMING · {len(waiting)}")
+        self._row_overlay()
+        return out
+
+    def slot_for(self, name: str):
+        """Where the row would put ``name`` after what waits there: a part placed as it was added starts its flight
+        there (app/incoming.py). None when it is not shown."""
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.gp import gp_Trsf, gp_Vec
+        from OCP.TopLoc import TopLoc_Location
+
+        from .incoming import row_axes, row_layout
+
+        if name not in self.items or self.diff_spec is not None:
+            return None
+        rest = Bnd_Box()
+        for n, item in self.items.items():
+            if n != name and n not in self.row_trsf:
+                BRepBndLib.Add_s(item.shape.Moved(TopLoc_Location(item.trsf())), rest)
+        placed = None
+        if not rest.IsVoid():
+            lo, hi = rest.CornerMin(), rest.CornerMax()
+            placed = ((lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z()))
+        boxes, turn = [], gp_Trsf()
+        for n in [*self.row_trsf, name]:
+            turn = gp_Trsf()
+            turn.SetRotation(self.items[n].trsf().GetRotation())
+            b = Bnd_Box()
+            BRepBndLib.Add_s(self.items[n].shape.Moved(TopLoc_Location(turn)), b)
+            if b.IsVoid():
+                return None
+            lo, hi = b.CornerMin(), b.CornerMax()
+            boxes.append(((lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())))
+        cam = self.view.Camera()
+        d, up = cam.Direction(), cam.Up()
+        right = (d.Y() * up.Z() - d.Z() * up.Y(), d.Z() * up.X() - d.X() * up.Z(), d.X() * up.Y() - d.Y() * up.X())
+        axis, front = row_axes(right, (-d.X(), -d.Y(), -d.Z()), (up.X(), up.Y(), up.Z()))
+        move = row_layout(placed, boxes, axis, front, self._row_pitch())["moves"][-1]
+        t = gp_Trsf()
+        t.SetTranslation(gp_Vec(*move))
+        t.Multiply(turn)
+        return t
+
+    def _row_pitch(self) -> float:
+        """A row label's width in mm at the view's zoom: the least width of a slot, so labels stand side by side."""
+        from .incoming import LABEL_PX
+
+        width = self.window.Size()[0]
+        return (LABEL_PX + 40) * self.scale * self.view.Camera().ViewDimensions().X() / width if width > 0 else 0.0
+
+    def _row_overlay(self, labels: bool = True) -> None:
+        self.incoming_overlay.set(self.row_labels if labels else [], self.row_caption)
+
+    def set_row_labels_visible(self, on: bool, redraw: bool = True) -> None:
+        """Show the row's labels, or hide them while its parts move (a flight, the row closing up)."""
+        self._row_overlay(on)
+        if redraw:
+            self.redraw()
+
+    def set_ticker(self, lines: list[str], redraw: bool = True) -> None:
+        """The agent's last changes, newest last, in the viewport's top-left corner (app/incoming.py)."""
+        self.incoming_overlay.set_ticker(lines)
+        if redraw:
+            self.redraw()
+
+    def move_bodies(self, trsfs: dict[str, Any], redraw: bool = True) -> None:
+        """Draw bodies at other placements for a frame of an animation (the row's flights), with their threads and
+        pulses; their items keep their placements (``set_placements`` moves those)."""
+        from OCP.TopLoc import TopLoc_Location
+
+        for name, trsf in trsfs.items():
+            ais = self.ais.get(name)
+            if ais is not None:
+                self.context.SetLocation(ais, TopLoc_Location(trsf))
+        for name, ais in self.thread_ais + self.pulses:
+            if name in trsfs:
+                self.context.SetLocation(ais, TopLoc_Location(trsfs[name]))
+        if redraw:
+            self.redraw()
+
+    def pulse(self, names: list[str], redraw: bool = True) -> None:
+        """Outline the named bodies in the accent colour (a change that just landed); ``clear_pulse`` takes it off."""
+        from OCP.Prs3d import Prs3d_IsoAspect
+
+        self.clear_pulse(redraw=False)
+        accent = _hex_color(ACCENT)
+        for name in names:
+            ais = self.ais.get(name)
+            item = self.items.get(name)
+            if ais is None or item is None or not self.context.IsDisplayed(ais):
+                continue
+            line = AIS_Shape(item.shape)
+            line.SetLocalTransformation(ais.LocalTransformation())
+            drawer = line.Attributes()
+            drawer.SetUIsoAspect(Prs3d_IsoAspect(accent, Aspect_TOL_SOLID, 1.0, 0))
+            drawer.SetVIsoAspect(Prs3d_IsoAspect(accent, Aspect_TOL_SOLID, 1.0, 0))
+            line.SetColor(accent)
+            line.SetWidth(2.5)
+            line.SetZLayer(Graphic3d_ZLayerId_Top)
+            self.context.Display(line, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
+            self.pulses.append((name, line))
+        if redraw:
+            self.redraw()
+
+    def clear_pulse(self, redraw: bool = True) -> None:
+        for _name, ais in self.pulses:
+            self.context.Remove(ais, False)
+        self.pulses = []
+        if redraw:
+            self.redraw()
+
+    def _project_incoming(self, width: int, height: int, scale: float) -> None:
+        if width < 1 or height < 1 or (not self.incoming_overlay.active and self.incoming_overlay.structure is None):
+            return
+        camera = self.view.Camera()
+        if abs(camera.Aspect() - width / height) > 1e-6:
+            camera = self.camera()
+            camera.SetAspect(width / height)
+        self.incoming_overlay.update(camera, width, height, scale)
 
     # ------------------------------------------------------------------ diff
     def set_diff(self, spec: dict[str, Any] | None, redraw: bool = True) -> None:
@@ -1229,8 +1437,8 @@ class ViewerCore:
             return None
         name = refs[0].get("component")
         item = self.items.get(name)
-        if item is None or item.placement is None or item.flat:
-            return None
+        if item is None or item.placement is None or item.flat or name in self.row_trsf:
+            return None  # a part waiting in the Incoming row is drawn there only: nothing to drag from
         return name, list(refs[0]["point"])
 
     def set_drag(self, instance: str | None, start: Any = None, grab: list[float] | None = None,
@@ -2440,6 +2648,7 @@ class ViewerCore:
     def redraw(self) -> None:
         if self.diff_callouts.pins:
             self._project_callouts(*self.window.Size(), self.scale)
+        self._project_incoming(*self.window.Size(), self.scale)
         if self.ground is not None:
             self.ground.update(self.view)
         self.view.Redraw()
@@ -2478,6 +2687,7 @@ class ViewerCore:
             self.context.Redisplay(self.cube, False)
         try:
             self._project_callouts(width, height, self.scale * (factor if rescale else 1.0))
+            self._project_incoming(width, height, self.scale * (factor if rescale else 1.0))
             if self.ground is not None:
                 self.ground.update(self.view)
             hint = not hint and self.hint_label is not None and self.context.IsDisplayed(self.hint_label)
@@ -2496,6 +2706,8 @@ class ViewerCore:
                 self.context.Redisplay(self.cube, False)
             if redraw and (rescale or (width, height) != (win_w, win_h)):
                 self.redraw()
+            elif (width, height) != (win_w, win_h):
+                self._project_incoming(win_w, win_h, self.scale)  # the labels where the screen has them
         if not ok:
             raise RuntimeError("offscreen render failed (V3d_View::ToPixMap)")
         if not image.Save(TCollection_AsciiString(str(path))):
@@ -2512,6 +2724,7 @@ class ViewerCore:
         if self.closed:
             return
         self.diff_callouts.clear()
+        self.incoming_overlay.clear()
         self.markup.close()
         self.context.RemoveAll(False)
         self.view.Remove()

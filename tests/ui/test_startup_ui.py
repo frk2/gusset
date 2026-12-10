@@ -4,10 +4,15 @@ OCCT's bindings (OCP, about 380 MB of native libraries) take half a second or mo
 start. The window and everything it imports keep them out of their top-level imports; the view loads them when it
 starts, a turn after the window's first paint (app/viewport.py). A top-level OCP import anywhere in the window's
 imports brings the wait back: these probes fail then and name the module.
+
+The project opens once the window is on screen (``turns.after_shown``), and its model shows while a slow part still
+builds (``runner.build_project``'s ``progress``; asked for by Faraz on 2026-12-09: "the window should appear first and
+then the model should load lazily").
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -16,6 +21,10 @@ import textwrap
 import pytest
 
 from gusset.app import viewer, viewport
+from gusset.app.capture import capture_window
+from gusset.app.window import MainWindow
+from gusset.kernel import runner
+from tests.ui.helpers import activate
 
 pytestmark = pytest.mark.gl
 
@@ -95,3 +104,79 @@ def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_
 def test_the_viewports_view_names_are_the_viewers():
     assert viewport.VIEW_NAMES == tuple(viewer.VIEWS)
     assert viewer.OCCViewerWidget is viewport.OCCViewerWidget  # its old home still names it
+
+
+@pytest.mark.pr_ui
+def test_a_project_opens_once_the_window_is_on_screen(tmp_path):
+    """``gusset <project>``: the project (its files, the kernel worker) starts after the window is exposed, and before
+    the view loads OCCT."""
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "gusset.toml").write_text('[project]\nname = "Empty"\nunits = "mm"\n', encoding="utf-8")
+    result = _run(f"""
+        from PySide6.QtCore import QEvent, QObject
+        from PySide6.QtWidgets import QApplication
+        from gusset.app import main, window
+
+        seen = []
+        Main = window.MainWindow
+        show, open_project = Main.show, Main.open_project
+
+        def shown(self):
+            show(self)
+
+            class Exposed(QObject):
+                def eventFilter(self, obj, event):
+                    if event.type() == QEvent.Type.Expose and obj.isExposed() and not seen:
+                        seen.append("exposed")
+                    return False
+
+            self._exposed = Exposed(self)
+            self.windowHandle().installEventFilter(self._exposed)
+
+        def opened(self, root):
+            seen.append(("open", "OCP" in sys.modules))
+            open_project(self, root)
+            print(seen, flush=True)
+            QApplication.instance().quit()
+
+        Main.show, Main.open_project = shown, opened
+        main.main([{str(project)!r}])
+    """, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "['exposed', ('open', False)]", result.stderr
+
+
+@pytest.mark.pr_ui
+def test_the_model_shows_while_a_slow_part_builds(qtbot, demo_project, evidence_dir):
+    """The knob took seconds last time: the rest of the model shows first, in the viewport only (the tree, checks and
+    BOM wait for the whole build), with the set screw that only the knob holds; then the whole build."""
+    knob = demo_project / "parts" / "knob.py"
+    knob.write_text(knob.read_text(encoding="utf-8") + "\nimport time\ntime.sleep(4)\n", encoding="utf-8")
+    cache = demo_project / ".gusset" / "cache"
+    cache.mkdir(parents=True)
+    (cache / runner.SECONDS_FILE).write_text(json.dumps({"part:knob": 4.0}), encoding="utf-8")
+    w = MainWindow()
+    qtbot.addWidget(w)
+    w.resize(1400, 900)
+    w.show()
+    qtbot.waitExposed(w)
+    activate(qtbot, w)
+    w.open_project(demo_project)
+
+    qtbot.waitUntil(lambda: w._partial_shown and w.viewer.core is not None and bool(w.viewer.core.ais),
+                    timeout=120000)
+    shown = {i.name for i in w.scene_items}
+    assert {"base_plate", "shaft", "bearing", "bracket", "screw_1"} <= shown
+    assert not shown & {"knob", "knob_set_screw"}
+    assert w.loose == {"clevis", "handle"}  # in no instance: hidden from the assembly view, as after a whole build
+    assert set(w.viewer.core.ais) == shown - w.loose
+    assert w.items == {} and w.assembly is None  # the tree, checks and BOM: the whole build's
+    assert "building knob" in w.statusBar().currentMessage()
+    capture_window(w, w.viewer, evidence_dir / "model-while-knob-builds.png")
+
+    qtbot.waitUntil(lambda: "knob" in w.items and not w._partial_shown, timeout=120000)
+    assert {"knob", "knob_set_screw"} <= {i.name for i in w.scene_items}
+    assert {"knob", "knob_set_screw"} <= set(w.viewer.core.ais)
+    assert (w.assembly or {}).get("ok")
+    capture_window(w, w.viewer, evidence_dir / "model-whole-build.png")

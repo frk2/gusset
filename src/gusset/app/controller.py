@@ -406,7 +406,8 @@ class AppController(QObject):
 
         def job() -> None:
             try:
-                service.regen(parts, early=True)  # the model shows before every interference pair is checked
+                # the model shows before every interference pair is checked, and while a slow part still builds
+                service.regen(parts, early=True, progress=True)
             except ServiceError as exc:
                 self.errorRaised.emit(str(exc))
             finally:

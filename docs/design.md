@@ -362,6 +362,16 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   the checks panel says "checking interference of N pairs…"; the full solve follows in the same call
   (`ProjectService.regen(early=True)`), and only it reaches the agent's tools. With every pair known, the first
   solve is the full one.
+  **The model while a slow part builds.** The app's builds (`regen_async`: opening a project, a whole rebuild)
+  ask the kernel for `progress`: the sources that were quick last time build first (each source's last build time
+  is kept in the project's cache folder, `build_seconds.json`, only a hint), and before one that took a second or
+  more last time, or after three seconds of quicker builds, the kernel sends what is built so far with the assembly
+  solved from it (`runner._send_progress`: no motion, only the pairs already known, no weld beads). A component
+  joined to the grounded one only through a source not built yet has no placement in it, so it never shows at a
+  wrong place first. Only the viewport shows it (`MainWindow._show_partial`, the status bar names what still
+  builds); the tree, the checks, the BOM and the agent's tools wait for the whole build, and the camera glides out
+  when it adds parts. The project itself opens once the window is on screen (`turns.after_shown`), so the
+  desktop shows Gusset before the project's files and the kernel worker start (asked for by Faraz on 2026-12-09).
   **Over motion**:
   for each moving joint, its subtree is posed at samples over its limits (revolute 12 per
   full turn or 13 over a partial range, linear 9, cylindrical 5 × 8, ball 5 per axis) and

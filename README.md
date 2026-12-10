@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> · <a href="#makers">Makers</a> · <a href="#how-it-works">How it works</a> · <a href="#how-gusset-compares">How it compares</a> · <a href="docs/design.md">Design</a> · <a href="AGENTS.md">Contributing</a>
+  <a href="#quick-start">Quick start</a> · <a href="#makers">Makers</a> · <a href="#how-it-works">How it works</a> · <a href="docs/design.md">Design</a> · <a href="AGENTS.md">Contributing</a>
 </p>
 
 <p align="center">
@@ -117,21 +117,6 @@ Search the built-in catalog (bearings, screws, nuts, motors, extrusions) or pres
 <p align="center">
   <img src="docs/images/swingarm.png" alt="A bent-tube swing arm with its pivot and axle datums and a 420 mm driving dimension" width="100%">
 </p>
-
-## How Gusset compares
-
-Compared with parametric CAD (SolidWorks, Fusion, Onshape), code CAD (build123d, CadQuery, OpenSCAD) and text-to-CAD generators:
-
-| | Other CAD | Gusset |
-|---|---|---|
-| Who models | You with the mouse, you in code, or a one-shot generator | **Your agent**, in build123d code |
-| Your role | Draw, write or re-prompt everything | **Guide, review, approve** |
-| Manufacturing | Checked late (add-ins, the shop's quote) or not at all | **Maker and process first; their limits are the rules** |
-| Changes | Edit the tree or script, or generate again | **Tasks with a diff, notes and one-step undo** |
-| Bought parts | Download from vendor sites, import by hand | **Catalog and McMaster-Carr, dropped in and mated** |
-| Files | Proprietary files, a script, or a mesh | **Plain Python and TOML in a folder** |
-
-Gusset isn't trying to replace a full drafting suite: it has no 2D drawings or surfacing. It's for getting a mechanism designed, checked against how it will be made, and ordered.
 
 ## Examples
 

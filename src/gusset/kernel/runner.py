@@ -13,7 +13,7 @@ from typing import Any
 
 from ..geometry import view_meshed, write_brep
 from ..project import ComponentDir, PartFile, Project, check_part_source, load_project
-from ..provenance import MadePart, MockPart, ProvenanceError
+from ..provenance import MadePart, MockPart, ModifiedPart, ProvenanceError
 from . import events
 from .diskcache import cached_metrics, content_hash
 
@@ -115,7 +115,7 @@ def run_part(project: Project, part: PartFile, log: io.StringIO | None = None) -
     source = part.path.read_text(encoding="utf-8")
     check_part_source(source, where=where)
     code = compile(source, str(part.path), "exec")
-    with contextlib.redirect_stdout(log or io.StringIO()):
+    with contextlib.redirect_stdout(log or io.StringIO()), _bought_loader(project):
         exec(code, namespace)  # noqa: S102 - running the project's own part code is the point
     prov = namespace.get("PART")
     if isinstance(prov, MockPart):
@@ -224,7 +224,7 @@ def _build_part(project: Project, part: PartFile, *, unmodified_import: bool = F
         namespace = {"__name__": f"gusset_part_{part.name}", "__file__": str(part.path)}
         code = compile(source, str(part.path), "exec")
         events.phase(f"running parts/{part.name}.py")
-        with contextlib.redirect_stdout(log):
+        with contextlib.redirect_stdout(log), _bought_loader(project):
             token = OMIT_IMPORT_EDITS.set(unmodified_import)
             try:
                 exec(code, namespace)  # noqa: S102 - running the project's own part code is the point
@@ -240,7 +240,9 @@ def _build_part(project: Project, part: PartFile, *, unmodified_import: bool = F
         out["provenance"] = prov.to_dict()
         builder = _check_builder(prov, namespace.get("result"), where)
         imported = getattr(builder, "source", None)  # PART.imported: the STEP file the geometry comes from
-        if isinstance(imported, dict) and imported.get("file"):
+        if isinstance(prov, ModifiedPart):  # a bought component machined to fit: what it is bought as
+            out["provenance"]["modified"].update(bought=dict(getattr(builder, "bought", None) or {}))
+        elif isinstance(imported, dict) and imported.get("file"):
             out["provenance"]["imported"] = imported["file"]
             geometry = imported.get("geometry") or {}
             out["provenance"]["geometry"] = geometry.get("source", "step")
@@ -250,7 +252,7 @@ def _build_part(project: Project, part: PartFile, *, unmodified_import: bool = F
         shape = _to_topods(shape_obj, where)
         from ..assembly.library import part_frames
 
-        frames = part_frames(namespace, where)
+        frames = {**(getattr(builder, "base_frames", None) or {}), **part_frames(namespace, where)}
         out["frames"] = frames
         m = _write_view(project, shape, f"part-{part.name}", out)
         if not m["valid"]:
@@ -273,7 +275,7 @@ def _build_part(project: Project, part: PartFile, *, unmodified_import: bool = F
         except Exception as exc:
             out.setdefault("warnings", []).append(f"process summary failed: {type(exc).__name__}: {exc}")
         try:
-            out["threads"] = builder.cosmetic_threads()
+            out["threads"] = builder.cosmetic_threads() + list(getattr(builder, "base_threads", None) or [])
         except Exception:  # noqa: BLE001 - a thread is only drawn: one that cannot be found is left out
             out["threads"] = []
     except BuilderError as exc:
@@ -386,26 +388,10 @@ def _build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
             out["error_kind"] = "provenance"
             raise ProvenanceError(comp.error or f"{where}: missing provenance")
         out["provenance"] = comp.source.to_dict()
-        if comp.source.library is not None:
-            from ..catalog.build import build
-
-            events.phase(f"generating {comp.source.library.generator.rsplit('.', 1)[-1]} {comp.source.library.size}")
-            built = build(comp.source.library, project.shared_cache_dir)
-            shape, frames = built["shape"], built["frames"]
-            out["cached"] = built["cached"]
-            out["threads"] = built["threads"]
-            frames = {**frames, **_toml_frames(comp.source)}
-        else:
-            from ..catalog.stepfile import load_step
-
-            events.phase(f"reading {comp.model_path.name}")
-            shape, info = load_step(comp.model_path, project.shared_cache_dir)
-            frames = _toml_frames(comp.source)
-            out["step"] = info
-            shape, geometry = _component_rebuild(project, comp, shape)
-            if geometry is not None:
-                out["geometry"] = geometry
-                out["provenance"]["geometry"] = geometry["source"]
+        shape, frames, info = _component_shape(project, comp)
+        out.update(info)
+        if info.get("geometry") is not None:
+            out["provenance"]["geometry"] = info["geometry"]["source"]
         _write_view(project, shape, f"component-{comp.name}", out)
         out["frames"] = frames
     except _MissingModel:
@@ -419,6 +405,58 @@ def _build_component(project: Project, comp: ComponentDir) -> dict[str, Any]:
     out["seconds"] = round(time.perf_counter() - t0, 3)
     _remember(project, out, shape if out.get("ok") else None, frames)
     return out
+
+
+@contextlib.contextmanager
+def _bought_loader(project: Project):
+    """While a part file runs: a modified bought part (``PART = modified("<component>", ...)``) loads its bought
+    component's solid and frames through this (``processes/modified.BASE_LOADER``)."""
+    from ..processes.modified import BASE_LOADER
+
+    token = BASE_LOADER.set(lambda name: _bought_base(project, name))
+    try:
+        yield
+    finally:
+        BASE_LOADER.reset(token)
+
+
+def _bought_base(project: Project, name: str) -> dict[str, Any]:
+    """A bought component's solid, frames and provenance, for a part that modifies it."""
+    from ..processes.base import BuilderError
+
+    comp = next((c for c in project.components if c.name == name), None)
+    if comp is None:
+        raise BuilderError(f"no bought component {name!r} in components/: a modified bought part starts from one the "
+                           "project has (place or import it first)")
+    if comp.missing_model:
+        raise BuilderError(f"components/{name}: {comp.error}")
+    if comp.error or comp.source is None:
+        raise BuilderError(comp.error or f"components/{name}: missing provenance")
+    shape, frames, info = _component_shape(project, comp)
+    return {"shape": shape, "frames": frames, "provenance": comp.source.to_dict(), "label": comp.source.label,
+            "threads": info.get("threads") or []}
+
+
+def _component_shape(project: Project, comp: ComponentDir) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    """A bought component's shape and frames, and what its build records (``cached``, ``threads``, ``step``,
+    ``geometry``)."""
+    info: dict[str, Any] = {}
+    if comp.source.library is not None:
+        from ..catalog.build import build
+
+        events.phase(f"generating {comp.source.library.generator.rsplit('.', 1)[-1]} {comp.source.library.size}")
+        built = build(comp.source.library, project.shared_cache_dir)
+        info.update(cached=built["cached"], threads=built["threads"])
+        return built["shape"], {**built["frames"], **_toml_frames(comp.source)}, info
+    from ..catalog.stepfile import load_step
+
+    events.phase(f"reading {comp.model_path.name}")
+    shape, step = load_step(comp.model_path, project.shared_cache_dir)
+    info["step"] = step
+    shape, geometry = _component_rebuild(project, comp, shape)
+    if geometry is not None:
+        info["geometry"] = geometry
+    return shape, _toml_frames(comp.source), info
 
 
 def _component_rebuild(project: Project, comp: ComponentDir, shape):

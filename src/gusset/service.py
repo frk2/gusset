@@ -20,6 +20,7 @@ from .history import History, HistoryError
 from .kernel.client import KernelClient, KernelError
 from .makers.tools import MakerToolsMixin
 from .mocks import MockToolsMixin
+from .modify import ModifyToolsMixin
 from .part_import import PartImportMixin
 from .processes import data
 from .project import ProjectError, check_name, check_part_source, load_project
@@ -92,7 +93,7 @@ def assembly_summary(asm: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, VendorToolsMixin, MakerToolsMixin,
-                     MockToolsMixin, PartImportMixin, SkillToolsMixin):
+                     MockToolsMixin, ModifyToolsMixin, PartImportMixin, SkillToolsMixin):
     def __init__(self, root: str | Path, kernel: KernelClient):
         self.root = Path(root).resolve()
         self.kernel = kernel
@@ -236,6 +237,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
         if path.exists():
             raise ServiceError(f"part {name!r} already exists; use edit_part to change it")
         self._check(code, name)
+        self._guard_modified(code, name)
         with self.history.transaction(f"new part {name}", kind="part") as tx:
             tx.write(path, code)
         return self._built(name)
@@ -253,6 +255,7 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
                 raise ServiceError(f"`find` must match exactly once in parts/{name}.py; it matched {count} times")
             code = old.replace(find, replace)
         self._check(code, name)
+        self._guard_modified(code, name, old)
         with self.history.transaction(f"edit part {name}", kind="part") as tx:
             tx.write(path, code)
         return self._built(name)

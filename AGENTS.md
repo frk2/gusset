@@ -96,6 +96,9 @@ under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
 src/gusset/
   provenance.py     made()/SheetMetal/Tube/Machined/Turned/Printed/Cast, mock(), component.toml schema
   mocks.py          mock parts (source not decided): new_mock at attach points, mocks, lock_mock to a component
+  modify.py         modified bought parts (a bought part machined or turned to fit): modify_bought, refused until
+                    the user allowed it (tasks.py's modify card, or their Modify…); the builder is
+                    processes/modified.py
   processes/        builders per process (sheet, tube, machined, turned, printed, cast), DFM rules, data loader, made
                     parts from a STEP file (imported.py: PART.imported, DFM on the file's geometry), a STEP import's
                     rebuild from first principles, checked against the STEP (rebuild.py, data/rebuild.toml)
@@ -210,6 +213,11 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   warning. The one part without a maker is a mock (`PART = mock("what it is", becomes=...)`, `mocks.py`): a
   stand-in whose source is not decided, plain build123d with at least one attach point in `FRAMES`, no DFM,
   quote or maker until it is locked down; every maker tool refuses it and the BOM lists it as to be decided.
+- A bought part a maker machines or turns to fit is a modified bought part (`PART = modified("<component>", by=...,
+  process=Machined(...)|Turned(...), changes=[...])`): material removed only, the component unchanged in
+  `components/` as its stock, DFM on the changed faces only. It costs a purchase plus a machining job, so the agent
+  never makes one by default: `modify_bought` (and `new_part`/`edit_part` with that header) refuse until the user's
+  Allow on `ask_modify_bought`'s card or their own Modify… (design.md, "Modified bought parts").
 - Makers are addons too (`src/gusset/makers/`, the `gusset.makers` entry point group); built-ins live in
   `data/makers.toml`. A maker's stock, tooling and limits are data (its stock file and makers.toml),
   never numbers in rule code. No maker's stock ships: each maker's `stock_<maker>.toml` is downloaded on the

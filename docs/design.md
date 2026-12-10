@@ -37,6 +37,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". Dimensions and constraints the user adds with the Dimension tool are direct too (they never change geometry); only a driving dimension's new value goes to the agent (decided with Faraz on 2026-12-05, "Dimensions by hand"). A Ctrl-drag of a component through its degrees of freedom is direct too: release writes where it left it (decided with Faraz on 2026-12-08, Q3 B of "Component DOF and Ctrl-drag"; see "Ctrl-drag"). |
 | Scratchpads | Every agent conversation has one **scratchpad** in the viewport. A task agent's is what it staged, coloured as a diff (green added, red removed, orange changed) as it stages; the main agent's is the project. The agent explains it with **Show me's**: blue pills that glide the camera there, turn the other parts see-through and draw its notes and Gusset's measured dimensions on the geometry. Every Show me in the app looks and behaves the same. Decided with Faraz on 2026-12-07 (replacing the 2026-12-04 proposals); on 2026-12-09 the app named a task's the **Diff**, a toggle on its conversation's review bar beside Approve and Reject, and Preview went; see "Scratchpads" and "Show me". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
+| Modified bought parts | A bought part a maker then machines or turns to fit (`PART = modified("<component>", by=..., process=Machined(...)\|Turned(...), changes=[...])`) is a made part whose stock is the bought part. It costs a purchase plus a machining job, so it is never the agent's default: it changes the made parts first and modifies a bought part only when the user allows it (a card, or their own **Modify…**). The tree shows **BOUGHT** and a **✎ MACHINED** pill; the process panel the bought part and the numbered changes with what Gusset measures. Decided with Faraz on 2026-12-09 (Scratchpad "Modified bought parts": Q1 B, Q2 A, Q3 A, Q4 A); see "Modified bought parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (a vendor catalog: McMaster's own search through mcmaster-cli, on Enter) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr's search, prices and STEP files through mcmaster-cli, no browser and no account (decided 2026-12-09). See "Catalogs", "Vendors" and "McMaster-Carr rules". |
 | Datums, dimensions, constraints | Design intent is drawn in the viewport at all times: **datums** (a part's `DATUMS`, a component's `[datums]`: a swing arm's pivot and axle axes) as cyan chain lines, dashed planes and crosses with name tags; **dimensions** and **constraints** (`ASSEMBLY.dimension`, `ASSEMBLY.constrain` in assembly.py) as drawing-style dimension lines and ∥ ⊥ ◎ ≡ badges, measured by the kernel on every solve. A target or constraint that no longer holds is an error (`assembly.constraint`) that blocks a task. The agent adds them (`add_dimension`, `add_constraint`, `component_frames(datums=)`) when it creates or imports a part, only the fewest that define the model (the kernel lists any that define nothing the rest does not as `redundant`, and the agent removes its own), named for the part's intent once the user confirms it (three guesses), generic (axis_1) until then. Drawn by OCCT in the scene (not a Qt overlay), so render_view and report pictures match the screen. The user adds reference points, axes, planes and lines with the toolbar's **Point**, **Axis**, **Plane** and **Line**, each placed on a primary plane (Top, Front, Right, drawn small and dimmed at the origin, which is drawn and picked as a point too) and left floating until driving dimensions place it (the kernel solves them on every change), also in an empty project before any part; the view bar's **Reference** toggle shows or hides all reference geometry. The user adds dimensions too, with the **Dimension** tool: hover snaps to vertices, midpoints, centres and axes; a dimension is **driving** (a target every model change must keep) or **variable** (display only). Decided with Faraz on 2026-12-05, 2026-12-06 and 2026-12-07; see "Datums, dimensions and constraints", "Dimensions by hand" and "Reference geometry". |
 | Verification | A `gusset-verify` skill in the repo, growing every milestone. |
@@ -1702,6 +1703,48 @@ gear pump not chosen yet, on the 2020 rail and driven by the NEMA 17 through the
   - *Made*: the agent compares makers for the process, the user picks, and the agent rewrites the file as
     `made(by=..., process=...)` through the builder with the same `FRAMES`, so the joints hold; from then on it
     is an ordinary made part with its maker's DFM and quotes.
+
+## Modified bought parts
+
+Decided with Faraz on 2026-12-09 (Scratchpad "Modified bought parts": Q1 B, Q2 A, Q3 A, Q4 A). Code: `provenance.py`
+(`modified()`, `ModifiedPart`), `processes/modified.py` (the builder), `kernel/runner.py` (the bought part's solid),
+`modify.py` (`modify_bought`, the guard), `tasks.py` (`modify_card`, `answer_modify`, `grant_modify`),
+`app/panels.py` (badges, panel), `app/modify_dialog.py`, `app/task_report.py` (the card), `assembly/bom.py`; the agent's
+skill is `gusset:gusset-modified-bought`.
+
+- **What it is.** A bought component (a T-slot rail, a shaft, a McMaster part) a maker then machines or turns to fit:
+  cut to length, drilled, tapped, a flat milled, turned down. A part file in `parts/`:
+  `PART = modified("rail_2020", by="homegrown", process=Machined(material="6061-T6"), changes=["Cut to 280 mm", ...],
+  why="...")`, then `result = PART.builder(modify=fn).part()`. `fn` takes the bought part's solid in the component's
+  own coordinates and returns it with the changes. Only **Machined** and **Turned** (Q4 A): a modification only
+  removes material; material added, or no change at all, is a build error.
+- **The bought part stays.** `components/<component>/` is unchanged: it is the stock. The kernel loads its solid (its
+  catalog generator or its STEP and rebuild), its frames and datums carry over (moved with a turned part's lathe pose),
+  so joints on frames hold when `modify_bought` swaps the instances; the part's own `FRAMES` override a frame a cut
+  moved. Its cosmetic threads carry over too. The tree lists the bought component as "Bought as stock for <part>",
+  not "Not in assembly", and the part looks like what it is bought as (its finish).
+- **DFM on the changes only.** The process's rules run on the finished part, and a finding stays only when it names
+  no face or edge (material, maker, size) or one of its faces is new, or one of its edges borders a new face (a face
+  whose sample points do not lie on the bought solid's boundary). The bought part's own shape is the vendor's, not
+  the maker's job. A turned part's stocked bar size is not checked: its stock is the bought part.
+- **What changed.** Gusset measures the part against the bought solid (`partdiff`: regions removed, holes added) and
+  matches the agent's `changes` to them one by one; a change it measures that no listed one explains is "not in the
+  list" (amber).
+- **Look (Q1 B, Q2 A).** The tree row shows **BOUGHT** and a pill **✎ MACHINED** (or **✎ TURNED**) in the process's
+  colour, then "McMaster 47065T101 · machined by Homegrown · 2 changes"; its tooltip lists the changes. The process
+  panel adds BOUGHT PART (what it is, Product page, Show the bought part) and CHANGES (numbered, the agent's words
+  with Gusset's measurement), why no made part could, and how many faces DFM checked.
+- **Only by the user's choice (Q3 A).** It costs a purchase plus a machining job, so the agent changes the made parts
+  first (a bracket, an adapter, another catalog size). When none can do it, it asks with
+  `ask_modify_bought(component, changes, why, tried)`: a card in the task's conversation with **Find another way**
+  and **Allow: modify it**; the task waits, unproposed, until the user answers. The user can also start one: a bought
+  component's process panel offers **Modify…** ("Only when no made part can do it"), a dialog for the changes and
+  the process, sent to a task's agent and counted as the user's Allow (`grant_modify`). Until then `modify_bought`,
+  `new_part` and `edit_part` refuse a file that modifies that component (editing a part that already modifies the
+  same component is allowed). The MCP server alone (no app) has no card: the agent asks in chat.
+- **BOM.** The modified part is a made line under its maker ("bought: <component>" as its stock, the changes in its
+  description), followed by the bought part's own line, "buy first", ordered from its vendor and shipped to the
+  maker.
 
 ## Agent tasks (M8)
 

@@ -229,6 +229,23 @@ def fit_box(camera, box, margin: float) -> None:
     camera.SetScale(scale)
 
 
+def _ray_meets_box(ray, box) -> bool:
+    """Whether a ray (start, unit direction, length) passes through ``box`` (lo, hi): the slab test."""
+    p, v, reach = ray
+    near, far = 0.0, reach
+    for i in range(3):
+        lo, hi = box[0][i], box[1][i]
+        if abs(v[i]) < 1e-12:
+            if p[i] < lo or p[i] > hi:
+                return False
+            continue
+        a, b = (lo - p[i]) / v[i], (hi - p[i]) / v[i]
+        near, far = max(near, min(a, b)), min(far, max(a, b))
+        if near > far:
+            return False
+    return True
+
+
 def _hex_color(value: str) -> Quantity_Color:
     color = Quantity_Color()
     Quantity_Color.ColorFromHex_s(value, color)
@@ -420,6 +437,7 @@ class ViewerCore:
         self.guide_overlay = GuideOverlay(self.viewer.StructureManager())
         self.pulses: list[tuple[str, AIS_Shape]] = []
         self.target_marks: list[AIS_Shape] = []  # where a joining part goes (app/incoming.py)
+        self.guide_faded: dict[str, float] = {}  # the bodies in a joining part's way, see-through (app/incoming.py)
         from .markup import MarkupOverlay
 
         self.markup = MarkupOverlay(self.viewer.StructureManager(), scale)  # Mark up's pen lines
@@ -553,6 +571,8 @@ class ViewerCore:
         self._draw_glyphs()
         self._draw_cosmetics()
         self._hide_waiting()
+        if self.guide_faded:  # a build landed while a part joins: what is in its way stays see-through
+            self.set_see_through(self.guide_faded, redraw=False)
         self.annotations.items = dict(self.items)
         self._draw_annotations()
         self.snapper.clear()  # picks were on the shapes shown before
@@ -687,12 +707,17 @@ class ViewerCore:
         lo, hi = box.CornerMin(), box.CornerMax()
         return (lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())
 
-    def camera_for(self, box=None, margin: float = 0.3):
-        """The camera that fits ``box`` (lo, hi), or everything shown when None, from the way the view looks now;
-        the view keeps its camera."""
+    def camera_for(self, box=None, margin: float = 0.3, eye=None):
+        """The camera that fits ``box`` (lo, hi), or everything shown when None, from the way the view looks now or,
+        with ``eye`` (a direction from the target toward the eye, and the up direction), from there; the view keeps
+        its camera."""
         from OCP.Bnd import Bnd_Box
 
         save = self.camera()
+        if eye is not None:
+            direction, up = eye
+            self.view.SetProj(*direction)
+            self.view.SetUp(*up)
         if box is None:
             with self._ground_aside():
                 self.view.FitAll(0.08, False)
@@ -886,6 +911,75 @@ class ViewerCore:
             self.context.Remove(ais, False)
         self.target_marks = []
         if redraw:
+            self.redraw()
+
+    def occluders(self, camera, points, skip: Any = ()) -> list[str]:
+        """The shown bodies but ``skip`` in the way of any of ``points`` (world) seen from ``camera``: a line of
+        sight from a point to the eye passes through them (app/incoming.py makes them see-through while a part joins).
+        Each body's box first, then its faces."""
+        from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+        from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+        from OCP.TopLoc import TopLoc_Location
+
+        d, eye = camera.Direction(), camera.Eye()
+        rays = []
+        for p in points:
+            if camera.IsOrthographic():
+                v, reach = (-d.X(), -d.Y(), -d.Z()), 1e7
+            else:
+                v = (eye.X() - p[0], eye.Y() - p[1], eye.Z() - p[2])
+                reach = math.sqrt(sum(x * x for x in v))
+                if reach < 1e-9:
+                    continue
+                v = tuple(x / reach for x in v)
+            rays.append((tuple(float(x) for x in p), v, reach))
+        found = []
+        for name, ais in self.ais.items():
+            item = self.items.get(name)
+            if name in skip or item is None or item.flat or not self.context.IsDisplayed(ais):
+                continue
+            trsf = self.placed(name)
+            box = self.box_of([name], at={name: trsf})
+            hits = [r for r in rays if box is not None and _ray_meets_box(r, box)]
+            if not hits:
+                continue
+            meet = IntCurvesFace_ShapeIntersector()
+            meet.Load(item.shape.Moved(TopLoc_Location(trsf)), 1e-4)
+            for p, v, reach in hits:
+                meet.Perform(gp_Lin(gp_Pnt(*p), gp_Dir(*v)), 1e-2, reach)
+                if meet.IsDone() and meet.NbPnt() > 0:
+                    found.append(name)
+                    break
+        return found
+
+    def set_see_through(self, fade: dict[str, float], redraw: bool = True) -> None:
+        """The bodies in a joining part's way (``occluders``), each see-through by its amount (0-1) in the plain grey
+        a diff draws its context in (a metal's own finish stays as good as opaque); ``clear_see_through`` puts their
+        finish back. Not in a diff, which draws its own."""
+        if self.diff_spec is not None:
+            self.guide_faded = {}
+            return
+        for name, amount in fade.items():
+            ais = self.ais.get(name)
+            if ais is None or name not in self.items:
+                continue
+            base = float(look.finish(self.items[name].provenance).get("transparency") or 0.0)
+            self._see_through(ais, max(base, float(amount)))
+        self.guide_faded = dict(fade)
+        if redraw:
+            self.redraw()
+
+    def clear_see_through(self, redraw: bool = True) -> None:
+        faded, self.guide_faded = self.guide_faded, {}
+        if self.diff_spec is None:  # a diff restyled the bodies itself: its end puts their finish back
+            for name in faded:
+                ais, item = self.ais.get(name), self.items.get(name)
+                if ais is None or item is None:
+                    continue
+                self._paint(ais, None, item.provenance)
+                self.context.SetTransparency(ais, float(look.finish(item.provenance).get("transparency") or 0.0),
+                                             False)
+        if redraw and faded:
             self.redraw()
 
     def _project_incoming(self, width: int, height: int, scale: float) -> None:

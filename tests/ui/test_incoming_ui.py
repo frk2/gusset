@@ -6,6 +6,7 @@ shown. The agent must give each part a ``title`` and ``use``. The files never se
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import threading
@@ -207,4 +208,81 @@ def test_a_bought_part_flies_into_the_mocks_place_it_replaces(qtbot, tmp_path, s
     assert max(marks) >= 1 and not core.target_marks  # the target was marked while it joined, then cleared
     assert min(film.scales) < 0.7 * fit_scale, (min(film.scales), fit_scale)  # the camera flew in to it
     assert _key(core.ais["pump"].LocalTransformation()) == _key(core.items["pump"].trsf())  # landed in place
+    w.close()
+
+
+SWINGARM = Path(__file__).resolve().parents[2] / "examples" / "swingarm"
+
+
+def _pivot_bushing(folder: Path) -> Path:
+    """A plain sleeve that fits the swing arm's pivot tube (19.05 mm bore): 19 mm outside, 12.7 mm bore, 40 long."""
+    from build123d import Align, Cylinder, export_step
+
+    a = (Align.CENTER, Align.CENTER, Align.MIN)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "pivot_bushing.step"
+    export_step(Cylinder(9.5, 40, align=a) - Cylinder(6.35, 40, align=a), str(path))
+    return path
+
+
+@pytest.mark.pr_ui
+def test_a_part_joins_seen_iso_to_its_face_through_what_is_in_its_way(qtbot, tmp_path, evidence_dir, monkeypatch):
+    """Asked for by Faraz on 2026-12-10: while a part joins, the parts in its way turn see-through, and the camera is
+    isometric to the face it joins. A pivot bushing slides into the middle of the swing arm's pivot tube: the tube is
+    in its way and fades, the camera looks along neither the tube's axis nor across it but at the iso angle from it,
+    and the tube's own finish comes back once the bushing is in."""
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+    project = tmp_path / "swingarm"
+    shutil.copytree(SWINGARM, project, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    w = open_window(qtbot, project, count=2)
+    w.resize(1500, 950)
+    core = w.viewer.core
+    tasks = w.controller.tasks
+    assert tasks.start("Add a pivot bushing")["id"] == "T-1"
+    step = str(_pivot_bushing(tmp_path / "steps"))
+    _call(qtbot, w, "import_step", path=step, name="pivot_bushing", part_number="6389K631", title="Pivot bushing",
+          use="a bronze sleeve the swing arm turns on")
+    _call(qtbot, w, "add_component", source="pivot_bushing", name="bushing", title="Pivot bushing",
+          use="a bronze sleeve the swing arm turns on")
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1" and w.live.hover is not None, timeout=60000)
+    qtbot.waitUntil(_idle(w), timeout=60000)
+    assert not core.guide_faded  # hovering beside the assembly: nothing in its way
+    w.statusBar().clearMessage()
+    capture_window(w, w.viewer, evidence_dir / "iso-hover.png")
+    tube = core.ais["swingarm"]
+
+    def finish():
+        m = tube.Attributes().ShadingAspect().Material().PBRMaterial()
+        return float(tube.Transparency()), round(m.Metallic(), 3), round(m.Roughness(), 3)
+
+    own = finish()
+
+    with _Film(w, evidence_dir, "iso") as film:
+        seen: list = []  # (phase, faded, the camera's direction) at each sample
+
+        def sample() -> None:
+            if w.live.step is not None and w.live.step["kind"] == "join":
+                d = core.view.Camera().Direction()
+                seen.append((dict(core.guide_faded), (-d.X(), -d.Y(), -d.Z()), core.view.Camera().Scale()))
+
+        film.timer.timeout.connect(sample)
+        _call(qtbot, w, "add_joint", type="revolute", name="pivot_bushing_in_tube", a="swingarm/datum/pivot",
+              b="bushing/frame/bore", offset=-20)
+        qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "bushing", timeout=60000)
+        qtbot.waitUntil(_idle(w), timeout=60000)
+    # the tube was in its way: it turned see-through while the bushing went in
+    faded = [f for f, _d, _s in seen if f]
+    assert faded and all(set(f) == {"swingarm"} for f in faded), seen[:3]
+    assert max(f["swingarm"] for f in faded) >= 0.7
+    # zoomed in, the camera looked at the joint face isometrically: 54.7° from the pivot's axis (X)
+    iso = math.degrees(math.acos(1 / math.sqrt(3)))
+    close = min(seen, key=lambda s: s[2])
+    assert abs(math.degrees(math.acos(abs(close[1][0]))) - iso) < 1.0, close
+    assert close[1][2] > 0  # from above
+    # in: the tube's own finish again
+    assert not core.guide_faded
+    assert finish() == own
+    assert _key(core.ais["bushing"].LocalTransformation()) == _key(core.items["bushing"].trsf())
+    capture_window(w, w.viewer, evidence_dir / "iso-after.png")
+    assert film.samples >= 30
     w.close()

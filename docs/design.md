@@ -1813,7 +1813,13 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   where it goes (1.4 s), the part hovers just off its place along the joint's axis, on the side away from the assembly
   (0.8 s), slides slowly into place (2.4 s, slow in and out), lands with an accent outline and "✓ Joined to <part>"
   (0.8 s), then the bubble goes and the view zooms out to the whole assembly (1.4 s) before the next part's turn. The
-  bubble says "→ onto <part>" (the joint's other side, by its title) while it joins. A part added while another's turn
+  bubble says "→ onto <part>" (the joint's other side, by its title) while it joins. While it joins (asked for by Faraz on
+  2026-12-10) the camera looks at the face it joins isometrically: the face's normal (the side the part comes from) 54.7°
+  from the line of sight, as a cube's face in an iso view, turned to the camera's side with the world's up up (a level
+  face keeps the camera's heading), and the view zooms out from there. The bodies in its way, where a line of sight
+  from the part (at its place or just off it) or from the joint's origin to the eye passes through them, fade to a
+  see-through grey during the zoom (80 %; every shown body when that cannot be worked out) and get their finish back as
+  the view zooms out; with reduced motion they are see-through for the 3 s its bubble shows. A part added while another's turn
   plays waits its turn, not shown. `new_part`, `place`, `add_component`, `new_mock` and `import_part_step` refuse a task
   agent's call without `title` and `use` (the `gusset:gusset-task` skill asks for both, and for one part at a time:
   add it, join it, then the next); they are kept with the task in `tasks/T-n/incoming.json`, never in the project's

@@ -1241,30 +1241,40 @@ class TaskManager:
         return task
 
     # ------------------------------------------------------------------ cards
-    def note_use(self, task_id: str | None, names: list[str], use: str) -> None:
-        """What the agent said a part it added is for (a tool's ``use``): the viewport's Incoming row labels the part
-        with it (app/incoming.py). Kept with the task (``incoming.json``), never in the project's files."""
-        use = " ".join(str(use or "").split())[:120]
-        if not use or not names or not self.is_open(task_id):
+    def note_use(self, task_id: str | None, names: list[str], use: str, title: str = "") -> None:
+        """What the agent said a part it added is called in plain English (a tool's ``title``) and does (its ``use``):
+        the viewport's guided assembly shows them in the part's bubble (app/incoming.py). Kept with the task
+        (``incoming.json``), never in the project's files."""
+        use = " ".join(str(use or "").split())[:160]
+        title = " ".join(str(title or "").split())[:60]
+        if not (use or title) or not names or not self.is_open(task_id):
             return
         with self._lock:
             uses = self.uses(task_id)
-            uses.update(dict.fromkeys(names, use))
+            uses.update(dict.fromkeys(names, {"title": title, "use": use}))
             d = self.task_dir(task_id)
             d.mkdir(parents=True, exist_ok=True)
             tmp = d / "incoming.json.tmp"
             tmp.write_text(json.dumps(uses, indent=1), encoding="utf-8")
             os.replace(tmp, d / "incoming.json")
 
-    def uses(self, task_id: str | None) -> dict[str, str]:
-        """``note_use``'s labels of a task: part, component or instance name -> what it is for."""
+    def uses(self, task_id: str | None) -> dict[str, dict[str, str]]:
+        """``note_use``'s words of a task: part, component or instance name -> {"title", "use"}."""
         if not task_id:
             return {}
         try:
             data = json.loads((self.task_dir(task_id) / "incoming.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        out = {}
+        for k, v in data.items():
+            if isinstance(v, dict):
+                out[str(k)] = {"title": str(v.get("title") or ""), "use": str(v.get("use") or "")}
+            else:  # a task from before titles: its use alone
+                out[str(k)] = {"title": "", "use": str(v)}
+        return out
 
     def note_drawn(self, task_id: str | None) -> None:
         """Keep each new part's source as it was first staged: its part card's "before" (the part as drawn)."""

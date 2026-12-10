@@ -150,14 +150,17 @@ On the card, say "rebuilt" or "STEP" with the largest deviation and how many spl
 user's **Use STEP** / **Use rebuild** click sends you `set_part_geometry(name, "step"|"rebuild")`: call it, nothing
 else.
 
-## New parts wait in Incoming
+## One part at a time: name it, join it, then the next
 
-The user watches your changes land in the viewport. A part you add (`new_part`, `place`, `add_component`,
-`new_mock`, `import_part_step`) that nothing holds yet waits in the **Incoming** row in front of the assembly,
-labelled with its name and `use`: always pass `use`, a few words on what it does in this design ("drives the lead
-screw", "supports the screw's free end"), not what it is. When your joint, constraint or allowed position places it,
-it flies from the row to its place; a part placed as you add it (`place(target=...)`) flies in from the row at once.
-The row is only drawn: nothing to do for it but `use`.
+The user watches your parts join the assembly in the viewport, one at a time, like an assembly guide: each new part
+hovers beside the assembly in a bubble with its name and what it does, then the camera zooms in where it goes and it
+slides into place slowly, and the view zooms out before the next. So:
+
+- Every call that adds a part (`new_part`, `place`, `add_component`, `new_mock`, `import_part_step`) takes `title`,
+  its plain-English name ("Lead screw end bearing", not `bearing_2`), and `use`, one short sentence on what it does in
+  this design ("holds the lead screw's free end so it spins true"), not what it is. A call without both is refused.
+- Add one part, then join it (`add_joint`, `fasten`, `place(target=...)`, a constraint, or a position the user
+  allowed) before you add the next. Never leave several new parts loose at once.
 
 ## Place components by joints, never by a position
 

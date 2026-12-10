@@ -519,7 +519,9 @@ class AppController(QObject):
         args = dict(args)
         agent = args.pop("_agent", None) or None
         agent = self.agent_alias.get(agent, agent) if agent else None  # a spare task agent: the task that took it
-        use = args.pop("use", None) if tool in USE_TOOLS else None  # what a new part is for: the Incoming row's label
+        # a new part's plain-English name and what it does: its bubble in the guided assembly (app/incoming.py)
+        use = args.pop("use", None) if tool in USE_TOOLS else None
+        title = args.pop("title", None) if tool in USE_TOOLS else None
         self.toolCalled.emit(tool)
         service = self.project_service
         if service is None:
@@ -552,13 +554,20 @@ class AppController(QObject):
                 raise ServiceError(str(exc)) from exc
             if is_mutating(tool, args):
                 tid = mine or tasks.open_id
+                missing = [k for k, v in (("title", title), ("use", use)) if not str(v or "").strip()]
+                if tool in USE_TOOLS and missing:  # decided with Faraz on 2026-12-09 (guided assembly, Q3 A)
+                    raise ServiceError(
+                        f"{tool} needs {' and '.join(f'`{k}`' for k in missing)}: `title`, the part's plain-English "
+                        "name (\"Lead screw end bearing\"), and `use`, what it does in this design (\"holds the lead "
+                        "screw's free end so it spins true\"). The user watches each part join the assembly with them. "
+                        "Call it again with both.")
                 try:
                     out = self._call_service(tool, args, service, agent=mine)
                 finally:
                     tasks.note_drawn(tid)
                 if tid:
-                    if use:
-                        tasks.note_use(tid, named_in(args, out), str(use))
+                    if use or title:
+                        tasks.note_use(tid, named_in(args, out), str(use or ""), str(title or ""))
                     self._report(self.agentChanged, tid, change_words(tool, args, out))
                 return out
         return self._call_service(tool, args, service, agent=mine)

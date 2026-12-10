@@ -6,6 +6,7 @@ Nothing here reaches McMaster."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 import tomllib
@@ -143,7 +144,8 @@ def test_session_child_command_output_and_bootstrap(tmp_path, monkeypatch):
     cfg = json.loads(seen["env"][mcmaster_session.ENV_SETTINGS])
     assert cfg["home"] == "https://www.mcmaster.com/" and set(cfg["cookies"]) >= {"bid", "volver"}
     assert data["api_version"] == "mv123456789" and json.loads(out.read_text())["cookies"][0]["name"] == "bid"
-    assert out.stat().st_mode & 0o077 == 0
+    if os.name != "nt":  # Windows has no file modes: the cache folder in the user's profile is the user's alone (ACL)
+        assert out.stat().st_mode & 0o077 == 0
     # mcmaster-cli's Session with Gusset's bootstrap: a missing session file runs the child, nothing else
     session = mcmaster_session.gusset_session_class()(session_file=tmp_path / "other" / "session.json",
                                                       min_interval=0)

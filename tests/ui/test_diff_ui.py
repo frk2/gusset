@@ -112,7 +112,7 @@ def test_diff_balloons_render_with_leaders_and_follow_the_view(qtbot, evidence_d
     w.resize(450, 360)
     ratio = w.devicePixelRatioF()
     qtbot.waitUntil(lambda: core.window.Size() == (round(450 * ratio), round(360 * ratio)))
-    # the balloons follow at the resize's frame (at the window's expose: viewer.EXPOSE_WAIT)
+    # the balloons follow at the resize's frame (at the window's expose: viewport.EXPOSE_WAIT)
     qtbot.waitUntil(lambda: core.diff_callouts.balloons[0].anchors != moved[0].anchors, timeout=3000)
     assert len(core.diff_callouts.balloons) == 3
     core.set_diff(None)

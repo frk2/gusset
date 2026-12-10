@@ -30,11 +30,7 @@ from ..assembly.frames import FrameError, edge_frame, face_frame
 from ..geometry import indexed_map
 from ..processes import data
 from ..topology import face_signature
-
-
-class BridgeError(ValueError):
-    pass
-
+from . import BridgeError  # noqa: F401 - re-exported: its users' name
 
 # ----------------------------------------------------------------------- math
 

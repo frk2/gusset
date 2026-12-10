@@ -129,7 +129,7 @@ def test_a_click_on_empty_space_clears_a_pick_without_resizing_the_viewport(qtbo
 @pytest.mark.pr_ui
 def test_a_viewport_resize_draws_the_model_once(qtbot, plate_project, fake_cli, monkeypatch):
     """A resize of the viewport, Qt's paint event after it and the window system's expose of the resized GL window
-    (10 ms later on X11, at times over 100 ms) draw one frame between them, at the expose (``viewer.EXPOSE_WAIT`` at
+    (10 ms later on X11, at times over 100 ms) draw one frame between them, at the expose (``viewport.EXPOSE_WAIT`` at
     most), not three (about 250 ms each at 1600×1000 on llvmpipe)."""
     w = open_window(qtbot, plate_project, count=1)
     qtbot.wait(300)

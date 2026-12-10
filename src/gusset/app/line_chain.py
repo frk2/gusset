@@ -33,17 +33,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from OCP.BRep import BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
-from OCP.BRepClass import BRepClass_FaceClassifier
-from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane
-from OCP.gp import gp_Pnt
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_ON
-from OCP.TopExp import TopExp
-from OCP.TopoDS import TopoDS
-
 from .. import topology
-from ..assembly.frames import FrameError, ref_frame
 from ..assembly.references import PRIMARY, end_point, primary_basis, primary_frame
 
 ON_PLANE = 1e-3  # mm: a vertex this near the plane lies on it
@@ -194,6 +184,10 @@ def _vertices(core, tool, on) -> list[tuple[list[float], dict[str, Any]]]:
 def _axes(core, on, x: int, y: int, cursor, radius: float):
     """An axis datum, reference axis or reference line drawn near (x, y) that meets the plane: (pixels, point,
     freedom, target)."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+
     from .dimension_tool import seg_distance, world_frame
     from .reference_tool import reference_target, shown_references
 
@@ -265,6 +259,11 @@ def _pierces(core, tool, on, x: int, y: int, radius: float):
 def _flat(core, tool, on, x: int, y: int, cursor, radius: float):
     """A part's flat face that cuts the plane ``on`` on a line passing near (x, y), the cursor's nearest point on it
     lying on the face: (pixels, point, target)."""
+    from OCP.BRepClass import BRepClass_FaceClassifier
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+    from OCP.TopoDS import TopoDS
+
     from .dimension_tool import outline_edges
 
     spot = [float(round(c)) for c in cursor]  # it slides in whole millimetres
@@ -324,7 +323,16 @@ def _traces(core, on, x: int, y: int, cursor, radius: float):
 
 def _part(core, tool, on, x: int, y: int, cursor) -> tuple[list[float], int, dict[str, Any]] | None:
     """The part's edge or face under (x, y), where the chain's point goes on it and its freedom there."""
-    from .dimension_tool import TOPABS, outline_edges, world_frame
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+    from OCP.BRepClass import BRepClass_FaceClassifier
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_ON
+    from OCP.TopoDS import TopoDS
+
+    from ..assembly.frames import FrameError, ref_frame
+    from .dimension_tool import outline_edges, topabs, world_frame
 
     core.ensure_selection()
     core.context.MoveTo(x, y, core.view, False)
@@ -338,7 +346,7 @@ def _part(core, tool, on, x: int, y: int, cursor) -> tuple[list[float], int, dic
         return None
     topo = "face" if sub.ShapeType() == TopAbs_FACE else "edge"
     trsf = item.trsf()
-    index, _local = topology.local_subshape(item.shape, sub, TOPABS[topo], trsf)
+    index, _local = topology.local_subshape(item.shape, sub, topabs()[topo], trsf)
     if not index:
         return None
     local = core.snapper.maps(item.shape)[topo].FindKey(index)

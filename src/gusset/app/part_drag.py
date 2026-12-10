@@ -18,8 +18,6 @@ from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
-from ..assembly import pose
-
 HINT = "release keeps it there, Esc puts it back"
 
 
@@ -56,6 +54,8 @@ class PartDrag(QObject):
 
     # ----------------------------------------------------------------- the viewport's signals
     def start(self, instance: str, grab: list[float]) -> None:
+        from ..assembly import pose
+
         w = self.w
         service = w.controller.service
         core = w.viewer.core
@@ -164,6 +164,8 @@ class PartDrag(QObject):
             self._run("move", w.controller.service.drag_move, *ray)
 
     def _apply(self, result: dict[str, Any]) -> None:
+        from ..assembly import pose
+
         self.w.viewer.set_placements({n: pose.from_list(v) for n, v in (result.get("placements") or {}).items()})
         self.point = result.get("point") or self.point
         self.moved = result.get("moved") or self.moved
@@ -191,6 +193,8 @@ class PartDrag(QObject):
         core.redraw()
 
     def _restore(self) -> None:
+        from ..assembly import pose
+
         w = self.w
         if w.assembly and w.assembly.get("ok"):
             w.viewer.set_placements(pose.repose(w.assembly, w.preview))

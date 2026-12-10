@@ -48,7 +48,7 @@ from ..agent.prompt import (
     compose_task_start,
     task_note,
 )
-from ..assembly import joins, pose
+from ..assembly import joins
 from ..assembly.holds import not_grounded_text
 from ..assembly.references import BUILTIN
 from ..assembly.suggest import suggest
@@ -61,7 +61,7 @@ from ..versions import version_spec
 from . import motion, visibility
 from .agent_panel import AgentPanel
 from .agent_session import AgentSession
-from .annotations import REFERENCE_KIND, REFERENCE_KINDS, related_keys
+from .annotation_keys import REFERENCE_KIND, REFERENCE_KINDS, related_keys
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar, pairs_text
 from .bridge_panels import SelectionBar
 from .components_panel import ComponentsPanel, DropZone, ImportDialog
@@ -76,7 +76,7 @@ from .settings import SETTING_QUICK, SETTING_READY, app_settings
 from .task_panel import TasksPanel, task_parts
 from .theme import CURRENT, ERROR, MUTE, ON_ACCENT, SETTING_DARK, Theme, qss
 from .turns import next_turn
-from .viewer import MARKS, OCCViewerWidget
+from .viewport import MARKS, OCCViewerWidget
 
 STYLE_TEMPLATE = """
 QMainWindow, QWidget { background: $window; color: $text; font-size: 13px; }
@@ -2845,6 +2845,8 @@ class MainWindow(QMainWindow):
 
     def preview_joint(self, name: str, values: dict[str, float]) -> None:
         """Pose the viewport at new joint values at once (pose math in this process)."""
+        from ..assembly import pose
+
         if not self.assembly or not self.assembly.get("ok"):
             return
         self.preview[name] = dict(values)
@@ -2865,6 +2867,8 @@ class MainWindow(QMainWindow):
 
     def reset_pose(self, name: str) -> None:
         """Reset: the joint back to its value in assembly.py."""
+        from ..assembly import pose
+
         j = self._joint(name)
         self.preview.pop(name, None)
         self.viewer.set_placements(pose.repose(self.assembly or {}, self.preview))
@@ -2872,6 +2876,8 @@ class MainWindow(QMainWindow):
             self.joints_panel.set_values(name, j["values"], settle=True)
 
     def animate_joint(self, name: str, on: bool) -> None:
+        from ..assembly import pose
+
         j = self._joint(name)
         if not on or j is None:
             if self.animator.joint and self.animator.joint["name"] == name:
@@ -2894,6 +2900,8 @@ class MainWindow(QMainWindow):
 
     def show_assembly_finding(self, finding: dict[str, Any]) -> int:
         """Highlight an assembly check's faces and components (and pose a motion collision)."""
+        from ..assembly import pose
+
         refs = list(finding.get("refs") or [])
         if finding.get("value") and finding.get("joint"):
             self.preview_joint(finding["joint"], finding["value"])

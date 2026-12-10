@@ -4,7 +4,9 @@
 # cases marked pr_ui from it. "*" means all probes, never the full UI suite.
 ALL_UI_PROBES = frozenset({"*"})
 WINDOW = "test_window.py"
-VIEWPORT = ("test_gl_contexts.py", "test_hover.py", "test_render_view_screen.py", "test_view_glide.py", WINDOW)
+# test_startup_ui.py: the window on screen before OCCT loads; any module the window imports can break it
+VIEWPORT = ("test_gl_contexts.py", "test_hover.py", "test_render_view_screen.py", "test_startup_ui.py",
+            "test_view_glide.py", WINDOW)
 AGENT = ("test_agent_panel.py",)
 ASSEMBLY = ("test_assembly_ui.py",)
 BRIDGE = ("test_bridge_ui.py",)
@@ -47,7 +49,7 @@ SOURCE_AREAS = (
                 "provenance.py", "data/__init__.py", "verify/")),
     (VIEWPORT + ANNOTATIONS, ("topology.py",)),
     (VIEWPORT + TASKS, ("service.py", "project.py", "history.py")),
-    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY + PART_DRAG, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
+    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY + PART_DRAG, ("app/viewer.py", "app/viewport.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
     (VIEWPORT + ASSEMBLY + THREADS + WELD_DIFF, ("app/cosmetics.py", "data/welds.toml")),
     (THREADS, ("threads.py",)),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
@@ -64,7 +66,7 @@ SOURCE_AREAS = (
     (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF, ("app/panels.py",)),
     (PART_DRAG, ("app/part_drag.py",)),
     (VISIBILITY, ("app/visibility.py",)),
-    (ANNOTATIONS + LINE_CHAIN + VISIBILITY, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py",
+    (ANNOTATIONS + LINE_CHAIN + VISIBILITY, ("app/annotations.py", "app/annotation_keys.py", "app/dimension_tool.py", "app/reference_tool.py",
                                 "app/constrain.py", "app/line_chain.py", "data/annotations.toml")),
     (DFM + MAKERS + PART_IMPORT + THREADS, ("processes/", "makers/")),
     (DFM + MAKERS, ("data/casting.toml", "data/jlccnc.toml", "data/machines.toml", "data/machining.toml",

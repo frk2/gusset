@@ -9,44 +9,44 @@ agent find the same face again when it is not.
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Any
 
-from OCP.BRep import BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
-from OCP.BRepGProp import BRepGProp
-from OCP.BRepLProp import BRepLProp_SLProps
-from OCP.GeomAbs import (
-    GeomAbs_BSplineCurve,
-    GeomAbs_BSplineSurface,
-    GeomAbs_Circle,
-    GeomAbs_Cone,
-    GeomAbs_Cylinder,
-    GeomAbs_Ellipse,
-    GeomAbs_Line,
-    GeomAbs_Plane,
-    GeomAbs_Sphere,
-    GeomAbs_Torus,
-)
-from OCP.GProp import GProp_GProps
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED, TopAbs_VERTEX
-from OCP.TopoDS import TopoDS
+# OCCT's bindings load inside the functions that measure shapes: the UI imports this module for ``label`` and must not
+# wait for them before its window is on screen (app/viewport.py).
 
-from .geometry import bbox, indexed_map
 
-_SURFACES = {
-    GeomAbs_Plane: "plane",
-    GeomAbs_Cylinder: "cylinder",
-    GeomAbs_Cone: "cone",
-    GeomAbs_Sphere: "sphere",
-    GeomAbs_Torus: "torus",
-    GeomAbs_BSplineSurface: "bspline",
-}
-_CURVES = {
-    GeomAbs_Line: "line",
-    GeomAbs_Circle: "circle",
-    GeomAbs_Ellipse: "ellipse",
-    GeomAbs_BSplineCurve: "bspline",
-}
+@cache
+def _kinds() -> tuple[dict, dict]:
+    """GeomAbs's surface and curve types by name."""
+    from OCP.GeomAbs import (
+        GeomAbs_BSplineCurve,
+        GeomAbs_BSplineSurface,
+        GeomAbs_Circle,
+        GeomAbs_Cone,
+        GeomAbs_Cylinder,
+        GeomAbs_Ellipse,
+        GeomAbs_Line,
+        GeomAbs_Plane,
+        GeomAbs_Sphere,
+        GeomAbs_Torus,
+    )
+
+    surfaces = {
+        GeomAbs_Plane: "plane",
+        GeomAbs_Cylinder: "cylinder",
+        GeomAbs_Cone: "cone",
+        GeomAbs_Sphere: "sphere",
+        GeomAbs_Torus: "torus",
+        GeomAbs_BSplineSurface: "bspline",
+    }
+    curves = {
+        GeomAbs_Line: "line",
+        GeomAbs_Circle: "circle",
+        GeomAbs_Ellipse: "ellipse",
+        GeomAbs_BSplineCurve: "bspline",
+    }
+    return surfaces, curves
 
 
 def _r(v: float) -> float:
@@ -58,9 +58,16 @@ def _xyz(p) -> list[float]:
 
 
 def face_signature(shape) -> dict[str, Any]:
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepGProp import BRepGProp
+    from OCP.BRepLProp import BRepLProp_SLProps
+    from OCP.GProp import GProp_GProps
+    from OCP.TopAbs import TopAbs_REVERSED
+    from OCP.TopoDS import TopoDS
+
     face = TopoDS.Face(shape)
     surf = BRepAdaptor_Surface(face)
-    kind = _SURFACES.get(surf.GetType(), "other")
+    kind = _kinds()[0].get(surf.GetType(), "other")
     props = GProp_GProps()
     BRepGProp.SurfaceProperties_s(face, props)
     sig: dict[str, Any] = {"type": kind, "area": _r(props.Mass()), "center": _xyz(props.CentreOfMass())}
@@ -82,9 +89,14 @@ def face_signature(shape) -> dict[str, Any]:
 
 
 def edge_signature(shape) -> dict[str, Any]:
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopoDS import TopoDS
+
     edge = TopoDS.Edge(shape)
     curve = BRepAdaptor_Curve(edge)
-    kind = _CURVES.get(curve.GetType(), "other")
+    kind = _kinds()[1].get(curve.GetType(), "other")
     props = GProp_GProps()
     BRepGProp.LinearProperties_s(edge, props)
     sig: dict[str, Any] = {"type": kind, "length": _r(props.Mass()), "center": _xyz(props.CentreOfMass())}
@@ -99,6 +111,9 @@ def edge_signature(shape) -> dict[str, Any]:
 
 
 def vertex_signature(shape) -> dict[str, Any]:
+    from OCP.BRep import BRep_Tool
+    from OCP.TopoDS import TopoDS
+
     return {"type": "vertex", "center": _xyz(BRep_Tool.Pnt_s(TopoDS.Vertex(shape)))}
 
 
@@ -110,6 +125,8 @@ def local_subshape(root_shape, sub_shape, shape_type, located=None):
     instances), on the location as displayed.
     """
     from OCP.TopLoc import TopLoc_Location
+
+    from .geometry import indexed_map
 
     m = indexed_map(root_shape, shape_type)
     partners = [i for i in range(1, m.Extent() + 1) if m.FindKey(i).IsPartner(sub_shape)]
@@ -138,6 +155,10 @@ def reference(
 
     ``located`` is the display transform (gp_Trsf) applied to the picked shape, if any.
     """
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
+
+    from .geometry import bbox
+
     ref: dict[str, Any] = {"component": component, "kind": kind, "topology": topology}
     if topology == "body" or sub_shape is None:
         ref.update(topology="body", id=f"{component}/body", bbox=bbox(root_shape))

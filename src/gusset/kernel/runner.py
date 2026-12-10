@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 import time
 import traceback
@@ -18,6 +19,13 @@ from .diskcache import cached_metrics, content_hash
 
 LOG_LIMIT = 8000
 REBUILD_FILE = "rebuild.py"  # a STEP component's rebuild, next to its model.step
+# A build with ``progress`` builds the sources that were quick last time first, and sends the app what it built so far
+# (``_send_progress``: half a second or so for the assembly so far) before a part or component that took SLOW_SECONDS
+# or more last time, or after PROGRESS_SECONDS of quicker builds since the start or the last snapshot: the viewport
+# shows the model while a slow part still builds.
+SLOW_SECONDS = 1.0
+PROGRESS_SECONDS = 3.0
+SECONDS_FILE = "build_seconds.json"  # each source's last build time, in the project's cache folder
 
 # The last successful build of each source, per project: (item, TopoDS shape, named frames).
 # The assembly solves against these, so rebuilding one part does not rebuild the others.
@@ -492,7 +500,7 @@ def build_assembly(project: Project, *, motion: bool = True,
 
 def _build_assembly(project: Project, *, motion: bool = True,
                     overrides: dict[str, dict[str, float]] | None = None,
-                    known_only: bool = False) -> dict[str, Any] | None:
+                    known_only: bool = False, partial: bool = False) -> dict[str, Any] | None:
     from ..assembly import ASSEMBLY_FILE
     from ..assembly.model import Assembly
     from ..assembly.solve import solve, sources_from
@@ -517,7 +525,7 @@ def _build_assembly(project: Project, *, motion: bool = True,
         parts = {p.name: p for p in project.parts}
         comps = {c.name: c for c in project.components}
         for inst in asm.instances.values():
-            if inst.source in cache:
+            if inst.source in cache or partial:  # partial: the sources built so far (_send_progress)
                 continue
             if inst.source in parts:
                 build_part(project, parts[inst.source])
@@ -529,10 +537,13 @@ def _build_assembly(project: Project, *, motion: bool = True,
         out = solve(asm, sources, motion=motion, overrides=overrides, cache_dir=project.shared_cache_dir,
                     known_only=known_only)
         out["path"] = str(path)
-        if out.get("ok"):
+        if partial:
+            out["unplaced"] = _unplaced(asm, set(cache) & known)
+        elif out.get("ok"):
             _SOLVED[project.cache_key] = asm  # what a Ctrl-drag starts from (drag_start)
             events.phase("weld beads and cosmetics")
-        out["cosmetics"] = _cosmetics(out, asm, sources, project) if out.get("ok") else []
+        # (a partial solve's are left to the whole build: their meshes take seconds in the app the first time)
+        out["cosmetics"] = _cosmetics(out, asm, sources, project) if out.get("ok") and not partial else []
     except Exception as exc:  # the file can raise anything; report it like a part error
         out["error"] = f"{ASSEMBLY_FILE}: {type(exc).__name__}: {exc}"
         out["error_kind"] = "assembly"
@@ -540,6 +551,31 @@ def _build_assembly(project: Project, *, motion: bool = True,
     out["log"] = log.getvalue()[-LOG_LIMIT:]
     out["build_seconds"] = round(time.perf_counter() - t0, 3)
     return out
+
+
+def _unplaced(asm, have: set[str]) -> list[str]:
+    """The instances a partial solve cannot place yet: joined to the grounded (or fixed) ones only through an instance
+    whose source is not built. A component no joint connects to them stays: it is placed by its own pose either way."""
+    names = set(asm.instances)
+    edges: dict[str, set[str]] = {n: set() for n in names}
+    for j in asm.joints.values():
+        a, b = getattr(j.a, "instance", None), getattr(j.b, "instance", None)
+        if a in names and b in names:
+            edges[a].add(b)
+            edges[b].add(a)
+    roots = [n for n, inst in asm.instances.items() if inst.ground or getattr(inst, "fixed", False)]
+
+    def reach(skip: set[str]) -> set[str]:
+        seen = {n for n in roots if n not in skip}
+        todo = list(seen)
+        while todo:
+            for m in edges[todo.pop()] - seen - skip:
+                seen.add(m)
+                todo.append(m)
+        return seen
+
+    missing = {n for n, inst in asm.instances.items() if inst.source not in have}
+    return sorted(reach(set()) - reach(missing) - missing)
 
 
 def _cosmetics(solved: dict[str, Any], asm, sources, project: Project) -> list[dict[str, Any]]:
@@ -569,10 +605,12 @@ def build_project(root: str, parts: list[str] | None = None, components: bool | 
                   assembly: bool = True,
                   motion: bool = True, overrides: dict[str, dict[str, float]] | None = None,
                   overlay: str | None = None, unmodified_import: bool = False,
-                  known_only: bool = False) -> dict[str, Any]:
+                  known_only: bool = False, progress: bool = False) -> dict[str, Any]:
     """Build the named parts (or all) and, optionally, all components, then solve the assembly.
     With ``overlay`` (a bridge variant's staging folder) its files stand in for the project's. With
-    ``known_only`` the solve checks only the interference pairs it already knows (``solve``)."""
+    ``known_only`` the solve checks only the interference pairs it already knows (``solve``). With ``progress``
+    the sources that were quick last time build first, and the app gets what is built so far (a ``progress``
+    event) before a slow one (``SLOW_SECONDS``)."""
     if unmodified_import and (overlay is None or not parts):
         raise ValueError("an unmodified import build needs a part and a scratch overlay")
     project = load_project(root, overlay)
@@ -584,14 +622,30 @@ def build_project(root: str, parts: list[str] | None = None, components: bool | 
     known = {p.name for p in project.parts}
     for name in sorted(wanted - known) if wanted else []:
         items.append({"name": name, "kind": "part", "ok": False, "error": f"no part named {name!r}"})
-    for part in project.parts:
-        if wanted is None or part.name in wanted:
-            items.append(build_part(project, part, unmodified_import=unmodified_import))
+    todo: list[tuple[str, Any]] = [("part", p) for p in project.parts if wanted is None or p.name in wanted]
     if components:
         only = set(components) if isinstance(components, (list, tuple, set)) else None
-        for comp in project.components:
-            if only is None or comp.name in only:
-                items.append(build_component(project, comp))
+        todo += [("component", c) for c in project.components if only is None or c.name in only]
+    last = _last_seconds(project) if progress else {}
+    if progress:  # the quick ones first (sorted is stable: the project's order among equals)
+        todo = sorted(todo, key=lambda ks: last.get(f"{ks[0]}:{ks[1].name}", 0.0))
+    built: dict[tuple[str, str], dict[str, Any]] = {}
+    shown, since, took = time.perf_counter(), 0, 0.0  # the last snapshot; sources built since; the last one's time
+    for i, (kind, src) in enumerate(todo):
+        slow = last.get(f"{kind}:{src.name}", 0.0) >= SLOW_SECONDS
+        # (a long wait that was one slow source, not known before, is over: what follows is not known to be slow)
+        steady = time.perf_counter() - shown >= PROGRESS_SECONDS and took < PROGRESS_SECONDS
+        if progress and assembly and since and (slow or steady):
+            _send_progress(project, [s.name for _, s in todo[i:]])
+            shown, since = time.perf_counter(), 0
+        t0 = time.perf_counter()
+        built[(kind, src.name)] = (build_part(project, src, unmodified_import=unmodified_import) if kind == "part"
+                                   else build_component(project, src))
+        since, took = since + 1, time.perf_counter() - t0
+    order = [("part", p.name) for p in project.parts] + [("component", c.name) for c in project.components]
+    items += [built[key] for key in order if key in built]  # the project's order, whatever order they built in
+    if progress:
+        _save_seconds(project, last, built)
     failed = [i["name"] for i in items if not i.get("ok") and not i.get("missing_model")]
     if failed:
         events.log("warn", f"{len(failed)} of {len(items)} failed to build: {', '.join(failed)}")
@@ -603,6 +657,58 @@ def build_project(root: str, parts: list[str] | None = None, components: bool | 
         "assembly": (build_assembly(project, motion=motion, overrides=overrides, known_only=known_only)
                      if assembly else None),
     }
+
+
+def _last_seconds(project: Project) -> dict[str, float]:
+    """Each source's build time last time (``"part:<name>"``, ``"component:<name>"``); {} when not known."""
+    try:
+        data = json.loads((project.shared_cache_dir / SECONDS_FILE).read_text(encoding="utf-8"))
+        return {str(k): float(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _save_seconds(project: Project, last: dict[str, float], built: dict[tuple[str, str], dict[str, Any]]) -> None:
+    keep = {f"{kind}:{p.name}" for kind, group in (("part", project.parts), ("component", project.components))
+            for p in group}
+    out = {k: v for k, v in last.items() if k in keep}
+    out.update({f"{kind}:{name}": round(float(item.get("seconds") or 0.0), 3) for (kind, name), item in built.items()})
+    path = project.shared_cache_dir / SECONDS_FILE
+    try:  # only a hint for the next build's order: a failed write costs nothing
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(out, sort_keys=True), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def _send_progress(project: Project, waiting: list[str]) -> None:
+    """What is built so far, for the app's viewport while ``waiting`` still build: each source's latest build (this
+    build's, else an earlier one this worker still holds), and the assembly solved with them (no motion, only the
+    interference pairs already known, no weld beads). A component whose place depends on a source not built at all has no placement
+    in it (``_unplaced``), so it does not show at a wrong place first."""
+    if not events.attached():
+        return
+    cache = _BUILT.get(project.cache_key, {})
+    order = [p.name for p in project.parts] + [c.name for c in project.components]
+    items = [cache[name][0] for name in order if name in cache]
+    with events.step("assembly so far"):
+        asm = _build_assembly(project, motion=False, known_only=True, partial=True)
+    if asm is not None and asm.get("ok"):
+        unplaced = set(asm.get("unplaced") or ())
+        for inst in asm.get("instances", []):
+            if inst["name"] in unplaced:
+                inst["placement"] = None
+        # a source with no placed instance is left out (else the viewport would show it loose, at the origin)
+        placed = {i["source"] for i in asm.get("instances", []) if i.get("placement")}
+        used = {i["source"] for i in asm.get("instances", [])}
+        items = [i for i in items if i["name"] in placed or i["name"] not in used]
+        if not placed:
+            return  # (its grounded component is still to build): nothing worth showing yet
+    events.progress({"project": {"name": project.name, "root": str(project.root), "units": project.units},
+                     "parts": [p.name for p in project.parts], "components": [c.name for c in project.components],
+                     "items": items, "assembly": asm, "waiting": waiting})
 
 
 def drag_start(root: str, instance: str, grab: list[float]) -> dict[str, Any]:

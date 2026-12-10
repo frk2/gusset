@@ -336,6 +336,7 @@ class MainWindow(QMainWindow):
         self.flat_view: set[str] = set()
         self.last_highlight: dict[str, Any] | None = None
         self._first_load = True
+        self._partial_shown = False  # the viewport shows a build so far (_show_partial); the rest still builds
         self.assembly: dict[str, Any] | None = None
         self.preview: dict[str, dict[str, float]] = {}  # joint values shown but not yet in assembly.py
         self.loose: set[str] = set()  # parts and components not instanced in the assembly
@@ -2105,6 +2106,7 @@ class MainWindow(QMainWindow):
     def open_project(self, root: str | Path) -> None:
         root = Path(root)
         self._first_load = True
+        self._partial_shown = False
         self.controller.open_project(root)
         app_settings().setValue("last_project", str(root.resolve()))
 
@@ -2436,7 +2438,37 @@ class MainWindow(QMainWindow):
         """The components with freedom left (the kernel's ``annotations["moving"]``): their geometry moves."""
         return ((self.assembly or {}).get("annotations") or {}).get("moving")
 
+    def _show_partial(self, event: dict[str, Any]) -> None:
+        """A build's results so far, while a slow part or component still builds (``ProjectService.regen``'s
+        ``progress``): only the viewport shows them. The tree, checks and BOM wait for the whole build."""
+        asm = event.get("assembly") if (event.get("assembly") or {}).get("ok") else None
+        self.loose = set(loose_names(event["items"], asm))
+        self.loose_shown &= self.loose
+        old = {i.name for i in self.scene_items}
+        self.scene_items = event["scene"]
+        placed = [i["name"] for i in (asm or {}).get("instances", []) if i.get("placement")]
+        if self._first_load and not self._partial_shown:
+            self._display(fit=placed or True, assembly=asm)  # the first look: framed at once, as a whole build is
+        else:
+            self._display(assembly=asm)
+            if self._first_load and {i.name for i in self.scene_items} - old:
+                if placed:  # more of it: the camera glides out to take it in
+                    self.viewer.fit_to(placed)
+                else:
+                    self.viewer.fit()
+        self._partial_shown = True
+        waiting = (event.get("partial") or {}).get("waiting") or []
+        total = (event.get("partial") or {}).get("total") or 0
+        done = max(0, total - len(waiting))
+        more = f" and {len(waiting) - 1} more" if len(waiting) > 1 else ""
+        self.statusBar().showMessage(f"Built {done} of {total} so far · building {waiting[0]}{more}…" if waiting
+                                     else f"Built {done} of {total} so far…", 60000)
+
     def _on_results(self, event: dict[str, Any]) -> None:
+        if event.get("partial"):
+            self._show_partial(event)
+            return
+        partial, self._partial_shown = self._partial_shown, False
         old = set(self.items)
         self.items = {i["name"]: i for i in event["items"]}
         self.makers_panel.set_items(self.items)
@@ -2469,11 +2501,16 @@ class MainWindow(QMainWindow):
         fit: bool | list[str] = first or bool(new - old)
         if first and self.assembly and self.assembly.get("ok"):
             fit = [i["name"] for i in self.assembly["instances"]]  # the assembly, not loose parts
-        glide = fit is True and self.live.live_build  # a task agent's new part: the camera glides to take it in
+        # a task agent's new part, or the rest of a first build whose start is shown already: the camera glides
+        glide = bool(fit) and ((fit is True and self.live.live_build) or (first and partial))
+        if first and partial and not new - old:
+            glide = fit = False  # nothing new since the build so far: the camera stays where the user put it
         self._display(fit=False if glide else fit)
         flying = self.live.land()
-        if glide:
+        if glide and fit is True:
             self.viewer.fit()
+        elif glide:
+            self.viewer.fit_to(fit)
         if not first:
             self._glide_moved(before, self.assembly, skip=flying)
         self._first_load = False
@@ -3529,13 +3566,15 @@ class MainWindow(QMainWindow):
             self.controller.run_async(service.redo, busy="Redoing…")
 
     # ----------------------------------------------------------- DFM / views
-    def _display(self, fit: bool | list[str] = False) -> None:
-        """Show the build in the viewport in one pass (``fit``: everything, or the named items)."""
+    def _display(self, fit: bool | list[str] = False, assembly: dict[str, Any] | None = None) -> None:
+        """Show the build in the viewport in one pass (``fit``: everything, or the named items). ``assembly``: a
+        build so far's (``_show_partial``), else the window's."""
         hidden = self.loose - self.loose_shown - set(self.live.waiting)
         mine = self.hidden if self.diff is None else set()  # a diff shows every part a task touched
         items = [flat_variant(i, self.items[i.source]) if i.source in self.flat_view else i for i in self.scene_items
                  if not (i.placement is None and i.name in hidden) and not visibility.part_hidden(mine, i.name)]
-        asm = self.assembly if (self.assembly or {}).get("ok") else {}
+        assembly = self.assembly if assembly is None else assembly
+        asm = assembly if (assembly or {}).get("ok") else {}
         self.viewer.set_scene(items, joints=asm.get("joints", []), cosmetics=asm.get("cosmetics", []),
                               annotations=asm.get("annotations"), fit=fit)
         self.last_highlight = None

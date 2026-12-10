@@ -1,0 +1,5 @@
+#!/bin/sh
+# Deploy contract (see the emptyos-deploy skill): write Gusset's website as an EmptyOS Thing package into the fresh
+# absolute directory "$1". After a merge into main, emptyos-deploy runs it and publishes the package.
+set -eu
+exec python3 "$(dirname "$0")/scripts/website.py" package "$@"

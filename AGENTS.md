@@ -116,6 +116,7 @@ scripts/stock_snapshot.py refreshes the test snapshots in tests/fixtures/stock/ 
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
 scripts/pr_checks.py runs a PR's checks in development mode (lint, focused UI probes, the branch's tests)
 scripts/platform_backlog.py prints the Windows and macOS testing to do (docs/platform-test-backlog/, one file per PR)
+scripts/website.py packages website/ as an EmptyOS static Thing (what ./emptyos-package runs)
   skills.py         the user's own agent skills (<config>/skills, user:<name>, every project): validated, never a
                     built-in's name (Gusset's skills take precedence), staged in a task and saved on Approve, the
                     one --plugin-dir with Gusset's plugin and the user's (agent_plugin_dir); Settings → Skills is
@@ -190,6 +191,8 @@ scripts/platform_backlog.py prints the Windows and macOS testing to do (docs/pla
   verify/run.py     gusset-verify
 packaging/          PyInstaller spec and build (build.py), entry point, bundle check, licenses, icons,
                     linux/ (.deb, AppImage, AppArmor profile), windows/ (Inno Setup, signing)
+website/            Gusset's website (index.html, site.css, the Thing's icon.svg); its images are docs/images/
+emptyos-package     writes the website's EmptyOS Thing package into a fresh directory (emptyos-deploy runs it on main)
 examples/demo_bracket/   one part per process, all DFM clean, + two bd_warehouse components, as an assembly
 examples/dfm_violations/ every DFM rule fires at least once
 examples/joints_zoo/     all five joint types
@@ -305,6 +308,13 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   dependency with data files or native libraries may need `packaging/gusset.spec`.
 - The installers never ship McMaster CAD or data or a vendor stock snapshot (`packaging/check_bundle.py`), and
   every bundled package is listed in `docs/licenses.md` (a unit test checks it).
+- The README and the website (`website/index.html`) share the big picture and the message: the tagline, the
+  overview, the workflow steps in the same order with the same screenshots, the makers with their logos and the
+  trademark note, quick start, examples and license. A PR that changes one changes the other; the design may differ.
+  The site serves the README's own images (`images/` is `docs/images/`, copied at package time, never committed
+  twice) and keeps EmptyOS's page rules (the badge, the manifest links, nothing from a third party, 360 px wide with
+  no sideways scroll). `tests/unit/test_website.py` checks what it can. Preview: `./emptyos-package /tmp/gusset-site`
+  then `python3 -m http.server -d /tmp/gusset-site/public`. A merge into main deploys it (emptyos-deploy).
 - Version: `src/gusset/__init__.py` only; add a `CHANGELOG.md` entry with each release.
 - Colours come from `app/theme.py` (its constants such as `ACCENT` and `MUTE`, or `$token` placeholders
   filled by `qss()`), never as literals in widget code; `tests/unit/test_theme.py` checks it. Fade only widgets without a

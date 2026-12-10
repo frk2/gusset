@@ -177,6 +177,7 @@ scripts/platform_backlog.py prints the Windows and macOS testing to do (docs/pla
                     task card; the one-line message box), agent sessions (one per agent), controller,
                     the Status tab (status_panel.py: the activity log, what runs now, unseen errors on its tab),
                     the busy gears in the viewport's corner while the kernel or an agent works (busy_gear.py),
+                    a task agent's changes as they land and the Incoming row its new parts wait in (incoming.py),
                     theme (theme.py: Ubuntu orange on Linux, classic blue elsewhere, each dark by default or light) and transitions (motion.py), Gusset's own settings (settings.py: `GUSSET_SETTINGS`, a scratch file in tests)
   render.py         offscreen render CLI
   validate.py       provenance validation CLI

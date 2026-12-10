@@ -150,6 +150,15 @@ On the card, say "rebuilt" or "STEP" with the largest deviation and how many spl
 user's **Use STEP** / **Use rebuild** click sends you `set_part_geometry(name, "step"|"rebuild")`: call it, nothing
 else.
 
+## New parts wait in Incoming
+
+The user watches your changes land in the viewport. A part you add (`new_part`, `place`, `add_component`,
+`new_mock`, `import_part_step`) that nothing holds yet waits in the **Incoming** row in front of the assembly,
+labelled with its name and `use`: always pass `use`, a few words on what it does in this design ("drives the lead
+screw", "supports the screw's free end"), not what it is. When your joint, constraint or allowed position places it,
+it flies from the row to its place; a part placed as you add it (`place(target=...)`) flies in from the row at once.
+The row is only drawn: nothing to do for it but `use`.
+
 ## Place components by joints, never by a position
 
 Every component but the grounded one is placed by a joint: a face, frame or edge of what holds it (`add_joint`,

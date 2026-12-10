@@ -1241,6 +1241,31 @@ class TaskManager:
         return task
 
     # ------------------------------------------------------------------ cards
+    def note_use(self, task_id: str | None, names: list[str], use: str) -> None:
+        """What the agent said a part it added is for (a tool's ``use``): the viewport's Incoming row labels the part
+        with it (app/incoming.py). Kept with the task (``incoming.json``), never in the project's files."""
+        use = " ".join(str(use or "").split())[:120]
+        if not use or not names or not self.is_open(task_id):
+            return
+        with self._lock:
+            uses = self.uses(task_id)
+            uses.update(dict.fromkeys(names, use))
+            d = self.task_dir(task_id)
+            d.mkdir(parents=True, exist_ok=True)
+            tmp = d / "incoming.json.tmp"
+            tmp.write_text(json.dumps(uses, indent=1), encoding="utf-8")
+            os.replace(tmp, d / "incoming.json")
+
+    def uses(self, task_id: str | None) -> dict[str, str]:
+        """``note_use``'s labels of a task: part, component or instance name -> what it is for."""
+        if not task_id:
+            return {}
+        try:
+            data = json.loads((self.task_dir(task_id) / "incoming.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
     def note_drawn(self, task_id: str | None) -> None:
         """Keep each new part's source as it was first staged: its part card's "before" (the part as drawn)."""
         if not self.is_open(task_id):

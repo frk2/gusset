@@ -348,6 +348,9 @@ class MainWindow(QMainWindow):
         self.last_bridge: dict[str, Any] | None = None
         self.controller.preview_overrides = self.preview
         self.animator = Animator(self._animate_step)
+        from .incoming import LiveChanges
+
+        self.live = LiveChanges(self)  # an agent's changes as they land, and the Incoming row (app/incoming.py)
 
         # viewport + view bar
         self.viewer = OCCViewerWidget()
@@ -485,6 +488,8 @@ class MainWindow(QMainWindow):
         c.selectionChanged.connect(self.agent.set_chips)
         c.selectionChanged.connect(self._on_selection_changed)
         c.toolCalled.connect(lambda tool: self.statusBar().showMessage(f"agent: {tool}", 4000))
+        c.agentChanged.connect(self.live.agent_changed)
+        c.previewChanged.connect(lambda _on: self.live.refresh_ticker())
         self.viewer.selectionChanged.connect(c.set_selection)
         self.viewer.sceneClicked.connect(self._on_scene_clicked)
         self.viewer.ready.connect(self._on_viewer_ready)
@@ -2365,7 +2370,8 @@ class MainWindow(QMainWindow):
         self._update_shortcuts()
         QTimer.singleShot(0, self._prewarm_agents)  # once the CLI is known to be signed in (else at its status)
 
-    def _glide_moved(self, before: dict[str, Any] | None, after: dict[str, Any] | None) -> None:
+    def _glide_moved(self, before: dict[str, Any] | None, after: dict[str, Any] | None,
+                     skip: set[str] = frozenset()) -> None:
         """Components its dimensions and constraints moved in this solve (``layout.py``) glide from where they were
         to where the solver put them, and the status bar says how far (decided with Faraz on 2026-12-08, Scratchpad
         mockup "Constraints move components", Q3 A)."""
@@ -2381,8 +2387,10 @@ class MainWindow(QMainWindow):
         words = []
         for inst in after.get("instances") or []:
             prev = old.get(inst["name"])
-            if prev is None or not inst.get("placement") or prev.get("moved") == inst.get("moved"):
-                continue  # not one its constraints moved (an edit of assembly.py moves it without a glide)
+            if prev is None or not inst.get("placement") or prev.get("moved") == inst.get("moved") \
+                    or inst["name"] in skip:
+                continue  # not one its constraints moved (an edit of assembly.py moves it without a glide), or one
+                # that flies from the Incoming row (app/incoming.py)
             a, b = pose.from_list(prev["placement"]), pose.from_list(inst["placement"])
             way = self._how_far(a, b)
             if way["mm"] < 1e-4 and way["deg"] < 1e-4:
@@ -2451,18 +2459,20 @@ class MainWindow(QMainWindow):
         self.preview.clear()
         self.assembly_panel.set_assembly(self.assembly)
         self.joints_panel.set_assembly(self.assembly)
-        hidden = self.loose - self.loose_shown
+        first = self._first_load
+        self.live.prepare(event, first)  # what waits in the Incoming row (shown, loose parts too)
+        hidden = self.loose - self.loose_shown - set(self.live.waiting)
         new = (set(self.items) | {i.name for i in event["scene"]}) - hidden
         old |= {i.name for i in self.scene_items}
         self.scene_items = event["scene"]
         self.flat_view &= {n for n, i in self.items.items() if i.get("flat")}
-        first = self._first_load
         fit: bool | list[str] = first or bool(new - old)
         if first and self.assembly and self.assembly.get("ok"):
             fit = [i["name"] for i in self.assembly["instances"]]  # the assembly, not loose parts
         self._display(fit=fit)
+        flying = self.live.land()
         if not first:
-            self._glide_moved(before, self.assembly)
+            self._glide_moved(before, self.assembly, skip=flying)
         self._first_load = False
         self._update_checks_tab()
         scratch = self.scratch
@@ -3518,7 +3528,7 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------- DFM / views
     def _display(self, fit: bool | list[str] = False) -> None:
         """Show the build in the viewport in one pass (``fit``: everything, or the named items)."""
-        hidden = self.loose - self.loose_shown
+        hidden = self.loose - self.loose_shown - set(self.live.waiting)
         mine = self.hidden if self.diff is None else set()  # a diff shows every part a task touched
         items = [flat_variant(i, self.items[i.source]) if i.source in self.flat_view else i for i in self.scene_items
                  if not (i.placement is None and i.name in hidden) and not visibility.part_hidden(mine, i.name)]

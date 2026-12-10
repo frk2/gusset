@@ -10,7 +10,7 @@ spec.loader.exec_module(pr_checks)
 
 LINT = ("lint", ["uv", "run", "ruff", "check", "."])
 OUT = "--out=.gusset-verify/pr-checks"
-VIEWPORT = ("test_gl_contexts.py,test_hover.py,test_render_view_screen.py,test_view_glide.py,test_window.py")
+VIEWPORT = ("test_gl_contexts.py,test_hover.py,test_render_view_screen.py,test_startup_ui.py,test_view_glide.py,test_window.py")
 
 
 def ui(modules: str) -> tuple[str, list[str]]:

@@ -101,6 +101,39 @@ def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_
 
 
 @pytest.mark.pr_ui
+def test_building_the_window_puts_no_other_window_on_screen(tmp_path):
+    """Only the main window goes on the desktop while it is built and shown. A widget made visible before it has a
+    parent (a stacked layout's page, ``setVisible`` on a parentless button) is mapped as a window of its own for a
+    moment, and GNOME's dock then left Gusset's running icon out (found 2026-12-10)."""
+    result = _run("""
+        from PySide6.QtCore import QEvent, QObject
+        from PySide6.QtWidgets import QApplication, QWidget
+        from gusset.qtenv import prepare_qt_platform, set_app_identity
+
+        prepare_qt_platform()
+        set_app_identity()
+        app = QApplication(sys.argv[:1])
+
+        class Shown(QObject):
+            def eventFilter(self, obj, event):
+                if event.type() == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow():
+                    print(type(obj).__name__, obj.objectName() or "-", flush=True)
+                return False
+
+        shown = Shown()
+        app.installEventFilter(shown)
+        from gusset.app.window import MainWindow
+
+        w = MainWindow()
+        w.show()
+        app.processEvents()
+        w.close()
+    """, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split("\n")[:-1] == ["MainWindow -"], result.stdout
+
+
+@pytest.mark.pr_ui
 def test_the_viewports_view_names_are_the_viewers():
     assert viewport.VIEW_NAMES == tuple(viewer.VIEWS)
     assert viewer.OCCViewerWidget is viewport.OCCViewerWidget  # its old home still names it

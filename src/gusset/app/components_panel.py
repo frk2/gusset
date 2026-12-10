@@ -955,7 +955,7 @@ class CatalogGroup(QWidget):
         self.status.setWordWrap(True)
         self.status.setStyleSheet(f"color:{MUTE}; font-size:11px")
         top.addWidget(self.status, 1)
-        self.search_button = QPushButton("Search")
+        self.search_button = QPushButton("Search", self)  # parented before setVisible: never a window of its own
         self.search_button.setObjectName(f"catalogSearch_{cat.id}")
         self.search_button.setToolTip(f"Search {cat.name}'s own catalog" if cat.kind == "vendor" else
                                       f"Search {cat.name} with a search agent in a background browser (your Claude "
@@ -990,7 +990,7 @@ class CatalogGroup(QWidget):
         self.results_box.setSpacing(0)
         lay.addLayout(self.results_box)
         self.rows: list[HitRow] = []
-        self.fetch_row = QWidget()  # a vendor catalog: Get STEP by part number
+        self.fetch_row = QWidget(self)  # a vendor catalog: Get STEP by part number (parented before setVisible)
         fetch = QHBoxLayout(self.fetch_row)
         fetch.setContentsMargins(0, 4, 0, 0)
         self.part_number = QLineEdit()

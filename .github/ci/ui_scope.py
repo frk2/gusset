@@ -38,6 +38,7 @@ SKILLS = ("test_skills_ui.py",)
 BOM = ("test_bom_ui.py",)  # the BOM tab beside Components
 INCOMING = ("test_incoming_ui.py",)  # an agent's changes as they land, the Incoming row and its flights
 MODIFIED = ("test_modified_bought_ui.py",)  # a bought part machined to fit: tree badges, panel, Modify…, its card
+TREE_FOCUS = ("test_tree_focus_ui.py",)  # a double-click on a model tree row: fly to it, the rest see-through
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -51,7 +52,7 @@ SOURCE_AREAS = (
                 "provenance.py", "data/__init__.py", "verify/")),
     (VIEWPORT + ANNOTATIONS, ("topology.py",)),
     (VIEWPORT + TASKS, ("service.py", "project.py", "history.py")),
-    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY + PART_DRAG + INCOMING, ("app/viewer.py", "app/viewport.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
+    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY + PART_DRAG + INCOMING + TREE_FOCUS, ("app/viewer.py", "app/viewport.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
     (VIEWPORT + ASSEMBLY + THREADS + WELD_DIFF, ("app/cosmetics.py", "data/welds.toml")),
     (THREADS, ("threads.py",)),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
@@ -66,7 +67,8 @@ SOURCE_AREAS = (
     (CATALOG + THREADS + TREE_DOF, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
-    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF + MODIFIED, ("app/panels.py",)),
+    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF + MODIFIED + TREE_FOCUS,
+     ("app/panels.py",)),
     (MODIFIED, ("modify.py", "app/modify_dialog.py", "processes/modified.py")),
     (PART_DRAG, ("app/part_drag.py",)),
     (VISIBILITY, ("app/visibility.py",)),

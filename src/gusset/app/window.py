@@ -221,6 +221,7 @@ SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld be
 SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (dimensions, constraints)
 # the selection row with nothing selected (the row keeps its height: the viewport under it never resizes with a pick)
 SELECTION_HINT = "Click a part to select it  ·  Ctrl+click adds or removes  ·  drag turns the view, Shift+drag pans"
+ROW_FOCUS = "row:"  # the Show me key of a model tree row's double-click focus (``focus_row``): "row:" + its name
 SETTING_REFERENCES = "view/references"  # the view bar's Reference toggle (datums, reference geometry, primary planes)
 # and its ▾ menu's items, each "view/references/<kind>" (annotations.REFERENCE_KINDS), with their icons
 REFERENCE_ICONS = {"primary": "primary", "planes": "plane", "axes": "axis", "points": "points", "datums": "datums"}
@@ -497,6 +498,8 @@ class MainWindow(QMainWindow):
         self.tree.itemActivated_.connect(self._on_tree_activated)
         self.tree.instanceActivated.connect(self._on_instance_activated)
         self.tree.jointActivated.connect(self._on_joint_activated)
+        self.tree.rowFocused.connect(self.focus_row)
+        self.tree.pressed.connect(self.end_row_focus)
         self.process_panel.findingActivated.connect(self.show_finding)
         self.process_panel.makerChangeRequested.connect(self.show_makers)
         self.makers_panel.agent_ready = self.shortcut_ready
@@ -2661,6 +2664,7 @@ class MainWindow(QMainWindow):
         self.viewer.select_body(name)
 
     def _on_scene_clicked(self) -> None:
+        self.end_row_focus()  # a click anywhere in the viewport: the parts' own look again
         if not self.viewer.selection():  # empty space: the tree's row goes too (a pick selects its own row)
             self.tree.clear_pick()
             if self.showing_me is not None and self.showing_me.get("key") is None:
@@ -2801,6 +2805,55 @@ class MainWindow(QMainWindow):
         return self.show_me(name, names=names, notes=notes, glide=glide, text=what, keep_selection=keep_selection)
 
     # --------------------------------------------------------------- assembly
+    def focus_row(self, kind: str, name: str) -> bool:
+        """A double-click on a row of the model tree: glide to what it is (a part, an instance, a joint's two
+        components, a datum, reference, dimension or constraint), the rest of the model a little see-through
+        (``TREE_FOCUS_FADE``) and the row's selection kept. The next click in the viewport or the tree, or Esc, puts
+        the parts' look back (``end_row_focus``); the camera stays."""
+        from .viewer import TREE_FOCUS_FADE
+
+        frame = None
+        if kind == "joint":
+            j = self._joint(name)
+            names = [j[s]["instance"] for s in ("a", "b") if j and (j.get(s) or {}).get("instance")]
+        elif kind == "annotation":
+            names = self._mark_parts(name)
+            core = self.viewer.ensure_core()
+            frame = core.mark_box(name)
+            if frame is not None:  # a point datum is a point: frame it with some of what it is on around it
+                around = core.focus_box(names)
+                least = 20.0 if around is None else max(20.0, 0.15 * around.SquareExtent() ** 0.5)
+                frame.Enlarge(max(0.0, least - frame.SquareExtent() ** 0.5) / 2.0)
+        else:
+            names = [name]
+        if not names and frame is None:
+            return False
+        label = name.split(":", 1)[1] if kind == "annotation" else name
+        return self.show_me(label, names=names, key=ROW_FOCUS + name, fade=TREE_FOCUS_FADE, keep_selection=True,
+                            frame=frame)
+
+    def end_row_focus(self) -> bool:
+        """End a model tree row's double-click focus (``focus_row``), if one is on: the parts' own look again."""
+        if not str((self.showing_me or {}).get("key") or "").startswith(ROW_FOCUS):
+            return False
+        return self.end_show_me()
+
+    def _mark_parts(self, key: str) -> list[str]:
+        """The instances a datum, reference, dimension or constraint is on (its key): they stay as they are while
+        the rest of the model turns see-through."""
+        ann = (self.assembly or {}).get("annotations") or {}
+        kind, _, name = key.partition(":")
+        if kind == "datum":
+            return [name.partition("/")[0]]
+        if kind == "reference":
+            found = next((r for r in ann.get("references") or [] if r.get("name") == name.partition("/")[0]), None)
+            on = (found or {}).get("on")
+            return [on["instance"]] if isinstance(on, dict) and on.get("instance") else []
+        if kind in ("dimension", "constraint"):
+            found = next((x for x in ann.get(kind + "s") or [] if x.get("name") == name), None)
+            return sorted({t["instance"] for t in (found or {}).get("targets") or [] if t.get("instance")})
+        return []
+
     def _joint(self, name: str) -> dict[str, Any] | None:
         return next((j for j in (self.assembly or {}).get("joints", []) if j["name"] == name), None)
 
@@ -4892,23 +4945,26 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------- Show me
     def show_me(self, label: str, names=(), refs=(), notes=(), dimensions=(), point=None, size=None,
                 direction=None, key: str | None = None, text: str = "", color: str | None = None,
-                glide: bool = True, keep_selection: bool = False) -> bool:
+                glide: bool = True, keep_selection: bool = False, fade: float | None = None, frame=None) -> bool:
         """Show me (``app/showme.py``), the same from every pill: glide the camera to what it names, the other parts
-        see-through, its faces and edges on top (``color``: a finding's severity, else the Show me blue), its notes
-        and measured dimensions on the geometry. Esc, or the next Show me, puts the view back."""
+        see-through (``fade``: how much; Show me's own by default), its faces and edges on top (``color``: a finding's
+        severity, else the Show me blue), its notes and measured dimensions on the geometry. ``frame``: a box to
+        glide to instead of what it names. Esc, or the next Show me, puts the view back."""
+        from .viewer import SHOW_ME_FADE
+
         core = self.viewer.ensure_core()
         if not keep_selection:  # (a selected joint's Show me keeps the joint selected, for the agent)
             self.viewer.clear_selection()  # the selection colour would hide what it points at
         result = core.show_me(list(names), list(refs), list(notes), list(dimensions), point, size, redraw=False,
-                              color=color)
-        box = result["box"]
+                              color=color, fade=SHOW_ME_FADE if fade is None else fade)
+        box = frame if frame is not None else result["box"]
         if box is None:
             core.clear_show_me()
             self.statusBar().showMessage(f"{label}: not in the model shown", 6000)
             return False
         self.showing_me = {"key": key, "label": label, "redo": lambda: self.show_me(
             label, names, refs, notes, dimensions, point, size, None, key, text, color, glide=False,
-            keep_selection=keep_selection)}
+            keep_selection=keep_selection, fade=fade)}
         if glide:
             self.viewer.glide(lambda c: c.focus(box, direction, redraw=False))
         else:

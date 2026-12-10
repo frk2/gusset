@@ -169,7 +169,7 @@ class GitEventTest(unittest.TestCase):
             VERIFY_RUNNERS, "test_annotations_ui.py,test_constrain_any_two_ui.py,test_constrain_pair_ui.py,test_constraints_move_ui.py,test_diff_focus_ui.py,test_diff_hide_ui.py,test_diff_ui.py,"
             "test_dimension_tool_ui.py,test_empty_project_references.py,test_gl_contexts.py,test_hover.py,"
             "test_incoming_ui.py,test_part_drag_ui.py,test_reference_tool_ui.py,test_related_ui.py,test_render_view_screen.py,test_startup_ui.py,test_symmetric_ui.py,"
-            "test_threads_ui.py,"
+            "test_threads_ui.py,test_tree_focus_ui.py,"
             "test_view_glide.py,test_visibility_ui.py,test_window.py"))
         self.assertEqual(self.push(), ALL)
         self.assertEqual(self.select("push", {"ref": "refs/tags/v0.6.0"}), ALL)

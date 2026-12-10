@@ -97,6 +97,7 @@ DIFF_MODES = ("overlay", "side", "before", "after")
 DIFF_CONTEXT = (0.20, 0.20, 0.20)  # a dark grey: what it is in front of shows through it
 CONTEXT_FINISH = {"color": DIFF_CONTEXT, "metallic": 0.0, "roughness": 0.9}  # the parts around a diff
 SHOW_ME_FADE = 0.86  # how see-through Show me leaves the parts it is not about  # the rest of the assembly around a part diff
+TREE_FOCUS_FADE = 0.6  # a double-click on a model tree row: the rest of the model a little see-through
 FOCUS_AROUND = 0.5  # one change of a diff shown alone: how see-through the parts around it are (never hidden)
 DIFF_GAP = 0.25  # side by side: the gap between before and after, as a share of the part's width
 GLYPH_COLORS = {
@@ -2344,12 +2345,12 @@ class ViewerCore:
 
     def show_me(self, names: list[str] = (), refs: list[dict[str, Any]] = (), notes: list[dict[str, Any]] = (),
                 dimensions: list[dict[str, Any]] = (), point=None, size: float | None = None,
-                redraw: bool = True, color: str | None = None) -> dict[str, Any]:
+                redraw: bool = True, color: str | None = None, fade: float = SHOW_ME_FADE) -> dict[str, Any]:
         """Show me: everything but ``names`` (instances, or parts: all their instances) and what ``refs``, ``notes``
-        and ``dimensions`` name turns see-through, keeping its own look (a whole part is never tinted); the faces and
-        edges in ``refs`` are drawn over everything in the Show me blue; each note ``{text, at}`` is a balloon with a
-        leader to its point, and each dimension (``showme_geometry.measure``) is measured on the shown geometry and
-        drawn. Returns ``box`` (what to frame: None when none of it is shown), ``measured`` and ``missing`` (what
+        and ``dimensions`` name turns see-through (``fade``), keeping its own look (a whole part is never tinted); the
+        faces and edges in ``refs`` are drawn over everything in the Show me blue; each note ``{text, at}`` is a balloon
+        with a leader to its point, and each dimension (``showme_geometry.measure``) is measured on the shown geometry
+        and drawn. Returns ``box`` (what to frame: None when none of it is shown), ``measured`` and ``missing`` (what
         could not be found). ``clear_show_me`` puts the look back."""
         from OCP.gp import gp_Pnt
 
@@ -2382,7 +2383,7 @@ class ViewerCore:
                 continue
             was = float(ais.Transparency())
             faded.append((ais, was))
-            self.context.SetTransparency(ais, max(was, SHOW_ME_FADE), False)
+            self.context.SetTransparency(ais, max(was, fade), False)
         self.diff_callouts.clear()  # a diff's numbered bubbles make way for the Show me's own words
         color = _hex_color(color or CURRENT.show)
         for ref in refs:
@@ -2483,6 +2484,24 @@ class ViewerCore:
             half = float(size or 20.0) / 2.0
             x, y, z = (float(v) for v in point)
             box.Update(x - half, y - half, z - half, x + half, y + half, z + half)
+        return None if box.IsVoid() else box
+
+    def mark_box(self, key: str):
+        """The box around a datum, reference, dimension or constraint as drawn now (its lines and its tag; ``key`` as
+        the model tree keys it). None when it is not drawn (hidden, or its kind switched off)."""
+        from OCP.Bnd import Bnd_Box
+        from OCP.gp import gp_Pnt
+
+        box = Bnd_Box()
+        drawn = self.annotations
+        for k, segments in drawn.segments.items():
+            if k == key or k.startswith(key + "/"):  # a line's ends are keyed under the line
+                for a, b in segments:
+                    box.Add(gp_Pnt(*a))
+                    box.Add(gp_Pnt(*b))
+        for tag in drawn.tags:
+            if tag.get("key") == key and tag.get("at") is not None:
+                box.Add(gp_Pnt(*tag["at"]))
         return None if box.IsVoid() else box
 
     def focus(self, box, direction: str | list[float] | None = None, redraw: bool = True) -> None:

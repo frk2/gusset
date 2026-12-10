@@ -49,35 +49,49 @@ def _key(trsf):
 
 
 class _Film:
-    """Window captures every ``every`` ms while the guide plays (the evidence's recording)."""
+    """What the guide shows while it plays: the bubble at each change and the camera's scale at each frame it draws
+    (``samples``), and window captures every ``every`` ms (the evidence's recording). A capture is slow on a
+    software renderer (Windows' llvmpipe: a few a second), so the bubbles and scales are taken from the view itself, not
+    at the captures, or a short phase (the 800 ms ✓ Joined) falls between two."""
 
     def __init__(self, w, folder, prefix: str, every: int = 100, most: int = 120):
         self.w, self.folder, self.prefix, self.most = w, folder, prefix, most
         self.frames: list = []
         self.samples = 0
-        self.bubbles: list = []  # the bubble at each frame
+        self.bubbles: list = []  # every bubble the guide showed
         self.scales: list[float] = []  # the camera's scale at each frame (smaller: closer)
         self.timer = QTimer(w)
         self.timer.setInterval(every)
         self.timer.timeout.connect(self.grab)
 
     def grab(self) -> None:
-        core = self.w.viewer.core
-        # GUSSET_GUIDE_VIDEO: the screen is being recorded (smoother without captures in between); samples only
+        # GUSSET_GUIDE_VIDEO: the screen is being recorded (smoother without captures in between)
         if len(self.frames) < self.most and not os.environ.get("GUSSET_GUIDE_VIDEO"):
             path = self.folder / f"{self.prefix}-{len(self.frames):03d}.png"
             capture_window(self.w, self.w.viewer, path)
             self.frames.append(path)
-        self.samples += 1
-        self.bubbles.append(dict(core.guide_overlay.bubble or {}))
-        self.scales.append(core.view.Camera().Scale())
 
     def __enter__(self):
+        core = self.w.viewer.core
+        set_bubble, guide_frame = core.set_bubble, core.guide_frame
+
+        def bubble(b, *a, **k):
+            self.bubbles.append(dict(b or {}))
+            return set_bubble(b, *a, **k)
+
+        def frame(*a, **k):
+            out = guide_frame(*a, **k)
+            self.samples += 1
+            self.scales.append(core.view.Camera().Scale())
+            return out
+        core.set_bubble, core.guide_frame = bubble, frame  # this view's own, until the film ends
         self.timer.start()
         return self
 
     def __exit__(self, *exc) -> None:
         self.timer.stop()
+        core = self.w.viewer.core
+        del core.set_bubble, core.guide_frame
 
 
 @pytest.mark.pr_ui

@@ -112,22 +112,33 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
 
     # ----------------------------------------------------------------- build
     def regen(self, parts: list[str] | None = None, motion: bool = True,
-              components: bool | list[str] | None = None, *, early: bool = False) -> dict[str, Any]:
+              components: bool | list[str] | None = None, *, early: bool = False,
+              progress: bool = False) -> dict[str, Any]:
         """Rebuild the named parts, or the whole project when ``parts`` is None, and re-solve
         the assembly (``parts=[]`` only re-solves it). ``components`` also rebuilds every bought
         component (default: only with the whole project), or the named ones.
 
         ``early`` (opening a project or a task): when some interference pairs are not known yet, the listeners
         get the build first with the assembly's ``pending`` checks (the model shows while OCCT intersects the
-        rest), then the full solve. The call returns only after the full solve, as without it."""
+        rest), then the full solve. The call returns only after the full solve, as without it.
+
+        ``progress`` (opening a project): while a slow part or component still builds, the listeners also get what
+        is built so far, as an event marked ``partial`` (the viewport shows it; the service keeps only full builds).
+        """
         with self._lock:
             self.project = load_project(self.root)
             t0 = time.perf_counter()
             stamp = data.stock_stamp()
+
+            def so_far(raw: dict[str, Any]) -> None:
+                event = self._partial(raw, t0)
+                for listener in list(self.listeners):
+                    listener(event)
+
             try:
                 raw = self.kernel.build(self.root, parts=parts,
                                         components=(parts is None) if components is None else components,
-                                        motion=motion, known_only=early)
+                                        motion=motion, known_only=early, on_progress=so_far if progress else None)
                 if early and (raw.get("assembly") or {}).get("pending"):
                     first = self._take(raw, t0, stamp)
                     for listener in list(self.listeners):
@@ -170,6 +181,20 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
             "stock_notes": dict(self.stock_notes),
             # a maker's stock arrived while this build ran (the first download on a first start): rebuild
             "stock_changed": data.stock_stamp() != stamp,
+        }
+
+    @staticmethod
+    def _partial(raw: dict[str, Any], t0: float) -> dict[str, Any]:
+        """A build's results so far (``KernelClient.build``'s ``on_progress``) as an event: ``partial`` names what
+        still builds. Only the viewport shows it; the service's results and assembly wait for the whole build."""
+        return {
+            "project": raw.get("project") or {},
+            "items": list(raw.get("items") or []),
+            "changed": [],
+            "seconds": round(time.perf_counter() - t0, 3),
+            "assembly": raw.get("assembly"),
+            "partial": {"waiting": list(raw.get("waiting") or []),
+                        "total": len(raw.get("parts") or []) + len(raw.get("components") or [])},
         }
 
     # ------------------------------------------------------------------ tools

@@ -28,19 +28,10 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from OCP.BRepAdaptor import BRepAdaptor_Surface
-from OCP.GeomAbs import GeomAbs_Cylinder
-from OCP.TopAbs import TopAbs_FACE
-from OCP.TopoDS import TopoDS
-
-from ..assembly import ASSEMBLY_FILE, pose
+from ..assembly import ASSEMBLY_FILE
 from ..assembly import source as src
-from ..assembly.frames import canonical, face_frame
-from ..geometry import indexed_map, read_brep
 from ..processes import data
-from ..topology import face_signature
-from . import templates as tpl
-from .context import BridgeError, build_context, mass_of, point
+from . import BridgeError
 
 STAGING = Path(".gusset") / "staging"
 LETTERS = "ABCD"
@@ -64,6 +55,8 @@ def _sha(text: str | bytes) -> str:
 
 def _sig(face) -> dict[str, Any]:
     """The geometric signature a joint keeps for a face (as the assembly tools write it)."""
+    from ..topology import face_signature
+
     sig = face_signature(face)
     keep: dict[str, Any] = {"type": sig["type"]}
     for key in ("radius", "center", "normal", "axis"):
@@ -74,6 +67,13 @@ def _sig(face) -> dict[str, Any]:
 
 def find_hole(shape, radius: float, through, tol: float = 0.05) -> tuple[int, Any]:
     """The cylindrical face of ``radius`` whose axis passes through a point (own coordinates)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopoDS import TopoDS
+
+    from ..geometry import indexed_map
+
     m = indexed_map(shape, TopAbs_FACE)
     best = None
     for i in range(1, m.Extent() + 1):
@@ -97,6 +97,8 @@ def find_hole(shape, radius: float, through, tol: float = 0.05) -> tuple[int, An
 
 
 def axial_length(face) -> float:
+    from ..assembly.frames import face_frame
+
     fr = face_frame(face, "start")
     end = face_frame(face, "end")
     return sum((a - b) ** 2 for a, b in zip(fr["origin"], end["origin"], strict=True)) ** 0.5
@@ -173,6 +175,8 @@ class BridgeToolsMixin:
         return sel
 
     def _context(self, selection: Any, load: dict[str, Any] | None) -> dict[str, Any]:
+        from .context import build_context
+
         asm = self._solved()
         try:
             return build_context(self._selection_arg(selection), asm, self.results, self._source_shape, load)
@@ -284,7 +288,14 @@ class BridgeToolsMixin:
 
     def _stage_variant(self, ctx: dict[str, Any], spec: dict[str, Any], letter: str, stage: Path,
                        supported: str | None) -> dict[str, Any]:
+        from OCP.TopAbs import TopAbs_FACE
+
+        from ..assembly import pose
+        from ..assembly.frames import canonical, face_frame
+        from ..geometry import indexed_map, read_brep
         from ..project import NAME_RE
+        from . import templates as tpl
+        from .context import mass_of, point
 
         stage.mkdir(parents=True, exist_ok=True)
         (stage / "parts").mkdir(exist_ok=True)

@@ -4,7 +4,9 @@
 # cases marked pr_ui from it. "*" means all probes, never the full UI suite.
 ALL_UI_PROBES = frozenset({"*"})
 WINDOW = "test_window.py"
-VIEWPORT = ("test_gl_contexts.py", "test_hover.py", "test_render_view_screen.py", "test_view_glide.py", WINDOW)
+# test_startup_ui.py: the window on screen before OCCT loads; any module the window imports can break it
+VIEWPORT = ("test_gl_contexts.py", "test_hover.py", "test_render_view_screen.py", "test_startup_ui.py",
+            "test_view_glide.py", WINDOW)
 AGENT = ("test_agent_panel.py",)
 ASSEMBLY = ("test_assembly_ui.py",)
 BRIDGE = ("test_bridge_ui.py",)
@@ -34,7 +36,6 @@ PART_DRAG = ("test_part_drag_ui.py",)
 TREE_DOF = ("test_tree_dof_ui.py", "test_checks_dof_ui.py")  # the tree, the Checks panel and status bar
 SKILLS = ("test_skills_ui.py",)
 BOM = ("test_bom_ui.py",)  # the BOM tab beside Components
-STARTUP = ("test_startup_ui.py",)  # the startup window, on screen before the main window loads
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -48,7 +49,7 @@ SOURCE_AREAS = (
                 "provenance.py", "data/__init__.py", "verify/")),
     (VIEWPORT + ANNOTATIONS, ("topology.py",)),
     (VIEWPORT + TASKS, ("service.py", "project.py", "history.py")),
-    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY + PART_DRAG, ("app/viewer.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
+    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY + PART_DRAG, ("app/viewer.py", "app/viewport.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
     (VIEWPORT + ASSEMBLY + THREADS + WELD_DIFF, ("app/cosmetics.py", "data/welds.toml")),
     (THREADS, ("threads.py",)),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
@@ -65,7 +66,7 @@ SOURCE_AREAS = (
     (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF, ("app/panels.py",)),
     (PART_DRAG, ("app/part_drag.py",)),
     (VISIBILITY, ("app/visibility.py",)),
-    (ANNOTATIONS + LINE_CHAIN + VISIBILITY, ("app/annotations.py", "app/dimension_tool.py", "app/reference_tool.py",
+    (ANNOTATIONS + LINE_CHAIN + VISIBILITY, ("app/annotations.py", "app/annotation_keys.py", "app/dimension_tool.py", "app/reference_tool.py",
                                 "app/constrain.py", "app/line_chain.py", "data/annotations.toml")),
     (DFM + MAKERS + PART_IMPORT + THREADS, ("processes/", "makers/")),
     (DFM + MAKERS, ("data/casting.toml", "data/jlccnc.toml", "data/machines.toml", "data/machining.toml",
@@ -89,7 +90,6 @@ SOURCE_AREAS = (
     (STATUS + BUSY_GEAR, ("activity.py",)),
     (BUSY_GEAR, ("app/busy_gear.py",)),
     (SKILLS, ("skills.py", "app/skills_dialog.py")),
-    (STARTUP, ("app/main.py", "app/startup.py")),
 )
 TEST_AREAS = {
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},

@@ -8,12 +8,11 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from OCP.gp import gp_Trsf, gp_Vec
-from OCP.TopoDS import TopoDS_Shape
-
-from ..geometry import bbox
+if TYPE_CHECKING:  # OCCT's bindings load when a shape is read or laid out, not with the window (app/viewport.py)
+    from OCP.gp import gp_Trsf
+    from OCP.TopoDS import TopoDS_Shape
 
 # Tag colours follow the design mockups (Scratchpad "Gusset — design & mockups").
 TAG_COLORS = {
@@ -73,6 +72,8 @@ class SceneItem:
     def trsf(self) -> gp_Trsf:
         if self.placement is not None:
             return self.placement
+        from OCP.gp import gp_Trsf, gp_Vec
+
         t = gp_Trsf()
         t.SetTranslation(gp_Vec(*self.offset))
         return t
@@ -117,6 +118,8 @@ def arrange(items: list[SceneItem]) -> None:
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
     from OCP.TopLoc import TopLoc_Location
+
+    from ..geometry import bbox
 
     placed = Bnd_Box()
     for item in items:

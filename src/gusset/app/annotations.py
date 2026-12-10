@@ -68,6 +68,7 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound
 
+from .annotation_keys import COLORS, REFERENCE_KIND, REFERENCE_KINDS, related_keys  # noqa: F401 - its users' names
 from .theme import (
     ACCENT,
     CURRENT,
@@ -84,13 +85,9 @@ from .theme import (
 
 log = logging.getLogger(__name__)
 
-COLORS = CURRENT.annotation
+
 GLYPHS = "∥⊥◎≡⌀≠±°"  # what the tags write beyond plain Latin
 EMPTY_SCENE = 200.0  # mm: the scene's size with no part (an empty project), so the primary planes are 25 mm half size
-# the kinds of reference geometry the view bar's Reference ▾ menu shows or hides, each with its menu item
-REFERENCE_KINDS = {"primary": "Primary planes", "planes": "Planes", "axes": "Axes", "points": "Points and lines",
-                   "datums": "Part datums"}
-REFERENCE_KIND = {"plane": "planes", "axis": "axes", "point": "points", "line": "points"}  # a reference's kind's item
 DOT_PX = 11  # a point's dot (a reference point, a line's ends, a datum point), in pixels at scale 1
 ORIGIN_PX = 15  # the origin's ringed dot
 _font: str | None = None
@@ -298,39 +295,6 @@ def tag_text(d: dict[str, Any]) -> str:
     if not d.get("name"):  # a Show me's dimension the agent did not label: the value alone
         return value
     return value if value == f"{d['name']} ?" else f"{value}\n{d['name']}"
-
-
-def related_keys(ann: dict[str, Any] | None, components) -> list[str]:
-    """What relates to these components (instance names), as the viewport and the model tree key it: their datums, the
-    references placed on them, every dimension and constraint with an end on one of them (or on a reference placed on
-    one), and what those tie them to at their other end (a reference, a datum, a primary plane, the Origin). Decided
-    with Faraz on 2026-12-08 (Scratchpad mockup "Related items for a clicked component", Q3 A)."""
-    names = set(components)
-    ann = ann or {}
-    if not names or not ann:
-        return []
-    datums = {(d.get("instance"), d.get("name")) for d in ann.get("datums") or []}
-    out = [f"datum:{i}/{n}" for i, n in sorted(datums) if i in names]
-    on_them = {r["name"] for r in ann.get("references") or []
-               if isinstance(r.get("on"), dict) and r["on"].get("instance") in names}
-    out += [f"reference:{n}" for n in sorted(on_them)]
-
-    def key(t: dict[str, Any]) -> str | None:  # an end as the viewport draws it (a line's end: the line)
-        kind, name = t.get("kind"), t.get("name") or ""
-        if kind == "reference" and name:
-            return f"reference:{name}"
-        if kind == "frame" and (t.get("instance"), name) in datums:
-            return f"datum:{t['instance']}/{name}"
-        return None
-
-    for what in ("dimension", "constraint"):
-        for x in ann.get(f"{what}s") or []:
-            ends = x.get("targets") or []
-            if any(t.get("instance") in names or (t.get("kind") == "reference" and t.get("name") in on_them)
-                   for t in ends):
-                out.append(f"{what}:{x['name']}")
-                out += [k for k in map(key, ends) if k]
-    return list(dict.fromkeys(out))
 
 
 class Annotations:

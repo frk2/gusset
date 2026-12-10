@@ -32,13 +32,6 @@ import math
 import weakref
 from typing import Any
 
-from OCP.AIS import AIS_DisplayMode, AIS_Shape, AIS_TextLabel
-from OCP.Aspect import Aspect_TODT_SUBTITLE, Aspect_TOL_DASH, Aspect_TOL_SOLID
-from OCP.BRep import BRep_Tool
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
-from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit, Graphic3d_ZLayerId_Topmost, Graphic3d_ZLayerId_TopOSD
-from OCP.Prs3d import Prs3d_LineAspect
-from OCP.TCollection import TCollection_ExtendedString
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget
 
@@ -56,7 +49,7 @@ from ..assembly.references import (
     plane_basis,
     primary_basis,
 )
-from .annotations import COLORS, _color, _compound, _pnt, label_font
+from .annotation_keys import COLORS
 from .line_chain import B, uv_of
 from .theme import ACCENT, ACCENT_TINT, LINE_HOVER, LINE_PICK, MUTE, ON_ACCENT, lift, stronger
 
@@ -105,6 +98,7 @@ def face_under(core, x: int, y: int) -> tuple[float, dict[str, Any]] | None:
     """The part's flat face under (x, y), the nearest one (an edge in front of it does not hide it): (where the line
     of sight meets it, its sketch plane, ``references.basis``, with ``face`` (instance, index) and ``outline``). A round
     face is not a plane: None (Q3 of "Sketch on any face")."""
+    from OCP.BRep import BRep_Tool
     from OCP.TopAbs import TopAbs_FACE
     from OCP.TopExp import TopExp
     from OCP.TopoDS import TopoDS
@@ -333,6 +327,8 @@ def reference_near(core, x: int, y: int, radius: float, px, distance: bool = Fal
     """A reference axis, line or point drawn near (x, y) (physical pixels; ``px`` projects a world point), for the
     Dimension tool: like a datum, it wins over a plain face or edge; a line's ends and middle win over the line.
     With ``distance``, (its distance in pixels, it)."""
+    from OCP.BRep import BRep_Tool
+
     from .dimension_tool import seg_distance
 
     best = None
@@ -748,6 +744,7 @@ class ReferenceTool:
         a point on the face's plane, its normal); kept while the part stays put. Seen square-on, an edge that crosses
         the plane is a dot and a face that cuts it a line, behind the faces before them: these find them all the
         same."""
+        from OCP.BRep import BRep_Tool
         from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
         from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane
         from OCP.TopoDS import TopoDS
@@ -975,7 +972,11 @@ class ReferenceTool:
 
     def _face(self, b: dict[str, Any], step: float) -> None:
         """A part's flat face lit: filled over the part in the part's colour lifted (more when picked) and outlined."""
+        from OCP.AIS import AIS_DisplayMode, AIS_Shape
+        from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit
         from OCP.TopLoc import TopLoc_Location
+
+        from .annotations import _color
 
         name, index = b["face"]
         item = self.core.items.get(name)
@@ -999,6 +1000,14 @@ class ReferenceTool:
         """A plane's square lit ``step`` (``theme.LINE_HOVER`` or ``LINE_PICK``): filled behind the parts in its
         colour lifted toward white (a fill toward black would blot out the light viewport), and outlined over them in
         its colour a step stronger."""
+        from OCP.AIS import AIS_DisplayMode, AIS_Shape
+        from OCP.Aspect import Aspect_TOL_SOLID
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+        from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit
+        from OCP.Prs3d import Prs3d_LineAspect
+
+        from .annotations import _color, _pnt
+
         poly = BRepBuilderAPI_MakePolygon()
         for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
             poly.Add(_pnt([center[i] + su * h * u[i] + sv * h * v[i] for i in range(3)]))
@@ -1061,6 +1070,14 @@ class ReferenceTool:
 
     def _preview(self, spec: dict[str, Any] | None = None) -> None:
         """The new reference as it will be drawn, dashed, with its name."""
+        from OCP.AIS import AIS_DisplayMode, AIS_Shape, AIS_TextLabel
+        from OCP.Aspect import Aspect_TODT_SUBTITLE, Aspect_TOL_DASH
+        from OCP.Graphic3d import Graphic3d_ZLayerId_TopOSD
+        from OCP.Prs3d import Prs3d_LineAspect
+        from OCP.TCollection import TCollection_ExtendedString
+
+        from .annotations import _color, _compound, _pnt, label_font
+
         spec = spec or self.spec or {}
         try:
             fr = place(spec_check(spec))
@@ -1095,8 +1112,12 @@ class ReferenceTool:
     def _chain(self) -> None:
         """The chain so far (solid), the next line to the cursor (dashed), the points it joins (diamonds) and what
         the cursor snaps to (outlined in its part's colour a little brighter, a marker at the point)."""
+        from OCP.AIS import AIS_DisplayMode, AIS_Shape
+        from OCP.Aspect import Aspect_TOL_DASH, Aspect_TOL_SOLID
         from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+        from OCP.Prs3d import Prs3d_LineAspect
 
+        from .annotations import _color, _compound, _pnt
         from .line_chain import world_of
 
         spec, snap = self.spec or {}, self.snap
@@ -1136,7 +1157,7 @@ class ReferenceTool:
         from OCP.Geom import Geom_CartesianPoint
         from OCP.Prs3d import Prs3d_PointAspect
 
-        from .annotations import DOT_PX, disc
+        from .annotations import DOT_PX, _color, _pnt, disc
 
         px = max(5, int(round(DOT_PX * self.core.scale)))
         px += 1 - px % 2
@@ -1146,6 +1167,8 @@ class ReferenceTool:
             self._show(ais, 0)
 
     def _show(self, ais, mode: int) -> None:
+        from OCP.Graphic3d import Graphic3d_ZLayerId_Topmost
+
         ais.SetZLayer(Graphic3d_ZLayerId_Topmost)
         self.core.context.Display(ais, mode, -1, False)
         self.core.context.Deactivate(ais)

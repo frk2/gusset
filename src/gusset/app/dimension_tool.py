@@ -30,27 +30,9 @@ from __future__ import annotations
 
 import math
 import weakref
-from typing import Any
+from functools import cache
+from typing import TYPE_CHECKING, Any
 
-from OCP.AIS import AIS_DisplayMode, AIS_InteractiveContext, AIS_Shape, AIS_TextLabel
-from OCP.Aspect import Aspect_TODT_SUBTITLE, Aspect_TOL_DASH, Aspect_TOL_DOTDASH, Aspect_TOL_SOLID
-from OCP.BRep import BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_Curve
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakePolygon
-from OCP.GeomAbs import GeomAbs_Circle
-from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf
-from OCP.Graphic3d import (
-    Graphic3d_TMF_ZoomRotatePers,
-    Graphic3d_TransformPers,
-    Graphic3d_ZLayerId_Topmost,
-    Graphic3d_ZLayerId_TopOSD,
-)
-from OCP.Prs3d import Prs3d_LineAspect
-from OCP.TCollection import TCollection_ExtendedString
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
-from OCP.TopExp import TopExp
-from OCP.TopLoc import TopLoc_Location
-from OCP.TopoDS import TopoDS
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
@@ -64,11 +46,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import topology
-from ..assembly import pose
-from ..assembly.frames import FrameError, ref_frame
 from ..assembly.measure import SYMBOLS, Simple, pair_offer, symmetric_pair, what_fits
-from ..geometry import indexed_map
-from .annotations import COLORS, Annotations, _color, _compound, _pnt, label_font
+from .annotation_keys import COLORS
 from .theme import (
     ACCENT,
     ACCENT_TINT,
@@ -83,11 +62,20 @@ from .theme import (
     stronger,
 )
 
+if TYPE_CHECKING:  # OCCT's bindings load when the view starts, not with the window (app/viewport.py)
+    from OCP.AIS import AIS_InteractiveContext
+    from OCP.gp import gp_Trsf
+
 SNAP_PX = 12  # how near (logical pixels) the cursor must be to a vertex, midpoint, centre or datum to snap to it
 MARK_PX = 7.0  # a snap marker's half size, in logical pixels
 PRIORITY = {"vertex": 0, "center": 1, "datum": 1, "mid": 2}  # among points equally near
 SYMBOL = SYMBOLS
-TOPABS = {"face": TopAbs_FACE, "edge": TopAbs_EDGE, "vertex": TopAbs_VERTEX}
+@cache
+def topabs() -> dict[str, Any]:
+    """TopAbs's shape types by a reference's topology (built on first use: OCCT loads with the view)."""
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
+
+    return {"face": TopAbs_FACE, "edge": TopAbs_EDGE, "vertex": TopAbs_VERTEX}
 
 
 # ------------------------------------------------------------------------------------- candidates
@@ -98,6 +86,11 @@ def _xyz(p) -> list[float]:
 def edge_points(edge) -> list[tuple[str, str | None, list[float]]]:
     """The points to snap to on an edge (in the shape's own coordinates): ``("mid", "mid", p)`` its midpoint (not on
     a whole circle) and ``("center", "center", p)`` a circle's or arc's centre."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.TopoDS import TopoDS
+
     out: list[tuple[str, str | None, list[float]]] = []
     c = BRepAdaptor_Curve(TopoDS.Edge(edge))
     a, b = c.FirstParameter(), c.LastParameter()
@@ -112,7 +105,9 @@ def edge_points(edge) -> list[tuple[str, str | None, list[float]]]:
 def line_ends(edge, trsf: gp_Trsf | None = None) -> list[list[float]] | None:
     """A straight edge's two ends (placed by ``trsf``), or None (any other edge): the kernel measures a part's
     straight edge as a line with these ends too (``assembly.annotations.element``)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.GeomAbs import GeomAbs_Line
+    from OCP.TopoDS import TopoDS
 
     c = BRepAdaptor_Curve(TopoDS.Edge(edge))
     a, b = c.FirstParameter(), c.LastParameter()
@@ -126,13 +121,22 @@ def line_ends(edge, trsf: gp_Trsf | None = None) -> list[list[float]] | None:
 
 def shape_maps(shape) -> dict[str, Any]:
     """A shape's face, edge and vertex maps (``indexed_map``), as the references number them."""
-    return {k: indexed_map(shape, t) for k, t in TOPABS.items()}
+    from ..geometry import indexed_map
+
+    return {k: indexed_map(shape, t) for k, t in topabs().items()}
 
 
 def candidates(shape, topo: str, index: int, maps: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The points the cursor can snap to on face or edge ``index`` of ``shape`` (a component's own shape): its
     vertices, its edges' midpoints and circles' centres. Each ``{"marker", "topology", "index", "point", "local"}``:
     a vertex is ``topology`` vertex; a midpoint or centre is a point (``point``) on an edge."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+
+    from ..geometry import indexed_map
+
     maps = maps or shape_maps(shape)
     sub = maps[topo].FindKey(index)
     vmap, emap = maps["vertex"], maps["edge"]
@@ -184,6 +188,13 @@ def seg_distance(x: float, y: float, a: tuple[float, float], b: tuple[float, flo
 def outline_edges(sub, topo: str, trsf: gp_Trsf) -> list[Any]:
     """The edges that outline a face (its boundary) or an edge (itself), placed where the component is: what the
     snap and the picks draw so the user sees which face or edge they are on."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+
+    from ..geometry import indexed_map
+
     loc = TopLoc_Location(trsf)
     if topo == "edge":
         return [sub.Moved(loc)]
@@ -193,6 +204,8 @@ def outline_edges(sub, topo: str, trsf: gp_Trsf) -> list[Any]:
 
 
 def world_frame(trsf: gp_Trsf, fr: dict[str, Any]) -> dict[str, Any]:
+    from ..assembly import pose
+
     kind = fr.get("kind", "frame")
     return pose.trsf_frame(pose.mul(trsf, pose.frame_trsf(fr)), "point" if kind == "frame" else kind)
 
@@ -278,6 +291,8 @@ class Snapper:
     def __init__(self, core) -> None:
         # a weak reference: the core owns the snapper, and a cycle would free the core's OpenGL view at the garbage
         # collector's whim (inside another window's redraw)
+        from .annotations import Annotations
+
         self._core = weakref.ref(core)
         self.layer = SnapLayer(core.context, core.scale, base_of(core))
         self.hover: dict[str, Any] | None = None
@@ -307,6 +322,8 @@ class Snapper:
 
     def snap(self, x: int, y: int) -> dict[str, Any] | None:
         """What a click at (x, y) (physical pixels) would pick, or None."""
+        from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+
         core = self.core
         radius = SNAP_PX * core.scale
         core.ensure_selection()
@@ -319,7 +336,7 @@ class Snapper:
             item = core.items.get(name) if name else None
             if item is not None and not item.flat and sub.ShapeType() in (TopAbs_FACE, TopAbs_EDGE):
                 topo = "face" if sub.ShapeType() == TopAbs_FACE else "edge"
-                index, _local = topology.local_subshape(item.shape, sub, TOPABS[topo], item.trsf())
+                index, _local = topology.local_subshape(item.shape, sub, topabs()[topo], item.trsf())
                 if index:
                     hit = self._on(name, item, topo, index, x, y, radius)
         from .reference_tool import plane_under, reference_near
@@ -337,6 +354,8 @@ class Snapper:
         return hit if hit is not None else plane_under(core, x, y)
 
     def _on(self, name: str, item, topo: str, index: int, x: int, y: int, radius: float) -> dict[str, Any] | None:
+        from .annotations import _pnt
+
         trsf = item.trsf()
         maps = self.maps(item.shape)
         cands = candidates(item.shape, topo, index, maps)
@@ -359,6 +378,11 @@ class Snapper:
         """Face, edge or vertex ``index`` of the scene's ``name`` as a pick (its world element: a plane, a round
         face's or edge's axis, a straight edge's line with its two ends, a vertex's point), or None (gone, or nothing
         to measure, such as a free-form face)."""
+        from OCP.BRep import BRep_Tool
+        from OCP.TopoDS import TopoDS
+
+        from ..assembly.frames import FrameError, ref_frame
+
         item = self.core.items.get(name)
         if item is None or item.flat:
             return None
@@ -540,6 +564,11 @@ class SnapLayer:
         self.ais, self.drawn = [], []
 
     def draw(self, hover, picks, preview) -> None:
+        from OCP.Aspect import Aspect_TOL_DASH
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+
+        from .annotations import _pnt
+
         self.clear()
         for t in picks:
             self._target(t, self.tone(t, pick=True), "pick", PICK_WIDTH)
@@ -554,6 +583,11 @@ class SnapLayer:
             self.drawn.append("preview")
 
     def _target(self, t: dict[str, Any], color, role: str, wider: float = 0.0) -> None:
+        from OCP.Aspect import Aspect_TOL_DOTDASH
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+
+        from .annotations import _pnt
+
         marker = t.get("marker")
         if t.get("outline"):  # the face or edge the snap is on
             self._lines(t["outline"], color, (3.0 if marker == "edge" else 2.0) + wider)
@@ -565,7 +599,15 @@ class SnapLayer:
             self._glyph(marker, t["world"], color, wider)
         self.drawn.append(f"{role}:{marker}")
 
-    def _lines(self, edges, color, width: float, style=Aspect_TOL_SOLID, pers=None):
+    def _lines(self, edges, color, width: float, style=None, pers=None):
+        from OCP.AIS import AIS_DisplayMode, AIS_Shape
+        from OCP.Aspect import Aspect_TOL_SOLID
+        from OCP.Graphic3d import Graphic3d_TMF_ZoomRotatePers, Graphic3d_TransformPers, Graphic3d_ZLayerId_Topmost
+        from OCP.Prs3d import Prs3d_LineAspect
+
+        from .annotations import _color, _compound, _pnt
+
+        style = Aspect_TOL_SOLID if style is None else style
         ais = AIS_Shape(_compound(edges))
         c = _color(color)
         ais.SetColor(c)
@@ -581,6 +623,9 @@ class SnapLayer:
 
     def _glyph(self, marker: str, at, color, wider: float = 0.0) -> None:
         """A marker built about the origin in the screen's plane, kept facing the screen at a fixed size."""
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakePolygon
+        from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
+
         s = MARK_PX * self.scale
 
         def poly(pts) -> Any:
@@ -605,6 +650,13 @@ class SnapLayer:
         self._lines(edges, color, 2.0 + wider, pers=at)
 
     def _tag(self, text: str, at) -> None:
+        from OCP.AIS import AIS_TextLabel
+        from OCP.Aspect import Aspect_TODT_SUBTITLE
+        from OCP.Graphic3d import Graphic3d_ZLayerId_TopOSD
+        from OCP.TCollection import TCollection_ExtendedString
+
+        from .annotations import _color, _pnt, label_font
+
         ais = AIS_TextLabel()
         ais.SetText(TCollection_ExtendedString(f" {text} ", True))
         ais.SetPosition(_pnt(at))

@@ -20,34 +20,18 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
-from OCP.AIS import AIS_InteractiveContext, AIS_Shape, AIS_TextLabel
-from OCP.Aspect import Aspect_TOTP_RIGHT_LOWER
-from OCP.BRepBuilderAPI import (
-    BRepBuilderAPI_MakeEdge,
-    BRepBuilderAPI_MakeFace,
-    BRepBuilderAPI_MakePolygon,
-    BRepBuilderAPI_MakeWire,
-    BRepBuilderAPI_Transform,
-)
-from OCP.collections import Vec2_int
-from OCP.gp import gp_Ax1, gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
-from OCP.Graphic3d import (
-    Graphic3d_HTA_RIGHT,
-    Graphic3d_TMF_2d,
-    Graphic3d_TransformPers,
-    Graphic3d_TypeOfShadingModel_Unlit,
-    Graphic3d_VTA_CENTER,
-    Graphic3d_ZLayerId_TopOSD,
-)
-from OCP.Quantity import Quantity_Color
-from OCP.TCollection import TCollection_ExtendedString
-from OCP.TopoDS import TopoDS_Face
 from PySide6.QtCore import QObject, QTimer
 
 from ..activity import KERNEL, LOG, ActivityLog
 from .theme import CURRENT
 
 if TYPE_CHECKING:
+    from OCP.AIS import AIS_InteractiveContext, AIS_Shape
+    from OCP.gp import gp_Trsf
+    from OCP.Graphic3d import Graphic3d_TransformPers
+    from OCP.Quantity import Quantity_Color
+    from OCP.TopoDS import TopoDS_Face
+
     from .viewer import OCCViewerWidget
 
 SHOW_AFTER = 0.3  # s of work before a gear shows
@@ -81,6 +65,14 @@ def caption_of(now: str | None) -> str:
 
 def gear_face(teeth: int, module: float) -> TopoDS_Face:
     """A flat gear in the XY plane about the origin, a tooth centred on +X, with a bore."""
+    from OCP.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeEdge,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakePolygon,
+        BRepBuilderAPI_MakeWire,
+    )
+    from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
+
     pitch = module * teeth / 2
     tip, root = pitch + module, pitch - 1.1 * module
     step = 2 * math.pi / teeth
@@ -97,6 +89,8 @@ def gear_face(teeth: int, module: float) -> TopoDS_Face:
 
 
 def _hex(value: str) -> Quantity_Color:
+    from OCP.Quantity import Quantity_Color
+
     out = Quantity_Color()
     Quantity_Color.ColorFromHex_s(value, out)
     return out
@@ -106,6 +100,17 @@ class GearOverlay:
     """The gears and their caption in one view (``ViewerCore.gear``): shown, turned and hidden without a redraw."""
 
     def __init__(self, context: AIS_InteractiveContext, scale: float = 1.0):
+        from OCP.AIS import AIS_TextLabel
+        from OCP.Aspect import Aspect_TOTP_RIGHT_LOWER
+        from OCP.collections import Vec2_int
+        from OCP.Graphic3d import (
+            Graphic3d_HTA_RIGHT,
+            Graphic3d_TMF_2d,
+            Graphic3d_TransformPers,
+            Graphic3d_VTA_CENTER,
+            Graphic3d_ZLayerId_TopOSD,
+        )
+
         self.context = context
         self.scale = scale
         self.state: tuple[bool, bool, str] = (False, False, "")  # (kernel's gear, agent's gear, caption) shown
@@ -133,6 +138,11 @@ class GearOverlay:
         self.agent_phase = MESH_AT + math.pi - math.pi / AGENT_TEETH
 
     def _gear(self, teeth: int, color: str, pers: Graphic3d_TransformPers) -> AIS_Shape:
+        from OCP.AIS import AIS_Shape
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+        from OCP.gp import gp_Pnt, gp_Trsf
+        from OCP.Graphic3d import Graphic3d_TypeOfShadingModel_Unlit, Graphic3d_ZLayerId_TopOSD
+
         scaled = gp_Trsf()
         scaled.SetScale(gp_Pnt(0, 0, 0), self.scale)
         ais = AIS_Shape(BRepBuilderAPI_Transform(gear_face(teeth, MODULE), scaled).Shape())
@@ -156,6 +166,9 @@ class GearOverlay:
 
     def show(self, kernel: bool, agent: bool, caption: str) -> None:
         """Show the kernel's gear, the agent's, or both (meshed), with ``caption`` to their left; nothing redrawn."""
+        from OCP.gp import gp_Pnt
+        from OCP.TCollection import TCollection_ExtendedString
+
         if (kernel, agent, caption) == self.state:
             return
         for obj, _mode in self.objects():
@@ -175,6 +188,8 @@ class GearOverlay:
 
     def turn(self, angle: float) -> None:
         """Turn the kernel's gear to ``angle`` (radians) and the agent's with it, meshed; nothing redrawn."""
+        from OCP.gp import gp_Trsf, gp_Vec
+
         self.angle = angle
         kernel, agent, _caption = self.state
         if kernel:
@@ -203,6 +218,8 @@ class GearOverlay:
 
 
 def _rotation(angle: float) -> gp_Trsf:
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
+
     trsf = gp_Trsf()
     trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), angle)
     return trsf

@@ -126,9 +126,23 @@ def main() -> None:
     start = time.monotonic()
     html: dict[str, str] = {}
 
+    done = False
+
+    def finish() -> None:
+        nonlocal done
+        if done:
+            return
+        done = True
+        page.toHtml(lambda text: (html.__setitem__("text", text), app.quit()))
+
     def poll() -> None:
-        if need <= set(cookies) or time.monotonic() - start > float(cfg["timeout_s"]):
-            page.toHtml(lambda text: (html.__setitem__("text", text), app.quit()))
+        if time.monotonic() - start > float(cfg["timeout_s"]):
+            finish()
+            return
+        if need <= set(cookies):
+            # McMaster's JS sets trkrvisit/cntnrwdth/viewporthgt a beat after the sensor cookies; a session
+            # captured too early is missing them, and Akamai caps it (~6 requests) then answers 403.
+            QTimer.singleShot(1500, finish)
             return
         QTimer.singleShot(250, poll)
 

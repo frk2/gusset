@@ -1689,8 +1689,11 @@ class ComponentsPanel(QWidget):
         elif families:
             note = f"“{q}” spans {len(families)} product famil{'ies' if len(families) != 1 else 'y'}: pick one" + when
         else:
-            why = out.get("agent_said") or "; ".join(out.get("problems") or []) or ""
-            note = f"Nothing found for “{q}”" + (f": {why}" if why else ".")
+            if out.get("note"):
+                note = out["note"] + when  # McMaster's reading ("608" → a bearing trade number)
+            else:
+                why = out.get("agent_said") or "; ".join(out.get("problems") or []) or ""
+                note = f"Nothing found for “{q}”" + (f": {why}" if why else ".")
         group.set_hits(hits, note, families, out.get("picked_family") or out.get("family"))
         self.relayout()
 

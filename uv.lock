@@ -546,7 +546,7 @@ requires-dist = [
     { name = "cadquery-ocp-novtk", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/frk2/OCCT/releases/download/ocp-8.0.1.1.0-frk2.6289747/cadquery_ocp_novtk-8.0.1.1.0%2Bfrk2.6289747-cp312-cp312-win_amd64.whl" },
     { name = "gmsh", specifier = ">=4.15.2" },
     { name = "keyring", specifier = ">=25" },
-    { name = "mcmaster", git = "https://github.com/frk2/mcmaster-cli.git?rev=e875f6b38399ac9c8b806bd806aee01c7437c9f7" },
+    { name = "mcmaster", git = "https://github.com/frk2/mcmaster-cli.git?rev=2b35efb239b4f57f76423f24ab710d40ab1ce302" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pyside6-essentials", specifier = ">=6.8" },
     { name = "pyside6-webengine", specifier = "==6.12.0.140" },
@@ -860,7 +860,7 @@ wheels = [
 [[package]]
 name = "mcmaster"
 version = "0.1.0"
-source = { git = "https://github.com/frk2/mcmaster-cli.git?rev=e875f6b38399ac9c8b806bd806aee01c7437c9f7#e875f6b38399ac9c8b806bd806aee01c7437c9f7" }
+source = { git = "https://github.com/frk2/mcmaster-cli.git?rev=2b35efb239b4f57f76423f24ab710d40ab1ce302#2b35efb239b4f57f76423f24ab710d40ab1ce302" }
 dependencies = [
     { name = "httpx" },
     { name = "rich" },

@@ -172,12 +172,18 @@ class McMasterVendor(Vendor):
             try:
                 return c.search(query, limit=None if every_row else (limit or None), family=family or None,
                                 filters=filters or None)
-            except NoResults:
-                return None
+            except NoResults as exc:
+                text = str(exc)
+                # McMaster read the query as a spec rather than a search term
+                # ("608" → a bearing trade number): keep the reason so the panel
+                # and the agent can tell the user what to type.
+                return text if text != f"no results for {query!r}" else None
 
         res = self._call("search", run)
         if res is None:
             return {"products": [], "total": 0, "families": []}
+        if isinstance(res, str):
+            return {"products": [], "total": 0, "families": [], "note": res}
         rows = res.listings[:int(_data()["client"]["filter_rows"])] if every_row else res.listings[:limit or None]
         products = [self._product(listing, res.product_family, every_row) for listing in rows]
         families = [{"title": f.title, "count": int(f.product_count or 0)} for f in res.families if f.title]
@@ -283,7 +289,7 @@ class StandinClient:
         self._log(call="search", query=query, family=family, **({"filters": filters} if filters else {}))
         entry = (self.data.get("searches") or {}).get(query.strip().lower())
         if entry is None:
-            raise NoResults(f"no results for {query!r}")
+            raise NoResults(query)
         if family:
             fam = next((v for k, v in (entry.get("by_family") or {}).items() if family.lower() in k.lower()), None)
             entry = fam or entry

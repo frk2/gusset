@@ -1060,7 +1060,7 @@ class LiveChanges:
         # the camera flies in to where it goes: the joint's target (a face of the other part, its axis), the part
         # just off it, room around to see what it joins
         mark = core.target_box(target.get("ref"), target.get("origin"), size)
-        near = grown(union(own, shifted(own, move), mark), 0.5 * size)
+        near = grown(union(own, shifted(own, move), mark), 0.35 * size)  # an iso view sees a box at its widest
         cam0 = core.camera()
         # isometric to the face it joins, from the side it comes from: where it goes, and it going there, both show
         cam_in = core.camera_for(near, margin=0.08, eye=iso_view(move, self._eye(), self._up()))

@@ -97,7 +97,8 @@ class StandaloneBackend:
 
     def call(self, tool: str, **args: Any) -> Any:
         s = self.service
-        args.pop("use", None)  # what a new part is for labels it in the app's Incoming row; nothing here shows it
+        args.pop("use", None)  # a new part's words for the app's guided assembly; nothing here shows them
+        args.pop("title", None)
         if tool == "get_selection":
             return {"selection": [], "note": "no Gusset window is attached; selection is empty"}
         if tool == "ask_position":
@@ -228,7 +229,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("read_part", name=name)
 
     @server.tool(structured_output=True)
-    def new_part(name: str, code: str, use: str | None = None) -> dict[str, Any]:
+    def new_part(name: str, code: str, use: str | None = None, title: str | None = None) -> dict[str, Any]:
         """Create parts/<name>.py and build it. The code starts with its provenance header
         `PART = made(by=<maker>, process=...)`, builds with that process's builder (`b = PART.builder()`) and
         assigns `result = b.part()`. Add the fewest datums that define it (an axis it turns about, a bore, a mounting
@@ -236,8 +237,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         `DATUMS = {"pivot": Axis(...), "mount": Plane(...)}`, named for their job once the user has said what the
         part is for, else generically (axis_1, plane_1): Gusset draws them in the viewport and they are joint frames
         too. Returns build status, errors, metrics and the DFM summary (errors, warnings, info and each
-        finding). `use` (a few words: what it is for in this design, e.g. "supports the lead screw's free end") labels it in the viewport's Incoming row until a joint, constraint or position places it."""
-        return call("new_part", name=name, code=code, use=use)
+        finding). `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
+        return call("new_part", name=name, code=code, use=use, title=title)
 
     @server.tool(structured_output=True)
     def edit_part(name: str, code: str | None = None, find: str | None = None, replace: str | None = None) -> dict[str, Any]:
@@ -409,15 +410,15 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     @server.tool(structured_output=True)
     def add_component(source: str, name: str | None = None, count: int = 1, ground: bool = False,
                       at: list[float] | None = None, rotate: list[float] | None = None,
-                      use: str | None = None) -> dict[str, Any]:
+                      use: str | None = None, title: str | None = None) -> dict[str, Any]:
         """Add an instance (or `count` instances) of a part (parts/<source>.py) or bought component
         (components/<source>/) to assembly.py, creating it if needed. The first one is grounded; give
         ground=True for the one that stays put. at/rotate (mm, degrees) place only the grounded instance: every
         other one is placed by a joint (add_joint, fasten, place(target=...)) and a position for it is refused.
         If nothing can hold it yet, ask the user with ask_position before you hold it at a position (fix_position).
-        Provenance comes from the source. `use` (a few words: what it is for in this design, e.g. "supports the lead screw's free end") labels it in the viewport's Incoming row until a joint, constraint or position places it."""
+        Provenance comes from the source. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
         return call("add_component", source=source, name=name, count=count, ground=ground, at=at, rotate=rotate,
-                    use=use)
+                    use=use, title=title)
 
     @server.tool(structured_output=True)
     def add_joint(type: str, a: Any, b: Any, name: str | None = None, angle: float | None = None,  # noqa: A002
@@ -927,7 +928,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     def place(component: str, size: str | None = None, name: str | None = None, choices: dict[str, Any] | None = None,
               target: Any = None, joint: str | None = None, frame: str | None = None, offset: Any = None,
               flip: bool | None = None, at: list[float] | None = None, rotate: list[float] | None = None,
-              ground: bool = False, use: str | None = None) -> dict[str, Any]:
+              ground: bool = False, use: str | None = None,
+              title: str | None = None) -> dict[str, Any]:
         """Drop a bought component into the project and the assembly as one undoable step. component: a
         catalog id from catalog_search ("bearing_deep_groove/M10-26-8", or a family with size), "lib:<name>"
         from My library, or a component the project has (an imported STEP). choices: {"length": 12} for a
@@ -938,13 +940,14 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         collar slides onto a shaft from its tip. joint overrides the type (e.g. "revolute"), frame the
         component's frame, offset/flip adjust it. Without a target the component floats beside the assembly
         (the first one is grounded) until a joint places it; at/rotate are for the grounded one only (a position for
-        any other is refused: ask_position). Returns the joint, why, and the DOF and floating check. `use` (a few words: what it is for in this design, e.g. "supports the lead screw's free end") labels it in the viewport's Incoming row until a joint, constraint or position places it."""
+        any other is refused: ask_position). Returns the joint, why, and the DOF and floating check. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
         return call("place", component=component, size=size, name=name, choices=choices, target=target,
-                    joint=joint, frame=frame, offset=offset, flip=flip, at=at, rotate=rotate, ground=ground, use=use)
+                    joint=joint, frame=frame, offset=offset, flip=flip, at=at, rotate=rotate, ground=ground, use=use,
+                    title=title)
 
     @server.tool(structured_output=True)
     def new_mock(name: str, code: str, attach: list[dict[str, Any]], instance: str | None = None,
-                 use: str | None = None) -> dict[str, Any]:
+                 use: str | None = None, title: str | None = None) -> dict[str, Any]:
         """Add a mock part: a stand-in for a part whose vendor or maker is not decided yet (the user asked for a
         mock, or no catalog or vendor part is chosen), modelled from scratch around its attach points, as one
         undoable step. code: parts/<name>.py with `PART = mock("what it is, its rough size and interfaces",
@@ -955,8 +958,9 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         component: the user's selection or "plate/face/4", "coupler/frame/bore_b">, "type": "rigid" (default) |
         "revolute" | ..., "offset", "flip", "angle", "name"}; the first places the mock, each further one closes a
         loop the assembly checks. Returns the mock's size, attach points, joints and the assembly's checks. A mock
-        has no maker, DFM rules or quote; the BOM lists it as to be decided. `use` (a few words: what it is for in this design, e.g. "supports the lead screw's free end") labels it in the viewport's Incoming row until a joint, constraint or position places it."""
-        return call("new_mock", name=name, code=code, attach=attach, instance=instance, use=use)
+        has no maker, DFM rules or quote; the BOM lists it as to be decided. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
+        return call("new_mock", name=name, code=code, attach=attach, instance=instance, use=use,
+                    title=title)
 
     @server.tool(structured_output=True)
     def mocks() -> dict[str, Any]:
@@ -1019,7 +1023,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
                          bar_diameter: float | None = None, technology: str | None = None,
                          setups: list[str] | None = None, orient: str | None = None, profile: str | None = None,
                          size: float | list[float] | None = None, wall: float | None = None,
-                         use: str | None = None) -> dict[str, Any]:
+                         use: str | None = None, title: str | None = None) -> dict[str, Any]:
         """Import a STEP file the user designed (a local path; never a URL) as a MADE part of this project, not a
         bought component: parts/<name>.step and parts/<name>.py with the provenance header and PART.imported(...).
         process: sheet_metal, tube, printed, machined or turned. maker and material default to the
@@ -1030,11 +1034,11 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         printed part's build direction. The file
         must be one solid (otherwise inspect_step_parts and import_step_parts). Builds it with DFM on the file's geometry and adds it to the assembly beside the
         others; one history step. In a task, you can then stage geometry changes in the part code. Do not
-        overwrite the saved STEP. `use` (a few words: what it is for in this design, e.g. "supports the lead screw's free end") labels it in the viewport's Incoming row until a joint, constraint or position places it."""
+        overwrite the saved STEP. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
         return call("import_part_step", path=path, process=process, maker=maker, material=material, name=name,
                     description=description, thickness=thickness, bar_diameter=bar_diameter,
                     technology=technology, setups=setups, orient=orient, profile=profile, size=size, wall=wall, place={},
-                    use=use)
+                    use=use, title=title)
 
     @server.tool(structured_output=True)
     def component_frames(component: str, frames: dict[str, Any] | None = None, spec: dict[str, Any] | None = None,

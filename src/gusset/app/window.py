@@ -351,7 +351,7 @@ class MainWindow(QMainWindow):
         self.animator = Animator(self._animate_step)
         from .incoming import LiveChanges
 
-        self.live = LiveChanges(self)  # an agent's changes as they land, and the Incoming row (app/incoming.py)
+        self.live = LiveChanges(self)  # an agent's parts join one at a time: the guided assembly (app/incoming.py)
 
         # viewport + view bar
         self.viewer = OCCViewerWidget()
@@ -2395,7 +2395,7 @@ class MainWindow(QMainWindow):
             if prev is None or not inst.get("placement") or prev.get("moved") == inst.get("moved") \
                     or inst["name"] in skip:
                 continue  # not one its constraints moved (an edit of assembly.py moves it without a glide), or one
-                # that flies from the Incoming row (app/incoming.py)
+                # that the guided assembly shows joining (app/incoming.py)
             a, b = pose.from_list(prev["placement"]), pose.from_list(inst["placement"])
             way = self._how_far(a, b)
             if way["mm"] < 1e-4 and way["deg"] < 1e-4:
@@ -2495,7 +2495,7 @@ class MainWindow(QMainWindow):
         self.assembly_panel.set_assembly(self.assembly)
         self.joints_panel.set_assembly(self.assembly)
         first = self._first_load
-        self.live.prepare(event, first)  # what waits in the Incoming row (shown, loose parts too)
+        self.live.prepare(event, first)  # the guided assembly's parts in play (shown, loose parts too)
         hidden = self.loose - self.loose_shown - set(self.live.waiting)
         new = (set(self.items) | {i.name for i in event["scene"]}) - hidden
         old |= {i.name for i in self.scene_items}
@@ -2504,8 +2504,10 @@ class MainWindow(QMainWindow):
         fit: bool | list[str] = first or bool(new - old)
         if first and self.assembly and self.assembly.get("ok"):
             fit = [i["name"] for i in self.assembly["instances"]]  # the assembly, not loose parts
-        # a task agent's new part, or the rest of a first build whose start is shown already: the camera glides
-        glide = bool(fit) and ((fit is True and self.live.live_build) or (first and partial))
+        if self.live.live_build:
+            fit = False  # a task agent's build: the guided assembly moves the camera (app/incoming.py)
+        # the rest of a first build whose start is shown already: the camera glides
+        glide = bool(fit) and first and partial
         if first and partial and not new - old:
             glide = fit = False  # nothing new since the build so far: the camera stays where the user put it
         self._display(fit=False if glide else fit)

@@ -64,6 +64,9 @@ from build123d import *
 result = Box(10, 10, 10)
 '''
 
+# a new part's plain-English name and what it does: Gusset refuses a task agent's new part without them
+WORDS = {"title": "Test part", "use": "shows the guided assembly"}
+
 
 def emit(obj: dict) -> None:
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -159,7 +162,7 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
         if "bearing" in low and "shaft" in low:
             return await mount_bearing_and_shaft(call)
         if "bad part" in low:
-            ok, out = await call("new_part", {"name": "bad", "code": BAD_CODE})
+            ok, out = await call("new_part", {**WORDS, "name": "bad", "code": BAD_CODE})
             return "The part was rejected: " + (str(out)[:200] if not ok else "unexpectedly accepted")
         if "selection" in low:
             ok, out = await call("get_selection", {})
@@ -167,7 +170,7 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return f"You selected {len(sel)} item(s): " + ", ".join(r.get("id", "?") for r in sel)
         if "bracket" in low:
             await call("list_project", {})
-            ok, out = await call("new_part", {"name": "l_bracket", "code": BRACKET_FIRST_TRY})
+            ok, out = await call("new_part", {**WORDS, "name": "l_bracket", "code": BRACKET_FIRST_TRY})
             errors = out.get("part", {}).get("dfm", {}).get("errors") if isinstance(out, dict) else None
             if ok and errors:
                 await call("dfm", {"part": "l_bracket"})
@@ -182,7 +185,7 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
                     f"DFM clean after moving the base holes off the bend. Flat pattern: {files}.")
         if "plate" in low:
             await call("list_project", {})
-            ok, out = await call("new_part", {"name": "plate", "code": PLATE_CODE})
+            ok, out = await call("new_part", {**WORDS, "name": "plate", "code": PLATE_CODE})
             if "render" in low:
                 await call("render_view", {"view": "iso", "width": 400, "height": 300})
             part = out.get("part") if isinstance(out, dict) else None
@@ -653,7 +656,7 @@ async def mock_at_selection(call) -> str:
         return "Select where the mock attaches first."
     r = refs[0]
     to = {"component": r["component"], "topology": r["topology"], "index": r.get("index")}
-    ok, out = await call("new_mock", {"name": "sensor", "code": SENSOR_MOCK,
+    ok, out = await call("new_mock", {**WORDS, "name": "sensor", "code": SENSOR_MOCK,
                                       "attach": [{"frame": "mount", "to": to}]})
     if not ok:
         return f"new_mock failed: {out}"
@@ -680,7 +683,7 @@ async def bearing_into_bore(call, low: str) -> str:
     if not ok or not found["results"]:
         return f"catalog_search failed: {found}"
     top = found["results"][0]
-    ok, out = await call("place", {"component": top["id"], "choices": top["choices_used"], "target": target})
+    ok, out = await call("place", {**WORDS, "component": top["id"], "choices": top["choices_used"], "target": target})
     if not ok:
         return f"place failed: {out}"
     ok, check = await call("check_assembly", {"motion": False})
@@ -695,12 +698,12 @@ async def stepper_and_coupler(call) -> str:
     if target is None:
         return "Select the plate face first."
     ok, motors = await call("catalog_search", {"query": "nema 17 stepper"})
-    ok, motor = await call("place", {"component": motors["results"][0]["id"], "name": "stepper", "target": target})
+    ok, motor = await call("place", {**WORDS, "component": motors["results"][0]["id"], "name": "stepper", "target": target})
     if not ok:
         return f"place failed: {motor}"
     ok, couplers = await call("catalog_search", {"query": "5 mm shaft coupler"})
     pick = next(r for r in couplers["results"] if r["category"] == "coupler")
-    ok, coupler = await call("place", {"component": pick["id"], "name": "coupler",
+    ok, coupler = await call("place", {**WORDS, "component": pick["id"], "name": "coupler",
                                        "target": "stepper/frame/shaft_tip", "joint": "revolute"})
     if not ok:
         return f"place failed: {coupler}"
@@ -734,7 +737,7 @@ async def from_mcmaster(call) -> str:
     ok, out = await call("vendor_fetch_cad", {"vendor": "mcmaster", "part_number": hit["part_number"]})
     if not ok:
         return f"vendor_fetch_cad failed: {out}"
-    ok, placed = await call("place", {"component": out["component"]})
+    ok, placed = await call("place", {**WORDS, "component": out["component"]})
     return (f"Brought in McMaster-Carr {hit['part_number']} ({hit.get('price', '')}) as {out['component']}"
             + (" and placed it." if ok else f"; placing failed: {placed}"))
 
@@ -748,10 +751,10 @@ async def spare_bracket(call, low: str) -> str:
     and ends its turn; after "Use a joint instead" it joins it."""
     if "nothing holds it" in low:
         await call("list_assembly", {})
-        ok, out = await call("add_component", {"source": "bracket", "name": "spare", "at": SPARE_AT})
+        ok, out = await call("add_component", {**WORDS, "source": "bracket", "name": "spare", "at": SPARE_AT})
         if ok:
             return "add_component took a position for spare: it should have been refused"
-        await call("add_component", {"source": "bracket", "name": "spare"})
+        await call("add_component", {**WORDS, "source": "bracket", "name": "spare"})
         ok, out = await call("ask_position", {"component": "spare", "at": SPARE_AT,
                                               "why": "Nothing in the design holds the spare bracket yet: the frame it "
                                                      "mounts to is not modelled."})
@@ -761,7 +764,7 @@ async def spare_bracket(call, low: str) -> str:
                 "fix it in place at (0, 0, 120)? Allow, or Use a joint instead, on the card.")
     if not low.startswith("use a joint for spare"):
         await call("list_assembly", {})
-        await call("add_component", {"source": "bracket", "name": "spare"})
+        await call("add_component", {**WORDS, "source": "bracket", "name": "spare"})
     ok, plate = await call("joint_frames", {"component": "base_plate"})
     side = next(f for f in plate["faces"] if f["type"] == "plane" and f["frame"]["z"] == [1.0, 0.0, 0.0])
     ok, out = await call("add_joint", {"type": "rigid", "a": side["ref"], "b": "spare/face/5", "name": "spare_on_plate",
@@ -776,15 +779,15 @@ async def spare_bracket(call, low: str) -> str:
 async def mount_bearing_and_shaft(call) -> str:
     """The M3 scenario: bearing rigid in the base plate's bore, shaft revolute in the bearing."""
     await call("list_assembly", {})
-    await call("add_component", {"source": "base_plate", "ground": True})
-    await call("add_component", {"source": "bearing_6000", "name": "bearing"})
+    await call("add_component", {**WORDS, "source": "base_plate", "ground": True})
+    await call("add_component", {**WORDS, "source": "bearing_6000", "name": "bearing"})
     ok, plate = await call("joint_frames", {"component": "base_plate"})
     bore = max((f for f in plate["faces"] if f["type"] == "cylinder"), key=lambda f: f.get("radius", 0))
     ok, out = await call("add_joint", {"type": "rigid", "a": bore["ref"], "b": "bearing/frame/outer",
                                        "name": "bearing_in_bore", "join": "pressed"})
     if not ok:
         return f"add_joint failed: {out}"
-    await call("add_component", {"source": "shaft"})
+    await call("add_component", {**WORDS, "source": "shaft"})
     ok, shaft = await call("joint_frames", {"component": "shaft"})
     journal = max((f for f in shaft["faces"] if f["type"] == "cylinder" and f.get("radius") == 5),
                   key=lambda f: -f["frame"]["origin"][2])

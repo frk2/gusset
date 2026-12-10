@@ -1802,23 +1802,28 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   back to Claude Code status when the turn ends, including after Stop. Hidden conversations do not animate.
   With reduced motion on, Working… stays visible with still dots.
 
-- **Changes as they land, and Incoming** (asked for by Faraz on 2026-12-09; decided the same day, Scratchpad mockup
-  "Incoming parts — mockup", all four answers A; `app/incoming.py`). While the viewport previews an open task, each
-  of its agent's builds shows as it lands: the bodies it changed (new, rebuilt or moved) pulse in the accent colour
-  for 0.7 s, and a line in the viewport's top-left corner says what the agent did ("T-3 rigid joint mount: stepper/
-  frame/pilot → plate/face/4"; the last three, each for 6 s). The parts the task added that nothing holds yet (no
-  joint, fixed position, dimension or constraint), and a new part no instance uses, wait in the **Incoming** row on the
-  ground in front of the assembly, along the bottom of the view it was laid out in, in a dashed tray captioned
-  "INCOMING · n", each labelled with its name, its tag colour and its use. The use is a short `use` argument of
-  `new_part`, `place`, `add_component`, `new_mock` and `import_part_step` (the `gusset:gusset-task` skill asks for it),
-  kept with the task in `tasks/T-n/incoming.json`, never in the project's files. When a joint, a constraint or an
-  allowed position places one, it flies (0.9 s, an eased arc) from its slot to where the solver put it and pulses as it
-  lands; the rest of the row slides together, and a newcomer drops into its slot (the camera glides to take it in). A part placed as it is added
-  (`place(target=...)`) shows in the next slot for 0.3 s and flies in. The row only changes where the viewer draws a
-  body: assembly.py keeps where it floats, a Ctrl-drag does not grab a part in the row, and a diff, the project view
-  and another task have no row and no ticker. With reduced motion the parts move at once; the pulses and the ticker
-  stay. The labels and ticker are drawn by OCCT (TopOSD), so window captures and the agent's renders of the live view
-  show them.
+- **Changes as they land: the guided assembly** (asked for by Faraz on 2026-12-09; decided the same day, Scratchpad
+  mockup "Guided assembly — mockup", answers A, A, A; `app/incoming.py`; it replaces the Incoming row of #163). While
+  the viewport previews an open task, its agent's parts join the assembly one at a time, like an assembly guide. A part
+  the agent adds that nothing holds yet (no joint, fixed position, dimension or constraint), or a new part no instance
+  uses, drops in beside the assembly (to the screen's right, 1.2 s, the camera taking both in) and hovers there, bobbing
+  gently for 15 s, in a **bubble**: a card beside the part with a leader to it, its step number, its plain-English name
+  (the tool's `title`), what it does (its `use`) and "Waits for its joint". When a joint, a constraint or an allowed
+  position places a new part (also one placed as it is added, `place(target=...)`), its turn plays: the camera zooms in
+  where it goes (1.4 s), the part hovers just off its place along the joint's axis, on the side away from the assembly
+  (0.8 s), slides slowly into place (2.4 s, slow in and out), lands with an accent outline and "✓ Joined to <part>"
+  (0.8 s), then the bubble goes and the view zooms out to the whole assembly (1.4 s) before the next part's turn. The
+  bubble says "→ onto <part>" (the joint's other side, by its title) while it joins. A part added while another's turn
+  plays waits its turn, not shown. `new_part`, `place`, `add_component`, `new_mock` and `import_part_step` refuse a task
+  agent's call without `title` and `use` (the `gusset:gusset-task` skill asks for both, and for one part at a time:
+  add it, join it, then the next); they are kept with the task in `tasks/T-n/incoming.json`, never in the project's
+  files. A rebuild pulses the other bodies it changed for 0.7 s, and a line in the viewport's top-left corner says what
+  the agent did ("T-3 rigid joint mount: stepper/frame/pilot → plate/face/4"; the last three, each for 6 s). All of it
+  is drawn only: assembly.py keeps where a part floats, a Ctrl-drag does not grab a part in play, and a diff, the
+  project view and another task have no guide and no ticker. A press or a scroll in the viewport takes the camera: the
+  turn playing moves no more. With reduced motion nothing moves: a part shows at its spot with its bubble, and a joined
+  one in place with its bubble for 3 s. The bubble and the ticker are drawn by OCCT (TopOSD), so window captures and
+  the agent's renders of the live view show them.
 
 The Agent chat groups all tool calls in a turn under one collapsed row at the first call.
 The row counts the calls and flags any failures. Click it to see each call's status, arguments

@@ -1,16 +1,21 @@
-"""An agent's changes as they land, and the Incoming row (decided with Faraz on 2026-12-09, Scratchpad mockup
-"Incoming parts — mockup", all four answers A): in a task the viewport previews, a part the agent adds that nothing
-holds waits in a row in front of the assembly with its name and the ``use`` the agent gave; a joint flies it to its
-place; the ticker in the corner says what the agent did; the files never see the row."""
+"""The guided assembly (decided with Faraz on 2026-12-09, Scratchpad mockup "Guided assembly — mockup", answers A, A,
+A): in a task the viewport previews, each part the agent adds takes its turn. It hovers beside the assembly in a bubble
+with its plain-English name and what it does; its joint zooms the camera in where it goes, slides it in slowly from just
+off its place, and zooms out to the whole assembly before the next part. A part added meanwhile waits its turn, not
+shown. The agent must give each part a ``title`` and ``use``. The files never see any of it."""
 
 from __future__ import annotations
 
+import os
 import threading
+import time
 
 import pytest
 from PySide6.QtCore import QTimer
 
 from gusset.app.capture import capture_window
+from gusset.app.incoming import JOIN_PHASES, total_ms
+from gusset.service import ServiceError
 from tests.ui.helpers import open_window
 
 pytestmark = pytest.mark.gl
@@ -35,17 +40,49 @@ def _call(qtbot, w, tool: str, **args):
     return out["result"]
 
 
-def _settled(w):
-    return lambda: w.live.anim is None and not (w.assembly or {}).get("pending")
+def _idle(w):
+    return lambda: w.live.anim is None and not w.live.queue and not (w.assembly or {}).get("pending")
 
 
 def _key(trsf):
     return tuple(round(trsf.Value(r, c), 4) for r in (1, 2, 3) for c in (1, 2, 3, 4))
 
 
+class _Film:
+    """Window captures every ``every`` ms while the guide plays (the evidence's recording)."""
+
+    def __init__(self, w, folder, prefix: str, every: int = 100, most: int = 120):
+        self.w, self.folder, self.prefix, self.most = w, folder, prefix, most
+        self.frames: list = []
+        self.samples = 0
+        self.bubbles: list = []  # the bubble at each frame
+        self.scales: list[float] = []  # the camera's scale at each frame (smaller: closer)
+        self.timer = QTimer(w)
+        self.timer.setInterval(every)
+        self.timer.timeout.connect(self.grab)
+
+    def grab(self) -> None:
+        core = self.w.viewer.core
+        # GUSSET_GUIDE_VIDEO: the screen is being recorded (smoother without captures in between); samples only
+        if len(self.frames) < self.most and not os.environ.get("GUSSET_GUIDE_VIDEO"):
+            path = self.folder / f"{self.prefix}-{len(self.frames):03d}.png"
+            capture_window(self.w, self.w.viewer, path)
+            self.frames.append(path)
+        self.samples += 1
+        self.bubbles.append(dict(core.guide_overlay.bubble or {}))
+        self.scales.append(core.view.Camera().Scale())
+
+    def __enter__(self):
+        self.timer.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.timer.stop()
+
+
 @pytest.mark.pr_ui
-def test_new_parts_wait_in_incoming_and_fly_to_their_place(qtbot, demo_project, evidence_dir, monkeypatch):
-    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")  # the tests' default is reduced motion: here the parts fly
+def test_parts_join_one_at_a_time_in_a_guided_assembly(qtbot, demo_project, evidence_dir, monkeypatch):
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")  # the tests' default is reduced motion: here the parts move
     w = open_window(qtbot, demo_project)
     w.resize(1500, 950)
     core = w.viewer.core
@@ -53,59 +90,64 @@ def test_new_parts_wait_in_incoming_and_fly_to_their_place(qtbot, demo_project, 
     task = tasks.start("Add a second bearing and a spare knob")
     assert task["id"] == "T-1"
 
-    # 1. the agent drops in a bearing and adds a knob, neither joined: both wait in the row with their use
-    _call(qtbot, w, "place", component="bearing_6000", name="bearing_2", use="supports the shaft's far end")
-    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1" and "bearing_2" in core.row_trsf, timeout=60000)
-    _call(qtbot, w, "add_component", source="knob", name="knob_2", use="a spare knob for the far end")
-    qtbot.waitUntil(lambda: "knob_2" in core.row_trsf and _settled(w)(), timeout=60000)
-    assert w.live.waiting == ["bearing_2", "knob_2"]
-    assert tasks.uses("T-1")["bearing_2"] == "supports the shaft's far end"
-    labels = {lab["name"]: lab["use"] for lab in core.incoming_overlay.labels}
-    assert labels == {"bearing_2": "supports the shaft's far end", "knob_2": "a spare knob for the far end"}
-    assert core.incoming_overlay.caption[1] == "INCOMING · 2"
-    # the row is drawn only: assembly.py has no position for the knob, and the scene's own item keeps where it floats
-    staged = (tasks.sandbox_root("T-1") / "assembly.py").read_text(encoding="utf-8")
-    assert 'ASSEMBLY.add("knob_2", "knob")' in staged
-    scene_knob = next(i for i in w.scene_items if i.name == "knob_2")
-    assert _key(scene_knob.trsf()) != _key(core.row_trsf["knob_2"])
-    assert core.component_at(*core.project("knob_2", (0, 0, 5))) is None  # nothing to Ctrl-drag in the row
-    # the ticker says what the agent did, newest last
-    assert core.incoming_overlay.ticker[-1] == "T-1 added knob_2"
+    # 0. a part without its plain-English name and use is refused, so the agent gives them
+    with pytest.raises(ServiceError, match="`title`"):
+        _call(qtbot, w, "add_component", source="knob", name="knob_2", use="a spare knob")
+    assert "knob_2" not in (tasks.sandbox_root("T-1") / "assembly.py").read_text(encoding="utf-8")
+
+    # 1. the agent drops in a bearing, not joined yet: it drops in beside the assembly and hovers in its bubble
+    _call(qtbot, w, "place", component="bearing_6000", name="bearing_2", title="Shaft end bearing",
+          use="holds the shaft's far end so it spins true")
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1" and w.live.hover is not None, timeout=60000)
+    qtbot.waitUntil(_idle(w), timeout=60000)
+    assert w.live.hover["name"] == "bearing_2" and tasks.uses("T-1")["bearing_2"]["title"] == "Shaft end bearing"
+    bubble = core.guide_overlay.bubble
+    assert (bubble["step"], bubble["title"], bubble["use"], bubble["to"]) == (
+        1, "Shaft end bearing", "holds the shaft's far end so it spins true", "Waits for its joint")
+    # drawn only: assembly.py has no position for it, the scene's item keeps where it floats, and nothing to drag
+    scene_bearing = next(i for i in w.scene_items if i.name == "bearing_2")
+    assert "bearing_2" in core.drawn_at and _key(scene_bearing.trsf()) != _key(core.drawn_at["bearing_2"])
+    assert core.component_at(*core.project("bearing_2", (0, 0, 0))) is None
+    assert not hasattr(core, "row_trsf")  # no Incoming row any more
+    assert core.guide_overlay.ticker[-1] == "T-1 dropped in bearing_2"
     w.statusBar().clearMessage()
-    capture_window(w, w.viewer, evidence_dir / "incoming-row.png")
+    capture_window(w, w.viewer, evidence_dir / "guide-hover.png")
+    fit_scale = core.view.Camera().Scale()
 
-    # 2. a joint places the bearing: it flies from its slot to the plate, the knob slides to the middle
-    frames: list = []
-    timer = QTimer(w)
-    timer.setInterval(60)
-
-    def grab() -> None:
-        if w.live.anim is not None and len(frames) < 40:
-            path = evidence_dir / f"fly-{len(frames):02d}.png"
-            capture_window(w, w.viewer, path)
-            frames.append(path)
-
-    timer.timeout.connect(grab)
-    timer.start()
-    start = core.row_trsf["bearing_2"]
-    _call(qtbot, w, "add_joint", type="rigid", name="bearing_2_on_plate", a="base_plate/face/12",
-          b="bearing_2/frame/outer", offset=75, join="pressed")  # above the knob, in view
-    qtbot.waitUntil(lambda: "bearing_2" not in core.row_trsf, timeout=60000)
-    assert "bearing_2" in w.live.landed and "knob_2" in core.row_trsf
-    qtbot.waitUntil(_settled(w), timeout=60000)
-    timer.stop()
+    # 2. its joint plays its turn: zoom in, hover just off its place, slide in slowly, land, zoom out
+    with _Film(w, evidence_dir, "join") as film:
+        t0 = time.monotonic()
+        _call(qtbot, w, "add_joint", type="rigid", name="bearing_2_on_plate", a="base_plate/face/12",
+              b="bearing_2/frame/outer", offset=75, join="pressed")
+        qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "bearing_2", timeout=60000)
+        # 3. a knob the agent adds meanwhile waits its turn, not shown
+        _call(qtbot, w, "add_component", source="knob", name="knob_2", title="Spare knob",
+              use="a second knob for the far end")
+        qtbot.waitUntil(lambda: "knob_2" in core.items, timeout=60000)
+        assert w.live.step["name"] == "bearing_2" and [q["name"] for q in w.live.queue] == ["knob_2"]
+        assert core.drawn_at["knob_2"] is None and not core.context.IsDisplayed(core.ais["knob_2"])
+        qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "knob_2", timeout=60000)
+        took = time.monotonic() - t0
+        qtbot.waitUntil(_idle(w), timeout=60000)
+    assert took >= total_ms(JOIN_PHASES) / 1000 - 0.3, took  # slow: the whole turn, not a jump
     end = core.items["bearing_2"].trsf()
-    assert _key(core.ais["bearing_2"].LocalTransformation()) == _key(end) != _key(start)  # landed where it is placed
-    assert core.incoming_overlay.caption[1] == "INCOMING · 1"
-    assert [lab["name"] for lab in core.incoming_overlay.labels] == ["knob_2"]
-    assert core.incoming_overlay.ticker[-1] == "T-1 rigid joint bearing_2_on_plate: bearing_2/frame/outer → " \
-                                               "base_plate/face/12"
-    assert len(frames) >= 5, len(frames)
-    capture_window(w, w.viewer, evidence_dir / "incoming-landed.png")
+    assert _key(core.ais["bearing_2"].LocalTransformation()) == _key(end)  # landed where it is placed
+    # the turn zoomed in (a smaller scale) with the bubble saying where it goes, then said it joined
+    joining = [b for b in film.bubbles if b.get("title") == "Shaft end bearing"]
+    assert any(b["to"] == "→ onto Base plate" for b in joining), joining[:3]
+    assert any(b.get("done") and b["to"] == "✓ Joined to Base plate" for b in joining)
+    assert min(film.scales) < 0.7 * fit_scale, (min(film.scales), fit_scale)
+    # the knob's turn came after: it hovers in its bubble, step 2
+    assert w.live.hover["name"] == "knob_2"
+    assert (core.guide_overlay.bubble["step"], core.guide_overlay.bubble["title"]) == (2, "Spare knob")
+    assert film.samples >= 30, film.samples
+    capture_window(w, w.viewer, evidence_dir / "guide-next.png")
 
-    # 3. the project view has no row and no ticker; previewing the task again shows the row as it was
+    # 4. the project view has no guide and no ticker; previewing the task again shows the parts where they are
     w.controller.set_preview(None)
-    qtbot.waitUntil(lambda: not core.row_trsf and not core.incoming_overlay.ticker, timeout=30000)
+    qtbot.waitUntil(lambda: not core.drawn_at and core.guide_overlay.bubble is None
+                    and not core.guide_overlay.ticker, timeout=30000)
     w.controller.set_preview("T-1")
-    qtbot.waitUntil(lambda: list(core.row_trsf) == ["knob_2"], timeout=30000)
+    qtbot.waitUntil(lambda: "knob_2" in core.items, timeout=30000)
+    assert w.live.hover is None and not core.drawn_at
     w.close()

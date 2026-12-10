@@ -1,32 +1,39 @@
-"""Agent changes as they land, and the Incoming row (decided with Faraz on 2026-12-09, Scratchpad mockup "Incoming
-parts — mockup", all four answers A).
+"""The guided assembly: a task agent's parts join the assembly one at a time (asked for by Faraz on 2026-12-09;
+decided the same day, Scratchpad mockup "Guided assembly — mockup", answers A, A, A). It replaces #163's Incoming row.
 
-While the viewport previews an open task, the parts its agent added that nothing holds yet (no joint, fixed position,
-dimension or constraint), and a new part not in the assembly, wait in a row on the ground in front of the assembly, each
-labelled with its name and what the agent said it is for (a tool's ``use``, kept with the task). When a joint, a
-constraint or a position places one, it flies along an arc to where the solver put it. Every rebuild of the previewed
-task pulses what it changed, and a line in the viewport's top-left corner says what the agent did.
+While the viewport previews an open task, each part its agent adds takes its turn, like an assembly guide. It hovers
+beside the assembly in a bubble with its plain-English name and what it does (a tool's ``title`` and ``use``, kept with
+the task). When a joint, a constraint or a position places it, the camera zooms in where it goes, the part hovers just
+off its place, slides slowly into it and pulses, and the view zooms out to the whole assembly before the next part's
+turn. A part the agent adds while another plays waits for its turn, not shown. Every rebuild pulses what it changed,
+and a line in the viewport's top-left corner says what the agent did.
 
-All of it is drawn only: nothing here changes a file, and the row moves only where the viewer draws a body. The pure
-parts (which names wait, the row's layout, the ticker's words) need no OCCT; ``IncomingOverlay`` draws the labels.
+All of it is drawn only: nothing here changes a file. The pure parts (which parts wait, the timeline, the approach,
+where the bubble goes, the ticker's words) need no OCCT; ``GuideOverlay`` draws the bubble and the ticker.
 """
 
 from __future__ import annotations
 
 import math
+import re
+import time
 from collections.abc import Iterable
 from typing import Any
 
-# the tools whose ``use`` (what a new part is for) labels it in the row; the controller keeps it with the task
+# the tools that add a part: they take its ``title`` and ``use`` (the controller keeps them with the task)
 USE_TOOLS = frozenset({"new_part", "add_component", "place", "new_mock", "import_part_step"})
-FLY_MS = 900  # a part's flight from its slot to its place
-SETTLE_MS = 450  # the row closing up, and a new part dropping into its slot
+ARRIVE_MS = 1200  # a new part dropping in beside the assembly, the camera taking it in
+# a part joining: the camera zooms in where it goes, it hovers just off its place, slides in, lands, the view zooms out
+JOIN_PHASES = (("zoom", 1400), ("hold", 800), ("join", 2400), ("landed", 800), ("out", 1400))
+STILL_MS = 3000  # reduced motion: how long a joined part's bubble stays
 PULSE_MS = 700  # a changed part's accent outline
-HOLD_MS = 300  # a part placed as it was added shows in the row this long before it flies
+FRAME_MS = 33  # a hovering part's bob: one frame
+BOB_MS = 1800  # its period
+BOB_FOR_MS = 15000  # it bobs this long, then rests
 TICKER_MS = 6000  # how long a ticker line stays
 TICKER_LINES = 3
-LABEL_PX = 170  # a label's use wraps at this width (logical pixels); the row spaces its slots at least this wide
-GAP = 15.0  # the least gap between two parts of the row, and from the row to the assembly (mm)
+BUBBLE_PX = 200  # the bubble's text wraps at this width (logical pixels)
+GAP = 15.0  # the least gap between a hovering part and the assembly (mm)
 
 
 # ------------------------------------------------------------------------------------------------ the agent's words
@@ -139,104 +146,189 @@ def incoming_names(assembly: dict[str, Any] | None, results: Iterable[dict[str, 
     return kept + [n for n in waiting if n not in kept]
 
 
-def use_of(name: str, source: str, uses: dict[str, str]) -> str:
-    return uses.get(name) or uses.get(source) or ""
+def humanize(name: str) -> str:
+    """A name in words, for a part without a title: "lead_screw_bearing" -> "Lead screw bearing"."""
+    words = " ".join(re.sub(r"[_\-/]+", " ", name or "").split())
+    return words[:1].upper() + words[1:]
 
 
-# ------------------------------------------------------------------------------------------------ the row
-def row_axes(right: tuple[float, float, float], toward: tuple[float, float, float],
-             up: tuple[float, float, float]) -> tuple[tuple[float, float], tuple[float, float]]:
-    """The row's direction on the ground (the screen's right, flattened) and its front (toward the viewer, or the
-    screen's bottom looking straight down), so the row reads along the bottom of the view it was laid out in."""
-    rx, ry = right[0], right[1]
-    n = math.hypot(rx, ry)
-    if n < 1e-6:  # looking along the ground's right: any ground direction
-        rx, ry, n = 1.0, 0.0, 1.0
-    rx, ry = rx / n, ry / n
-    fx, fy = toward[0], toward[1]
-    if math.hypot(fx, fy) < 0.2:  # from above: the screen's bottom
-        fx, fy = -up[0], -up[1]
-    front = (-ry, rx) if (-ry * fx + rx * fy) >= 0 else (ry, -rx)
-    return (rx, ry), front
+def words_of(name: str, source: str, uses: dict[str, dict[str, str]]) -> dict[str, str]:
+    """A part's title and use, from what the agent said of its instance or its source; its name in words without."""
+    said = uses.get(name) or uses.get(source) or {}
+    return {"title": said.get("title") or humanize(source or name), "use": said.get("use") or ""}
 
 
-def _extent(lo: tuple[float, ...], hi: tuple[float, ...], d: tuple[float, float]) -> float:
-    return abs(hi[0] - lo[0]) * abs(d[0]) + abs(hi[1] - lo[1]) * abs(d[1])
+# ------------------------------------------------------------------------------------------------ the timeline
+def phase_at(ms: float, phases: tuple[tuple[str, int], ...]) -> tuple[str, float]:
+    """Which phase ``ms`` into a part's turn falls in, and how far through it (0-1)."""
+    for name, length in phases:
+        if ms < length:
+            return name, (ms / length if length else 1.0)
+        ms -= length
+    return phases[-1][0], 1.0
 
 
-def row_layout(placed: tuple[tuple[float, float, float], tuple[float, float, float]] | None,
-               boxes: list[tuple[tuple[float, float, float], tuple[float, float, float]]],
-               right: tuple[float, float] = (1.0, 0.0), front: tuple[float, float] = (0.0, -1.0),
-               pitch: float = 0.0) -> dict[str, Any]:
-    """Lay the row out: ``boxes`` are the waiting parts' world boxes where they are drawn now (min, max), ``placed``
-    the rest of the scene's. Each part moves (``moves``: a translation) to its slot, in a row along ``right``, centred
-    on the assembly, in front of it (``front``), standing on its lowest point. ``tray`` is the row's outline on the
-    ground (four corners), ``anchors`` the front of each slot on the ground (its label hangs there), ``caption`` the
-    tray's back left corner (its caption sits there). ``pitch``: the least width of a slot (a label's, in mm at the
-    view's zoom), so the labels under the parts stand side by side."""
-    if not boxes:
-        return {"moves": [], "tray": [], "anchors": [], "caption": None}
-    if placed is not None:
-        (x0, y0, z0), (x1, y1, _z1) = placed
-        cx, cy, ground = (x0 + x1) / 2, (y0 + y1) / 2, z0
-        reach = max((px - cx) * front[0] + (py - cy) * front[1] for px in (x0, x1) for py in (y0, y1))
-        size = math.hypot(x1 - x0, y1 - y0)
+def total_ms(phases: tuple[tuple[str, int], ...]) -> int:
+    return sum(length for _name, length in phases)
+
+
+def smooth(t: float) -> float:
+    """Slow in, slow out (smootherstep): no jerk at either end."""
+    t = min(max(t, 0.0), 1.0)
+    return t * t * t * (t * (6 * t - 15) + 10)
+
+
+def ease_out(t: float) -> float:
+    t = min(max(t, 0.0), 1.0)
+    return 1 - (1 - t) ** 3
+
+
+def bob(ms: float, size: float) -> float:
+    """How high a hovering part is above its spot, ``ms`` after it started hovering (mm)."""
+    return min(max(0.04 * size, 0.5), 4.0) * math.sin(2 * math.pi * ms / BOB_MS)
+
+
+# ------------------------------------------------------------------------------------------------ where it hovers
+Box = tuple[tuple[float, float, float], tuple[float, float, float]]
+
+
+def centre(box: Box) -> tuple[float, float, float]:
+    return tuple((a + b) / 2 for a, b in zip(box[0], box[1], strict=True))  # type: ignore[return-value]
+
+
+def size_of(box: Box) -> float:
+    return math.dist(box[0], box[1])
+
+
+def union(*boxes: Box | None) -> Box | None:
+    real = [b for b in boxes if b is not None]
+    if not real:
+        return None
+    return (tuple(min(b[0][i] for b in real) for i in range(3)),  # type: ignore[return-value]
+            tuple(max(b[1][i] for b in real) for i in range(3)))
+
+
+def shifted(box: Box, move: tuple[float, float, float]) -> Box:
+    return (tuple(a + m for a, m in zip(box[0], move, strict=True)),  # type: ignore[return-value]
+            tuple(a + m for a, m in zip(box[1], move, strict=True)))
+
+
+def grown(box: Box, by: float) -> Box:
+    return tuple(a - by for a in box[0]), tuple(a + by for a in box[1])  # type: ignore[return-value]
+
+
+def _unit(v: Iterable[float]) -> tuple[float, float, float] | None:
+    v = tuple(float(x) for x in v)
+    n = math.sqrt(sum(x * x for x in v))
+    return tuple(x / n for x in v) if n > 1e-9 else None  # type: ignore[return-value]
+
+
+def hover_move(rest: Box | None, part: Box, right: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Where a new part hovers while it waits for its joint: beside the assembly (``rest``), to the screen's right
+    (``right``), a little above its middle. Returns the move of the part from where its box ``part`` is."""
+    pc = centre(part)
+    if rest is None:
+        return (-pc[0], -pc[1], -pc[2] + (part[1][2] - part[0][2]))
+    rc = centre(rest)
+    r = _unit(right) or (1.0, 0.0, 0.0)
+
+    def reach(box: Box) -> float:
+        return sum(abs(box[1][i] - box[0][i]) * abs(r[i]) for i in range(3)) / 2
+
+    gap = max(GAP, 0.25 * max(size_of(rest), size_of(part)))
+    along = reach(rest) + gap + reach(part)
+    lift = 0.15 * (rest[1][2] - rest[0][2])
+    target = tuple(rc[i] + r[i] * along for i in range(3))
+    return (target[0] - pc[0], target[1] - pc[1], target[2] + lift - pc[2])
+
+
+def approach(final: Box, axis: Iterable[float] | None, rest: Box | None) -> tuple[float, float, float]:
+    """Where a part hovers just before it joins: off its place along the joint's axis (a face's normal, a shaft's
+    axis), on the side away from the rest of the assembly; without an axis, straight out from the assembly.
+    Returns the move from its place."""
+    fc = centre(final)
+    d = max(1.2 * size_of(final), 2 * GAP)
+    n = _unit(axis) if axis is not None else None
+    rc = centre(rest) if rest is not None else None
+    if n is None:
+        out = _unit(fc[i] - rc[i] for i in range(3)) if rc is not None else None
+        n = out or (0.0, 0.0, 1.0)
+        return tuple(x * d for x in n)  # type: ignore[return-value]
+    if rc is not None:
+        plus = math.dist([fc[i] + n[i] * d for i in range(3)], rc)
+        minus = math.dist([fc[i] - n[i] * d for i in range(3)], rc)
+        sign = 1.0 if plus >= minus - 1e-9 else -1.0
     else:
-        cx = cy = ground = reach = 0.0
-        size = 0.0
-    widths = [max(_extent(lo, hi, right), 1.0, pitch) for lo, hi in boxes]
-    depths = [max(_extent(lo, hi, front), 1.0) for lo, hi in boxes]
-    gap = max(GAP, 0.06 * max(size, sum(widths)))
-    total = sum(widths) + gap * (len(boxes) - 1)
-    deep = max(depths)
-    v = reach + 1.5 * gap + deep / 2 if placed is not None else 0.0
-    moves, anchors = [], []
-    u = -total / 2
-    for (lo, hi), w in zip(boxes, widths, strict=True):
-        u += w / 2
-        tx, ty = cx + right[0] * u + front[0] * v, cy + right[1] * u + front[1] * v
-        moves.append((tx - (lo[0] + hi[0]) / 2, ty - (lo[1] + hi[1]) / 2, ground - lo[2]))
-        anchors.append((tx + front[0] * deep / 2, ty + front[1] * deep / 2, ground))
-        u += w / 2 + gap
-    pad = 0.6 * gap
-    corners = []
-    for su, sv in ((-1, 1), (1, 1), (1, -1), (-1, -1)):
-        uu, vv = su * (total / 2 + pad), v + sv * (deep / 2 + pad)
-        corners.append((cx + right[0] * uu + front[0] * vv, cy + right[1] * uu + front[1] * vv, ground))
-    return {"moves": moves, "tray": corners, "anchors": anchors, "caption": corners[3]}
+        sign = 1.0 if n[2] >= 0 else -1.0  # from above
+    return tuple(sign * x * d for x in n)  # type: ignore[return-value]
 
 
-def arc(t: float, lift: float) -> float:
-    """How high a flying part is above the straight line from its slot to its place, a fraction ``t`` of the way."""
-    return 4.0 * lift * t * (1.0 - t)
+def bubble_place(part: tuple[float, float, float, float], size: tuple[float, float], view: tuple[float, float],
+                 side: str | None = None, gap: float = 28.0, margin: float = 10.0,
+                 away: tuple[float, float] | None = None, top: float | None = None
+                 ) -> tuple[tuple[float, float], str, tuple[float, float]]:
+    """Where the bubble goes beside the part's box on screen (``part``: x0, y0, x1, y1). ``away``: a screen point it
+    should not cover (where the part goes, or the rest of the assembly): the side facing away from it comes first,
+    then the sides across, left and right before above and below; it keeps the side it had (``side``) while that
+    fits. ``top``: the least y it may start at (the ticker is above). Returns its top-left
+    corner, the side, and where its leader meets the part."""
+    x0, y0, x1, y1 = part
+    top = margin if top is None else max(top, margin)
+    w, h = size
+    width, height = view
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    spots = {"left": (x0 - gap - w, cy - h / 2), "right": (x1 + gap, cy - h / 2),
+             "above": (cx - w / 2, y0 - gap - h), "below": (cx - w / 2, y1 + gap)}
+
+    def fits(spot: tuple[float, float]) -> bool:
+        x, y = spot
+        return x >= margin and y >= top and x + w <= width - margin and y + h <= height - margin
+
+    ax, ay = (cx - away[0], cy - away[1]) if away is not None else (cx - width / 2, 0.0)
+    n = math.hypot(ax, ay)
+    ax, ay = (ax / n, ay / n) if n > 1e-6 else (0.0, 0.0)
+    facing = {"left": -ax, "right": ax, "above": -ay, "below": ay}  # 1: away from the point, -1: toward it
+    order = sorted(spots, key=lambda k: -(facing[k] + (0.05 if k in ("left", "right") else 0.0)))
+    if side in spots:  # kept through a turn while it fits: a bubble that jumps sides is hard to follow
+        order = [side] + [k for k in order if k != side]
+    chosen = next((k for k in order if fits(spots[k])), order[0])
+    x, y = spots[chosen]
+    x = min(max(x, margin), max(margin, width - w - margin))
+    y = min(max(y, top), max(top, height - h - margin))
+    inset = 0.18
+    anchor = {"left": (x0 + inset * (x1 - x0), cy), "right": (x1 - inset * (x1 - x0), cy),
+              "above": (cx, y0 + inset * (y1 - y0)), "below": (cx, y1 - inset * (y1 - y0))}[chosen]
+    return (x, y), chosen, anchor
 
 
 # ------------------------------------------------------------------------------------------------ drawing
-class IncomingOverlay:
-    """The row's labels (a part's name and use under its slot), the tray's caption and the ticker (the agent's last
-    changes in the top-left corner): one non-pickable 2D structure in OCCT's TopOSD layer, so screenshots and
-    the agent's renders of the live view show them too. ``update`` projects the anchors again for each frame."""
+class GuideOverlay:
+    """The part's bubble (its step, title, use and where it goes, a leader to the part) and the ticker (the agent's
+    last changes in the top-left corner): one non-pickable 2D structure in OCCT's TopOSD layer, so screenshots and the
+    agent's renders of the live view show them too. ``update`` projects the part's box again for each frame."""
 
     def __init__(self, manager):
         self.manager = manager
         self.structure = None
-        self.labels: list[dict[str, Any]] = []  # {"at": (x, y, z), "name", "use", "tag"}
-        self.caption: tuple[tuple[float, float, float], str] | None = None
+        self.bubble: dict[str, Any] | None = None  # {"step", "title", "use", "to", "done", "corners", "avoid"}
         self.ticker: list[str] = []  # newest last
+        self.side: str | None = None  # where the bubble sits beside the part: it keeps it while it fits
         self._drawn: Any = None
 
-    def set(self, labels: list[dict[str, Any]], caption: tuple[tuple[float, float, float], str] | None) -> None:
-        self.labels, self.caption = list(labels), caption
+    def set_bubble(self, bubble: dict[str, Any] | None) -> None:
+        if bubble is None or self.bubble is None or bubble.get("title") != self.bubble.get("title"):
+            self.side = None
+        self.bubble = dict(bubble) if bubble is not None else None
 
     def set_ticker(self, lines: list[str]) -> None:
         self.ticker = list(lines)
 
     @property
     def active(self) -> bool:
-        return bool(self.labels or self.caption or self.ticker)
+        return bool(self.bubble or self.ticker)
 
     def clear(self) -> None:
-        self.labels, self.caption, self.ticker = [], None, []
+        self.bubble, self.ticker, self.side = None, [], None
         self._drawn = None
         if self.structure is not None:
             self.structure.Clear()
@@ -258,62 +350,77 @@ class IncomingOverlay:
             self.structure.SetTransformPersistence(Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_UPPER))
         return self.structure
 
-    def update(self, camera, width: int, height: int, scale: float) -> None:
-        from PySide6.QtCore import QPointF, QRectF
-
+    def layout(self, camera, width: int, height: int, scale: float) -> dict[str, Any] | None:
+        """The bubble on screen: its box, lines, leader and sizes; None when it has no part to point at."""
         from .diff_callouts import _width, wrap_caption
 
-        name_size, use_size = max(11, round(13 * scale)), max(10, round(12 * scale))
-        pad = 8 * scale
-        boxes: list[tuple[QRectF, dict[str, Any]]] = []
-        for label in self.labels:
-            p = camera.Project(_pnt(label["at"]))
-            x, y = (p.X() + 1) * width / 2, (1 - p.Y()) * height / 2
-            if not (-50 <= x <= width + 50 and -50 <= y <= height + 50):
-                continue
-            uses = wrap_caption(label["use"], use_size, LABEL_PX * scale)[:2] if label["use"] else ()
-            w = max([_width(label["name"], name_size) + 16 * scale] + [_width(u, use_size) for u in uses])
-            w += 2 * pad
-            h = name_size + len(uses) * (use_size + 4 * scale) + 2 * pad * 0.75
-            label = {**label, "lines": uses}
-            rect = QRectF(x - w / 2, y + 8 * scale, w, h)
-            rect.moveLeft(min(max(rect.left(), 4 * scale), max(4 * scale, width - w - 4 * scale)))
-            for other, _ in boxes:  # a neighbour's label in the way: hang this one lower
-                if rect.intersects(other.adjusted(-3 * scale, -3 * scale, 3 * scale, 3 * scale)):
-                    rect.moveTop(other.bottom() + 4 * scale)
-            rect.moveTop(min(rect.top(), height - h - 4 * scale))
-            boxes.append((rect, label))
-        caption = None
-        if self.caption is not None:
-            p = camera.Project(_pnt(self.caption[0]))
-            caption = (QPointF((p.X() + 1) * width / 2 + 2 * scale, (1 - p.Y()) * height / 2 - 9 * scale),
-                       self.caption[1])
-        key = ([(round(r.x()), round(r.y()), round(r.width()), lab["name"], lab["lines"], lab["tag"]) for r, lab in boxes],
-               caption and (round(caption[0].x()), round(caption[0].y()), caption[1]), tuple(self.ticker), width,
-               height, scale)
+        b = self.bubble
+        if not b or not b.get("corners"):
+            return None
+        pts = []
+        for xyz in b["corners"]:
+            p = camera.Project(_pnt(xyz))
+            pts.append(((p.X() + 1) * width / 2, (1 - p.Y()) * height / 2))
+        part = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+        title_size, use_size, to_size = max(12, round(14 * scale)), max(11, round(12.5 * scale)), max(11, round(12 * scale))
+        pad, chip = 11 * scale, 10 * scale
+        uses = wrap_caption(b.get("use") or "", use_size, BUBBLE_PX * scale)[:3] if b.get("use") else ()
+        to = b.get("to") or ""
+        w = max([_width(b["title"], title_size) + 2 * chip + 8 * scale] + [_width(u, use_size) for u in uses]
+                + [_width(to, to_size)] + [150 * scale]) + 2 * pad
+        h = 2 * pad + max(title_size, 2 * chip) + len(uses) * (use_size + 5 * scale) + (to_size + 9 * scale if to else 0)
+        away = None
+        pc = ((part[0] + part[2]) / 2, (part[1] + part[3]) / 2)
+        for xyz in b.get("avoid") or ():  # the first that is not where the part is
+            p = camera.Project(_pnt(xyz))
+            at = ((p.X() + 1) * width / 2, (1 - p.Y()) * height / 2)
+            if math.dist(at, pc) > 20 * scale:
+                away = at
+                break
+        lines = min(len(self.ticker), TICKER_LINES)  # the ticker's band in the top-left corner
+        top = 12 * scale + lines * (max(11, round(12.5 * scale)) + 14 * scale) + 6 * scale if lines else None
+        (x, y), side, anchor = bubble_place(part, (w, h), (width, height), self.side, gap=24 * scale,
+                                            margin=10 * scale, away=away, top=top)
+        if self.side is None:
+            self.side = side  # kept as the turn's side; a frame where it does not fit uses another, then back
+        return {"x": x, "y": y, "w": w, "h": h, "anchor": anchor, "side": side, "uses": uses, "to": to,
+                "sizes": (title_size, use_size, to_size), "pad": pad, "chip": chip}
+
+    def update(self, camera, width: int, height: int, scale: float, hide_bubble: bool = False) -> None:
+        box = None if hide_bubble else self.layout(camera, width, height, scale)
+        key = (box and (round(box["x"]), round(box["y"]), round(box["w"]), round(box["h"]),
+                        round(box["anchor"][0]), round(box["anchor"][1]), self.bubble.get("title"),
+                        self.bubble.get("use"), box["to"], self.bubble.get("step"), self.bubble.get("done")),
+               tuple(self.ticker), width, height, scale)
         if key == self._drawn:
             return
         self._drawn = key
-        self._draw(boxes, caption, width, scale, name_size, use_size, pad)
+        self._draw(box, scale)
 
-    def _draw(self, boxes, caption, width: int, scale: float, name_size: int, use_size: int, pad: float) -> None:
+    def _draw(self, box: dict[str, Any] | None, scale: float) -> None:
         from OCP.Font import Font_FA_Bold, Font_FA_Regular
         from OCP.gp import gp_Pnt
-        from OCP.Graphic3d import Graphic3d_AspectText3d, Graphic3d_HTA_LEFT, Graphic3d_Text, Graphic3d_VTA_CENTER
+        from OCP.Graphic3d import (
+            Graphic3d_AspectText3d,
+            Graphic3d_HTA_CENTER,
+            Graphic3d_HTA_LEFT,
+            Graphic3d_Text,
+            Graphic3d_VTA_CENTER,
+        )
         from PySide6.QtCore import QPointF, QRectF
 
-        from .diff_callouts import FONT, _box, _circle, _fill, _width
+        from .diff_callouts import FONT, _box, _circle, _fill, _ink, _polygon, _width
         from .theme import CURRENT
 
         structure = self._structure()
         structure.Clear()
-        if not (boxes or caption or self.ticker):
+        if not (box or self.ticker):
             structure.Erase()
             return
-        texts: dict[tuple[str, bool], list[tuple[str, float, float, int]]] = {}
+        texts: dict[tuple[str, bool, bool], list[tuple[str, float, float, int]]] = {}
 
-        def text(s: str, x: float, y: float, size: int, ink: str, bold: bool = False) -> None:
-            texts.setdefault((ink, bold), []).append((s, x, y, size))
+        def text(s: str, x: float, y: float, size: int, ink: str, bold: bool = False, middle: bool = False) -> None:
+            texts.setdefault((ink, bold, middle), []).append((s, x, y, size))
 
         tick_size = max(11, round(12.5 * scale))
         line_h = tick_size + 10 * scale
@@ -321,39 +428,59 @@ class IncomingOverlay:
         for i, line in enumerate(self.ticker[-TICKER_LINES:]):
             y = 12 * scale + i * (line_h + 4 * scale)
             ticks.append((QRectF(12 * scale, y, _width(line, tick_size) + 30 * scale, line_h), line))
-        border = _fill(structure, CURRENT.border)
-        for rect, _ in boxes:
-            _box(border, rect, 5 * scale)
-        for rect, _line in ticks:
-            _box(border, rect, rect.height() / 2)
+        rect = QRectF(box["x"], box["y"], box["w"], box["h"]) if box else None
+        accent = CURRENT.ok if box and self.bubble.get("done") else CURRENT.accent
+        if rect is not None:  # the leader first: the card sits over its end
+            ax, ay = box["anchor"]
+            end = QPointF(min(max(ax, rect.left()), rect.right()), min(max(ay, rect.top()), rect.bottom()))
+            tip = QPointF(ax, ay)
+            dx, dy = tip.x() - end.x(), tip.y() - end.y()
+            length = math.hypot(dx, dy)
+            lead = _fill(structure, accent)
+            if length > 1:
+                nx, ny = -dy / length * 0.9 * scale, dx / length * 0.9 * scale
+                _polygon(lead, [QPointF(end.x() + nx, end.y() + ny), QPointF(tip.x() + nx, tip.y() + ny),
+                                QPointF(tip.x() - nx, tip.y() - ny), QPointF(end.x() - nx, end.y() - ny)])
+            _circle(lead, tip, 4.5 * scale, steps=20)
+            ring = _fill(structure, CURRENT.surface)
+            _circle(ring, tip, 2 * scale, steps=16)
+        border = _fill(structure, accent if rect is not None else CURRENT.border)
+        if rect is not None:
+            _box(border, rect, 7 * scale)
+        edge = _fill(structure, CURRENT.border)
+        for r, _line in ticks:
+            _box(edge, r, r.height() / 2)
         body = _fill(structure, CURRENT.surface)
-        for rect, _ in boxes:
-            _box(body, rect.adjusted(scale, scale, -scale, -scale), 4 * scale)
-        for rect, _line in ticks:
-            _box(body, rect.adjusted(scale, scale, -scale, -scale), rect.height() / 2 - scale)
+        if rect is not None:
+            _box(body, rect.adjusted(1.5 * scale, 1.5 * scale, -1.5 * scale, -1.5 * scale), 6 * scale)
+        for r, _line in ticks:
+            _box(body, r.adjusted(scale, scale, -scale, -scale), r.height() / 2 - scale)
         dots: dict[str, list[tuple[QPointF, float]]] = {}
-        for rect, lab in boxes:
-            top = rect.top() + pad * 0.75 + name_size / 2
-            dots.setdefault(lab["tag"], []).append((QPointF(rect.left() + pad + 4 * scale, top), 4 * scale))
-            text(lab["name"], rect.left() + pad + 13 * scale, top, name_size, CURRENT.text, True)
-            for i, line in enumerate(lab["lines"]):
-                text(line, rect.left() + pad, top + name_size / 2 + 4 * scale + use_size / 2
-                     + i * (use_size + 4 * scale), use_size, CURRENT.mute)
+        if rect is not None:
+            title_size, use_size, to_size = box["sizes"]
+            pad, chip = box["pad"], box["chip"]
+            row = rect.top() + pad + max(title_size, 2 * chip) / 2
+            centre_ = QPointF(rect.left() + pad + chip, row)
+            dots.setdefault(accent, []).append((centre_, chip))
+            mark = "✓" if self.bubble.get("done") else str(self.bubble.get("step") or "")
+            text(mark, centre_.x(), centre_.y(), max(10, round(11.5 * scale)), CURRENT.on_accent, True, True)
+            text(self.bubble["title"], rect.left() + pad + 2 * chip + 8 * scale, row, title_size, CURRENT.text, True)
+            y = row + max(title_size, 2 * chip) / 2 + 5 * scale
+            for line in box["uses"]:
+                text(line, rect.left() + pad, y + use_size / 2, use_size, CURRENT.mute)
+                y += use_size + 5 * scale
+            if box["to"]:
+                text(box["to"], rect.left() + pad, y + 4 * scale + to_size / 2, to_size, accent, True)
         newest = len(ticks) - 1
-        for i, (rect, line) in enumerate(ticks):
+        for i, (r, line) in enumerate(ticks):
             dots.setdefault(CURRENT.accent if i == newest else CURRENT.mute, []).append(
-                (QPointF(rect.left() + 13 * scale, rect.center().y()), 3.5 * scale))
-            text(line, rect.left() + 23 * scale, rect.center().y(), tick_size, CURRENT.text if i == newest else
-                 CURRENT.mute)
+                (QPointF(r.left() + 13 * scale, r.center().y()), 3.5 * scale))
+            text(line, r.left() + 23 * scale, r.center().y(), tick_size, CURRENT.text if i == newest else CURRENT.mute)
         for ink, marks in dots.items():
             group = _fill(structure, ink)
-            for centre, r in marks:
-                _circle(group, centre, r, steps=16)
-        if caption is not None:
-            text(caption[1], caption[0].x(), caption[0].y(), max(10, round(11 * scale)), CURRENT.mute, True)
-        for (ink, bold), items in texts.items():
-            from .diff_callouts import _ink
-
+            for c, radius in marks:
+                _circle(group, c, radius, steps=24)
+        for (ink, bold, middle), items in texts.items():
             group = structure.NewGroup()
             style = Graphic3d_AspectText3d()
             style.SetFont(FONT)
@@ -364,7 +491,7 @@ class IncomingOverlay:
                 t = Graphic3d_Text(size)
                 t.SetPosition(gp_Pnt(x, -y, 0))
                 t.SetText(s)
-                t.SetHorizontalAlignment(Graphic3d_HTA_LEFT)
+                t.SetHorizontalAlignment(Graphic3d_HTA_CENTER if middle else Graphic3d_HTA_LEFT)
                 t.SetVerticalAlignment(Graphic3d_VTA_CENTER)
                 group.AddText(t, True)
         structure.Display()
@@ -376,56 +503,97 @@ def _pnt(xyz):
     return gp_Pnt(*xyz)
 
 
-# ------------------------------------------------------------------------------------------------ the window's side
-def _ease_in_out(t: float) -> float:
-    t = min(max(t, 0.0), 1.0)
-    return 4 * t * t * t if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2
-
-
-def _ease_out(t: float) -> float:
-    t = min(max(t, 0.0), 1.0)
-    return 1 - (1 - t) ** 3
-
-
 def _trsf_key(trsf) -> tuple[float, ...]:
     return tuple(round(trsf.Value(r, c), 6) for r in (1, 2, 3) for c in (1, 2, 3, 4))
 
 
+def _moved(trsf, move: Iterable[float]):
+    """A copy of ``trsf`` moved by ``move`` (world)."""
+    from OCP.gp import gp_Trsf, gp_Vec
+
+    dx, dy, dz = move
+    out = trsf.Multiplied(gp_Trsf())  # a copy
+    v = trsf.TranslationPart()
+    out.SetTranslationPart(gp_Vec(v.X() + dx, v.Y() + dy, v.Z() + dz))
+    return out
+
+
+def _corners(box: Box, trsf) -> list[tuple[float, float, float]]:
+    """The eight corners of a body's own box, where ``trsf`` puts them."""
+    from OCP.gp import gp_Pnt
+
+    out = []
+    for x in (box[0][0], box[1][0]):
+        for y in (box[0][1], box[1][1]):
+            for z in (box[0][2], box[1][2]):
+                p = gp_Pnt(x, y, z).Transformed(trsf)
+                out.append((p.X(), p.Y(), p.Z()))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ the window's side
 class LiveChanges:
-    """The window's side of the row and the ticker: before a build shows (``prepare``) it works out what waits in the
-    row; after (``land``) it flies what left the row to its place, slides the rest together, drops newcomers in, and
-    pulses what changed. ``agent_changed`` keeps the ticker. Only for the task the viewport previews, and only from
-    one of its builds to the next (switching what the viewport shows just shows it)."""
+    """The window's side of the guided assembly and the ticker. Before a build shows (``prepare``) it works out which
+    parts take a turn (one that arrived loose: ``arrive``; one a joint placed: ``join``) and where the viewer draws
+    the parts in play; after (``land``) it pulses what changed and plays the next turn. One turn plays at a time; the
+    others wait in ``queue``. Only for the task the viewport previews, and only from one of its builds to the next
+    (switching what the viewport shows just shows it)."""
 
     def __init__(self, window):
         from PySide6.QtCore import QTimer
 
         self.w = window
-        self.order: dict[str, list[str]] = {}  # each task's waiting names, in the order they came
-        self.waiting: list[str] = []  # what waits in the row now (the window shows these loose parts)
-        self.new: set[str] = set()  # the previewed task's new instances (not in the project), but the grounded one
         self.source: str | None = None  # whose build the viewport showed last ("task:T-n", "project")
-        self._before: dict[str, Any] | None = None
+        self.seen: dict[str, list[str]] = {}  # each task's new parts in the order they came: their step numbers
+        self.unheld: dict[str, list[str]] = {}  # each task's new parts nothing held at its last build
+        self.queue: list[dict[str, Any]] = []  # turns waiting: {"kind": "arrive" | "join", "name", "task"}
+        self.step: dict[str, Any] | None = None  # the turn playing
+        self.hover: dict[str, Any] | None = None  # the part that arrived and waits for its joint
         self.anim = None
-        self.flying: set[str] = set()
-        self.landed: set[str] = set()  # what flew to its place in the last build shown
+        self.landed: set[str] = set()  # what a joint placed in the last build shown (its turn joins it)
         self.ticker: list[tuple[float, str, str]] = []  # (when, task, line)
+        self._live = False
+        self._shown: dict[str, Any] = {}
+        self._event: dict[str, Any] = {}
         self._pulse_timer = QTimer(window)
         self._pulse_timer.setSingleShot(True)
         self._pulse_timer.timeout.connect(self._unpulse)
         self._ticker_timer = QTimer(window)
         self._ticker_timer.setSingleShot(True)
         self._ticker_timer.timeout.connect(self.refresh_ticker)
+        self._bob_timer = QTimer(window)
+        self._bob_timer.setInterval(FRAME_MS)
+        self._bob_timer.timeout.connect(self._bob)
+        self._still_timer = QTimer(window)  # reduced motion: a joined part's bubble, then the next turn
+        self._still_timer.setSingleShot(True)
+        self._still_timer.timeout.connect(self._still_done)
 
     @property
     def live_build(self) -> bool:
-        """The build being shown continues the previewed task's last one (``prepare``): it animates, and a new part
-        makes the camera glide to take it in rather than jump."""
-        return self._before is not None
+        """The build being shown continues the previewed task's last one (``prepare``): the guided assembly moves the
+        camera, not the window's fit."""
+        return self._live
+
+    @property
+    def waiting(self) -> list[str]:
+        """The parts in play (hovering, joining, waiting their turn): the window shows them, loose parts too."""
+        return list(dict.fromkeys(self._names()))
+
+    @property
+    def playing(self) -> bool:
+        return self.step is not None or bool(self.queue)
 
     @property
     def core(self):
         return self.w.viewer.core
+
+    def _names(self) -> list[str]:
+        out = [q["name"] for q in self.queue]
+        if self.step is not None:
+            out.append(self.step["name"])
+        if self.hover is not None:
+            out.append(self.hover["name"])
+        return out
 
     def shown_task(self, event: dict[str, Any]) -> str | None:
         source = str(event.get("source") or "")
@@ -434,158 +602,402 @@ class LiveChanges:
             return source[5:]
         return None
 
+    # ---------------------------------------------------------------- a build
     def prepare(self, event: dict[str, Any], first: bool) -> None:
-        """Before the window shows a build: what waits in the row, and what the viewport showed (for ``land``)."""
+        """Before the window shows a build: the turns it starts, and where the viewer draws the parts in play."""
         core = self.core
         task = self.shown_task(event)
         same = task is not None and event.get("source") == self.source and not first
         self.source = event.get("source")
-        self.stop()
-        self._before = None
+        self._live = same
+        if not same:
+            self.stop()
         if core is None:
-            self.waiting = []
             return
-        if same:
-            self._before = {"row": dict(core.row_trsf),
-                            "shown": {n: (i.shape, _trsf_key(core.ais[n].LocalTransformation()))
-                                      for n, i in core.items.items() if n in core.ais}}
         if task is None:
-            self.waiting, self.new = [], set()
-            core.set_incoming(None)
+            core.set_drawn({})
             self.refresh_ticker(redraw=False)
             return
         c = self.w.controller
         project = c._last_event.get("project") or {}
-        names = incoming_names(event.get("assembly"), event.get("items") or [], project.get("assembly"),
-                               [i["name"] for i in project.get("items") or []], self.order.get(task))
-        self.order[task] = names
+        asm = event.get("assembly") or {}
         before = {i["name"] for i in (project.get("assembly") or {}).get("instances") or []}
-        self.new = {i["name"] for i in (event.get("assembly") or {}).get("instances") or []
-                    if i["name"] not in before and not i.get("ground")}
-        uses = c.tasks.uses(task) if c.tasks is not None else {}
+        prev = list(self.unheld.get(task) or []) if same else []
+        unheld = incoming_names(asm, event.get("items") or [], project.get("assembly"),
+                                [i["name"] for i in project.get("items") or []], prev)
+        self.unheld[task] = unheld
+        self._event = event
+        self.landed = set()
+        seen = self.seen.setdefault(task, [])
+        if not same:
+            seen.extend(n for n in unheld if n not in seen)
+            core.set_drawn({})
+            self.refresh_ticker(redraw=False)
+            return
+        self._shown = {n: (i.shape, _trsf_key(core.placed(n))) for n, i in core.items.items()}
+        shown = set(core.items)
         sources = {i.name: i.source for i in event.get("scene") or []}
-        self.waiting = names
-        core.set_incoming([{"name": n, "use": use_of(n, sources.get(n, n), uses)} for n in names])
+        names = {i.name for i in event.get("scene") or []}
+        # gone (an undo, a remove): out of play
+        self.queue = [q for q in self.queue if q["name"] in names]
+        if self.hover is not None and self.hover["name"] not in unheld:
+            joined = self.hover["name"]
+            if joined not in names or not any(sources.get(n) == joined or n == joined for n in names
+                                              if n not in unheld):
+                self._drop_hover()
+        for n in unheld:
+            if n not in prev and n not in self._names() and n not in shown:
+                self.queue.append({"kind": "arrive", "name": n, "task": task})
+                if n not in seen:
+                    seen.append(n)
+        hovering = self.hover["name"] if self.hover is not None else None
+        for inst in asm.get("instances") or []:
+            n = inst["name"]
+            if n in before or n in unheld or not inst.get("placement"):
+                continue
+            if self.step is not None and self.step["name"] == n and self.step["kind"] == "join":
+                continue
+            if any(q["name"] == n and q["kind"] == "join" for q in self.queue):
+                continue
+            arriving = self.step is not None and self.step["name"] == n  # it joins once it has dropped in
+            was_loose = (n in prev or hovering in (n, sources.get(n)) or any(q["name"] == n for q in self.queue)
+                         or arriving)
+            if not was_loose and n in shown:
+                continue  # held already when it was shown: not new to the guide
+            self.queue = [q for q in self.queue if q["name"] != n]  # its arrival, if it had not played: it joins
+            self.queue.append({"kind": "join", "name": n, "task": task})
+            self.landed.add(n)
+            source = sources.get(n, n)
+            if n not in seen and source not in seen:
+                seen.append(n)
+        drawn: dict[str, Any] = {q["name"]: None for q in self.queue
+                                 if not (self.step is not None and q["name"] == self.step["name"])}
+        if self.hover is not None:
+            drawn[self.hover["name"]] = self.hover["now"]
+        if self.step is not None and self.step.get("now") is not None:
+            drawn[self.step["name"]] = self.step["now"]
+        core.set_drawn(drawn)
         self.refresh_ticker(redraw=False)
 
     def land(self) -> set[str]:
-        """After the window showed the build: animate it from what ``prepare`` saw. Returns the names that fly (the
-        constraints' glide leaves them alone)."""
-        from PySide6.QtCore import QVariantAnimation
-
-        from ..assembly import pose
-        from . import motion
-
-        core, before = self.core, self._before
-        self._before = None
-        if core is None or before is None:
+        """After the window showed the build: pulse what it changed and play the next turn. Returns the parts in play
+        (the constraints' glide leaves them alone)."""
+        core = self.core
+        if core is None or not self._live:
             return set()
-        row, shown = before["row"], before["shown"]
-        flights, slides, arrivals = {}, {}, {}
-        for name, start in row.items():
-            item = core.items.get(name)
-            if item is None:
-                continue
-            end = core.row_trsf.get(name)
-            if end is None:  # left the row: fly to where the solver put it
-                end = item.trsf()
-                a, b = start.TranslationPart(), end.TranslationPart()
-                dist = math.dist((a.X(), a.Y(), a.Z()), (b.X(), b.Y(), b.Z()))
-                flights[name] = (start, end, max(0.35 * dist, 2 * GAP))
-            elif _trsf_key(start) != _trsf_key(end):
-                slides[name] = (start, end)
-        held = {}  # placed as it was added: shown in the row a moment, then it flies
-        for name, item in core.items.items():
-            if name in shown or name in core.row_trsf or name not in self.new or item.placement is None:
-                continue
-            start = core.slot_for(name)
-            if start is not None:
-                end = item.trsf()
-                a, b = start.TranslationPart(), end.TranslationPart()
-                dist = math.dist((a.X(), a.Y(), a.Z()), (b.X(), b.Y(), b.Z()))
-                flights[name] = (start, end, max(0.35 * dist, 2 * GAP))
-                held[name] = True
-        for name, end in core.row_trsf.items():
-            if name not in row and name in core.items:
-                box = core.items[name].shape
-                arrivals[name] = (end, _height(box) * 0.6 + GAP)
+        play = set(self._names())
         changed = []
         for name, item in core.items.items():
-            if name in flights or name in core.row_trsf and name not in arrivals:
+            if name in play:
                 continue
-            was = shown.get(name)
-            if was is None or was[0] is not item.shape or was[1] != _trsf_key(core.ais[name].LocalTransformation()):
+            was = self._shown.get(name)
+            if was is None or was[0] is not item.shape or was[1] != _trsf_key(core.placed(name)):
                 changed.append(name)
-        self.landed = set(flights)
-        animate = bool(flights or slides or arrivals) and motion.enabled()
-        pulsed = changed if animate else changed + list(flights)  # a flight pulses when it lands
-        if pulsed:
-            core.pulse(pulsed, redraw=False)
+        if changed:
+            core.pulse(changed, redraw=False)
             self._pulse_timer.start(PULSE_MS)
-        if not animate:
+        if self.step is None and self.queue:
+            self._next()
+        elif self.step is None and self.hover is not None:
+            self._show_hover()
+        else:
             core.redraw()
-            return set(flights)
-        hold = HOLD_MS if held else 0
-        duration = FLY_MS + hold if flights else SETTLE_MS
+        return play
 
-        def frame(t: float) -> None:
-            trsfs = {}
-            ms = t * duration
-            for name, (a, b, lift) in flights.items():
-                k = _ease_in_out((ms - hold) / (duration - hold))
-                trsfs[name] = _raised(pose.between(a, b, k), arc(k, lift))
-            k = _ease_out(t * duration / SETTLE_MS)
-            for name, (a, b) in slides.items():
-                trsfs[name] = pose.between(a, b, k)
-            for name, (b, h) in arrivals.items():
-                trsfs[name] = _raised(b, h * (1 - k))
-            core.move_bodies(trsfs)
+    # ---------------------------------------------------------------- turns
+    def _next(self) -> None:
+        from . import motion
+
+        core = self.core
+        self.step = None
+        while self.queue:
+            step = self.queue.pop(0)
+            if step["name"] in core.items:
+                break
+        else:
+            if self.hover is not None:
+                self._show_hover()
+            else:
+                core.set_bubble(None)
+            return
+        self.step = step
+        core.guide_overlay.side = None  # each turn picks its bubble's side afresh, then keeps it
+        step["took"] = self.w.viewer.took_camera
+        step["box"] = core.local_box(step["name"])
+        if step["box"] is None:
+            core.release(step["name"])
+            self._next()
+            return
+        animate = motion.enabled() and self.w.viewer.isVisible()
+        if step["kind"] == "arrive":
+            self._arrive(step, animate)
+        else:
+            self._join(step, animate)
+
+    def _words(self, name: str) -> dict[str, str]:
+        c = self.w.controller
+        task = self.source[5:] if self.source and self.source.startswith("task:") else None
+        uses = c.tasks.uses(task) if c.tasks is not None and task else {}
+        sources = {i.name: i.source for i in self._event.get("scene") or []}
+        return words_of(name, sources.get(name, name), uses)
+
+    def _number(self, name: str) -> int:
+        task = self.source[5:] if self.source and self.source.startswith("task:") else ""
+        seen = self.seen.get(task) or []
+        sources = {i.name: i.source for i in self._event.get("scene") or []}
+        for key in (name, sources.get(name)):
+            if key in seen:
+                return seen.index(key) + 1
+        return len(seen) + 1
+
+    def _target(self, name: str) -> tuple[str, Any]:
+        """Where a placed part goes, in words ("Base plate"), and its joint's world axis (None without a joint)."""
+        asm = self._event.get("assembly") or {}
+        inst = next((i for i in asm.get("instances") or [] if i["name"] == name), {})
+        joint = next((j for j in asm.get("joints") or [] if j.get("name") == inst.get("placed_by")), None)
+        if not joint:
+            return "", None
+        a, b = (joint.get("a") or {}).get("instance"), (joint.get("b") or {}).get("instance")
+        other = a if b == name else b
+        axis = (joint.get("world") or {}).get("z")
+        return (self._words(other)["title"] if other else ""), axis
+
+    def _bubble(self, name: str, to: str, done: bool, trsf, box: Box, avoid: Iterable[Any] = ()) -> dict[str, Any]:
+        """The part's bubble; ``avoid``: world points it should not cover, the first not at the part counting."""
+        words = self._words(name)
+        return {"step": self._number(name), "title": words["title"], "use": words["use"], "to": to, "done": done,
+                "corners": _corners(box, trsf), "avoid": [a for a in avoid if a is not None]}
+
+    def _camera(self, step: dict[str, Any], start, end, t: float):
+        """The camera a fraction ``t`` of a glide, unless the user took the camera during this turn."""
+        from .viewer import blend_cameras
+
+        if self.w.viewer.took_camera != step["took"] or start is None or end is None:
+            return None
+        cam = self.core.camera()
+        blend_cameras(start, end, smooth(t), cam)
+        return cam
+
+    def _right(self) -> tuple[float, float, float]:
+        cam = self.core.view.Camera()
+        d, up = cam.Direction(), cam.Up()
+        return (d.Y() * up.Z() - d.Z() * up.Y(), d.Z() * up.X() - d.X() * up.Z(), d.X() * up.Y() - d.Y() * up.X())
+
+    def _arrive(self, step: dict[str, Any], animate: bool) -> None:
+        """A new part drops in beside the assembly and hovers there in its bubble until its joint."""
+        core, name = self.core, step["name"]
+        if self.hover is not None:
+            self._drop_hover()
+        placed = core.placed(name)
+        rest = core.box_of(skip=set(self._names()) | {name})
+        own = core.box_of([name], at={name: placed})
+        hover = _moved(placed, hover_move(rest, own, self._right()))
+        size = size_of(own)
+        lift = 0.6 * (own[1][2] - own[0][2]) + GAP
+        words_to = "Waits for its joint"
+        self.hover = {"name": name, "trsf": hover, "now": hover, "size": size, "box": step["box"], "to": words_to,
+                      "since": time.monotonic(), "avoid": [centre(rest)] if rest is not None else []}
+        if not animate:
+            core.reveal(name, hover)
+            core.set_bubble(self._bubble(name, words_to, False, hover, step["box"], self.hover["avoid"]), redraw=False)
+            self._next() if self.queue else self._show_hover()
+            return
+        self.hover["avoid"] = [centre(rest)] if rest is not None else []
+        at = core.box_of([name], at={name: hover})
+        r = _unit(self._right()) or (1.0, 0.0, 0.0)
+        room = 0.35 * size_of(union(rest, at))  # beside the part, for its bubble
+        cam0 = core.camera()
+        cam1 = core.camera_for(union(rest, at, shifted(at, tuple(room * x for x in r))), margin=0.12)
+        core.set_bubble(self._bubble(name, words_to, False, hover, step["box"], self.hover["avoid"]), redraw=False)
+        core.pick_bubble_side(cam1)  # where it hovers, as the turn ends
+        core.reveal(name, _moved(hover, (0, 0, lift)))
+
+        def frame(ms: float) -> None:
+            k = ease_out(ms / ARRIVE_MS)
+            now = _moved(hover, (0, 0, lift * (1 - k)))
+            self.hover["now"] = now
+            core.set_bubble(self._bubble(name, words_to, False, now, step["box"], self.hover["avoid"]), redraw=False)
+            core.guide_frame(self._camera(step, cam0, cam1, ms / ARRIVE_MS), {name: now})
 
         def done() -> None:
-            if self.anim is not anim:
-                return
-            self.anim = None
-            self.flying = set()
-            if self.core is not core:
-                return
-            core.move_bodies({n: b for n, (_a, b, _l) in flights.items()}
-                             | {n: b for n, (_a, b) in slides.items()} | {n: b for n, (b, _h) in arrivals.items()},
-                             redraw=False)
-            core.set_row_labels_visible(True, redraw=False)
-            if flights:  # it landed
-                core.pulse(list(flights), redraw=False)
-                self._pulse_timer.start(PULSE_MS)
-            core.redraw()
+            self.hover["since"] = time.monotonic()
+            self._next()
 
+        self._play(ARRIVE_MS, frame, done)
+
+    def _join(self, step: dict[str, Any], animate: bool) -> None:
+        """A placed part: zoom in where it goes, hover just off its place, slide in, land, zoom out."""
+        core, name = self.core, step["name"]
+        sources = {i.name: i.source for i in self._event.get("scene") or []}
+        final = core.placed(name)
+        start = None
+        h = self.hover
+        if h is not None and h["name"] in (name, sources.get(name)):
+            start = h["now"] if h["name"] == name else None
+            self._bob_timer.stop()
+            self.hover = None
+            if h["name"] != name and h["name"] in core.items:
+                core.release(h["name"])
+        to, axis = self._target(name)
+        to_words = f"→ onto {to}" if to else "→ into place"
+        done_words = f"✓ Joined to {to}" if to else "✓ In place"
+        if not animate:
+            core.release(name)
+            core.pulse([name], redraw=False)
+            self._pulse_timer.start(PULSE_MS)
+            core.set_bubble(self._bubble(name, done_words, True, final, step["box"]))
+            self._still_timer.start(STILL_MS)
+            return
+        own = core.box_of([name], at={name: final})
+        rest = core.box_of(skip=set(self._names()) | {name})
+        move = approach(own, axis, rest)
+        off = _moved(final, move)
+        size = size_of(own)
+        near = grown(union(own, shifted(own, move)), 0.5 * size)  # the part, where it comes from, room around
+        cam0, cam_in = core.camera(), core.camera_for(near, margin=0.08)
+        avoid = [centre(own), centre(rest) if rest is not None else None]  # where it goes, else the assembly
+        core.set_bubble(self._bubble(name, to_words, False, off, step["box"], avoid), redraw=False)
+        core.pick_bubble_side(cam_in)  # just off its place, zoomed in
+        if start is None:
+            core.reveal(name, off)
+        else:
+            core.reveal(name, start)
+        from ..assembly import pose
+
+        entered: set[str] = set()
+        out: dict[str, Any] = {}
+
+        def frame(ms: float) -> None:
+            phase, t = phase_at(ms, JOIN_PHASES)
+            cam = None
+            if phase == "zoom":
+                now = pose.between(start, off, smooth(t)) if start is not None else off
+                cam = self._camera(step, cam0, cam_in, t)
+            elif phase == "hold":
+                now = _moved(off, (0, 0, bob(t * JOIN_PHASES[1][1], size)))
+            elif phase == "join":
+                now = pose.between(off, final, smooth(t))
+            else:
+                now = final
+            if phase in ("landed", "out") and "landed" not in entered:
+                entered.add("landed")
+                core.pulse([name], redraw=False)
+            if phase == "out" and "out" not in entered:
+                entered.add("out")
+                core.clear_pulse(redraw=False)
+                core.release(name)
+                out["from"], out["to"] = core.camera(), core.camera_for(None)
+            step["now"] = now
+            if phase == "out":
+                core.set_bubble(None, redraw=False)
+                core.guide_frame(self._camera(step, out["from"], out["to"], t), {})
+                return
+            done_ = phase == "landed"
+            core.set_bubble(self._bubble(name, done_words if done_ else to_words, done_, now, step["box"], avoid),
+                            redraw=False)
+            core.guide_frame(cam, {name: now})
+
+        def done() -> None:
+            if "out" not in entered:
+                core.release(name)
+            core.clear_pulse(redraw=False)
+            if self.w.viewer.took_camera == step["took"] and out.get("to") is not None:
+                core.view.Camera().Copy(out["to"])
+                core.view.ZFitAll()
+            self._next()
+
+        self._play(total_ms(JOIN_PHASES), frame, done)
+
+    def _play(self, duration: int, frame, done) -> None:
+        from PySide6.QtCore import QVariantAnimation
+
+        step = self.step
         anim = QVariantAnimation(self.w)
         anim.setDuration(duration)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
-        anim.valueChanged.connect(lambda t: frame(float(t)))
-        anim.finished.connect(done)
+
+        def tick(v) -> None:
+            if self.anim is not anim or self.core is None or self.core.closed:
+                return
+            if self.w.diff is not None:  # a diff took the viewport: the guide ends here
+                self.stop()
+                return
+            frame(float(v) * duration)
+
+        def finished() -> None:
+            if self.anim is not anim or self.step is not step or self.core is None or self.core.closed:
+                return
+            frame(float(duration))
+            self.anim = None
+            done()
+
+        anim.valueChanged.connect(tick)
+        anim.finished.connect(finished)
         self.anim = anim
-        self.flying = set(flights)
-        if slides or flights:
-            core.set_row_labels_visible(False, redraw=False)  # they go back under the parts where these end
         frame(0.0)
         anim.start()
-        return set(flights)
+
+    def _still_done(self) -> None:
+        if self.core is None or self.core.closed or self.step is None:
+            return
+        self.core.clear_pulse(redraw=False)
+        self._next()
+
+    # ---------------------------------------------------------------- hovering
+    def _show_hover(self) -> None:
+        h, core = self.hover, self.core
+        if h is None or core is None:
+            return
+        core.set_bubble(self._bubble(h["name"], h["to"], False, h["now"], h["box"], h.get("avoid") or ()), redraw=False)
+        core.redraw()
+        from . import motion
+
+        if motion.enabled() and self.w.viewer.isVisible() and not self._bob_timer.isActive():
+            self._bob_timer.start()
+
+    def _bob(self) -> None:
+        h, core = self.hover, self.core
+        if h is None or core is None or core.closed or self.step is not None:
+            self._bob_timer.stop()
+            return
+        ms = (time.monotonic() - h["since"]) * 1000
+        now = h["trsf"] if ms > BOB_FOR_MS else _moved(h["trsf"], (0, 0, bob(ms, h["size"])))
+        if ms > BOB_FOR_MS:
+            self._bob_timer.stop()
+        h["now"] = now
+        core.set_bubble(self._bubble(h["name"], h["to"], False, now, h["box"], h.get("avoid") or ()), redraw=False)
+        core.guide_frame(None, {h["name"]: now})
+
+    def _drop_hover(self) -> None:
+        """The hovering part leaves the guide (another part arrived, or it went): drawn where the assembly has it."""
+        h, self.hover = self.hover, None
+        self._bob_timer.stop()
+        if h is not None and self.core is not None and h["name"] in self.core.items:
+            self.core.release(h["name"])
 
     def stop(self) -> None:
-        """End a running animation where it ends (a new build shows its own positions anyway)."""
+        """End the guide at once: every part where it is placed, no bubble (a new view shows its own build)."""
         anim, self.anim = self.anim, None
-        self.flying = set()
         if anim is not None:
             anim.stop()
+        self._bob_timer.stop()
+        self._still_timer.stop()
+        self.step, self.hover, self.queue = None, None, []
+        core = self.core
+        if core is not None:
+            for name in list(core.drawn_at):
+                if name in core.items:
+                    core.release(name)
+            core.set_drawn({})
+            core.set_bubble(None, redraw=False)
 
     def _unpulse(self) -> None:
-        if self.core is not None:
+        if self.core is not None and (self.step is None or self.step.get("kind") != "join"):
             self.core.clear_pulse()
 
     # ---------------------------------------------------------------- ticker
     def agent_changed(self, task: str, line: str) -> None:
-        import time
-
         if not line:
             return
         self.ticker.append((time.monotonic(), task, f"{task} {line}"))
@@ -594,8 +1006,6 @@ class LiveChanges:
 
     def refresh_ticker(self, redraw: bool = True) -> None:
         """The previewed task's lines younger than ``TICKER_MS``, and a timer for the oldest one's end."""
-        import time
-
         now = time.monotonic()
         self.ticker = [t for t in self.ticker if now - t[0] < TICKER_MS / 1000]
         shown = self.w.controller.preview_id
@@ -606,20 +1016,3 @@ class LiveChanges:
             self._ticker_timer.start(max(50, int((lines[0][0] + TICKER_MS / 1000 - now) * 1000) + 20))
         else:
             self._ticker_timer.stop()
-
-
-def _raised(trsf, dz: float):
-    """A copy of ``trsf`` ``dz`` higher (world Z)."""
-    from OCP.gp import gp_Trsf, gp_Vec
-
-    out = trsf.Multiplied(gp_Trsf())  # a copy
-    v = trsf.TranslationPart()
-    out.SetTranslationPart(gp_Vec(v.X(), v.Y(), v.Z() + dz))
-    return out
-
-
-def _height(shape) -> float:
-    from ..geometry import bbox
-
-    b = bbox(shape)
-    return float(b["max"][2] - b["min"][2])

@@ -1,8 +1,22 @@
-"""The Incoming row's pure parts (app/incoming.py): which parts wait, where the row goes, the ticker's words."""
+"""The guided assembly's pure parts (app/incoming.py): which parts wait, the timeline, where a part hovers and
+where it comes in from, where the bubble goes, the words."""
 
 import math
 
-from gusset.app.incoming import change_words, incoming_names, named_in, row_axes, row_layout
+from gusset.app.incoming import (
+    JOIN_PHASES,
+    approach,
+    bubble_place,
+    change_words,
+    hover_move,
+    humanize,
+    incoming_names,
+    named_in,
+    phase_at,
+    smooth,
+    total_ms,
+    words_of,
+)
 
 
 def _inst(name, source=None, **kw):
@@ -34,23 +48,57 @@ def test_waiting_are_the_tasks_new_parts_that_nothing_holds():
     assert incoming_names({"ok": False}, RESULTS, project, []) == []
 
 
-def test_the_row_stands_in_front_of_the_assembly_centred_and_spaced():
-    right, front = row_axes((1, 1, 0), (1, -1, 1), (-1, 1, 2))  # the default iso view
-    assert math.isclose(right[0], right[1]) and right[0] > 0
-    assert front[0] > 0 > front[1]  # toward the viewer: +X, -Y
-    placed = ((-50.0, -50.0, 0.0), (50.0, 50.0, 20.0))
-    boxes = [((0.0, 0.0, 0.0), (10.0, 10.0, 10.0)), ((100.0, 100.0, -2.0), (120.0, 120.0, 40.0))]
-    row = row_layout(placed, boxes, (1.0, 0.0), (0.0, -1.0))
-    centres = [((lo[0] + hi[0]) / 2 + m[0], (lo[1] + hi[1]) / 2 + m[1], lo[2] + m[2])
-               for (lo, hi), m in zip(boxes, row["moves"], strict=True)]
-    assert all(math.isclose(c[2], 0.0) for c in centres)  # standing on the assembly's lowest point
-    assert all(c[1] < -50 for c in centres) and math.isclose(centres[0][1], centres[1][1])  # in front, one line
-    assert math.isclose((centres[0][0] - 5 + centres[1][0] + 10) / 2, 0.0, abs_tol=1e-9)  # the row centred
-    assert centres[1][0] - 10 - (centres[0][0] + 5) >= 15  # spaced
-    assert len(row["tray"]) == 4 and len(row["anchors"]) == 2
-    assert row_layout(placed, [], (1.0, 0.0), (0.0, -1.0))["moves"] == []
-    # nothing else in the scene: around the origin
-    assert row_layout(None, boxes[:1])["moves"] == [(-5.0, -5.0, 0.0)]
+def test_a_join_is_slow_and_eased_with_its_phases_in_order():
+    assert [p for p, _ in JOIN_PHASES] == ["zoom", "hold", "join", "landed", "out"]
+    assert 6000 <= total_ms(JOIN_PHASES) <= 8000 and dict(JOIN_PHASES)["join"] >= 2000  # decided: about 8 s a part
+    assert phase_at(0, JOIN_PHASES) == ("zoom", 0.0)
+    assert phase_at(1400 + 400, JOIN_PHASES) == ("hold", 0.5)
+    assert phase_at(1400 + 800 + 1200, JOIN_PHASES) == ("join", 0.5)
+    assert phase_at(10 ** 6, JOIN_PHASES) == ("out", 1.0)
+    assert smooth(0) == 0 and smooth(1) == 1 and math.isclose(smooth(0.5), 0.5)
+    assert smooth(0.02) < 0.001 and smooth(0.98) > 0.999  # slow in and out: no jump at either end
+
+
+def test_a_part_comes_in_along_its_joints_axis_from_outside():
+    rest = ((-50.0, -50.0, -10.0), (50.0, 50.0, 0.0))  # a plate
+    final = ((-5.0, -5.0, 0.0), (5.0, 5.0, 10.0))  # a block on top of it
+    move = approach(final, (0, 0, -1), rest)  # the face's axis either way: it comes from above, away from the plate
+    assert move[2] > 0 and math.isclose(move[0], 0) and math.isclose(move[1], 0)
+    assert move[2] >= 1.2 * math.dist(*final) - 1e-9
+    side = approach(((60.0, -5.0, -5.0), (70.0, 5.0, 5.0)), None, rest)  # no axis: straight out from the assembly
+    assert side[0] > 0 and abs(side[1]) < 1e-9
+    assert approach(final, None, None)[2] > 0  # nothing else: from above
+
+
+def test_a_new_part_hovers_beside_the_assembly_to_the_screens_right():
+    rest = ((-50.0, -50.0, 0.0), (50.0, 50.0, 20.0))
+    part = ((200.0, 0.0, 0.0), (210.0, 10.0, 10.0))
+    move = hover_move(rest, part, (1.0, 0.0, 0.0))
+    lo = [a + m for a, m in zip(part[0], move, strict=True)]
+    assert lo[0] >= 50 + 15  # clear of the assembly, on its right
+    assert math.isclose(lo[1] + 5, 0.0)  # level with its middle
+    assert hover_move(None, part, (1.0, 0.0, 0.0))[0] == -205.0  # nothing else: at the origin
+
+
+def test_the_bubble_sits_beside_the_part_away_from_where_it_goes():
+    part, size, view = (500, 300, 600, 400), (200, 90), (1200, 800)
+    (x, y), side, anchor = bubble_place(part, size, view, away=(900, 350))  # the assembly on its right
+    assert side == "left" and x + 200 < 500 and anchor[0] > 500  # away from it; its leader reaches into the part
+    assert bubble_place(part, size, view, away=(550, 700))[1] == "above"  # it goes down: the bubble above
+    assert bubble_place(part, size, view, away=(550, 700), side="left")[1] == "left"  # a side across is kept
+    (x, y), side, _ = bubble_place((20, 300, 120, 400), size, view, away=(900, 350))
+    assert side == "right" and x > 120  # no room on the left
+    (x, y), side, _ = bubble_place((0, 0, 1200, 800), size, view)  # fills the view: kept inside it
+    assert 0 <= x <= 1000 and 0 <= y <= 710
+    assert bubble_place((500, 20, 600, 120), size, view, top=100)[0][1] >= 100  # below the ticker
+
+
+def test_a_parts_words_and_its_name_in_words_without_them():
+    uses = {"bearing_2": {"title": "Shaft end bearing", "use": "holds the shaft's free end"}}
+    assert words_of("bearing_2", "bearing_6000", uses) == {"title": "Shaft end bearing",
+                                                          "use": "holds the shaft's free end"}
+    assert words_of("plate", "base_plate", {}) == {"title": "Base plate", "use": ""}
+    assert humanize("lead_screw-bearing") == "Lead screw bearing"
 
 
 def test_the_tickers_words_and_the_names_a_call_added():

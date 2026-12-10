@@ -650,6 +650,42 @@ def position_card_html(task: dict[str, Any], card: dict[str, Any], width: int, *
     return "".join(out)
 
 
+def modify_card_html(task: dict[str, Any], card: dict[str, Any], width: int, *,
+                     buttons: Callable[[str, list[tuple[str, str]]], str] | None, busy: bool = False) -> str:
+    """The agent asks before it modifies a bought part: what the maker would do, why no made part can, what it tried,
+    what it costs, and the user's two answers, Find another way and Allow: modify it (only their click answers it)."""
+    open_ = task["status"] in ("open", "proposed", "blocked", "changes")
+    card_width = min(width, PART_CARD_WIDTH)
+    edge = f"border-left:3px solid {NOTICE_BORDER}; border-right:5px solid {BORDER}"
+    how = {"machined": "Machine", "turned": "Turn"}.get(card.get("process") or "", "Modify")
+    label = f" ({_esc(card['label'])})" if card.get("label") else ""
+    out = [f'<table width="{card_width}" cellspacing="0" cellpadding="8" style="margin-top:10px; margin-bottom:10px; '
+           f'border-collapse:collapse"><tr><td style="background:{ACCENT_TINT}; border-top:3px solid {NOTICE_BORDER}; '
+           f'border-bottom:5px solid {BORDER}; {edge}">'
+           f'<b>Modify a bought part?</b><br>{how} <b>{_esc(card["component"])}</b>{label}'
+           + (f' at {_esc(card["maker"])}' if card.get("maker") else "") + ":"]
+    for c in card.get("changes") or []:
+        out.append(f"<br>&nbsp;&nbsp;· {_esc(c)}")
+    if card.get("why"):
+        out.append(f'<br><span style="color:{MUTE}; font-size:11px">Why: {_esc(card["why"])}</span>')
+    if card.get("tried"):
+        out.append(f'<br><span style="color:{MUTE}; font-size:11px">Tried first: {_esc("; ".join(card["tried"]))}'
+                   "</span>")
+    out.append(f'<br><span style="color:{MUTE}; font-size:11px">Costs a purchase plus a machining job.</span>')
+    answer = card.get("answer")
+    if answer == "allow":
+        out.append(f'<br><span style="color:{OK}">✓ You allowed it</span>')
+    elif answer == "other":
+        out.append(f'<br><span style="color:{MUTE}">You asked for another way</span>')
+    elif buttons and open_:
+        acts = [("modify_other", "Find another way"), ("modify_allow", "Allow: modify it")]
+        ref = f"{task['id']}/{card['component']}"
+        out.append("<br>" + buttons(ref, acts) if not busy else
+                   f'<br><span style="color:{MUTE}; font-size:11px">Answer when the agent\'s turn ends</span>')
+    out.append("</td></tr></table>")
+    return "".join(out)
+
+
 def ready_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, width: int, *,
                     buttons: Callable[[str, list[tuple[str, str]]], str] | None, busy: bool = False) -> str:
     """The one card for the parts that need no change: each part's picture, process, maker, material and stock, and

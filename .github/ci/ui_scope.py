@@ -37,6 +37,7 @@ TREE_DOF = ("test_tree_dof_ui.py", "test_checks_dof_ui.py")  # the tree, the Che
 SKILLS = ("test_skills_ui.py",)
 BOM = ("test_bom_ui.py",)  # the BOM tab beside Components
 INCOMING = ("test_incoming_ui.py",)  # an agent's changes as they land, the Incoming row and its flights
+MODIFIED = ("test_modified_bought_ui.py",)  # a bought part machined to fit: tree badges, panel, Modify…, its card
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -61,10 +62,12 @@ SOURCE_AREAS = (
     (BRIDGE, ("bridge/", "data/bridge.toml", "data/mechanics.toml")),
     (CATALOG + PART_IMPORT + VENDOR, ("app/components_panel.py",)),
     (BOM, ("app/bom_panel.py", "assembly/bom.py", "assembly/tools.py")),
+    (BOM + MODIFIED, ("assembly/bom.py",)),
     (CATALOG + THREADS + TREE_DOF, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
-    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF, ("app/panels.py",)),
+    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF + MODIFIED, ("app/panels.py",)),
+    (MODIFIED, ("modify.py", "app/modify_dialog.py", "processes/modified.py")),
     (PART_DRAG, ("app/part_drag.py",)),
     (VISIBILITY, ("app/visibility.py",)),
     (ANNOTATIONS + LINE_CHAIN + VISIBILITY, ("app/annotations.py", "app/annotation_keys.py", "app/dimension_tool.py", "app/reference_tool.py",
@@ -78,7 +81,7 @@ SOURCE_AREAS = (
     (PART_IMPORT + REBUILD, ("import_review.py",)),
     (MAKERS + FIRST_RUN, ("app/maker_dialog.py", "app/stock.py")),
     (MOCK, ("app/mock_dialog.py", "mocks.py")),
-    (TASKS, ("app/task_panel.py", "app/task_report.py", "app/task_buttons.py", "tasks.py", "taskdiff.py")),
+    (TASKS + MODIFIED, ("app/task_panel.py", "app/task_report.py", "app/task_buttons.py", "tasks.py", "taskdiff.py")),
     (DIFF, ("app/diff_view.py", "app/diff_callouts.py", "partdiff.py", "versions.py")),
     (DIFF + MARKUP, ("app/markup.py",)),
     (DIFF + WELD_DIFF, ("cosmeticdiff.py",)),

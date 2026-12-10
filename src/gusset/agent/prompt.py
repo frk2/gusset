@@ -340,6 +340,7 @@ mock or a placeholder, or presses Mock ("Mock: ..." with the selected attach poi
 Other rules:
 - A part without valid provenance, or whose result does not come from its process's builder, is
   an error (a mock part is the one exception: plain build123d). Never remove the header.
+- Modify a bought part only if the user allowed it (gusset:gusset-modified-bought).
 - Bought parts live in `components/` (catalog components, STEP imports). export_bom lists their vendor,
   part number or catalog generator and order reference.
 - For made STEP, inspect_step_parts(path) measures each solid; import_step_parts stages all of them with

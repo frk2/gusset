@@ -4,7 +4,9 @@ A component is either **made** (a build123d part file that declares its
 manufacturing process with ``PART = made(process=...)``), **bought** (a
 ``components/<name>/component.toml`` with a ``[source]`` table) or a **mock** (a part file
 with ``PART = mock(...)``: a stand-in whose source is not decided yet, locked down later to a
-bought component or a made part). Missing or invalid provenance is an error; see
+bought component or a made part). A **modified bought** part (``PART = modified("<component>", by=...,
+process=Machined(...), changes=[...])``) is a bought component a maker then machines or turns to fit: a made
+part whose stock is the bought part, used only when the user chose it. Missing or invalid provenance is an error; see
 ``docs/design.md``.
 """
 
@@ -23,6 +25,7 @@ __all__ = [
     "Machined",
     "MadePart",
     "MockPart",
+    "ModifiedPart",
     "Printed",
     "Process",
     "ProvenanceError",
@@ -31,6 +34,7 @@ __all__ = [
     "Turned",
     "made",
     "mock",
+    "modified",
     "parse_bought",
 ]
 
@@ -347,6 +351,72 @@ def made(process: Process, description: str = "", *, by: str | None = None) -> M
              f"made(by={by!r}): {maker.name} does not make {process.kind.replace('_', ' ')} parts; "
              f"{process.kind} makers: {', '.join(makers_for)}")
     return MadePart(process=process, description=description, maker=maker.id)
+
+
+# ----------------------------------------------------------------- modified bought
+
+# The processes that can modify a bought part: they only take material away (cut to length, drill, tap, mill a
+# flat, turn down a diameter). Decided with Faraz on 2026-12-09 (Scratchpad "Modified bought parts", Q4 A).
+MODIFY_PROCESSES = ("machined", "turned")
+
+
+@dataclass(frozen=True)
+class ModifiedPart(MadePart):
+    """Provenance of a modified bought part: the bought component ``component`` (in ``components/<component>/``,
+    unchanged), then machined or turned by ``maker`` (``changes``: what is done to it, in words). Its geometry starts
+    from the bought part's solid (``PART.builder(modify=fn)``) and may only lose material. It costs a purchase and a
+    machining job, so the agent makes one only when the user allowed it (see ``docs/design.md``, "Modified bought
+    parts")."""
+
+    component: str = ""
+    changes: tuple[str, ...] = ()
+    why: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        out = super().to_dict()
+        out["modified"] = {"component": self.component, "changes": list(self.changes),
+                           **({"why": self.why} if self.why else {})}
+        return out
+
+    def builder(self, modify=None, **options: Any):
+        """The process's builder with the bought part's solid as its geometry, edited by ``modify(solid)`` (the
+        solid in the component's own coordinates; return the edited build123d solid): ``result =
+        PART.builder(modify=cut).part()``. The kernel loads the bought part; the edit may only remove material, and
+        DFM checks only the faces it made. A machined part also takes ``setups=["+Z", "-Z"]``."""
+        from .processes.modified import modified_builder
+
+        return modified_builder(self, modify, **options)
+
+    def imported(self, path: str, **options: Any):
+        raise ProvenanceError("a modified bought part starts from its bought component, not a STEP file: "
+                              "result = PART.builder(modify=fn).part()")
+
+
+def modified(component: str, *, by: str | None = None, process: Process | None = None,
+             changes: list[str] | tuple[str, ...] = (), why: str = "", description: str = "") -> ModifiedPart:
+    """Declare a modified bought part: the bought component ``component`` (``components/<component>/``) machined
+    or turned by ``by`` to fit. Call it at the top of a part file::
+
+        PART = modified("rail_2020", by="homegrown", process=Machined(material="6063-T5"),
+                        changes=["Cut to 280 mm", "Two 5.5 mm holes through, 20 mm from each end"],
+                        why="the motor plate needs the rail drilled; no made part can reach")
+        result = PART.builder(modify=lambda rail: rail - holes).part()
+
+    ``process`` is ``Machined(...)`` or ``Turned(...)`` (the material is the bought part's). ``changes`` lists what
+    the maker does, one change per item, in words a machinist reads; ``why`` says why no made part could do it."""
+    _require(isinstance(component, str) and re.fullmatch(r"[a-z][a-z0-9_]*", component or "") is not None,
+             "modified(component) is the bought component's name (its folder in components/)")
+    _require(isinstance(process, Process) and process.kind in MODIFY_PROCESSES,
+             "modified(process=...) is Machined(...) or Turned(...): a bought part is only modified by taking "
+             "material away")
+    _require(isinstance(changes, (list, tuple)) and len(changes) > 0
+             and all(isinstance(c, str) and c.strip() for c in changes),
+             "modified(changes=[...]) lists what the maker does to the bought part, one change per item "
+             "(\"Cut to 280 mm\", \"Two 5.5 mm holes through\")")
+    _require(isinstance(why, str), "modified(why=...) must be a string")
+    base = made(process, description, by=by)
+    return ModifiedPart(process=base.process, description=base.description, maker=base.maker,
+                        component=component, changes=tuple(c.strip() for c in changes), why=why.strip())
 
 
 # --------------------------------------------------------------------------- mock

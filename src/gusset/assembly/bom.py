@@ -6,7 +6,9 @@ thickness, tube size, bar, stock block), grouped by maker so each maker's lines 
 bought parts show the vendor, the part number or library generator and size, and the
 order reference (``order_as``: a McMaster part number or search term as plain text). Hardware
 that a shop presses into a made part (PEM nuts, studs, standoffs) gets its own line, its
-quantity per part times that part's instances. Mock parts (source not decided yet) come last, in their
+quantity per part times that part's instances. A modified bought part (a bought part a maker machines or
+turns to fit) is a made line whose stock is the bought part, plus a line for the bought part itself, "buy first",
+ordered from its vendor and shipped to the maker. Mock parts (source not decided yet) come last, in their
 own "to be decided" group with what they will become, their size and stated mass.
 
 Each row also names its supplier, who it is ordered from (``supplier``: a maker, a vendor, "No vendor" for the user's
@@ -111,27 +113,13 @@ def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | N
                        maker=prov.get("maker_name") or prov.get("maker") or "")
             row.update(supplier=row["maker"] or NO_VENDOR, supplier_kind="maker" if row["maker"] else "none",
                        maker_id=prov.get("maker") or "")
+            bought = (prov.get("modified") or {}).get("bought")
+            if bought:
+                row["stock"] = f"bought: {bought.get('component')}"
+                row["description"] = (f"{bought.get('description') or bought.get('component')}, modified: "
+                                      + "; ".join((prov.get("modified") or {}).get("changes") or []))
         else:
-            lib = prov.get("library") or {}
-            order = lib.get("order_as") or {}
-            ref = order.get("part_number") or order.get("search") or ""
-            row.update(kind="bought" if prov else "unknown", vendor=prov.get("vendor", ""),
-                       part_number=prov.get("part_number", ""),
-                       generator=(f"{lib['generator']} {lib.get('size', '')}".strip() if lib else ""))
-            if prov.get("vendor") == "mcmaster" and prov.get("part_number"):
-                ref = f"McMaster-Carr {prov['part_number']}"
-            elif ref:
-                ref = f"{'McMaster-Carr' if order.get('vendor') == 'mcmaster' else order.get('vendor', '')} {ref}".strip()
-            row["order_ref"] = ref
-            vendor = prov.get("vendor") or ""
-            if vendor and vendor not in ("own", "library"):  # a vendor's part (McMaster's STEP): its part number
-                row.update(supplier=_vendor_name(vendor), supplier_kind="vendor", buy_vendor=vendor,
-                           buy_pn=prov.get("part_number") or "")
-            elif order.get("vendor"):  # a library part: the vendor it is ordered from, by part number or search
-                row.update(supplier=_vendor_name(order["vendor"]), supplier_kind="vendor", buy_vendor=order["vendor"],
-                           buy_pn=order.get("part_number") or "")
-            else:
-                row.update(supplier=NO_VENDOR, supplier_kind="none")
+            _bought_fields(row, prov)
         out.append(row)
     pressed: dict[str, dict[str, Any]] = {}
     for g in made:
@@ -143,6 +131,19 @@ def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | N
             mk = g["provenance"].get("maker_name") or g["provenance"].get("maker")
             if mk and mk not in entry["makers"]:
                 entry["makers"].append(mk)
+    for g in made:  # what a modified bought part is bought as: bought first, shipped to its maker
+        mod = g["provenance"].get("modified") or {}
+        bought = mod.get("bought")
+        if not bought:
+            continue
+        row = {c: "" for c in COLUMNS}
+        mk = g["provenance"].get("maker_name") or g["provenance"].get("maker") or "its maker"
+        row.update(item=len(out) + 1, qty=len(g["instances"]), name=bought.get("component") or mod.get("component"),
+                   tag="BOUGHT", description=f"{bought.get('description', '')} (buy first: {mk} modifies it into "
+                                             f"{g['source']})".strip(),
+                   instances=g["source"], maker_id="", buy_vendor="", buy_pn="", stock_for=g["source"])
+        _bought_fields(row, bought)
+        out.append(row)
     for pn, entry in sorted(pressed.items()):
         row = {c: "" for c in COLUMNS}
         shop = ", ".join(entry["makers"]) or "the sheet metal shop"
@@ -153,6 +154,30 @@ def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | N
                    supplier_kind="maker" if entry["makers"] else "none", maker_id="", buy_vendor="", buy_pn="")
         out.append(row)
     return out
+
+
+def _bought_fields(row: dict[str, Any], prov: dict[str, Any]) -> None:
+    """A bought line's vendor, part number or generator, order reference and supplier."""
+    lib = prov.get("library") or {}
+    order = lib.get("order_as") or {}
+    ref = order.get("part_number") or order.get("search") or ""
+    row.update(kind="bought" if prov else "unknown", vendor=prov.get("vendor", ""),
+               part_number=prov.get("part_number", ""),
+               generator=(f"{lib['generator']} {lib.get('size', '')}".strip() if lib else ""))
+    if prov.get("vendor") == "mcmaster" and prov.get("part_number"):
+        ref = f"McMaster-Carr {prov['part_number']}"
+    elif ref:
+        ref = f"{'McMaster-Carr' if order.get('vendor') == 'mcmaster' else order.get('vendor', '')} {ref}".strip()
+    row["order_ref"] = ref
+    vendor = prov.get("vendor") or ""
+    if vendor and vendor not in ("own", "library"):  # a vendor's part (McMaster's STEP): its part number
+        row.update(supplier=_vendor_name(vendor), supplier_kind="vendor", buy_vendor=vendor,
+                   buy_pn=prov.get("part_number") or "")
+    elif order.get("vendor"):  # a library part: the vendor it is ordered from, by part number or search
+        row.update(supplier=_vendor_name(order["vendor"]), supplier_kind="vendor", buy_vendor=order["vendor"],
+                   buy_pn=order.get("part_number") or "")
+    else:
+        row.update(supplier=NO_VENDOR, supplier_kind="none")
 
 
 def to_csv(table: list[dict[str, Any]]) -> str:

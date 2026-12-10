@@ -69,7 +69,7 @@ from .controller import AppController
 from .diff_view import STYLE as DIFF_STYLE
 from .diff_view import DiffBar, DiffList
 from .icons import action_icon, brand_icon
-from .panels import DfmPanel, ModelTree
+from .panels import DfmPanel, ModelTree, provenance_detail
 from .part_drag import PartDrag
 from .scene import flat_variant, loose_names
 from .settings import SETTING_QUICK, SETTING_READY, app_settings
@@ -554,6 +554,9 @@ class MainWindow(QMainWindow):
         self.process_panel.mockReviseRequested.connect(self.revise_mock)
         self.process_panel.geometryUseRequested.connect(self.use_geometry)
         self.process_panel.rebuildRequested.connect(self.start_rebuild)
+        self.process_panel.modifyRequested.connect(self.request_modify)
+        self.process_panel.boughtShowRequested.connect(self.show_bought)
+        self.process_panel.urlRequested.connect(self.open_external)
         self.selection_bar.mateRequested.connect(lambda: self.mate_bar.open_below(self.selection_bar.mate_chip))
         self.mate_bar.changed.connect(self._sync_mate_chip)
         self.selection_bar.askRequested.connect(lambda: self.agent.input.setFocus())
@@ -3944,6 +3947,8 @@ class MainWindow(QMainWindow):
             self.card_action(action, task_id)
         elif action in ("position_allow", "position_joint"):
             self.answer_position(task_id, action == "position_allow")
+        elif action in ("modify_allow", "modify_other"):
+            self.answer_modify(task_id, action == "modify_allow")
         elif action == "approve":
             self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…", on_done=self._on_task_approved)
         elif action == "reject":
@@ -4002,6 +4007,76 @@ class MainWindow(QMainWindow):
         text = (f"{title}: join it by a face, frame or edge of what should hold it (add_joint, fasten or place), or "
                 "ask me what should hold it.")
         return self._send_to_task(title, lambda task: compose_message(text, [], task=task), task_id=tid)
+
+    def answer_modify(self, ref: str, allow: bool) -> bool:
+        """The user's answer on a modify card (``ref`` is ``T-n/component``): Allow records their yes in the task (the
+        agent's modify_bought takes it from then on) and tells the agent; Find another way tells it to change the made
+        parts instead. Only this click answers it: the agent has no tool that does."""
+        from ..agent.prompt import compose_message
+
+        tasks = self.controller.tasks
+        try:
+            tid, component = ref.split("/", 1)
+            card = ((tasks.get(tid).get("cards") or {}).get("modify") or {})[component]
+        except (ValueError, KeyError, TaskError, AttributeError) as exc:
+            self.statusBar().showMessage(f"no modify card {ref}: {exc}", 8000)
+            return False
+        ok, why = self.shortcut_ready()
+        if ok and self.task_session(tid).busy:
+            ok, why = False, f"{tid}'s agent is working: wait for its turn to end"
+        if not ok:
+            self.statusBar().showMessage(why, 8000)
+            return False
+        tasks.answer_modify(tid, component, allow)
+        if allow:
+            title = f"Allow: modify {component}"
+            changes = "; ".join(card.get("changes") or [])
+            text = (f"{title} ({card.get('label') or 'the bought part'}): {changes}. I allow it in this task: load the "
+                    "gusset:gusset-modified-bought skill and make it with modify_bought.")
+        else:
+            title = f"Find another way than modifying {component}"
+            text = (f"{title}: keep {component} as it is bought, and change the made parts (or choose another catalog "
+                    "part) instead. Ask me if you see no way.")
+        return self._send_to_task(title, lambda task: compose_message(text, [], task=task), task_id=tid)
+
+    def request_modify(self, component: str) -> bool:
+        """Modify… on a bought component's process panel: the user chooses to have it machined or turned to fit. The
+        dialog asks what changes; the request goes to a task's agent, and the click is the user's Allow for that
+        component in that task."""
+        from ..agent.prompt import compose_message
+        from .modify_dialog import ModifyBoughtDialog
+
+        tasks = self.controller.tasks
+        item = self.items.get(component) or {}
+        prov = item.get("provenance") or {}
+        if tasks is None or prov.get("kind") != "bought":
+            return False
+        ok, why = self.shortcut_ready()
+        if not ok:
+            self.statusBar().showMessage(why, 8000)
+            return False
+        dlg = ModifyBoughtDialog(component, provenance_detail(prov), self)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.text():
+            return False
+        title = f"Modify {component}"
+        tid = self.shortcut_task()
+        if tid is None:
+            try:
+                tid = tasks.start(title, title)["id"]
+            except TaskError as exc:
+                self.statusBar().showMessage(str(exc), 8000)
+                return False
+        tasks.grant_modify(tid, component, dlg.text())
+        text = dlg.message()
+        return self._send_to_task(title, lambda task: compose_message(text, [], task=task), task_id=tid)
+
+    def show_bought(self, component: str) -> None:
+        """Show the bought part a modified bought part starts from: its row, its panel, beside the assembly."""
+        if component not in self.items:
+            self.statusBar().showMessage(f"{component} is not built", 6000)
+            return
+        self.tree.select_name(component)
+        self._on_tree_activated(component)
 
     def card_action(self, action: str, ref: str) -> None:
         """A click on a task agent's card (``ref`` is ``T-n/part/k``): Show me opens that option's changes in the

@@ -2449,6 +2449,7 @@ class MainWindow(QMainWindow):
         self.loose_shown &= self.loose
         old = {i.name for i in self.scene_items}
         self.scene_items = event["scene"]
+        self.live.partial(event)  # a task's new parts wait for their turns in the guided assembly
         placed = [i["name"] for i in (asm or {}).get("instances", []) if i.get("placement")]
         if self._first_load and not self._partial_shown:
             self._display(fit=placed or True, assembly=asm)  # the first look: framed at once, as a whole build is

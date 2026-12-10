@@ -7,8 +7,10 @@ shown. The agent must give each part a ``title`` and ``use``. The files never se
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QTimer
@@ -150,4 +152,59 @@ def test_parts_join_one_at_a_time_in_a_guided_assembly(qtbot, demo_project, evid
     w.controller.set_preview("T-1")
     qtbot.waitUntil(lambda: "knob_2" in core.items, timeout=30000)
     assert w.live.hover is None and not core.drawn_at
+    w.close()
+
+
+MOCK_DEMO = Path(__file__).resolve().parents[2] / "examples" / "mock_demo"
+
+
+@pytest.mark.pr_ui
+def test_a_bought_part_flies_into_the_mocks_place_it_replaces(qtbot, tmp_path, step_files, evidence_dir, monkeypatch):
+    """The user's case (2026-12-10): "replace the McMaster part" on a mock. The agent fetches the bought part's STEP
+    and locks the mock down to it. The STEP's part hovers in its bubble with the agent's words (never its part
+    number), and the lock-down is its join: the camera flies in to the joint's target, marked, and the part slides
+    from where it hovered into the mock's place."""
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+    project = tmp_path / "mock_demo"
+    shutil.copytree(MOCK_DEMO, project, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    w = open_window(qtbot, project, count=5)
+    w.resize(1500, 950)
+    core = w.viewer.core
+    tasks = w.controller.tasks
+    assert tasks.start("Replace the pump mock with the bought pump")["id"] == "T-1"
+    step = str(step_files["bushing_mm"])
+
+    # 0. a bought STEP is a part the agent adds: it needs its plain-English name and use too
+    with pytest.raises(ServiceError, match="`title`"):
+        _call(qtbot, w, "import_step", path=step, name="pump_body", part_number="91201A033")
+
+    # 1. imported: it hovers beside the assembly in its bubble, with the agent's words
+    _call(qtbot, w, "import_step", path=step, name="pump_body", part_number="91201A033", title="Coolant pump",
+          use="pumps coolant through the spindle, driven by the coupler")
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1" and w.live.hover is not None, timeout=60000)
+    qtbot.waitUntil(_idle(w), timeout=60000)
+    assert w.live.hover["name"] == "pump_body"
+    assert (core.guide_overlay.bubble["title"], core.guide_overlay.bubble["to"]) == ("Coolant pump",
+                                                                                    "Waits for its joint")
+    hovered = core.drawn_at["pump_body"].TranslationPart()
+    w.statusBar().clearMessage()
+    capture_window(w, w.viewer, evidence_dir / "guide-replace-hover.png")
+    fit_scale = core.view.Camera().Scale()
+
+    # 2. the mock locked down to it: the instance keeps its name, so it is the task's new part and it joins
+    with _Film(w, evidence_dir, "replace") as film:
+        marks: list[int] = []
+        film.timer.timeout.connect(lambda: marks.append(len(core.target_marks)))
+        _call(qtbot, w, "lock_mock", part="pump", component="pump_body", frame_map={"mount": "bottom", "shaft": "bore"})
+        qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "pump", timeout=60000)
+        first = core.guide_overlay.bubble
+        start = core.drawn_at["pump"].TranslationPart()
+        qtbot.waitUntil(_idle(w), timeout=60000)
+    assert first["title"] == "Coolant pump" and first["to"] == "→ in place of the Pump mock", first
+    assert start.Subtracted(hovered).Modulus() < 5  # it flies from where it hovered (it bobs), not from nowhere
+    assert w.live.hover is None and "pump_body" not in core.drawn_at
+    assert any(b.get("done") and b.get("to") == "✓ Replaced the Pump mock" for b in film.bubbles)
+    assert max(marks) >= 1 and not core.target_marks  # the target was marked while it joined, then cleared
+    assert min(film.scales) < 0.7 * fit_scale, (min(film.scales), fit_scale)  # the camera flew in to it
+    assert _key(core.ais["pump"].LocalTransformation()) == _key(core.items["pump"].trsf())  # landed in place
     w.close()

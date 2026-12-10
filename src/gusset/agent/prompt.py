@@ -307,8 +307,8 @@ part file (a mock, below, is the one exception: a stand-in for a part not chosen
      catalog="mcmaster") searches McMaster-Carr's own catalog (a few seconds) and returns parts with
      part number, McMaster's price basis and specs; a broad query returns product families: search
      again with family=<title> or more specific words. vendor_lookup(vendor, part_number) gives one
-     part's full specs and price breaks. A hit with "drop": vendor_fetch_cad(vendor, part_number), then
-     place it. A STEP the user names on disk: import_step(path, part_number=..., url=...). Refine frames
+     part's full specs and price breaks. A hit with "drop": vendor_fetch_cad(vendor, part_number, name,
+     title, use) (name it for what it is, never its part number), then place it or lock a mock to it. A STEP the user names on disk: import_step(path, part_number=..., url=...). Refine frames
      with component_frames.
   4. When the user asks, add or change their catalogs: catalogs(), catalog_save, catalog_remove (their
      folder, never the project). The Components panel searches all catalogs at once.

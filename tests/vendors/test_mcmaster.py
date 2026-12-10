@@ -127,8 +127,8 @@ def test_session_child_command_output_and_bootstrap(tmp_path, monkeypatch):
     parent keeps it in mcmaster-cli's format with owner-only permissions, and mcmaster-cli's bootstrap runs it."""
     seen = {}
 
-    def fake_run(cmd, env, capture_output, text, timeout):
-        seen["cmd"], seen["env"] = cmd, env
+    def fake_run(cmd, env, capture_output, text, timeout, creationflags):
+        seen["cmd"], seen["env"], seen["flags"] = cmd, env, creationflags
         Path(cmd[-1]).write_text(json.dumps({"version": 1, "created": time.time(), "user_agent": "UA QtWebEngine",
                                              "api_version": "mv123456789", "cookies": [
                                                  {"name": "bid", "value": "1", "domain": "www.mcmaster.com",
@@ -139,6 +139,7 @@ def test_session_child_command_output_and_bootstrap(tmp_path, monkeypatch):
     out = tmp_path / "cache" / "session.json"
     data = mcmaster_session.mint(out)
     assert seen["cmd"][-3:-1] == ["-m", "gusset.vendors.mcmaster_session"]
+    assert seen["flags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console window flashes on Windows
     cfg = json.loads(seen["env"][mcmaster_session.ENV_SETTINGS])
     assert cfg["home"] == "https://www.mcmaster.com/" and set(cfg["cookies"]) >= {"bid", "volver"}
     assert data["api_version"] == "mv123456789" and json.loads(out.read_text())["cookies"][0]["name"] == "bid"
@@ -149,7 +150,7 @@ def test_session_child_command_output_and_bootstrap(tmp_path, monkeypatch):
     assert session.api_version == "mv123456789" and session.data.user_agent == "UA QtWebEngine"
     session.close()
 
-    def failing_run(cmd, env, capture_output, text, timeout):
+    def failing_run(cmd, env, capture_output, text, timeout, creationflags):
         return subprocess.CompletedProcess(cmd, 1, "", "McMaster-Carr gave no session (missing: bid)\n")
 
     monkeypatch.setattr(mcmaster_session.subprocess, "run", failing_run)
@@ -165,7 +166,7 @@ def test_an_expired_page_410_renews_gussets_session_and_retries(tmp_path, monkey
 
     minted = []
 
-    def fake_run(cmd, env, capture_output, text, timeout):
+    def fake_run(cmd, env, capture_output, text, timeout, creationflags=0):
         minted.append(cmd)
         Path(cmd[-1]).write_text(json.dumps({"version": 1, "created": time.time(), "user_agent": "UA QtWebEngine",
                                              "api_version": "mv1", "cookies": [

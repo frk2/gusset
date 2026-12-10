@@ -69,12 +69,12 @@ def plan(paths: list[str], all_probes: bool = False) -> list[tuple[str, list[str
     if probes:
         modules = "*" if ALL_UI_PROBES <= probes else ",".join(sorted(probes))
         commands.append(("ui", ["uv", "run", "gusset-verify", "--only", "ui", f"--pr-ui={modules}",
-                                f"--out={OUT.relative_to(ROOT)}"]))
+                                f"--out={OUT.relative_to(ROOT).as_posix()}"]))
     tests = [p for p in paths if p.startswith("tests/") and Path(p).name.startswith("test_") and p.endswith(".py")
              and not p.startswith(OPT_IN_SUITES) and (ROOT / p).is_file()]
     if tests:
-        commands.append(("tests", ["uv", "run", "pytest", "-q", f"--junitxml={TESTS_JUNIT.relative_to(ROOT)}",
-                                   *tests]))
+        junit = TESTS_JUNIT.relative_to(ROOT).as_posix()
+        commands.append(("tests", ["uv", "run", "pytest", "-q", f"--junitxml={junit}", *tests]))
     if any(p.startswith(".github/") for p in paths):
         commands.append(("ci", ["python3", "-m", "unittest", "discover", "-s", ".github/ci"]))
     if any(p.startswith(BACKLOG) for p in paths):
@@ -106,7 +106,7 @@ def rerun_plan(state: dict) -> list[tuple[str, list[str]]]:
     nodes = state.get("ui", []) + state.get("tests", [])
     if nodes:
         commands.append(("rerun", ["uv", "run", "pytest", "-q", "-p", "no:cacheprovider",
-                                   f"--junitxml={RERUN_JUNIT.relative_to(ROOT)}", *nodes]))
+                                   f"--junitxml={RERUN_JUNIT.relative_to(ROOT).as_posix()}", *nodes]))
     if state.get("ci"):
         commands.append(("ci", ["python3", "-m", "unittest", "discover", "-s", ".github/ci"]))
     if state.get("backlog"):

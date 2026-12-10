@@ -49,7 +49,8 @@ def test_brief_card_keeps_errors_not_comparison_chrome(tmp_path):
     card = task_card_html(task, tmp_path, buttons=lambda _, actions: " | ".join(label for _, label in actions))
     assert "No tooling for this bend" in card and "Cannot be approved" in card
     assert "Approve" not in card and "Reject | Diff" in card  # an open task's: its diff (#149)
-    assert card.count("<img ") == 1 and "DFM 1 error(s)" in card
+    # one picture, the part's (with a QApplication, as after a UI test, the Show me pill is an inline image too)
+    assert card.count('<img src="file:') == 1 and "DFM 1 error(s)" in card
     assert "before" not in card and "?" not in card and "Unexplained" not in card
 
 

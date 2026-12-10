@@ -121,13 +121,125 @@ def test_dfm(qtbot, violations_project, fake_cli):
     _shot(w, "dfm.png")
 
 
-def test_swingarm(qtbot, tmp_path):
-    import shutil
+LAYOUT = '''from gusset.assembly import *
 
-    root = tmp_path / "swingarm"
-    shutil.copytree(EXAMPLES / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
-    w = open_window(qtbot, root, count=1)
+ASSEMBLY = Assembly("Swing arm layout")
+
+ASSEMBLY.axis("pivot", "front", near=(150, 380))
+ASSEMBLY.axis("axle", "front", near=(-260, 290))
+ASSEMBLY.point("shock", "front", near=(0, 480))
+
+ASSEMBLY.dimension("pivot_height", reference("pivot"), reference("top"), value=380)
+ASSEMBLY.dimension("pivot_from_frame", reference("pivot"), reference("right"), value=150)
+ASSEMBLY.dimension("pivot_to_axle", reference("pivot"), reference("axle"), value=420)
+ASSEMBLY.dimension("axle_height", reference("axle"), reference("top"), value=290)
+ASSEMBLY.dimension("shock_to_pivot", reference("shock"), reference("pivot"), value=180)
+ASSEMBLY.dimension("shock_to_axle", reference("shock"), reference("axle"), value=320)
+'''
+
+
+def test_references(qtbot, tmp_path):
+    """A swing arm's layout set out before any part: pivot and axle axes and a shock mount, placed by driving
+    dimensions from the ground (Top) and the frame (Right)."""
+    from gusset.app.settings import app_settings
+
+    root = tmp_path / "layout"
+    for d in ("parts", "components"):
+        (root / d).mkdir(parents=True)
+    (root / "gusset.toml").write_text('[project]\nname = "Swing arm layout"\nunits = "mm"\n', encoding="utf-8")
+    (root / "assembly.py").write_text(LAYOUT, encoding="utf-8")
+    settings = app_settings()
+    settings.setValue("view/annotations", True)
+    settings.setValue("view/references", True)
+    from gusset.app.window import MainWindow
+
+    w = MainWindow()
+    qtbot.addWidget(w)
+    w.show()
+    qtbot.waitExposed(w)
+    w.open_project(root)
     w.resize(*SIZE)
-    qtbot.waitUntil(lambda: bool(w.assembly), timeout=120000)
+    qtbot.waitUntil(lambda: w.viewer.core is not None and bool(w.assembly) and not w._first_load
+                    and len(w.viewer.core.annotations.drawn["dimensions"]) == 6, timeout=120000)
+    dims = {d["name"]: d for d in w.assembly["annotations"]["dimensions"]}
+    assert all(d["status"] == "ok" for d in dims.values()), dims
+    from OCP.gp import gp_Pnt, gp_Vec
+
+    core = w.viewer.core
+    core.set_view("front")
+    cam = core.view.Camera()
+    shift = gp_Vec(cam.Center(), gp_Pnt(-55, 0, 265))  # the layout and the origin below it, filling the view
+    cam.SetEyeAndCenter(cam.Eye().Translated(shift), cam.Center().Translated(shift))
+    cam.SetScale(690)
+    core.view.ZFitAll()
+    core.redraw()
     qtbot.wait(1500)
-    _shot(w, "swingarm.png")
+    _shot(w, "references.png")
+
+
+def test_live_check(qtbot, demo_project, fake_cli, oshcut_api, monkeypatch):
+    """The Manufacturers tab after Check live at OSH Cut (the test stand-in for its API: made-up finding and price)."""
+    from gusset.app import maker_dialog
+    from tests.fixtures.mock_makers import NARROW
+
+    monkeypatch.setattr(maker_dialog, "ask_live_consent", lambda parent, name, part: True)
+    oshcut_api.findings = [NARROW]
+    w = open_window(qtbot, demo_project)
+    w.resize(*SIZE)
+    w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
+    w.process_panel._on_link("maker:change")
+    dlg = w.makers_panel
+    qtbot.waitUntil(lambda: dlg.table.rowCount() > 3 and dlg.running is None, timeout=120000)
+    names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(dlg.table.rowCount())]
+    dlg.table.selectRow(names.index("OSH Cut"))
+    dlg.check.click()
+    qtbot.waitUntil(lambda: "oshcut" in dlg.live, timeout=60000)
+    assert "Narrow features" in dlg.detail.text()
+    w.center.setSizes([380, 480])
+    qtbot.wait(1000)
+    _shot(w, "live-check.png")
+
+
+def test_diff_focus(qtbot, demo_project, fake_cli):
+    """One change of a task's diff framed alone, the parts around it see-through."""
+    w = open_window(qtbot, demo_project)
+    w.resize(*SIZE)
+    call = w.controller.call_tool
+    call("edit_part", {"name": "shaft", "find": "t.flat(43, 52",
+                       "replace": "t.groove(z=5, width=1.1, depth=0.6)\nt.flat(43, 52"})
+    call("edit_part", {"name": "base_plate", "find": "top.drill(14, through=True)",
+                       "replace": "top.drill(16, through=True)"})
+    call("propose_task", {"title": "Shaft seal groove and wider clearance", "changes": [
+        {"part": "shaft", "what": "Seal groove at z = 5, inside the bearing"},
+        {"part": "base_plate", "what": "Shaft clearance Ø14 → Ø16"},
+    ]})
+    w.show_task_diff("T-1")
+    qtbot.waitUntil(lambda: w.diff is not None and w.viewer.core.diff_spec is not None, timeout=60000)
+    keys = {it["text"]: it["key"] for it in w.diff_list.items}
+    w.focus_change(keys["Seal groove at z = 5, inside the bearing"])
+    qtbot.waitUntil(lambda: not w.viewer.gliding, timeout=10000)
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit_to(["bearing"])  # a step back: the groove inside the bearing, the plate around it
+    qtbot.wait(1000)
+    _shot(w, "diff-focus.png")
+
+
+def test_bridge(qtbot, bridge_project, fake_cli):
+    """Bridge: three variants on different processes, one shown as a ghost."""
+    from tests.ui.helpers import wait_agents
+    from tests.ui.test_bridge_ui import PROMPT, frame_bridge, select_bearing_and_plate_top
+
+    w = open_window(qtbot, bridge_project, count=3)
+    w.resize(*SIZE)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.session.status is not None and w.session.status.ok,
+                    timeout=30000)
+    select_bearing_and_plate_top(w)
+    w.agent.input.setPlainText(PROMPT)
+    w.selection_bar.bridge.click()
+    wait_agents(qtbot, w, 300000)
+    qtbot.waitUntil(lambda: len(w.agent.variants.cards) == 3, timeout=30000)
+    w.viewer.clear_selection()
+    w.agent.variants.cards["A"].clicked.emit("A")
+    frame_bridge(w)
+    qtbot.wait(1000)
+    _shot(w, "bridge.png")

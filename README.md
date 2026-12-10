@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> · <a href="#makers">Makers</a> · <a href="#how-it-works">How it works</a> · <a href="docs/design.md">Design</a> · <a href="AGENTS.md">Contributing</a>
+  <a href="#quick-start">Quick start</a> · <a href="#makers">Makers</a> · <a href="docs/design.md">Design</a> · <a href="AGENTS.md">Contributing</a>
 </p>
 
 <p align="center">
@@ -14,14 +14,85 @@
 
 ## Overview
 
-Gusset is a desktop CAD app for functional mechanisms (brackets, linkages, swing arms, motor mounts) built on [build123d](https://github.com/gumyr/build123d) and Open CASCADE. It is not a modelling tool with an AI button. It is a **harness**: it gives a coding agent, your own Claude Code, the tools, the manufacturing rules and the review loop to do the modelling, and gives you the controls to steer it and check its work.
+Gusset is a desktop CAD app for prototyping functional machines fast, built on [build123d](https://github.com/gumyr/build123d) and Open CASCADE. It is a harness for your own Claude Code: you set out what matters, the agent models it with Gusset's tools and the makers' rules, and you review every change before it lands.
 
-- **It gets out of your agent's way.** The agent writes ordinary build123d Python, one file per part, through Gusset's MCP tools. Gusset doesn't script it or hide the model behind a feature tree: it builds, checks and shows what the agent wrote.
-- **You guide and verify instead of drawing.** Select a face, draw on the model, or type a sentence. Every change comes back as a task you review like a pull request, with a diff on the model and numbered notes, and nothing reaches your files until you approve.
-- **DFM first.** Every made part names its maker and process up front: `made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.0))`. It's built by that process's builder (flanges and bends, tube bends and copes, machining setups, turned profiles, print orientation), and the maker's real stock, tooling and limits are its design rules, checked on every rebuild. A part that can't be made is an error, not a surprise on the quote.
-- **Real parts, real vendors.** Bearings, screws, motors and extrusions drop in from the built-in catalog or straight from McMaster-Carr's search, with their STEP files. Assemblies use joints, count degrees of freedom and check interference over the range of motion.
+I made this app for myself since I was tired of spending hours making pretty things in CAD that nobody could prototype for me. I was tired of making my shiny machine only to find out there's no bolt or spacer or nut or bearing or bushing that fits it.
 
 The agent runs on your Claude Code subscription through the `claude` CLI you already have signed in. Gusset never asks for an API key.
+
+### 1. What you specify
+
+Start with the design intent, not the model. Bring in what you already have, then place points, axes, planes and lines with **Point**, **Axis**, **Plane** and **Line**, held by dimensions and constraints that Gusset solves on every change. Here, a cargo bike's swing arm: the frame's bracket and the hub motor as STEP files, the pivot axis, and an 850 mm arm out to the axle, before any part exists.
+
+<p align="center">
+  <img src="docs/images/swingarm-spec.png" alt="What you specify: a swing arm's pivot axis on the frame bracket, an 850 mm reference line to the hub motor's axle, and the constraints that hold them, with no parts yet" width="100%">
+</p>
+
+### 2. What Gusset builds
+
+Then ask for the rest, a task at a time. The agent built this swing arm on those references: 4130 tube arms and a cross brace cut by OSH Cut, machined dropouts, the pivot hardware, your torque arms imported as made parts, and a brake rotor, wheel and tire as mocks until you choose them. A later task shortened the arm to 550 mm. Each made part is checked against its maker's DFM, and every component is fully constrained.
+
+<p align="center">
+  <img src="docs/images/swingarm-built.png" alt="What Gusset builds: the finished swing arm with tube arms, dropouts, torque arms, the hub motor, wheel and tire, every component fully constrained" width="100%">
+</p>
+
+### 3. Watch the agent work
+
+Each request is a task with its own agent, working in a sandbox copy of the project: it writes ordinary build123d Python, one file per part. Its changes show on the model as it works, and **Show me** links in its replies glide to what it means, with Gusset's own measurements.
+
+<p align="center">
+  <img src="docs/images/show-me.png" alt="A Show me on a staged change: the bracket's new cable hole with Gusset's measured diameter and the agent's note" width="100%">
+</p>
+
+### 4. Review the diff
+
+When the agent proposes, **Diff** numbers every change on the model and in its report. Flip between before and after, or click a change to see it alone. **Approve** applies the task as one undoable step; nothing reaches your files before that.
+
+<p align="center">
+  <img src="docs/images/diff-focus.png" alt="One change of a task's diff shown alone: a seal groove on the shaft, the parts around it see-through" width="100%">
+</p>
+
+### 5. Mark it up
+
+To send a task back, select faces or parts, or press **M** and draw on the model. Each mark gets a number, so "1: bigger hole, 2: round this corner" is enough.
+
+<p align="center">
+  <img src="docs/images/markup.png" alt="Mark up: two numbered regions drawn on a bracket and the message that refers to them" width="100%">
+</p>
+
+### 6. Made for a process
+
+Every part names its maker and process before any geometry, such as `made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.0))`, and that process builds it. The maker's stock, tooling and limits are its DFM rules, checked on every rebuild, so a part that can't be made is an error the agent fixes before it proposes.
+
+<p align="center">
+  <img src="docs/images/dfm.png" alt="DFM findings on parts that break a maker's rules, with the offending faces highlighted" width="100%">
+</p>
+
+### 7. Live DFM and prices from OSH Cut and RMFG
+
+OSH Cut and RMFG check a part with their own live DFM and price it. Once you allow a maker for the project, the agent sends it the part's STEP, gets the maker's findings and a price for each lead time, edits the part to clear them and checks again. A price from before an edit is marked stale. Only your click prepares a cart, and Gusset never places an order.
+
+<p align="center">
+  <img src="docs/images/live-check.png" alt="The Manufacturers tab after a live check: OSH Cut's finding on the bracket and its price for each lead time" width="100%">
+</p>
+<p align="center"><sub>Shown with Gusset's test stand-in for OSH Cut's API: the finding and prices are made up.</sub></p>
+
+### 8. Bought parts from McMaster-Carr
+
+Bearings, screws, motors and extrusions come from the built-in catalog, or press **Enter** to search McMaster-Carr. **Drop in** fetches the STEP into your project and mates it to the face you selected. No account is needed, and McMaster's CAD stays in your project.
+
+<p align="center">
+  <img src="docs/images/mcmaster.png" alt="The Components panel searching McMaster-Carr for flanged bushings, with part numbers, specs, prices and Drop in" width="100%">
+</p>
+<p align="center"><sub>Shown with Gusset's test stand-in for McMaster's search: the part numbers and prices are made up.</sub></p>
+
+### 9. Bridge two parts
+
+Select two components and ask for a part that joins them. The agent proposes parts on different processes, each shown as a ghost with its mass and stiffness.
+
+<p align="center">
+  <img src="docs/images/bridge.png" alt="Three bridge variants for holding a bearing above a plate, one shown as a ghost" width="100%">
+</p>
 
 ## Makers
 
@@ -39,7 +110,7 @@ Gusset knows these shops' stock, tooling and limits, and checks every made part 
 <img src="docs/images/makers/homegrown.png" alt="Homegrown: your own shop's machines" width="180">
 </p>
 
-OSH Cut and RMFG can check a part live and price a cart once you allow it for the project; nothing ever places an order. The agent can research and add another maker for you, and **Homegrown** checks parts against the machines in your own shop.
+The agent can research and add another maker for you, and **Homegrown** checks parts against the machines in your own shop.
 
 <sub>Logos are trademarks of their owners, shown only to identify the services Gusset works with; Gusset is not affiliated with them.</sub>
 
@@ -58,65 +129,11 @@ uv run gusset examples/demo_bracket
 
 **Installers:** releases carry a Windows installer (`Gusset-<version>-windows-x64-setup.exe`, per user, no admin rights) and an Ubuntu `.deb` and AppImage. To build them yourself, see [docs/packaging.md](docs/packaging.md).
 
-Then talk to the agent in the panel on the right:
+Then ask the agent in the panel on the right:
 
 > Add a 2 mm aluminium cover over the bearing, bolted to the base plate with two M3 screws.
 
-The agent opens a task, writes the part, runs DFM, joins it to the assembly and proposes the change. Look at the diff, ask for changes in the chat or by drawing on the model, and press **Approve** when it's right. **Ctrl+Z** undoes a whole task.
-
 On Ubuntu, `python3 scripts/install_desktop_launcher.py` adds Gusset to the app grid (run it from a checkout you'll keep).
-
-## How it works
-
-### 1. Point at it, or draw on it
-
-Select faces, edges or whole parts and they go to the agent with your message. Or press **M** and draw straight on the model: each line or loop gets a number, so you can say what you mean in a few words.
-
-<p align="center">
-  <img src="docs/images/markup.png" alt="Mark up: two numbered regions drawn on a bracket and the message that refers to them" width="100%">
-</p>
-
-### 2. The agent works in a task
-
-Each request is a task with its own agent, working in a sandbox copy of the project. Its staged changes show on the model as it works (green added, red removed, orange changed), and **Show me** links in its replies glide the camera to what it is talking about, with Gusset's own measurements drawn on the geometry. Several tasks can run at once.
-
-<p align="center">
-  <img src="docs/images/show-me.png" alt="A Show me on a staged change: the bracket's new cable hole with Gusset's measured diameter and the agent's note" width="100%">
-</p>
-
-### 3. Review the diff, then approve
-
-When the agent proposes, the task's **Diff** shows every part it touched in place, the rest of the assembly dimmed, and a numbered bubble for each change, matched to the agent's notes. Flip between before and after, click a change to frame it alone, or send the task back with comments. Approve applies it as one undoable step. The picture at the top is a task's diff: a bigger cable hole, a softer knob edge, the knob turned a quarter and a screw dropped, each change numbered on the model and in the agent's report.
-
-### 4. Every part is made for a process
-
-The DFM panel lists what a maker would reject and lights the faces each finding is about: a hole too close to a bend, a flange shorter than the maker's tooling allows, a wall too thin for the printer. The agent sees the same findings and fixes them before it proposes.
-
-<p align="center">
-  <img src="docs/images/dfm.png" alt="DFM findings on parts that break a maker's rules, with the offending faces highlighted" width="100%">
-</p>
-
-The makers are listed [above](#makers). The BOM tab adds up lead times and known prices by maker and vendor.
-
-### 5. Bought parts straight from McMaster-Carr
-
-Search the built-in catalog (bearings, screws, nuts, motors, extrusions) or press **Enter** to search McMaster-Carr itself. Results show the part number, specs and price; **Drop in** fetches the STEP into your project and mates it to the face you selected. The agent can do the same (`catalog_search`, `vendor_fetch_cad`). No account or API key is needed, and McMaster's CAD stays in your project (git-ignored, never redistributed).
-
-<p align="center">
-  <img src="docs/images/mcmaster.png" alt="The Components panel searching McMaster-Carr for flanged bushings, with part numbers, specs, prices and Drop in" width="100%">
-</p>
-<p align="center"><sub>Shown with Gusset's test stand-in for McMaster's search: the part numbers and prices are made up.</sub></p>
-
-### And more
-
-- **Bridge:** select two components and ask for a part that joins them. The agent proposes 2–3 parts on different processes, each previewed as a ghost with its mass and an FE stiffness estimate.
-- **Design intent on the model:** datums, driving dimensions and constraints are drawn in the viewport and checked on every solve. Add your own with the Dimension, Point, Axis, Plane and Line tools.
-- **Mock parts:** stand in a part whose vendor isn't decided yet, then lock it down to a bought or made part later.
-- **Plain files:** a project is a folder of Python and TOML, friendly to git and diff. STEP import and export, DXF flat patterns and bend tables, 3MF for printing.
-
-<p align="center">
-  <img src="docs/images/swingarm.png" alt="A bent-tube swing arm with its pivot and axle datums and a 420 mm driving dimension" width="100%">
-</p>
 
 ## Examples
 
@@ -126,7 +143,7 @@ Open any of these with `uv run gusset examples/<name>`:
 |---|---|
 | `demo_bracket` | One part per process, all DFM clean, two bought components, a knob that turns |
 | `catalog_demo` | A NEMA 17 on a sheet bracket, coupling, shaft in two 608 bearings, 2020 rail, an imported STEP |
-| `swingarm` | A bent-tube swing arm with pivot and axle datums and a 420 mm driving dimension |
+| `swingarm` | A small bent-tube swing arm with pivot and axle datums and a 420 mm driving dimension |
 | `bridge_demo` | A bearing floating above a plate: select both and ask the agent to bridge them |
 | `joints_zoo` | All five joint types |
 | `mock_demo` | A mock gear pump whose vendor isn't chosen yet |
@@ -135,10 +152,7 @@ Open any of these with `uv run gusset examples/<name>`:
 
 ## Documentation
 
-- [docs/design.md](docs/design.md): the design, decisions and milestones
-- [AGENTS.md](AGENTS.md): building, running and testing from a checkout, and the project's rules
-- [docs/packaging.md](docs/packaging.md): installers and releases
-- [CHANGELOG.md](CHANGELOG.md)
+[docs/design.md](docs/design.md) has the design, decisions and milestones; [AGENTS.md](AGENTS.md) building, running and testing from a checkout, and the project's rules; [docs/packaging.md](docs/packaging.md) installers and releases; and [CHANGELOG.md](CHANGELOG.md) what changed.
 
 ## License
 

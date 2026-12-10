@@ -1,6 +1,7 @@
 """The README's screenshots (docs/images/), taken from the bundled examples with the mock CLI (tests/fake_claude.py)
-and McMaster-Carr's stand-in client (made-up parts): no user project, no network. Skipped unless
-GUSSET_README_SHOTS is set:
+and the stand-ins for McMaster-Carr and OSH Cut (made-up parts and prices): no network. Skipped unless
+GUSSET_README_SHOTS is set. The two swing arm pictures come from the user's swing arm project (its references
+before the first part-building task, then the finished assembly) and run only when GUSSET_README_SWINGARM names it:
 
     GUSSET_README_SHOTS=1 GUSSET_VIEW_QUALITY=high QT_SCALE_FACTOR=2 \
         xvfb-run -a -s "-screen 0 3200x2000x24" uv run pytest tests/ui/test_readme_screenshots.py
@@ -121,13 +122,143 @@ def test_dfm(qtbot, violations_project, fake_cli):
     _shot(w, "dfm.png")
 
 
-def test_swingarm(qtbot, tmp_path):
+def test_live_check(qtbot, demo_project, fake_cli, oshcut_api, monkeypatch):
+    """The Manufacturers tab after Check live at OSH Cut (the test stand-in for its API: made-up finding and price)."""
+    from gusset.app import maker_dialog
+    from tests.fixtures.mock_makers import NARROW
+
+    monkeypatch.setattr(maker_dialog, "ask_live_consent", lambda parent, name, part: True)
+    oshcut_api.findings = [NARROW]
+    w = open_window(qtbot, demo_project)
+    w.resize(*SIZE)
+    w.tree.setCurrentItem(w.tree.instance_rows["bracket"])
+    w.process_panel._on_link("maker:change")
+    dlg = w.makers_panel
+    qtbot.waitUntil(lambda: dlg.table.rowCount() > 3 and dlg.running is None, timeout=120000)
+    names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(dlg.table.rowCount())]
+    dlg.table.selectRow(names.index("OSH Cut"))
+    dlg.check.click()
+    qtbot.waitUntil(lambda: "oshcut" in dlg.live, timeout=60000)
+    assert "Narrow features" in dlg.detail.text()
+    w.center.setSizes([380, 480])
+    qtbot.wait(1000)
+    _shot(w, "live-check.png")
+
+
+def test_diff_focus(qtbot, demo_project, fake_cli):
+    """One change of a task's diff framed alone, the parts around it see-through."""
+    w = open_window(qtbot, demo_project)
+    w.resize(*SIZE)
+    call = w.controller.call_tool
+    call("edit_part", {"name": "shaft", "find": "t.flat(43, 52",
+                       "replace": "t.groove(z=5, width=1.1, depth=0.6)\nt.flat(43, 52"})
+    call("edit_part", {"name": "base_plate", "find": "top.drill(14, through=True)",
+                       "replace": "top.drill(16, through=True)"})
+    call("propose_task", {"title": "Shaft seal groove and wider clearance", "changes": [
+        {"part": "shaft", "what": "Seal groove at z = 5, inside the bearing"},
+        {"part": "base_plate", "what": "Shaft clearance Ø14 → Ø16"},
+    ]})
+    w.show_task_diff("T-1")
+    qtbot.waitUntil(lambda: w.diff is not None and w.viewer.core.diff_spec is not None, timeout=60000)
+    keys = {it["text"]: it["key"] for it in w.diff_list.items}
+    w.focus_change(keys["Seal groove at z = 5, inside the bearing"])
+    qtbot.waitUntil(lambda: not w.viewer.gliding, timeout=10000)
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit_to(["bearing"])  # a step back: the groove inside the bearing, the plate around it
+    qtbot.wait(1000)
+    _shot(w, "diff-focus.png")
+
+
+def test_bridge(qtbot, bridge_project, fake_cli):
+    """Bridge: three variants on different processes, one shown as a ghost."""
+    from tests.ui.helpers import wait_agents
+    from tests.ui.test_bridge_ui import PROMPT, frame_bridge, select_bearing_and_plate_top
+
+    w = open_window(qtbot, bridge_project, count=3)
+    w.resize(*SIZE)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.session.status is not None and w.session.status.ok,
+                    timeout=30000)
+    select_bearing_and_plate_top(w)
+    w.agent.input.setPlainText(PROMPT)
+    w.selection_bar.bridge.click()
+    wait_agents(qtbot, w, 300000)
+    qtbot.waitUntil(lambda: len(w.agent.variants.cards) == 3, timeout=30000)
+    w.viewer.clear_selection()
+    w.agent.variants.cards["A"].clicked.emit("A")
+    frame_bridge(w)
+    qtbot.wait(1000)
+    _shot(w, "bridge.png")
+
+
+def _swingarm_copy(dest: Path, before_step: int | None = None) -> Path:
+    """The swing arm project named by GUSSET_README_SWINGARM, copied without its records (.gusset, tasks/,
+    exports/); with ``before_step``, its files as they were before that history step (from .gusset/history)."""
+    import hashlib
+    import json
     import shutil
 
-    root = tmp_path / "swingarm"
-    shutil.copytree(EXAMPLES / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
-    w = open_window(qtbot, root, count=1)
+    src = Path(os.environ["GUSSET_README_SWINGARM"])
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns(".gusset", "tasks", "exports", "*.STEP"))
+    if before_step is not None:
+        hist = src / ".gusset" / "history"
+        steps = json.loads((hist / "log.json").read_text(encoding="utf-8"))["steps"]
+        for step in sorted((s for s in steps if s["id"] >= before_step), key=lambda s: -s["id"]):
+            for f in step["files"]:
+                path = dest / f["path"]
+                if f["before"] is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    data = (hist / "blobs" / f["before"]).read_bytes()
+                    assert hashlib.sha256(data).hexdigest() == f["before"]
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+        for d in sorted((p for p in dest.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)):
+            if not any(d.iterdir()) and d.parent != dest:
+                d.rmdir()  # a component added later: its folder held only its component.toml
+    return dest
+
+
+swingarm = pytest.mark.skipif(not os.environ.get("GUSSET_README_SWINGARM"),
+                              reason="takes the swing arm pictures from the project GUSSET_README_SWINGARM names")
+SPEC_STEP = 11  # the first part-building task (T-5): before it, only references, dimensions, constraints and the
+# components they hang on
+
+
+@swingarm
+def test_swingarm_spec(qtbot, tmp_path):
+    """What you specify: the swing arm's references, dimensions and constraints before any part."""
+    from gusset.app.settings import app_settings
+
+    settings = app_settings()
+    settings.setValue("view/annotations", True)
+    settings.setValue("view/references", True)
+    root = _swingarm_copy(tmp_path / "swingarm", SPEC_STEP)
+    assert not list((root / "parts").glob("*.py"))
+    w = open_window(qtbot, root, count=1, wait_ms=180000)
     w.resize(*SIZE)
-    qtbot.waitUntil(lambda: bool(w.assembly), timeout=120000)
+    qtbot.waitUntil(lambda: bool(w.assembly) and bool(w.viewer.core.annotations.drawn["dimensions"]), timeout=120000)
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit()
     qtbot.wait(1500)
-    _shot(w, "swingarm.png")
+    _shot(w, "swingarm-spec.png")
+
+
+@swingarm
+def test_swingarm_built(qtbot, tmp_path):
+    """What Gusset builds: the whole swing arm as the tasks left it, rendered without the annotations."""
+    from gusset.app.settings import app_settings
+
+    settings = app_settings()
+    settings.setValue("view/annotations", False)
+    settings.setValue("view/references", False)
+    root = _swingarm_copy(tmp_path / "swingarm")
+    w = open_window(qtbot, root, count=8, wait_ms=300000)
+    w.resize(*SIZE)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok") is not None, timeout=300000)
+    core = w.viewer.core
+    core.set_view("iso")
+    core.fit()
+    core.view.Camera().SetScale(core.view.Camera().Scale() * 0.75)  # closer: the swing arm fills the view
+    core.redraw()
+    qtbot.wait(2500)
+    _shot(w, "swingarm-built.png")

@@ -10,6 +10,11 @@ website/ itself.
 
 The package: thing.yaml, icon.svg, README.md, an executable ./verify (POSIX sh: the page, its stylesheet and every
 local file it references are there), and public/ with the page and the files it references. Standard library only.
+
+The social preview card (the page's og:image, X's summary_large_image) is docs/images/social-card.png, rendered from
+website/social-card.html with headless Chrome; render it again after changing the card, the tagline or the hero:
+
+    python3 scripts/website.py card
 """
 
 import os
@@ -22,6 +27,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "website"
 PAGE = SITE / "index.html"
+# The site's public address: a preview card's image and page links must be absolute.
+SITE_URL = "https://gusset.faraz.emptyos.app/"
+CARD_SOURCE = SITE / "social-card.html"
+CARD = ROOT / "docs" / "images" / "social-card.png"
+CARD_SIZE = (1200, 630)
 # A site path's prefix and the repository folder it comes from; anything else is in website/.
 SOURCES = (("images/", ROOT / "docs" / "images"), ("icons/", ROOT / "packaging" / "icons"))
 
@@ -53,6 +63,11 @@ for ref in $refs; do
   if [ ! -s "public/$ref" ]; then echo "verify: missing public/$ref" >&2; missing=1; fi
 done
 [ "$missing" -eq 0 ] || exit 1
+# The social preview card: the page names its image at the site's address, and the package has it.
+card=$(grep -o -E '<meta property="og:image" content="[^"]*"' public/index.html | sed -E 's/.*content="//; s/"$//')
+[ -n "$card" ] || fail "the page has no og:image"
+grep -q '<meta name="twitter:card" content="summary_large_image">' public/index.html || fail "the page has no twitter:card"
+[ -s "public/${card#__SITE_URL__}" ] || fail "missing the preview card public/${card#__SITE_URL__}"
 echo "verify: ok, the page and $(echo "$refs" | wc -l | tr -d ' ') local files"
 """
 
@@ -66,6 +81,12 @@ class _Refs(HTMLParser):
         for name, value in attrs:
             if name in ("src", "href") and value:
                 self.refs.append(value)
+        a = dict(attrs)
+        # A preview card's image is the site's own file at its absolute address.
+        if tag == "meta" and {a.get("property"), a.get("name")} & {"og:image", "twitter:image"}:
+            content = a.get("content") or ""
+            if content.startswith(SITE_URL):
+                self.refs.append(content.removeprefix(SITE_URL))
 
 
 def is_local(ref: str) -> bool:
@@ -117,16 +138,40 @@ def package(dest: Path) -> None:
         encoding="utf-8",
     )
     verify = dest / "verify"
-    verify.write_text(VERIFY, encoding="utf-8")
+    verify.write_text(VERIFY.replace("__SITE_URL__", SITE_URL), encoding="utf-8")
     verify.chmod(0o755)
     # On stderr: the deploy contract keeps stdout for the caller.
     subprocess.run([str(verify)], check=True, stdout=sys.stderr, env={**os.environ, "LC_ALL": "C"})
 
 
+def png_size(path: Path) -> tuple[int, int]:
+    """A PNG's width and height, from its header."""
+    head = path.read_bytes()[:24]
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"{path} is not a PNG")
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def card() -> None:
+    """Render the social preview card with headless Chrome (google-chrome or chromium on PATH)."""
+    browser = next((b for b in ("google-chrome", "chromium", "chromium-browser") if shutil.which(b)), None)
+    if browser is None:
+        raise SystemExit("website card: needs google-chrome or chromium on PATH")
+    width, height = CARD_SIZE
+    subprocess.run([browser, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--window-size={width},{height}",
+                    f"--screenshot={CARD}", CARD_SOURCE.as_uri()], check=True, capture_output=True)
+    if png_size(CARD) != CARD_SIZE:
+        raise SystemExit(f"website card: {CARD} is {png_size(CARD)}, not {CARD_SIZE}")
+    print(f"website card: wrote {CARD.relative_to(ROOT)}")
+
+
 def main(argv: list[str]) -> None:
-    if len(argv) != 2 or argv[0] != "package":
-        raise SystemExit("usage: scripts/website.py package <fresh-absolute-directory>")
-    package(Path(argv[1]))
+    if len(argv) == 1 and argv[0] == "card":
+        card()
+    elif len(argv) == 2 and argv[0] == "package":
+        package(Path(argv[1]))
+    else:
+        raise SystemExit("usage: scripts/website.py package <fresh-absolute-directory> | card")
 
 
 if __name__ == "__main__":

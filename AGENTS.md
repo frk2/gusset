@@ -313,7 +313,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   trademark note, quick start, examples and license. A PR that changes one changes the other; the design may differ.
   The site serves the README's own images (`images/` is `docs/images/`, copied at package time, never committed
   twice) and keeps EmptyOS's page rules (the badge, the manifest links, nothing from a third party, 360 px wide with
-  no sideways scroll). `tests/unit/test_website.py` checks what it can. Preview: `./emptyos-package /tmp/gusset-site`
+  no sideways scroll). Its social preview card (Open Graph and X's `summary_large_image`) is
+  `docs/images/social-card.png`, rendered from `website/social-card.html` by `python3 scripts/website.py card`: render
+  it again when the tagline or the hero changes. `tests/unit/test_website.py` checks what it can. Preview: `./emptyos-package /tmp/gusset-site`
   then `python3 -m http.server -d /tmp/gusset-site/public`. A merge into main deploys it (emptyos-deploy).
 - Version: `src/gusset/__init__.py` only; add a `CHANGELOG.md` entry with each release.
 - Colours come from `app/theme.py` (its constants such as `ACCENT` and `MUTE`, or `$token` placeholders

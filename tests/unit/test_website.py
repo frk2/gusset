@@ -200,6 +200,33 @@ def test_emptyos_package(tmp_path):
     (dest / "public" / "images" / "bridge.png").unlink()
     broken = subprocess.run([str(dest / "verify")], capture_output=True, text=True)
     assert broken.returncode != 0 and "images/bridge.png" in broken.stderr
+    # so does a missing preview card
+    (dest / "public" / "images" / "bridge.png").write_bytes(website.source_of("images/bridge.png").read_bytes())
+    (dest / "public" / "images" / "social-card.png").unlink()
+    no_card = subprocess.run([str(dest / "verify")], capture_output=True, text=True)
+    assert no_card.returncode != 0 and "social-card.png" in no_card.stderr
     # the deploy contract: a fresh absolute directory only
     again = subprocess.run([str(REPO / "emptyos-package"), str(dest)], capture_output=True, text=True)
     assert again.returncode != 0
+
+
+def test_social_preview_card():
+    """X's large card (and Open Graph's, for LinkedIn, Slack, Discord, iMessage): absolute links to the site's own
+    1200 x 630 image, which the package serves."""
+    meta = dict(re.findall(r'<meta (?:property|name)="((?:og|twitter):[^"]+)" content="([^"]*)">', PAGE))
+    assert meta["twitter:card"] == "summary_large_image"
+    assert meta["og:url"] == website.SITE_URL
+    assert f'<link rel="canonical" href="{website.SITE_URL}">' in PAGE
+    assert meta["og:title"] == re.search(r"<title>(.+)</title>", PAGE).group(1)
+    assert meta["og:description"] == TAGLINE[1]
+    assert meta["og:image:alt"]
+    image = meta["og:image"]
+    assert image == website.SITE_URL + "images/social-card.png"
+    assert website.source_of(image.removeprefix(website.SITE_URL)) == website.CARD
+    assert image.removeprefix(website.SITE_URL) in website.local_refs()
+    assert website.png_size(website.CARD) == website.CARD_SIZE == (1200, 630)
+    assert (int(meta["og:image:width"]), int(meta["og:image:height"])) == website.CARD_SIZE
+    assert website.CARD.stat().st_size < 5 * 1024 * 1024  # X's limit
+    # the card says what the site says
+    card = website.CARD_SOURCE.read_text(encoding="utf-8")
+    assert TAGLINE[0] in card and TAGLINE[1] in card

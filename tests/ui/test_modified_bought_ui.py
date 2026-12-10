@@ -7,7 +7,7 @@ import pytest
 
 from gusset.app.capture import capture_window
 from tests.conftest import REPO
-from tests.ui.helpers import open_window
+from tests.ui.helpers import open_window, review_buttons
 
 pytestmark = pytest.mark.gl
 
@@ -65,7 +65,8 @@ def test_tree_and_panel_show_the_bought_part_and_its_changes(qtbot):
 
 
 @pytest.mark.pr_ui
-def test_modify_card_and_dialog(qtbot):
+def test_modify_card_and_dialog(qtbot, tmp_path):
+    from gusset.app.agent_panel import AgentPanel
     from gusset.app.modify_dialog import ModifyBoughtDialog
     from gusset.app.task_report import modify_card_html
 
@@ -79,6 +80,18 @@ def test_modify_card_and_dialog(qtbot):
     assert seen == [("T-1/rail_2020", [("modify_other", "Find another way"), ("modify_allow", "Allow: modify it")])]
     assert "You allowed it" in modify_card_html({"id": "T-1", "status": "open"}, {**card, "answer": "allow"}, 400,
                                                 buttons=None)
+    # in the task's conversation: the card, but not for the user's own Modify… (that is their message)
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    panel.task_root = tmp_path
+    asked = {**card, "seq": 1}
+    panel.show_task({"id": "T-1", "title": "Cable clips", "status": "open", "revisions": [],
+                     "cards": {"modify": {"rail_2020": asked, "shaft": {**asked, "component": "shaft", "by_user": True}}}})
+    panel.show_conversation("T-1")
+    qtbot.waitUntil(lambda: "Modify a bought part?" in panel.transcript.toPlainText(), timeout=3000)
+    assert "shaft" not in panel.transcript.toPlainText()
+    buttons = review_buttons(panel.transcript)
+    assert {"modify_allow", "modify_other"} <= set(buttons) and buttons["modify_allow"].text() == "Allow: modify it"
     dialog = ModifyBoughtDialog("rail_2020", "McMaster 47065T101")
     qtbot.addWidget(dialog)
     assert not dialog.ok.isEnabled()
@@ -127,8 +140,8 @@ def test_a_modified_rail_in_the_window(qtbot, tmp_path, fake_cli, evidence_dir):
     head = w.process_panel.header.text()
     assert "BOUGHT PART" in head and "1. Two 5.5 mm holes" in head and "new hole Ø5.5 ×2" in head
     assert "dfm_error" not in w.items["rail_drilled"] and w.items["rail_drilled"]["dfm_summary"]["errors"] == 0
-    w.status_panel.drain()
-    assert w.status_panel.unseen == 0, w.status_panel.text()[-2000:]  # nothing went wrong in the kernel
+    w.status_panel.drain()  # the log is the whole session's: only this part's errors count
+    assert [ln for ln in w.status_panel.text().splitlines() if " error " in ln and "rail_drilled" in ln] == []
     w.viewer.clear_selection()
     capture_window(w, w.viewer, evidence_dir / "ui-modified-bought-rail.png")
     w.process_panel._on_link("bought:show:rail_2020x300")

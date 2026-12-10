@@ -418,6 +418,12 @@ class LiveChanges:
         self._ticker_timer.timeout.connect(self.refresh_ticker)
 
     @property
+    def live_build(self) -> bool:
+        """The build being shown continues the previewed task's last one (``prepare``): it animates, and a new part
+        makes the camera glide to take it in rather than jump."""
+        return self._before is not None
+
+    @property
     def core(self):
         return self.w.viewer.core
 

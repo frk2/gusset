@@ -1760,7 +1760,7 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   `new_part`, `place`, `add_component`, `new_mock` and `import_part_step` (the `gusset:gusset-task` skill asks for it),
   kept with the task in `tasks/T-n/incoming.json`, never in the project's files. When a joint, a constraint or an
   allowed position places one, it flies (0.9 s, an eased arc) from its slot to where the solver put it and pulses as it
-  lands; the rest of the row slides together, and a newcomer drops into its slot. A part placed as it is added
+  lands; the rest of the row slides together, and a newcomer drops into its slot (the camera glides to take it in). A part placed as it is added
   (`place(target=...)`) shows in the next slot for 0.3 s and flies in. The row only changes where the viewer draws a
   body: assembly.py keeps where it floats, a Ctrl-drag does not grab a part in the row, and a diff, the project view
   and another task have no row and no ticker. With reduced motion the parts move at once; the pulses and the ticker

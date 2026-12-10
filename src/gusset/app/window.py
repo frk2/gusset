@@ -2469,8 +2469,11 @@ class MainWindow(QMainWindow):
         fit: bool | list[str] = first or bool(new - old)
         if first and self.assembly and self.assembly.get("ok"):
             fit = [i["name"] for i in self.assembly["instances"]]  # the assembly, not loose parts
-        self._display(fit=fit)
+        glide = fit is True and self.live.live_build  # a task agent's new part: the camera glides to take it in
+        self._display(fit=False if glide else fit)
         flying = self.live.land()
+        if glide:
+            self.viewer.fit()
         if not first:
             self._glide_moved(before, self.assembly, skip=flying)
         self._first_load = False

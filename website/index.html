@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gusset: a DFM-first CAD harness for your coding agent</title>
+<meta name="description" content="Gusset is a desktop CAD app for prototyping functional machines fast: your coding agent designs parts that can be made, and you point, mark up, review and approve every change.">
+<link rel="icon" href="icons/gusset-64.png" type="image/png">
+<link rel="manifest" href="/_system/app/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/_system/app/icon-180.png">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="#top"><img src="icons/gusset-64.png" alt="" width="32" height="32"><span>Gusset</span></a>
+  <nav aria-label="Sections">
+    <a href="#how"><span class="long">How it works</span><span class="short">Steps</span></a>
+    <a href="#makers">Makers</a>
+    <a href="#start"><span class="long">Quick start</span><span class="short">Start</span></a>
+    <a class="gh" href="https://github.com/frk2/gusset">GitHub</a>
+  </nav>
+  <emptyos-badge></emptyos-badge>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <p class="kicker">Desktop CAD for prototyping functional machines fast</p>
+  <h1>A DFM-first CAD harness for your coding agent.</h1>
+  <p class="lede">Your agent designs parts that can be made. You point, mark up, review and approve.</p>
+  <p class="actions"><a class="btn primary" href="#start">Quick start</a> <a class="btn" href="https://github.com/frk2/gusset">Source on GitHub</a></p>
+  <figure class="shot wide">
+    <a href="images/task-diff.png"><img src="images/task-diff.png" width="3610" height="1720" alt="Gusset reviewing an agent's task: four numbered changes on a bracket assembly, the agent's report card and Approve"></a>
+    <figcaption>A task waiting for review: each change is numbered on the model and in the agent's report.</figcaption>
+  </figure>
+</section>
+
+<section class="about" id="overview" aria-labelledby="about-h">
+  <h2 id="about-h">The agent models. You steer and check.</h2>
+  <p>Gusset is a desktop CAD app for prototyping functional machines fast, built on <a href="https://github.com/gumyr/build123d">build123d</a> and Open CASCADE. It is a harness for your own Claude Code: you set out what matters, the agent models it with Gusset's tools and the makers' rules, and you review every change before it lands.</p>
+  <div class="tenets">
+    <div><h3>Out of your agent's way</h3><p>The agent writes ordinary build123d Python, one file per part, with Gusset's tools. Gusset builds it, checks it and shows it.</p></div>
+    <div><h3>You guide and verify</h3><p>Point at a face, draw on the model or type a sentence. Every change comes back as a task you review before it lands.</p></div>
+    <div><h3>DFM first</h3><p>Every made part names its maker and process before any geometry, and that maker's stock, tooling and limits are checked on every rebuild.</p></div>
+  </div>
+  <blockquote class="why">
+    <p class="why-h">Why Gusset exists</p>
+    <p>I made this app for myself since I was tired of spending hours making pretty things in CAD that nobody could prototype for me. I was tired of making my shiny machine only to find out there's no bolt or spacer or nut or bearing or bushing that fits it.</p>
+  </blockquote>
+  <p class="note">The agent runs on your Claude Code subscription through the <code>claude</code> CLI you already have signed in. Gusset never asks for an API key.</p>
+</section>
+
+<section class="how" id="how" aria-labelledby="how-h">
+  <h2 id="how-h">How it works</h2>
+
+  <p class="phase">You set the intent</p>
+  <article class="step">
+    <div class="text">
+      <h3><span class="n">1</span> What you specify</h3>
+      <p>Start with the design intent, not the model. Bring in what you already have, then place points, axes, planes and lines with <b>Point</b>, <b>Axis</b>, <b>Plane</b> and <b>Line</b>, held by dimensions and constraints that Gusset solves on every change.</p>
+      <p>Here, a cargo bike's swing arm: the frame's bracket and the hub motor as STEP files, the pivot axis, and an 850 mm arm out to the axle, before any part exists.</p>
+    </div>
+    <figure class="shot"><a href="images/swingarm-spec.png"><img src="images/swingarm-spec.png" width="2880" height="1720" loading="lazy" alt="What you specify: a swing arm's pivot axis on the frame bracket, an 850 mm reference line to the hub motor's axle, and the constraints that hold them, with no parts yet"></a></figure>
+  </article>
+  <article class="step">
+    <div class="text">
+      <h3><span class="n">2</span> What Gusset builds</h3>
+      <p>Then ask for the rest, a task at a time. The agent built this swing arm on those references: 4130 tube arms and a cross brace cut by OSH Cut, machined dropouts, the pivot hardware, your torque arms imported as made parts, and a brake rotor, wheel and tire as mocks until you choose them. A later task shortened the arm to 550 mm.</p>
+      <p>Each made part is checked against its maker's DFM, and every component is fully constrained.</p>
+    </div>
+    <figure class="shot"><a href="images/swingarm-built.png"><img src="images/swingarm-built.png" width="2880" height="1720" loading="lazy" alt="What Gusset builds: the finished swing arm with tube arms, dropouts, torque arms, the hub motor, wheel and tire, every component fully constrained"></a></figure>
+  </article>
+
+  <p class="phase">The agent works</p>
+  <article class="step">
+    <div class="text">
+      <h3><span class="n">3</span> Watch the agent work</h3>
+      <p>Each request is a task with its own agent, working in a sandbox copy of the project: it writes ordinary build123d Python, one file per part.</p>
+      <p>Its changes show on the model as it works, and <b>Show me</b> links in its replies glide to what it means, with Gusset's own measurements.</p>
+    </div>
+    <figure class="shot"><a href="images/show-me.png"><img src="images/show-me.png" width="3656" height="1720" loading="lazy" alt="A Show me on a staged change: the bracket's new cable hole with Gusset's measured diameter and the agent's note"></a></figure>
+  </article>
+
+  <p class="phase">You review</p>
+  <article class="step">
+    <div class="text">
+      <h3><span class="n">4</span> Review the diff</h3>
+      <p>When the agent proposes, <b>Diff</b> numbers every change on the model and in its report. Flip between before and after, or click a change to see it alone.</p>
+      <p><b>Approve</b> applies the task as one undoable step; nothing reaches your files before that.</p>
+    </div>
+    <figure class="shot"><a href="images/diff-focus.png"><img src="images/diff-focus.png" width="3122" height="1720" loading="lazy" alt="One change of a task's diff shown alone: a seal groove on the shaft, the parts around it see-through"></a></figure>
+  </article>
+  <article class="step">
+    <div class="text">
+      <h3><span class="n">5</span> Mark it up</h3>
+      <p>To send a task back, select faces or parts, or press <kbd>M</kbd> and draw on the model. Each mark gets a number, so "1: bigger hole, 2: round this corner" is enough.</p>
+    </div>
+    <figure class="shot"><a href="images/markup.png"><img src="images/markup.png" width="2880" height="1720" loading="lazy" alt="Mark up: two numbered regions drawn on a bracket and the message that refers to them"></a></figure>
+  </article>
+
+  <p class="phase">Made, priced and bought</p>
+  <article class="step">
+    <div class="text">
+      <h3><span class="n">6</span> Made for a process</h3>
+      <p>Every part names its maker and process before any geometry, and that process builds it:</p>
+      <pre class="inline"><code>made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.0))</code></pre>
+      <p>The maker's stock, tooling and limits are its DFM rules, checked on every rebuild, so a part that can't be made is an error the agent fixes before it proposes.</p>
+    </div>
+    <figure class="shot"><a href="images/dfm.png"><img src="images/dfm.png" width="2880" height="1720" loading="lazy" alt="DFM findings on parts that break a maker's rules, with the offending faces highlighted"></a></figure>
+  </article>
+  <article class="step">
+    <div class="text">
+      <h3><span class="n">7</span> Live DFM and prices from OSH Cut and RMFG</h3>
+      <p>OSH Cut and RMFG check a part with their own live DFM and price it. Once you allow a maker for the project, the agent sends it the part's STEP, gets the maker's findings and a price for each lead time, edits the part to clear them and checks again.</p>
+      <p>A price from before an edit is marked stale. Only your click prepares a cart, and Gusset never places an order.</p>
+    </div>
+    <figure class="shot"><a href="images/live-check.png"><img src="images/live-check.png" width="2880" height="1720" loading="lazy" alt="The Manufacturers tab after a live check: OSH Cut's finding on the bracket and its price for each lead time"></a><figcaption>Shown with Gusset's test stand-in for OSH Cut's API: the finding and prices are made up.</figcaption></figure>
+  </article>
+  <article class="step">
+    <div class="text">
+      <h3><span class="n">8</span> Bought parts from McMaster-Carr</h3>
+      <p>Bearings, screws, motors and extrusions come from the built-in catalog, or press <kbd>Enter</kbd> to search McMaster-Carr. <b>Drop in</b> fetches the STEP into your project and mates it to the face you selected.</p>
+      <p>No account is needed, and McMaster's CAD stays in your project.</p>
+    </div>
+    <figure class="shot"><a href="images/mcmaster.png"><img src="images/mcmaster.png" width="2880" height="1720" loading="lazy" alt="The Components panel searching McMaster-Carr for flanged bushings, with part numbers, specs, prices and Drop in"></a><figcaption>Shown with Gusset's test stand-in for McMaster's search: the part numbers and prices are made up.</figcaption></figure>
+  </article>
+  <article class="step">
+    <div class="text">
+      <h3><span class="n">9</span> Bridge two parts</h3>
+      <p>Select two components and ask for a part that joins them. The agent proposes parts on different processes, each shown as a ghost with its mass and stiffness.</p>
+    </div>
+    <figure class="shot"><a href="images/bridge.png"><img src="images/bridge.png" width="2880" height="1720" loading="lazy" alt="Three bridge variants for holding a bearing above a plate, one shown as a ghost"></a></figure>
+  </article>
+</section>
+
+<section class="makers" id="makers" aria-labelledby="makers-h">
+  <h2 id="makers-h">Makers</h2>
+  <p>Gusset knows these shops' stock, tooling and limits, and checks every made part against the one that will make it.</p>
+  <ul class="tiles">
+    <li><a href="https://www.oshcut.com"><img src="images/makers/oshcut.png" width="480" height="200" loading="lazy" alt="OSH Cut: sheet metal and tube"></a></li>
+    <li><a href="https://www.rmfg.com"><img src="images/makers/rmfg.png" width="480" height="200" loading="lazy" alt="RMFG: sheet metal and tube"></a></li>
+    <li><a href="https://sendcutsend.com"><img src="images/makers/sendcutsend.png" width="480" height="200" loading="lazy" alt="SendCutSend: sheet metal and machining"></a></li>
+    <li><a href="https://www.fabworks.com/"><img src="images/makers/fabworks.png" width="480" height="200" loading="lazy" alt="Fabworks: sheet metal and tube"></a></li>
+    <li><a href="https://jlccnc.com"><img src="images/makers/jlccnc.png" width="480" height="200" loading="lazy" alt="JLCCNC: machining, turning and sheet metal"></a></li>
+    <li><a href="https://jlc3dp.com"><img src="images/makers/jlc3dp.png" width="480" height="200" loading="lazy" alt="JLC3DP: 3D printing"></a></li>
+    <li><a href="https://www.digitalmetal.io/"><img src="images/makers/digitalmetal.png" width="480" height="200" loading="lazy" alt="Digital Metal: investment casting"></a></li>
+    <li><a href="https://traceframe.ai/"><img src="images/makers/traceframe.png" width="480" height="200" loading="lazy" alt="TraceFrame: composites, quoted from an upload"></a></li>
+    <li><span class="tile"><img src="images/makers/homegrown.png" width="480" height="200" loading="lazy" alt="Homegrown: your own shop's machines"></span></li>
+  </ul>
+  <p>The agent can research and add another maker for you, and <b>Homegrown</b> checks parts against the machines in your own shop.</p>
+  <p class="fine">Logos are trademarks of their owners, shown only to identify the services Gusset works with; Gusset is not affiliated with them.</p>
+</section>
+
+<section class="start" id="start" aria-labelledby="start-h">
+  <h2 id="start-h">Quick start</h2>
+  <p>You need Linux (Ubuntu 24.04 or newer) or Windows 11, and <a href="https://docs.claude.com/en/docs/claude-code/overview">Claude Code</a> signed in (<code>claude auth login</code>) for the agent. Everything except the agent works without it.</p>
+  <h3>From source</h3>
+  <p>Needs <a href="https://docs.astral.sh/uv/">uv</a>.</p>
+  <pre><code>git clone https://github.com/frk2/gusset.git
+cd gusset
+uv sync
+uv run gusset examples/demo_bracket</code></pre>
+  <h3>Installers</h3>
+  <p>Releases carry a Windows installer (<code>Gusset-&lt;version&gt;-windows-x64-setup.exe</code>, per user, no admin rights) and an Ubuntu <code>.deb</code> and AppImage. To build them yourself, see <a href="https://github.com/frk2/gusset/blob/main/docs/packaging.md">docs/packaging.md</a>.</p>
+  <h3>Then ask the agent</h3>
+  <p>Type in the panel on the right:</p>
+  <blockquote>Add a 2 mm aluminium cover over the bearing, bolted to the base plate with two M3 screws.</blockquote>
+  <p>On Ubuntu, <code>python3 scripts/install_desktop_launcher.py</code> adds Gusset to the app grid (run it from a checkout you'll keep).</p>
+  <h3 id="examples">Examples</h3>
+  <p>Open any of these with <code>uv run gusset examples/&lt;name&gt;</code>:</p>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Example</th><th scope="col">What it shows</th></tr></thead>
+    <tbody>
+      <tr><td><code>demo_bracket</code></td><td>One part per process, all DFM clean, two bought components, a knob that turns</td></tr>
+      <tr><td><code>catalog_demo</code></td><td>A NEMA 17 on a sheet bracket, coupling, shaft in two 608 bearings, 2020 rail, an imported STEP</td></tr>
+      <tr><td><code>swingarm</code></td><td>A small bent-tube swing arm with pivot and axle datums and a 420 mm driving dimension</td></tr>
+      <tr><td><code>bridge_demo</code></td><td>A bearing floating above a plate: select both and ask the agent to bridge them</td></tr>
+      <tr><td><code>joints_zoo</code></td><td>All five joint types</td></tr>
+      <tr><td><code>mock_demo</code></td><td>A mock gear pump whose vendor isn't chosen yet</td></tr>
+      <tr><td><code>dfm_violations</code></td><td>Every DFM rule fires</td></tr>
+      <tr><td><code>assembly_problems</code></td><td>Every assembly check fires</td></tr>
+    </tbody>
+  </table></div>
+</section>
+</main>
+
+<footer class="foot">
+  <p>Gusset is free software under the <a href="https://github.com/frk2/gusset/blob/main/LICENSE">GNU General Public License v3 or later</a>. It bundles gmsh (GPL-2.0-or-later), Qt (LGPL-3.0), Open CASCADE (LGPL-2.1 with exception) and others; see <a href="https://github.com/frk2/gusset/blob/main/docs/licenses.md">docs/licenses.md</a>.</p>
+  <p class="links"><a href="https://github.com/frk2/gusset">Source</a> <a href="https://github.com/frk2/gusset/blob/main/docs/design.md">Design</a> <a href="https://github.com/frk2/gusset/blob/main/AGENTS.md">Contributing</a> <a href="https://github.com/frk2/gusset/blob/main/CHANGELOG.md">Changelog</a></p>
+</footer>
+<script src="/_system/app/badge.js" defer></script>
+</body>
+</html>

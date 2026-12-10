@@ -89,6 +89,8 @@ class VendorSearch:
                                   "seconds": round(time.monotonic() - started, 1)}
         if page.get("family"):
             result["family"] = page["family"]
+        if page.get("note"):
+            result["note"] = page["note"]
         if self.family:
             result["picked_family"] = self.family
         if self.filters:

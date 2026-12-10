@@ -54,7 +54,7 @@ def test_skill_settings_lists_flags_and_removes(qtbot, evidence_dir):
     assert dialog.select("gusset-task", builtin=False)
     dialog.grab().save(str(evidence_dir / "ui-skill-settings-clash.png"))
     dialog.folder.click()
-    assert [u.toLocalFile() for u in opened] == [str(skills.user_dir())]
+    assert [Path(u.toLocalFile()) for u in opened] == [skills.user_dir()]  # Qt gives "/" on Windows too
     assert dialog.select("shop-fasteners") and dialog.remove_selected(confirm=False)
     assert [s["name"] for s in skills.user_skills()] == ["deburr-edges", "gusset-task"]
     assert dialog.tree.topLevelItemCount() == len(rows) - 1

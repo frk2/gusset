@@ -58,24 +58,14 @@ def provenance_detail(prov: dict[str, Any]) -> str:
         return ""
     if prov.get("kind") == "mock":
         return "undecided · " + mock_becomes_text(prov.get("becomes"))
+    if prov.get("modified"):
+        return modified_detail(prov)
     if prov.get("kind") == "bought":
         lib = prov.get("library")
         if lib:
             order = lib.get("order_as") or {}
             hint = order.get("part_number") or order.get("search")
-            title = lib.get("size")
-            try:
-                from ..catalog.index import entry_for_library
-
-                e = entry_for_library(lib)
-                if e is not None:
-                    choice = dict(lib.get("options") or {})
-                    if "length" in (lib.get("params") or {}):
-                        choice["length"] = lib["params"]["length"]
-                    title = e.title({k: v for k, v in choice.items() if k in e.variable or k in e.defaults})
-            except Exception:  # noqa: BLE001 - an old or unknown generator: show its size
-                pass
-            text = f"catalog · {title}"
+            text = f"catalog · {_catalog_title(lib)}"
             vendor = {"mcmaster": "McMaster"}.get(order.get("vendor", ""), order.get("vendor", ""))
             return f"{text} · order: {vendor} \"{hint}\"" if hint else text
         pn = prov.get("part_number")
@@ -89,6 +79,72 @@ def provenance_detail(prov: dict[str, Any]) -> str:
     maker = prov.get("maker_name") or prov.get("maker")
     text = _made_detail(prov)
     return f"{maker} · {text}" if maker else text
+
+
+def _catalog_title(lib: dict[str, Any]) -> str:
+    """A library component's catalog title (its family and choices), else its size."""
+    title = lib.get("size")
+    try:
+        from ..catalog.index import entry_for_library
+
+        e = entry_for_library(lib)
+        if e is not None:
+            choice = dict(lib.get("options") or {})
+            if "length" in (lib.get("params") or {}):
+                choice["length"] = lib["params"]["length"]
+            title = e.title({k: v for k, v in choice.items() if k in e.variable or k in e.defaults})
+    except Exception:  # noqa: BLE001 - an old or unknown generator: show its size
+        pass
+    return str(title)
+
+
+VENDOR_NAMES = {"mcmaster": "McMaster", "library": "catalog", "own": "own part"}
+MODIFY_WORDS = {"machined": "machined", "turned": "turned"}
+
+
+def bought_short(bought: dict[str, Any] | None) -> str:
+    """What a modified bought part is bought as, in a few words: "McMaster 47065T101", "catalog T-slot 2020 x 300"."""
+    b = bought or {}
+    if b.get("library"):
+        return f"catalog {_catalog_title(b['library'])}"
+    vendor = VENDOR_NAMES.get(b.get("vendor", ""), b.get("vendor") or "bought")
+    return f"{vendor} {b['part_number']}" if b.get("part_number") else (vendor or b.get("component") or "bought")
+
+
+def modified_detail(prov: dict[str, Any]) -> str:
+    """A modified bought part's line in the tree: what it is bought as, who modifies it and how many changes."""
+    mod = prov.get("modified") or {}
+    n = len(mod.get("changes") or [])
+    maker = prov.get("maker_name") or prov.get("maker") or "?"
+    how = MODIFY_WORDS.get(prov.get("process", ""), "modified")
+    return f"{bought_short(mod.get('bought') or {'component': mod.get('component')})} · {how} by {maker} · " \
+           f"{n} change{'' if n == 1 else 's'}"
+
+
+def modified_badge_html(prov: dict[str, Any]) -> str:
+    """A modified bought part's badges: BOUGHT, then a pill in its process's colour, ``✎ MACHINED`` (decided with
+    Faraz on 2026-12-09, Scratchpad "Modified bought parts", Q1 B)."""
+    color = TAG_COLORS[tag_group(prov.get("tag", ""))]
+    pill = (f'<span style="color:{color}; border:1px solid {color}; border-radius:7px; font-size:10px; '
+            f'font-weight:700; letter-spacing:1px">&nbsp;✎ {html.escape(prov.get("tag", ""))}&nbsp;</span>')
+    return f"{tag_html('BOUGHT')}&nbsp;&nbsp;{pill}"
+
+
+def modified_tip(prov: dict[str, Any]) -> str:
+    """A modified bought part's tooltip lines: what it is bought as, then its changes, numbered."""
+    mod = prov.get("modified") or {}
+    b = mod.get("bought") or {}
+    lines = [f"bought as {bought_short(b)}" + (f": {b['description']}" if b.get("description") else "")]
+    lines += [f"{i}. {c}" for i, c in enumerate(mod.get("changes") or [], 1)]
+    return "\n".join(lines)
+
+
+def badge_html(prov: dict[str, Any], tag: str | None = None) -> str:
+    """The tag a row shows: a modified bought part's two badges, else its tag."""
+    if prov.get("modified"):
+        return modified_badge_html(prov)
+    tag = tag or prov.get("tag")
+    return tag_html(tag) if tag else ""
 
 
 def maker_chip_html(prov: dict[str, Any], link: bool = False) -> str:
@@ -203,6 +259,38 @@ def mock_chip_html() -> str:
     style = (f"border:1px dashed {TAG_COLORS['MOCK']}; border-radius:8px; padding:0 5px; "
              f"color:{TAG_COLORS['MOCK']}; text-decoration:none; background:{theme.SURFACE}")
     return f'<a href="mock:lock" style="{style}">Undecided ▾</a>'
+
+
+def modified_lines(info: dict[str, Any]) -> list[str]:
+    """The process panel's lines on a modified bought part (``process_info["modified"]``): the bought part, the changes
+    in the agent's words with what Gusset measures for each, what the list does not name, why no made part could,
+    and what DFM checked (decided with Faraz on 2026-12-09, Scratchpad "Modified bought parts", Q2 A)."""
+    from . import theme
+
+    b = info.get("bought") or {}
+    head = f'<span style="color:{MUTE}; font-size:10px; font-weight:700; letter-spacing:1px">'
+    links = []
+    if b.get("url"):
+        links.append(f'<a href="{html.escape(b["url"])}">Product page</a>')
+    if b.get("component"):
+        links.append(f'<a href="bought:show:{html.escape(b["component"])}">Show the bought part</a>')
+    what = html.escape(bought_short(b)) + (f' · {html.escape(b["description"])}' if b.get("description") else "")
+    rows = [f'{head}BOUGHT PART</span>&nbsp;&nbsp;{what}' + "".join(f"&nbsp;&nbsp;{x}" for x in links)]
+    rows.append(f'{head}CHANGES</span>&nbsp;&nbsp;<span style="color:{MUTE}">the agent\'s words · what Gusset '
+                'measures</span>')
+    for i, c in enumerate(info.get("changes") or [], 1):
+        measured = (f' <span style="color:{MUTE}">· {html.escape(c["measured"])}</span>' if c.get("measured") else
+                    f' <span style="color:{WARN}">· no change measured for it</span>')
+        rows.append(f'&nbsp;&nbsp;{i}. {html.escape(c["text"])}{measured}')
+    for text in info.get("unexplained") or []:
+        rows.append(f'&nbsp;&nbsp;<span style="color:{WARN}">⚠ not in the list: {html.escape(text)}</span>')
+    if info.get("why"):
+        rows.append(f'<span style="color:{MUTE}">Why not a made part: {html.escape(info["why"])}</span>')
+    checked = info.get("checked_faces")
+    if checked is not None:
+        rows.append(f'<span style="color:{theme.MUTE}">DFM checks only the {checked} face{"" if checked == 1 else "s"} '
+                    f'the changes made (of {info.get("faces", "?")}); the rest is the bought part</span>')
+    return rows
 
 
 def tag_html(tag: str) -> str:
@@ -515,6 +603,12 @@ class ModelTree(QTreeWidget):
             self._add_row(self.parts_root, "", "error", f'<span style="color:{ERROR_COLOR}">✗ {err}</span>',
                           asm.get("error") or "")
         sources = {item["name"]: item for item in items}
+        stock: dict[str, list[str]] = {}  # bought components a modified part starts from: their stock
+        for item in items:
+            base = ((item.get("provenance") or {}).get("modified") or {}).get("component")
+            if base in sources:
+                stock.setdefault(base, []).append(item["name"])
+        sources = {k: ({**v, "stock_for": stock[k]} if k in stock else v) for k, v in sources.items()}
         instances = asm["instances"] if solved else []
         used = {inst["source"] for inst in instances}
         for inst in instances:
@@ -522,8 +616,11 @@ class ModelTree(QTreeWidget):
         for name, item in sources.items():
             if name in used:
                 continue
-            row, label = self._add_row(self.parts_root, name, "part", self._row_html(item, loose=solved),
-                                       item.get("error") or provenance_detail(item.get("provenance") or {}))
+            prov = item.get("provenance") or {}
+            tip = item.get("error") or provenance_detail(prov)
+            if prov.get("modified") and not item.get("error"):
+                tip += "\n" + modified_tip(prov)
+            row, label = self._add_row(self.parts_root, name, "part", self._row_html(item, loose=solved), tip)
             self.rows[name] = row
             self.labels[name] = label
         summary = [str(len(self.instance_rows) + len(self.rows))]
@@ -779,13 +876,15 @@ class ModelTree(QTreeWidget):
             mark = f'&nbsp;&nbsp;<span style="color:{WARN}">{ANCHOR_HTML} fixed by position</span>'
         elif inst.get("hold"):
             mark = f"&nbsp;&nbsp;{hold_html(inst['hold'])}"
-        title = f"<b>{html.escape(name)}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}"
+        title = f"<b>{html.escape(name)}</b>&nbsp;&nbsp;{badge_html(prov, tag)}"
         head = f"{title}{mark}"
         badge = dfm_badge_html(item.get("dfm_summary"))
         detail = html.escape(" · ".join(filter(None, (source if name != source else "", provenance_detail(prov)))))
         tip = f"instance of {source}" + (f", placed by {inst['placed_by']}" if inst.get("placed_by") else "")
         if inst.get("hold"):
             tip += f"\n{HOLD_TIPS[inst['hold']['kind']].format(**inst['hold'])}"
+        if prov.get("modified"):
+            tip += "\n" + modified_tip(prov)
         if inst.get("moved"):
             tip += (f"\nits dimensions and constraints move it {inst['moved']['mm']:.4g} mm"
                     + (f", turned {inst['moved']['deg']:.4g}°" if inst["moved"]["deg"] > 1e-3 else "")
@@ -870,9 +969,11 @@ class ModelTree(QTreeWidget):
     def _row_html(item: dict[str, Any], loose: bool = False) -> str:
         prov = item.get("provenance") or {}
         name = html.escape(item["name"])
-        tag = prov.get("tag")
-        head = f"<b>{name}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ''}"
-        loose_label = f'<span style="color:{MUTE}">Not in assembly</span>' if loose else ""
+        head = f"<b>{name}</b>&nbsp;&nbsp;{badge_html(prov)}"
+        stock_for = item.get("stock_for")
+        loose_label = (f'<span style="color:{MUTE}">Bought as stock for {html.escape(", ".join(stock_for))}</span>'
+                       if stock_for else f'<span style="color:{MUTE}">Not in assembly</span>' if loose else "")
+        loose = loose or bool(stock_for)
         if item.get("missing_model"):
             pn = prov.get("part_number") or ""
             detail = (f'<span style="color:{AMBER}">⚠ {MISSING_MODEL}'
@@ -1014,6 +1115,9 @@ class DfmPanel(QWidget):
     stockRefreshRequested = Signal(str)  # a maker whose stock is not downloaded: Refresh
     geometryUseRequested = Signal(str, str)  # an imported part or component, "step" or "rebuild"
     rebuildRequested = Signal(str)  # an imported part or component to rebuild from first principles
+    modifyRequested = Signal(str)  # Modify… on a bought component: the user chooses to have it machined to fit
+    boughtShowRequested = Signal(str)  # Show the bought part: the component a modified bought part starts from
+    urlRequested = Signal(str)  # a product page, opened in the user's browser
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -1072,9 +1176,10 @@ class DfmPanel(QWidget):
         if mock:
             detail = mock_becomes_text(prov.get("becomes")) + (f" · {prov['mass']:g} kg" if prov.get("mass") else "")
             chip = f"&nbsp;&nbsp;{mock_chip_html()}" if item.get("ok") else ""
-        head = (f'<b style="font-size:13px">{html.escape(item["name"])}</b>&nbsp;&nbsp;{tag_html(tag) if tag else ""}'
+        head = (f'<b style="font-size:13px">{html.escape(item["name"])}</b>&nbsp;&nbsp;{badge_html(prov, tag)}'
                 f'{chip}&nbsp;&nbsp;<span style="color:{MUTE}">{html.escape(detail)}</span>')
         lines = [head]
+        modified = (item.get("process_info") or {}).get("modified") if prov.get("modified") else None
         if mock and prov.get("description"):
             lines.append(f'<span style="color:{MUTE}">{html.escape(prov["description"])}</span>')
         if item.get("ok"):
@@ -1087,6 +1192,11 @@ class DfmPanel(QWidget):
             geometry = geometry_html(item_geometry(item))
             if geometry:
                 lines.append(geometry)
+            if modified:
+                lines += modified_lines(modified)
+            elif prov.get("kind") == "bought" and item.get("kind") == "component":
+                lines.append(f'<span style="color:{MUTE}">Only when no made part can do it:</span>&nbsp;&nbsp;'
+                             '<a href="modify:bought">Modify…</a>')
             summary = item.get("dfm_summary")
             if summary is not None:
                 lines.append(self._summary_html(summary))
@@ -1140,12 +1250,14 @@ class DfmPanel(QWidget):
             from ..processes.rules import rules_for
 
             fired = {f["rule"] for f in findings}
-            skipped = set(((item.get("process_info") or {}).get("imported") or {}).get("not_checked") or ())
+            info = item.get("process_info") or {}
+            skipped = set((info.get("imported") or info.get("modified") or {}).get("not_checked") or ())
             passed = [r.title for r in rules_for(prov["process"]) if r.id not in fired and r.id not in skipped]
             if skipped:
                 titles = [r.title for r in rules_for(prov["process"]) if r.id in skipped]
-                row = QTreeWidgetItem([f"–  {len(titles)} not checked", ", ".join(titles) + " (they need the "
-                                       "part's operations; an imported file has none)", ""])
+                why = ("the bought part is the stock, and the changes have no operations" if modified else
+                       "they need the part's operations; an imported file has none")
+                row = QTreeWidgetItem([f"–  {len(titles)} not checked", ", ".join(titles) + f" ({why})", ""])
                 row.setForeground(0, QBrush(QColor(MUTE)))
                 row.setForeground(1, QBrush(QColor(MUTE)))
                 row.setToolTip(1, "\n".join(titles))
@@ -1194,6 +1306,12 @@ class DfmPanel(QWidget):
             self.rebuildRequested.emit(self.item["name"])
         elif href.startswith("stock:refresh:"):
             self.stockRefreshRequested.emit(href.split(":", 2)[2])
+        elif href == "modify:bought" and self.item is not None:
+            self.modifyRequested.emit(self.item["name"])
+        elif href.startswith("bought:show:"):
+            self.boughtShowRequested.emit(href.split(":", 2)[2])
+        elif href.startswith(("http://", "https://")):
+            self.urlRequested.emit(href)
 
     def _on_clicked(self, row: QTreeWidgetItem, _col: int = 0) -> None:
         index = row.data(0, Qt.ItemDataRole.UserRole)

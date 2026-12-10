@@ -34,6 +34,7 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "import_part_step", "inspect_step_parts", "import_step_parts",
                "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
                "set_maker", "maker_stock", "maker_quote", "add_maker", "maker_page", "new_mock", "lock_mock", "mocks",
+               "modify_bought",
                "versions", "part_diff", "catalogs", "catalog_save", "catalog_remove", "set_material", "repair_options",
                "try_part", "step_faces", "set_part_geometry", "component_rebuild", "fix_position",
                "skills", "skill_save", "skill_remove")
@@ -309,7 +310,7 @@ class AppController(QObject):
             raise ServiceError("no project is open in Gusset")
         mine = agent if agent and agent != DISPATCHER else None
         if agent == DISPATCHER and tool in ("propose_task", "show_part_options", "show_ready_parts", "use_part_option",
-                                            "ask_position", "ask_interference"):
+                                            "ask_position", "ask_interference", "ask_modify_bought"):
             raise ServiceError(f"{tool} is a task agent's: start_task hands the change to one")
         try:
             if tool == "preview_staged":
@@ -336,6 +337,9 @@ class AppController(QObject):
                                            args.get("why") or "")
             if tool == "ask_interference":
                 return tasks.interference_card(mine, args.get("a") or "", args.get("b") or "", args.get("why") or "")
+            if tool == "ask_modify_bought":
+                return tasks.modify_card(mine, args.get("component") or "", args.get("changes"), args.get("why") or "",
+                                         args.get("tried"), args.get("process"), args.get("maker"))
             if tool == "use_part_option":
                 return tasks.use_part_option(mine, args["part"], int(args["option"]))
             if tool == "get_task":
@@ -408,7 +412,8 @@ class AppController(QObject):
 
         def job() -> None:
             try:
-                service.regen(parts, early=True)  # the model shows before every interference pair is checked
+                # the model shows before every interference pair is checked, and while a slow part still builds
+                service.regen(parts, early=True, progress=True)
             except ServiceError as exc:
                 self.errorRaised.emit(str(exc))
             finally:

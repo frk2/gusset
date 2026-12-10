@@ -14,6 +14,10 @@ The builder classes (``SheetMetalBuilder``, ``TubeBuilder``, ``MachinedBuilder``
 
 A part whose source is not decided yet is a mock: ``PART = mock("what it is", becomes="bought")``,
 modelled in plain build123d with at least one attach point in ``FRAMES``.
+
+A bought part a maker then machines or turns to fit is a modified bought part:
+``PART = modified("rail_2020", by="homegrown", process=Machined(...), changes=[...])``, built with
+``PART.builder(modify=fn)`` from the bought component's solid.
 """
 
 from .provenance import (
@@ -22,6 +26,7 @@ from .provenance import (
     Machined,
     MadePart,
     MockPart,
+    ModifiedPart,
     Printed,
     ProvenanceError,
     SheetMetal,
@@ -29,6 +34,7 @@ from .provenance import (
     Turned,
     made,
     mock,
+    modified,
 )
 
 __version__ = "0.6.0"
@@ -61,6 +67,7 @@ __all__ = [
     "MachinedBuilder",
     "MadePart",
     "MockPart",
+    "ModifiedPart",
     "Printed",
     "PrintedBuilder",
     "ProvenanceError",
@@ -72,4 +79,5 @@ __all__ = [
     "TurnedBuilder",
     "made",
     "mock",
+    "modified",
 ]

@@ -85,7 +85,7 @@ EXPORT_TOOLS = frozenset({"export", "export_bom"})
 # Tools that act on the user's setup rather than the project: always the project's service.
 PROJECT_TOOLS = frozenset({"maker_stock", "versions", "catalog_save", "catalog_remove"})
 TASK_TOOLS = frozenset({"propose_task", "get_task", "view_markup", "show_part_options", "show_ready_parts",
-                        "preview_staged", "ask_position", "ask_interference"})
+                        "preview_staged", "ask_position", "ask_interference", "ask_modify_bought"})
 # The dispatcher's own tools: it hands requests to task agents and never changes the project itself.
 DISPATCH_TOOLS = frozenset({"start_task", "message_task", "list_tasks"})
 
@@ -169,6 +169,12 @@ def copy_project(src: Path, dst: Path) -> dict[str, str]:
 def asking_position(task: dict[str, Any]) -> list[str]:
     """The components whose position card the user has not answered yet (the task waits for them)."""
     cards = (task.get("cards") or {}).get("positions") or {}
+    return sorted(n for n, c in cards.items() if c.get("answer") is None)
+
+
+def asking_modify(task: dict[str, Any]) -> list[str]:
+    """The bought components whose modify card the user has not answered yet (the task waits for them)."""
+    cards = (task.get("cards") or {}).get("modify") or {}
     return sorted(n for n, c in cards.items() if c.get("answer") is None)
 
 
@@ -639,6 +645,7 @@ class TaskManager:
         sb.adopt_bridge_proposals(main)  # a variant proposed before the task opened can be used in it
         sb.task_id = task_id
         sb.position_grants = lambda: self.position_grants(task_id)  # what the user allowed on a position card
+        sb.modify_grants = lambda: self.modify_grants(task_id)  # the bought parts the user allowed to modify
         for fn in list(self.sandbox_listeners):
             fn(sb)
         seeded = main.kernel.request("seed", src=str(main.root), dst=str(root))
@@ -824,6 +831,9 @@ class TaskManager:
                                 "and wait for their answer before you propose")
             if asked := asking_interference(task):
                 raise TaskError(f"you asked the user whether to allow the overlap of {', '.join(asked)}: end your "
+                                "turn and wait for their answer before you propose")
+            if asked := asking_modify(task):
+                raise TaskError(f"you asked the user whether to modify the bought part {', '.join(asked)}: end your "
                                 "turn and wait for their answer before you propose")
             last = (task.get("revisions") or [None])[-1]
             draft = task.get("proposal_draft") or {}
@@ -1270,8 +1280,8 @@ class TaskManager:
                     shutil.rmtree(self.task_dir(tid), ignore_errors=True)
                 self._emit("discarded", task)
                 return None
-            if asking_position(task) or asking_interference(task):
-                return task  # the agent asked the user (a position, an overlap): the task waits for their answer
+            if asking_position(task) or asking_interference(task) or asking_modify(task):
+                return task  # the agent asked the user (a position, an overlap, a bought part to modify): it waits, unproposed
             status = "blocked" if blocking(task) else "proposed"
             if not stale and task["status"] != status:
                 self._set_status(task, status)
@@ -1764,6 +1774,79 @@ class TaskManager:
         cards = (task.get("cards") or {}).get("interferences") or {}
         return {k: {"components": c["components"], "volume": c["volume"]} for k, c in cards.items()
                 if c.get("answer") == "allow"}
+
+    def modify_card(self, task_id: str | None, component: str, changes: Any, why: str = "", tried: Any = None,
+                    process: str | None = None, maker: str | None = None) -> dict[str, Any]:
+        """The agent asks before it modifies a bought part (``ask_modify_bought``): a card in the task's conversation
+        with what it would do, why no made part can, what it tried, Find another way and Allow: modify it. Only the
+        user's click answers it (``answer_modify``); asking again for the component replaces its card."""
+        tid = self._id(task_id)
+        sb = self.sandbox(tid)
+        comp = next((c for c in sb.project.components if c.name == component), None)
+        if comp is None or comp.source is None:
+            raise TaskError(f"no bought component {component!r} in components/: ask about one the project has")
+        if isinstance(changes, str):
+            changes = [changes]
+        changes = [str(c).strip() for c in (changes or []) if str(c).strip()]
+        if not changes:
+            raise TaskError("say what the maker would do to it (changes=[\"Cut to 280 mm\", ...]): the user decides on it")
+        if not isinstance(why, str) or not why.strip():
+            raise TaskError("say why no made part can do it (why=...): modifying a bought part is the last resort")
+        if isinstance(tried, str):
+            tried = [tried]
+        tried = [str(t).strip() for t in (tried or []) if str(t).strip()]
+        if not tried:
+            raise TaskError("say what you tried with the made parts first (tried=[...]): changing a made part always "
+                            "comes before modifying a bought one")
+        with self._lock:
+            task = self._load(tid)
+            cards = task.setdefault("cards", {}).setdefault("modify", {})
+            cards[component] = {"component": component, "label": comp.source.label,
+                                "description": comp.source.description, "changes": changes, "why": why.strip(),
+                                "tried": tried, "process": process, "maker": maker, "answer": None,
+                                "seq": self._card_seq(task), "when": _now()}
+            self._save(task)
+        self._emit("card", task)
+        return {"task": tid, "component": component, "asked": True,
+                "note": f"Shown to the user as a card: modify {component} ({comp.source.label})? with Find another way "
+                        "and Allow: modify it. End your turn now and say in one line what you asked and why; their "
+                        "click comes back as your next message. modify_bought refuses until they allow it."}
+
+    def answer_modify(self, task_id: str, component: str, allow: bool) -> dict[str, Any]:
+        """The user's click on a modify card: ``allow`` lets the task's agent modify the bought part; Find another way
+        does not."""
+        with self._lock:
+            task = self._load(task_id)
+            card = ((task.get("cards") or {}).get("modify") or {}).get(component)
+            if card is None:
+                raise TaskError(f"{task_id} has not asked about {component!r}")
+            card["answer"] = "allow" if allow else "other"
+            card["answered"] = _now()
+            self._save(task)
+        self._emit("card", task)
+        return dict(card)
+
+    def grant_modify(self, task_id: str, component: str, request: str = "") -> dict[str, Any]:
+        """The user chose to modify a bought part themselves (Modify… on its process panel): their Allow for the task
+        that does it, recorded as an answered card."""
+        with self._lock:
+            task = self._load(task_id)
+            cards = task.setdefault("cards", {}).setdefault("modify", {})
+            card = {"component": component, "changes": [request] if request else [], "why": "", "tried": [],
+                    "answer": "allow", "answered": _now(), "by_user": True, "seq": self._card_seq(task),
+                    "when": _now()}
+            cards[component] = card
+            self._save(task)
+        return dict(card)
+
+    def modify_grants(self, task_id: str) -> dict[str, dict[str, Any]]:
+        """The bought components the user allowed to modify in a task: {component: card}."""
+        try:
+            task = self._load(task_id)
+        except TaskError:
+            return {}
+        cards = (task.get("cards") or {}).get("modify") or {}
+        return {n: dict(c) for n, c in cards.items() if c.get("answer") == "allow"}
 
     # ------------------------------------------------------------------ apply
     def _require_open(self, task_id: str) -> dict[str, Any]:

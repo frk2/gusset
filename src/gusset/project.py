@@ -290,7 +290,8 @@ def _is_header_safe(node: ast.stmt) -> bool:
 
 
 def _header_call(node: ast.stmt) -> str | None:
-    """``"made"`` or ``"mock"`` when ``node`` is ``PART = made(...)`` or ``PART = mock(...)``."""
+    """``"made"``, ``"mock"`` or ``"modified"`` when ``node`` is ``PART = made(...)``, ``PART = mock(...)`` or
+    ``PART = modified(...)`` (a modified bought part)."""
     if not isinstance(node, ast.Assign) or len(node.targets) != 1:
         return None
     target = node.targets[0]
@@ -301,7 +302,7 @@ def _header_call(node: ast.stmt) -> str | None:
         return None
     name = call.func.id if isinstance(call.func, ast.Name) else (
         call.func.attr if isinstance(call.func, ast.Attribute) else None)
-    return name if name in ("made", "mock") else None
+    return name if name in ("made", "mock", "modified") else None
 
 
 def _is_part_assign(node: ast.stmt) -> bool:
@@ -321,13 +322,28 @@ def _assigns(tree: ast.Module, name: str, *, top_level: bool = False) -> bool:
 
 
 def part_header_kind(source: str) -> str | None:
-    """``"made"`` or ``"mock"``: what a part file's header declares (None when it has none or
+    """``"made"``, ``"mock"`` or ``"modified"``: what a part file's header declares (None when it has none or
     does not parse). Static, for the UI and tools; the kernel's build is the authority."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return None
     return next((k for k in map(_header_call, tree.body) if k), None)
+
+
+def modified_component(source: str) -> str | None:
+    """The bought component a modified bought part's header names (``PART = modified("<component>", ...)``), or
+    None for any other part file. Static, like ``part_header_kind``."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    for node in tree.body:
+        if _header_call(node) == "modified":
+            call = node.value
+            arg = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "component"), None)
+            return arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else None
+    return None
 
 
 def check_part_source(source: str, *, where: str = "part") -> None:
@@ -352,7 +368,8 @@ def check_part_source(source: str, *, where: str = "part") -> None:
             " (or `PART = mock(...)` for a part whose source is not decided yet)"
         )
     call = tree.body[part_index].value
-    is_mock = _header_call(tree.body[part_index]) == "mock"
+    header = _header_call(tree.body[part_index])
+    is_mock = header == "mock"
     if not is_mock and not any(k.arg == "by" for k in call.keywords) and not any(k.arg is None for k in call.keywords):
         raise ProvenanceError(
             f"{where}: line {call.lineno}: the provenance header names no maker; add `by=\"<maker>\"` "
@@ -362,7 +379,7 @@ def check_part_source(source: str, *, where: str = "part") -> None:
     for node in tree.body[:part_index]:
         if not _is_header_safe(node):
             raise ProvenanceError(
-                f"{where}: line {node.lineno}: the provenance header `PART = {'mock' if is_mock else 'made'}(...)` "
+                f"{where}: line {node.lineno}: the provenance header `PART = {header}(...)` "
                 "must come before any geometry (only imports and constants may precede it)"
             )
     if not _assigns(tree, "result"):

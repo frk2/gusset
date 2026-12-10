@@ -107,6 +107,9 @@ def finish_name(provenance: dict[str, Any] | None) -> str:
     """The finish a body with this provenance gets (see appearance.toml): by process and family (a casting),
     by material, by family, by catalog family, else the default."""
     prov = provenance or {}
+    bought = (prov.get("modified") or {}).get("bought")
+    if bought:  # a modified bought part looks like the part it is bought as
+        return finish_name(bought)
     lib = prov.get("library") or {}
     key = json.dumps([prov.get("kind"), prov.get("material"), prov.get("process"), lib.get("family"),
                       lib.get("generator"), lib.get("params")], sort_keys=True, default=str)

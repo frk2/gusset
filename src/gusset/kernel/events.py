@@ -60,6 +60,12 @@ def log(level: str, message: str, detail: str = "", source: str = "kernel") -> N
            "detail": (detail or "")[-MAX_DETAIL:]})
 
 
+def progress(result: dict[str, Any]) -> None:
+    """A build's results so far (``runner.build_project``'s ``progress``): the client hands them to the request's
+    ``on_progress``, on the thread that made the request."""
+    _send({"event": "progress", "result": result})
+
+
 def _now() -> None:
     _send({"event": "now", "text": " › ".join(_stack)})
 

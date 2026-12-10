@@ -69,7 +69,7 @@ from .controller import AppController
 from .diff_view import STYLE as DIFF_STYLE
 from .diff_view import DiffBar, DiffList
 from .icons import action_icon, brand_icon
-from .panels import DfmPanel, ModelTree
+from .panels import DfmPanel, ModelTree, provenance_detail
 from .part_drag import PartDrag
 from .scene import flat_variant, loose_names
 from .settings import SETTING_QUICK, SETTING_READY, app_settings
@@ -336,6 +336,7 @@ class MainWindow(QMainWindow):
         self.flat_view: set[str] = set()
         self.last_highlight: dict[str, Any] | None = None
         self._first_load = True
+        self._partial_shown = False  # the viewport shows a build so far (_show_partial); the rest still builds
         self.assembly: dict[str, Any] | None = None
         self.preview: dict[str, dict[str, float]] = {}  # joint values shown but not yet in assembly.py
         self.loose: set[str] = set()  # parts and components not instanced in the assembly
@@ -554,6 +555,9 @@ class MainWindow(QMainWindow):
         self.process_panel.mockReviseRequested.connect(self.revise_mock)
         self.process_panel.geometryUseRequested.connect(self.use_geometry)
         self.process_panel.rebuildRequested.connect(self.start_rebuild)
+        self.process_panel.modifyRequested.connect(self.request_modify)
+        self.process_panel.boughtShowRequested.connect(self.show_bought)
+        self.process_panel.urlRequested.connect(self.open_external)
         self.selection_bar.mateRequested.connect(lambda: self.mate_bar.open_below(self.selection_bar.mate_chip))
         self.mate_bar.changed.connect(self._sync_mate_chip)
         self.selection_bar.askRequested.connect(lambda: self.agent.input.setFocus())
@@ -2105,6 +2109,7 @@ class MainWindow(QMainWindow):
     def open_project(self, root: str | Path) -> None:
         root = Path(root)
         self._first_load = True
+        self._partial_shown = False
         self.controller.open_project(root)
         app_settings().setValue("last_project", str(root.resolve()))
 
@@ -2436,7 +2441,37 @@ class MainWindow(QMainWindow):
         """The components with freedom left (the kernel's ``annotations["moving"]``): their geometry moves."""
         return ((self.assembly or {}).get("annotations") or {}).get("moving")
 
+    def _show_partial(self, event: dict[str, Any]) -> None:
+        """A build's results so far, while a slow part or component still builds (``ProjectService.regen``'s
+        ``progress``): only the viewport shows them. The tree, checks and BOM wait for the whole build."""
+        asm = event.get("assembly") if (event.get("assembly") or {}).get("ok") else None
+        self.loose = set(loose_names(event["items"], asm))
+        self.loose_shown &= self.loose
+        old = {i.name for i in self.scene_items}
+        self.scene_items = event["scene"]
+        placed = [i["name"] for i in (asm or {}).get("instances", []) if i.get("placement")]
+        if self._first_load and not self._partial_shown:
+            self._display(fit=placed or True, assembly=asm)  # the first look: framed at once, as a whole build is
+        else:
+            self._display(assembly=asm)
+            if self._first_load and {i.name for i in self.scene_items} - old:
+                if placed:  # more of it: the camera glides out to take it in
+                    self.viewer.fit_to(placed)
+                else:
+                    self.viewer.fit()
+        self._partial_shown = True
+        waiting = (event.get("partial") or {}).get("waiting") or []
+        total = (event.get("partial") or {}).get("total") or 0
+        done = max(0, total - len(waiting))
+        more = f" and {len(waiting) - 1} more" if len(waiting) > 1 else ""
+        self.statusBar().showMessage(f"Built {done} of {total} so far · building {waiting[0]}{more}…" if waiting
+                                     else f"Built {done} of {total} so far…", 60000)
+
     def _on_results(self, event: dict[str, Any]) -> None:
+        if event.get("partial"):
+            self._show_partial(event)
+            return
+        partial, self._partial_shown = self._partial_shown, False
         old = set(self.items)
         self.items = {i["name"]: i for i in event["items"]}
         self.makers_panel.set_items(self.items)
@@ -2469,11 +2504,16 @@ class MainWindow(QMainWindow):
         fit: bool | list[str] = first or bool(new - old)
         if first and self.assembly and self.assembly.get("ok"):
             fit = [i["name"] for i in self.assembly["instances"]]  # the assembly, not loose parts
-        glide = fit is True and self.live.live_build  # a task agent's new part: the camera glides to take it in
+        # a task agent's new part, or the rest of a first build whose start is shown already: the camera glides
+        glide = bool(fit) and ((fit is True and self.live.live_build) or (first and partial))
+        if first and partial and not new - old:
+            glide = fit = False  # nothing new since the build so far: the camera stays where the user put it
         self._display(fit=False if glide else fit)
         flying = self.live.land()
-        if glide:
+        if glide and fit is True:
             self.viewer.fit()
+        elif glide:
+            self.viewer.fit_to(fit)
         if not first:
             self._glide_moved(before, self.assembly, skip=flying)
         self._first_load = False
@@ -3529,13 +3569,15 @@ class MainWindow(QMainWindow):
             self.controller.run_async(service.redo, busy="Redoing…")
 
     # ----------------------------------------------------------- DFM / views
-    def _display(self, fit: bool | list[str] = False) -> None:
-        """Show the build in the viewport in one pass (``fit``: everything, or the named items)."""
+    def _display(self, fit: bool | list[str] = False, assembly: dict[str, Any] | None = None) -> None:
+        """Show the build in the viewport in one pass (``fit``: everything, or the named items). ``assembly``: a
+        build so far's (``_show_partial``), else the window's."""
         hidden = self.loose - self.loose_shown - set(self.live.waiting)
         mine = self.hidden if self.diff is None else set()  # a diff shows every part a task touched
         items = [flat_variant(i, self.items[i.source]) if i.source in self.flat_view else i for i in self.scene_items
                  if not (i.placement is None and i.name in hidden) and not visibility.part_hidden(mine, i.name)]
-        asm = self.assembly if (self.assembly or {}).get("ok") else {}
+        assembly = self.assembly if assembly is None else assembly
+        asm = assembly if (assembly or {}).get("ok") else {}
         self.viewer.set_scene(items, joints=asm.get("joints", []), cosmetics=asm.get("cosmetics", []),
                               annotations=asm.get("annotations"), fit=fit)
         self.last_highlight = None
@@ -3946,6 +3988,8 @@ class MainWindow(QMainWindow):
             self.answer_position(task_id, action == "position_allow")
         elif action in ("overlap_allow", "overlap_fix"):
             self.answer_interference(task_id, action == "overlap_allow")
+        elif action in ("modify_allow", "modify_other"):
+            self.answer_modify(task_id, action == "modify_allow")
         elif action == "approve":
             self.controller.run_async(tasks.apply, task_id, busy=f"Applying {task_id}…", on_done=self._on_task_approved)
         elif action == "reject":
@@ -4035,6 +4079,76 @@ class MainWindow(QMainWindow):
             text = (f"{title}: change the geometry or the joints so they no longer overlap, check_assembly, then "
                     "propose the task; or ask me if you cannot.")
         return self._send_to_task(title, lambda task: compose_message(text, [], task=task), task_id=tid)
+
+    def answer_modify(self, ref: str, allow: bool) -> bool:
+        """The user's answer on a modify card (``ref`` is ``T-n/component``): Allow records their yes in the task (the
+        agent's modify_bought takes it from then on) and tells the agent; Find another way tells it to change the made
+        parts instead. Only this click answers it: the agent has no tool that does."""
+        from ..agent.prompt import compose_message
+
+        tasks = self.controller.tasks
+        try:
+            tid, component = ref.split("/", 1)
+            card = ((tasks.get(tid).get("cards") or {}).get("modify") or {})[component]
+        except (ValueError, KeyError, TaskError, AttributeError) as exc:
+            self.statusBar().showMessage(f"no modify card {ref}: {exc}", 8000)
+            return False
+        ok, why = self.shortcut_ready()
+        if ok and self.task_session(tid).busy:
+            ok, why = False, f"{tid}'s agent is working: wait for its turn to end"
+        if not ok:
+            self.statusBar().showMessage(why, 8000)
+            return False
+        tasks.answer_modify(tid, component, allow)
+        if allow:
+            title = f"Allow: modify {component}"
+            changes = "; ".join(card.get("changes") or [])
+            text = (f"{title} ({card.get('label') or 'the bought part'}): {changes}. I allow it in this task: load the "
+                    "gusset:gusset-modified-bought skill and make it with modify_bought.")
+        else:
+            title = f"Find another way than modifying {component}"
+            text = (f"{title}: keep {component} as it is bought, and change the made parts (or choose another catalog "
+                    "part) instead. Ask me if you see no way.")
+        return self._send_to_task(title, lambda task: compose_message(text, [], task=task), task_id=tid)
+
+    def request_modify(self, component: str) -> bool:
+        """Modify… on a bought component's process panel: the user chooses to have it machined or turned to fit. The
+        dialog asks what changes; the request goes to a task's agent, and the click is the user's Allow for that
+        component in that task."""
+        from ..agent.prompt import compose_message
+        from .modify_dialog import ModifyBoughtDialog
+
+        tasks = self.controller.tasks
+        item = self.items.get(component) or {}
+        prov = item.get("provenance") or {}
+        if tasks is None or prov.get("kind") != "bought":
+            return False
+        ok, why = self.shortcut_ready()
+        if not ok:
+            self.statusBar().showMessage(why, 8000)
+            return False
+        dlg = ModifyBoughtDialog(component, provenance_detail(prov), self)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.text():
+            return False
+        title = f"Modify {component}"
+        tid = self.shortcut_task()
+        if tid is None:
+            try:
+                tid = tasks.start(title, title)["id"]
+            except TaskError as exc:
+                self.statusBar().showMessage(str(exc), 8000)
+                return False
+        tasks.grant_modify(tid, component, dlg.text())
+        text = dlg.message()
+        return self._send_to_task(title, lambda task: compose_message(text, [], task=task), task_id=tid)
+
+    def show_bought(self, component: str) -> None:
+        """Show the bought part a modified bought part starts from: its row, its panel, beside the assembly."""
+        if component not in self.items:
+            self.statusBar().showMessage(f"{component} is not built", 6000)
+            return
+        self.tree.select_name(component)
+        self._on_tree_activated(component)
 
     def card_action(self, action: str, ref: str) -> None:
         """A click on a task agent's card (``ref`` is ``T-n/part/k``): Show me opens that option's changes in the

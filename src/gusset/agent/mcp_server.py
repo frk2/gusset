@@ -53,7 +53,9 @@ INSTRUCTIONS = (
     "addons): vendor_lookup (specs, price breaks) and vendor_fetch_cad (the STEP, into the project). Never fetch a "
     "vendor's site yourself outside these tools. A part whose source is not decided yet is a mock: "
     "new_mock (PART = mock(...), plain build123d, joined at its attach points), mocks, lock_mock (to a bought "
-    "component). In the Gusset app the main agent is a dispatcher: it answers and hands each change to a task agent "
+    "component). A bought part is modified (machined or turned to fit: modify_bought) only when the user allowed it "
+    "(ask_modify_bought; without the Gusset app, ask in chat and wait for their yes): change the made parts first "
+    "(gusset:gusset-modified-bought skill). In the Gusset app the main agent is a dispatcher: it answers and hands each change to a task agent "
     "(start_task, message_task). A task agent's tools work on its task's staged copy, and propose_task(title, summary, "
     "changes) shows the user a brief card to approve; only the user applies it (follow the gusset:gusset-task "
     "skill). Every applied change "
@@ -105,6 +107,11 @@ class StandaloneBackend:
             raise RuntimeError("ask_interference needs the Gusset app; without it nothing blocks a change for an "
                                "interference: ask the user in chat whether the overlap of "
                                f"{args.get('a')} and {args.get('b')} is meant, and fix it unless they say it is")
+        if tool == "ask_modify_bought":
+            raise RuntimeError("ask_modify_bought needs the Gusset app: change the made parts first; if none can do "
+                               f"it, ask the user in chat whether to modify the bought part {args.get('component')} "
+                               "(what the maker would do, why no made part can, what you tried) and call "
+                               "modify_bought only after they say yes")
         if tool in ("propose_task", "get_task", "view_markup", "show_part_options", "show_ready_parts",
                     "use_part_option", "start_task", "message_task", "list_tasks", "scratchpad"):
             raise RuntimeError("tasks and scratchpads need the Gusset app: without a window, each change is applied to the project "
@@ -475,6 +482,31 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         to the volume shown no longer blocks the task); Fix, fix the geometry. Never ask to dodge an overlap you can
         fix, or one the user did not want."""
         return call("ask_interference", a=a, b=b, why=why)
+
+    @server.tool(structured_output=True)
+    def ask_modify_bought(component: str, changes: list[str], why: str, tried: list[str], process: str = "machined",
+                          maker: str | None = None) -> dict[str, Any]:
+        """Ask the user before you modify a bought part (machine or turn a catalog component to fit). It costs a
+        purchase plus a machining job, so it is the last resort: change the made parts first (a bracket, an adapter,
+        a spacer, a different catalog part). Only when no made part can do it, call this with the component, what the
+        maker would do (changes, one per item), why no made part can (why) and what you tried (tried). Gusset shows the
+        user a card, Find another way or Allow: modify it; end your turn and wait. Their click comes back as your
+        next message: allowed, load the gusset:gusset-modified-bought skill and call modify_bought; otherwise find
+        another way."""
+        return call("ask_modify_bought", component=component, changes=changes, why=why, tried=tried, process=process,
+                    maker=maker)
+
+    @server.tool(structured_output=True)
+    def modify_bought(component: str, name: str, code: str, instances: list[str] | None = None) -> dict[str, Any]:
+        """Make a modified bought part, only after the user allowed it (their Allow on ask_modify_bought's card, or
+        their Modify… request): parts/<name>.py with `PART = modified(component, by=<maker>,
+        process=Machined(...)|Turned(...), changes=[...], why=...)` and `result = PART.builder(modify=fn).part()`
+        (fn takes the bought part's solid in its own coordinates and returns it with material removed only). Every
+        instance of the component (or only `instances`) becomes an instance of the new part, as one undoable step;
+        its frames are the component's. Returns the changes with what Gusset measures for each, any change the list
+        does not name, DFM (only the faces the changes made) and joints on faces to check. Follow the
+        gusset:gusset-modified-bought skill."""
+        return call("modify_bought", component=component, name=name, code=code, instances=instances)
 
     @server.tool(structured_output=True)
     def fix_position(component: str, at: list[float] | None = None, rotate: list[float] | None = None,

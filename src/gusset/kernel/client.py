@@ -18,6 +18,7 @@ import re
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -106,7 +107,9 @@ class KernelClient:
             except json.JSONDecodeError:
                 self._stderr_tail.append(f"[bad protocol line] {line.rstrip()}")
                 continue
-            if isinstance(msg, dict) and "event" in msg:
+            if isinstance(msg, dict) and msg.get("event") == "progress":
+                responses.put(msg)  # for the request's own thread (_wait)
+            elif isinstance(msg, dict) and "event" in msg:
                 self._on_event(msg)
             else:
                 responses.put(msg)
@@ -132,10 +135,11 @@ class KernelClient:
             if line.strip():
                 self.log.add(*console_entry(line))
 
-    def _wait(self, rid: int, timeout: float) -> dict:
+    def _wait(self, rid: int, timeout: float, on_progress: Callable[[dict], None] | None = None) -> dict:
+        deadline = time.monotonic() + timeout
         while True:
             try:
-                msg = self._responses.get(timeout=timeout)
+                msg = self._responses.get(timeout=max(0.0, deadline - time.monotonic()))
             except queue.Empty:
                 self._kill()
                 self.log.error("kernel", f"kernel worker timed out after {timeout:.0f} s; it was stopped and starts "
@@ -149,6 +153,13 @@ class KernelClient:
                 self.log.error("kernel", f"kernel worker exited unexpectedly (code {code}); it starts again on the "
                                "next request", tail)
                 raise KernelError(f"kernel worker exited unexpectedly (code {code}); it will restart.\n{tail}")
+            if msg.get("event") == "progress":
+                if on_progress is not None:
+                    try:
+                        on_progress(msg.get("result") or {})
+                    except Exception as exc:  # noqa: BLE001 - a snapshot for the viewport never fails the build
+                        self.log.warn("kernel", f"could not show the build so far: {type(exc).__name__}: {exc}")
+                continue
             if msg.get("id") == rid:
                 return msg
 
@@ -170,7 +181,10 @@ class KernelClient:
         return "\n".join(self._stderr_tail)
 
     # ------------------------------------------------------------------ requests
-    def request(self, op: str, timeout: float | None = None, **params: Any) -> Any:
+    def request(self, op: str, timeout: float | None = None, *, on_progress: Callable[[dict], None] | None = None,
+                **params: Any) -> Any:
+        """One request to the worker; its result. ``on_progress`` gets each ``progress`` event the request sends (a
+        build's results so far), on this thread, before the result."""
         with self._lock:
             if self.closed:
                 raise KernelError("the kernel worker was shut down")
@@ -187,7 +201,7 @@ class KernelClient:
                 self._kill()
                 self.log.error("kernel", "kernel worker pipe closed; it starts again on the next request")
                 raise KernelError("kernel worker pipe closed; it will restart") from None
-            msg = self._wait(rid, timeout or self.timeout)
+            msg = self._wait(rid, timeout or self.timeout, on_progress)
             if not msg.get("ok"):
                 raise KernelError(msg.get("error", "kernel request failed"))
             return msg.get("result")
@@ -195,11 +209,14 @@ class KernelClient:
     def build(self, project_root: str | Path, parts: list[str] | None = None, components: bool | list[str] = True,
               assembly: bool = True, motion: bool = True, overrides: dict | None = None,
               overlay: str | Path | None = None, *, unmodified_import: bool = False,
-              known_only: bool = False) -> dict:
+              known_only: bool = False, on_progress: Callable[[dict], None] | None = None) -> dict:
+        """Build and solve (``runner.build_project``). ``on_progress`` gets the results so far while a slow source
+        still builds (``runner._send_progress``)."""
+        extra = {"progress": True} if on_progress is not None else {}
         return self.request("build", project=str(project_root), parts=parts, components=components,
                             assembly=assembly, motion=motion, overrides=overrides,
                             overlay=str(overlay) if overlay else None, unmodified_import=unmodified_import,
-                            known_only=known_only)
+                            known_only=known_only, on_progress=on_progress, **extra)
 
     def stiffness(self, **params: Any) -> dict:
         """Linear-elastic FE deflection of a part under a load (``gusset.bridge.stiffness``)."""

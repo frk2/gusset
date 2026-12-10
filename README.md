@@ -1,58 +1,187 @@
-# Gusset
+<h1 align="center">Gusset</h1>
 
-An agent-first CAD for functional mechanisms, built on build123d.
+<p align="center">
+  <b>A DFM-first CAD harness for your coding agent.</b><br>
+  Your agent designs parts that can be made. You point, mark up, review and approve.
+</p>
 
-You describe what a part must do. The agent builds bodies, assemblies, joints
-and parts, and it designs each part for a chosen manufacturing process from the
-start: bent sheet metal, bent and laser-cut tube, machined, turned, 3D printed or investment cast. Select faces or bodies
-to point the agent at them, or select several bodies and ask it to bridge them.
-Bought components such as bearings and fasteners drop in from a catalog, and
-joints (build123d mates) connect components.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#how-gusset-compares">How it compares</a> ·
+  <a href="docs/design.md">Design</a> ·
+  <a href="AGENTS.md">Contributing</a>
+</p>
 
-Native desktop app for Ubuntu and Windows with hardware-accelerated graphics.
-The agent is your own Claude Code subscription: Gusset drives the signed-in
-`claude` CLI with its own MCP tools.
+<p align="center">
+  <img src="docs/images/task-diff.png" alt="Gusset reviewing an agent's task: four numbered changes on a bracket assembly, the agent's report card and Approve" width="100%">
+</p>
 
-Status: milestone M6, the first installable release (0.6.0). Install Gusset from a release:
-Windows 11 (`Gusset-<version>-windows-x64-setup.exe`, per-user, no admin rights) or Ubuntu 24.04+
-(`sudo apt install ./gusset_<version>_amd64.deb`, or the AppImage); see `docs/packaging.md` (including the
-SmartScreen warning of unsigned builds) and `docs/licenses.md`. Then install Claude Code and sign in
-(`claude auth login`) for the agent; everything else works without it.
+## Overview
 
-Gusset is free software under the GNU General Public License v3 or later (`LICENSE`). It bundles gmsh
-(GPL-2.0-or-later), Qt (LGPL-3.0), Open CASCADE (LGPL-2.1 with exception) and others: `docs/licenses.md`.
+Gusset is a desktop CAD app for functional mechanisms (brackets, linkages, swing arms, motor mounts) built on
+[build123d](https://github.com/gumyr/build123d) and Open CASCADE. It is not a modelling tool with an AI button.
+It is a **harness**: it gives a coding agent, your own Claude Code, the tools, the manufacturing rules and the
+review loop to do the modelling, and gives you the controls to steer it and check its work.
 
-M1–M4 history: M1 brought the app shell, OCCT viewer with selection,
-kernel worker, project format with provenance, agent loop and `gusset-verify`.
-M2 makes the process first class: every made part is built with its process's
-builder (sheet metal with a flat pattern, tube with LRA bends and laser cuts,
-machined setups, turned profiles, printed orientation), its DFM rules run on every
-regeneration, and the DFM panel highlights the faces each finding is about. Sheet
-and tube stock starts with everything OSH Cut offers; a project can define any
-other material, thickness or profile in its own `materials.toml`. M3 makes the project an
-assembly: `assembly.py` places instances of parts and bought components and connects them with
-build123d's five joints (rigid, revolute, linear, cylindrical, ball) and a `fasten` helper for
-screws, with joint frames inferred from selected faces. Gusset counts degrees of freedom, flags
-floating components, checks loops and interference (also over each joint's range of motion),
-poses the assembly with sliders and exports a BOM with provenance. M4 adds Bridge: select two
-components (or faces of them) and the agent proposes 2–3 new parts on different processes, each
-previewed as a ghost with its mass and an FE stiffness estimate; applying one adds the part, its
-rigid joints, library screws and PEM nuts as one step, and every change can be undone
-byte-for-byte (Ctrl+Z). M5 adds the catalog of bought parts and vendor addons (McMaster-Carr's search and STEP
-files through mcmaster-cli), and M6 the installers and release CI (`CHANGELOG.md`). See `docs/design.md` for the
-design and milestones and `AGENTS.md` to build and run.
+- **It gets out of your agent's way.** The agent writes ordinary build123d Python, one file per part, through
+  Gusset's MCP tools. Gusset doesn't script it or hide the model behind a feature tree: it builds, checks and
+  shows what the agent wrote.
+- **You guide and verify instead of drawing.** Select a face, draw on the model, or type a sentence. Every
+  change comes back as a task you review like a pull request, with a diff on the model and numbered notes,
+  and nothing reaches your files until you approve.
+- **DFM first.** Every made part names its maker and process up front:
+  `made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.0))`. It's built by that process's
+  builder (flanges and bends, tube bends and copes, machining setups, turned profiles, print orientation), and
+  the maker's real stock, tooling and limits are its design rules, checked on every rebuild. A part that can't
+  be made is an error, not a surprise on the quote.
+- **Real parts, real vendors.** Bearings, screws, motors and extrusions drop in from the built-in catalog or
+  straight from McMaster-Carr's search, with their STEP files. Assemblies use joints, count degrees of freedom
+  and check interference over the range of motion.
+
+The agent runs on your Claude Code subscription through the `claude` CLI you already have signed in. Gusset
+never asks for an API key.
+
+## Quick start
+
+You need Linux (Ubuntu 24.04 or newer) or Windows 11, and
+[Claude Code](https://docs.claude.com/en/docs/claude-code/overview) signed in (`claude auth login`) for the
+agent. Everything except the agent works without it.
+
+**From source** (needs [uv](https://docs.astral.sh/uv/)):
 
 ```bash
+git clone https://github.com/frk2/gusset.git
+cd gusset
 uv sync
-uv run gusset examples/demo_bracket      # an assembly; every part DFM clean, 1 DOF
-uv run gusset examples/joints_zoo        # all five joint types
-uv run gusset examples/assembly_problems # every assembly check fires
-uv run gusset examples/bridge_demo       # a floating bearing to bridge to the plate
-uv run gusset examples/dfm_violations    # every DFM rule fires
+uv run gusset examples/demo_bracket
 ```
 
-On Ubuntu, run `python3 scripts/install_desktop_launcher.py` from a checkout you
-plan to keep. This adds Gusset to the app grid for your user, with the same dock
-icon when you start it with `uv run gusset`. To pin it, right-click its icon and
-choose **Pin to Dock** (or **Add to Favorites**, depending on your Ubuntu version).
-Run the script again if you move the checkout or `uv`.
+**Installers:** releases carry a Windows installer (`Gusset-<version>-windows-x64-setup.exe`, per user, no
+admin rights) and an Ubuntu `.deb` and AppImage. To build them yourself, see [docs/packaging.md](docs/packaging.md).
+
+Then talk to the agent in the panel on the right:
+
+> Add a 2 mm aluminium cover over the bearing, bolted to the base plate with two M3 screws.
+
+The agent opens a task, writes the part, runs DFM, joins it to the assembly and proposes the change. Look at the
+diff, ask for changes in the chat or by drawing on the model, and press **Approve** when it's right. **Ctrl+Z**
+undoes a whole task.
+
+On Ubuntu, `python3 scripts/install_desktop_launcher.py` adds Gusset to the app grid (run it from a checkout
+you'll keep).
+
+## How it works
+
+### 1. Point at it, or draw on it
+
+Select faces, edges or whole parts and they go to the agent with your message. Or press **M** and draw straight
+on the model: each line or loop gets a number, so you can say what you mean in a few words.
+
+<p align="center">
+  <img src="docs/images/markup.png" alt="Mark up: two numbered regions drawn on a bracket and the message that refers to them" width="100%">
+</p>
+
+### 2. The agent works in a task
+
+Each request is a task with its own agent, working in a sandbox copy of the project. Its staged changes show on
+the model as it works (green added, red removed, orange changed), and **Show me** links in its replies glide the
+camera to what it is talking about, with Gusset's own measurements drawn on the geometry. Several tasks can run
+at once.
+
+<p align="center">
+  <img src="docs/images/show-me.png" alt="A Show me on a staged change: the bracket's new cable hole with Gusset's measured diameter and the agent's note" width="100%">
+</p>
+
+### 3. Review the diff, then approve
+
+When the agent proposes, the task's **Diff** shows every part it touched in place, the rest of the assembly
+dimmed, and a numbered bubble for each change, matched to the agent's notes. Flip between before and after,
+click a change to frame it alone, or send the task back with comments. Approve applies it as one undoable step.
+The picture at the top is a task's diff: a bigger cable hole, a softer knob edge, the knob turned a quarter and a
+screw dropped, each change numbered on the model and in the agent's report.
+
+### 4. Every part is made for a process
+
+The DFM panel lists what a maker would reject and lights the faces each finding is about: a hole too close to a
+bend, a flange shorter than the maker's tooling allows, a wall too thin for the printer. The agent sees the same
+findings and fixes them before it proposes.
+
+<p align="center">
+  <img src="docs/images/dfm.png" alt="DFM findings on parts that break a maker's rules, with the offending faces highlighted" width="100%">
+</p>
+
+Makers built in: OSH Cut, RMFG, SendCutSend and Fabworks (sheet and tube), JLCCNC (machining and turning),
+JLC3DP (printing), Digital Metal (investment casting) and **Homegrown**, your own shop's machines. The agent can
+research and add another maker for you. OSH Cut and RMFG can check a part live and price
+a cart once you allow it for the project; nothing ever places an order. The BOM tab adds up lead times and
+known prices by maker and vendor.
+
+### 5. Bought parts straight from McMaster-Carr
+
+Search the built-in catalog (bearings, screws, nuts, motors, extrusions) or press **Enter** to search
+McMaster-Carr itself. Results show the part number, specs and price; **Drop in** fetches the STEP into your
+project and mates it to the face you selected. The agent can do the same (`catalog_search`, `vendor_fetch_cad`).
+No account or API key is needed, and McMaster's CAD stays in your project (git-ignored, never redistributed).
+
+<p align="center">
+  <img src="docs/images/mcmaster.png" alt="The Components panel searching McMaster-Carr for flanged bushings, with part numbers, specs, prices and Drop in" width="100%">
+</p>
+<p align="center"><sub>Shown with Gusset's test stand-in for McMaster's search: the part numbers and prices are made up.</sub></p>
+
+### And more
+
+- **Bridge:** select two components and ask for a part that joins them. The agent proposes 2–3 parts on
+  different processes, each previewed as a ghost with its mass and an FE stiffness estimate.
+- **Design intent on the model:** datums, driving dimensions and constraints are drawn in the viewport and
+  checked on every solve. Add your own with the Dimension, Point, Axis, Plane and Line tools.
+- **Mock parts:** stand in a part whose vendor isn't decided yet, then lock it down to a bought or made part
+  later.
+- **Plain files:** a project is a folder of Python and TOML, friendly to git and diff. STEP import and export,
+  DXF flat patterns and bend tables, 3MF for printing.
+
+<p align="center">
+  <img src="docs/images/swingarm.png" alt="A bent-tube swing arm with its pivot and axle datums and a 420 mm driving dimension" width="100%">
+</p>
+
+## How Gusset compares
+
+| | Parametric CAD<br><sub>SolidWorks, Fusion, Onshape</sub> | Code CAD<br><sub>build123d, CadQuery, OpenSCAD</sub> | Text-to-CAD generators | **Gusset** |
+|---|---|---|---|---|
+| Who models | You, with the mouse | You, in code | A model, in one shot | **Your agent**, in build123d code |
+| Your role | Draw everything | Write everything | Prompt, then regenerate | **Guide, review, approve** |
+| Manufacturing | Usually checked late, by add-ins or the shop's quote | Up to you | Not modelled | **Process and maker chosen first; their limits are the design rules** |
+| Changes | Edit the feature tree | Edit the script | Generate again | **Tasks with a diff on the model, notes and one-step undo** |
+| Bought parts | Vendor sites, download, import | Libraries, by hand | — | **Built-in catalog and McMaster-Carr search, dropped in and mated** |
+| Source | Proprietary files | Plain code | Mesh or STEP output | **Plain Python and TOML in a folder** |
+
+Gusset isn't trying to replace a full drafting suite: it has no 2D drawings or surfacing. It's for getting a
+mechanism designed, checked against how it will be made, and ordered.
+
+## Examples
+
+Open any of these with `uv run gusset examples/<name>`:
+
+| Example | What it shows |
+|---|---|
+| `demo_bracket` | One part per process, all DFM clean, two bought components, a knob that turns |
+| `catalog_demo` | A NEMA 17 on a sheet bracket, coupling, shaft in two 608 bearings, 2020 rail, an imported STEP |
+| `swingarm` | A bent-tube swing arm with pivot and axle datums and a 420 mm driving dimension |
+| `bridge_demo` | A bearing floating above a plate: select both and ask the agent to bridge them |
+| `joints_zoo` | All five joint types |
+| `mock_demo` | A mock gear pump whose vendor isn't chosen yet |
+| `dfm_violations` | Every DFM rule fires |
+| `assembly_problems` | Every assembly check fires |
+
+## Documentation
+
+- [docs/design.md](docs/design.md): the design, decisions and milestones
+- [AGENTS.md](AGENTS.md): building, running and testing from a checkout, and the project's rules
+- [docs/packaging.md](docs/packaging.md): installers and releases
+- [CHANGELOG.md](CHANGELOG.md)
+
+## License
+
+Gusset is free software under the GNU General Public License v3 or later ([LICENSE](LICENSE)). It bundles gmsh
+(GPL-2.0-or-later), Qt (LGPL-3.0), Open CASCADE (LGPL-2.1 with exception) and others; see
+[docs/licenses.md](docs/licenses.md).

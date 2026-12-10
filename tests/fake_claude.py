@@ -893,6 +893,11 @@ def one_turn(argv: list[str], prompt: str, session: str, resumed: bool) -> int:
         "session_id": session,
         "pid": os.getpid(),
     }
+    if prompt_file := arg_value(argv, "--append-system-prompt-file"):  # the real CLI refuses a missing file
+        if not Path(prompt_file).is_file():
+            print(f"Error: Append system prompt file not found: {prompt_file}", file=sys.stderr)
+            return 1
+        record["system_prompt_chars"] = len(Path(prompt_file).read_text(encoding="utf-8"))
     emit({"type": "system", "subtype": "init", "session_id": session, "model": arg_value(argv, "--model") or "fake-claude",
           "mcp_servers": [{"name": "gusset", "status": "connected"}],
           "tools": [f"mcp__gusset__{t}" for t in ("list_project", "get_selection", "read_part", "new_part", "edit_part", "regen", "dfm",

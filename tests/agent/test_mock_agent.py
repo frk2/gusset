@@ -266,6 +266,10 @@ def test_main_agent_and_a_spare_task_agent_start_before_the_request(qtbot, demo_
     assert dispatcher["argv"][-2:] == ["--effort", "low"] and "--input-format" in dispatcher["argv"]
     assert task["agent"] == name and w.controller.agent_alias[name] == "T-1"
     assert task["argv"][-2:] == ["--effort", "high"] and not task["resumed"]
+    # each agent's system prompt comes from a file (Windows' command line is too short for the task agent's)
+    from gusset.agent.prompt import DISPATCHER_PROMPT, SYSTEM_PROMPT
+
+    assert (dispatcher["system_prompt_chars"], task["system_prompt_chars"]) == (len(DISPATCHER_PROMPT), len(SYSTEM_PROMPT))
     assert [c["tool"] for c in task["tool_calls"]][-1] == "propose_task" and not any(
         c["is_error"] for c in task["tool_calls"])
     assert w.task_sessions["T-1"] is spare and spare.agent == "T-1"

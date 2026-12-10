@@ -48,7 +48,7 @@ def test_brief_card_keeps_errors_not_comparison_chrome(tmp_path):
     task = {"id": "T-1", "title": "Import STEP", "status": "blocked", "revisions": [rev]}
     card = task_card_html(task, tmp_path, buttons=lambda _, actions: " | ".join(label for _, label in actions))
     assert "No tooling for this bend" in card and "Cannot be approved" in card
-    assert "Approve" not in card and "Reject | Scratchpad | Preview" in card  # an open task's: its scratchpad
+    assert "Approve" not in card and "Reject | Diff" in card  # an open task's: its diff (#149)
     assert card.count("<img ") == 1 and "DFM 1 error(s)" in card
     assert "before" not in card and "?" not in card and "Unexplained" not in card
 
@@ -68,4 +68,4 @@ def test_brief_card_lists_each_part_process_material_maker_and_joins(tmp_path):
     assert "T-2 · Motor plate" in card and "Proposed · rev 1" in card  # the conversation still has its header
     assert "Sheet metal · 5052-H32 · OSH Cut" in card and "Holds the motor" in card and "bought" in card
     assert "plate ↔ base: fastened, 4 x M5" in card and "Not joined yet</b> · screw_1" in card
-    assert "Approve | Reject | Scratchpad | Preview" in card
+    assert "Approve | Reject | Diff" in card

@@ -1,5 +1,6 @@
 """The guided assembly: a task agent's parts join the assembly one at a time (asked for by Faraz on 2026-12-09;
-decided the same day, Scratchpad mockup "Guided assembly — mockup", answers A, A, A). It replaces #163's Incoming row.
+decided the same day, Scratchpad mockup "Guided assembly — mockup", answers A, A, A). It replaces the Incoming row
+of pull request 163.
 
 While the viewport previews an open task, each part its agent adds takes its turn, like an assembly guide. It hovers
 beside the assembly in a bubble with its plain-English name and what it does (a tool's ``title`` and ``use``, kept with

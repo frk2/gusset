@@ -876,12 +876,16 @@ class LiveChanges:
             if phase == "zoom":
                 now = pose.between(start, off, smooth(t)) if start is not None else off
                 cam = self._camera(step, cam0, cam_in, t)
-            elif phase == "hold":
-                now = _moved(off, (0, 0, bob(t * JOIN_PHASES[1][1], size)))
-            elif phase == "join":
-                now = pose.between(off, final, smooth(t))
             else:
-                now = final
+                if "zoomed" not in entered:  # the zoom's end, also when a slow frame passed it: the camera holds there
+                    entered.add("zoomed")
+                    cam = self._camera(step, cam0, cam_in, 1.0)
+                if phase == "hold":
+                    now = _moved(off, (0, 0, bob(t * JOIN_PHASES[1][1], size)))
+                elif phase == "join":
+                    now = pose.between(off, final, smooth(t))
+                else:
+                    now = final
             if phase in ("landed", "out") and "landed" not in entered:
                 entered.add("landed")
                 core.pulse([name], redraw=False)

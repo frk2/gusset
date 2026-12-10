@@ -14,7 +14,9 @@
 
 ## Overview
 
-Gusset is a desktop CAD app for functional mechanisms (brackets, linkages, swing arms, motor mounts), built on [build123d](https://github.com/gumyr/build123d) and Open CASCADE. It is a harness for your own Claude Code: you set out what matters, the agent models it with Gusset's tools and the makers' rules, and you review every change before it lands.
+Gusset is a desktop CAD app for prototyping functional machines fast, built on [build123d](https://github.com/gumyr/build123d) and Open CASCADE. It is a harness for your own Claude Code: you set out what matters, the agent models it with Gusset's tools and the makers' rules, and you review every change before it lands.
+
+I made this app for myself since I was tired of spending hours making pretty things in CAD that nobody could prototype for me. I was tired of making my shiny machine only to find out there's no bolt or spacer or nut or bearing or bushing that fits it.
 
 The agent runs on your Claude Code subscription through the `claude` CLI you already have signed in. Gusset never asks for an API key.
 

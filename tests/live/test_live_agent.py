@@ -15,7 +15,7 @@ from tests.ui.helpers import approve_if_open, approve_task, open_window
 pytestmark = [pytest.mark.live, pytest.mark.gl]
 
 PROMPT = "make a 60×40×5 machined aluminium plate with four M5 holes"
-DEMO = {"base_plate", "bracket", "clevis", "handle", "knob", "shaft", "bearing_6000", "screw_m5x12"}
+DEMO = {"base_plate", "bracket", "clevis", "handle", "knob", "shaft", "bearing_6000", "screw_m5x12", "set_screw_m3x4"}
 
 
 def test_live_plate_turn(qtbot, demo_project, evidence_dir, monkeypatch):

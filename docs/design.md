@@ -1978,6 +1978,24 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   part or the assembly. It has Reject but no Approve, auto-apply skips it, and `apply` refuses it.
   The agent may fix authorized changes or offer options and wait for the user's choice. A blocked card does
   not require a second, empty proposal at the end of the turn.
+- **An interference the user allows** (decided with Faraz on 2026-12-09, Scratchpad mockup "Allowing an
+  interference", option A). An overlap the design means (a press fit, a crush rib) gets past the check only with
+  the user's explicit yes, never on the agent's word:
+  - The task agent calls `ask_interference(a, b, why)` for a pair the staged `check_assembly` says overlaps (now
+    or over motion; refused for a pair with no interference error, or without a why) and ends its turn. A card in
+    the task's conversation asks "Allow a and b to overlap?" with the overlap's volume (the pair's worst, now and
+    over motion), what Gusset found and the agent's why, and **Fix the overlap** or **Allow this overlap**. While
+    it is open, `propose_task` refuses and the end of the turn proposes nothing, as for a position card.
+  - Only the user's click answers it (the task record's `cards.interferences`, `answer_interference`); there is no
+    agent tool that does. Allow tells the agent to propose; Fix tells it to fix the geometry or the joints.
+  - Allowed, the pair's `assembly.interference` and `assembly.motion_interference` errors up to the volume the
+    card showed (1% more for a rebuild's noise, `allowed_slack` in `data/interference.toml`) do not count in
+    `added_errors`, in that task only. The revision lists them (`allowed`) and its card says "⚠ Overlap of a and
+    b allowed by you (V mm³)". A bigger overlap, another pair, or a later task's own interference still blocks;
+    asking again for the pair takes the answer back, and `apply` refuses a revision whose allowed overlap the user
+    no longer allows. Once applied the overlap is the project's, like any error it already had: the checks panel
+    still shows it, and later tasks are not blocked by it.
+  - The standalone MCP server has no tasks and nothing blocks there: its `ask_interference` says to ask in chat.
 - **No part without an explanation** (`unexplained_parts` in `tasks.py`). Every part and component a task adds,
   removes or changes needs a note: its own, or another note that names it (an assembly note "Added 4 × shcs_m3x5
   (motor_screw_1, …)" explains the component shcs_m3x5; a note naming the component wins over one that only uses

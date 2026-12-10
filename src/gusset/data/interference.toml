@@ -1,3 +1,4 @@
 # Assembly interference at the current pose and over motion: OCCT's exact Common of each pair.
 min_volume = 0.01          # mm³, ignore negligible Common volumes
 volume_precision = 1e-6   # relative error for OCCT's adaptive integration
+allowed_slack = 0.01      # an overlap the user allowed may grow this much (relative) in a later build of the pair

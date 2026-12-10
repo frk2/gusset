@@ -104,6 +104,10 @@ class StandaloneBackend:
         if tool == "ask_position":
             raise RuntimeError("ask_position needs the Gusset app: ask the user in chat whether to hold "
                                f"{args.get('component')} at that position, and call fix_position only after they say yes")
+        if tool == "ask_interference":
+            raise RuntimeError("ask_interference needs the Gusset app; without it nothing blocks a change for an "
+                               "interference: ask the user in chat whether the overlap of "
+                               f"{args.get('a')} and {args.get('b')} is meant, and fix it unless they say it is")
         if tool == "ask_modify_bought":
             raise RuntimeError("ask_modify_bought needs the Gusset app: change the made parts first; if none can do "
                                f"it, ask the user in chat whether to modify the bought part {args.get('component')} "
@@ -467,6 +471,18 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         click comes back as your next message: allowed, call fix_position(component, at, rotate) with the same
         numbers; Use a joint, join it instead."""
         return call("ask_position", component=component, at=at, rotate=rotate, why=why)
+
+    @server.tool(structured_output=True)
+    def ask_interference(a: str, b: str, why: str) -> dict[str, Any]:
+        """Ask the user to allow an interference your change makes on purpose: a press fit, an interference fit, a
+        crush rib, a part the user asked to overlap. Interference blocks a task until it is fixed; only the user's
+        Allow on the card lets it through. a, b: the two component instances check_assembly says overlap (now or
+        over motion); why: what the overlap is for. Gusset shows the user a card with the overlap's volume, Fix the
+        overlap and Allow this overlap; end your turn and wait, and do not propose while it is open. Their click
+        comes back as your next message: allowed, propose_task with a note on the overlap (the pair's interference up
+        to the volume shown no longer blocks the task); Fix, fix the geometry. Never ask to dodge an overlap you can
+        fix, or one the user did not want."""
+        return call("ask_interference", a=a, b=b, why=why)
 
     @server.tool(structured_output=True)
     def ask_modify_bought(component: str, changes: list[str], why: str, tried: list[str], process: str = "machined",

@@ -835,6 +835,7 @@ class AgentPanel(QWidget):
         if cards.get("ready"):
             wanted.append(("ready", "", cards["ready"].get("seq", 0)))
         wanted += [("position", name, c.get("seq", 0)) for name, c in (cards.get("positions") or {}).items()]
+        wanted += [("interference", key, c.get("seq", 0)) for key, c in (cards.get("interferences") or {}).items()]
         wanted += [("modify", name, c.get("seq", 0)) for name, c in (cards.get("modify") or {}).items()
                    if not c.get("by_user")]  # the user's own Modify… is their message, not a card
         for kind, name, seq in sorted(wanted, key=lambda w: w[2]):
@@ -845,7 +846,7 @@ class AgentPanel(QWidget):
             if have is not None:
                 conv.entries.remove(have)
             label = {"part": "Part card", "ready": "Ready parts", "position": "Position asked",
-                     "modify": "Modify a bought part asked"}[kind]
+                     "interference": "Overlap asked", "modify": "Modify a bought part asked"}[kind]
             conv.entries.append({"role": "card", "card": kind, "part": name, "seq": seq,
                                  "text": f"{label}: {name}".rstrip(": ")})
             conv.streaming_index = None
@@ -1072,7 +1073,13 @@ class AgentPanel(QWidget):
                 f'text-decoration:none">{show}</a>{views}</td></tr></table>')
 
     def _card_html(self, e: dict[str, Any], width: int) -> str:
-        from .task_report import modify_card_html, part_card_html, position_card_html, ready_card_html
+        from .task_report import (
+            interference_card_html,
+            modify_card_html,
+            part_card_html,
+            position_card_html,
+            ready_card_html,
+        )
 
         task = self.tasks.get(self.current)
         if task is None or self.task_root is None:
@@ -1083,6 +1090,10 @@ class AgentPanel(QWidget):
             card = (cards.get("positions") or {}).get(e["part"])
             return position_card_html(task, card, width, buttons=self.transcript.review_buttons,
                                       busy=busy) if card else ""
+        if e["card"] == "interference":
+            card = (cards.get("interferences") or {}).get(e["part"])
+            return interference_card_html(task, card, width, buttons=self.transcript.review_buttons,
+                                          busy=busy) if card else ""
         if e["card"] == "modify":
             card = (cards.get("modify") or {}).get(e["part"])
             return modify_card_html(task, card, width, buttons=self.transcript.review_buttons,

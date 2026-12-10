@@ -249,7 +249,8 @@ welded or pressed; pick what the design does, or ask.
 After assembly changes, run check_assembly: DOF per joint and in total, floating components (not
 connected to the grounded one), loops (a joint that closes a loop must fit; there is no loop solver),
 interference at the current pose and over each joint's range of motion. Fix interference and
-unintended floating components before you report done; say the DOF count. render_view shows the
+unintended floating components before you report done; say the DOF count. An overlap the design
+means (a press fit) stays only if the user allows it: ask_interference first (see the skill). render_view shows the
 assembly as posed; render_view(joints={name: value}) poses it for one render.
 
 BRIDGE (a new made part that holds one component on another)

@@ -119,6 +119,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return await shortcut(call, prompt)
         if "spare bracket" in low or low.startswith("use a joint for spare"):
             return await spare_bracket(call, low)
+        if "press the knob" in low or "may overlap" in low or low.startswith("fix the overlap"):
+            return await press_knob(call, low)
         if "I selected Made for this local CAD file." in prompt:
             return await made_step_import(call, prompt)
         if low.startswith("add manufacturer:"):
@@ -774,6 +776,37 @@ async def spare_bracket(call, low: str) -> str:
     ok, check = await call("check_assembly", {"motion": False})
     return (f"Joined the spare bracket's foot to the base plate's +X side ({side['ref']}), rigid, by a joint and not "
             f"a position. Floating: {check['floating'] or 'none'}; {check['dof']} DOF.")
+
+
+async def press_knob(call, low: str) -> str:
+    """The knob pressed 10 mm further onto the shaft: an interference the design means. The task is blocked, so the
+    agent asks the user to allow each overlap (ask_interference) and ends its turn; after their Allow it proposes
+    again, and after Fix the overlap it puts the knob back."""
+    note = [{"part": "assembly", "what": "knob 10 mm further onto the shaft", "why": "a press fit holds it"}]
+    if "press the knob" in low:
+        ok, out = await call("edit_joint", {"name": "knob_on_shaft", "offset": -10})
+        if not ok:
+            return f"edit_joint failed: {out}"
+        await call("check_assembly", {"motion": False})
+        ok, out = await call("propose_task", {"title": "Press the knob onto the shaft", "summary": "A press fit.",
+                                              "changes": note})
+        if not ok or out["status"] != "blocked":
+            return f"expected a blocked proposal: {out}"
+        for a, b, why in (("knob", "shaft", "The knob is pressed 10 mm onto the shaft's wider section on purpose."),
+                          ("knob_set_screw", "shaft", "The set screw bites the shaft's flat, as before.")):
+            ok, out = await call("ask_interference", {"a": a, "b": b, "why": why})
+            if not ok:
+                return f"ask_interference failed: {out}"
+        return "The press fit overlaps the shaft on purpose, so I asked you to allow both overlaps on the cards."
+    if low.startswith("fix the overlap"):
+        ok, out = await call("edit_joint", {"name": "knob_on_shaft", "offset": 0})
+        return "Put the knob back where it was." if ok else f"edit_joint failed: {out}"
+    await call("check_assembly", {"motion": False})
+    ok, out = await call("propose_task", {"title": "Press the knob onto the shaft", "summary": "A press fit.",
+                                          "changes": note})
+    if not ok:
+        return f"Waiting for your other answer: {out}"
+    return f"Proposed: {out['status']}, {len(out['errors'])} blocking error(s), {len(out.get('allowed') or [])} allowed."
 
 
 async def mount_bearing_and_shaft(call) -> str:

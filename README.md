@@ -18,23 +18,31 @@ Gusset is a desktop CAD app for functional mechanisms (brackets, linkages, swing
 
 The agent runs on your Claude Code subscription through the `claude` CLI you already have signed in. Gusset never asks for an API key.
 
-### 1. Set out references and dimensions
+### 1. What you specify
 
-Start with the design intent. Place points, axes, planes and lines with **Point**, **Axis**, **Plane** and **Line**, and fix them with driving dimensions; Gusset solves them on every change, before any part exists.
+Start with the design intent, not the model. Bring in what you already have, then place points, axes, planes and lines with **Point**, **Axis**, **Plane** and **Line**, held by dimensions and constraints that Gusset solves on every change. Here, a cargo bike's swing arm: the frame's bracket and the hub motor as STEP files, the pivot axis, and an 850 mm arm out to the axle, before any part exists.
 
 <p align="center">
-  <img src="docs/images/references.png" alt="A swing arm's layout before any part: pivot and axle axes and a shock mount, placed by driving dimensions from the ground and the frame" width="100%">
+  <img src="docs/images/swingarm-spec.png" alt="What you specify: a swing arm's pivot axis on the frame bracket, an 850 mm reference line to the hub motor's axle, and the constraints that hold them, with no parts yet" width="100%">
 </p>
 
-### 2. Let the agent loose
+### 2. What Gusset builds
 
-Ask for what you want in a sentence. Each request is a task with its own agent, working in a sandbox copy of the project: it writes ordinary build123d Python, one file per part, and builds on your references. Its changes show on the model as it works, and **Show me** links in its replies glide to what it means, with Gusset's own measurements.
+Then ask for the rest, a task at a time. The agent built this swing arm on those references: 4130 tube arms and a cross brace cut by OSH Cut, machined dropouts, the pivot hardware, your torque arms imported as made parts, and a brake rotor, wheel and tire as mocks until you choose them. A later task shortened the arm to 550 mm. Each made part is checked against its maker's DFM, and every component is fully constrained.
+
+<p align="center">
+  <img src="docs/images/swingarm-built.png" alt="What Gusset builds: the finished swing arm with tube arms, dropouts, torque arms, the hub motor, wheel and tire, every component fully constrained" width="100%">
+</p>
+
+### 3. Watch the agent work
+
+Each request is a task with its own agent, working in a sandbox copy of the project: it writes ordinary build123d Python, one file per part. Its changes show on the model as it works, and **Show me** links in its replies glide to what it means, with Gusset's own measurements.
 
 <p align="center">
   <img src="docs/images/show-me.png" alt="A Show me on a staged change: the bracket's new cable hole with Gusset's measured diameter and the agent's note" width="100%">
 </p>
 
-### 3. Review the diff
+### 4. Review the diff
 
 When the agent proposes, **Diff** numbers every change on the model and in its report. Flip between before and after, or click a change to see it alone. **Approve** applies the task as one undoable step; nothing reaches your files before that.
 
@@ -42,7 +50,7 @@ When the agent proposes, **Diff** numbers every change on the model and in its r
   <img src="docs/images/diff-focus.png" alt="One change of a task's diff shown alone: a seal groove on the shaft, the parts around it see-through" width="100%">
 </p>
 
-### 4. Mark it up
+### 5. Mark it up
 
 To send a task back, select faces or parts, or press **M** and draw on the model. Each mark gets a number, so "1: bigger hole, 2: round this corner" is enough.
 
@@ -50,7 +58,7 @@ To send a task back, select faces or parts, or press **M** and draw on the model
   <img src="docs/images/markup.png" alt="Mark up: two numbered regions drawn on a bracket and the message that refers to them" width="100%">
 </p>
 
-### 5. Made for a process
+### 6. Made for a process
 
 Every part names its maker and process before any geometry, such as `made(by="oshcut", process=SheetMetal(material="5052-H32", thickness=2.0))`, and that process builds it. The maker's stock, tooling and limits are its DFM rules, checked on every rebuild, so a part that can't be made is an error the agent fixes before it proposes.
 
@@ -58,7 +66,7 @@ Every part names its maker and process before any geometry, such as `made(by="os
   <img src="docs/images/dfm.png" alt="DFM findings on parts that break a maker's rules, with the offending faces highlighted" width="100%">
 </p>
 
-### 6. Live DFM and prices from OSH Cut and RMFG
+### 7. Live DFM and prices from OSH Cut and RMFG
 
 OSH Cut and RMFG check a part with their own live DFM and price it. Once you allow a maker for the project, the agent sends it the part's STEP, gets the maker's findings and a price for each lead time, edits the part to clear them and checks again. A price from before an edit is marked stale. Only your click prepares a cart, and Gusset never places an order.
 
@@ -67,7 +75,7 @@ OSH Cut and RMFG check a part with their own live DFM and price it. Once you all
 </p>
 <p align="center"><sub>Shown with Gusset's test stand-in for OSH Cut's API: the finding and prices are made up.</sub></p>
 
-### 7. Bought parts from McMaster-Carr
+### 8. Bought parts from McMaster-Carr
 
 Bearings, screws, motors and extrusions come from the built-in catalog, or press **Enter** to search McMaster-Carr. **Drop in** fetches the STEP into your project and mates it to the face you selected. No account is needed, and McMaster's CAD stays in your project.
 
@@ -76,7 +84,7 @@ Bearings, screws, motors and extrusions come from the built-in catalog, or press
 </p>
 <p align="center"><sub>Shown with Gusset's test stand-in for McMaster's search: the part numbers and prices are made up.</sub></p>
 
-### 8. Bridge two parts
+### 9. Bridge two parts
 
 Select two components and ask for a part that joins them. The agent proposes parts on different processes, each shown as a ghost with its mass and stiffness.
 
@@ -133,7 +141,7 @@ Open any of these with `uv run gusset examples/<name>`:
 |---|---|
 | `demo_bracket` | One part per process, all DFM clean, two bought components, a knob that turns |
 | `catalog_demo` | A NEMA 17 on a sheet bracket, coupling, shaft in two 608 bearings, 2020 rail, an imported STEP |
-| `swingarm` | A bent-tube swing arm with pivot and axle datums and a 420 mm driving dimension |
+| `swingarm` | A small bent-tube swing arm with pivot and axle datums and a 420 mm driving dimension |
 | `bridge_demo` | A bearing floating above a plate: select both and ask the agent to bridge them |
 | `joints_zoo` | All five joint types |
 | `mock_demo` | A mock gear pump whose vendor isn't chosen yet |

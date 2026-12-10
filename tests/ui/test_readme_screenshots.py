@@ -1,6 +1,7 @@
 """The README's screenshots (docs/images/), taken from the bundled examples with the mock CLI (tests/fake_claude.py)
-and McMaster-Carr's stand-in client (made-up parts): no user project, no network. Skipped unless
-GUSSET_README_SHOTS is set:
+and the stand-ins for McMaster-Carr and OSH Cut (made-up parts and prices): no network. Skipped unless
+GUSSET_README_SHOTS is set. The two swing arm pictures come from the user's swing arm project (its references
+before the first part-building task, then the finished assembly) and run only when GUSSET_README_SWINGARM names it:
 
     GUSSET_README_SHOTS=1 GUSSET_VIEW_QUALITY=high QT_SCALE_FACTOR=2 \
         xvfb-run -a -s "-screen 0 3200x2000x24" uv run pytest tests/ui/test_readme_screenshots.py
@@ -121,62 +122,6 @@ def test_dfm(qtbot, violations_project, fake_cli):
     _shot(w, "dfm.png")
 
 
-LAYOUT = '''from gusset.assembly import *
-
-ASSEMBLY = Assembly("Swing arm layout")
-
-ASSEMBLY.axis("pivot", "front", near=(150, 380))
-ASSEMBLY.axis("axle", "front", near=(-260, 290))
-ASSEMBLY.point("shock", "front", near=(0, 480))
-
-ASSEMBLY.dimension("pivot_height", reference("pivot"), reference("top"), value=380)
-ASSEMBLY.dimension("pivot_from_frame", reference("pivot"), reference("right"), value=150)
-ASSEMBLY.dimension("pivot_to_axle", reference("pivot"), reference("axle"), value=420)
-ASSEMBLY.dimension("axle_height", reference("axle"), reference("top"), value=290)
-ASSEMBLY.dimension("shock_to_pivot", reference("shock"), reference("pivot"), value=180)
-ASSEMBLY.dimension("shock_to_axle", reference("shock"), reference("axle"), value=320)
-'''
-
-
-def test_references(qtbot, tmp_path):
-    """A swing arm's layout set out before any part: pivot and axle axes and a shock mount, placed by driving
-    dimensions from the ground (Top) and the frame (Right)."""
-    from gusset.app.settings import app_settings
-
-    root = tmp_path / "layout"
-    for d in ("parts", "components"):
-        (root / d).mkdir(parents=True)
-    (root / "gusset.toml").write_text('[project]\nname = "Swing arm layout"\nunits = "mm"\n', encoding="utf-8")
-    (root / "assembly.py").write_text(LAYOUT, encoding="utf-8")
-    settings = app_settings()
-    settings.setValue("view/annotations", True)
-    settings.setValue("view/references", True)
-    from gusset.app.window import MainWindow
-
-    w = MainWindow()
-    qtbot.addWidget(w)
-    w.show()
-    qtbot.waitExposed(w)
-    w.open_project(root)
-    w.resize(*SIZE)
-    qtbot.waitUntil(lambda: w.viewer.core is not None and bool(w.assembly) and not w._first_load
-                    and len(w.viewer.core.annotations.drawn["dimensions"]) == 6, timeout=120000)
-    dims = {d["name"]: d for d in w.assembly["annotations"]["dimensions"]}
-    assert all(d["status"] == "ok" for d in dims.values()), dims
-    from OCP.gp import gp_Pnt, gp_Vec
-
-    core = w.viewer.core
-    core.set_view("front")
-    cam = core.view.Camera()
-    shift = gp_Vec(cam.Center(), gp_Pnt(-55, 0, 265))  # the layout and the origin below it, filling the view
-    cam.SetEyeAndCenter(cam.Eye().Translated(shift), cam.Center().Translated(shift))
-    cam.SetScale(690)
-    core.view.ZFitAll()
-    core.redraw()
-    qtbot.wait(1500)
-    _shot(w, "references.png")
-
-
 def test_live_check(qtbot, demo_project, fake_cli, oshcut_api, monkeypatch):
     """The Manufacturers tab after Check live at OSH Cut (the test stand-in for its API: made-up finding and price)."""
     from gusset.app import maker_dialog
@@ -243,3 +188,77 @@ def test_bridge(qtbot, bridge_project, fake_cli):
     frame_bridge(w)
     qtbot.wait(1000)
     _shot(w, "bridge.png")
+
+
+def _swingarm_copy(dest: Path, before_step: int | None = None) -> Path:
+    """The swing arm project named by GUSSET_README_SWINGARM, copied without its records (.gusset, tasks/,
+    exports/); with ``before_step``, its files as they were before that history step (from .gusset/history)."""
+    import hashlib
+    import json
+    import shutil
+
+    src = Path(os.environ["GUSSET_README_SWINGARM"])
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns(".gusset", "tasks", "exports", "*.STEP"))
+    if before_step is not None:
+        hist = src / ".gusset" / "history"
+        steps = json.loads((hist / "log.json").read_text(encoding="utf-8"))["steps"]
+        for step in sorted((s for s in steps if s["id"] >= before_step), key=lambda s: -s["id"]):
+            for f in step["files"]:
+                path = dest / f["path"]
+                if f["before"] is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    data = (hist / "blobs" / f["before"]).read_bytes()
+                    assert hashlib.sha256(data).hexdigest() == f["before"]
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+        for d in sorted((p for p in dest.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)):
+            if not any(d.iterdir()) and d.parent != dest:
+                d.rmdir()  # a component added later: its folder held only its component.toml
+    return dest
+
+
+swingarm = pytest.mark.skipif(not os.environ.get("GUSSET_README_SWINGARM"),
+                              reason="takes the swing arm pictures from the project GUSSET_README_SWINGARM names")
+SPEC_STEP = 11  # the first part-building task (T-5): before it, only references, dimensions, constraints and the
+# components they hang on
+
+
+@swingarm
+def test_swingarm_spec(qtbot, tmp_path):
+    """What you specify: the swing arm's references, dimensions and constraints before any part."""
+    from gusset.app.settings import app_settings
+
+    settings = app_settings()
+    settings.setValue("view/annotations", True)
+    settings.setValue("view/references", True)
+    root = _swingarm_copy(tmp_path / "swingarm", SPEC_STEP)
+    assert not list((root / "parts").glob("*.py"))
+    w = open_window(qtbot, root, count=1, wait_ms=180000)
+    w.resize(*SIZE)
+    qtbot.waitUntil(lambda: bool(w.assembly) and bool(w.viewer.core.annotations.drawn["dimensions"]), timeout=120000)
+    w.viewer.core.set_view("iso")
+    w.viewer.core.fit()
+    qtbot.wait(1500)
+    _shot(w, "swingarm-spec.png")
+
+
+@swingarm
+def test_swingarm_built(qtbot, tmp_path):
+    """What Gusset builds: the whole swing arm as the tasks left it, rendered without the annotations."""
+    from gusset.app.settings import app_settings
+
+    settings = app_settings()
+    settings.setValue("view/annotations", False)
+    settings.setValue("view/references", False)
+    root = _swingarm_copy(tmp_path / "swingarm")
+    w = open_window(qtbot, root, count=8, wait_ms=300000)
+    w.resize(*SIZE)
+    qtbot.waitUntil(lambda: bool(w.assembly) and w.assembly.get("ok") is not None, timeout=300000)
+    core = w.viewer.core
+    core.set_view("iso")
+    core.fit()
+    core.view.Camera().SetScale(core.view.Camera().Scale() * 0.75)  # closer: the swing arm fills the view
+    core.redraw()
+    qtbot.wait(2500)
+    _shot(w, "swingarm-built.png")

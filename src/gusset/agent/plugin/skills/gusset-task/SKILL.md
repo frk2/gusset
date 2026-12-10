@@ -156,9 +156,13 @@ The user watches your parts join the assembly in the viewport, one at a time, li
 hovers beside the assembly in a bubble with its name and what it does, then the camera zooms in where it goes and it
 slides into place slowly, and the view zooms out before the next. So:
 
-- Every call that adds a part (`new_part`, `place`, `add_component`, `new_mock`, `import_part_step`) takes `title`,
-  its plain-English name ("Lead screw end bearing", not `bearing_2`), and `use`, one short sentence on what it does in
-  this design ("holds the lead screw's free end so it spins true"), not what it is. A call without both is refused.
+- Every call that adds a part (`new_part`, `place`, `add_component`, `new_mock`, `import_part_step`,
+  `vendor_fetch_cad`, `import_step`) takes `title`, its plain-English name ("Pivot washer", not `bearing_2` or
+  `91201A033`), and `use`, one short sentence on what it does in this design ("spreads the locknut's clamp on the
+  bracket ear"), not what it is. A call without both is refused. Name a fetched part for what it is, not its part
+  number: the part number is in its provenance already.
+- Replacing a mock with a bought part: `vendor_fetch_cad` (or `import_step`) with its `title` and `use`, then
+  `lock_mock`. The user watches the real part fly into the mock's place.
 - Add one part, then join it (`add_joint`, `fasten`, `place(target=...)`, a constraint, or a position the user
   allowed) before you add the next. Never leave several new parts loose at once.
 

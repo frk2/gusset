@@ -999,15 +999,17 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def import_step(path: str, name: str | None = None, vendor: str = "mcmaster", part_number: str | None = None,
-                    description: str | None = None, url: str | None = None) -> dict[str, Any]:
+                    description: str | None = None, url: str | None = None, use: str | None = None,
+                    title: str | None = None) -> dict[str, Any]:
         """Import a STEP file the user downloaded or dropped (a local path; never a URL) as a bought
         component of this project: components/<name>/model.step and component.toml with provenance (vendor
         "mcmaster" needs the part number; the product page is kept as text; McMaster's model is git-ignored),
         units converted to mm, several solids as one component, healed. Gusset proposes joint frames
         (bore, outer, bottom, top, hole_n) and a spec card (bore, OD, width, thread) from the geometry; refine
-        them with component_frames. The file stays in this project. Then place(name, target=...) adds it."""
+        them with component_frames. The file stays in this project. Then place(name, target=...) adds it, or
+        lock_mock(mock, name) puts it in a mock's place. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
         return call("import_step", path=path, name=name, vendor=vendor, part_number=part_number,
-                    description=description, url=url)
+                    description=description, url=url, use=use, title=title)
 
     @server.tool(structured_output=True)
     def inspect_step_parts(path: str) -> dict[str, Any]:
@@ -1089,11 +1091,14 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def vendor_fetch_cad(vendor: str, part_number: str, name: str | None = None,
-                         description: str | None = None) -> dict[str, Any]:
+                         description: str | None = None, use: str | None = None,
+                         title: str | None = None) -> dict[str, Any]:
         """Fetch a part's STEP from the vendor and import it into this project as one undoable step
         (provenance: the vendor, part number, product URL, cad_origin "vendor_api"), with proposed frames and
-        spec. Then place(name, target=...). Same refusals as vendor_lookup."""
-        return call("vendor_fetch_cad", vendor=vendor, part_number=part_number, name=name, description=description)
+        spec. Then place(name, target=...), or lock_mock(mock, name) to put it in a mock's place. Name it for what
+        it is ("pivot_washer", not the part number). Same refusals as vendor_lookup. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
+        return call("vendor_fetch_cad", vendor=vendor, part_number=part_number, name=name, description=description,
+                    use=use, title=title)
 
 
     return server

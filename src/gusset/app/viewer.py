@@ -397,6 +397,7 @@ class ViewerCore:
         self.placed_trsf: dict[str, Any] = {}
         self.guide_overlay = GuideOverlay(self.viewer.StructureManager())
         self.pulses: list[tuple[str, AIS_Shape]] = []
+        self.target_marks: list[AIS_Shape] = []  # where a joining part goes (app/incoming.py)
         from .markup import MarkupOverlay
 
         self.markup = MarkupOverlay(self.viewer.StructureManager(), scale)  # Mark up's pen lines
@@ -760,6 +761,107 @@ class ViewerCore:
         for _name, ais in self.pulses:
             self.context.Remove(ais, False)
         self.pulses = []
+        if redraw:
+            self.redraw()
+
+    def _target_shape(self, ref: dict[str, Any] | None):
+        """A joint target's face or edge (``ref``: a joint side, "plate/face/12") and its body's placement, or None
+        (a frame, a datum, a reference)."""
+        ref = ref or {}
+        if ref.get("kind") not in ("face", "edge"):
+            return None
+        item = self.items.get(str(ref.get("instance") or ""))
+        try:
+            index = int(str(ref.get("id") or "").rsplit("/", 1)[-1])
+        except ValueError:
+            return None
+        if item is None or item.flat:
+            return None
+        m = indexed_map(item.shape, TopAbs_FACE if ref["kind"] == "face" else TopAbs_EDGE)
+        if not 1 <= index <= m.Extent():
+            return None
+        return m.FindKey(index), self.placed(item.name)
+
+    def target_box(self, ref: dict[str, Any] | None, origin: list[float] | None, size: float):
+        """The world box of where a part joins (app/incoming.py): the joint's origin (where its frame lands), and its
+        target face or edge when the part lands on it and it is not much bigger than the part (a plate's whole top, or
+        a face an offset holds it away from, would undo the zoom); None when neither is known."""
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.TopLoc import TopLoc_Location
+
+        box = Bnd_Box()
+        found = self._target_shape(ref)
+        if found is not None:
+            shape, trsf = found
+            face = Bnd_Box()
+            BRepBndLib.Add_s(shape.Moved(TopLoc_Location(trsf)), face)
+            if not face.IsVoid() and math.sqrt(face.SquareExtent()) <= 3 * size:
+                lo, hi = face.CornerMin(), face.CornerMax()
+                gap = math.dist(origin, [min(max(o, a), b) for o, a, b in zip(origin, (lo.X(), lo.Y(), lo.Z()),
+                                                                              (hi.X(), hi.Y(), hi.Z()), strict=True)]
+                                ) if origin is not None else 0.0
+                if gap <= 0.5 * size:  # the face it lands on or in, not one an offset holds it away from
+                    box.Add(face)
+        if origin is not None:  # where its frame lands (the ring there is about the part's own width)
+            box.Update(*origin, *origin)
+        if box.IsVoid():
+            return None
+        lo, hi = box.CornerMin(), box.CornerMax()
+        return (lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())
+
+    def show_target(self, ref: dict[str, Any] | None, origin: list[float] | None, axis: list[float] | None,
+                    own, final) -> None:
+        """Mark where a joining part goes (app/incoming.py): its target face or edge in the accent colour, and a ring
+        at the joint's origin across its axis, the part's width. ``own``: the part's world box at ``final``."""
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+        from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
+
+        self.clear_target(redraw=False)
+        accent = _hex_color(ACCENT)
+        found = self._target_shape(ref)
+        if found is not None:
+            shape, trsf = found
+            ais = AIS_Shape(shape)
+            ais.SetLocalTransformation(trsf)
+            ais.SetColor(accent)
+            if ref.get("kind") == "edge":
+                ais.SetWidth(4.0)
+                mode = AIS_DisplayMode.AIS_WireFrame.value
+            else:
+                material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
+                material.SetColor(accent)
+                ais.SetMaterial(material)
+                ais.SetTransparency(0.35)
+                ais.Attributes().SetFaceBoundaryDraw(True)
+                ais.Attributes().SetFaceBoundaryAspect(Prs3d_LineAspect(accent, Aspect_TOL_SOLID, 2.5))
+                mode = AIS_DisplayMode.AIS_Shaded.value
+            ais.SetZLayer(Graphic3d_ZLayerId_Top)
+            self.context.Display(ais, mode, -1, False)
+            self.context.Deactivate(ais)
+            self.target_marks.append(ais)
+        n = [float(x) for x in axis] if axis is not None else None
+        if origin is not None and n is not None and math.hypot(*n) > 1e-9 and own is not None:
+            # the ring: the part's width across the axis (its box seen along the axis), a little wider
+            span = [own[1][i] - own[0][i] for i in range(3)]
+            length = math.hypot(*n)
+            u = [x / length for x in n]
+            along = sum(s * c for s, c in zip(span, u, strict=True))  # the box's diagonal across the axis
+            across = math.sqrt(max(sum(s * s for s in span) - along * along, 0.0))
+            radius = max(0.6 * across / math.sqrt(2), 1.0)
+            circle = gp_Circ(gp_Ax2(gp_Pnt(*origin), gp_Dir(*u)), radius)
+            ring = AIS_Shape(BRepBuilderAPI_MakeEdge(circle).Edge())
+            ring.SetColor(accent)
+            ring.SetWidth(3.0)
+            ring.SetZLayer(Graphic3d_ZLayerId_Topmost)
+            self.context.Display(ring, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
+            self.context.Deactivate(ring)
+            self.target_marks.append(ring)
+
+    def clear_target(self, redraw: bool = True) -> None:
+        for ais in self.target_marks:
+            self.context.Remove(ais, False)
+        self.target_marks = []
         if redraw:
             self.redraw()
 

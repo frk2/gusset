@@ -8,12 +8,16 @@ from gusset.app.incoming import (
     approach,
     bubble_place,
     change_words,
+    described,
     hover_move,
     humanize,
     incoming_names,
+    join_words,
     named_in,
+    numbered,
     phase_at,
     smooth,
+    target_words,
     total_ms,
     words_of,
 )
@@ -38,7 +42,7 @@ RESULTS = [{"name": n, "ok": True, "brep": f"{n}.brep"} for n in
 
 
 def test_waiting_are_the_tasks_new_parts_that_nothing_holds():
-    project = {"instances": [{"name": "plate"}, {"name": "old_spare"}]}
+    project = {"instances": [{"name": "plate", "source": "plate"}, {"name": "old_spare", "source": "bearing"}]}
     names = incoming_names(ASM, RESULTS, project, ["plate", "bearing", "old_loose"])
     # a new instance nothing holds, and a new part no instance uses; not the joined, fixed, constrained or the root
     # of a group (its arm hangs on it), nor what the project had already
@@ -112,3 +116,45 @@ def test_the_tickers_words_and_the_names_a_call_added():
     assert change_words("add_component", {"source": "knob"}, {"changed": ["knob_2"]}) == "added knob_2"
     assert named_in({"component": "bearing_deep_groove/608"}, {"placed": "bearing_1"}) == ["bearing_1"]
     assert named_in({"name": "plate"}, {"part": "plate"}) == ["plate"]
+
+
+def test_a_replaced_instance_is_new_to_the_guide():
+    # a mock locked down to a bought part keeps its instance name: its source changed, so it is the task's new part
+    asm = {"ok": True, "instances": [
+        _inst("plate", ground=True, floating=False, placed_by="ground"),
+        _inst("pivot_washer", "washer_91201a033", floating=True, placed_by="floating", hold={"kind": "floating"}),
+        _inst("pivot_nut", "pivot_locknut", floating=True, placed_by="floating", hold={"kind": "floating"}),
+    ]}
+    project = {"instances": [{"name": "plate", "source": "plate"}, {"name": "pivot_washer", "source": "pivot_washer"},
+                             {"name": "pivot_nut", "source": "pivot_locknut"}]}
+    assert incoming_names(asm, [], project, []) == ["pivot_washer"]
+
+
+def test_a_part_without_words_is_named_by_its_description_never_its_part_number():
+    bought = {"kind": "bought", "vendor": "mcmaster", "part_number": "91201A033",
+              "description": 'Steel Oversized Washer, for 1/2" Screw Size, 0.531" ID, 1.000" OD'}
+    # a mock locked down to it keeps its instance's name; the description says what it is
+    assert words_of("pivot_washer", "washer_91201a033", {}, bought) == {
+        "title": "Pivot washer", "use": 'Steel Oversized Washer, for 1/2" Screw Size, 0.531" ID, 1.000" OD'}
+    # nothing but part numbers: the description's first clause, the rest as its use
+    assert words_of("mcm_91201a033", "mcm_91201a033", {}, bought) == {
+        "title": "Steel Oversized Washer", "use": 'for 1/2" Screw Size, 0.531" ID, 1.000" OD'}
+    assert numbered("washer_91201a033") and numbered("mcm_6659k712_bushing") and numbered("91201A033")
+    assert not any(numbered(n) for n in ("pivot_washer", "bearing_2", "shcs_m5x25", "bearing_6000", "stepper_nema_17x48"))
+    # what the agent said wins; a bought part without a use says its vendor and part number
+    said = {"washer_91201a033": {"title": "Pivot washer", "use": ""}}
+    assert words_of("pivot_washer", "washer_91201a033", said, bought) == {
+        "title": "Pivot washer", "use": "McMaster-Carr 91201A033"}
+    assert described("a " + "very " * 20 + "long clause, and more")[0].endswith("very")
+    assert len(described("a " + "very " * 20 + "long clause")[0]) <= 60
+    assert words_of("plate", "base_plate", {}, {"kind": "made", "description": ""})["title"] == "Base plate"
+
+
+def test_the_bubble_says_where_a_part_goes_or_what_it_replaces():
+    datum = {"instance": "swingarmbracket", "kind": "frame", "label": "swingarmbracket · swingarm_pivot_axis"}
+    assert target_words("Swingarm bracket", datum) == "Swingarm bracket: swingarm pivot axis"
+    assert target_words("Base plate", {"kind": "face", "label": "base_plate · face 12 (plane)"}) == "Base plate"
+    assert join_words("Base plate") == ("→ onto Base plate", "✓ Joined to Base plate")
+    assert join_words("Base plate", "the Pivot washer mock") == (
+        "→ in place of the Pivot washer mock", "✓ Replaced the Pivot washer mock")
+    assert join_words("") == ("→ into place", "✓ In place")

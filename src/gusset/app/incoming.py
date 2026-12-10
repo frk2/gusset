@@ -782,7 +782,7 @@ class LiveChanges:
         if core is None:
             return set()
         self._last = {n: (i.shape, _trsf_key(core.placed(n)), i.source, (i.provenance or {}).get("kind"))
-                      for n, i in core.items.items() if not (n in core.drawn_at and core.drawn_at[n] is None)}
+                      for n, i in core.items.items()}  # those waiting their turn too: the queue holds them
         if not self._live:
             return set()
         play = set(self._names())

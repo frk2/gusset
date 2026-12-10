@@ -207,6 +207,28 @@ def _glyph_joints(joints: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [j for j in joints if j.get("frame_a") and j.get("status") in ("ok", "loop_ok", "loop")]
 
 
+def fit_box(camera, box, margin: float) -> None:
+    """Aim ``camera`` (its direction and up kept) at the centre of ``box`` (lo, hi) and scale it so the box's corners
+    fill the view but ``margin`` of it on each side. Only for a closer view: it never zooms out."""
+    from OCP.gp import gp_Pnt
+
+    d, up = camera.Direction(), camera.Up()
+    dv, uv = (d.X(), d.Y(), d.Z()), (up.X(), up.Y(), up.Z())
+    side = (dv[1] * uv[2] - dv[2] * uv[1], dv[2] * uv[0] - dv[0] * uv[2], dv[0] * uv[1] - dv[1] * uv[0])
+    corners = [(x, y, z) for x in (box[0][0], box[1][0]) for y in (box[0][1], box[1][1]) for z in (box[0][2], box[1][2])]
+    across = [sum(c[i] * side[i] for i in range(3)) for c in corners]
+    upward = [sum(c[i] * uv[i] for i in range(3)) for c in corners]
+    width, height = max(across) - min(across), max(upward) - min(upward)
+    aspect = camera.Aspect() or 1.0
+    scale = max(height, width / aspect, 1e-3) / max(1.0 - 2 * margin, 0.2)
+    if scale >= camera.Scale():
+        return
+    mid = tuple((a + b) / 2 for a, b in zip(box[0], box[1], strict=True))
+    distance = camera.Distance()
+    camera.SetEyeAndCenter(gp_Pnt(*(mid[i] - dv[i] * distance for i in range(3))), gp_Pnt(*mid))
+    camera.SetScale(scale)
+
+
 def _hex_color(value: str) -> Quantity_Color:
     color = Quantity_Color()
     Quantity_Color.ColorFromHex_s(value, color)
@@ -678,6 +700,7 @@ class ViewerCore:
             b = Bnd_Box()
             b.Update(*box[0], *box[1])
             self.view.FitAll(b, margin, False)
+            fit_box(self.view.Camera(), box, margin)  # OCCT's fit stops well short of a small box in a big scene
         self.view.ZFitAll()
         out = self.camera()
         self.view.Camera().Copy(save)

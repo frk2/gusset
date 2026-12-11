@@ -202,10 +202,40 @@ def test_reject_releases_the_scratchpad_and_the_main_agent_has_its_own(qtbot, sc
     solid = {n: round(ais.Transparency(), 2) for n, ais in core.ais.items()
              if core.context.IsDisplayed(ais) and ais.Transparency() < SHOW_ME_FADE - 1e-6}
     assert set(solid) == {"screw_1", "screw_2"}, solid  # every other part see-through
-    assert "the main agent" in w.diff_bar.title.text()
-    assert w.diff_bar.tag.text() == "Show me's" and w.diff_bar.exit.text() == "Hide ✕"
+    # no diff bar above the viewport: the list beside it has the title and Hide
+    assert not w.diff_bar.isVisible() and w.diff_list.isVisible()
+    assert "Where the bracket is held" in w.diff_list.title.text() and w.diff_list.hide_button.isVisible()
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "scratchpad-main.png")
     w.agent._on_new_chat()
     qtbot.waitUntil(lambda: w.scratch is None and pads.get("main") is None, timeout=10000)
     w.close()
+
+
+@pytest.mark.pr_ui
+def test_the_main_agents_show_me_flies_in_and_its_list_hides_it(qtbot, demo_project, evidence_dir):
+    """The main agent's Show me's: no bar above the viewport, the list beside it with the title and Hide ✕; a Show me
+    on a face flies in as a diff's change does (app/flyin.py), only what is in its way see-through."""
+    from gusset.scratchpad import MAIN
+
+    w = open_window(qtbot, demo_project)
+    w.resize(1600, 1000)
+    top = {"component": "bracket", "topology": "face", "near": [12, 0, 1.6]}  # the base's top face
+    w.controller.scratchpads.write(MAIN, "Base plate", views=[
+        {"id": "base", "label": "Base top", "parts": ["bracket"], "refs": [top],
+         "notes": [{"text": "Flat base", "at": top}]}])
+    qtbot.waitUntil(lambda: "" in w.agent.scratchpads, timeout=10000)
+    w.agent.show_conversation("")
+    click(w, "gusset:view/base")
+    qtbot.waitUntil(lambda: w.scratch is not None and shown_me(w, "view:base")(), timeout=30000)
+    assert (w.showing_me or {}).get("fly") is not None  # the fly-in every zoom uses
+    assert not w.diff_bar.isVisible() and w.diff_list.isVisible()
+    assert w.diff_list.title.text() == "<b>Base plate</b>" and w.diff_list.hide_button.isVisible()
+    assert w.viewer.core.show_me_state["missing"] == []
+    QApplication.processEvents()
+    capture_window(w, w.viewer, evidence_dir / "scratchpad-main-flyin.png")
+    qtbot.mouseClick(w.diff_list.hide_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.scratch is None and not w.diff_list.isVisible(), timeout=10000)
+    assert w.showing_me is None and not w.diff_list.hide_button.isVisible()
+    w.close()
+

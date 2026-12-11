@@ -1994,8 +1994,10 @@ things, and it is what it stages.
   tag, its title, the diff's modes (Overlay, Before, After) and Hide diff (Esc); the list beside it has STAGED
   CHANGES and FROM THE AGENT (its Show me's). Hide, or previewing another task, puts back what the viewport showed.
   A shown diff refreshes in place when its agent stages more, proposes or writes it again. The main agent's has no
-  review bar: its card reads "Show me's updated" with Show ›, the bar's tag is Show me's, and its Hide ✕ or Esc
-  hides it (decided with Faraz on 2026-12-09, Scratchpad mockup "Diff on the sticky bar — mockup": Q1 B, Q2 B).
+  review bar: its card reads "Show me's updated" with Show ›. It has nothing to compare, so no bar above the viewport
+  either (asked for by Faraz on 2026-12-11: "remove the big show me's bar from the top and move its Hide into the
+  diff list"): the list beside the viewport, the diff's own, has its title over its Show me's and Hide ✕ in its head;
+  Hide ✕ or Esc hides it.
 - **Lifetime.** A task's scratchpad record is saved in `tasks/T-n/scratchpad.json` and survives a restart; Approve,
   Reject (or a discarded task) releases it and a shown one closes. The main agent's is in
   `.gusset/scratchpad/main.json` until it writes another or the user presses New chat.
@@ -2004,7 +2006,9 @@ things, and it is what it stages.
   task's into `tasks/T-n/showme.json`, so a link in an older reply still finds its Show me: on the scratchpad's model,
   or a released task's on the project. Every face and edge a Show me names remembers a point on it and its kind of
   surface or curve (`was`), so when a rebuild renumbers the part's faces and edges the link finds the same one again
-  (`refresh_view`). A Show me whose parts, faces or edges are gone, or whose dimension cannot be measured, no longer
+  (`refresh_view`). The point is on the face itself (`showme_geometry.anchor`): a face's middle in its parameters,
+  or, when that is in a hole (an axle's end with a centre hole), the face's point nearest to it; a record written
+  when it was the middle in the hole still finds its face (2026-12-11: such a Show me was refused as gone). A Show me whose parts, faces or edges are gone, or whose dimension cannot be measured, no longer
   applies: its pill is gray (the theme's `border` and `mute`), and a click says why in the status bar. The shown
   conversation's links are checked again after each change.
 - An applied or rejected task's diff, and ⇄ Versions, are **Changes**: the same view without the Diff tag; the
@@ -2019,7 +2023,9 @@ assembly checks. The pill is `app/showme.py`: the Show me blue (`theme.show`, it
 from the Ubuntu-orange accent and the orange of "changed"), a crosshair and a short label; in rich text it is the
 same pill drawn as an image (`pill_html`). A click (`MainWindow.show_me`, `ViewerCore.show_me`):
 
-- glides the camera to frame what it names (and its notes and dimensions);
+- glides the camera to frame what it names (and its notes and dimensions); an agent's Show me without a `direction`
+  flies in as a diff's change does (see "Fly-in"), only what is in its way see-through (2026-12-11: "this should be
+  identical to diffs");
 - turns every other part see-through (`SHOW_ME_FADE`) in its own look: a whole part is never tinted, and a staged
   change keeps its green, red or orange;
 - draws the faces and edges it names on top of everything (the Topmost layer) in the Show me blue, or a finding's
@@ -2035,8 +2041,9 @@ show the diff as it is.
 
 One zoom for every fly-in onto one thing (asked for by Faraz on 2026-12-10: "make this a common zoom method in gusset
 so all zooms/fly in work the same way"; `app/flyin.py`): a part joining in the guided assembly, a double-click on a
-model tree row (`MainWindow.focus_row`) and a click on one change of a diff, its row or its Show me pill
-(`MainWindow.focus_change`). Each:
+model tree row (`MainWindow.focus_row`), a click on one change of a diff, its row or its Show me pill
+(`MainWindow.focus_change`), and an agent's Show me without a `direction` (`MainWindow.focus_view`: what it names,
+its faces' parts, its notes and dimensions). Each:
 
 - frames the thing as close as a join does: its box with 35 % of its size around it (`ROOM`), and what else it frames
   (a joining part's target face and its place just off it), 8 % of the view to spare; the room never reaches past

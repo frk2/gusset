@@ -23,6 +23,7 @@ parts see-through and draws its notes and dimensions until Esc.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import threading
@@ -263,11 +264,33 @@ def _same(sub, was: dict[str, Any]) -> bool:
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
     from OCP.BRepExtrema import BRepExtrema_DistShapeShape
     from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_FACE
+
+    from .showme_geometry import face_middle
 
     if sub is None or _kind(sub) != was.get("kind"):
         return False
     dist = BRepExtrema_DistShapeShape(sub, BRepBuilderAPI_MakeVertex(gp_Pnt(*was["at"])).Vertex())
-    return dist.IsDone() and dist.Value() <= REFIND_TOL
+    if dist.IsDone() and dist.Value() <= REFIND_TOL:
+        return True
+    # a ref written before its point had to be on the face: a face's middle in its parameters, which is in the hole of
+    # a face with one (an axle's end with a centre hole)
+    return sub.ShapeType() == TopAbs_FACE and math.dist(face_middle(sub), was["at"]) <= REFIND_TOL
+
+
+def _refind(shape, topology: str, was: dict[str, Any]) -> int:
+    """The face or edge of ``shape`` that is the one ``was`` remembers (its kind, its point on it): the one nearest
+    to that point when it is, else the first that is; 0 when none is."""
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+
+    from .geometry import indexed_map
+    from .showme_geometry import index_near
+
+    near = index_near(shape, topology, was["at"])
+    if near and _same(_sub(shape, topology, near), was):
+        return near
+    m = indexed_map(shape, TopAbs_FACE if topology == "face" else TopAbs_EDGE)
+    return next((i for i in range(1, m.Extent() + 1) if _same(m.FindKey(i), was)), 0)
 
 
 def refresh_view(view: dict[str, Any], lookup) -> tuple[dict[str, Any], str | None]:
@@ -276,7 +299,7 @@ def refresh_view(view: dict[str, Any], lookup) -> tuple[dict[str, Any], str | No
     names, or a face or edge it points at, is gone; a dimension cannot be measured)."""
     import copy
 
-    from .showme_geometry import MeasureError, index_near, measure
+    from .showme_geometry import MeasureError, measure
 
     out = copy.deepcopy(view)
     for name in view_names(out):
@@ -294,8 +317,8 @@ def refresh_view(view: dict[str, Any], lookup) -> tuple[dict[str, Any], str | No
             continue
         if _same(_sub(shape, topo, index), was):
             continue
-        again = index_near(shape, topo, was["at"])
-        if not again or not _same(_sub(shape, topo, again), was):
+        again = _refind(shape, topo, was)
+        if not again:
             return view, f"the {topo} of {ref['component']} it points at is gone"
         ref["index"], ref["id"] = again, f"{ref['component']}/{topo}/{again}"
     for d in out.get("dimensions") or []:

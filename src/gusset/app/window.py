@@ -626,6 +626,9 @@ class MainWindow(QMainWindow):
             c.scratchpads.release, SCRATCH_MAIN, busy="Clearing the main agent's scratchpad…"))
         self.agent.turnOptionsChanged.connect(self._save_agent_options)
         self.agent.set_agent(self.session.backend)
+        self.agent.status.setText(f"Checking {self.session.label}…")
+        if self.session.backend != "claude":
+            self.agent.set_turn_options((), *saved_agent_options(self.session.backend))
         self.agent.agentChanged.connect(self._save_agent_cli)
         self.agent.agentOptionsShown.connect(self._check_agents)
         self.agent.chipRemoved.connect(c.remove_from_selection)

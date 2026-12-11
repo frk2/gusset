@@ -82,3 +82,17 @@ def test_picked_agent_runs_the_main_agent_and_its_tasks(qtbot, demo_project, fak
     assert w.session.session_id is None and w.agent.model_button.text().endswith("▾")
     assert not w.agent.model_button.text().startswith(label)
     assert w.task_session(tid).backend == name
+
+
+def test_the_saved_agent_is_the_main_agent_at_start(qtbot, demo_project, fake_cli, fake_codex, tmp_path, monkeypatch):
+    monkeypatch.setenv("GUSSET_SETTINGS", str(tmp_path / "settings.ini"))
+    app_settings().setValue("agent/cli", "codex")
+    app_settings().setValue("agent/codex/model", "gpt-fake-mini")
+    app_settings().setValue("agent/model", "opus")  # Claude Code's own choice stays Claude Code's
+    w = open_window(qtbot, demo_project)
+    assert w.session.backend == "codex" and w.agent.agent_name() == "codex"
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=30000)
+    assert w.agent.status.text().endswith("Codex · ChatGPT plan")
+    assert w.agent.turn_options() == ("gpt-fake-mini", "") and w.session.model == "gpt-fake-mini"
+    assert w.agent.model_button.text() == "Codex · GPT-Fake-Mini ▾"
+    assert "claude" not in w.cli_status  # Claude Code is checked only when the picker opens

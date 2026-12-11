@@ -39,6 +39,7 @@ BOM = ("test_bom_ui.py",)  # the BOM tab beside Components
 INCOMING = ("test_incoming_ui.py",)  # an agent's changes as they land, the Incoming row and its flights
 MODIFIED = ("test_modified_bought_ui.py",)  # a bought part machined to fit: tree badges, panel, Modify…, its card
 TREE_FOCUS = ("test_tree_focus_ui.py",)  # a double-click on a model tree row: fly in to it (app/flyin.py)
+TREE_THUMBS = ("test_tree_thumbs_ui.py",)  # each part's thumbnail beside its name in the model tree
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -67,8 +68,9 @@ SOURCE_AREAS = (
     (CATALOG + THREADS + TREE_DOF, ("catalog/", "data/catalog.toml", "data/catalog_index.json", "data/catalogs/")),
     (CATALOG + VENDOR, ("webguard.py",)),
     (PART_IMPORT + DFM, ("part_import.py",)),
-    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF + MODIFIED + TREE_FOCUS,
-     ("app/panels.py",)),
+    (DFM + MOCK + ASSEMBLY + MAKERS + ANNOTATIONS + VISIBILITY + PART_DRAG + TREE_DOF + MODIFIED + TREE_FOCUS
+     + TREE_THUMBS, ("app/panels.py",)),
+    (TREE_THUMBS, ("app/tree_thumbs.py", "part_thumbnails.py", "data/appearance.toml", "catalog/thumbnail.py")),
     (MODIFIED, ("modify.py", "app/modify_dialog.py", "processes/modified.py")),
     (PART_DRAG, ("app/part_drag.py",)),
     (VISIBILITY, ("app/visibility.py",)),

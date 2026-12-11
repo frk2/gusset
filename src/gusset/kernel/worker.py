@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import events
 
-QUIET_OPS = {"ping", "drop_overlay", "catalog_thumbnail", "seed", "drag_move"}  # a debug row: frequent and quick
+QUIET_OPS = {"ping", "drop_overlay", "catalog_thumbnail", "part_thumbnail", "seed", "drag_move"}  # a debug row: frequent and quick
 
 
 def _protocol_stream():
@@ -74,6 +74,10 @@ def handle(request: dict) -> dict:
         from ..catalog.thumbnail import render_entry
 
         return render_entry(request["entry"], request.get("choices"), request["out"])
+    if op == "part_thumbnail":
+        from ..part_thumbnails import render
+
+        return render(request["brep"], request["finish"], request["out"])
     if op == "drop_overlay":
         from .runner import drop_overlay
 

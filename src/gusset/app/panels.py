@@ -7,8 +7,8 @@ import sys
 import time
 from typing import Any
 
-from PySide6.QtCore import QModelIndex, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QTextDocument
+from PySide6.QtCore import QModelIndex, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap, QTextDocument
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from ..assembly.holds import hold_words
 from ..assembly.references import on_label
+from . import look
 from .scene import TAG_COLORS, tag_group
 from .showme import PILL_ROW, SHOW_ME_COLUMN, add_show_me
 from .theme import (
@@ -39,6 +40,7 @@ from .theme import (
     RELATED_TINT,
     WARN,
 )
+from .tree_thumbs import TreeThumbs
 from .turns import next_turn
 
 ERROR_COLOR = ERROR
@@ -366,9 +368,11 @@ _SECTION_GLYPHS = {
 }
 
 
+THUMB_KINDS = ("instance", "part")  # rows with a thumbnail of the part beside the name (``app/tree_thumbs.py``)
 EYE_COLUMN = 1  # the model tree's eye: shown or hidden in the viewport (``app/visibility.py``)
 EYE_WIDTH = 30
 HIDDEN_OPACITY = 0.45  # a hidden row's label
+THUMB_GAP = 6  # between a part's thumbnail and its name
 _EYE = "M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
 _EYE_OFF = _EYE + " M4 4l16 16"
 # Each section's eye: PARTS its own (``visibility.PARTS``); the others are their view-bar pills
@@ -479,6 +483,12 @@ class ModelTree(QTreeWidget):
         self.eyes: dict[str, str] = {}
         # the rows (their keys) of what relates to the selected component: light blue (``set_related``)
         self.related: set[str] = set()
+        # each part's and component's image beside its name (``app/tree_thumbs.py``): a row's key -> its image's key,
+        # and the images in, as pixmaps
+        self.thumbs = TreeThumbs(self)
+        self.thumbs.ready.connect(self._thumb_ready)
+        self.row_thumbs: dict[str, str | None] = {}
+        self.thumb_pixmaps: dict[str, QPixmap] = {}
         self.itemSelectionChanged.connect(self._on_selection)
 
     def _roots(self) -> tuple[QTreeWidgetItem, ...]:
@@ -506,6 +516,53 @@ class ModelTree(QTreeWidget):
         elif option.state & state.State_MouseOver:
             painter.fillRect(rect, QColor(ACCENT_TINT))
         super().drawRow(painter, option, index)
+        if index.parent().isValid() and index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole + 1) in THUMB_KINDS:
+            self._draw_thumb(painter, index.siblingAtColumn(0))
+
+    def _draw_thumb(self, painter: QPainter, index: QModelIndex) -> None:
+        """A part's thumbnail at the left of its name's cell, beneath its label (transparent); an empty slot until
+        its image is in (none for a row with no image to show: one that did not build)."""
+        name = index.data(Qt.ItemDataRole.UserRole)
+        if name not in self.row_thumbs:
+            return
+        cell = self.visualRect(index)
+        size = self.thumbs.size
+        box = QRectF(cell.x() + 4, cell.y() + (cell.height() - size) / 2, size, size)
+        key = self.row_thumbs[name]
+        pixmap = self.thumb_pixmaps.get(key) if key else None
+        painter.save()
+        if self.eyes.get(f"part:{name}", "").startswith("hidden"):
+            painter.setOpacity(HIDDEN_OPACITY)
+        if pixmap is not None:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawPixmap(box, pixmap, QRectF(pixmap.rect()))
+        elif key is not None and key not in self.thumbs.failed:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QColor(BORDER_SOFT))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(box.adjusted(2.5, 2.5, -2.5, -2.5), 4, 4)
+        painter.restore()
+
+    def _want_thumb(self, name: str, item: dict[str, Any], prov: dict[str, Any]) -> None:
+        """Ask for a row's thumbnail: its source's BREP (the one the viewer shows) in the finish the viewer gives it."""
+        brep = item.get("brep") if item.get("ok") else None
+        if not brep:
+            self.row_thumbs[name] = None
+            return
+        key, img = self.thumbs.request(item.get("brep_hash"), brep, look.finish(prov or item.get("provenance")))
+        self.row_thumbs[name] = key
+        if img is not None and key not in self.thumb_pixmaps:
+            self.thumb_pixmaps[key] = QPixmap.fromImage(img)
+
+    def _thumb_ready(self, key: str, img: QImage) -> None:
+        self.thumb_pixmaps[key] = QPixmap.fromImage(img)
+        if key in self.row_thumbs.values():
+            self.viewport().update()
+
+    def thumbnail_of(self, name: str) -> QPixmap | None:
+        """The image a part's or instance's row shows, once it is in."""
+        key = self.row_thumbs.get(name)
+        return self.thumb_pixmaps.get(key) if key else None
 
     def _add_row(self, parent: QTreeWidgetItem, name: str, kind: str, html_text: str,
                  tip: str) -> tuple[QTreeWidgetItem, QLabel]:
@@ -520,7 +577,7 @@ class ModelTree(QTreeWidget):
         parent.addChild(row)
         label = QLabel(html_text)
         label.setTextFormat(Qt.TextFormat.RichText)
-        label.setContentsMargins(4, 3, 4, 3)
+        label.setContentsMargins(4 + (self.thumbs.size + THUMB_GAP if kind in THUMB_KINDS else 0), 3, 4, 3)
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.setToolTip(0, tip)
         if not self._unattached:
@@ -599,6 +656,9 @@ class ModelTree(QTreeWidget):
         self.instance_fit.clear()
         self.joint_rows.clear()
         self.joint_labels.clear()
+        self.row_thumbs.clear()
+        if len(self.thumb_pixmaps) > 600:
+            self.thumb_pixmaps.clear()
         solved = asm is not None and asm.get("ok")
         self.joints_root.setHidden(not solved)
         if asm and not solved:
@@ -623,6 +683,7 @@ class ModelTree(QTreeWidget):
             tip = item.get("error") or provenance_detail(prov)
             if prov.get("modified") and not item.get("error"):
                 tip += "\n" + modified_tip(prov)
+            self._want_thumb(name, item, prov)
             row, label = self._add_row(self.parts_root, name, "part", self._row_html(item, loose=solved), tip)
             self.rows[name] = row
             self.labels[name] = label
@@ -778,6 +839,8 @@ class ModelTree(QTreeWidget):
             return
         self.eyes[key] = ("hidden" if hidden else "shown") + (" off" if off else "")
         row.setIcon(EYE_COLUMN, eye_icon(not hidden, DISABLED if off else ACCENT if hidden else MUTE))
+        if key.startswith("part:"):
+            self.viewport().update(self.visualItemRect(row))  # a hidden part's thumbnail is dimmed with its label
         row.setToolTip(EYE_COLUMN, tip)
         label = next((lb for r, lb in self._unattached if r is row), None) or self.itemWidget(row, 0)
         if isinstance(label, QLabel):
@@ -916,6 +979,7 @@ class ModelTree(QTreeWidget):
                 head += f"&nbsp;&nbsp;{badge}"
                 title += f"&nbsp;&nbsp;{badge}"
             detail = f'<span style="color:{MUTE}">{detail}</span>'
+        self._want_thumb(name, item if inst.get("ok") else {}, prov)
         self.instance_rows[name], self.instance_labels[name] = self._add_row(self.parts_root, name, "instance",
                                                                              f"{head}<br>{detail}", tip)
         if mark:  # too narrow for the mark after the name: it has the second line to itself, or, narrower still,

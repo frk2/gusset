@@ -104,6 +104,18 @@ The model tree, the BOM export and the agent all show provenance: process tag
 (SHEET / TUBE / MACHINED / TURNED / PRINTED) and maker for made parts, vendor and part number for
 bought parts, MOCK and "undecided" for mock parts.
 
+- **Part thumbnails** (`part_thumbnails.py`, `app/tree_thumbs.py`; asked for by Faraz on 2026-12-11). Each part's
+  and component's row in the model tree starts with a tiny image of it (30 px, `data/appearance.toml
+  [tree_thumbnail]`), in the finish the viewer gives it, beside its name; an outlined slot until it is in, none for a
+  part that does not build; a hidden part's is dimmed with its name. Drawn in the kernel worker (op
+  `part_thumbnail`) from the BREP the kernel already wrote for the viewer, by the catalog's rasterizer
+  (`catalog/thumbnail.py`, its look from `data/catalog.toml [thumbnail]`), and kept as a PNG in the project's
+  `shared_cache_dir` (`thumbnails/`, the 2000 most recently used): a vendor's CAD, and its picture, never leaves its
+  project. A PNG is named by the BREP's content hash, the finish and the look, so a part drawn once is read again on
+  every open, and a changed part or finish gets a new one. The tree asks for them after it is shown, on one
+  background thread, cached files first; a render waits for the kernel like any request, so opening a project is not
+  slower and a build waits for at most one render.
+
 ## Processes
 
 | | Sheet metal | Tube | Machined | Turned | 3D printed | Cast (investment) |

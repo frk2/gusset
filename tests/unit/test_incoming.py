@@ -1,5 +1,5 @@
 """The guided assembly's pure parts (app/incoming.py): which parts wait, the timeline, where a part hovers and
-where it comes in from, where the bubble goes, the words."""
+where it comes in from, how close a join is framed, the words."""
 
 import math
 
@@ -219,3 +219,31 @@ def test_the_camera_looks_at_the_joint_face_isometrically_from_the_side_the_part
 def test_sight_points_fill_the_part_a_little_in_from_its_faces():
     pts = sight_points(((0, 0, 0), (10, 20, 30)))
     assert len(pts) == 27 and (1, 2, 3) in pts and (5, 10, 15) in pts and (9, 18, 27) in pts
+
+
+def test_a_join_is_framed_as_close_as_leaves_half_the_part_in_view():
+    """Asked for by Faraz on 2026-12-11: the view centres on the joint and zooms in no closer than leaves at least
+    half the joined part in view."""
+    from gusset.app.viewer import joint_view_share, smallest_scale
+
+    # a 20 mm bolt shank straight down from its joint, 6 mm across, in a square view
+    across, upward = [-3, 3, -3, 3], [0, 0, -20, -20]
+    share_at = joint_view_share(across, upward, 1.0, 1.0)
+    assert share_at(40) == 1.0 and share_at(20) == 0.5 and share_at(0.001) < 0.01
+    scale = smallest_scale(share_at, 0.6, across, upward, 1.0, 1.0)
+    assert math.isclose(scale, 24, rel_tol=1e-3)  # half the view's height is 12 mm: 60 % of the shank
+    assert share_at(scale) >= 0.6 > share_at(0.98 * scale)
+    # a part all on one side of the joint still shows: the view only grows to see enough of it
+    far = joint_view_share([50, 60], [50, 60], 1.5, 0.84)
+    scale = smallest_scale(far, 0.6, [50, 60], [50, 60], 1.5, 0.84)
+    assert far(scale) >= 0.6 and math.isfinite(scale)
+
+
+def test_a_bubble_line_too_long_is_cut_short():
+    from gusset.app.diff_callouts import _width
+    from gusset.app.incoming import elided
+
+    assert elided("Arm bolt", 13, 500) == "Arm bolt"
+    cut = elided("closes the old axle hole in the swing arm's end", 12, 120)
+    assert cut.endswith("…") and _width(cut, 12) <= 120 and cut.startswith("closes")
+    assert elided("Arm bolt", 13, 2) == ""

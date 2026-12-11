@@ -228,6 +228,35 @@ def fit_box(camera, box, margin: float) -> None:
     camera.SetScale(scale)
 
 
+def joint_view_share(across: list[float], upward: list[float], aspect: float, keep: float):
+    """How much of a box is in a view centred on a point, at a scale: ``across`` and ``upward`` are its corners'
+    offsets from that point along the screen's right and up (world units), ``keep`` the share of the view counted."""
+    a0, a1, b0, b1 = min(across), max(across), min(upward), max(upward)
+
+    def part(lo: float, hi: float, half: float) -> float:
+        if hi - lo < 1e-9:
+            return 1.0 if -half <= lo <= half else 0.0
+        return max(0.0, min(hi, half) - max(lo, -half)) / (hi - lo)
+
+    def share(scale: float) -> float:
+        half_h = scale * keep / 2
+        return part(a0, a1, half_h * aspect) * part(b0, b1, half_h)
+
+    return share
+
+
+def smallest_scale(share_at, share: float, across: list[float], upward: list[float], aspect: float,
+                   keep: float) -> float:
+    """The smallest camera scale (the view's height, world units) at which ``share_at`` (``joint_view_share``) is at
+    least ``share``: it only grows with the scale, so halve the range."""
+    whole = max(2 * max(abs(v) for v in upward), 2 * max(abs(v) for v in across) / aspect, 1e-3) / keep
+    lo, hi = 1e-4 * whole, whole
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if share_at(mid) >= share else (mid, hi)
+    return hi
+
+
 def _ray_meets_box(ray, box) -> bool:
     """Whether a ray (start, unit direction, length) passes through ``box`` (lo, hi): the slab test."""
     p, v, reach = ray
@@ -735,7 +764,7 @@ class ViewerCore:
 
     def clear_of_bubble(self, camera, box):
         """``camera`` panned, the least it takes, so ``box`` (lo, hi: the part a turn shows) is not under the guided
-        assembly's bubble in the view's lower right (app/incoming.py): left or up, whichever keeps it in the view;
+        assembly's bubble in the view's lower left (app/incoming.py): right or up, whichever keeps it in the view;
         the camera itself when it is clear already or no bubble shows."""
         from OCP.gp import gp_Pnt, gp_Vec
         from OCP.Graphic3d import Graphic3d_Camera
@@ -759,23 +788,55 @@ class ViewerCore:
         x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
         x1, y1 = max(p[0] for p in pts), max(p[1] for p in pts)
         gap = 16 * self.scale
-        left, up = x1 - bubble["x"] + gap, y1 - bubble["y"] + gap
-        if left <= 0 or up <= 0:
+        right, up = bubble["x"] + bubble["w"] - x0 + gap, y1 - bubble["y"] + gap
+        if right <= 0 or up <= 0:
             return camera  # clear of it already
-        fits = [(d, k) for d, k in ((left, "left"), (up, "up")) if (x0 if k == "left" else y0) - d >= gap]
-        d, way = min(fits or [(left, "left"), (up, "up")])
+        fits = [(d, k) for d, k in ((right, "right"), (up, "up"))
+                if (x1 + d <= width - gap if k == "right" else y0 - d >= gap)]
+        d, way = min(fits or [(right, "right"), (up, "up")])
         # the world per pixel, along the screen's right and up
         c = cam.Center()
         up_dir = cam.Up()
-        right = cam.Direction().Crossed(up_dir)
-        one = screen((c.X() + right.X(), c.Y() + right.Y(), c.Z() + right.Z()))[0] - screen((c.X(), c.Y(), c.Z()))[0]
+        side = cam.Direction().Crossed(up_dir)
+        one = screen((c.X() + side.X(), c.Y() + side.Y(), c.Z() + side.Z()))[0] - screen((c.X(), c.Y(), c.Z()))[0]
         if abs(one) < 1e-9:
             return camera
-        along = right if way == "left" else up_dir
-        shift = gp_Vec(along.X(), along.Y(), along.Z()).Multiplied(d / abs(one) * (1 if way == "left" else -1))
+        along = side if way == "right" else up_dir
+        shift = gp_Vec(along.X(), along.Y(), along.Z()).Multiplied(-d / abs(one))
         out = Graphic3d_Camera()
-        out.Copy(camera)  # moved right (or down) by the distance: what it sees goes left (or up)
+        out.Copy(camera)  # moved left (or down) by the distance: what it sees goes right (or up)
         out.SetEyeAndCenter(out.Eye().Translated(shift), out.Center().Translated(shift))
+        return out
+
+    def centred_on(self, camera, point, box, share: float, margin: float = 0.08):
+        """``camera`` (its direction and up kept) aimed at ``point`` (a joint's origin) and as close as it can be with
+        at least ``share`` of ``box`` (lo, hi: the part once it is in; its corners on screen) in the view, but
+        ``margin`` of it on each side (asked for by Faraz on 2026-12-11: "the joint face should be in the center of
+        the viewport and zoomed in such that after the joint completes the new part should be at least 50%
+        visible")."""
+        from OCP.gp import gp_Pnt
+        from OCP.Graphic3d import Graphic3d_Camera
+
+        out = Graphic3d_Camera()
+        out.Copy(camera)
+        width, height = self.window.Size()
+        if width > 0 and height > 0:
+            out.SetAspect(width / height)
+        d, up = out.Direction(), out.Up()
+        dv, uv = (d.X(), d.Y(), d.Z()), (up.X(), up.Y(), up.Z())
+        side = (dv[1] * uv[2] - dv[2] * uv[1], dv[2] * uv[0] - dv[0] * uv[2], dv[0] * uv[1] - dv[1] * uv[0])
+        p = tuple(float(v) for v in point)
+        corners = [(x, y, z) for x in (box[0][0], box[1][0]) for y in (box[0][1], box[1][1])
+                   for z in (box[0][2], box[1][2])]
+        across = [sum((c[i] - p[i]) * side[i] for i in range(3)) for c in corners]
+        upward = [sum((c[i] - p[i]) * uv[i] for i in range(3)) for c in corners]
+        aspect = out.Aspect() or 1.0
+        keep = max(1.0 - 2 * margin, 0.2)
+        seen_at = joint_view_share(across, upward, aspect, keep)
+        scale = smallest_scale(seen_at, share, across, upward, aspect, keep)
+        distance = out.Distance()
+        out.SetEyeAndCenter(gp_Pnt(*(p[i] - dv[i] * distance for i in range(3))), gp_Pnt(*p))
+        out.SetScale(scale)
         return out
 
     def guide_frame(self, camera, trsfs: dict[str, Any]) -> None:

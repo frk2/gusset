@@ -264,15 +264,18 @@ def fade(core, names: Iterable[str], k: float) -> None:
 
 
 def plan(core, subject: Box, normal: Iterable[float], around: Iterable[Box | None] = (), skip: Iterable[str] = (),
-         points: Iterable[Iterable[float]] | None = None, face: str = "") -> FlyIn:
+         points: Iterable[Iterable[float]] | None = None, face: str = "", aim=None) -> FlyIn:
     """The fly-in onto ``subject`` (a world box): framed with ``around`` (more boxes to see: a joint's target face, a
     part just off its place) and ``ROOM`` of the subject's size, but not past the whole model, iso to the face with ``normal``; what is in its way
-    (the lines of sight from ``points``, by default through the subject) but ``skip``."""
+    (the lines of sight from ``points``, by default through the subject) but ``skip``. ``aim`` (camera -> camera)
+    frames it otherwise from that direction: a join centres its joint (``ViewerCore.centred_on``)."""
     eye_now, up_now = eye_of(core)
     seen = union(subject, *around)
     # room around it, never past the whole model (a part that is most of it is framed as the model is, not smaller)
     near = union(within(grown(seen, ROOM * size_of(subject)), core.box_of()), seen)
     camera = core.camera_for(near, margin=MARGIN, eye=iso_view(normal, eye_now, up_now))
+    if aim is not None:
+        camera = aim(camera)
     sights = list(points) if points is not None else sight_points(subject)
     n = _unit(normal) or WORLD_UP
     return FlyIn(camera, in_the_way(core, camera, sights, skip), n, face)

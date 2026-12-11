@@ -8,13 +8,15 @@ places it, the camera flies in to the joint's target (a face lit, a ring where i
 where it hovered to just off its place, slides slowly into it and pulses, and the view zooms out to the whole assembly
 before the next part's turn. A mock locked down to a bought part (asked for by Faraz on 2026-12-10, "replace the
 McMaster part") is such a join: the bought part flies into the mock's place. While a part joins (asked for by Faraz on
-2026-12-10), the camera looks at the face it joins isometrically, from the side it comes from (``iso_view``), and the
-parts in its way, there or just off its place, turn see-through until it is in. The way it comes in is the agent's to
+2026-12-10), the camera looks at the face it joins isometrically, from the side it comes from (``iso_view``), centred
+on the joint and as close as leaves at least ``JOIN_SEEN`` of the part in view once it is in (asked for on 2026-12-11),
+and the parts in its way, there or just off its place, turn see-through until it is in. The way it comes in is the agent's to
 say (a joint tool's ``comes_from``, kept with the task: asked for by Faraz on 2026-12-10, "ask the agent to understand
 the part and give you this direction instead of codifying it"); without one, along the joint's axis from the side away
 from the assembly. A part the agent re-arranges (a new or changed joint, a constraint or a position puts it somewhere
 new) takes the same turn from where it was, with what hangs on it (``rearranged``). The bubble names the part with its
-sizes and says who makes or sells it (``details_of``, ``made_by``), still in the view's lower right. A part the agent
+sizes and says who makes or sells it (``details_of``, ``made_by``), still in the view's lower left, as tall as the
+busy gears. A part the agent
 adds while another plays waits for its turn, not shown. Every rebuild pulses what it changed, and a line in the viewport's top-left corner
 says what the agent did.
 
@@ -45,6 +47,7 @@ WHY_MOVED = "from where it was"
 WHY_AXIS = "along the joint's axis, from the side away from the assembly"
 ARRIVE_MS = 1200  # a new part dropping in beside the assembly, the camera taking it in
 # a part joining: the camera zooms in where it goes, it hovers just off its place, slides in, lands, the view zooms out
+JOIN_SEEN = 0.6  # the least share of a joined part in view once it is in, centred on its joint (asked: at least half)
 JOIN_PHASES = (("zoom", 1400), ("hold", 800), ("join", 2400), ("landed", 800), ("out", 1400))
 STILL_MS = 3000  # reduced motion: how long a joined part's bubble stays
 PULSE_MS = 700  # a changed part's accent outline
@@ -53,9 +56,12 @@ BOB_MS = 1800  # its period
 BOB_FOR_MS = 15000  # it bobs this long, then rests
 TICKER_MS = 6000  # how long a ticker line stays
 TICKER_LINES = 3
-BUBBLE_PX = 200  # the bubble's text wraps at this width (logical pixels)
-BUBBLE_MIN_PX = 300  # the bubble is at least this wide, so it keeps its place and size through a turn
-BUBBLE_RIGHT_PX, BUBBLE_BOTTOM_PX = 14, 78  # its lower-right corner, in from the view's: clear of the busy gears
+# the bubble: a strip in the view's lower left as tall as the busy gears in its lower right, and level with them
+# (asked for by Faraz on 2026-12-11: "move the bubble to the bottom left - reduce its height to match the gears so the
+# viewport is not cut off"); one width through a turn, so it never changes size; its lines cut short with "…"
+BUBBLE_W_PX = 440  # logical pixels
+BUBBLE_LEFT_PX = 14  # in from the view's left edge
+BUBBLE_CLEAR_PX = 340  # kept free at the right for the gears and their caption (a narrow view's bubble is narrower)
 
 
 # ------------------------------------------------------------------------------------------------ the agent's words
@@ -518,9 +524,34 @@ def hover_move(rest: Box | None, part: Box, right: tuple[float, float, float]) -
 
 
 # ------------------------------------------------------------------------------------------------ drawing
+def elided(text: str, size: int, available: float) -> str:
+    """``text`` as much of it as fits ``available`` pixels at ``size``, cut short with "…"; "" when not even that."""
+    from .diff_callouts import _width
+
+    if _width(text, size) <= available:
+        return text
+    words = text
+    while words and _width(words.rstrip(" ·,") + "…", size) > available:
+        words = words[:-1]
+    return words.rstrip(" ·,") + "…" if words.strip(" ·,") else ""
+
+
+def _run(runs: list, text: str, x: float, right: float, y: float, size: int, ink: str, bold: bool) -> float:
+    """One run of a bubble's line from ``x``, cut short to end before ``right``; where it ends."""
+    from .diff_callouts import _width
+
+    wider = 1.07 if bold else 1.0  # measured in the regular face: the bold one runs about this much wider
+    s = elided(text, size, (right - x) / wider) if text else ""
+    if not s:
+        return x
+    runs.append((s, x, y, size, ink, bold))
+    return x + _width(s, size) * wider
+
+
 class GuideOverlay:
-    """The part's bubble (its step, title with sizes, use, maker and where it goes) at the view's lower right, still
-    while the part moves (decided with Faraz on 2026-12-10: a bubble that follows the part bounces around), and the
+    """The part's bubble (its step, title with sizes, use, maker and where it goes) in the view's lower left, as tall
+    as the busy gears, still while the part moves (decided with Faraz on 2026-12-10: a bubble that follows the part
+    bounces around; 2026-12-11: at the lower left, the gears' height, so it hides little of the view), and the
     ticker (the agent's last changes in the top-left corner): one non-pickable 2D structure in OCCT's TopOSD layer, so
     screenshots and the agent's renders of the live view show them too."""
 
@@ -569,28 +600,35 @@ class GuideOverlay:
         return self.structure
 
     def layout(self, camera, width: int, height: int, scale: float) -> dict[str, Any] | None:
-        """The bubble on screen: its box, lines and sizes, its lower-right corner fixed above the busy gears in the
-        view's; None when no part is drawn for it. ``camera`` is not needed any more: the bubble does not follow the
-        part."""
-        from .diff_callouts import _width, wrap_caption
+        """The bubble on screen: its box in the view's lower left, as tall as the busy gears and level with them, and
+        its two lines (``runs``: text, x, y, size, ink, bold); None when no part is drawn for it. Line one: the step,
+        the title with its sizes and who makes or sells it; line two: where it goes, then what it does. ``camera`` is
+        not needed: the bubble does not follow the part."""
+        from .busy_gear import band
 
         b = self.bubble
         if not b or not b.get("corners"):
             return None
-        title_size, use_size, to_size = max(12, round(14 * scale)), max(11, round(12.5 * scale)), max(11, round(12 * scale))
-        pad, chip = 11 * scale, 10 * scale
-        uses = wrap_caption(b.get("use") or "", use_size, BUBBLE_PX * scale)[:3] if b.get("use") else ()
-        by = b.get("by") or ""  # who makes or sells it
-        to = b.get("to") or ""
-        w = max([_width(b["title"], title_size) + 2 * chip + 8 * scale] + [_width(u, use_size) for u in uses]
-                + [_width(by, use_size), _width(to, to_size)] + [BUBBLE_MIN_PX * scale - 2 * pad]) + 2 * pad
-        h = (2 * pad + max(title_size, 2 * chip) + len(uses) * (use_size + 5 * scale)
-             + (use_size + 5 * scale if by else 0) + (to_size + 9 * scale if to else 0))
-        w = min(w, max(width - 2 * BUBBLE_RIGHT_PX * scale, 0))
-        x = max(BUBBLE_RIGHT_PX * scale, width - BUBBLE_RIGHT_PX * scale - w)
-        y = max(BUBBLE_RIGHT_PX * scale, height - BUBBLE_BOTTOM_PX * scale - h)
-        return {"x": x, "y": y, "w": w, "h": h, "uses": uses, "by": by, "to": to,
-                "sizes": (title_size, use_size, to_size), "pad": pad, "chip": chip}
+        low, high = band()
+        h = (high - low) * scale
+        w = min(BUBBLE_W_PX * scale, max(width - (BUBBLE_LEFT_PX + BUBBLE_CLEAR_PX) * scale, 160 * scale))
+        x, y = BUBBLE_LEFT_PX * scale, height - high * scale
+        big, small = max(11, round(13 * scale)), max(10, round(11.5 * scale))
+        gap = 3 * scale
+        top = y + (h - big - small - gap) / 2
+        row1, row2 = top + big / 2, top + big + gap + small / 2
+        pad = 9 * scale
+        chip = big / 2 + 2 * scale  # the step's dot, beside the title
+        runs: list[tuple[str, float, float, int, str, bool]] = []
+        left, right = x + pad + 2 * chip + 6 * scale, x + w - pad
+        at = _run(runs, b["title"], left, right, row1, big, "text", True)
+        if b.get("by"):  # who makes or sells it
+            _run(runs, f"·  {b['by']}", at + 6 * scale, right, row1, small, "mute", False)
+        at = _run(runs, b.get("to") or "", left, right, row2, small, "accent", True)
+        if b.get("use"):
+            _run(runs, f"·  {b['use']}", at + 6 * scale, right, row2, small, "mute", False)
+        return {"x": x, "y": y, "w": w, "h": h, "runs": runs, "chip": (x + pad + chip, row1, chip),
+                "by": b.get("by") or "", "to": b.get("to") or ""}
 
     def update(self, camera, width: int, height: int, scale: float, hide_bubble: bool = False) -> None:
         box = None if hide_bubble else self.layout(camera, width, height, scale)
@@ -637,7 +675,7 @@ class GuideOverlay:
         rect = QRectF(box["x"], box["y"], box["w"], box["h"]) if box else None
         accent = CURRENT.ok if box and self.bubble.get("done") else CURRENT.accent
         # no leader to the part (asked for by Faraz on 2026-12-10: "the arrow ... overlaps with the part - lose the
-        # arrow"); the card stays in the view's lower right
+        # arrow"); the card stays in the view's lower left
         border = _fill(structure, accent if rect is not None else CURRENT.border)
         if rect is not None:
             _box(border, rect, 7 * scale)
@@ -651,23 +689,13 @@ class GuideOverlay:
             _box(body, r.adjusted(scale, scale, -scale, -scale), r.height() / 2 - scale)
         dots: dict[str, list[tuple[QPointF, float]]] = {}
         if rect is not None:
-            title_size, use_size, to_size = box["sizes"]
-            pad, chip = box["pad"], box["chip"]
-            row = rect.top() + pad + max(title_size, 2 * chip) / 2
-            centre_ = QPointF(rect.left() + pad + chip, row)
-            dots.setdefault(accent, []).append((centre_, chip))
+            cx, cy, chip = box["chip"]
+            dots.setdefault(accent, []).append((QPointF(cx, cy), chip))
             mark = "✓" if self.bubble.get("done") else str(self.bubble.get("step") or "")
-            text(mark, centre_.x(), centre_.y(), max(10, round(11.5 * scale)), CURRENT.on_accent, True, True)
-            text(self.bubble["title"], rect.left() + pad + 2 * chip + 8 * scale, row, title_size, CURRENT.text, True)
-            y = row + max(title_size, 2 * chip) / 2 + 5 * scale
-            for line in box["uses"]:
-                text(line, rect.left() + pad, y + use_size / 2, use_size, CURRENT.mute)
-                y += use_size + 5 * scale
-            if box["by"]:
-                text(box["by"], rect.left() + pad, y + use_size / 2, use_size, CURRENT.text)
-                y += use_size + 5 * scale
-            if box["to"]:
-                text(box["to"], rect.left() + pad, y + 4 * scale + to_size / 2, to_size, accent, True)
+            text(mark, cx, cy, max(10, round(11 * scale)), CURRENT.on_accent, True, True)
+            inks = {"text": CURRENT.text, "mute": CURRENT.mute, "accent": accent}
+            for s, x, y, size, ink, bold in box["runs"]:
+                text(s, x, y, size, inks[ink], bold)
         newest = len(ticks) - 1
         for i, (r, line) in enumerate(ticks):
             dots.setdefault(CURRENT.accent if i == newest else CURRENT.mute, []).append(
@@ -1152,11 +1180,15 @@ class LiveChanges:
         points = flyin.sight_points(own) + flyin.sight_points(shifted(own, move))
         if target.get("origin") is not None:
             points.append(tuple(float(x) for x in target["origin"]))
+        # centred on the joint, as close as leaves JOIN_SEEN of the part in view once it is in (asked for by Faraz
+        # on 2026-12-11); the joint's origin, else its target, else the part's own middle
+        at = target.get("origin")
+        at = at if at is not None else centre(mark) if mark is not None else centre(own)
+        step["aim"] = tuple(float(v) for v in at)  # where the camera centres (a probe reads it)
         fly = flyin.plan(core, own, move, around=[shifted(own, move), mark], skip=set(self._names()) | {name},
-                         points=points, face="joint")
+                         points=points, face="joint", aim=lambda cam: core.centred_on(cam, at, own, JOIN_SEEN))
         core.set_bubble(self._bubble(name, to_words, False, off, step["box"]), redraw=False)
-        # the bubble stays in the view's lower right: the part's way in is not under it
-        cam_in, fade = core.clear_of_bubble(fly.camera, union(own, shifted(own, move))), fly.in_the_way
+        cam_in, fade = fly.camera, fly.in_the_way
         if start is None:
             core.reveal(name, off)
         else:
@@ -1169,6 +1201,9 @@ class LiveChanges:
             phase, t = phase_at(ms, JOIN_PHASES)
             step["phase"] = phase  # the phase of the frame on screen (a probe reads it)
             cam = None
+            if phase not in ("zoom", "out") and "in" not in entered:
+                entered.add("in")  # the zoom's last frame may have come short of its end (a busy machine): there now
+                cam = self._camera(step, cam0, cam_in, 1.0)
             if phase == "zoom":
                 now = pose.between(start, off, smooth(t)) if start is not None else off
                 cam = self._camera(step, cam0, cam_in, t)

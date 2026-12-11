@@ -39,14 +39,29 @@ def _on_screen(core, box) -> tuple[float, float, float, float]:
     return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
 
 
-def _clear_of_bubble(samples) -> None:
-    """While the camera is in (the part waiting just off its place and sliding in), the part is never under its
-    bubble."""
-    still = [s for s in samples if s[4] in ("hold", "join")]
+def _point_on_screen(core, p) -> tuple[float, float]:
+    from OCP.gp import gp_Pnt
+
+    q = core.view.Camera().Project(gp_Pnt(*p))
+    width, height = core.window.Size()
+    return (q.X() + 1) * width / 2, (1 - q.Y()) * height / 2
+
+
+def _centred_and_seen(core, samples) -> None:
+    """Asked for by Faraz on 2026-12-11: while the camera is in (the part waiting just off its place, sliding in and
+    landing) the joint is in the middle of the view, and once the part is in at least half of it is in view."""
+    width, height = core.window.Size()
+    still = [s for s in samples if s[4] in ("hold", "join", "landed")]
     assert still, [s[4] for s in samples]
     for s in still:
-        (_x0, _y0, x1, y1), (bx, by, _bw, _bh) = s[5], s[3]
-        assert x1 <= bx or y1 <= by, (s[4], s[5], s[3])
+        x, y = s[6]
+        assert abs(x - width / 2) <= 2 and abs(y - height / 2) <= 2, (s[4], s[6], width, height)
+    landed = [s for s in samples if s[4] == "landed"]
+    assert landed, [s[4] for s in samples]
+    for s in landed:
+        x0, y0, x1, y1 = s[5]
+        inside = max(0.0, min(x1, width) - max(x0, 0.0)) * max(0.0, min(y1, height) - max(y0, 0.0))
+        assert inside >= 0.5 * (x1 - x0) * (y1 - y0), (s[5], width, height)
 
 
 def _call(qtbot, w, tool: str, **args):
@@ -369,7 +384,8 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
                 phase = step.get("phase")  # the drawn frame's, not the clock's: a busy machine draws late
                 seen.append((dict(step), (at.X(), at.Y(), at.Z()), dict(core.guide_overlay.bubble or {}),
                              box and tuple(round(box[k]) for k in ("x", "y", "w", "h")), phase,
-                             _on_screen(core, core.box_of([name], at={name: core.drawn_at[name]}))))
+                             _on_screen(core, core.box_of([name], at={name: core.drawn_at[name]})),
+                             _point_on_screen(core, step["aim"]) if step.get("aim") else None))
 
         film.timer.timeout.connect(sample)
 
@@ -394,13 +410,18 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
     assert min(math.dist(s[1], end_at) for s in axle) < 5
     assert any(s[2].get("to", "").startswith("→ moves onto Swingarm") for s in axle), axle[0][2]
     assert any(s[2].get("done") and s[2]["to"].startswith("✓ Moved onto") for s in axle)
-    _clear_of_bubble(axle)
-    # its bubble stayed still in the view's lower right, above the busy gears, while the axle flew across the view
+    _centred_and_seen(core, axle)
+    # its bubble stayed still in the view's lower left, as tall as the busy gears and level with them, while the axle
+    # flew across the view (asked for by Faraz on 2026-12-11)
+    from gusset.app.busy_gear import band
+
     boxes = {s[3] for s in axle if s[3]}
     assert len(boxes) == 1, boxes
     (bx, by, bw, bh), = boxes
     vw, vh = core.window.Size()
-    assert abs(bx + bw - (vw - 14 * core.scale)) <= 1 and abs(by + bh - (vh - 78 * core.scale)) <= 1, (boxes, vw, vh)
+    low, high = band()
+    assert abs(bx - 14 * core.scale) <= 1 and abs(by - (vh - high * core.scale)) <= 1, (boxes, vw, vh)
+    assert abs(bh - (high - low) * core.scale) <= 1 and bx + bw < vw - 300 * core.scale, (boxes, vw, vh)
     end = core.items["axle"].trsf()
     assert _key(end) != was and _key(core.ais["axle"].LocalTransformation()) == _key(end)
     assert not core.drawn_at
@@ -437,7 +458,7 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
     assert sum(heads[i] * head[i] for i in range(3)) > 0.99  # the agent's way: the bolt's head side
     # just off its place and sliding in, it is on its head's side and moves toward its tip: shank first
     along = [sum((p[i] - final[i]) * head[i] for i in range(3)) for _st, p, *_ in held]
-    _clear_of_bubble(bolt)
+    _centred_and_seen(core, bolt)
     assert max(along) > 20, along[::5]
     assert all(a > -0.5 for a in along), along  # never on its tip's side: never driven head first
     # Gusset's own rule (along the joint's axis, the side away from the rest) came from its tip's side: head first

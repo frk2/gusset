@@ -12,28 +12,26 @@ from gusset.app.viewer import OCCViewerWidget
 pytestmark = pytest.mark.gl
 
 
-@pytest.fixture(autouse=True)
-def _cursor_back():
-    """The real cursor goes back where it was if a test moved it (``_hover_to``)."""
-    from PySide6.QtGui import QCursor
-
-    was = QCursor.pos()
-    yield
-    if QCursor.pos() != was:
-        QCursor.setPos(was)
-
-
 def _hover_to(qtbot, viewer, core, pt) -> None:
-    """Move the pointer to ``pt`` until OCCT detects what is there. Windows drops a synthetic move to the native
-    viewport now and then: the real cursor goes there instead, as a hand would move it."""
-    from PySide6.QtGui import QCursor
+    """Move the pointer to ``pt`` until OCCT detects what is there. Qt drops a synthetic move to where it thinks the
+    cursor already is (a case before hovered the same point in a window at the same place): one pixel off and back.
+    In Windows' test VM a synthetic move, or the real cursor's, often never reaches the native viewport at all; then
+    the viewport gets the move as Qt hands one over, so its own ``mouseMoveEvent`` hovers there."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
 
-    qtbot.mouseMove(viewer, pt)
+    for p in (pt + QPoint(1, 0), pt):
+        qtbot.mouseMove(viewer, p)
     try:
-        qtbot.waitUntil(lambda: core.context.HasDetected(), timeout=2500)
+        qtbot.waitUntil(lambda: core.context.HasDetected(), timeout=1000)
+        return
     except Exception:  # noqa: BLE001 - pytest-qt's TimeoutError
-        QCursor.setPos(viewer.mapToGlobal(pt))
-        qtbot.waitUntil(lambda: core.context.HasDetected())
+        pass
+    QApplication.sendEvent(viewer, QMouseEvent(QEvent.Type.MouseMove, QPointF(pt), QPointF(viewer.mapToGlobal(pt)),
+                                               Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                                               Qt.KeyboardModifier.NoModifier))
+    qtbot.waitUntil(lambda: core.context.HasDetected(), timeout=2500)
 
 
 def _two_boxes(qtbot):

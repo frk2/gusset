@@ -18,7 +18,8 @@ from .model import JOIN_KINDS
 
 JOIN_HINT = ("fastened(screws...) (screws placed with fasten, into a nut or a tapped hole), clamped(parts...) "
              "(the part or parts that clamp), welded(edge(...)) (the edge the weld runs along) or pressed() "
-             "(a press-in part such as a bearing)")
+             "(a press-in part such as a bearing; pressed(fit=\"H7/s7\") names the ISO fit, else the part's catalog "
+             "data gives it: its overlap is then a press fit, not an interference)")
 
 
 @functools.cache
@@ -65,6 +66,15 @@ def category(provenance: dict[str, Any] | None) -> str | None:
     return max(found)[2] if found else None
 
 
+def mock_category(provenance: dict[str, Any] | None) -> str | None:
+    """The catalog category a mock that becomes a bought part names (its description read as a bought part's:
+    "flanged sleeve bearing" is a bushing), or None for any other mock."""
+    prov = provenance or {}
+    if prov.get("kind") != "mock" or prov.get("becomes") not in ("bought", "either"):
+        return None
+    return category({"kind": "bought", "description": prov.get("description")})
+
+
 def is_mock(provenance: dict[str, Any] | None) -> bool:
     return (provenance or {}).get("kind") == "mock"
 
@@ -78,7 +88,9 @@ def is_nut(provenance: dict[str, Any] | None) -> bool:
 
 
 def is_press_in(provenance: dict[str, Any] | None) -> bool:
-    return category(provenance) in data()["pressed"]["categories"]
+    """A press-in part: a bought one of a press-in category, or a mock that will be one."""
+    press = data()["pressed"]["categories"]
+    return category(provenance) in press or mock_category(provenance) in press
 
 
 def is_self_clamping(provenance: dict[str, Any] | None) -> bool:
@@ -135,6 +147,17 @@ def normalize(join: Any) -> dict[str, Any] | None:
                 raise ValueError(f"a weld's process is one of {', '.join(known)} (or leave it out: the materials "
                                  f"choose), got {process!r}")
             out["process"] = process
+    elif kind == "pressed" and join.get("fit") is not None:
+        from ..fits import FitError, parse_fit
+
+        fit = join["fit"]
+        if not isinstance(fit, str):
+            raise ValueError("a pressed join's fit is text such as \"H7/s7\"")
+        try:
+            parse_fit(fit)
+        except FitError as e:
+            raise ValueError(str(e)) from e
+        out["fit"] = fit.strip()
     return out
 
 

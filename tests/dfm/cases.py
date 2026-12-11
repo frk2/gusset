@@ -66,6 +66,15 @@ CASES: dict[str, tuple[tuple, tuple]] = {
                          ("machined", M.replace('"6061-T6"', '"303 stainless"'), "m.stock()")),
     "maker.size": (("machined", M, "m.stock()"),
                    ("machined", M.replace("(60, 40, 20)", "(1200, 40, 20)"), "m.stock()")),
+    "second_op.maker": (("machined", M, 'm.stock()\ntop = m.setup("top", "+Z")\ntop.ream(10, "H7", through=True)'),
+                        ("machined", M, 'm.stock()\ntop = m.setup("top", "+Z")\n'
+                                        'top.ream(10, "H7", through=True, by="oshcut")')),
+    # a tube's ID as drawn (22.098 +0/-0.127) can be bored to 22.2 H7, but a reamer needs 0.2-0.3 mm of stock
+    "second_op.stock": (("tube", TB, 'tb.straight(80)\ntb.bore(22.2, "H7", end="end", depth=15)'),
+                        ("tube", TB, 'tb.straight(80)\ntb.ream(22.2, "H7", end="end", depth=15)')),
+    # Homegrown's lathe holds ±0.025: H11 at Ø6 (75 µm) but not H7 (12 µm)
+    "tolerance.maker": (("turned", T, 't.steps([(10, 30)])\nt.bore(6, depth=10, end="end", tol="H11")'),
+                        ("turned", T, 't.steps([(10, 30)])\nt.bore(6, depth=10, end="end", tol="H7")')),
     "sheet.bend_angle": (("sheet", S2, SHEET_L, "rmfg"),
                          ("sheet", S2, SHEET_L.replace("length=30)", "length=30, angle=125)"), "rmfg")),
     "sheet.bend_length": (("sheet", CRS, BEND_LONG.format(w=1200), "rmfg"),

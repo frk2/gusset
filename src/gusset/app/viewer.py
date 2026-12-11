@@ -97,7 +97,6 @@ DIFF_MODES = ("overlay", "side", "before", "after")
 DIFF_CONTEXT = (0.20, 0.20, 0.20)  # a dark grey: what it is in front of shows through it
 CONTEXT_FINISH = {"color": DIFF_CONTEXT, "metallic": 0.0, "roughness": 0.9}  # the parts around a diff
 SHOW_ME_FADE = 0.86  # how see-through Show me leaves the parts it is not about  # the rest of the assembly around a part diff
-FOCUS_AROUND = 0.5  # one change of a diff shown alone: how see-through the parts around it are (never hidden)
 DIFF_GAP = 0.25  # side by side: the gap between before and after, as a share of the part's width
 GLYPH_COLORS = {
     "rigid": (0.42, 0.41, 0.38),
@@ -205,6 +204,45 @@ def blend_cameras(start, end, t: float, out) -> None:
 def _glyph_joints(joints: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The solved joints whose axes and frames are drawn as glyphs."""
     return [j for j in joints if j.get("frame_a") and j.get("status") in ("ok", "loop_ok", "loop")]
+
+
+def fit_box(camera, box, margin: float) -> None:
+    """Aim ``camera`` (its direction and up kept) at the centre of ``box`` (lo, hi) and scale it so the box's corners
+    fill the view but ``margin`` of it on each side. Only for a closer view: it never zooms out."""
+    from OCP.gp import gp_Pnt
+
+    d, up = camera.Direction(), camera.Up()
+    dv, uv = (d.X(), d.Y(), d.Z()), (up.X(), up.Y(), up.Z())
+    side = (dv[1] * uv[2] - dv[2] * uv[1], dv[2] * uv[0] - dv[0] * uv[2], dv[0] * uv[1] - dv[1] * uv[0])
+    corners = [(x, y, z) for x in (box[0][0], box[1][0]) for y in (box[0][1], box[1][1]) for z in (box[0][2], box[1][2])]
+    across = [sum(c[i] * side[i] for i in range(3)) for c in corners]
+    upward = [sum(c[i] * uv[i] for i in range(3)) for c in corners]
+    width, height = max(across) - min(across), max(upward) - min(upward)
+    aspect = camera.Aspect() or 1.0
+    scale = max(height, width / aspect, 1e-3) / max(1.0 - 2 * margin, 0.2)
+    if scale >= camera.Scale():
+        return
+    mid = tuple((a + b) / 2 for a, b in zip(box[0], box[1], strict=True))
+    distance = camera.Distance()
+    camera.SetEyeAndCenter(gp_Pnt(*(mid[i] - dv[i] * distance for i in range(3))), gp_Pnt(*mid))
+    camera.SetScale(scale)
+
+
+def _ray_meets_box(ray, box) -> bool:
+    """Whether a ray (start, unit direction, length) passes through ``box`` (lo, hi): the slab test."""
+    p, v, reach = ray
+    near, far = 0.0, reach
+    for i in range(3):
+        lo, hi = box[0][i], box[1][i]
+        if abs(v[i]) < 1e-12:
+            if p[i] < lo or p[i] > hi:
+                return False
+            continue
+        a, b = (lo - p[i]) / v[i], (hi - p[i]) / v[i]
+        near, far = max(near, min(a, b)), min(far, max(a, b))
+        if near > far:
+            return False
+    return True
 
 
 def _hex_color(value: str) -> Quantity_Color:
@@ -397,6 +435,10 @@ class ViewerCore:
         self.placed_trsf: dict[str, Any] = {}
         self.guide_overlay = GuideOverlay(self.viewer.StructureManager())
         self.pulses: list[tuple[str, AIS_Shape]] = []
+        self.target_marks: list[AIS_Shape] = []  # where a joining part goes (app/incoming.py)
+        self.guide_faded: dict[str, float] = {}  # the bodies in a fly-in's way, see-through (app/flyin.py)
+        self._diff_base: dict[str, float] = {}  # in a diff, how see-through it drew them before
+        self._diff_way: str | None = None  # in a diff, the change shown alone whose way they are in
         from .markup import MarkupOverlay
 
         self.markup = MarkupOverlay(self.viewer.StructureManager(), scale)  # Mark up's pen lines
@@ -409,6 +451,7 @@ class ViewerCore:
         self.diff_changes: list = []  # (shape, placement) of the added and removed material drawn (fit_change)
         self.diff_items: list[dict[str, Any]] = []  # the shown diff's changes (taskdiff.change_items), with bubbles
         self.diff_focus_box = None  # the change shown alone (``focus``): what fit_diff frames
+        self.diff_focus_about: list[str] = []  # and the instances and builds it is about
         self._diff_placed: list = []  # where each diff body's pins are
         self._diff_swapped: dict[str, tuple[Any, Any]] = {}  # instance -> the scene's own (item, presentation)
         self.diff_owner: dict[int, str] = {}  # id(a diff presentation) -> the instance or part it shows (Show me)
@@ -530,6 +573,8 @@ class ViewerCore:
         self._draw_glyphs()
         self._draw_cosmetics()
         self._hide_waiting()
+        if self.guide_faded:  # a build landed while a part joins: what is in its way stays see-through
+            self.set_see_through(self.guide_faded, redraw=False)
         self.annotations.items = dict(self.items)
         self._draw_annotations()
         self.snapper.clear()  # picks were on the shapes shown before
@@ -664,12 +709,17 @@ class ViewerCore:
         lo, hi = box.CornerMin(), box.CornerMax()
         return (lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())
 
-    def camera_for(self, box=None, margin: float = 0.3):
-        """The camera that fits ``box`` (lo, hi), or everything shown when None, from the way the view looks now;
-        the view keeps its camera."""
+    def camera_for(self, box=None, margin: float = 0.3, eye=None):
+        """The camera that fits ``box`` (lo, hi), or everything shown when None, from the way the view looks now or,
+        with ``eye`` (a direction from the target toward the eye, and the up direction), from there; the view keeps
+        its camera."""
         from OCP.Bnd import Bnd_Box
 
         save = self.camera()
+        if eye is not None:
+            direction, up = eye
+            self.view.SetProj(*direction)
+            self.view.SetUp(*up)
         if box is None:
             with self._ground_aside():
                 self.view.FitAll(0.08, False)
@@ -677,6 +727,7 @@ class ViewerCore:
             b = Bnd_Box()
             b.Update(*box[0], *box[1])
             self.view.FitAll(b, margin, False)
+            fit_box(self.view.Camera(), box, margin)  # OCCT's fit stops well short of a small box in a big scene
         self.view.ZFitAll()
         out = self.camera()
         self.view.Camera().Copy(save)
@@ -763,6 +814,216 @@ class ViewerCore:
         if redraw:
             self.redraw()
 
+    def _target_shape(self, ref: dict[str, Any] | None):
+        """A joint target's face or edge (``ref``: a joint side, "plate/face/12") and its body's placement, or None
+        (a frame, a datum, a reference)."""
+        ref = ref or {}
+        if ref.get("kind") not in ("face", "edge"):
+            return None
+        item = self.items.get(str(ref.get("instance") or ""))
+        try:
+            index = int(str(ref.get("id") or "").rsplit("/", 1)[-1])
+        except ValueError:
+            return None
+        if item is None or item.flat:
+            return None
+        m = indexed_map(item.shape, TopAbs_FACE if ref["kind"] == "face" else TopAbs_EDGE)
+        if not 1 <= index <= m.Extent():
+            return None
+        return m.FindKey(index), self.placed(item.name)
+
+    def target_box(self, ref: dict[str, Any] | None, origin: list[float] | None, size: float):
+        """The world box of where a part joins (app/incoming.py): the joint's origin (where its frame lands), and its
+        target face or edge when the part lands on it and it is not much bigger than the part (a plate's whole top, or
+        a face an offset holds it away from, would undo the zoom); None when neither is known."""
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.TopLoc import TopLoc_Location
+
+        box = Bnd_Box()
+        found = self._target_shape(ref)
+        if found is not None:
+            shape, trsf = found
+            face = Bnd_Box()
+            BRepBndLib.Add_s(shape.Moved(TopLoc_Location(trsf)), face)
+            if not face.IsVoid() and math.sqrt(face.SquareExtent()) <= 3 * size:
+                lo, hi = face.CornerMin(), face.CornerMax()
+                gap = math.dist(origin, [min(max(o, a), b) for o, a, b in zip(origin, (lo.X(), lo.Y(), lo.Z()),
+                                                                              (hi.X(), hi.Y(), hi.Z()), strict=True)]
+                                ) if origin is not None else 0.0
+                if gap <= 0.5 * size:  # the face it lands on or in, not one an offset holds it away from
+                    box.Add(face)
+        if origin is not None:  # where its frame lands (the ring there is about the part's own width)
+            box.Update(*origin, *origin)
+        if box.IsVoid():
+            return None
+        lo, hi = box.CornerMin(), box.CornerMax()
+        return (lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())
+
+    def show_target(self, ref: dict[str, Any] | None, origin: list[float] | None, axis: list[float] | None,
+                    own, final) -> None:
+        """Mark where a joining part goes (app/incoming.py): its target face or edge in the accent colour, and a ring
+        at the joint's origin across its axis, the part's width. ``own``: the part's world box at ``final``."""
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+        from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
+
+        self.clear_target(redraw=False)
+        accent = _hex_color(ACCENT)
+        found = self._target_shape(ref)
+        if found is not None:
+            shape, trsf = found
+            ais = AIS_Shape(shape)
+            ais.SetLocalTransformation(trsf)
+            ais.SetColor(accent)
+            if ref.get("kind") == "edge":
+                ais.SetWidth(4.0)
+                mode = AIS_DisplayMode.AIS_WireFrame.value
+            else:
+                material = Graphic3d_MaterialAspect(Graphic3d_NameOfMaterial.Graphic3d_NameOfMaterial_Plastified)
+                material.SetColor(accent)
+                ais.SetMaterial(material)
+                ais.SetTransparency(0.35)
+                ais.Attributes().SetFaceBoundaryDraw(True)
+                ais.Attributes().SetFaceBoundaryAspect(Prs3d_LineAspect(accent, Aspect_TOL_SOLID, 2.5))
+                mode = AIS_DisplayMode.AIS_Shaded.value
+            ais.SetZLayer(Graphic3d_ZLayerId_Top)
+            self.context.Display(ais, mode, -1, False)
+            self.context.Deactivate(ais)
+            self.target_marks.append(ais)
+        n = [float(x) for x in axis] if axis is not None else None
+        if origin is not None and n is not None and math.hypot(*n) > 1e-9 and own is not None:
+            # the ring: the part's width across the axis (its box seen along the axis), a little wider
+            span = [own[1][i] - own[0][i] for i in range(3)]
+            length = math.hypot(*n)
+            u = [x / length for x in n]
+            along = sum(s * c for s, c in zip(span, u, strict=True))  # the box's diagonal across the axis
+            across = math.sqrt(max(sum(s * s for s in span) - along * along, 0.0))
+            radius = max(0.6 * across / math.sqrt(2), 1.0)
+            circle = gp_Circ(gp_Ax2(gp_Pnt(*origin), gp_Dir(*u)), radius)
+            ring = AIS_Shape(BRepBuilderAPI_MakeEdge(circle).Edge())
+            ring.SetColor(accent)
+            ring.SetWidth(3.0)
+            ring.SetZLayer(Graphic3d_ZLayerId_Topmost)
+            self.context.Display(ring, AIS_DisplayMode.AIS_WireFrame.value, -1, False)
+            self.context.Deactivate(ring)
+            self.target_marks.append(ring)
+
+    def clear_target(self, redraw: bool = True) -> None:
+        for ais in self.target_marks:
+            self.context.Remove(ais, False)
+        self.target_marks = []
+        if redraw:
+            self.redraw()
+
+    def occluders(self, camera, points, skip: Any = ()) -> list[str]:
+        """The shown bodies but ``skip`` in the way of any of ``points`` (world) seen from ``camera``: a line of
+        sight from a point to the eye passes through them (app/incoming.py makes them see-through while a part joins).
+        Each body's box first, then its faces."""
+        from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+        from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+        from OCP.TopLoc import TopLoc_Location
+
+        d, eye = camera.Direction(), camera.Eye()
+        rays = []
+        for p in points:
+            if camera.IsOrthographic():
+                v, reach = (-d.X(), -d.Y(), -d.Z()), 1e7
+            else:
+                v = (eye.X() - p[0], eye.Y() - p[1], eye.Z() - p[2])
+                reach = math.sqrt(sum(x * x for x in v))
+                if reach < 1e-9:
+                    continue
+                v = tuple(x / reach for x in v)
+            rays.append((tuple(float(x) for x in p), v, reach))
+        found = []
+        for name, ais in self.ais.items():
+            item = self.items.get(name)
+            if name in skip or item is None or item.flat or not self.context.IsDisplayed(ais):
+                continue
+            trsf = self.placed(name)
+            box = self.box_of([name], at={name: trsf})
+            hits = [r for r in rays if box is not None and _ray_meets_box(r, box)]
+            if not hits:
+                continue
+            meet = IntCurvesFace_ShapeIntersector()
+            meet.Load(item.shape.Moved(TopLoc_Location(trsf)), 1e-4)
+            for p, v, reach in hits:
+                meet.Perform(gp_Lin(gp_Pnt(*p), gp_Dir(*v)), 1e-2, reach)
+                if meet.IsDone() and meet.NbPnt() > 0:
+                    found.append(name)
+                    break
+        return found
+
+    def flat_face(self, names: list[str]):
+        """The world normal of the largest flat face of the named bodies as placed (app/flyin.py: the face a fly-in
+        onto them is iso to); None when they have none."""
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.BRepGProp import BRepGProp
+        from OCP.GeomAbs import GeomAbs_SurfaceType
+        from OCP.GProp import GProp_GProps
+        from OCP.TopExp import TopExp_Explorer
+        from OCP.TopoDS import TopoDS
+
+        best, normal = 0.0, None
+        for name in names:
+            item = self.items.get(name)
+            if item is None or item.flat:
+                continue
+            trsf = self.placed(name)
+            exp = TopExp_Explorer(item.shape, TopAbs_FACE)
+            while exp.More():
+                face = TopoDS.Face(exp.Current())
+                exp.Next()
+                surface = BRepAdaptor_Surface(face)
+                if surface.GetType() != GeomAbs_SurfaceType.GeomAbs_Plane:
+                    continue
+                props = GProp_GProps()
+                BRepGProp.SurfaceProperties_s(face, props)
+                if props.Mass() <= best:
+                    continue
+                d = surface.Plane().Axis().Direction().Transformed(trsf)
+                best, normal = props.Mass(), (d.X(), d.Y(), d.Z())
+        return normal
+
+    def set_see_through(self, fade: dict[str, float], redraw: bool = True) -> None:
+        """The bodies in a fly-in's way (app/flyin.py ``in_the_way``: a part joining, a model tree row's, a diff's
+        change shown alone), each see-through by its amount (0-1) in the plain grey a diff draws its context in (a
+        metal's own finish stays as good as opaque); ``clear_see_through`` puts their finish back. In a diff, never
+        less see-through than the diff draws them (its slider), and ``set_diff`` keeps them so while the same change
+        is shown alone."""
+        for name, amount in fade.items():
+            ais = self.ais.get(name)
+            if ais is None or name not in self.items:
+                continue
+            if self.diff_spec is not None:
+                base = self._diff_base.setdefault(name, float(ais.Transparency()))
+                self._diff_way = self.diff_spec.get("focus")
+            else:
+                base = float(look.finish(self.items[name].provenance).get("transparency") or 0.0)
+            self._see_through(ais, max(base, float(amount)))
+        self.guide_faded = dict(fade)
+        if redraw:
+            self.redraw()
+
+    def clear_see_through(self, redraw: bool = True) -> None:
+        faded, self.guide_faded = self.guide_faded, {}
+        if self.diff_spec is not None:  # in a diff: as the diff draws them
+            for name in faded:
+                ais, was = self.ais.get(name), self._diff_base.get(name)
+                if ais is not None and was is not None:
+                    self.context.SetTransparency(ais, was, False)
+            self._diff_base = {}
+        else:
+            for name in faded:
+                ais, item = self.ais.get(name), self.items.get(name)
+                if ais is None or item is None:
+                    continue
+                self._paint(ais, None, item.provenance)
+                self.context.SetTransparency(ais, float(look.finish(item.provenance).get("transparency") or 0.0),
+                                             False)
+        if redraw and faded:
+            self.redraw()
+
     def _project_incoming(self, width: int, height: int, scale: float) -> None:
         overlay = self.guide_overlay
         if width < 1 or height < 1 or (not overlay.active and overlay.structure is None):
@@ -809,6 +1070,7 @@ class ViewerCore:
         self.diff_welds = []
         self.diff_box = None
         self.diff_focus_box = None
+        self.diff_focus_about: list[str] = []  # the change shown alone: the instances and builds it is about
         self.diff_items = []
         was = self.diff_spec
         self.diff_spec = spec
@@ -816,6 +1078,7 @@ class ViewerCore:
             self._draw_cosmetics()  # replace live cosmetics with the comparison's own
         if spec is None:
             if was is not None:
+                self.guide_faded, self._diff_base, self.diff_focus_about = {}, {}, []  # the diff's look goes with it
                 for name, ais in self.ais.items():
                     if not self.context.IsDisplayed(ais):
                         self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
@@ -872,9 +1135,9 @@ class ViewerCore:
         material = {i for it in shown for i in it["bodies"]} if bubbles else None
         tints = {n: k for n, k in (self._diff_tints(shown, joined=focus is not None) if bubbles else {}).items()
                  if n not in off}
-        # one change shown alone: the parts around it a little see-through, so what they hide (a shaft in its
-        # bearing, a pocket inside a part) shows through them; the parts the change is about stay solid
-        around = FOCUS_AROUND if focus is not None else 0.0
+        # one change shown alone: the parts in its way turn see-through as every fly-in's do (app/flyin.py, the
+        # window's ``focus_change``: ``set_see_through``, kept below while the same change is shown alone)
+        around = 0.0
         for name, ais in self.ais.items():
             self.context.Deactivate(ais)
             item = self.items[name]
@@ -938,10 +1201,18 @@ class ViewerCore:
                         self.diff_callouts.add(None, {"label": it["label"], "bubble": it["kind"]}, points)
             else:
                 self.diff_focus_box = self._item_box(focus)
+                # the instances it is about and the builds of its material: never in their own way
+                self.diff_focus_about = sorted(set(focus["subjects"]) | set(focus["instances"])
+                                               | {owners[i] for i in focus["bodies"] if i < len(owners) and owners[i]})
                 points = self._item_anchors(focus, limit=2)
                 if points and focus.get("text"):  # Show me on a change: its note on the model, as the list words it
                     self.diff_callouts.add(None, {"label": focus["label"] if focus["label"] != "?" else "",
                                                   "text": focus["text"]}, points)
+        faded, self._diff_base = self.guide_faded, {}
+        if focus is not None and faded and self._diff_way == focus["key"]:  # restyled (the slider): still in its way
+            self.set_see_through(faded, redraw=False)
+        else:
+            self.guide_faded, self._diff_way = {}, None
         self.apply_filters()
         if redraw:
             self.redraw()
@@ -2219,12 +2490,12 @@ class ViewerCore:
 
     def show_me(self, names: list[str] = (), refs: list[dict[str, Any]] = (), notes: list[dict[str, Any]] = (),
                 dimensions: list[dict[str, Any]] = (), point=None, size: float | None = None,
-                redraw: bool = True, color: str | None = None) -> dict[str, Any]:
+                redraw: bool = True, color: str | None = None, fade: float = SHOW_ME_FADE) -> dict[str, Any]:
         """Show me: everything but ``names`` (instances, or parts: all their instances) and what ``refs``, ``notes``
-        and ``dimensions`` name turns see-through, keeping its own look (a whole part is never tinted); the faces and
-        edges in ``refs`` are drawn over everything in the Show me blue; each note ``{text, at}`` is a balloon with a
-        leader to its point, and each dimension (``showme_geometry.measure``) is measured on the shown geometry and
-        drawn. Returns ``box`` (what to frame: None when none of it is shown), ``measured`` and ``missing`` (what
+        and ``dimensions`` name turns see-through (``fade``), keeping its own look (a whole part is never tinted); the
+        faces and edges in ``refs`` are drawn over everything in the Show me blue; each note ``{text, at}`` is a balloon
+        with a leader to its point, and each dimension (``showme_geometry.measure``) is measured on the shown geometry
+        and drawn. Returns ``box`` (what to frame: None when none of it is shown), ``measured`` and ``missing`` (what
         could not be found). ``clear_show_me`` puts the look back."""
         from OCP.gp import gp_Pnt
 
@@ -2257,7 +2528,7 @@ class ViewerCore:
                 continue
             was = float(ais.Transparency())
             faded.append((ais, was))
-            self.context.SetTransparency(ais, max(was, SHOW_ME_FADE), False)
+            self.context.SetTransparency(ais, max(was, fade), False)
         self.diff_callouts.clear()  # a diff's numbered bubbles make way for the Show me's own words
         color = _hex_color(color or CURRENT.show)
         for ref in refs:
@@ -2358,6 +2629,24 @@ class ViewerCore:
             half = float(size or 20.0) / 2.0
             x, y, z = (float(v) for v in point)
             box.Update(x - half, y - half, z - half, x + half, y + half, z + half)
+        return None if box.IsVoid() else box
+
+    def mark_box(self, key: str):
+        """The box around a datum, reference, dimension or constraint as drawn now (its lines and its tag; ``key`` as
+        the model tree keys it). None when it is not drawn (hidden, or its kind switched off)."""
+        from OCP.Bnd import Bnd_Box
+        from OCP.gp import gp_Pnt
+
+        box = Bnd_Box()
+        drawn = self.annotations
+        for k, segments in drawn.segments.items():
+            if k == key or k.startswith(key + "/"):  # a line's ends are keyed under the line
+                for a, b in segments:
+                    box.Add(gp_Pnt(*a))
+                    box.Add(gp_Pnt(*b))
+        for tag in drawn.tags:
+            if tag.get("key") == key and tag.get("at") is not None:
+                box.Add(gp_Pnt(*tag["at"]))
         return None if box.IsVoid() else box
 
     def focus(self, box, direction: str | list[float] | None = None, redraw: bool = True) -> None:

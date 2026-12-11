@@ -156,9 +156,13 @@ The user watches your parts join the assembly in the viewport, one at a time, li
 hovers beside the assembly in a bubble with its name and what it does, then the camera zooms in where it goes and it
 slides into place slowly, and the view zooms out before the next. So:
 
-- Every call that adds a part (`new_part`, `place`, `add_component`, `new_mock`, `import_part_step`) takes `title`,
-  its plain-English name ("Lead screw end bearing", not `bearing_2`), and `use`, one short sentence on what it does in
-  this design ("holds the lead screw's free end so it spins true"), not what it is. A call without both is refused.
+- Every call that adds a part (`new_part`, `place`, `add_component`, `new_mock`, `import_part_step`,
+  `vendor_fetch_cad`, `import_step`) takes `title`, its plain-English name ("Pivot washer", not `bearing_2` or
+  `91201A033`), and `use`, one short sentence on what it does in this design ("spreads the locknut's clamp on the
+  bracket ear"), not what it is. A call without both is refused. Name a fetched part for what it is, not its part
+  number: the part number is in its provenance already.
+- Replacing a mock with a bought part: `vendor_fetch_cad` (or `import_step`) with its `title` and `use`, then
+  `lock_mock`. The user watches the real part fly into the mock's place.
 - Add one part, then join it (`add_joint`, `fasten`, `place(target=...)`, a constraint, or a position the user
   allowed) before you add the next. Never leave several new parts loose at once.
 
@@ -184,8 +188,20 @@ not floating; `fix_position(component, release=True)` takes the position away be
 ## An interference the design means: ask first
 
 An interference blocks the task: the user cannot approve it until no two components overlap. Fix every overlap you
-can. Only when the overlap is the design (a press or interference fit, a crush rib, a part the user asked to
-overlap another):
+can.
+
+**A press fit is not an interference: mark it, never ask.** A bushing, bearing, pin or insert pressed into a part
+is a rigid joint with `join: {"kind": "pressed", "fit": "H7/s7"}` (`pressed(fit="H7/s7")`; leave out fit for the
+press-in part's catalog default). Its overlap on the seat is the fit, so `check_assembly` reports it as info, not an
+error, and there is nothing to allow. Its `assembly.fit` finding gives the made seat's class and range from the
+bought part's tolerance (its vendor's `[spec]` `od_tolerance`/`bore_tolerance` first, then the catalog), and says
+whether the part's maker holds it. When it does not, follow its plan in the part file: the maker's tighter tolerance
+(`tol="H7"`, which may cost extra), or a second operation after the part's process: `tb.bore(32, "H7", end=...,
+depth=...)` or `tb.ream(...)` on a tube's end, `sm.hole(d, ..., ream="H7")`, `setup.ream(d, "H7", ...)` (by the maker
+if it reams, else Homegrown; `by=` names another). A mock press-in part may carry its vendor's numbers:
+`mock(..., spec={"od_tolerance": [0.025, 0.05]})`. Say the fit, the seat's range and the plan in a note.
+
+Only when another overlap is the design (a crush rib, a part the user asked to overlap another):
 
 1. `ask_interference(a, b, why)`: the two instances `check_assembly` says overlap (now or over motion) and what the
    overlap is for. Gusset shows the user a card with the overlap's volume, **Fix the overlap** and **Allow this

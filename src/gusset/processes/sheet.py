@@ -526,13 +526,25 @@ class SheetMetalBuilder(ProcessBuilder):
         self._changed()
         return region
 
-    def hole(self, diameter: float, at=((0.0, 0.0),), on: Region | None = None) -> Region:
-        """Round holes through a flat at the given local (x, y) points."""
+    def hole(self, diameter: float, at=((0.0, 0.0),), on: Region | None = None, *, tol: str | None = None,
+             ream: str | None = None, by: str | None = None) -> Region:
+        """Round holes through a flat at the given local (x, y) points. ``tol="H7"`` asks the maker to hold that
+        class (its standard tolerance or a tighter option); ``ream="H7"`` laser-cuts a pilot and reams it to
+        ``diameter`` after, by ``by`` (default: the maker if it reams, else Homegrown)."""
         region = self._region(on)
         if diameter <= 0:
             raise BuilderError("hole(): diameter must be positive")
-        for p in self._points(at):
+        points = self._points(at)
+        for p in points:
             region.holes.append(Hole(p, float(diameter)))
+        label = f"Ø{float(diameter):g} hole" + ("s" if len(points) > 1 else "")
+        if ream is not None:
+            from ..fits import pilot
+
+            self.add_second_op("ream", float(diameter), ream, by=by, count=len(points),
+                               before=pilot(float(diameter)), feature=label, after="laser")
+        elif tol is not None:
+            self.add_toleranced("laser", float(diameter), tol, count=len(points), feature=label)
         self._changed()
         return region
 

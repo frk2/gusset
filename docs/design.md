@@ -400,7 +400,9 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
     on the joint and in the checks (the measured gap, the edge highlighted). An optional
     `process="mig"` or `"tig"` says how the viewer draws the bead (see "Cosmetics"); by default the two
     parts' materials choose it.
-  - `pressed()`: a press fit; one side must be a press-in part (bearing, bushing, PEM, insert).
+  - `pressed(fit=None)`: a press fit; one side must be a press-in part (bearing, bushing, PEM, insert, or a mock
+    that becomes one). Its two sides may overlap as the fit; `fit="H7/s7"` names the ISO 286 classes (see "Press
+    fits and tolerances").
   The categories (hardware, nuts, self-clamping, press-in) are data in `data/joins.toml`, matched
   against a library component's catalog category. A rigid joint with hardware on a side (a nut on
   a screw, a washer, a set screw in its hole) or a mock part needs no join, and `fasten` joints are
@@ -547,6 +549,43 @@ back as they were. Each edit is
 a history step (M4), and an edit that makes `assembly.py` fail to run is rolled back. `examples/demo_bracket` is an assembly (1 DOF, no interference over the full
 turn), `examples/joints_zoo` uses all five joints (7 DOF) and `examples/assembly_problems`
 fires every check.
+
+## Press fits and tolerances
+
+Decided with Faraz on 2026-12-10 (Scratchpad mockup "Interference fits": 1A, 2A, 3B). A press fit is marked on its
+joint, never allowed as an exception, and Gusset advises how the made side holds it.
+
+- **Marking.** A rigid joint held by `pressed(fit=...)` is a press fit. The kernel (`assembly/fitcheck.py`) finds its
+  seat: a pair of coaxial cylinders, an outer one on one side and an inner one on the other, of nearly the same size
+  (`data/fits.toml` `[seat]`). Their overlap, up to the ring between the two sizes over the seat's length (plus
+  `volume_slack`), is the fit: an info line under `assembly.interference`, no error, so no `ask_interference` card
+  and nothing that blocks a task. A bigger overlap of the same pair (a flange cut into the housing) or one with no
+  seat is still an error. A mock that becomes a bought part and names a press-in category ("flanged sleeve
+  bearing") may be pressed.
+- **The bought side's tolerance** (`gusset.fits.bought_tolerance`): its vendor's data first, the component's `[spec]`
+  (`od_tolerance` / `bore_tolerance`: an ISO class or `[lower, upper]` mm; a shaft's `tolerance`) or a mock's
+  `mock(spec=...)`; then its catalog family or category in `fits.toml` `[bought]` (sintered bushings OD s7 by ISO
+  2795, rolling bearings by ISO 492 Normal, the catalog's h6 shafts). The joint's `fit` gives the made side's class,
+  else the category's `housing` / `shaft` class (H7, k6).
+- **The made side's plan** (`gusset.fits.plan`): the operation that makes the seat (a tube's ID as drawn, a laser
+  hole, a drilled, milled, bored or turned diameter, a print) and what its maker holds: the maker's own tolerance
+  (`makers.toml` `[maker.<id>.tolerance]`, read from each maker's pages; a Homegrown shop's machines, each machine's
+  `tolerance` or `fits.toml` `[homegrown]`), else the generic number in `fits.toml` `[process]`. Makers' tolerances
+  are tiers: the standard one, then tighter `options` that may cost extra (JLCCNC ±0.05 and ±0.02 mm). The plan, in
+  order: the maker's tighter option (the feature asks for it with `tol="H7"`), or a second operation, a ream from a
+  pilot (the reaming allowance in `fits.toml`) or a single-point bore; a tube whose ID as drawn leaves a reamer no
+  stock gets "bore", or a thicker stock wall that does.
+- **Second operations** (`ProcessBuilder.add_second_op`): `tb.ream(d, "H7", end=, depth=)`, `tb.bore(...)`,
+  `tb.hole(d, ..., ream="H7")`, `sm.hole(d, ..., ream="H7")`, `setup.ream(d, "H7", ...)`; toleranced features
+  `tol="H7"` on `sm.hole`, `tb.hole`, `setup.drill`, `setup.bore`, `t.bore`. By default the part's maker does a second
+  operation when it offers it (`tolerance.second_ops`), else Homegrown; `by=` names another. DFM: `second_op.maker`,
+  `second_op.stock` (a ream's pilot leaves its allowance; a bore's start is no larger than the class allows) and
+  `tolerance.maker` (a `tol=` the maker cannot hold, or holds only with a tighter option, which costs extra).
+- **Where it shows.** `assembly.fit`: one finding per pressed joint, info when the seat is held, a warning with the
+  plan when not (never an error: advice). The solve's `fits` list feeds the Process tab's **Tolerances** lines (the
+  seat's class and range, the fit, the bought part's tolerance and where it came from, ✓ how it is held or ⚠ and
+  the plans) and its **Second operations**; the BOM line's process says "then bore 2 × Ø32 H7 (Homegrown)". The
+  agent marks press fits with `pressed` and follows the plan in the part file (the gusset-task skill).
 
 ## Datums, dimensions and constraints
 
@@ -1813,7 +1852,13 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   where it goes (1.4 s), the part hovers just off its place along the joint's axis, on the side away from the assembly
   (0.8 s), slides slowly into place (2.4 s, slow in and out), lands with an accent outline and "✓ Joined to <part>"
   (0.8 s), then the bubble goes and the view zooms out to the whole assembly (1.4 s) before the next part's turn. The
-  bubble says "→ onto <part>" (the joint's other side, by its title) while it joins. A part added while another's turn
+  bubble says "→ onto <part>" (the joint's other side, by its title) while it joins. While it joins (asked for by Faraz on
+  2026-12-10; the zoom every fly-in shares, see "Fly-in") the camera looks at the face it joins isometrically: the face's normal (the side the part comes from) 54.7°
+  from the line of sight, as a cube's face in an iso view, turned to the camera's side with the world's up up (a level
+  face keeps the camera's heading), and the view zooms out from there. The bodies in its way, where a line of sight
+  from the part (at its place or just off it) or from the joint's origin to the eye passes through them, fade to a
+  see-through grey during the zoom (80 %; every shown body when that cannot be worked out) and get their finish back as
+  the view zooms out; with reduced motion they are see-through for the 3 s its bubble shows. A part added while another's turn
   plays waits its turn, not shown. `new_part`, `place`, `add_component`, `new_mock` and `import_part_step` refuse a task
   agent's call without `title` and `use` (the `gusset:gusset-task` skill asks for both, and for one part at a time:
   add it, join it, then the next); they are kept with the task in `tasks/T-n/incoming.json`, never in the project's
@@ -1899,6 +1944,30 @@ Esc, or the next Show me, puts every part's look back; the camera stays. A chang
 as its balloon. The markup and see-through are only for a Show me: the scratchpad and the Changes view otherwise
 show the diff as it is.
 
+### Fly-in
+
+One zoom for every fly-in onto one thing (asked for by Faraz on 2026-12-10: "make this a common zoom method in gusset
+so all zooms/fly in work the same way"; `app/flyin.py`): a part joining in the guided assembly, a double-click on a
+model tree row (`MainWindow.focus_row`) and a click on one change of a diff, its row or its Show me pill
+(`MainWindow.focus_change`). Each:
+
+- frames the thing as close as a join does: its box with 35 % of its size around it (`ROOM`), and what else it frames
+  (a joining part's target face and its place just off it), 8 % of the view to spare; the room never reaches past
+  the whole model, so a part that is most of the model is framed as the model is, never smaller;
+- looks at a face of it isometrically (`iso_view`): the face's normal 54.7° from the line of sight, as a cube's face in
+  an iso view, turned to the camera's side with the world's up up. The face (`face_for`): the face of the joint that
+  places it (a joint's row: that joint), from the side its part comes in from, as it joined; else (a grounded part,
+  one held by `at=`) its largest flat face, from the side the camera is on; else across its thinnest extent. A datum,
+  dimension or constraint: the face of the parts it is on. A change: the face of the instances it is about, or of the
+  parts its material is in. The status bar says which ("seen iso to its joint").
+- turns the shown bodies in its way from there (a line of sight from it to the eye passes through them) see-through
+  grey (`SEE_THROUGH`, 80 %; every shown body when that cannot be worked out) while the camera flies; what it is about
+  is never in its own way. In a diff they are never less see-through than its slider draws them, and stay so when the
+  slider moves.
+
+A join gets their finish back once the part is in; a tree row's at the next click in the viewport or the tree, or
+Esc; a change's when another change or every change is shown. The camera stays where it flew.
+
 ### UI shortcuts (no manual edits)
 
 Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is a task,
@@ -1979,8 +2048,10 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   The agent may fix authorized changes or offer options and wait for the user's choice. A blocked card does
   not require a second, empty proposal at the end of the turn.
 - **An interference the user allows** (decided with Faraz on 2026-12-09, Scratchpad mockup "Allowing an
-  interference", option A). An overlap the design means (a press fit, a crush rib) gets past the check only with
-  the user's explicit yes, never on the agent's word:
+  interference", option A). An overlap the design means (a crush rib, a part the user asked to overlap another)
+  gets past the check only with the user's explicit yes, never on the agent's word. A press fit is not one of
+  these since 2026-12-10: its joint is marked `pressed(...)` and its seat's overlap is the fit (see "Press fits and
+  tolerances"), so `ask_interference` is never needed for it (the pair has no interference error):
   - The task agent calls `ask_interference(a, b, why)` for a pair the staged `check_assembly` says overlaps (now
     or over motion; refused for a pair with no interference error, or without a why) and ends its turn. A card in
     the task's conversation asks "Allow a and b to overlap?" with the overlap's volume (the pair's worst, now and
@@ -2135,12 +2206,12 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   added, removed or moved, or a margin the size of the smaller instance a joint, constraint or dimension
   involves), the bubbles go, and only that change is coloured: its added and removed material, the instances it
   is about tinted by its kind (a joint's, constraint's or dimension's smaller instances, never the frame it is set
-  in), the rest in its own finish and the assembly dimmed by the slider. The parts around the change turn a little
-  see-through, never hidden (`FOCUS_AROUND`, 50 %: the other parts the diff shows, and the rest of the assembly
-  at least that much), so a change inside the assembly (a shaft's groove in its bearing and plate) shows through
-  them; the part the change is in and the instances it is about stay solid (decided with Faraz on 2026-12-09:
-  option A of 50 %, 70 %, and 60 % with the changed part itself at 40 %). Every part around it, a part the diff
-  shows as much as the rest of the assembly, wears the same see-through grey (`CONTEXT_FINISH`: dark, rough, not
+  in), the rest in its own finish and the assembly dimmed by the slider. The camera flies in as every fly-in does
+  (see "Fly-in", 2026-12-10): as close as a joining part's, iso to the face of what it is about, and the parts in
+  its way turn see-through grey, never hidden (80 %), so a change inside the assembly (a shaft's groove in its
+  bearing and plate) shows through them; the part the change is in and the instances it is about stay solid. (It
+  replaced the 50 % see-through of every part around the change, option A decided with Faraz on 2026-12-09.) Every
+  part in its way, a part the diff shows as much as the rest of the assembly, wears the same see-through grey (`CONTEXT_FINISH`: dark, rough, not
   metallic), never its own finish: OCCT's PBR adds a metal's reflections of the studio at full strength whatever
   its transparency, so a steel tube round a bearing hid it as if solid (2026-12-09). The opened row shows its whole note;
   All changes or Esc goes back, Esc again leaves the diff. The diff's view is an ordinary viewport: each build

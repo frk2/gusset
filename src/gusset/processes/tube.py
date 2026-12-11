@@ -167,6 +167,7 @@ class TubeBuilder(ProcessBuilder):
         self._phi = 0.0
         self._bends = 0
         self._holes = 0
+        self._end_bores: list[tuple[str, float, float]] = []  # (end, diameter, depth): reamed or bored seats
 
     # ------------------------------------------------------------ profile
     @property
@@ -340,17 +341,77 @@ class TubeBuilder(ProcessBuilder):
         return out
 
     def hole(self, diameter: float, at, angle: float = 0.0, *, through: bool = True,
-             name: str | None = None) -> TubeBuilder:
+             name: str | None = None, tol: str | None = None, ream: str | None = None,
+             by: str | None = None) -> TubeBuilder:
         """Laser-cut round hole(s) of ``diameter`` at centreline distance(s) ``at``, pointing
-        ``angle`` degrees around the tube from the frame's +x. ``through`` cuts both walls."""
+        ``angle`` degrees around the tube from the frame's +x. ``through`` cuts both walls.
+        ``tol="H7"`` asks the maker to hold that class (its standard tolerance or a tighter option); ``ream="H7"``
+        laser-cuts a pilot and reams it to ``diameter`` after, by ``by`` (default: the maker if it reams, else
+        Homegrown)."""
         if not diameter > 0:
             raise BuilderError(f"hole() needs a positive diameter, got {diameter!r}")
-        for s in self._at_list(at):
+        ats = self._at_list(at)
+        for s in ats:
             self._holes += 1
             self.features.append(Feature("hole", name or f"hole {self._holes}", at=s, size=float(diameter),
                                          angle=float(angle), through=through))
+        label = name or f"Ø{fmt(float(diameter))} hole"
+        if ream is not None:
+            from ..fits import pilot
+
+            self.add_second_op("ream", float(diameter), ream, by=by, count=len(ats) * (2 if through else 1),
+                               before=pilot(float(diameter)), feature=label, after="tube_laser")
+        elif tol is not None:
+            self.add_toleranced("tube_laser", float(diameter), tol, count=len(ats), feature=label)
         self._changed()
         return self
+
+    def inside_diameter(self) -> float | None:
+        """The tube's inside diameter as drawn (a round tube), or None."""
+        p: Tube = self.process
+        if p.profile != "round" or not p.size or not p.wall:
+            return None
+        return float(p.size) - 2 * float(p.wall)
+
+    def _end_seat(self, kind: str, diameter: float, tol: str, end: str, depth: float, by: str | None,
+                  name: str | None) -> TubeBuilder:
+        if end not in ENDS:
+            raise BuilderError(f"{kind}() end must be 'start' or 'end', got {end!r}")
+        if not (diameter > 0 and depth > 0):
+            raise BuilderError(f"{kind}() needs a positive diameter and depth")
+        if self.process.profile != "round":
+            raise BuilderError(f"{kind}() sizes a round tube's bore at an end; this tube is {self.process.profile}")
+        if diameter >= float(self.process.size) - 0.5:
+            raise BuilderError(f"{kind}(): Ø{fmt(diameter)} leaves no wall in a Ø{fmt(float(self.process.size))} tube")
+        from .. import fits
+
+        inside = self.inside_diameter()
+        drawn = fits.tiers(self.maker_id, "tube", "tube_id")[0]["tolerance"]
+        spread = drawn if isinstance(drawn, (list, tuple)) else [-float(drawn), float(drawn)]
+        before = [inside + float(spread[0]), inside + float(spread[1])] if inside else None
+        frame = self._end_frame(end)
+        axes = [[[frame.position.X, frame.position.Y, frame.position.Z],
+                 [-v for v in (frame.z_axis.direction.X, frame.z_axis.direction.Y, frame.z_axis.direction.Z)]]] \
+            if hasattr(frame, "z_axis") else None
+        self.add_second_op(kind, float(diameter), tol, by=by, before_range=before, depth=float(depth), axes=axes,
+                           feature=name or f"{kind} Ø{fmt(float(diameter))} at the {end}", after="tube_id")
+        self._end_bores.append((end, float(diameter), float(depth)))
+        self._changed()
+        return self
+
+    def ream(self, diameter: float, tol: str = "H7", *, end: str, depth: float, by: str | None = None,
+             name: str | None = None) -> TubeBuilder:
+        """Ream the tube's bore at ``end`` ("start" or "end") to ``diameter`` ``tol`` (an ISO 286 hole class),
+        ``depth`` mm deep: a second operation after the laser (a bushing's or bearing's seat), by ``by`` (default:
+        the maker if it reams, else Homegrown). The tube's ID as drawn must leave the reamer's allowance
+        (``second_op.stock``); else bore it."""
+        return self._end_seat("ream", diameter, tol, end, depth, by, name)
+
+    def bore(self, diameter: float, tol: str = "H7", *, end: str, depth: float, by: str | None = None,
+             name: str | None = None) -> TubeBuilder:
+        """Bore the tube's bore at ``end`` to ``diameter`` ``tol`` on a lathe or mill (single point: any stock),
+        ``depth`` mm deep, by ``by`` (default: the maker if it bores, else Homegrown)."""
+        return self._end_seat("bore", diameter, tol, end, depth, by, name)
 
     def slot(self, length: float, width: float, at, angle: float = 0.0, *, along: bool = True,
              through: bool = False, name: str | None = None) -> TubeBuilder:
@@ -457,6 +518,9 @@ class TubeBuilder(ProcessBuilder):
                     raise BuilderError(f"{f.name}: at={fmt(f.at)} is outside the tube (0 to {fmt(self.length)} mm)")
             f.tool = self._tool(f)
             body = body - f.tool
+        for end, diameter, depth in self._end_bores:
+            frame = self._end_frame(end)
+            body = body - frame * Pos(0, 0, (1 - depth) / 2) * Cylinder(diameter / 2, depth + 1)
         return body
 
     # ------------------------------------------------------------ facts

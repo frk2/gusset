@@ -154,7 +154,10 @@ scripts/website.py packages website/ as an EmptyOS static Thing (what ./emptyos-
                     them from their dimensions (refsolve.py, numpy), how a rigid joint is held (joins.py, data/joins.toml),
                     weld beads, a cosmetic mesh per welded joint (welds.py, kernel only, data/welds.toml),
                     what holds a component in the tree's words, for the checks and status bar (holds.py),
+                    a pressed joint's seat, its press-fit overlap and the fit's advice (fitcheck.py, kernel only),
                     file edits (source.py), tools (tools.py), BOM, Mate
+  fits.py           press fits and tolerances: ISO 286 limits, a bought part's tolerance (vendor data first), makers'
+                    tolerance tiers, the plan (the maker's tolerance, a ream or bore after); data/fits.toml
   geometry.py       BREP/STEP I/O and metrics (OCP only)
   topology.py       selection references (component, topology, index, geometry)
   threads.py        cosmetic threads: each tapped hole's, turned thread's, screw's and nut's thread found in the

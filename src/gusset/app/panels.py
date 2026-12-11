@@ -424,6 +424,9 @@ class ModelTree(QTreeWidget):
     sceneMenuRequested = Signal(str, object)  # right-click on a part's or joint's row: its key, the global position
     visibilityToggled = Signal(str)  # a click on a row's eye: its key (``part:<name>``, ``joint:<name>``, an
     # annotation's, ``section:<section>``)
+    rowFocused = Signal(str, str)  # a double-click on a row (not its eye): its kind ("part", "instance", "joint",
+    # "annotation") and its name (an annotation's key)
+    pressed = Signal()  # any mouse press in the tree (before it selects, folds or toggles anything)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -794,6 +797,7 @@ class ModelTree(QTreeWidget):
         return row.data(EYE_COLUMN, Qt.ItemDataRole.UserRole) if row is not None else None
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self.pressed.emit()
         key = self.eye_at(event.position().toPoint()) if event.button() == Qt.MouseButton.LeftButton else None
         if key:  # the eye shows or hides; it neither selects the row nor folds its section
             self.visibilityToggled.emit(key)
@@ -804,6 +808,14 @@ class ModelTree(QTreeWidget):
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self.eye_at(event.position().toPoint()):  # a quick second click on an eye: toggle again, never fold
             self.mousePressEvent(event)
+            return
+        row = self.itemAt(event.position().toPoint())
+        name = row.data(0, Qt.ItemDataRole.UserRole) if row is not None else None
+        kind = row.data(0, Qt.ItemDataRole.UserRole + 1) if row is not None else None
+        if event.button() == Qt.MouseButton.LeftButton and name and kind in ("part", "instance", "joint", "annotation"):
+            # the first click selected the row (``_on_selection``): the second flies to it
+            self.rowFocused.emit(kind, name)
+            event.accept()
             return
         super().mouseDoubleClickEvent(event)
 
@@ -1044,6 +1056,68 @@ def dfm_badge_html(summary: dict[str, int] | None) -> str:
     return "&nbsp;&nbsp;".join(bits)
 
 
+def tolerance_lines(item: dict[str, Any], fit_records: list[dict[str, Any]]) -> list[str]:
+    """The Process tab's Tolerances: each press-fit seat on this part (the class, its range, the fit and the bought
+    part's tolerance), whether its maker holds it and the plan when not, the toleranced features (tol=) and the
+    second operations (a ream or bore after the part's own process). HTML lines; [] when there are none."""
+    from .. import fits
+
+    name = item.get("name")
+    info = item.get("process_info") or {}
+    lines: list[str] = []
+    for rec in fit_records or []:
+        for m in rec.get("made") or []:
+            if m.get("source") != name:
+                continue
+            d, plan = rec["d"], m["plan"]
+            other = rec["pressed"] if m["role"] == "hole" else rec["into"]
+            what = "seat" if m["role"] == "hole" else "shaft"
+            fit = rec.get("fit_text") or rec.get("fit") or m["class"]
+            interference = rec.get("interference")
+            spread = (f", {interference[0]:.3f}–{interference[1]:.3f} mm interference" if interference
+                      and interference[0] >= 0 else "")
+            bought = rec.get("bought")
+            source = (f" · {html.escape(bought['instance'])} {'OD' if bought['surface'] == 'od' else 'bore'} "
+                      f"{html.escape(bought['text'])}"
+                      + ("" if bought["source"] == bought["text"] else f" ({html.escape(str(bought['source']))})")
+                      if bought else "")
+            lines.append(f'<b>Ø{d:g} {html.escape(m["class"])}</b> {what} '
+                         f'({fits.range_text(d, m["lo"], m["hi"])}, {fits.fmt_um(m["hi"] - m["lo"])}) for '
+                         f'{html.escape(other)} · press fit {html.escape(fit)}{spread}'
+                         f'<span style="color:{MUTE}">{source}</span>')
+            if plan["held"]:
+                lines.append(f'&nbsp;&nbsp;<span style="color:{OK}">✓ {html.escape(plan["how"])}'
+                             + (" (extra cost)" if plan.get("cost") and "extra" not in plan["how"] else "")
+                             + "</span>")
+            else:
+                lines.append(f'&nbsp;&nbsp;<span style="color:{WARN}">⚠ {html.escape(plan["how"])}</span>')
+                for i, step in enumerate(plan.get("plans") or [], 1):
+                    lines.append(f'&nbsp;&nbsp;&nbsp;&nbsp;<span style="color:{MUTE}">Plan {i}:</span> '
+                                 f'{html.escape(step)}')
+    for t in info.get("toleranced") or []:
+        d = t["diameter"]
+        lo, hi = fits.limits(t["class"], d)
+        lines.append(f'<b>Ø{d:g} {html.escape(t["class"])}</b> ({fits.range_text(d, lo, hi)}) '
+                     f'{html.escape(t["feature"])}' + (f' × {t["count"]}' if t.get("count", 1) > 1 else "")
+                     + f'<span style="color:{MUTE}"> · asked of the maker (tol=)</span>')
+    ops = info.get("second_ops") or []
+    if ops:
+        lines.append("<b>Second operations</b>")
+        for op in ops:
+            d = op["diameter"]
+            lo, hi = fits.limits(op["class"], d)
+            before = op.get("before_range") or ([op["before"]] if op.get("before") is not None else [])
+            frm = (f" from Ø{before[0]:g}" if len(before) == 1 else
+                   f" from Ø{before[0]:.3f}–{before[1]:.3f}" if before else "")
+            lines.append(f'&nbsp;&nbsp;then {html.escape(op["kind"])} Ø{d:g} {html.escape(op["class"])} '
+                         f'({fits.range_text(d, lo, hi)})' + (f' × {op["count"]}' if op.get("count", 1) > 1 else "")
+                         + f' by <b>{html.escape(op.get("by_name") or op["by"])}</b>'
+                         + f'<span style="color:{MUTE}">{frm} · {html.escape(op["feature"])}</span>')
+    if lines:
+        lines.insert(0, f'<b style="color:{ACCENT}">Tolerances</b>')
+    return lines
+
+
 def process_info_line(prov: dict[str, Any], info: dict[str, Any]) -> str:
     """One line of process facts from the builder: flat size, setups, bar, orientation; for a part
     imported from STEP, what DFM could not check on the file."""
@@ -1157,6 +1231,7 @@ class DfmPanel(QWidget):
         self.item: dict[str, Any] | None = None
         self.rows: list[dict[str, Any]] = []
         self.stock_notes: dict[str, str] = {}  # part -> a maker stock change it rebuilt with
+        self.fits: list[dict[str, Any]] = []  # the assembly's press fits (solve's "fits"): the Tolerances lines
         self.show_item(None)
 
     def show_item(self, item: dict[str, Any] | None) -> None:
@@ -1200,6 +1275,10 @@ class DfmPanel(QWidget):
             summary = item.get("dfm_summary")
             if summary is not None:
                 lines.append(self._summary_html(summary))
+            try:
+                lines += tolerance_lines(item, self.fits)
+            except Exception:  # noqa: BLE001 - a stale fit record must not hide the part
+                pass
         elif item.get("missing_model"):
             lines.append(f'<span style="color:{AMBER}">⚠ {MISSING_MODEL}: {html.escape(item.get("error") or "")}</span>')
         else:

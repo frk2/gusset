@@ -167,6 +167,42 @@ class Homegrown(Maker):
                  "volume": [float(v) for v in m.get("volume", [0, 0, 0])],
                  "technology": m.get("technology", "FDM")} for m in self.machines("printer")]
 
+    # the machines that make each operation of a process, for tolerance_tiers
+    _OP_MACHINES = {"milled": ("mill",), "drilled": ("mill",), "bored": ("mill", "lathe"),
+                    "reamed": ("mill", "lathe"), "turned": ("lathe",), "printed": ("printer",),
+                    "laser": ("cutter",)}
+
+    def _machine_tolerance(self, m: dict[str, Any]) -> float:
+        from ..fits import data as fit_data
+
+        if m.get("tolerance") is not None:
+            return float(m["tolerance"])
+        defaults = fit_data()["homegrown"]
+        kind = "manual_mill" if m["kind"] == "mill" and not m.get("cnc", True) else m["kind"]
+        return float(defaults.get(kind, defaults.get(m["kind"], 0.1)))
+
+    def tolerance_tiers(self, process: str, op: str) -> list[dict[str, Any]]:
+        """Your machines' tolerance (a machine's ``tolerance``, else fits.toml ``[homegrown]``): the best machine
+        of the kind that makes the operation."""
+        kinds = self._OP_MACHINES.get(op)
+        if not kinds:
+            return []
+        try:
+            machines = self.machines(kinds)
+        except MakerError:
+            return []
+        if not machines:
+            return []
+        best = min(machines, key=self._machine_tolerance)
+        return [{"name": "standard", "tolerance": self._machine_tolerance(best), "cost": None,
+                 "source": f"your {best.get('name', best['id'])}"}]
+
+    def second_ops(self) -> list[str]:
+        try:
+            return ["ream", "bore"] if self.machines(("mill", "lathe")) else []
+        except MakerError:
+            return []
+
     def to_dict(self) -> dict[str, Any]:
         out = super().to_dict()
         try:

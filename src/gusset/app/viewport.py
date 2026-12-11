@@ -310,11 +310,24 @@ class OCCViewerWidget(QWidget):
     def gliding(self) -> bool:
         return self._glide is not None
 
-    def _glide_from(self, start) -> None:
-        """Glide from ``start`` to where the camera is now (set but not drawn yet)."""
+    def fly_to(self, camera, step=None) -> None:
+        """Glide to ``camera`` (app/flyin.py's ``plan``); ``step(t)`` (0..1, eased) runs at each frame before it is
+        drawn (a fly-in's see-through fading in), and at 1 at the end."""
+        core = self.ensure_core()
+        if self.markup_held():
+            return  # the marks mark this view
+        self.stop_glide()
+        start = core.camera()
+        core.view.Camera().Copy(camera)
+        self._glide_from(start, step)
+
+    def _glide_from(self, start, step=None) -> None:
+        """Glide from ``start`` to where the camera is now (set but not drawn yet); ``step``: as ``fly_to``'s."""
         core = self.core
         end = core.camera()
         if not motion.enabled() or not self.isVisible():
+            if step is not None:
+                step(1.0)
             core.show_camera(start, end, 1.0)
             return
         core.view.Camera().Copy(start)
@@ -323,10 +336,20 @@ class OCCViewerWidget(QWidget):
         anim.setEndValue(1.0)
         anim.setDuration(motion.CAMERA_MS)
         anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
-        anim.valueChanged.connect(lambda v: self.core is not None and self.core.show_camera(start, end, float(v)))
+
+        def frame(v) -> None:
+            if self.core is None:
+                return
+            if step is not None:
+                step(float(v))
+            self.core.show_camera(start, end, float(v))
+
+        anim.valueChanged.connect(frame)
 
         def done() -> None:
             if self.core is not None:
+                if step is not None:
+                    step(1.0)
                 self.core.show_camera(start, end, 1.0)
             if self._glide is anim:
                 self._glide = None

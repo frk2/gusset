@@ -41,6 +41,13 @@ terms = "OSH Cut publishes its catalog, DFM check and cart through a public MCP 
 [maker.oshcut.tube]
 bending = true
 
+# Tolerances (gusset.fits): per process, the operation that makes a seat and what it holds (± mm, an ISO grade "IT7",
+# "ISO2768-m", or [lower, upper] mm); `options` are tighter tolerances the maker offers, `cost = "extra"` when they
+# cost more; `second_ops` the operations it does after (ream, bore). Read from the maker's pages on 2026-12-10.
+[maker.oshcut.tolerance]
+source = "https://www.oshcut.com/capabilities: \"standard tolerances are +/- 0.005\" for most materials and thicknesses\""
+sheet_metal = { laser = 0.127 }
+
 [maker.rmfg]
 name = "RMFG"
 kind = "vendor"
@@ -61,6 +68,11 @@ terms = "RMFG's MCP server and manufacturing rules are published for agents: rep
 
 [maker.rmfg.tube]
 bending = false  # RMFG cuts straight tube only (bent_tube_not_supported)
+
+[maker.rmfg.tolerance]
+source = "https://www.rmfg.com/docs/services/laser-cutting and /laser-tube-cutting: +/- 0.005 in"
+sheet_metal = { laser = 0.127 }
+tube = { tube_laser = 0.127 }
 
 [maker.sendcutsend]
 name = "SendCutSend"
@@ -86,6 +98,11 @@ envelope = [177.8, 177.8, 304.8]  # 7 x 7 x 12 in
 min_size = [12.7, 12.7, 12.7]     # 0.5 x 0.5 x 0.5 in
 axes = 5
 min_tool_diameter = 3.175          # 1/16 in minimum internal radius
+
+[maker.sendcutsend.tolerance]
+source = "https://sendcutsend.com/services/sheet-cutting/ (laser +/- 0.005 in under 12 in) and /guidelines/cnc-machining/ (+/- 0.005 in; no custom tolerancing for milled parts)"
+sheet_metal = { laser = 0.127 }
+machined = { milled = 0.127, drilled = 0.127 }
 
 [maker.jlccnc]
 name = "JLCCNC"
@@ -118,6 +135,14 @@ materials = ["6061-T6", "7075-T6", "304 stainless", "1045 steel", "H59 brass", "
              "Polycarbonate", "PMMA", "Nylon PA6"]
 min_diameter = { metal = 4.0, plastic = 6.0 }
 min_length = 20.0
+
+[maker.jlccnc.tolerance]
+source = "https://jlccnc.com/capabilities/cnc-machining-service (ISO 2768-m; tightest +/- 0.02 mm) and /sheet-metal-fabrication (cutting +/- 0.1 mm)"
+sheet_metal = { laser = 0.1 }
+machined = { milled = "ISO2768-m", drilled = "ISO2768-m", options = [
+    { name = "tight", tolerance = 0.05, cost = "extra" }, { name = "tightest", tolerance = 0.02, cost = "extra" }] }
+turned = { turned = "ISO2768-m", options = [
+    { name = "tight", tolerance = 0.05, cost = "extra" }, { name = "tightest", tolerance = 0.02, cost = "extra" }] }
 
 [maker.jlccnc.duty]
 # US tariff FAQ (2026-03-19): duty collected up front, as a fraction of the goods' value
@@ -168,6 +193,10 @@ materials = ["ABS", "PLA", "PA12", "TPU", "PEEK"]
 
 [maker.jlc3dp.printed]
 min_size = [5.0, 5.0, 5.0]
+
+[maker.jlc3dp.tolerance]
+source = "https://jlc3dp.com/capabilities/3d-printing-service: +/- 0.2 mm (SLA) to +/- 0.3 mm (MJF, SLS, FDM) within 100 mm"
+printed = { printed = 0.3 }
 
 [maker.jlc3dp.duty]
 printed = { plastic = 0.4, stainless = 0.7, titanium = 0.35 }

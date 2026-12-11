@@ -206,24 +206,67 @@ class Setup:
             removal = cyl if removal is None else removal + cyl
         return removal
 
+    def _axes(self, pts) -> list:
+        into = [-c for c in self.axis]
+        return [[list(tuple(self.plane.from_local_coords((x, y, 0)))), into] for x, y in pts]
+
     def bore(self, diameter: float, depth: float | None = None, at=(0.0, 0.0), through: bool = False,
-             from_depth: float = 0.0) -> Setup:
-        """A flat-bottomed round hole milled with an end mill (or bored)."""
+             from_depth: float = 0.0, *, tol: str | None = None, finish: str | None = None,
+             by: str | None = None) -> Setup:
+        """A flat-bottomed round hole milled with an end mill (or bored). ``tol="H7"`` asks the maker to hold
+        that class (its standard tolerance or a tighter option it offers, perhaps for extra cost).
+        ``finish="ream"`` or ``"bore"`` mills it under size and finishes it to ``tol`` (default H7) as a second
+        operation by ``by`` (default: the maker if it does that, else Homegrown): a bearing's or bushing's seat."""
         through = through or depth is None
         d = self.extent + OVER if through else float(depth)
         pts = self._pts(at)
+        if finish is not None:
+            from ..fits import pilot
+
+            cls = tol or "H7"
+            self.builder.add_second_op(finish, float(diameter), cls, by=by, count=len(pts),
+                                       before=pilot(float(diameter)), depth=None if through else d,
+                                       axes=self._axes(pts),
+                                       feature=f"Ø{float(diameter):g} {cls} {finish.rstrip('e')}ed seat in {self.name}",
+                                       after="milled")
+        elif tol is not None:
+            self.builder.add_toleranced("milled", float(diameter), tol, count=len(pts), axes=self._axes(pts),
+                                        feature=f"Ø{float(diameter):g} bore in {self.name}")
         removal = self._holes(float(diameter), d, pts, tip=False, from_depth=from_depth)
         return self._add(Operation("bore", self, points=pts, depth=d, diameter=float(diameter), through=through,
                                    from_depth=float(from_depth)), removal)
 
-    def drill(self, diameter: float, depth: float | None = None, at=(0.0, 0.0), through: bool = False) -> Setup:
-        """Twist-drilled holes; blind holes get a 118° point. ``depth`` is the full-diameter depth."""
+    def drill(self, diameter: float, depth: float | None = None, at=(0.0, 0.0), through: bool = False, *,
+              tol: str | None = None) -> Setup:
+        """Twist-drilled holes; blind holes get a 118° point. ``depth`` is the full-diameter depth. ``tol="H7"``
+        asks the maker to hold that class."""
         through = through or depth is None
         d = self.extent + OVER if through else float(depth)
         pts = self._pts(at)
+        if tol is not None:
+            self.builder.add_toleranced("drilled", float(diameter), tol, count=len(pts), axes=self._axes(pts),
+                                        feature=f"Ø{float(diameter):g} hole in {self.name}")
         removal = self._holes(float(diameter), d, pts, tip=not through)
         return self._add(Operation("drill", self, points=pts, depth=d, diameter=float(diameter), through=through,
                                    drill_diameter=float(diameter)), removal)
+
+    def ream(self, diameter: float, tol: str = "H7", depth: float | None = None, at=(0.0, 0.0),
+             through: bool = False, *, by: str | None = None) -> Setup:
+        """Drill a pilot and ream it to ``diameter`` ``tol`` (an ISO 286 hole class): the hole a pin, bushing or
+        bearing presses into. The ream is a second operation by ``by`` (default: the maker if it reams, else
+        Homegrown); the pilot leaves the reamer's allowance (data/fits.toml)."""
+        from ..fits import pilot
+
+        through = through or depth is None
+        d = self.extent + OVER if through else float(depth)
+        pts = self._pts(at)
+        before = pilot(float(diameter))
+        self.builder.add_second_op("ream", float(diameter), tol, by=by, count=len(pts), before=before,
+                                   depth=None if through else d, axes=self._axes(pts),
+                                   feature=f"Ø{float(diameter):g} {tol} reamed hole in {self.name}", after="drilled")
+        removal = self._holes(float(diameter), d, pts, tip=not through)
+        return self._add(Operation("drill", self, points=pts, depth=d, diameter=float(diameter), through=through,
+                                   drill_diameter=before), removal)
 
     def tap(self, thread: str, depth: float, at=(0.0, 0.0), through: bool = False,
             drill_depth: float | None = None, drill_diameter: float | None = None) -> Setup:

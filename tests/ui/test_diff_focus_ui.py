@@ -1,6 +1,10 @@
-"""One change of a diff shown alone: the parts around it turn a little see-through (never hidden), so a change
-inside the assembly (a shaft's groove in its bearing and plate) or inside a part (a wider bore) shows through
-them; the parts the change is about stay solid; every change again puts them back. Runs against the mock CLI."""
+"""One change of a diff shown alone: a fly-in as every zoom onto one thing makes (app/flyin.py, asked for by Faraz on
+2026-12-10): as close as a joining part's, iso to the face of the part it is in, and the parts in its way turn
+see-through grey, so a change inside the assembly (a shaft's groove in its bearing and plate) or inside a part (a
+wider bore) shows through them; the parts the change is about stay solid; every change again puts them back. Runs
+against the mock CLI."""
+
+import math
 
 import pytest
 from PySide6.QtCore import Qt
@@ -25,10 +29,29 @@ def _views(w, core, path) -> None:
     core.show_camera(keep, keep, 1.0)
 
 
-@pytest.mark.pr_ui
-def test_focused_change_dims_the_parts_around_it(qtbot, demo_project, fake_cli, evidence_dir):
-    from gusset.app.viewer import FOCUS_AROUND
+def _in_its_way(core, about: str) -> dict[str, float]:
+    """What the change shown alone found in its way: each see-through grey, at least the fly-in's amount; the part
+    the change is about never among them, and solid."""
+    from gusset.app.flyin import SEE_THROUGH
 
+    way = dict(core.guide_faded)
+    assert way and about not in way, way
+    for name in way:
+        assert _transparency(core, name) >= SEE_THROUGH - 0.01, name
+    assert _transparency(core, about) == pytest.approx(0.0)
+    return way
+
+
+def _iso_to_flat_face(core, about: str) -> None:
+    """The camera looks at the changed part's largest flat face at the iso angle, 54.7°."""
+    n = core.flat_face([about])
+    d = core.view.Camera().Direction()
+    cos = abs(d.X() * n[0] + d.Y() * n[1] + d.Z() * n[2])
+    assert math.degrees(math.acos(min(1.0, cos))) == pytest.approx(math.degrees(math.acos(1 / math.sqrt(3))), abs=1.0)
+
+
+@pytest.mark.pr_ui
+def test_focused_change_flies_in_through_the_parts_in_its_way(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     w.resize(1600, 1000)
     call = w.controller.call_tool
@@ -52,36 +75,38 @@ def test_focused_change_dims_the_parts_around_it(qtbot, demo_project, fake_cli, 
     assert _transparency(core, "shaft") == pytest.approx(0.0)
     assert _transparency(core, "base_plate") == pytest.approx(0.0)
 
-    # the groove's row clicked: the plate around it (a diffed part) and the bearing see-through, the shaft solid
+    # the groove's row clicked: the camera flies in iso to the shaft's face, the bearing round the groove (in its
+    # way) see-through, the shaft solid
     row = [it["key"] for it in w.diff_list.items].index(groove)
     rect = w.diff_list.list.visualItemRect(w.diff_list.list.item(row))
     qtbot.mouseClick(w.diff_list.list.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
     assert w.diff["focus"] == groove
-    qtbot.wait(400)  # the glide
+    qtbot.waitUntil(lambda: not w.viewer.gliding, timeout=5000)
     capture_window(w, w.viewer, evidence_dir / "focus-groove.png")
+    _iso_to_flat_face(core, "shaft")
+    way = _in_its_way(core, "shaft")
+    assert "bearing" in way
     _views(w, core, evidence_dir / "focus-groove.png")
-    assert FOCUS_AROUND == pytest.approx(0.5)  # a little see-through, never hidden (option A, 2026-12-09)
-    assert _transparency(core, "shaft") == pytest.approx(0.0)
-    assert _transparency(core, "base_plate") == pytest.approx(FOCUS_AROUND)
-    assert _transparency(core, "bearing") == pytest.approx(0.85, abs=0.01)  # the slider's, when fainter
-    # the slider set solid: the rest of the assembly is still see-through around the change
+    # the slider set solid: what is in its way is still see-through, the rest solid
     w.diff_bar.context.setValue(100)
-    assert _transparency(core, "bearing") == pytest.approx(FOCUS_AROUND)
-    assert _transparency(core, "base_plate") == pytest.approx(FOCUS_AROUND)
+    assert _in_its_way(core, "shaft") == way
+    assert all(_transparency(core, n) == pytest.approx(0.0) for n in core.ais
+               if n not in way and core.context.IsDisplayed(core.ais[n]))
     w.diff_bar.context.setValue(15)
 
     # the bore alone: a change inside the plate, the shaft in it see-through
     w.focus_change(bore)
-    qtbot.wait(400)
+    qtbot.waitUntil(lambda: not w.viewer.gliding, timeout=5000)
     capture_window(w, w.viewer, evidence_dir / "focus-bore.png")
+    _iso_to_flat_face(core, "base_plate")
+    assert "shaft" in _in_its_way(core, "base_plate")
     _views(w, core, evidence_dir / "focus-bore.png")
-    assert _transparency(core, "base_plate") == pytest.approx(0.0)
-    assert _transparency(core, "shaft") == pytest.approx(FOCUS_AROUND)
 
     # every change again (Esc): solid
     w.viewer.setFocus()
     qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
     assert w.diff["focus"] is None
+    assert not core.guide_faded
     assert _transparency(core, "shaft") == pytest.approx(0.0)
     assert _transparency(core, "base_plate") == pytest.approx(0.0)
     w.close()
@@ -110,10 +135,10 @@ def _through(core, path, points) -> float:
 
 
 @pytest.mark.pr_ui
-def test_focused_change_shows_through_a_metal_part_in_front(qtbot, demo_project, fake_cli, evidence_dir):
-    """A diffed part in front of the change shown alone (the aluminium plate in front of the shaft, seen from the
-    front) is see-through grey, not its own finish: a metal finish adds the studio's reflections whatever its
-    transparency, so the plate hid the shaft as if solid."""
+def test_focused_change_shows_through_a_metal_part_in_its_way(qtbot, demo_project, fake_cli, evidence_dir):
+    """A part in the way of the change shown alone (the steel bearing round the shaft's groove) is see-through grey,
+    not its own finish: a metal finish adds the studio's reflections whatever its transparency, so it hid the groove
+    as if solid. From the fly-in's camera the groove shows through it."""
     from gusset.app.viewer import CONTEXT_FINISH
 
     w = open_window(qtbot, demo_project)
@@ -132,19 +157,26 @@ def test_focused_change_shows_through_a_metal_part_in_front(qtbot, demo_project,
     core = w.viewer.core
     groove = next(it["key"] for it in w.diff_list.items if it["text"].startswith("Seal groove"))
     w.focus_change(groove)
-    w.viewer.stop_glide()
-    plate = core.ais["base_plate"]
-    assert plate.Transparency() == pytest.approx(0.5)
-    # the plate wears the see-through grey, not its aluminium finish (metallic, which stays opaque-looking)
-    pbr = plate.Attributes().ShadingAspect().Material().PBRMaterial()
+    qtbot.waitUntil(lambda: not w.viewer.gliding, timeout=5000)
+    bearing = core.ais["bearing"]
+    assert "bearing" in core.guide_faded
+    assert bearing.Transparency() >= 0.79
+    # the bearing wears the see-through grey, not its steel finish (metallic, which stays opaque-looking)
+    pbr = bearing.Attributes().ShadingAspect().Material().PBRMaterial()
     assert pbr.Metallic() == pytest.approx(CONTEXT_FINISH["metallic"])
     assert [round(c, 3) for c in (pbr.Color().GetRGB().Red(), pbr.Color().GetRGB().Green())] == \
         [round(c, 3) for c in CONTEXT_FINISH["color"][:2]]
-    # from the front: the shaft inside the plate (below the bearing's pocket) shows through the plate's side face
-    core.set_view("front")
-    shaft_box, plate_box = core._world_box("shaft"), core._world_box("base_plate")
-    z0 = max(shaft_box.CornerMin().Z(), plate_box.CornerMin().Z())
-    points = [(0.0, plate_box.CornerMin().Y(), z0 + f * 1.5) for f in (0.4, 0.6)]
-    through = _through(core, evidence_dir / "focus-groove-front.png", points)
-    assert through > 12, f"the shaft barely shows through the plate in front of it ({through:.1f} of 255)"
+    # the shaft inside the bearing shows through it, seen from where the camera flew
+    shaft_box, bearing_box = core._world_box("shaft"), core._world_box("bearing")
+    lo = [max(a, b) for a, b in zip((shaft_box.CornerMin().X(), shaft_box.CornerMin().Y(), shaft_box.CornerMin().Z()),
+                                    (bearing_box.CornerMin().X(), bearing_box.CornerMin().Y(),
+                                     bearing_box.CornerMin().Z()), strict=True)]
+    hi = [min(a, b) for a, b in zip((shaft_box.CornerMax().X(), shaft_box.CornerMax().Y(), shaft_box.CornerMax().Z()),
+                                    (bearing_box.CornerMax().X(), bearing_box.CornerMax().Y(),
+                                     bearing_box.CornerMax().Z()), strict=True)]
+    # on the shaft's axis near the bearing's top, above the groove (whose material is drawn over everything)
+    points = [((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] + f * (hi[2] - lo[2])) for f in (0.85, 0.95)]
+    core.diff_callouts.clear()  # the change's note sits on the groove: measure the model, not its balloon
+    through = _through(core, evidence_dir / "focus-groove-through.png", points)
+    assert through > 12, f"the shaft barely shows through the bearing in its way ({through:.1f} of 255)"
     w.close()

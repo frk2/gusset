@@ -230,6 +230,11 @@ def join_of(stmt: Statement) -> dict[str, Any] | None:
         process = next((_const(k.value) for k in node.keywords if k.arg == "process"), None)
         if isinstance(process, str):
             out["process"] = process
+    elif kind == "pressed":
+        fit = next((_const(k.value) for k in node.keywords if k.arg == "fit"), _const(node.args[0]) if node.args
+                   else None)
+        if isinstance(fit, str):
+            out["fit"] = fit
     return out
 
 
@@ -438,7 +443,7 @@ def join_code(join: dict[str, Any]) -> str:
         edge = join["edge_code"] if join.get("edge_code") else ref_code(join["edge"])
         return f"welded({edge}, process={q(join['process'])})" if join.get("process") else f"welded({edge})"
     if kind == "pressed":
-        return "pressed()"
+        return f"pressed(fit={q(join['fit'])})" if join.get("fit") else "pressed()"
     raise SourceError(f"join must be fastened, clamped, welded or pressed, got {kind!r}")
 
 

@@ -35,7 +35,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
 | Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, Arthan, JLC3DP, Fabworks, Digital Metal or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
 | No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". Dimensions and constraints the user adds with the Dimension tool are direct too (they never change geometry); only a driving dimension's new value goes to the agent (decided with Faraz on 2026-12-05, "Dimensions by hand"). A Ctrl-drag of a component through its degrees of freedom is direct too: release writes where it left it (decided with Faraz on 2026-12-08, Q3 B of "Component DOF and Ctrl-drag"; see "Ctrl-drag"). |
-| Scratchpads | Every agent conversation has one **scratchpad** in the viewport. A task agent's is what it staged, coloured as a diff (green added, red removed, orange changed) as it stages; the main agent's is the project. The agent explains it with **Show me's**: blue pills that glide the camera there, turn the other parts see-through and draw its notes and Gusset's measured dimensions on the geometry. Every Show me in the app looks and behaves the same. Decided with Faraz on 2026-12-07 (replacing the 2026-12-04 proposals); on 2026-12-09 the app named a task's the **Diff**, a toggle on its conversation's review bar beside Approve and Reject, and Preview went; see "Scratchpads" and "Show me". |
+| Diff and Show me's | Every agent conversation shows its work in the viewport. A task agent's **Diff** is what it staged, coloured as a diff (green added, red removed, orange changed) as it stages; the main agent's is the project. The agent explains it with **Show me's**: blue pills that glide the camera there, turn the other parts see-through and draw its notes and Gusset's measured dimensions on the geometry. Every Show me in the app looks and behaves the same. Decided with Faraz on 2026-12-07 (replacing the 2026-12-04 proposals); on 2026-12-09 the app named a task's the **Diff**, a toggle on its conversation's review bar beside Approve and Reject, and Preview went; on 2026-12-11 the agent's tool and skill dropped the old name scratchpad too; see "Diff and Show me's" and "Show me". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
 | Modified bought parts | A bought part a maker then machines or turns to fit (`PART = modified("<component>", by=..., process=Machined(...)\|Turned(...), changes=[...])`) is a made part whose stock is the bought part. It costs a purchase plus a machining job, so it is never the agent's default: it changes the made parts first and modifies a bought part only when the user allows it (a card, or their own **Modify…**). The tree shows **BOUGHT** and a **✎ MACHINED** pill; the process panel the bought part and the numbered changes with what Gusset measures. Decided with Faraz on 2026-12-09 (Scratchpad "Modified bought parts": Q1 B, Q2 A, Q3 A, Q4 A); see "Modified bought parts". |
 | Catalog | Catalogs, all searched at once and grouped in the Components panel: the built-in parametric library (bd_warehouse, Apache-2.0, plus Gusset's own generators), My library, McMaster-Carr (a vendor catalog: McMaster's own search through mcmaster-cli, on Enter) and the user's own catalogs, which the agent adds and customizes in the user's folder (decided 2026-11-30). Vendor addons (`gusset.vendors`): McMaster-Carr's search, prices and STEP files through mcmaster-cli, no browser and no account (decided 2026-12-09). See "Catalogs", "Vendors" and "McMaster-Carr rules". |
@@ -716,7 +716,7 @@ to hold one: "Constraints move components".)
   shortcut (`rename_datum(part, name, new_name)`, `remove_datum(part, name)`: its `DATUMS` entry, or a component's
   `[datums]`, edited and the part rebuilt); one in use says what uses it and offers neither. A
   variable dimension is drawn in brackets and listed as "variable". Esc in the viewport clears the picks (it leaves
-  a diff or the scratchpad first).
+  a diff or the Show me's first).
 - **Edit value…** of a driving dimension is a UI shortcut (`set_dimension(name, value)`): the new value is an
   `assembly.constraint` error until the model holds it, so the agent changes the parts or joints that set it in
   the same task, which the user reviews.
@@ -1961,47 +1961,50 @@ so the panel, tasks, cards and Show me's are the same for every CLI.
   tool (`skills(name)`), as their prompt's last section says.
 - An agentic catalog's search (`catalog/agentic.py`) still runs in Claude Code.
 
-### Scratchpads
+### Diff and Show me's
 
 Everything an agent shows the user is shown in a viewport, so the user decides from the model. Decided with Faraz on
 2026-12-07 (Toastty Scratchpad mockup "One scratchpad: staged changes + Show me"), replacing the 2026-12-04 design
 whose scratchpad was a separate model with proposals built on scratch copies: there is one place an agent puts
-things, and it is what it stages.
+things, and it is what it stages. The app calls it a task's **Diff** (2026-12-09), and on 2026-12-11 the agent's tool
+and skill dropped the old name too (`show_me`, `gusset:gusset-show-me`): no skill, prompt or tool the agents get says
+scratchpad, so an agent never names something the user cannot find. Only the code keeps the name
+(`src/gusset/scratchpad.py`, `Scratchpads`, the records' `scratchpad.json`).
 
-- **One per conversation** (`src/gusset/scratchpad.py`). A task agent's scratchpad **is its staged model**, shown
+- **One per conversation** (`src/gusset/scratchpad.py`). A task agent's Diff **is its staged model**, shown
   as a diff against the project by the diff's rules (`TaskManager.scratch_spec`): green added, red removed, orange
   changed or moved, numbered in the change list beside the viewport. It updates as the agent stages with its
   ordinary tools, before it proposes (rev 0: Gusset compares the staged files as `propose_task` would and numbers
   every change, a new part as "New part <name>") and after (the proposed revision, with the agent's notes). The
   agent may stage anything that helps it show an idea (a mock, a part not joined yet); Approve still holds the
-  task to Gusset's rules. The main agent never stages: its scratchpad shows the project as applied, with its Show
-  me's and no diff colours. There are no proposals: the agent stages the option it recommends and compares the
+  task to Gusset's rules. The main agent never stages: its Show me's are on the project as applied, with no diff
+  colours. There are no proposals: the agent stages the option it recommends and compares the
   others in its reply and with Show me's.
-- **`scratchpad(title, views)`** is a read-only tool (it never opens a task) that gives the conversation's
-  scratchpad a title and its Show me's, replacing the last ones. The `gusset:gusset-scratchpad` skill says when and
+- **`show_me(title, views)`** is a read-only tool (it never opens a task) that gives the conversation's
+  Show me's a title, replacing the last ones. The `gusset:gusset-show-me` skill says when and
   how. Each view is a **Show me**: `parts`, `refs` (faces, edges, bodies by index, or by `near: [x, y, z]` in the
   part's coordinates, pinned to an index when written) or a point and size; `text` (a sentence or two); up to six
   `notes` `{text, at}` and six `dimensions` `{between: [a, b]}` or `{of: ref}` with an optional label; a direction.
   **Gusset measures every dimension** (`showme_geometry.measure`: the shortest distance between two refs or points,
-  a circle's or cylinder's diameter, a straight edge's length) when the scratchpad is written and again on the
+  a circle's or cylinder's diameter, a straight edge's length) when the Show me's are written and again on the
   geometry shown; the agent never writes a number, and the tool returns the measured values for its reply. A ref
   not in the model, or a dimension Gusset cannot measure, fails the call with the reason.
-- **Diff.** The app calls a task's scratchpad its **Diff**, since that is what it is (the user's request,
-  2026-12-09; only the agent's tool and the code keep the name scratchpad). It never opens by itself: each update
+- **Diff.** The app calls a task's staged model its **Diff**, since that is what it is (the user's request,
+  2026-12-09). It never opens by itself: each update
   leaves a "Diff updated" card with Show diff › and its Show me pills in the agent's conversation, and the task's
   pinned review bar has **Diff**, a toggle: while the diff shows it reads Hide diff and a click hides it (Esc too).
-  There is no ▣ Show scratchpad in the conversation's header. Shown, the bar above the viewport has the blue Diff
+  The conversation's header has no button for it. Shown, the bar above the viewport has the blue Diff
   tag, its title, the diff's modes (Overlay, Before, After) and Hide diff (Esc); the list beside it has STAGED
   CHANGES and FROM THE AGENT (its Show me's). Hide, or previewing another task, puts back what the viewport showed.
   A shown diff refreshes in place when its agent stages more, proposes or writes it again. The main agent's has no
   review bar: its card reads "Show me's updated" with Show ›, the bar's tag is Show me's, and its Hide ✕ or Esc
   hides it (decided with Faraz on 2026-12-09, Scratchpad mockup "Diff on the sticky bar — mockup": Q1 B, Q2 B).
-- **Lifetime.** A task's scratchpad record is saved in `tasks/T-n/scratchpad.json` and survives a restart; Approve,
+- **Lifetime.** A task's Show me record is saved in `tasks/T-n/scratchpad.json` and survives a restart; Approve,
   Reject (or a discarded task) releases it and a shown one closes. The main agent's is in
   `.gusset/scratchpad/main.json` until it writes another or the user presses New chat.
 - **Older links keep working** (asked for by Faraz on 2026-12-09: "after a change, older show me links stop working").
   A write replaces the Show me's, but the record keeps the ones it dropped (`earlier`), and Approve or Reject moves a
-  task's into `tasks/T-n/showme.json`, so a link in an older reply still finds its Show me: on the scratchpad's model,
+  task's into `tasks/T-n/showme.json`, so a link in an older reply still finds its Show me: on the model it shows,
   or a released task's on the project. Every face and edge a Show me names remembers a point on it and its kind of
   surface or curve (`was`), so when a rebuild renumbers the part's faces and edges the link finds the same one again
   (`refresh_view`). A Show me whose parts, faces or edges are gone, or whose dimension cannot be measured, no longer
@@ -2009,12 +2012,12 @@ things, and it is what it stages.
   conversation's links are checked again after each change.
 - An applied or rejected task's diff, and ⇄ Versions, are **Changes**: the same view without the Diff tag; the
   closed task's review bar's Changes toggles it the same way.
-- Without the app (the standalone MCP server) there are no scratchpads.
+- Without the app (the standalone MCP server) there are no Diffs or Show me's (`show_me` refuses).
 
 ### Show me
 
 One look and one behaviour for every "show me" in the app (2026-12-07): the agent's Show me's (in its replies, its
-scratchpad card and the scratchpad's list), the change list's rows, a task card's part, the DFM findings and the
+"Diff updated" or "Show me's updated" card and the list beside the viewport), the change list's rows, a task card's part, the DFM findings and the
 assembly checks. The pill is `app/showme.py`: the Show me blue (`theme.show`, its own colour in both themes, apart
 from the Ubuntu-orange accent and the orange of "changed"), a crosshair and a short label; in rich text it is the
 same pill drawn as an image (`pill_html`). A click (`MainWindow.show_me`, `ViewerCore.show_me`):
@@ -2028,7 +2031,7 @@ same pill drawn as an image (`pill_html`). A click (`MainWindow.show_me`, `Viewe
   Dimensions' drawing) on the model, and its text in the status bar.
 
 Esc, or the next Show me, puts every part's look back; the camera stays. A change in the list shows its own note
-as its balloon. The markup and see-through are only for a Show me: the scratchpad and the Changes view otherwise
+as its balloon. The markup and see-through are only for a Show me: the Diff and the Changes view otherwise
 show the diff as it is.
 
 ### Fly-in
@@ -2230,7 +2233,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 - **The skill.** Gusset ships a Claude Code plugin (`src/gusset/agent/plugin/`) with the skill
   `gusset:gusset-task` and loads it on every turn with `--plugin-dir`, with `--tools Skill`. It tells
   the agent to plan one task, stage and check (`regen`, `dfm`, `check_assembly`), propose once with one
-  concrete note per change, reply in a few scratchpad-style lines, and revise the same task on
+  concrete note per change, reply in a few lines like a reviewer's note, and revise the same task on
   requested changes using the marks' faces. The system prompt tells the agent to use only Gusset's
   skills and the user's own (below), and that Gusset's win.
 - **The user's skills (2026-12-09, `skills.py`).** The user can have the agent add, change or remove their own

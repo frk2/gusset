@@ -381,7 +381,7 @@ class AppController(QObject):
             owner = tasks.open_id
         if owner != MAIN:
             if not tasks.is_open(owner):
-                raise ServiceError(f"{owner} is closed: its scratchpad went with it. Tell the user to ask the main "
+                raise ServiceError(f"{owner} is closed: its Diff and Show me's went with it. Tell the user to ask the main "
                                    "agent for a new task.")
             tasks.sandbox(owner)  # built once here if the task was restored from a previous session
         try:
@@ -537,7 +537,7 @@ class AppController(QObject):
         if service is None:
             raise ServiceError("no project is open in Gusset")
         tasks = self.tasks
-        if tool == "scratchpad":
+        if tool == "show_me":
             return self._scratchpad_tool(args, agent)
         if tool in TASK_TOOLS or tool in DISPATCH_TOOLS or tool == "use_part_option":
             out = self._task_tool(tool, args, agent)

@@ -226,13 +226,13 @@ async def dispatch(call, prompt: str) -> str:
         return f"Passed it on to {named}." if ok else f"message_task failed: {out}"
     if low.endswith("?") or low.startswith(("hello", "hi ")):
         if "scratchpad" in low:
-            ok, out = await call("scratchpad", {
+            ok, out = await call("show_me", {
                 "title": "Where the bracket is held",
                 "views": [{"id": "screws", "label": "M5 screws", "parts": ["screw_1", "screw_2"], "direction": "top",
                            "notes": [{"text": "Two M5 screws into the plate",
                                       "at": {"component": "screw_1", "topology": "body"}}]}]})
-            return ("Two [M5 screws](gusset:view/screws) hold the bracket; it is in the scratchpad." if ok
-                    else f"scratchpad failed: {out}")
+            return ("Two [M5 screws](gusset:view/screws) hold the bracket." if ok
+                    else f"show_me failed: {out}")
         if "selection" in low:
             ok, out = await call("get_selection", {})
             sel = out.get("selection", []) if isinstance(out, dict) else []
@@ -526,7 +526,7 @@ async def scratchpad_task(call) -> str:
     if at is None:
         return f"part_diff found no change: {diff}"
     wall = {"component": "bracket", "topology": "face", "near": at}  # the hole's wall: Gusset measures its Ø
-    ok, pad = await call("scratchpad", {
+    ok, pad = await call("show_me", {
         "title": "Cable hole for an M8 gland",
         "views": [{"id": "hole", "label": "Cable hole", "text": "Ø10.5 fits an M8 gland; Ø12.5 for M10 leaves too "
                    "little edge.", "parts": ["bracket"], "refs": [wall],
@@ -536,7 +536,7 @@ async def scratchpad_task(call) -> str:
                    "dimensions": [{"between": [{"component": "screw_1", "topology": "body"},
                                                {"component": "screw_2", "topology": "body"}], "label": "apart"}]}]})
     if not ok:
-        return f"scratchpad failed: {pad}"
+        return f"show_me failed: {pad}"
     ok, rep = await call("propose_task", {
         "title": "Bigger cable hole in the bracket", "summary": "Ø10.5 for an M8 gland.",
         "changes": [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5", "why": "fits an M8 gland"}]})
@@ -559,12 +559,12 @@ async def raise_hole_task(call) -> str:
     if at is None:
         return f"part_diff found no new hole: {diff}"
     wall = {"component": "bracket", "topology": "face", "near": at}
-    ok, pad = await call("scratchpad", {
+    ok, pad = await call("show_me", {
         "title": "Cable hole 4 mm higher",
         "views": [{"id": "raised", "label": "Raised hole", "parts": ["bracket"], "refs": [wall],
                    "dimensions": [{"of": wall}], "direction": "left"}]})
     if not ok:
-        return f"scratchpad failed: {pad}"
+        return f"show_me failed: {pad}"
     ok, rep = await call("propose_task", {
         "title": "Bigger cable hole in the bracket, 4 mm higher", "summary": "Ø10.5 for an M8 gland, raised.",
         "changes": [{"part": "bracket", "what": "Cable hole Ø8.5 → Ø10.5, 4 mm higher", "why": "gland clearance"}]})

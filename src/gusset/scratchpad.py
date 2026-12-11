@@ -1,8 +1,11 @@
-"""Agent scratchpads: what an agent has staged, shown in the viewport, and its Show me's that explain it.
+"""What an agent shows in the viewport: what it has staged (a task's Diff) and its Show me's that explain it.
+
+"Scratchpad" is only the code's name: the app says Diff and Show me's, and no skill, prompt or tool the agents get
+says scratchpad (the tool is ``show_me``, its skill ``gusset:gusset-show-me``).
 
 A task agent has one scratchpad: its task's staged model, coloured as a diff against the project (green added, red
 removed, orange changed), updated as it stages. It stages anything it likes there with its ordinary tools; Approve still
-holds the task to Gusset's rules. ``scratchpad(title, views)`` adds the agent's **Show me's**: points of interest, each
+holds the task to Gusset's rules. ``show_me(title, views)`` adds the agent's **Show me's**: points of interest, each
 with a short explanation, text notes and dimensions on the real geometry. Gusset measures every dimension
 (``showme_geometry``), so its number is the model's. The agent links them in its conversation (``gusset:view/<id>``)
 and each one is a Show me pill there and in the scratchpad's list: a click glides the camera there, turns the other
@@ -371,7 +374,7 @@ class Scratchpads:
 
         title = " ".join(str(title or "").split())
         if not title:
-            raise ScratchpadError("give the scratchpad a short title")
+            raise ScratchpadError("give your Show me's a short title")
         views = [check_view(v) for v in views or []]
         if len(views) > MAX_VIEWS:
             raise ScratchpadError(f"at most {MAX_VIEWS} views")
@@ -412,13 +415,13 @@ class Scratchpads:
         self._emit(agent, record)
         staged = ("your task's staged model, coloured as a diff against the project as it stands; stage with your "
                   "ordinary tools and it updates") if agent != MAIN else "the project as applied (you never stage)"
-        return {"scratchpad": agent, "title": record["title"], "shows": staged, "views": [v["id"] for v in views],
+        return {"show_me": agent, "title": record["title"], "shows": staged, "views": [v["id"] for v in views],
                 "measured": measured,
-                "note": "Each view is a Show me pill in your conversation and in the scratchpad's list: a click glides "
+                "note": "Each view is a Show me pill in your conversation and in the list beside the viewport: a click glides "
                         "the camera there, turns the other parts see-through and draws its notes and dimensions. "
-                        "Your final reply this turn explains the scratchpad: what you staged, the numbers that "
+                        "Your final reply this turn explains them: what you staged, the numbers that "
                         "decide (the measured ones above), your pick and why, linking [a label](gusset:view/<id>). "
-                        "It replaces your earlier scratchpad."}
+                        "They replace your earlier Show me's."}
 
     # ------------------------------------------------------------ older links
     def archive_path(self, agent: str) -> Path:

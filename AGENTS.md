@@ -128,8 +128,9 @@ scripts/website.py packages website/ as an EmptyOS static Thing (what ./emptyos-
   partdiff.py       the part diff (kernel): added and removed regions, round features, change groups, notes matched
   taskdiff.py       the whole-task diff: the assembly's changes (joints, fasteners, instances added, removed, moved),
                     their note numbers, the viewer's spec of every part a task touched
-  scratchpad.py     agent scratchpads: one per conversation (a task's is its staged changes, shown as a diff), its
-                    Show me's (notes, dimensions) checked against the model, released with the task
+  scratchpad.py     what an agent shows (the code's name only): a task's Diff (its staged changes, shown as a diff)
+                    and the Show me's of the agent's `show_me` tool (notes, dimensions) checked against the model,
+                    released with the task; agents' skills, prompts and tools never say scratchpad
   showme_geometry.py a Show me's refs as world shapes and the dimensions Gusset measures between them (OCP only)
   tasks.py          agent tasks: a change staged in a sandbox copy, proposed with notes, applied as one step; several
                     open at once, each with its own task agent; the agent's part cards and ready card

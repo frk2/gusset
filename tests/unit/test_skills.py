@@ -118,7 +118,7 @@ def test_task_stages_and_apply_writes(tmp_path):
     from gusset.service import ServiceError
 
     with pytest.raises(ServiceError, match="built-in skill"):
-        sb.skill_save("gusset-scratchpad", DESC, BODY)
+        sb.skill_save("gusset-show-me", DESC, BODY)
     with pytest.raises(ServiceError, match="no skill"):
         sb.skill_remove("nothing")
     with pytest.raises(ServiceError, match="built-in skill"):

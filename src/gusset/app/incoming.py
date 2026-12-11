@@ -552,6 +552,7 @@ class GuideOverlay:
     def _structure(self):
         from OCP.Aspect import Aspect_TOTP_LEFT_UPPER
         from OCP.Graphic3d import (
+            Graphic3d_DisplayPriority_Topmost,
             Graphic3d_Structure,
             Graphic3d_TMF_2d,
             Graphic3d_TransformPers,
@@ -562,6 +563,8 @@ class GuideOverlay:
             self.structure = Graphic3d_Structure(self.manager)
             self.structure.SetMutable(True)
             self.structure.SetZLayer(Graphic3d_ZLayerId_TopOSD)
+            # over the dimensions' and datums' labels, which share the layer: the still bubble may sit on one
+            self.structure.SetDisplayPriority(Graphic3d_DisplayPriority_Topmost)
             self.structure.SetTransformPersistence(Graphic3d_TransformPers(Graphic3d_TMF_2d, Aspect_TOTP_LEFT_UPPER))
         return self.structure
 

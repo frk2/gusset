@@ -29,6 +29,8 @@ from PySide6.QtWidgets import (
 
 from .. import topology
 from ..activity import LOG
+from ..agent.backends import DEFAULT as DEFAULT_AGENT
+from ..agent.backends import LABELS as AGENT_LABELS
 from ..agent.cli import ModelOption
 from ..agent.stream import AgentEvent, short_tool_name
 from ..scratchpad import link_target
@@ -273,7 +275,7 @@ def setup_html(help_: dict[str, Any]) -> str:
 
 
 class SetupCard(QFrame):
-    """Shown in the agent panel while Claude Code is missing or signed out."""
+    """Shown in the agent panel while the agent CLI (Claude Code, Codex or Antigravity) is missing or signed out."""
 
     recheckRequested = Signal()
 
@@ -378,7 +380,9 @@ class AgentPanel(QWidget):
     newChatRequested = Signal()
     chipRemoved = Signal(str)  # reference id
     markupRemoved = Signal()  # the Mark up pill's ✕: leave Mark up
-    turnOptionsChanged = Signal(str, str)  # model, effort (empty means Claude's default)
+    turnOptionsChanged = Signal(str, str)  # model, effort (empty means the agent CLI's default)
+    agentChanged = Signal(str)  # the agent CLI the user picked for the main agent and new tasks ("claude", "codex"…)
+    agentOptionsShown = Signal()  # the options row opened: the window checks the CLIs not checked yet
     taskAction = Signal(str, str)  # a task card's action and task id
     conversationChanged = Signal(str)  # the conversation shown: "" (the dispatcher) or a task id
     scratchpadRequested = Signal(str)  # a "Show ›" link on an agent's card: "" (the main agent's) or a task id
@@ -469,9 +473,16 @@ class AgentPanel(QWidget):
         self.options = QWidget(objectName="agentOptions")  # shown by the model button
         options = QHBoxLayout(self.options)
         options.setContentsMargins(0, 0, 0, 0)
+        self.agent_choice = QComboBox(objectName="agentCli", accessibleName="Agent")
+        for name, text in AGENT_LABELS.items():
+            self.agent_choice.addItem(text, name)
+        self.agent_choice.setToolTip("The agent CLI for the main agent and new tasks, signed in with your own plan. "
+                                     "A task keeps the agent it started with.")
+        self.agent_states: dict[str, str] = {}  # an agent CLI that cannot run now: why ("not installed")
         self.model_choice = QComboBox(objectName="agentModel", accessibleName="Claude model")
         self.effort_choice = QComboBox(objectName="agentEffort", accessibleName="Claude effort")
-        for name, combo, width in (("Model", self.model_choice, 11), ("Effort", self.effort_choice, 7)):
+        for name, combo, width in (("Agent", self.agent_choice, 9), ("Model", self.model_choice, 11),
+                                   ("Effort", self.effort_choice, 7)):
             label = QLabel(name, objectName="agentOptionLabel")
             label.setBuddy(combo)
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -482,6 +493,7 @@ class AgentPanel(QWidget):
         self.set_turn_options(())
         self.model_choice.currentIndexChanged.connect(self._on_model_choice)
         self.effort_choice.currentIndexChanged.connect(self._emit_turn_options)
+        self.agent_choice.currentIndexChanged.connect(self._on_agent_choice)
 
         self.options.hide()
 
@@ -493,6 +505,7 @@ class AgentPanel(QWidget):
         self.model_button = QToolButton(objectName="agentModelButton", checkable=True)
         self.model_button.setToolTip("Model and effort for the next turn")
         self.model_button.toggled.connect(self.options.setVisible)
+        self.model_button.toggled.connect(lambda on: on and self.agentOptionsShown.emit())
         self.send_button = QPushButton("Send")
         self.send_button.setObjectName("sendButton")
         self.send_button.clicked.connect(self._on_send)
@@ -734,6 +747,29 @@ class AgentPanel(QWidget):
     def turn_options(self) -> tuple[str, str]:
         return self.model_choice.currentData(), self.effort_choice.currentData()
 
+    def agent_name(self) -> str:
+        """The agent CLI picked for the main agent and new tasks."""
+        return self.agent_choice.currentData() or DEFAULT_AGENT
+
+    def set_agent(self, name: str) -> None:
+        with QSignalBlocker(self.agent_choice):
+            self.agent_choice.setCurrentIndex(max(0, self.agent_choice.findData(name)))
+        self._update_turn_options()
+
+    def set_agent_state(self, name: str, problem: str | None) -> None:
+        """An agent CLI's state in the Agent list: its name, and why it cannot run now ("not installed")."""
+        if problem:
+            self.agent_states[name] = problem
+        else:
+            self.agent_states.pop(name, None)
+        i = self.agent_choice.findData(name)
+        if i >= 0:
+            self.agent_choice.setItemText(i, AGENT_LABELS[name] + (f" — {problem}" if problem else ""))
+
+    def _on_agent_choice(self) -> None:
+        self._update_turn_options()
+        self.agentChanged.emit(self.agent_name())
+
     def _set_effort_choices(self, effort: str) -> None:
         option = self._models.get(self.model_choice.currentData() or "default")
         with QSignalBlocker(self.effort_choice):
@@ -751,15 +787,29 @@ class AgentPanel(QWidget):
             text = "Default model" if not self.model_choice.currentData() else model
             if self.effort_choice.currentData():
                 text += f" · {effort}"
+            agent = self.agent_name()
+            # Claude Code's button says only its model, as it always has; another CLI's names the CLI when its model is
+            # the default (a chosen model's own name says whose it is, and the button stays short)
+            if agent != DEFAULT_AGENT and not self.model_choice.currentData():
+                text = f"{AGENT_LABELS[agent]} · {text}"
             self.model_button.setText(text + " ▾")
+            self.model_button.setToolTip(f"{AGENT_LABELS[agent]} · {model if self.model_choice.currentData() else 'default model'}"
+                                         + (f" · {effort}" if self.effort_choice.currentData() else "")
+                                         + ": the agent, model and effort for the next turn")
         has_models = self.model_choice.count() > 1
         has_effort = self.effort_choice.count() > 1
         self.model_choice.setEnabled(has_models and not busy)
         self.effort_choice.setEnabled(has_effort and not busy)
-        unavailable = "Model and effort choices are not available from Claude Code."
-        self.model_choice.setToolTip("Claude model for the next turn. Default uses Claude Code's settings."
+        self.agent_choice.setEnabled(not (self.convs[DISPATCHER].busy if hasattr(self, "convs") else False))
+        agent = self.agent_name()
+        who = AGENT_LABELS[agent]
+        model_word = "Claude model" if agent == DEFAULT_AGENT else f"{who} model"
+        unavailable = f"Model and effort choices are not available from {who}."
+        self.model_choice.setAccessibleName(model_word)
+        self.effort_choice.setAccessibleName("Claude effort" if agent == DEFAULT_AGENT else f"{who} effort")
+        self.model_choice.setToolTip(f"{model_word} for the next turn. Default uses {who}'s settings."
                                      if has_models else unavailable)
-        self.effort_choice.setToolTip("Reasoning effort for the next turn. Default uses Claude Code's settings."
+        self.effort_choice.setToolTip(f"Reasoning effort for the next turn. Default uses {who}'s settings."
                                       if has_effort else "No effort overrides reported for this model."
                                       if self._models else unavailable)
         if hasattr(self, "send_button"):
@@ -952,6 +1002,8 @@ class AgentPanel(QWidget):
                                conv=conv_id)
             elif tools:
                 self.add_entry("info", f"{ev.data.get('model')} · {len(tools)} Gusset tools", conv=conv_id)
+            elif agent := ev.data.get("agent"):  # Codex and Antigravity: which CLI and model this conversation runs in
+                self.add_entry("info", f"{agent} · {ev.data.get('model') or 'default model'}", conv=conv_id)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)

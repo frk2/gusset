@@ -310,6 +310,45 @@ def test_the_message_box_is_one_line_and_the_model_button_shows_the_choices(qtbo
     assert not panel.options.isVisible()
 
 
+@pytest.mark.pr_ui
+def test_the_agent_picker_names_each_cli_and_its_state(qtbot, evidence_dir):
+    from gusset.agent.cli import ModelOption
+    from gusset.app.window import STYLE
+
+    panel = AgentPanel()
+    qtbot.addWidget(panel)
+    panel.setStyleSheet(STYLE)
+    panel.resize(520, 360)
+    panel.show()
+    qtbot.waitExposed(panel)
+    picked = []
+    panel.agentChanged.connect(picked.append)
+    shown = []
+    panel.agentOptionsShown.connect(lambda: shown.append(True))
+    panel.model_button.click()
+    assert shown == [True] and panel.agent_choice.isVisible()
+    combo = panel.agent_choice
+    assert [combo.itemData(i) for i in range(combo.count())] == ["claude", "codex", "antigravity"]
+    assert panel.agent_name() == "claude" and panel.model_button.text() == "Default model ▾"
+    panel.set_agent_state("antigravity", "not installed")
+    assert combo.itemText(2) == "Antigravity — not installed"
+    combo.setCurrentIndex(1)
+    assert picked == ["codex"] and panel.model_button.text() == "Codex · Default model ▾"
+    panel.set_turn_options((ModelOption("gpt-fake-6", "GPT-Fake-6", ("low", "high")),), "gpt-fake-6", "high")
+    assert panel.model_button.text() == "GPT-Fake-6 · High ▾"  # short: the model's name says whose it is
+    assert panel.model_button.toolTip().startswith("Codex · GPT-Fake-6 · High")
+    assert panel.model_choice.accessibleName() == "Codex model" and "Codex's settings" in panel.model_choice.toolTip()
+    panel.grab().save(str(evidence_dir / "agent-picker.png"))
+    panel.set_agent_state("antigravity", None)
+    assert combo.itemText(2) == "Antigravity"
+    panel.set_agent("claude")  # the window restoring the saved choice: no signal
+    assert picked == ["codex"] and panel.model_choice.accessibleName() == "Claude model"
+    panel.set_busy(True)
+    assert not combo.isEnabled()  # the main agent's turn runs in its CLI until it ends
+    panel.set_busy(False)
+    assert combo.isEnabled()
+
+
 def test_expanding_an_earlier_tool_call_keeps_the_reading_position(qtbot):
     panel = AgentPanel()
     qtbot.addWidget(panel)

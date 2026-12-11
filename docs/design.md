@@ -15,7 +15,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | Topic | Decision |
 |---|---|
 | App stack | Python. PySide6 (Qt 6) desktop app. OCCT's native V3d/AIS viewer (OpenGL, hardware accelerated) embedded in a Qt widget, picking exact B-rep faces/edges/bodies. build123d + OCP run in a separate kernel worker process. Native on Ubuntu and Windows. |
-| Agent | The user's own **Claude Code subscription**: Gusset drives the installed, signed-in `claude` CLI headless (directly, or through the Python `claude-agent-sdk`, which launches that CLI). Gusset never sets or asks for `ANTHROPIC_API_KEY`. Gusset's tools are an MCP server the CLI loads; the same server also lets an interactive Claude Code session drive Gusset. |
+| Agent | The user's own **Claude Code subscription** by default: Gusset drives the installed, signed-in `claude` CLI headless (directly, or through the Python `claude-agent-sdk`, which launches that CLI). The user may pick **Codex** (their ChatGPT plan) or **Antigravity** (their Google account) instead ("Agent CLIs", decided 2026-12-11). Gusset never sets or asks for an API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`…) and strips them from every CLI. Gusset's tools are an MCP server the CLI loads; the same server also lets an interactive Claude Code session drive Gusset. |
 | Layout | Layout A: model tree left, viewport center, process/DFM panel under the viewport, Agent, Tasks and Components docked right. The project name and path live in the window title. Menus and the main toolbar use icons, with the Gusset mark beside the wordmark. |
 | Viewport look | Bodies look like what they are made of, and their form and edges read at a glance as in other CAD: physically based (PBR) shading lit by a smooth studio Gusset makes itself (a bright sky overhead falling off to a mid-grey floor, a little brighter to the front left; image-based lighting baked once per view; the background stays the plain gradient), plus a camera-relative key light, 8x MSAA. A metal shades by what it reflects, so the top, front and side of a box read as three tones and a tube shades light to dark across its diameter; the studio has no softboxes or walls, so a turning part shows no hard light and dark bands. Metals are a little rough (bare steel 0.44). Every body traces its edges in 1.6 px lines of the theme's edge colour (a lighter one on a near-black finish such as black oxide) and, on a GPU, its outline (OCCT's silhouette pass; not on a see-through mock). The dark theme's viewport is a mid-dark grey (not near black), so black parts stand out from it. On a hardware GPU (the "high" tier, `look.quality`) an overhead light casts shadow maps onto a ground disc under the scene that fades into the background, and curved faces mesh finer; software OpenGL (llvmpipe: CI, virtual displays, VMs) gets the "low" tier, the same lighting and edges without ground, shadow, outline or the finer mesh, at its old frame rate. `GUSSET_VIEW_QUALITY=high|low` overrides. A made part takes the finish of its material's family (aluminium, stainless, steel, brass, plastic …), a bought part the finish of its catalog family (black oxide screws, polished bearing steel, anodized extrusion, a painted motor can); finishes live in `data/appearance.toml`. Process stays visible as the tag in the tree; a bridge ghost keeps its process colour. Drivers without PBR fall back to Phong with the same finishes. |
 | Viewport hover | Hover highlights for bodies, faces and edges use the scene's depth, so opaque geometry in front hides the covered portions. Datums, references, dimensions, constraints and joint glyphs, drawn over the parts, take the hover and the click before the part behind them. Every hover, snap and pick keeps the colour of what it lights, a little brighter, never a colour of its own: a part's finish lifted toward white (a small step under the cursor, a larger one selected); a datum's, reference's, dimension's, constraint's or joint glyph's lines and tag a step away from the viewport (toward white on the dark theme, toward black on the light one), and a little wider; the Dimension, Measure, Point, Axis, Plane and Line tools' snaps and picks in the colour of the part (or datum) they are on. Findings, Show me and diffs keep their own colours, which say what they mean. The amounts live in `app/theme.py` (`HOVER_LIFT`, `PICK_LIFT`, `SNAP_LIFT`, ...). Asked for by Faraz on 2026-12-08 ("the yellow is too much"). |
@@ -1907,6 +1907,33 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
 The Agent chat groups all tool calls in a turn under one collapsed row at the first call.
 The row counts the calls and flags any failures. Click it to see each call's status, arguments
 and result preview, or click again to collapse it. Messages and review cards stay visible.
+
+### Agent CLIs
+
+Decided 2026-12-11: the agent is the user's own CLI, signed in with their own plan, and the user picks which one in the
+Agent panel's options row (the model button): **Agent** (Claude Code, Codex, Antigravity) before Model and Effort.
+Claude Code stays the default and runs exactly as before. The pick is saved (`agent/cli`) and is the CLI of the main
+agent and of every new task; the main agent's conversation starts again in the new CLI (a conversation cannot move
+between CLIs); a task keeps the CLI it began in for its whole conversation (its stored session id says which:
+`codex:<thread>`, `antigravity:<session>`, Claude's as before). Each CLI's model and effort are saved apart. The list
+says when a CLI is not installed or not signed in; picking it shows its setup card (how to install and sign in, which is
+the user's step). `agent/backends.py` starts each CLI and gives it a driver that turns its output into the same events,
+so the panel, tasks, cards and Show me's are the same for every CLI.
+
+- **Codex** (`agent/codex.py`): each turn is one `codex exec --json` process (`exec resume <thread>` after the first),
+  its message on stdin. Only Gusset's MCP server: no shell (`--disable shell_tool`), a read-only sandbox, no approvals,
+  none of the user's `config.toml`; web search for a task agent only. Gusset's prompt is the thread's developer
+  instructions (in the first message on Windows, whose command line is too short for it). The control token reaches
+  the MCP server by name (`env_vars`), never on the command line. Its text arrives a message at a time.
+- **Antigravity** (`agent/antigravity.py`): `agy acp`, the Agent Client Protocol: Gusset is its client. `session/new`
+  (or `session/load` to resume) carries Gusset's MCP server and appends Gusset's prompt to Antigravity's; one
+  `session/prompt` per message; the process stays between turns like Claude Code's. Antigravity asks its client before
+  every command, edit or MCP call: Gusset allows only `call_mcp_tool` on its own server (and a task agent's web
+  search) and refuses the rest; it offers no file system or terminal. Its working folder is a scratch folder in
+  `.gusset/agents/`, never the project.
+- **Skills**: only Claude Code loads Gusset's plugin. The other CLIs read the same skills through Gusset's `skills`
+  tool (`skills(name)`), as their prompt's last section says.
+- An agentic catalog's search (`catalog/agentic.py`) still runs in Claude Code.
 
 ### Scratchpads
 

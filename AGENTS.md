@@ -166,7 +166,8 @@ scripts/website.py packages website/ as an EmptyOS static Thing (what ./emptyos-
   activity.py       the activity log the Status tab shows (any thread appends; the tab drains it on a timer)
   service.py        project operations shared by the app and the MCP tools
   part_import.py    made STEP inspection and atomic multi-solid import (parts/<name>.py + .step)
-  agent/            claude CLI driver, stream-json parser, prompts (the main agent's and the task agents'), MCP server
+  agent/            the agent CLIs (backends.py: Claude Code, the default; codex.py; antigravity.py, an ACP client),
+                    claude CLI driver, stream-json parser, prompts (the main agent's and the task agents'), MCP server
                     (each role's tools), control channel; plugin/: the
                     agent's built-in skills (gusset:gusset-task), loaded with --plugin-dir
   app/              Qt window (layout A), OCCT viewer (ghosts; PBR finishes, studio lighting, quality tiers and the shadow ground in look.py), panels,
@@ -241,8 +242,12 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   maker (`tests/fixtures/mock_makers.py`, the stock stand-in, `GUSSET_NO_NETWORK`). Homegrown checks the user's machines
   (`<config>/homegrown.toml`, or a project's `[[homegrown.machine]]`); tests use
   `tests/fixtures/makers/homegrown.toml`.
-- The agent is the user's Claude Code subscription through the installed `claude` CLI. Never set,
-  read or ask for `ANTHROPIC_API_KEY`; Gusset strips it from the CLI's environment.
+- The agent is the user's Claude Code subscription through the installed `claude` CLI by default, or the CLI they
+  pick in the Agent panel: Codex (their ChatGPT plan, `agent/codex.py`) or Antigravity (their Google account, `agy acp`,
+  `agent/antigravity.py`); `agent/backends.py` starts each and turns its output into the same events (design.md,
+  "Agent CLIs"). Never set, read or ask for an API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`…);
+  Gusset strips them from every CLI's environment. Each CLI gets only Gusset's MCP tools (and a task agent's web
+  search); tests use the stand-ins `tests/fake_claude.py`, `fake_codex.py` and `fake_agy.py`, never a real CLI.
 - Vendors are addons (`src/gusset/vendors/`, the `gusset.vendors` entry point group); Gusset's core
   talks only to the `Vendor` interface and applies the vendor's policy. McMaster-Carr is reached only
   through mcmaster-cli in `vendors/mcmaster.py`, with a session `vendors/mcmaster_session.py` opens in Qt WebEngine

@@ -33,7 +33,7 @@ def test_a_cli_status_after_close_starts_no_agent(qtbot, plate_project, fake_cli
     status = w.session.status
     w.close()
     assert not w.session.started and w._spare is None
-    w.session._status_ready.emit(status)  # the check started at open answers now
+    w.session._status_ready.emit((w.session.backend, status))  # the check started at open answers now
     qtbot.wait(200)  # the prewarm it schedules runs
     assert not w.session.started and w._spare is None
 

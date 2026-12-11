@@ -3063,6 +3063,7 @@ class MainWindow(QMainWindow):
                 self.bottom_tabs.setCurrentWidget(self.process_panel)
         self.process_panel.setProperty("item", name)
         item = self.items.get(name)
+        self.process_panel.fits = list((self.assembly or {}).get("fits") or [])
         self.process_panel.show_item(item)
         self.makers_panel.show_part(name, item)
         self.act_versions.setEnabled(bool(item and item.get("kind") == "part"))

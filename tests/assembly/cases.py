@@ -11,6 +11,8 @@ ON_TOP = 'ASSEMBLY.rigid("seat", frame("plate", "block_seat"), origin("block"), 
 ARM = 'ASSEMBLY.add("arm")\nASSEMBLY.add("post")\n'
 HINGE = ('ASSEMBLY.revolute("hinge", frame("plate", "hinge"), face("arm", 10, type="cylinder", radius=3, '
          'center=({x}, 0, 2.5)), angle={angle}, limits=(0, 120))\n')
+PRESS = ('ASSEMBLY.add("housing", "{housing}", fixed=True, at=(0, 90, 0))\nASSEMBLY.add("bushing", "bushing_mock")\n'
+         'ASSEMBLY.rigid("bushing_pressed", frame("housing", "seat"), frame("bushing", "seat"), join=pressed())\n')
 POST = 'ASSEMBLY.rigid("post_seat", frame("plate", "post_seat"), origin("post"), offset={offset})\n'
 
 CASES = [
@@ -43,6 +45,9 @@ CASES = [
     ("assembly.interference", "error",
      BLOCK + ON_TOP,
      BLOCK + ON_TOP.replace('origin("block"), ', 'origin("block"), offset=-3, ')),
+    ("assembly.fit", "warning",  # a bushing pressed in: a reamed seat holds H7, a milled one (JLCCNC) does not
+     PRESS.format(housing="reamed_housing"),
+     PRESS.format(housing="plain_housing")),
     ("assembly.mock_unattached", "error",
      'ASSEMBLY.add("sensor", "sensor_mock")\nASSEMBLY.rigid("sensor_seat", frame("plate", "block_seat"), '
      'frame("sensor", "mount"))\n',

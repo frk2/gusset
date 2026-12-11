@@ -109,13 +109,16 @@ class AssemblyPanel(QWidget):
         s = asm["summary"]
         dof = asm["dof"]
         moving = [f"{n} {d}" for n, d in dof["joints"].items() if d]
-        inter = [f for f in asm["findings"] if f["rule"] in ("assembly.interference", "assembly.motion_interference")]
+        inter = [f for f in asm["findings"] if f["rule"] in ("assembly.interference", "assembly.motion_interference")
+                 and f["severity"] != "info"]  # a screw's thread or a press fit's overlap is info, not interference
+        pressed = any(f["rule"] == "assembly.fit" for f in asm["findings"])
         pending = asm.get("pending") or {}  # the first look at a build: some pairs are still being checked
         lead = (f'<b style="color:{ERROR_COLOR}">{s["errors"]} error(s)</b>' if s["errors"] else
                 f'<b style="color:{MUTE}">checking…</b>' if pending else
                 f'<b style="color:{WARN}">no errors</b>' if s["warnings"] else f'<b style="color:{OK}">all checks pass</b>')
         inter_text = (f"checking interference of {pairs_text(pending['pairs'])}…" if pending else
-                      "interference found" if inter else "no interference")
+                      "interference found" if inter else "no interference (press fits overlap as fitted)" if pressed
+                      else "no interference")
         self.header.setText(
             f'<b style="font-size:13px">Assembly</b>&nbsp;&nbsp;{len(asm["instances"])} components · '
             f'{len(asm["joints"])} joints · <b>{dof["total"]} DOF</b>'

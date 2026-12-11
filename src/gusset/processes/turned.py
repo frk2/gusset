@@ -188,8 +188,11 @@ class TurnedBuilder(ProcessBuilder):
         self._changed()
         return self
 
-    def bore(self, diameter: float, depth: float, end: str = "start") -> TurnedBuilder:
-        """An axial bore from one end ("start" = lowest z, "end" = highest z)."""
+    def bore(self, diameter: float, depth: float, end: str = "start", *, tol: str | None = None) -> TurnedBuilder:
+        """An axial bore from one end ("start" = lowest z, "end" = highest z). ``tol="H7"`` asks the maker to
+        hold that class (its standard tolerance or a tighter option)."""
+        if tol is not None:
+            self.add_toleranced("bored", float(diameter), tol, feature=f"Ø{float(diameter):g} bore at the {end}")
         sk = self._need()
         z0, z1 = self.z_range
         if end not in ("start", "end"):

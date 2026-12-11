@@ -32,6 +32,18 @@ _RULES = [
     Rule("maker.size", "common", "Fits the maker's machines", "error",
          "The part fits the maker's envelope or a Homegrown machine (mill travel, lathe swing and length, "
          "printer volume) and is not below the maker's smallest part."),
+    Rule("second_op.maker", "common", "Second operation's maker", "error",
+         "A ream or bore after the part's own process (ream=, tb.ream(), tb.bore(), setup.ream()) names a maker "
+         "that does it: by default the part's maker when it does (makers.toml tolerance second_ops), else your "
+         "Homegrown shop, which needs a mill or a lathe."),
+    Rule("second_op.stock", "common", "Stock for the second operation", "error",
+         "The hole before a ream leaves the reamer's allowance for its size (data/fits.toml ream_allowance: a "
+         "pilot, or a tube's ID as drawn with its tolerance); before a bore, no larger than the class's largest "
+         "size."),
+    Rule("tolerance.maker", "common", "The maker holds the tolerance", "error",
+         "A feature that asks for a tolerance class (tol=\"H7\") gets it from its maker's standard tolerance or "
+         "a tighter option the maker offers (makers.toml [maker.<id>.tolerance]; an option may cost extra); "
+         "otherwise ream or bore it after."),
     # sheet metal
     Rule("sheet.uniform_thickness", "sheet_metal", "Uniform thickness", "error",
          "Every flat face of the folded part is exactly the declared sheet thickness from its opposite face."),

@@ -74,11 +74,27 @@ def _mock_size(size: Any) -> str:
     return ""
 
 
+def second_ops_text(ops: list[dict[str, Any]] | None) -> str:
+    """A made part's second operations for its BOM line: "then bore 2 × Ø32 H7 (Homegrown)"."""
+    merged: dict[tuple, int] = {}  # the same op on several features (a tube's two ends): one count
+    for op in ops or []:
+        key = (op["kind"], float(op["diameter"]), op["class"], op.get("by_name") or op.get("by"))
+        merged[key] = merged.get(key, 0) + int(op.get("count") or 1)
+    parts = []
+    for (kind, d, cls, by), n in merged.items():
+        op = {"kind": kind, "diameter": d, "class": cls, "by": by, "count": n}
+        count = f"{op['count']} × " if int(op.get("count") or 1) > 1 else ""
+        parts.append(f"then {op['kind']} {count}Ø{_g(op['diameter'])} {op['class']} ({op['by']})")
+    return "; ".join(parts)
+
+
 def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | None = None,
-         sizes: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+         sizes: dict[str, Any] | None = None, second_ops: dict[str, list[dict[str, Any]]] | None = None
+         ) -> list[dict[str, Any]]:
     """BOM rows from the kernel's assembly result (instances carry their source's provenance);
-    ``hardware`` maps a made part to the hardware pressed into it (its process summary) and ``sizes``
-    a mock part to its bounding box size (mm)."""
+    ``hardware`` maps a made part to the hardware pressed into it (its process summary), ``sizes``
+    a mock part to its bounding box size (mm) and ``second_ops`` a made part to the ream or bore after its
+    process (its process summary; the line's process says "then ream ...")."""
     sizes = sizes or {}
     groups: dict[str, dict[str, Any]] = {}
     for inst in assembly.get("instances", []):
@@ -113,6 +129,9 @@ def rows(assembly: dict[str, Any], hardware: dict[str, list[dict[str, Any]]] | N
                        maker=prov.get("maker_name") or prov.get("maker") or "")
             row.update(supplier=row["maker"] or NO_VENDOR, supplier_kind="maker" if row["maker"] else "none",
                        maker_id=prov.get("maker") or "")
+            then = second_ops_text((second_ops or {}).get(g["source"]))
+            if then:
+                row["process"] = f"{row['process']}, {then}"
             bought = (prov.get("modified") or {}).get("bought")
             if bought:
                 row["stock"] = f"bought: {bought.get('component')}"

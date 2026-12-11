@@ -443,8 +443,11 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         "clamped", "clamps": [the instance(s) that clamp; a coupler or collar may clamp itself]}, {"kind":
         "welded", "edge": "inst/edge/<n>" (where the weld runs, along where the two meet), "process": "mig" or "tig"
         (optional: how the viewer draws the bead; by default from the materials)} or "pressed"
-        (a press-in part: bearing, bushing, PEM, insert). A nut, washer or set screw on a side, or a mock
-        part, needs none. Returns the assembly with DOF and checks."""
+        (a press-in part: bearing, bushing, PEM, insert; {"kind": "pressed", "fit": "H7/s7"} names the ISO
+        fit, else the part's catalog data gives it). A pressed joint's sides may overlap as a press fit with
+        no interference error and no ask_interference; check_assembly advises the made seat's tolerance and
+        how to hold it (the maker's tolerance, or a ream or bore after). A nut, washer or set screw on a side,
+        or a mock part, needs none, but give a press-fitted mock "pressed" to have its fit checked. Returns the assembly with DOF and checks."""
         return call("add_joint", type=type, a=a, b=b, name=name, angle=angle, position=position, angles=angles,
                     limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
                     offset_rotate=offset_rotate, flip=flip, join=join)

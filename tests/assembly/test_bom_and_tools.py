@@ -25,7 +25,7 @@ def test_bom_contents(service, demo_project, evidence_dir):
     assert rows["screw_m5x12"]["order_ref"] == "McMaster-Carr M5 x 12 socket head cap screw"
     assert rows["screw_m5x12"]["generator"] == "bd_warehouse.fastener.SocketHeadCapScrew M5-0.8"
     assert rows["bearing_6000"]["order_ref"] == "McMaster-Carr 6000-2RS" and rows["bearing_6000"]["kind"] == "bought"
-    assert rows["base_plate"]["process"] == "machined" and rows["base_plate"]["material"] == "6061-T6"
+    assert rows["base_plate"]["process"] == "machined, then bore Ø26 H7 (Homegrown)" and rows["base_plate"]["material"] == "6061-T6"
     assert rows["bracket"]["stock"] == "1.6 mm sheet" and rows["shaft"]["stock"] == "Ø12 mm bar"
     assert rows["knob"]["tag"] == "PRINTED"
     assert "handle" not in rows  # not instanced, not in the assembly

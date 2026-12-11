@@ -270,7 +270,7 @@ def _build_part(project: Project, part: PartFile, *, unmodified_import: bool = F
         out["dfm_seconds"] = round(time.perf_counter() - t1, 3)
         events.phase("process summary and files")
         try:
-            out["process_info"] = builder.summary()
+            out["process_info"] = {**builder.summary(), **builder.tolerance_summary()}
             out.update(builder.extras(project.cache_dir, part.name))
         except Exception as exc:
             out.setdefault("warnings", []).append(f"process summary failed: {type(exc).__name__}: {exc}")

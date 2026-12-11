@@ -400,7 +400,9 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
     on the joint and in the checks (the measured gap, the edge highlighted). An optional
     `process="mig"` or `"tig"` says how the viewer draws the bead (see "Cosmetics"); by default the two
     parts' materials choose it.
-  - `pressed()`: a press fit; one side must be a press-in part (bearing, bushing, PEM, insert).
+  - `pressed(fit=None)`: a press fit; one side must be a press-in part (bearing, bushing, PEM, insert, or a mock
+    that becomes one). Its two sides may overlap as the fit; `fit="H7/s7"` names the ISO 286 classes (see "Press
+    fits and tolerances").
   The categories (hardware, nuts, self-clamping, press-in) are data in `data/joins.toml`, matched
   against a library component's catalog category. A rigid joint with hardware on a side (a nut on
   a screw, a washer, a set screw in its hole) or a mock part needs no join, and `fasten` joints are
@@ -547,6 +549,43 @@ back as they were. Each edit is
 a history step (M4), and an edit that makes `assembly.py` fail to run is rolled back. `examples/demo_bracket` is an assembly (1 DOF, no interference over the full
 turn), `examples/joints_zoo` uses all five joints (7 DOF) and `examples/assembly_problems`
 fires every check.
+
+## Press fits and tolerances
+
+Decided with Faraz on 2026-12-10 (Scratchpad mockup "Interference fits": 1A, 2A, 3B). A press fit is marked on its
+joint, never allowed as an exception, and Gusset advises how the made side holds it.
+
+- **Marking.** A rigid joint held by `pressed(fit=...)` is a press fit. The kernel (`assembly/fitcheck.py`) finds its
+  seat: a pair of coaxial cylinders, an outer one on one side and an inner one on the other, of nearly the same size
+  (`data/fits.toml` `[seat]`). Their overlap, up to the ring between the two sizes over the seat's length (plus
+  `volume_slack`), is the fit: an info line under `assembly.interference`, no error, so no `ask_interference` card
+  and nothing that blocks a task. A bigger overlap of the same pair (a flange cut into the housing) or one with no
+  seat is still an error. A mock that becomes a bought part and names a press-in category ("flanged sleeve
+  bearing") may be pressed.
+- **The bought side's tolerance** (`gusset.fits.bought_tolerance`): its vendor's data first, the component's `[spec]`
+  (`od_tolerance` / `bore_tolerance`: an ISO class or `[lower, upper]` mm; a shaft's `tolerance`) or a mock's
+  `mock(spec=...)`; then its catalog family or category in `fits.toml` `[bought]` (sintered bushings OD s7 by ISO
+  2795, rolling bearings by ISO 492 Normal, the catalog's h6 shafts). The joint's `fit` gives the made side's class,
+  else the category's `housing` / `shaft` class (H7, k6).
+- **The made side's plan** (`gusset.fits.plan`): the operation that makes the seat (a tube's ID as drawn, a laser
+  hole, a drilled, milled, bored or turned diameter, a print) and what its maker holds: the maker's own tolerance
+  (`makers.toml` `[maker.<id>.tolerance]`, read from each maker's pages; a Homegrown shop's machines, each machine's
+  `tolerance` or `fits.toml` `[homegrown]`), else the generic number in `fits.toml` `[process]`. Makers' tolerances
+  are tiers: the standard one, then tighter `options` that may cost extra (JLCCNC ±0.05 and ±0.02 mm). The plan, in
+  order: the maker's tighter option (the feature asks for it with `tol="H7"`), or a second operation, a ream from a
+  pilot (the reaming allowance in `fits.toml`) or a single-point bore; a tube whose ID as drawn leaves a reamer no
+  stock gets "bore", or a thicker stock wall that does.
+- **Second operations** (`ProcessBuilder.add_second_op`): `tb.ream(d, "H7", end=, depth=)`, `tb.bore(...)`,
+  `tb.hole(d, ..., ream="H7")`, `sm.hole(d, ..., ream="H7")`, `setup.ream(d, "H7", ...)`; toleranced features
+  `tol="H7"` on `sm.hole`, `tb.hole`, `setup.drill`, `setup.bore`, `t.bore`. By default the part's maker does a second
+  operation when it offers it (`tolerance.second_ops`), else Homegrown; `by=` names another. DFM: `second_op.maker`,
+  `second_op.stock` (a ream's pilot leaves its allowance; a bore's start is no larger than the class allows) and
+  `tolerance.maker` (a `tol=` the maker cannot hold, or holds only with a tighter option, which costs extra).
+- **Where it shows.** `assembly.fit`: one finding per pressed joint, info when the seat is held, a warning with the
+  plan when not (never an error: advice). The solve's `fits` list feeds the Process tab's **Tolerances** lines (the
+  seat's class and range, the fit, the bought part's tolerance and where it came from, ✓ how it is held or ⚠ and
+  the plans) and its **Second operations**; the BOM line's process says "then bore 2 × Ø32 H7 (Homegrown)". The
+  agent marks press fits with `pressed` and follows the plan in the part file (the gusset-task skill).
 
 ## Datums, dimensions and constraints
 
@@ -1985,8 +2024,10 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   The agent may fix authorized changes or offer options and wait for the user's choice. A blocked card does
   not require a second, empty proposal at the end of the turn.
 - **An interference the user allows** (decided with Faraz on 2026-12-09, Scratchpad mockup "Allowing an
-  interference", option A). An overlap the design means (a press fit, a crush rib) gets past the check only with
-  the user's explicit yes, never on the agent's word:
+  interference", option A). An overlap the design means (a crush rib, a part the user asked to overlap another)
+  gets past the check only with the user's explicit yes, never on the agent's word. A press fit is not one of
+  these since 2026-12-10: its joint is marked `pressed(...)` and its seat's overlap is the fit (see "Press fits and
+  tolerances"), so `ask_interference` is never needed for it (the pair has no interference error):
   - The task agent calls `ask_interference(a, b, why)` for a pair the staged `check_assembly` says overlaps (now
     or over motion; refused for a pair with no interference error, or without a why) and ends its turn. A card in
     the task's conversation asks "Allow a and b to overlap?" with the overlap's volume (the pair's worst, now and

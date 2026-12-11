@@ -215,13 +215,13 @@ def test_frames_refound_after_rebuild(demo_project, kernel):
     # the pocket moves 1 mm deeper: the only r13 cylinder is re-found where it is now, with a warning
     plate = demo_project / "parts" / "base_plate.py"
     src = plate.read_text(encoding="utf-8")
-    plate.write_text(src.replace("top.bore(BEARING_OD, depth=6)", "top.bore(BEARING_OD, depth=7)"), encoding="utf-8")
+    plate.write_text(src.replace("top.bore(BEARING_OD, depth=6,", "top.bore(BEARING_OD, depth=7,"), encoding="utf-8")
     asm = kernel.build(demo_project, parts=["base_plate"], components=False)["assembly"]
     moved = [f for f in asm["findings"] if f["rule"] == "assembly.frame_moved"]
     assert moved and moved[0]["severity"] == "warning" and "0.5 mm from where it was" in moved[0]["message"]
     assert {i["name"]: i["pose"]["position"] for i in asm["instances"]}["bearing"] == [0, 0, 1]
     # take the bearing pocket away
-    plate.write_text(src.replace("top.bore(BEARING_OD, depth=6)", "pass"), encoding="utf-8")
+    plate.write_text(src.replace('top.bore(BEARING_OD, depth=6, finish="bore")', "pass"), encoding="utf-8")
     asm = kernel.build(demo_project, parts=["base_plate"], components=False)["assembly"]
     lost = [f for f in asm["findings"] if f["rule"] == "assembly.frame_lost"]
     assert lost and "bearing_in_bore" in lost[0]["message"] and "cannot be found" in lost[0]["message"]

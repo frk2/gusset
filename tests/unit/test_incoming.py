@@ -12,10 +12,12 @@ from gusset.app.incoming import (
     hover_move,
     humanize,
     incoming_names,
+    iso_view,
     join_words,
     named_in,
     numbered,
     phase_at,
+    sight_points,
     smooth,
     target_words,
     total_ms,
@@ -158,3 +160,35 @@ def test_the_bubble_says_where_a_part_goes_or_what_it_replaces():
     assert join_words("Base plate", "the Pivot washer mock") == (
         "→ in place of the Pivot washer mock", "✓ Replaced the Pivot washer mock")
     assert join_words("") == ("→ into place", "✓ In place")
+
+
+def _angle(a, b):
+    return math.degrees(math.acos(sum(x * y for x, y in zip(a, b, strict=True))))
+
+
+def test_the_camera_looks_at_the_joint_face_isometrically_from_the_side_the_part_comes_from():
+    iso = math.degrees(math.acos(1 / math.sqrt(3)))  # 54.7°: a cube's face in an isometric view
+    # a wall facing +Y (a bushing going in along its axis): up the wall and across it, toward the camera's side
+    eye, up = iso_view((0, 1, 0), eye_now=(1, -0.2, 0.5))
+    assert math.isclose(_angle(eye, (0, 1, 0)), iso, abs_tol=0.01)
+    assert eye[0] > 0 and eye[2] > 0 and up == (0.0, 0.0, 1.0)  # the camera's side (+X), from above, Z up
+    assert math.isclose(_angle(eye, (1, 0, 0)), iso, abs_tol=0.01) and math.isclose(_angle(eye, (0, 0, 1)), iso,
+                                                                                    abs_tol=0.01)
+    eye, _ = iso_view((0, 1, 0), eye_now=(-1, 0, 0))
+    assert eye[0] < 0  # the other side when the camera is there
+    # a level face, the part coming from above: the iso elevation, the camera's heading kept
+    eye, up = iso_view((0, 0, 1), eye_now=(0, -1, 1))
+    assert math.isclose(_angle(eye, (0, 0, 1)), iso, abs_tol=0.01) and abs(eye[0]) < 1e-9 and eye[1] < 0
+    # the part coming from below: seen from below, the face toward the eye
+    eye, up = iso_view((0, 0, -0.5), eye_now=(0, 0, 1), up_now=(0, 1, 0))
+    assert math.isclose(_angle(eye, (0, 0, -1)), iso, abs_tol=0.01) and up == (0.0, 0.0, 1.0)
+    # any normal: the iso angle, a unit eye
+    for n in ((1, 1, 0), (0.3, -0.2, 0.9), (-1, 0, 0.2)):
+        eye, _ = iso_view(n, eye_now=(1, -1, 1))
+        unit = tuple(x / math.hypot(*n) for x in n)
+        assert math.isclose(math.hypot(*eye), 1.0) and math.isclose(_angle(eye, unit), iso, abs_tol=0.01)
+
+
+def test_sight_points_fill_the_part_a_little_in_from_its_faces():
+    pts = sight_points(((0, 0, 0), (10, 20, 30)))
+    assert len(pts) == 27 and (1, 2, 3) in pts and (5, 10, 15) in pts and (9, 18, 27) in pts

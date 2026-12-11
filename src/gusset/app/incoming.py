@@ -7,8 +7,11 @@ the task; without them its name or description, never a bare part number). When 
 places it, the camera flies in to the joint's target (a face lit, a ring where its frame lands), the part flies from
 where it hovered to just off its place, slides slowly into it and pulses, and the view zooms out to the whole assembly
 before the next part's turn. A mock locked down to a bought part (asked for by Faraz on 2026-12-10, "replace the
-McMaster part") is such a join: the bought part flies into the mock's place. A part the agent adds while another plays waits for its turn, not shown. Every rebuild pulses what it changed,
-and a line in the viewport's top-left corner says what the agent did.
+McMaster part") is such a join: the bought part flies into the mock's place. While a part joins (asked for by Faraz on
+2026-12-10), the camera looks at the face it joins isometrically, from the side it comes from (``iso_view``), and the
+parts in its way, there or just off its place, turn see-through until it is in. A part the agent adds while another
+plays waits for its turn, not shown. Every rebuild pulses what it changed, and a line in the viewport's top-left corner
+says what the agent did.
 
 All of it is drawn only: nothing here changes a file. The pure parts (which parts wait, the timeline, the approach,
 where the bubble goes, the ticker's words) need no OCCT; ``GuideOverlay`` draws the bubble and the ticker.
@@ -38,6 +41,8 @@ TICKER_MS = 6000  # how long a ticker line stays
 TICKER_LINES = 3
 BUBBLE_PX = 200  # the bubble's text wraps at this width (logical pixels)
 GAP = 15.0  # the least gap between a hovering part and the assembly (mm)
+SEE_THROUGH = 0.8  # how see-through the bodies in a joining part's way turn (asked for by Faraz on 2026-12-10)
+WORLD_UP = (0.0, 0.0, 1.0)
 
 
 # ------------------------------------------------------------------------------------------------ the agent's words
@@ -341,6 +346,52 @@ def approach(final: Box, axis: Iterable[float] | None, rest: Box | None) -> tupl
     else:
         sign = 1.0 if n[2] >= 0 else -1.0  # from above
     return tuple(sign * x * d for x in n)  # type: ignore[return-value]
+
+
+def _dot(a: Iterable[float], b: Iterable[float]) -> float:
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def _cross(a, b) -> tuple[float, float, float]:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def iso_view(normal: Iterable[float], eye_now: Iterable[float], up_now: Iterable[float] = WORLD_UP
+             ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """The camera that looks at a joint face isometrically (asked for by Faraz on 2026-12-10, "always have the viewport
+    iso to the jointing face"): its eye direction (from the face toward the eye) at the iso angle, 54.7°, from the face's
+    ``normal`` (toward the side the part comes from), as a cube's face is in an isometric view, and its up. Around the
+    normal it turns to the side the camera is now (``eye_now``, from the target toward the eye) and, for a face that
+    is not level, keeps the world's up up (seen from above); a level face keeps the camera's heading."""
+    n = _unit(normal) or WORLD_UP
+
+    def flat(v: Iterable[float]) -> tuple[float, float, float] | None:
+        v = tuple(v)
+        k = _dot(v, n)
+        return _unit(v[i] - k * n[i] for i in range(3))
+
+    if abs(_dot(n, WORLD_UP)) < 0.9:  # a wall, a slope: up the face and across it toward the camera's side
+        z = flat(WORLD_UP)
+        t = _unit(_cross(n, z))
+        side = 1.0 if _dot(t, eye_now) >= 0 else -1.0
+        h = _unit(z[i] + side * t[i] for i in range(3))
+    else:  # a floor or a ceiling: from the camera's side, or the iso view's
+        h = flat(eye_now) or flat((1.0, -1.0, 0.0)) or flat((1.0, 0.0, 0.0))
+    eye = _unit(n[i] + math.sqrt(2) * h[i] for i in range(3))
+    up = WORLD_UP if abs(_dot(eye, WORLD_UP)) < 0.95 else (_unit(up_now) or (0.0, 1.0, 0.0))
+    return eye, up  # type: ignore[return-value]
+
+
+def sight_points(box: Box, steps: int = 3, inset: float = 0.1) -> list[tuple[float, float, float]]:
+    """Points through a part's box, a little in from its faces: the lines of sight to them find what is in its way."""
+    lo, hi = box
+    out = []
+    for i in range(steps):
+        for j in range(steps):
+            for k in range(steps):
+                f = [inset + (1 - 2 * inset) * (n / (steps - 1) if steps > 1 else 0.5) for n in (i, j, k)]
+                out.append(tuple(lo[a] + f[a] * (hi[a] - lo[a]) for a in range(3)))
+    return out  # type: ignore[return-value]
 
 
 def bubble_place(part: tuple[float, float, float, float], size: tuple[float, float], view: tuple[float, float],
@@ -894,6 +945,38 @@ class LiveChanges:
         blend_cameras(start, end, smooth(t), cam)
         return cam
 
+    def _eye(self) -> tuple[float, float, float]:
+        """The direction from the view's target toward its eye."""
+        d = self.core.view.Camera().Direction()
+        return (-d.X(), -d.Y(), -d.Z())
+
+    def _up(self) -> tuple[float, float, float]:
+        up = self.core.view.Camera().Up()
+        return (up.X(), up.Y(), up.Z())
+
+    def _in_the_way(self, camera, own: Box | None, off: Box | None, origin, name: str) -> list[str]:
+        """The shown bodies between ``camera`` and a joining part, at its place (``own``) and just off it (``off``),
+        and its joint's origin; every other shown body when that cannot be worked out (asked for by Faraz on
+        2026-12-10: "if it's hard to figure out what parts would be occluding, make everything someway transparent")."""
+        core = self.core
+        skip = set(self._names()) | {name}
+        points = [p for b in (own, off) if b is not None for p in sight_points(b)]
+        if origin is not None:
+            points.append(tuple(float(x) for x in origin))
+        try:
+            return core.occluders(camera, points, skip)
+        except Exception:  # noqa: BLE001 - a body OCCT cannot cut with a line: all of them
+            return [n for n, ais in core.ais.items() if n not in skip and core.context.IsDisplayed(ais)]
+
+    def _fade(self, names: list[str], t: float) -> None:
+        """The bodies in the way, a fraction ``t`` of the way to see-through (in tenths: each step redraws them)."""
+        if not names:
+            return
+        amount = round(SEE_THROUGH * smooth(t), 1)
+        if amount <= 0.0 or all(self.core.guide_faded.get(n) == amount for n in names):
+            return
+        self.core.set_see_through({n: amount for n in names}, redraw=False)
+
     def _right(self) -> tuple[float, float, float]:
         cam = self.core.view.Camera()
         d, up = cam.Direction(), cam.Up()
@@ -929,6 +1012,8 @@ class LiveChanges:
         core.reveal(name, _moved(hover, (0, 0, lift)))
 
         def frame(ms: float) -> None:
+            if self.hover is None or self.hover["name"] != name:
+                return  # an instance of it came while it dropped in (an imported STEP, then add_component): it went
             k = ease_out(ms / ARRIVE_MS)
             now = _moved(hover, (0, 0, lift * (1 - k)))
             self.hover["now"] = now
@@ -936,7 +1021,8 @@ class LiveChanges:
             core.guide_frame(self._camera(step, cam0, cam1, ms / ARRIVE_MS), {name: now})
 
         def done() -> None:
-            self.hover["since"] = time.monotonic()
+            if self.hover is not None and self.hover["name"] == name:
+                self.hover["since"] = time.monotonic()
             self._next()
 
         self._play(ARRIVE_MS, frame, done)
@@ -959,6 +1045,8 @@ class LiveChanges:
         to_words, done_words = join_words(target.get("words") or "", self._replaced_words(step.get("replaces")))
         if not animate:
             core.release(name)
+            own = core.box_of([name], at={name: final})
+            self._fade(self._in_the_way(core.camera(), own, None, target.get("origin"), name), 1.0)
             core.pulse([name], redraw=False)
             self._pulse_timer.start(PULSE_MS)
             core.set_bubble(self._bubble(name, done_words, True, final, step["box"]))
@@ -972,8 +1060,12 @@ class LiveChanges:
         # the camera flies in to where it goes: the joint's target (a face of the other part, its axis), the part
         # just off it, room around to see what it joins
         mark = core.target_box(target.get("ref"), target.get("origin"), size)
-        near = grown(union(own, shifted(own, move), mark), 0.5 * size)
-        cam0, cam_in = core.camera(), core.camera_for(near, margin=0.08)
+        near = grown(union(own, shifted(own, move), mark), 0.35 * size)  # an iso view sees a box at its widest
+        cam0 = core.camera()
+        # isometric to the face it joins, from the side it comes from: where it goes, and it going there, both show
+        cam_in = core.camera_for(near, margin=0.08, eye=iso_view(move, self._eye(), self._up()))
+        # what is in its way, there and just off its place, turns see-through
+        fade = self._in_the_way(cam_in, own, shifted(own, move), target.get("origin"), name)
         avoid = [centre(own), centre(rest) if rest is not None else None]  # where it goes, else the assembly
         core.set_bubble(self._bubble(name, to_words, False, off, step["box"], avoid), redraw=False)
         core.pick_bubble_side(cam_in)  # just off its place, zoomed in
@@ -999,6 +1091,11 @@ class LiveChanges:
                 now = pose.between(off, final, smooth(t))
             else:
                 now = final
+            if phase == "zoom":
+                self._fade(fade, t)
+            elif phase != "out" and "faded" not in entered:
+                entered.add("faded")
+                self._fade(fade, 1.0)
             if phase in ("landed", "out") and "landed" not in entered:
                 entered.add("landed")
                 core.clear_target(redraw=False)
@@ -1006,6 +1103,7 @@ class LiveChanges:
             if phase == "out" and "out" not in entered:
                 entered.add("out")
                 core.clear_pulse(redraw=False)
+                core.clear_see_through(redraw=False)
                 core.release(name)
                 out["from"], out["to"] = core.camera(), core.camera_for(None)
             step["now"] = now
@@ -1022,6 +1120,7 @@ class LiveChanges:
             if "out" not in entered:
                 core.release(name)
             core.clear_target(redraw=False)
+            core.clear_see_through(redraw=False)
             core.clear_pulse(redraw=False)
             if self.w.viewer.took_camera == step["took"] and out.get("to") is not None:
                 core.view.Camera().Copy(out["to"])
@@ -1064,6 +1163,7 @@ class LiveChanges:
         if self.core is None or self.core.closed or self.step is None:
             return
         self.core.clear_pulse(redraw=False)
+        self.core.clear_see_through(redraw=False)
         self._next()
 
     # ---------------------------------------------------------------- hovering
@@ -1113,6 +1213,7 @@ class LiveChanges:
                     core.release(name)
             core.set_drawn({})
             core.clear_target(redraw=False)
+            core.clear_see_through(redraw=False)
             core.set_bubble(None, redraw=False)
 
     def _unpulse(self) -> None:

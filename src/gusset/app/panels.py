@@ -424,6 +424,9 @@ class ModelTree(QTreeWidget):
     sceneMenuRequested = Signal(str, object)  # right-click on a part's or joint's row: its key, the global position
     visibilityToggled = Signal(str)  # a click on a row's eye: its key (``part:<name>``, ``joint:<name>``, an
     # annotation's, ``section:<section>``)
+    rowFocused = Signal(str, str)  # a double-click on a row (not its eye): its kind ("part", "instance", "joint",
+    # "annotation") and its name (an annotation's key)
+    pressed = Signal()  # any mouse press in the tree (before it selects, folds or toggles anything)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -794,6 +797,7 @@ class ModelTree(QTreeWidget):
         return row.data(EYE_COLUMN, Qt.ItemDataRole.UserRole) if row is not None else None
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self.pressed.emit()
         key = self.eye_at(event.position().toPoint()) if event.button() == Qt.MouseButton.LeftButton else None
         if key:  # the eye shows or hides; it neither selects the row nor folds its section
             self.visibilityToggled.emit(key)
@@ -804,6 +808,14 @@ class ModelTree(QTreeWidget):
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self.eye_at(event.position().toPoint()):  # a quick second click on an eye: toggle again, never fold
             self.mousePressEvent(event)
+            return
+        row = self.itemAt(event.position().toPoint())
+        name = row.data(0, Qt.ItemDataRole.UserRole) if row is not None else None
+        kind = row.data(0, Qt.ItemDataRole.UserRole + 1) if row is not None else None
+        if event.button() == Qt.MouseButton.LeftButton and name and kind in ("part", "instance", "joint", "annotation"):
+            # the first click selected the row (``_on_selection``): the second flies to it
+            self.rowFocused.emit(kind, name)
+            event.accept()
             return
         super().mouseDoubleClickEvent(event)
 

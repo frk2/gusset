@@ -1,5 +1,7 @@
-"""Interference limits, and each pair's exact result kept for unchanged builds at the same placements: in memory
+"""Interference limits, and each pair's exact result kept for unchanged builds at the same relative pose: in memory
 for the kernel's builds, and on disk in the project's cache (``PairStore``) for the same shapes in a later session.
+Two parts that move together (a swing arm's subtree dragged to a new angle) keep their results: only the pairs whose
+relative pose changed are checked again.
 
 The exact Boolean is OCCT's own Common (``solve._exact_common``). Gusset ships an OCCT build with the fix for
 section curves that end on a face boundary within the edge's tolerance (``packaging/source/``), so Common no
@@ -38,10 +40,25 @@ _CACHE_SIZE = 256  # one ball joint's sweep (125 samples) plus other recent pose
 PENDING: Any = object()  # ``PairResults.reuse(known_only=True)``: the pair is not known yet
 _PoseKey = tuple[tuple[float, ...], ...]
 _Result = TypeVar("_Result")
+_TURN_DIGITS, _MOVE_DIGITS = 12, 9  # a relative pose's key: its rotation's and its translation's (mm) rounding
 
 
-def _matrix(transform: gp_Trsf) -> _PoseKey:
-    return tuple(tuple(transform.Value(row, col) for col in range(1, 5)) for row in range(1, 4))
+def _relative(a: TopoDS_Shape, b: TopoDS_Shape) -> tuple[_PoseKey, gp_Trsf]:
+    """Where ``b`` is in ``a``'s own coordinates: its key (rounded, so a pair moved together as one keeps its key
+    whatever the float noise of the move) and the placement of that key, which is what the check is given."""
+    rel = a.Location().Transformation().Inverted().Multiplied(b.Location().Transformation())
+    key = tuple(tuple(round(rel.Value(row, col), _TURN_DIGITS if col < 4 else _MOVE_DIGITS) + 0.0
+                      for col in range(1, 5)) for row in range(1, 4))
+    placed = gp_Trsf()
+    placed.SetValues(*key[0], *key[1], *key[2])
+    return key, placed
+
+
+def _placed(value: Any, where: gp_Trsf) -> Any:
+    """A pair's result (kept in its first shape's coordinates) where that shape is: its common shape moved there."""
+    if isinstance(value, dict) and value.get("shape") is not None:
+        return {**value, "shape": value["shape"].Moved(TopLoc_Location(where))}
+    return value
 
 
 @dataclass(eq=False)
@@ -50,7 +67,7 @@ class _Source:
     content: str | None = None  # its BREP file's content hash (kernel/diskcache.py): its results' key on disk
 
     @cached_property
-    def results(self) -> WeakKeyDictionary[_Source, OrderedDict[tuple[_PoseKey, _PoseKey], object]]:
+    def results(self) -> WeakKeyDictionary[_Source, OrderedDict[_PoseKey, object]]:
         return WeakKeyDictionary()
 
 
@@ -60,7 +77,7 @@ _BUILT_SOURCES: WeakKeyDictionary[TopoDS_Shape, _Source] = WeakKeyDictionary()
 
 
 class PairResults:
-    """Reuse whole pair results for unchanged builds at the same two placements.
+    """Reuse whole pair results for unchanged builds at the same relative pose.
 
     ``shapes`` are the built shapes, each alone or with its BREP's content hash; with a ``store``, a pair of shapes
     that both have one also finds and keeps its results on disk."""
@@ -87,34 +104,37 @@ class PairResults:
         entries.append(source)
         return source
 
-    def reuse(self, a: TopoDS_Shape, b: TopoDS_Shape, check: Callable[[], _Result], *,
+    def reuse(self, a: TopoDS_Shape, b: TopoDS_Shape, check: Callable[[TopoDS_Shape, TopoDS_Shape], _Result], *,
               known_only: bool = False) -> _Result:
-        """The pair's earlier result when both built shapes are unchanged and at the same placements.
+        """The pair's earlier result when both built shapes are unchanged and at the same relative pose.
 
-        The key is both absolute placements, not the relative pose: OCCT's exact Boolean then sees
-        identical inputs, so its answer, face history and common shape cannot differ. Rebuilding
-        either source discards its results with its _Source; on disk, a rebuilt source has another
-        content hash. With ``known_only``, a pair not known in memory or on disk is not checked: ``PENDING``."""
+        ``check(a, b)`` is always given ``a`` in its own coordinates and ``b`` where the key puts it there, so OCCT's
+        exact Boolean sees identical inputs for one key, and its answer, face history and common shape cannot
+        differ; a common shape is kept in ``a``'s coordinates and handed back where ``a`` is. Two parts moved
+        together keep their key (``_relative`` rounds away the move's float noise). Rebuilding either source
+        discards its results with its _Source; on disk, a rebuilt source has another content hash. With
+        ``known_only``, a pair not known in memory or on disk is not checked: ``PENDING``."""
         sa, sb = self._source(a), self._source(b)
-        key = (_matrix(a.Location().Transformation()), _matrix(b.Location().Transformation()))
+        key, rel = _relative(a, b)
+        where = a.Location().Transformation()
         if (results := sa.results.get(sb)) is None:
             results = sa.results[sb] = OrderedDict()
         if key in results:
             results.move_to_end(key)
-            return results[key]
+            return _placed(results[key], where)
         stored = self._store is not None and sa.content is not None and sb.content is not None
         if stored and (found := self._store.get(sa.content, sb.content, key)) is not PairStore.MISSING:
             value = found
         elif known_only:
             return PENDING
         else:
-            value = check()
+            value = check(sa.shape, sb.shape.Located(TopLoc_Location(rel)))
             if stored:
                 self._store.put(sa.content, sb.content, key, value)
         results[key] = value
         if len(results) > _CACHE_SIZE:
             results.popitem(last=False)
-        return value
+        return _placed(value, where)
 
     def save(self) -> None:
         """Write the results this solve computed to the store (once, after the solve)."""
@@ -240,7 +260,7 @@ def apart(a: TopoDS_Shape, b: TopoDS_Shape) -> bool:
 
 
 STORE_DIR = "interference"
-STORE_FORMAT = 1  # bump when what a pair's result holds, or how it is computed, changes
+STORE_FORMAT = 2  # bump when what a pair's result holds, or how it is computed, changes
 STORE_LIMIT = 4000  # pairs of built shapes kept on disk (each with up to _CACHE_SIZE placements)
 
 
@@ -254,9 +274,10 @@ def _salt() -> str:
 
 class PairStore:
     """Each ordered pair of built shapes' results on disk, in ``<cache>/interference/``: ``<a>-<b>.json`` holds up
-    to ``_CACHE_SIZE`` placements' results (a result is None, or the overlap's volume and faces), and an overlap's
-    common shape is a BREP beside it, ``<a>-<b>-<key>.brep``. ``a`` and ``b`` are the shapes' BREP content hashes,
-    so a rebuilt part that comes out the same keeps its results, and one that changed gets new ones."""
+    to ``_CACHE_SIZE`` relative poses' results (a result is None, or the overlap's volume and faces), and an
+    overlap's common shape is a BREP beside it in ``a``'s coordinates, ``<a>-<b>-<key>.brep``. ``a`` and ``b`` are
+    the shapes' BREP content hashes, so a rebuilt part that comes out the same keeps its results, and one that
+    changed gets new ones."""
 
     MISSING: Any = object()
 
@@ -270,7 +291,7 @@ class PairStore:
         return f"{a}-{b}"
 
     @staticmethod
-    def _key(key: tuple[_PoseKey, _PoseKey]) -> str:
+    def _key(key: _PoseKey) -> str:
         return repr(key)  # floats' repr round-trips exactly
 
     def _entries(self, stem: str) -> dict[str, Any]:
@@ -282,7 +303,7 @@ class PairStore:
             self._loaded[stem] = dict(data["results"]) if ok else {}
         return self._loaded[stem]
 
-    def get(self, a: str, b: str, key: tuple[_PoseKey, _PoseKey]) -> Any:
+    def get(self, a: str, b: str, key: _PoseKey) -> Any:
         stem = self._stem(a, b)
         entry = self._entries(stem).get(self._key(key), PairStore.MISSING)
         if entry is PairStore.MISSING or entry is None:
@@ -296,7 +317,7 @@ class PairStore:
         except Exception:  # noqa: BLE001 - a broken or removed file: compute it again
             return PairStore.MISSING
 
-    def put(self, a: str, b: str, key: tuple[_PoseKey, _PoseKey], value: dict[str, Any] | None) -> None:
+    def put(self, a: str, b: str, key: _PoseKey, value: dict[str, Any] | None) -> None:
         stem = self._stem(a, b)
         k = self._key(key)
         if value is None:

@@ -6,9 +6,10 @@ directly (no mass, no coasting), as far as its freedom lets it: the solver's unk
 (``layout.Layout.movers``: the free values of the joints between it and the grounded component, then its floating
 root's pose), and every driving dimension and constraint that held keeps holding. Parts follow the layout as in a
 solve: a part moves before it turns (``refsolve``'s tiers), so a free part slides in the view plane, a revolute swings
-and a part on an axis slides along it and turns about it. References never move here. On release the window writes
-where the drag left it into assembly.py (``at=``, ``rotate=``, a joint's values) as one undoable step
-(``AssemblyToolsMixin.drag_component``).
+and a part on an axis slides along it and turns about it. References never move here: they stay where the last solve
+put them (not at their ``near``), so a dimension or constraint through one holds too, and a component they hold fully
+cannot be dragged (the error names them). On release the window writes where the drag left it into assembly.py
+(``at=``, ``rotate=``, a joint's values) as one undoable step (``AssemblyToolsMixin.drag_component``).
 
 The pull: the grabbed point ``g`` (in the component's own coordinates) and the line of sight under the cursor (a point
 ``o`` and a direction ``d``). Its residual is ``g``'s offset from that line, square to it, so a pull never moves a part
@@ -84,6 +85,10 @@ class Drag:
         unknowns += self.lay.unknowns(missing)
         self.system = _System(unknowns, self.lay.derive)
         self.x = np.array([v for u in unknowns for v in u.x0], dtype=float)
+        for name, values in (state.get("references") or {}).items():  # where the solve put them, not their near
+            s = self.system.slices.get(name)
+            if s is not None and s.stop - s.start == len(values):
+                self.x[s] = values
         self.start = self.x.copy()
         held = []
         for eq in equations:  # what held after the solve keeps holding; a conflict stays left out
@@ -113,6 +118,10 @@ class Drag:
         local = p.Transformed(where.Inverted())
         self.grab = [local.X(), local.Y(), local.Z()]
         self.free = self._free()
+        if not self.free:  # its joints could move it, but the dimensions and constraints that hold take it all
+            holding = self._holding()
+            raise DragError(f"{instance} has no freedom to move: it is fully constrained"
+                            + (f" ({', '.join(holding)})" if holding else ""))
 
     # ------------------------------------------------------------------ geometry
     def _placement(self, x: np.ndarray):
@@ -140,17 +149,25 @@ class Drag:
     def _held(self, x: np.ndarray) -> np.ndarray:
         return self.system.residuals(x, self.held) if self.held else np.zeros(0)
 
-    def _free(self) -> int:
-        """The degrees of freedom the dragged component has left: the null space of the held equations on the values
-        that move it."""
+    def _free(self, held: list[Any] | None = None) -> int:
+        """The degrees of freedom the dragged component has left: the null space of the held equations (or of
+        ``held``) on the values that move it."""
+        held = self.held if held is None else held
         mine = [k for k, i in enumerate(self.cols) if any(
             self.system.slices[n].start <= i < self.system.slices[n].stop for n in self.movers)]
-        if not self.held:
+        if not held:
             return len(mine)
-        _r, jac = self._jac(self.x, self._held)
+        _r, jac = self._jac(self.x, lambda v: self.system.residuals(v, held))
         null = _null(jac)
         block = null[mine, :]
         return int(np.linalg.matrix_rank(block, tol=1e-6)) if block.size else 0
+
+    def _holding(self) -> list[str]:
+        """The held dimensions and constraints without which the component could move (all that touch what moves
+        it, when none does alone)."""
+        touching = [eq for eq in self.held if set(eq.names) & set(self.movers)]
+        alone = [eq for eq in touching if self._free([e for e in self.held if e is not eq])]
+        return sorted(eq.key.split(":", 1)[-1] for eq in alone or touching)
 
     # ------------------------------------------------------------------ the pull
     def pull(self, origin: list[float], direction: list[float]) -> dict[str, Any]:

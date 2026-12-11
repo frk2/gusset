@@ -31,7 +31,7 @@ INSTRUCTIONS = (
     "Gusset CAD project tools. Parts are build123d files with a provenance header "
     "(PART = made(by=<maker>, process=...)) built with their process's builder (PART.builder()); every build runs "
     "the process's DFM rules with the maker's stock, tooling and limits. Makers: makers, compare_makers, "
-    "set_maker, maker_stock (each maker's stock age; refresh only when the user asks or it is missing), maker_quote (OSH Cut's and RMFG's live check and price, once the user allows it), add_maker (a manufacturer the user asks for, researched with maker_page and saved for the user on approval). assembly.py places component instances and connects them with joints "
+    "set_maker, maker_stock (each maker's stock age; refresh only when the user asks or it is missing), maker_quote (OSH Cut's, RMFG's and Arthan's live check and price through Gusset's REST client, once the user allows it), maker_step / maker_upload / record_quote (the same through the maker's own MCP server, when the user picked MCP for it), add_maker (a manufacturer the user asks for, researched with maker_page and saved for the user on approval). assembly.py places component instances and connects them with joints "
     "(rigid, revolute, linear, cylindrical, ball; fasten for screws); joints connect components only, and a rigid "
     "joint says how it is held (join: fastened, clamped, welded or pressed). Place every component by a joint, never "
     "by a position: only the grounded one has a position. If nothing can hold a component yet, ask the user first "
@@ -278,7 +278,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     @server.tool(structured_output=True)
     def materials(query: str = "", process: str | None = None, maker: str | None = None) -> dict[str, Any]:
         """Look up materials and their stock before you pick a thickness or tube size. process:
-        sheet_metal, tube, machined, turned or printed; maker: oshcut, rmfg, sendcutsend, jlccnc, jlc3dp
+        sheet_metal, tube, machined, turned or printed; maker: oshcut, rmfg, sendcutsend, jlccnc, arthan, jlc3dp
         or homegrown keeps that maker's stock (and the materials it machines or prints). Returns each
         material's name (use it in the process), family, the makers that stock it and, for sheet metal
         and tube, the stock rows with their maker: sheet gauges (thickness, bendable, bend radius,
@@ -327,13 +327,51 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def maker_quote(part: str, maker: str | None = None, quantity: int = 1, refresh: bool = False) -> dict[str, Any]:
-        """The maker's own manufacturability check and price for a part, live from OSH Cut's or RMFG's API
-        (default: the part's maker). Gusset sends the part's STEP only once the user has allowed that maker
-        for this project; Gusset asks them itself the first time (outside the app: tell the user). Cached
-        until the part changes (cached, stale). Report every finding (findings, with the maker's wording)
-        and the price per lead time (price.options, US dollars, before shipping and tax). Never orders:
-        carts are the user's to prepare in the Manufacturers tab. Other makers quote on their own site."""
-        return call("maker_quote", part=part, maker=maker, quantity=quantity, refresh=refresh)
+        """The maker's own manufacturability check and price for a part, live from OSH Cut's, RMFG's or Arthan's
+        API (default: the part's maker), when the user reaches that maker by REST (the Manufacturers tab's choice;
+        by MCP it says to use maker_step). Gusset sends the part's STEP only once the user has allowed that maker
+        for this project; Gusset asks them itself the first time (outside the app: tell the user). Arthan quotes
+        on the user's own account: if it says to sign in, tell the user how. Cached until the part changes
+        (cached, stale). Report every finding (findings, with the maker's wording) and the price per lead time
+        (price.options, US dollars, before shipping and tax). A part a machinist must review (Arthan) is not
+        uploaded again. Never orders: carts are the user's to prepare in the Manufacturers tab."""
+        out = call("maker_quote", part=part, maker=maker, quantity=quantity, refresh=refresh)
+        if isinstance(out, dict) and out.get("review_url"):  # a signed checkout link: the user's, in the app only
+            out = {**out, "review_url": None, "review": "the user's link to the maker's review page is in the "
+                                                        "Manufacturers tab"}
+        return out
+
+    @server.tool(structured_output=True)
+    def maker_step(part: str, maker: str | None = None) -> dict[str, Any]:
+        """For a maker the user reaches through its own MCP server (RMFG, Arthan; the Manufacturers tab's choice):
+        export the built part's STEP for it and give filename, size_bytes, sha256, material (and the maker's
+        material_code), the maker's server name in your tools (mcp__<server>__*) and its steps (how, next). Then
+        reserve an upload with the maker's tool and call maker_upload with the link it returns. Refused with the
+        maker's setup page when its server is not set up in this CLI: give the user that page."""
+        return call("maker_step", part=part, maker=maker)
+
+    @server.tool(structured_output=True)
+    def maker_upload(part: str, maker: str, url: str, headers: dict[str, str] | None = None,
+                     method: str = "PUT") -> dict[str, Any]:
+        """Upload the STEP maker_step exported to the upload link (and its headers) the maker's MCP server returned
+        for it; you cannot send a file yourself. https only; never pass a token. Then finish the upload with the
+        maker's own tool."""
+        return call("maker_upload", part=part, maker=maker, url=url, headers=headers, method=method)
+
+    @server.tool(structured_output=True)
+    def record_quote(part: str, maker: str, quantity: int = 1, status: str = "", verdict: str | None = None,
+                     total: float | None = None, unit: float | None = None, currency: str = "usd",
+                     lead_time: str | None = None, ship_date: str | None = None,
+                     findings: list[dict[str, Any]] | None = None, review_url: str | None = None,
+                     quote_id: str | None = None, note: str | None = None) -> dict[str, Any]:
+        """Keep what the maker's MCP server said about a part (after maker_step and its tools), so the user sees it
+        in the Manufacturers tab and the BOM until the part changes: its status and verdict, the total and unit
+        price for quantity (no price when a machinist reviews it first), lead time or ship date, every finding as
+        {severity: error|warning|info, code, message} in the maker's words, its review page (the user's, shown in the
+        Manufacturers tab) and quote id. Never a payment link."""
+        return call("record_quote", part=part, maker=maker, quantity=quantity, status=status, verdict=verdict,
+                    total=total, unit=unit, currency=currency, lead_time=lead_time, ship_date=ship_date,
+                    findings=findings, review_url=review_url, quote_id=quote_id, note=note)
 
     @server.tool(structured_output=True)
     def maker_page(url: str) -> dict[str, Any]:

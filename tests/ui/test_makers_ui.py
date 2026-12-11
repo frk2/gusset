@@ -13,7 +13,7 @@ from tests.conftest import MAKER_FIXTURES, native_on_screen, read_log
 from tests.ui.helpers import approve_task, chat_text, open_window
 
 pytestmark = pytest.mark.gl
-BUILTIN_MAKERS = 9
+BUILTIN_MAKERS = 10
 COMPARABLE_MAKERS = BUILTIN_MAKERS - 1  # TraceFrame is reference only
 
 
@@ -389,3 +389,60 @@ def test_a_maker_switch_with_dfm_errors_cannot_be_approved(qtbot, demo_project, 
     assert "cannot be applied: it adds errors" in refused.args[0]
     assert tasks.get(task["id"])["status"] == "blocked"
     assert 'by="jlccnc"' in (demo_project / "parts" / "base_plate.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.pr_ui
+def test_arthan_by_rest_or_mcp_from_the_manufacturers_tab(qtbot, demo_project, fake_cli, evidence_dir, arthan_api,
+                                                         monkeypatch):
+    """The user picks how Gusset reaches Arthan (REST API or MCP server) beside Check live. By REST Gusset quotes it
+    itself (it asks first); by MCP with no server set up Check live opens Arthan's setup page, and with one it asks
+    a task agent (a shortcut to maker_step)."""
+    import json as _json
+
+    from gusset.app import maker_dialog
+    from gusset.makers import mcp, registry
+
+    monkeypatch.setattr(maker_dialog, "ask_live_consent", lambda parent, name, part: True)
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    w.resize(1500, 950)
+    w.tree.setCurrentItem(w.tree.instance_rows["base_plate"])
+    w.process_panel._on_link("maker:change")
+    dlg = w.makers_panel
+    opened = []
+    dlg.open_url = opened.append
+    qtbot.waitUntil(lambda: dlg.table.rowCount() == COMPARABLE_MAKERS and dlg.running is None, timeout=120000)
+    names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(COMPARABLE_MAKERS)]
+    dlg.table.selectRow(names.index("Arthan"))
+    assert dlg.table.item(names.index("Arthan"), 1).text() in ("makes it", "check")
+    assert dlg.via.isVisible() and [dlg.via.itemText(i) for i in range(dlg.via.count())] == ["REST API", "MCP server"]
+    assert dlg.check.isVisible() and dlg.cart.isVisible()
+    # REST: Gusset asks Arthan itself, on the arthan-quote skill's sign-in
+    dlg.check.click()
+    qtbot.waitUntil(lambda: "arthan" in dlg.live, timeout=60000)
+    assert "$84.50" in dlg.table.item(names.index("Arthan"), dlg.PRICE).text()
+    assert "48 hours" in dlg.detail.text()
+    w.center.setSizes([500, 400])
+    qtbot.wait(100)
+    dlg.grab().save(str(evidence_dir / "ui-maker-arthan-rest.png"))
+    # MCP, not set up in any agent CLI: Check live opens Arthan's setup page; no cart by MCP
+    dlg.via.setCurrentIndex(1)
+    dlg.via.activated.emit(1)
+    assert mcp.connection(registry.get("arthan")) == "mcp" and not dlg.cart.isVisible()
+    assert "set it up" in dlg.detail.text()
+    dlg.check.click()
+    assert opened == ["https://arthan.com/docs/api"] and "setup page" in dlg.detail.text()
+    qtbot.wait(50)
+    dlg.grab().save(str(evidence_dir / "ui-maker-arthan-mcp-missing.png"))
+    # set up in Claude Code: Check live sends the agent the exact call
+    home = mcp._home()
+    (home / ".claude.json").write_text(_json.dumps({"mcpServers": {"arthan": {"type": "http",
+                                                                              "url": "https://arthan.com/api/v1/mcp"}}}))
+    dlg._selected()
+    assert "set up in Claude Code" in dlg.detail.text()
+    sent = []
+    monkeypatch.setattr(w, "send_shortcut", lambda *a, **k: sent.append(a) or True)
+    dlg.check.click()
+    assert sent == [("Check base_plate at Arthan", "maker_step", {"part": "base_plate", "maker": "arthan"},
+                     "maker_quote")]
+    assert opened == ["https://arthan.com/docs/api"]

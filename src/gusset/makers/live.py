@@ -1,8 +1,10 @@
 """Live checks, quotes and carts at the makers that have an API (D4, D5).
 
-OSH Cut and RMFG publish APIs that check a part's manufacturability and price it. Gusset uses them
-only when the user agrees, per project and per maker, the first time they are needed: the part's
-geometry (a STEP file) leaves the machine only then. Consent is the user's, so it lives in the
+OSH Cut, RMFG and Arthan publish APIs that check a part's manufacturability and price it. Gusset calls
+them itself (the Manufacturers tab's "REST API", ``mcp.connection``) only when the user agrees, per
+project and per maker, the first time they are needed: the part's geometry (a STEP file) leaves the
+machine only then. With "MCP server" picked instead, a task agent reaches the maker through the user's
+own MCP server (``mcp.py``) and nothing here runs for it. Consent is the user's, so it lives in the
 project's git-ignored ``.gusset/makers/consent.json``, not in ``gusset.toml``.
 
 Each result is cached in ``.gusset/makers/<maker>/<part>.json`` with the part's hash (its source,
@@ -233,4 +235,8 @@ def client(maker) -> LiveClient | None:
         from .rmfg_api import RmfgClient
 
         return RmfgClient()
+    if maker.id == "arthan":
+        from .arthan_api import ArthanClient
+
+        return ArthanClient()
     return None

@@ -7,7 +7,9 @@ a price is had and its lead time; the selected maker's notes and live results go
 is a shortcut: the agent rewrites the part's ``made(by=...)`` (``set_maker``) in a task the user reviews; it is
 off for a maker at which the part has DFM errors. "+ Add manufacturer…" asks the agent to research a maker and
 add it (``add_maker``, a task; approved, it is saved for the user). With no made part selected the tab lists the
-makers the project can use and the parts each makes. For OSH Cut and RMFG,
+makers the project can use and the parts each makes. For OSH Cut, RMFG and Arthan (reached by its REST API or,
+the user's pick beside Check live for RMFG and Arthan, by the MCP server they set up in their agent CLI: then Check
+live asks a task agent, or opens the maker's setup page when the server is missing),
 "Check live" asks the maker itself (``maker_quote``: its DFM findings and a price per lead time;
 the first time it asks whether this project may send geometry there) and "Prepare cart…" puts the
 project's parts in a cart at the maker and opens its page, where the user checks out (Gusset never
@@ -54,7 +56,7 @@ from .panels import AMBER, ERROR_COLOR, MUTE
 
 OK_COLOR = theme.OK
 VERDICT = {"ok": ("makes it", OK_COLOR), "check": ("check notes", AMBER), "no": ("cannot", ERROR_COLOR)}
-QUOTE = {"live": "live quote (API)", "upload": "quote on its site", "none": "—"}
+QUOTE = {"live": "live quote", "upload": "quote on its site", "none": "—"}
 
 
 def _maker_processes(maker: Maker) -> tuple[str, str]:
@@ -162,6 +164,7 @@ class MakersPanel(QWidget):
     OVERVIEW = ("Maker", "Makes", "Where", "Data", "Parts here")
 
     useRequested = Signal(str, str, str)  # part, maker id, maker name: the window asks the agent (a shortcut)
+    checkRequested = Signal(str, str, str, int)  # part, maker, name, quantity: a task agent checks it by MCP
     addRequested = Signal()  # "+ Add manufacturer…": the window asks for the maker and sends the agent
 
     def __init__(self, controller, parent: QWidget | None = None):
@@ -235,9 +238,17 @@ class MakersPanel(QWidget):
         self.open_url = lambda url: QDesktopServices.openUrl(QUrl(url))
         self.live: dict[str, dict[str, Any]] = {}  # maker -> last maker_quote result for this part
         buttons = QHBoxLayout()
+        self.via = QComboBox()  # how Gusset reaches the selected live maker: its REST API or its MCP server
+        self.via.setObjectName("makerConnection")
+        self.via.setToolTip("How Gusset reaches this maker. REST API: Gusset sends the part to the maker's API "
+                            "itself (it asks first, per project). MCP server: a task agent uses the maker's MCP "
+                            "server as you set it up in your agent CLI.")
+        self.via.setVisible(False)
+        self.via.activated.connect(self._via_changed)
+        buttons.addWidget(self.via)
         self.check = QPushButton("Check live")
         self.check.setObjectName("makerCheckLive")
-        self.check.setToolTip("The maker checks the part itself and prices it (OSH Cut, RMFG). Asks first.")
+        self.check.setToolTip("The maker checks the part itself and prices it (OSH Cut, RMFG, Arthan)")
         self.check.clicked.connect(self._check_live)
         self.cart = QPushButton("Prepare cart…")
         self.cart.setObjectName("makerPrepareCart")
@@ -329,7 +340,7 @@ class MakersPanel(QWidget):
         self.buttons.show()
         self.use.setEnabled(False)
         self.use.setText("Use…")
-        for b in (self.check, self.cart, self.getquote):
+        for b in (self.via, self.check, self.cart, self.getquote):
             b.setVisible(False)
         self.detail.setText("")
         self.head.setText(f"Comparing makers for <b>{html.escape(self.part or '')}</b>: building it at each one…")
@@ -470,16 +481,24 @@ class MakersPanel(QWidget):
                 self.table.setItem(i, c, it)
         if self.rows:
             self.table.selectRow(current_row)
-        self.table.setToolTip("Makes it · check: makes it, read the notes · cannot: not without changes. OSH Cut "
-                              "and RMFG check and price the part themselves (Check live); the others quote on "
-                              "their own site (Get quote ↗).")
+        self.table.setToolTip("Makes it · check: makes it, read the notes · cannot: not without changes. OSH Cut, "
+                              "RMFG and Arthan check and price the part themselves (Check live), by their REST API "
+                              "or their MCP server; the others quote on their own site (Get quote ↗).")
 
     def _selected(self) -> None:
         r = self.selected()
         makes = r is not None and "does not make" not in (r.get("reason") or "")
         live = makes and r.get("quote") == "live"
+        ways = self._connections(r["maker"]) if live else []
+        self.via.blockSignals(True)
+        self.via.clear()
+        for way in ways:
+            self.via.addItem(self._via_label(way), way)
+        self.via.setCurrentIndex(max(0, self.via.findData(self._connection(r["maker"]))))
+        self.via.blockSignals(False)
+        self.via.setVisible(len(ways) > 1)
         self.check.setVisible(bool(live))
-        self.cart.setVisible(bool(live))
+        self.cart.setVisible(bool(live) and self._connection(r["maker"]) == "rest")
         self.getquote.setVisible(bool(makes and r.get("quote") == "upload"))
         if r is None:
             self.use.setEnabled(False)
@@ -508,6 +527,46 @@ class MakersPanel(QWidget):
     # ------------------------------------------------------------------ live
     def _row(self, maker: str) -> dict[str, Any] | None:
         return next((r for r in self.rows if r["maker"] == maker), None)
+
+    @staticmethod
+    def _via_label(way: str) -> str:
+        from ..makers import mcp
+
+        return mcp.CONNECTION_LABELS.get(way, way)
+
+    @staticmethod
+    def _connections(maker: str) -> list[str]:
+        from ..makers import mcp, registry
+
+        m = registry.get(maker)
+        return mcp.connections(m) if m is not None else []
+
+    @staticmethod
+    def _connection(maker: str) -> str | None:
+        from ..makers import mcp, registry
+
+        m = registry.get(maker)
+        return mcp.connection(m) if m is not None else None
+
+    @staticmethod
+    def _mcp_status(maker: str) -> dict[str, Any] | None:
+        """The maker's MCP server in the user's agent CLIs (any of them), or None when it has none."""
+        from ..makers import mcp, registry
+
+        m = registry.get(maker)
+        return mcp.status(m, cli="") if m is not None else None
+
+    def _via_changed(self, index: int) -> None:
+        """The user picked how Gusset reaches the selected maker (saved for the user, every project)."""
+        from ..makers import mcp, registry
+
+        r = self.selected()
+        m = registry.get(r["maker"]) if r is not None else None
+        way = self.via.itemData(index)
+        if m is None or not way:
+            return
+        mcp.set_connection(m, way)
+        self._selected()
 
     def _consent(self, maker: str, name: str, part: str | None) -> bool:
         """True when this project may send geometry to the maker; asks the user the first time (and again
@@ -547,11 +606,20 @@ class MakersPanel(QWidget):
         if r.get("quote") != "live":
             return ""
         got = self.live.get(maker) or r.get("live")
-        consent = self.controller.service.live_consent().get(maker) if self.controller.service else None
-        state = {True: f"Live checks at {html.escape(r['name'])} are on for this project · "
-                       "<a href='live:off'>turn off</a>",
-                 False: f"Live checks at {html.escape(r['name'])} are off for this project (Check live asks again)",
-                 None: f"Check live sends the part to {html.escape(r['name'])} (it asks first)"}[consent]
+        name = html.escape(r["name"])
+        if self._connection(maker) == "mcp":
+            st = self._mcp_status(maker) or {}
+            if st.get("configured"):
+                state = (f"By its MCP server: Check live asks a task agent to check it with {name}'s own tools "
+                         f"(set up in {html.escape(', '.join(st.get('clis') or []))})")
+            else:
+                state = (f"{name}'s MCP server is not set up in your agent CLI: "
+                         f"<a href='{html.escape(st.get('setup_url') or '')}'>set it up ↗</a> or pick REST API")
+        else:
+            consent = self.controller.service.live_consent().get(maker) if self.controller.service else None
+            state = {True: f"Live checks at {name} are on for this project · <a href='live:off'>turn off</a>",
+                     False: f"Live checks at {name} are off for this project (Check live asks again)",
+                     None: f"Check live sends the part to {name}'s API (it asks first)"}[consent]
         if not got:
             return f"<span style='color:{MUTE}'>{state}</span>"
         lines = []
@@ -562,6 +630,7 @@ class MakersPanel(QWidget):
         lines.append(head)
         if price.get("options"):
             opts = " · ".join(f"{html.escape(str(o.get('name')))} {_money(o['total'])}"
+                              + (f" ({html.escape(str(o['lead_time']))})" if o.get("lead_time") else "")
                               + (f" (ships {html.escape(str(o['ship_date']))})" if o.get("ship_date") else "")
                               for o in price["options"])
             lines.append(f"Price for {got.get('qty', 1)}: {opts}. <span style='color:{MUTE}'>"
@@ -576,6 +645,10 @@ class MakersPanel(QWidget):
             lines.append(f"<span style='color:{OK_COLOR}'>{html.escape(r['name'])} found nothing to fix.</span>")
         if got.get("note"):
             lines.append(f"<span style='color:{MUTE}'>{html.escape(got['note'])}</span>")
+        if got.get("review_url"):
+            lines.append(f"<a href='{html.escape(got['review_url'])}'>{name}'s review page ↗</a>"
+                         + ("" if price.get("options") else f" <span style='color:{MUTE}'>(Email us there to have a "
+                                                            "machinist price it)</span>"))
         lines.append(f"<span style='color:{MUTE}'>{state}</span>")
         return "<br>".join(lines)
 
@@ -590,9 +663,28 @@ class MakersPanel(QWidget):
     def _check_live(self) -> None:
         r = self.selected()
         service = self.controller.service
-        if r is None or service is None or not self._consent(r["maker"], r["name"], self.part):
+        if r is None or service is None or self.part is None:
             return
         maker = r["maker"]
+        if self._connection(maker) == "mcp":  # a task agent checks it with the maker's MCP server (a shortcut)
+            st = self._mcp_status(maker) or {}
+            if not st.get("configured"):
+                self.detail.setText(f"{html.escape(r['name'])}'s MCP server is not set up in your agent CLI (Claude "
+                                    f"Code, Codex or Antigravity): add it from <a href='{html.escape(st.get('setup_url') or '')}'>"
+                                    f"its setup page ↗</a>, or pick REST API.")
+                if st.get("setup_url"):
+                    self.open_url(st["setup_url"])
+                return
+            ok, why = self.agent_ready()
+            if not ok:
+                self.detail.setText(html.escape(why))
+                return
+            self.detail.setText(f"Asked a task agent to check {html.escape(self.part)} at {html.escape(r['name'])} "
+                                "through its MCP server…")
+            self.checkRequested.emit(self.part, maker, r["name"], 1)
+            return
+        if not self._consent(maker, r["name"], self.part):
+            return
 
         def done(out: dict[str, Any]) -> None:
             self.live[maker] = out
@@ -637,6 +729,11 @@ class MakersPanel(QWidget):
                 bits.append(f"Total: {total}. <span style='color:{MUTE}'>{html.escape(p.get('note', ''))}</span>")
             if out.get("minimum_order"):
                 bits.append(f"<span style='color:{AMBER}'>{html.escape(out['minimum_order'])}</span>")
+            for link in (out.get("links") or [])[1:]:  # Arthan: a checkout link per part
+                bits.append(f"{html.escape(link['part'])}: <a href='{html.escape(link['url'])}'>check out ↗</a>")
+            for held in out.get("held") or []:
+                bits.append(f"<span style='color:{AMBER}'>{html.escape(held['part'])}: "
+                            f"{html.escape(held.get('note') or str(held.get('status')))}</span>")
             bits.append(f"<span style='color:{MUTE}'>{html.escape(out.get('note', ''))}</span>")
             self.detail.setText("<br>".join(bits))
             self.open_url(out["cart_url"])

@@ -18,6 +18,13 @@
 #               | upload (the user uploads on the maker's site, upload_url; upload_files are the files
 #               Gusset exports for it per process, the "Get quote" button)
 #   duty        US import duty by process and material family, as a fraction of the price
+#   mcp         a live maker's MCP server: `url`, its setup page `setup_url` and the tools Gusset's agent may not
+#               call through it (`deny`: accounts, orders)
+#   connections how Gusset reaches a live maker, the user's pick in the Manufacturers tab (the first is the default):
+#               rest (Gusset calls the maker's API itself, after the user allows it per project) | mcp (a task agent
+#               calls the maker's MCP server as the user set it up in their agent CLI; when it is not set up, Gusset
+#               sends the user to `setup_url`). OSH Cut's MCP server takes a file only inline in a tool call, so
+#               Gusset sends it (rest).
 # Per process tables give limits that are not per gauge: machine envelopes (mm), axes, the
 # materials a maker machines or prints (Gusset material names), the print technologies.
 
@@ -33,6 +40,8 @@ stock_url = "https://app.oshcut.com/api/mcp"  # list_materials of its public MCP
 quote = "live"
 api_url = "https://app.oshcut.com/api/mcp"  # its public MCP endpoint (JSON-RPC over HTTP, no account)
 upload_url = "https://app.oshcut.com/"
+mcp = { url = "https://app.oshcut.com/api/mcp", setup_url = "https://www.oshcut.com/mcp" }
+connections = ["rest"]
 lead_time = "priced per lead time in the cart"
 services = ["laser cutting", "bending", "tapping", "countersinking", "PEM hardware", "round tube bending",
             "tube laser (copes, notches, holes)", "deburr", "tumble", "brush", "bead blast", "powder coat"]
@@ -60,6 +69,10 @@ stock_url = "https://www.rmfg.com/docs/manufacturing-rules.txt"
 quote = "live"
 api_url = "https://api.rmfg.com"  # its public REST API; a temporary project, no signup
 upload_url = "https://www.rmfg.com/"
+mcp = { url = "https://api.rmfg.com/mcp", setup_url = "https://www.rmfg.com/ai-agents", deny = [
+    "connect_account", "list_orders", "get_order", "create_review_link", "get_review_link", "submit_feedback"] }
+connections = ["rest", "mcp"]
+mcp_notes = "begin_project once (no signup) and keep its project_key private; prepare_upload (filename, size_bytes, sha256 from maker_step), then maker_upload with its upload_url and upload_headers; inspect_design, search_catalog for the material id, quote_designs. Never pass accepted_risks without the user's yes; create_checkout only when the user asks for a cart."
 lead_time = "sheet 5 d (+3 bending, +1 tapping, +5 powder); tube 13 d"
 minimum_order = 32.0
 services = ["laser cutting", "bending", "tapping", "countersinking", "PEM hardware", "welding",
@@ -149,6 +162,57 @@ turned = { turned = "ISO2768-m", options = [
 machined = { aluminum = 0.9, brass = 0.9, copper = 0.9, steel = 0.8, stainless = 0.7, plastic = 0.4 }
 turned = { aluminum = 0.9, brass = 0.9, copper = 0.9, steel = 0.8, stainless = 0.7, plastic = 0.4 }
 sheet_metal = { aluminum = 0.9, steel = 0.7, stainless = 0.7 }
+
+# Arthan's capabilities (https://arthan.com/api/v1/capabilities, public, no key; rulesVersion
+# cnc-part-2026.11.3), design guidelines (/guidelines), llms.txt and terms, read 2026-12-11. Its policy
+# (llms.txt): agents may quote through the API after the buyer signs in with a code Arthan emails them, and the
+# quotes land on the buyer's own account; never script the web app.
+[maker.arthan]
+name = "Arthan"
+kind = "vendor"
+homepage = "https://arthan.com"
+location = "San Francisco Bay Area, California, US"
+ships_to = ["US"]
+processes = ["machined"]
+quote = "live"
+api_url = "https://arthan.com"  # its REST API (/api/v1, OpenAPI at /api/v1/openapi.json), on the user's own account
+# Its REST API needs the user's Arthan sign-in: Gusset uses the one the user made with Arthan's arthan-quote skill
+# (~/.config/arthan/token.json, written by `arthan_quote.py --sign-in` and `--code`); Gusset adds no sign-in of its own.
+# Through its MCP server the user's agent CLI signs in itself (a code Arthan emails them).
+upload_url = "https://arthan.com/upload"
+mcp = { url = "https://arthan.com/api/v1/mcp", setup_url = "https://arthan.com/docs/api" }
+connections = ["rest", "mcp"]
+mcp_notes = "prepare_upload (filename and size_bytes from maker_step), then maker_upload with its url and headers, finalize_upload, get_upload_status until COMPLETED, create_quote with material AL_6061_T6 (material_code). IN_REVIEW or NEEDS_REVIEW: a machinist prices it within 1 business day; never upload it again (get_upload_status or get_quote later). Give the user payUrl only when they ask to order."
+lead_time = "48 hours or less for a single part; larger quantities standard; a machinist's review 1 business day"
+account = "Quotes go to your Arthan account: sign in once with its arthan-quote skill (a code Arthan emails you)."
+services = ["3-axis CNC milling", "drilling", "tapping (threads picked on the quote)", "as machined"]
+terms = "Arthan's policy lets agents quote through its API after the buyer signs in; orders and payment are on arthan.com."
+material_codes = { "6061-T6" = "AL_6061_T6" }  # Gusset material -> Arthan's material code
+
+# What Arthan quotes on the spot. Past a `review` limit the part is still made, but a machinist prices it first
+# (within 1 business day), so DFM warns; the hard limits (material, axes, envelope, tool, wall) are errors.
+[maker.arthan.machined]
+materials = ["6061-T6"]
+envelope = [1000.0, 700.0, 175.0]  # "largest part, in any orientation"
+axes = 3
+min_tool_diameter = 3.0            # inside corners R1.5 mm min (its smallest cutter is Ø3)
+min_wall = 0.6
+
+[maker.arthan.machined.review]
+max_stock_kg = 25.0                # the raw block's weight
+pocket_depth_ratio = 3.0           # pocket depth / cutter Ø
+max_pocket_depth = 40.0            # its longest cutter's reach, mm
+drill_depth_ratio = 3.8            # blind drilled hole depth / Ø
+through_drill_depth_ratio = 7.7    # through hole, drilled from both faces
+min_hole = 1.6
+small_drills_below = 3.3           # a drilled hole under this must be one of its drills
+small_drills = [1.6, 2.05, 2.26, 2.5, 2.7, 3.0]
+max_setups = 4
+max_quantity = 10                  # larger runs are priced, then confirmed by a machinist
+
+[maker.arthan.tolerance]
+source = "https://arthan.com/api/v1/capabilities: tolerance 0.127 mm (+/- 0.005 in) on every part, one tolerance only"
+machined = { milled = 0.127, drilled = 0.127 }
 
 [maker.jlc3dp]
 name = "JLC3DP"

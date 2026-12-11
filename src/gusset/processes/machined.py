@@ -579,6 +579,61 @@ class MachinedBuilder(ProcessBuilder):
                                measured=p.min_tool_diameter, limit=float(tool)))
         out += self._envelope_findings(maker, self._work_size(), lim.get("envelope"), lim.get("min_size"),
                                        "stock" if p.stock else "part")
+        out += self._review_checks(maker, lim.get("review") or {})
+        return out
+
+    def _review_checks(self, maker, review: dict[str, Any]) -> list[Finding]:
+        """A maker's automatic-quote limits (makers.toml ``[maker.<id>.machined.review]``, Arthan's): past one the
+        maker still makes the part, but a machinist prices it first, so each is a warning naming the maker."""
+        if not review:
+            return []
+        out: list[Finding] = []
+        why = f"past {maker.name}'s instant quote: a machinist reviews it before a price"
+
+        def warn(rule: str, text: str, op: Operation | None = None, **kw: Any) -> None:
+            out.append(Finding(rule, "warning", f"{text}; {why}", faces=self._op_faces(op) if op else [], **kw))
+
+        setups = review.get("max_setups")
+        if setups and len(self.setups) > int(setups):
+            warn("maker.capability", f"{len(self.setups)} setups ({maker.name} quotes up to {int(setups)})",
+                 measured=len(self.setups), limit=int(setups), unit="setups")
+        kg = review.get("max_stock_kg")
+        if kg:
+            size = self._work_size()
+            mass = size[0] * size[1] * size[2] / 1e6 * data.mechanics(self.process.material)["density"]
+            if mass > float(kg) + 1e-9:
+                warn("maker.capability", f"the stock block weighs {fmt(mass)} kg ({maker.name} quotes up to "
+                     f"{fmt(float(kg))} kg)", measured=round(mass, 3), limit=float(kg), unit="kg")
+        ratio_max, reach = review.get("pocket_depth_ratio"), review.get("max_pocket_depth")
+        small, below = review.get("small_drills") or [], review.get("small_drills_below")
+        for op in self.ops:
+            if op.kind in ("pocket", "profile", "bore") and not op.through:
+                d = op.tool_diameter(self)
+                depth = op.from_depth + op.depth
+                if ratio_max and d and depth / d > float(ratio_max) + 1e-9:
+                    warn("machined.depth_ratio", f"{op.setup.name}: {op.kind} {fmt(depth)} mm deep with a Ø{fmt(d)} "
+                         f"tool is {depth / d:.1f} x D ({maker.name} quotes up to {fmt(float(ratio_max))} x D)", op,
+                         measured=round(depth / d, 3), limit=float(ratio_max), unit="x D")
+                elif reach and depth > float(reach) + 1e-9:
+                    warn("machined.depth_ratio", f"{op.setup.name}: {op.kind} {fmt(depth)} mm deep is past "
+                         f"{maker.name}'s longest cutter ({fmt(float(reach))} mm)", op, measured=depth,
+                         limit=float(reach), unit="mm")
+            if op.kind not in ("drill", "tap"):
+                continue
+            dia = op.drill_diameter or op.diameter or 0.0
+            if op.kind == "drill" and dia:
+                limit = review.get("through_drill_depth_ratio" if op.through else "drill_depth_ratio")
+                ratio = (op.setup.extent if op.through else op.depth) / dia
+                if limit and ratio > float(limit) + 1e-9:
+                    warn("machined.depth_ratio", f"{op.setup.name}: Ø{fmt(dia)} {'through' if op.through else 'blind'} "
+                         f"hole is {ratio:.1f} x D deep ({maker.name} drills up to {fmt(float(limit))} x D)", op,
+                         measured=round(ratio, 3), limit=float(limit), unit="x D")
+            if review.get("min_hole") and dia < float(review["min_hole"]) - 1e-9:
+                warn("maker.capability", f"{op.setup.name}: Ø{fmt(dia)} hole is under {maker.name}'s smallest drill "
+                     f"(Ø{fmt(float(review['min_hole']))})", op, measured=dia, limit=float(review["min_hole"]))
+            elif small and below and dia < float(below) - 1e-9 and not any(abs(dia - s) < 0.01 for s in small):
+                warn("machined.drill_size", f"{op.setup.name}: Ø{fmt(dia)} is not one of {maker.name}'s drills under "
+                     f"Ø{fmt(float(below))} ({', '.join(fmt(float(s)) for s in small)})", op, measured=dia)
         return out
 
     def _shop_checks(self, maker) -> list[Finding]:

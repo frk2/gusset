@@ -520,6 +520,8 @@ class MainWindow(QMainWindow):
         self.makers_panel.agent_ready = self.shortcut_ready
         self.makers_panel.useRequested.connect(lambda p, m, n: self.send_shortcut(
             f"Make {p} with {n}", "set_maker", {"part": p, "maker": m}, "maker"))
+        self.makers_panel.checkRequested.connect(lambda p, m, n, q: self.send_shortcut(
+            f"Check {p} at {n}", "maker_step", {"part": p, "maker": m}, "maker_quote"))
         self.makers_panel.addRequested.connect(self.ask_add_maker)
         self.process_panel.stockRefreshRequested.connect(lambda m: self.refresh_stock([m]))
         self.assembly_panel.findingActivated.connect(self.show_assembly_finding)

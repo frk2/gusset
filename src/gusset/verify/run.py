@@ -37,7 +37,7 @@ Steps (each one a pytest group or a direct check):
               JLCCNC curated; TraceFrame reference only); each maker's own tooling for
               one gauge; the ranking of compare_makers; a part built at every maker in staging; set_maker as
               one undoable step; Homegrown shops (user and project); made(by=) required and checked; live
-              checks, quotes and carts at OSH Cut and RMFG against local mocks (nothing sent before the user
+              checks, quotes and carts at OSH Cut, RMFG and Arthan against local mocks (nothing sent before the user
               allows it, cached by the part's hash and stale when it changes, carts only by the user, never a
               checkout); Get quote exports; no code but the stock client and live.request() reaches a maker,
               and that one refuses every host but the loopback offline

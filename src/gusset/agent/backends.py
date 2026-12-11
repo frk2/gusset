@@ -2,7 +2,8 @@
 
 Each is the user's own CLI, signed in with their own subscription (Claude, ChatGPT, a Google account); Gusset never
 sets, reads or asks for an API key and strips the providers' key variables from each CLI's environment. Every CLI
-gets only Gusset's MCP tools (and, for a task agent, its web search), the same system prompt and Gusset's skills.
+gets only Gusset's MCP tools (and, for a task agent, its web search and the makers' MCP servers the user set up in
+that CLI and chose to reach by MCP: ``maker_servers``), the same system prompt and Gusset's skills.
 
 A backend starts an agent's process (``launch``) and gives it a ``Driver``: what to write to the process's stdin and
 how its stdout lines turn into Gusset's ``AgentEvent``s, so ``app.agent_session`` and the agent panel are the same
@@ -139,10 +140,12 @@ class ClaudeBackend:
         if cmd is None:
             return None
         config_path = launch.cache / ("mcp.json" if launch.dispatcher else f"mcp-{launch.agent}.json")
-        config_path.write_text(json.dumps(mcp_config(launch.project_root, launch.control_env, launch.agent), indent=1),
-                               encoding="utf-8")
+        makers = maker_servers(launch, self.name)
+        config_path.write_text(json.dumps(mcp_config(launch.project_root, launch.control_env, launch.agent, makers),
+                                          indent=1), encoding="utf-8")
         write_prompt(config_path, dispatcher=launch.dispatcher)
-        args = turn_args(config_path, launch.session_id, launch.model, launch.effort, dispatcher=launch.dispatcher)
+        args = turn_args(config_path, launch.session_id, launch.model, launch.effort, dispatcher=launch.dispatcher,
+                         makers=makers)
         return Process([*cmd, *args], launch.project_root, cli_env(), ClaudeDriver())
 
 
@@ -181,14 +184,28 @@ def prompt_text(name: str, dispatcher: bool) -> str:
     return other_agent_prompt(name, DISPATCHER_PROMPT if dispatcher else SYSTEM_PROMPT, dispatcher)
 
 
-def mcp_env(launch: Launch) -> dict[str, str]:
+def mcp_env(launch: Launch, cli: str) -> dict[str, str]:
     """The environment of Gusset's MCP server under another CLI: a Gusset child's, with the project, the control
-    channel and which agent it serves (``cli.mcp_config`` for Claude Code)."""
+    channel, which agent it serves and which CLI runs it (``cli.mcp_config`` for Claude Code)."""
+    from ..makers.mcp import ENV_CLI
     from ..runtime import child_env
     from .control import ENV_AGENT
 
     return {**child_env({}), "GUSSET_PROJECT": str(launch.project_root), **launch.control_env,
-            ENV_AGENT: launch.agent}
+            ENV_AGENT: launch.agent, ENV_CLI: cli}
+
+
+def maker_servers(launch: Launch, cli: str) -> list[dict[str, Any]]:
+    """The makers' MCP servers a task agent gets in ``cli`` (none for the dispatcher): the makers the user reaches by
+    MCP (the Manufacturers tab's choice) whose server the user set up in that CLI (``makers.mcp.agent_servers``)."""
+    if launch.dispatcher:
+        return []
+    from ..makers.mcp import agent_servers
+
+    try:
+        return agent_servers(cli)
+    except Exception:  # noqa: BLE001 - a broken CLI config never stops the agent: it just has no maker servers
+        return []
 
 
 def scrubbed_env(stripped: tuple[str, ...]) -> dict[str, str]:

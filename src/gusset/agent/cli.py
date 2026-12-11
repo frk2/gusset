@@ -199,28 +199,33 @@ def setup_help(status: CliStatus) -> dict[str, Any]:
     return {"state": "ok", "title": status.message, "steps": [], "links": [], "note": ""}
 
 
-def mcp_config(project_root: Path, control_env: dict[str, str], agent: str | None = None) -> dict[str, Any]:
+def mcp_config(project_root: Path, control_env: dict[str, str], agent: str | None = None,
+               makers: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The ``--mcp-config`` the CLI loads: Gusset's MCP server, started by this Python or, in an
     installed build, by the build's own console executable (``runtime.module_command``). Its environment
     is a Gusset child's (``runtime.child_env``): from a checkout ``src`` is on ``PYTHONPATH``, so the server
     imports this Gusset even where Gusset is not installed in the environment (the CLI passes only this
     ``env`` and a few basics such as ``PATH`` to the server). ``agent`` ("dispatcher" or a task's id) tells the
-    server which tools to offer and the app whose task each call is for."""
+    server which tools to offer and the app whose task each call is for. ``makers`` are the makers' MCP servers the
+    user set up in Claude Code and reaches by MCP (``backends.maker_servers``), under the user's own names, so Claude
+    Code signs in to them as it does for the user."""
+    from ..makers.mcp import ENV_CLI
     from ..runtime import child_env, module_command
     from .control import ENV_AGENT
 
     command, *args = module_command("gusset.agent.mcp_server")
-    return {
-        "mcpServers": {
-            "gusset": {
-                "type": "stdio",
-                "command": command,
-                "args": args,
-                "env": {**child_env({}), "GUSSET_PROJECT": str(project_root), **control_env,
-                        **({ENV_AGENT: agent} if agent else {})},
-            }
+    servers: dict[str, Any] = {
+        "gusset": {
+            "type": "stdio",
+            "command": command,
+            "args": args,
+            "env": {**child_env({}), "GUSSET_PROJECT": str(project_root), **control_env,
+                    **({ENV_AGENT: agent} if agent else {}), ENV_CLI: "claude"},
         }
     }
+    for m in makers or []:
+        servers[m["name"]] = {"type": "http", "url": m["url"]}
+    return {"mcpServers": servers}
 
 
 def prompt_path(mcp_config_path: Path, dispatcher: bool = False) -> Path:
@@ -241,12 +246,13 @@ def write_prompt(mcp_config_path: Path, dispatcher: bool = False) -> Path:
 
 def turn_args(
     mcp_config_path: Path, session_id: str | None, model: str | None = None, effort: str | None = None,
-    dispatcher: bool = False,
+    dispatcher: bool = False, makers: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Arguments for an agent's headless CLI process. Its messages go to stdin as stream-json lines
     (``user_message``), so the process can be started before the first one and can take several turns. The dispatcher
-    gets its own system prompt and no WebSearch (a task agent researches). The system prompt is read from the file
-    ``write_prompt`` writes beside the MCP config."""
+    gets its own system prompt and no WebSearch (a task agent researches). A task agent may call the makers' MCP
+    servers in ``makers`` (``mcp_config``) but not the tools each maker's ``deny`` lists (accounts, orders). The
+    system prompt is read from the file ``write_prompt`` writes beside the MCP config."""
     args = [
         "-p",
         "--input-format",
@@ -267,6 +273,9 @@ def turn_args(
         "mcp__gusset",
         "Skill",
         *([] if dispatcher else ["WebSearch"]),
+        *[f"mcp__{m['name']}" for m in makers or []],
+        *(["--disallowedTools", *deny] if (deny := [f"mcp__{m['name']}__{t}" for m in makers or []
+                                                     for t in m.get("deny") or []]) else []),
         "--permission-mode",
         "dontAsk",
         "--append-system-prompt-file",

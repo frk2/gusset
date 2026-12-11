@@ -36,7 +36,7 @@ def test_nothing_is_sent_before_the_user_allows_it(service, oshcut_api, rmfg_api
     with pytest.raises(live.ConsentNeeded):
         service.prepare_cart("oshcut")
     assert oshcut_api.calls == [] and rmfg_api.calls == []
-    assert service.live_consent() == {"oshcut": None, "rmfg": None}
+    assert service.live_consent() == {"oshcut": None, "rmfg": None, "arthan": None}
     # the user said no: the agent is told so, nothing is sent and nothing asks again by itself
     service.set_live_consent("oshcut", False)
     with pytest.raises(ServiceError, match="turned off live checks at OSH Cut"):

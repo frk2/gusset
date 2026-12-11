@@ -9,6 +9,7 @@ Markers:
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import socket
@@ -290,6 +291,13 @@ def vendor_sandbox(tmp_path_factory, monkeypatch):
     monkeypatch.delenv("GUSSET_MCMASTER_STANDIN", raising=False)
     monkeypatch.delenv("GUSSET_OSHCUT_API", raising=False)  # live makers: only the mocks below
     monkeypatch.delenv("GUSSET_RMFG_API", raising=False)
+    monkeypatch.delenv("GUSSET_ARTHAN_API", raising=False)
+    monkeypatch.delenv("GUSSET_AGENT_CLI", raising=False)
+    # the agent CLIs' MCP servers (makers/mcp.py) and Arthan's sign-in (arthan_api.py): scratch homes, never the
+    # user's; how each live maker is reached (connections.json) starts at its default in every test
+    monkeypatch.setenv("GUSSET_CLI_HOME", str(tmp_path_factory.mktemp("cli-home")))
+    monkeypatch.setenv("GUSSET_ARTHAN_CONFIG", str(tmp_path_factory.mktemp("arthan-config")))
+    (Path(os.environ["GUSSET_MAKER_DATA"]) / "connections.json").unlink(missing_ok=True)
     previous = keyring.get_keyring()
     keyring.set_keyring(_Backend())
     vendors.reload()
@@ -386,6 +394,39 @@ def oshcut_api(monkeypatch):
     monkeypatch.setenv("GUSSET_OSHCUT_API", mock.url)
     yield mock
     mock.close()
+
+
+@pytest.fixture
+def arthan_api(monkeypatch):
+    """The mock Arthan REST API, signed in as the arthan-quote skill would be (a scratch token file); Gusset's
+    Arthan client points at it and polls without waiting."""
+    import json as _json
+    import time as _time
+
+    from tests.fixtures.mock_makers import MockArthan
+
+    mock = MockArthan()
+    monkeypatch.setenv("GUSSET_ARTHAN_API", mock.url)
+    monkeypatch.setenv("GUSSET_LIVE_POLL", "0.01")
+    conf = Path(os.environ["GUSSET_ARTHAN_CONFIG"])
+    conf.mkdir(parents=True, exist_ok=True)
+    (conf / "token.json").write_text(_json.dumps({"access_token": mock.token, "expires_at": int(_time.time()) + 3600,
+                                                  "base_url": mock.url}))
+    yield mock
+    mock.close()
+
+
+@pytest.fixture
+def maker_mcp_home():
+    """A scratch home whose Claude Code and Codex configs have RMFG's and Arthan's MCP servers (names and URLs
+    only), as if the user had set them up."""
+    home = Path(os.environ["GUSSET_CLI_HOME"])
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": {
+        "rmfg": {"type": "http", "url": "https://api.rmfg.com/mcp"},
+        "my-arthan": {"type": "http", "url": "https://arthan.com/api/v1/mcp/"}}}))
+    (home / ".codex").mkdir(exist_ok=True)
+    (home / ".codex" / "config.toml").write_text('[mcp_servers.arthan]\nurl = "https://arthan.com/api/v1/mcp"\n')
+    return home
 
 
 @pytest.fixture

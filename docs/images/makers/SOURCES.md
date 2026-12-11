@@ -7,6 +7,7 @@ The README's maker tiles (480 × 200 px, shown at 180 px wide). Each logo was ta
 |---|---|
 | oshcut.png | oshcut.com, the header wordmark |
 | rmfg.png | rmfg.com, `/landing/images/RMFG-V2-Wordmark-Green-Transparent.svg` |
+| arthan.png | arthan.com, the mark from `/icon.svg` (2026-12-11), with the name set in Noto Sans Bold as in its header |
 | sendcutsend.png | sendcutsend.com, `/logos/brand-logo-black.svg` |
 | fabworks.png | fabworks.com, the footer wordmark |
 | jlccnc.png, jlc3dp.png | jlccnc.com and jlc3dp.com, `/logo-og.png` (the JLC mark), with the name set in Noto Sans |

@@ -1,4 +1,4 @@
-"""Local stand-ins for OSH Cut's and RMFG's public APIs (never the real ones): plain HTTP on
+"""Local stand-ins for OSH Cut's, RMFG's and Arthan's public APIs (never the real ones): plain HTTP on
 127.0.0.1.
 
 ``MockOshCut`` answers OSH Cut's MCP endpoint (JSON-RPC ``tools/call`` over HTTP, answered as an
@@ -14,7 +14,13 @@ client must poll. ``issues`` sets the DFM issues of the next quotes; ``expire_pr
 every key answer 410 once; ``/v1/carts/{id}/pay`` is recorded and refused (Gusset must never call
 it).
 
-Both record every request in ``calls``.
+``MockArthan`` answers Arthan's REST API (``/api/v1/uploads/presign``, the signed storage PUT,
+``/uploads/{id}/finalize``, ``/uploads/{id}/status``, ``/api/v1/quotes``, ``/api/v1/quotes/{id}``) in the
+shapes its arthan-quote skill reads, with a bearer ``token``. Analysis answers ``PROCESSING`` first;
+``review = True`` sends the next uploads to a machinist (``IN_REVIEW``, no price) and ``review_quote()`` then
+prices them; ``causes``/``advisories``/``decline`` set the findings.
+
+All record every request in ``calls``.
 """
 
 from __future__ import annotations
@@ -60,6 +66,9 @@ class _Server:
 
             def do_PATCH(self):  # noqa: N802
                 self._do("PATCH")
+
+            def do_PUT(self):  # noqa: N802
+                self._do("PUT")
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -309,6 +318,131 @@ class MockRmfg:
         if method == "POST" and path.endswith("/pay"):
             return self._err(403, "account_required", "paying needs an account", "permission_error")
         return self._err(404, "not_found", f"{method} {path}", "not_found_error")
+
+    def close(self) -> None:
+        self._srv.close()
+
+
+# ------------------------------------------------------------------ Arthan
+
+ARTHAN_CAUSE = {"code": "DEEP_POCKET", "title": "Deep pocket", "detail": "A pocket is 4.2 x the cutter's diameter deep.",
+                "faceIds": [12, 13], "measured": {"value": 4.2, "limit": 3.0, "unit": "xD"}}
+ARTHAN_ADVISORY = {"code": "SHARP_INSIDE_EDGE", "title": "Sharp inside edge",
+                   "detail": "Inside vertical edges get a 1.5 mm radius.", "faceIds": [7]}
+
+
+class MockArthan:
+    def __init__(self, token: str = "arthan-test-token"):
+        self.token = token
+        self.review = False
+        self.causes: list[dict[str, Any]] = []
+        self.advisories: list[dict[str, Any]] = []
+        self.decline: list[dict[str, Any]] = []
+        self.unpriced = False  # review causes withhold the price (as Arthan did for a slender wall, 2026-12-11)
+        self.uploads: dict[str, dict[str, Any]] = {}
+        self.quotes: dict[str, dict[str, Any]] = {}
+        self._srv = _Server(self._handle)
+        self.calls = self._srv.calls
+
+    @property
+    def url(self) -> str:
+        return self._srv.url
+
+    def count(self, method: str, prefix: str) -> int:
+        return sum(1 for c in self.calls if c["method"] == method and c["path"].startswith(prefix))
+
+    @staticmethod
+    def _err(status: int, code: str, message: str):
+        return status, {"error": message, "code": code, "requestId": "req_mock"}, "application/json"
+
+    def _status(self, uid: str) -> dict[str, Any]:
+        u = self.uploads[uid]
+        if not u["finalized"]:
+            return {"id": uid, "status": "PENDING", "stage": "UPLOAD"}
+        u["polls"] += 1
+        if u["polls"] < 2:
+            return {"id": uid, "status": "PROCESSING", "stage": "ANALYSIS"}
+        if u["review"]:
+            out = {"id": uid, "status": "IN_REVIEW", "nextAction": "A machinist prices this part within 1 business day."}
+            if u.get("quote"):
+                out["quoteId"] = u["quote"]
+            return out
+        return {"id": uid, "status": "COMPLETED", **({"quoteId": u["quote"]} if u.get("quote") else {})}
+
+    def _quote_body(self, qid: str) -> dict[str, Any]:
+        q = self.quotes[qid]
+        priced = q["priced"]
+        verdict = "INFEASIBLE" if q["decline"] else ("NEEDS_REVIEW" if q["causes"] else "FEASIBLE")
+        quote = {"id": qid, "status": "NEEDS_REVIEW" if not priced else "READY", "materialCode": q["material"],
+                 "materialName": "Aluminum 6061-T6", "quantity": q["qty"], "currency": "USD"}
+        if priced and not q["decline"]:
+            quote.update({"totalPrice": 84.5 * q["qty"], "perUnitPrice": 84.5, "leadTimeText": "48 hours",
+                          "readyAt": "2026-12-13T00:00:00Z", "expiresAt": "2026-12-25T00:00:00Z"})
+        out = {"quote": quote, "manufacturability": {
+            "verdict": verdict, "summary": "Automated checks ran on the part.",
+            "declineReasons": q["decline"], "reviewCauses": q["causes"], "advisories": q["advisories"]},
+            "notice": "Automated pre-check for Arthan's machines. Final eligibility is decided when the order is reviewed.",
+            "reviewUrl": f"https://arthan.com/review/{qid}"}
+        if priced and not q["decline"]:
+            out["payUrl"] = f"https://arthan.com/pay/{qid}?sig=mock"
+        return out
+
+    def review_quote(self) -> None:
+        """A machinist prices every upload in review."""
+        for u in self.uploads.values():
+            if u["review"]:
+                qid = f"q_{uuid.uuid4().hex[:8]}"
+                self.quotes[qid] = {"material": "AL_6061_T6", "qty": 1, "priced": True, "decline": [], "causes": [],
+                                    "advisories": []}
+                u["quote"] = qid
+
+    def _handle(self, method: str, path: str, headers: dict[str, str], body: bytes):
+        if method == "PUT" and (m := re.fullmatch(r"/storage/(\w+)", path)):
+            assert "Authorization" not in headers, "the signed URL never gets the user's token"
+            assert b"ISO-10303" in body, "a STEP file"
+            self.uploads[m.group(1)]["stored"] = True
+            return 200, b"", "text/plain"
+        if headers.get("Authorization") != f"Bearer {self.token}":
+            return self._err(401, "UNAUTHORIZED", "sign in again")
+        if method == "POST" and path == "/api/v1/uploads/presign":
+            assert headers.get("Idempotency-Key"), "presign needs an Idempotency-Key"
+            req = json.loads(body)
+            assert req["filename"].endswith(".step") and req["size"] > 0
+            uid = f"up_{uuid.uuid4().hex[:8]}"
+            self.uploads[uid] = {"name": req["filename"], "stored": False, "finalized": False, "polls": 0,
+                                 "review": self.review}
+            return 200, {"uploadId": uid, "url": f"{self.url}/storage/{uid}",
+                         "headers": {"Content-Type": "application/octet-stream"}}, "application/json"
+        if method == "POST" and (m := re.fullmatch(r"/api/v1/uploads/(\w+)/finalize", path)):
+            u = self.uploads.get(m.group(1))
+            if u is None:
+                return self._err(404, "NOT_FOUND", "no such upload")
+            if not u["stored"]:
+                return self._err(409, "MISSING_FILE", "the file is not in storage yet")
+            u["finalized"] = True
+            return 200, {"id": m.group(1), "status": "PENDING"}, "application/json"
+        if method == "GET" and (m := re.fullmatch(r"/api/v1/uploads/(\w+)/status", path)):
+            if m.group(1) not in self.uploads:
+                return self._err(404, "NOT_FOUND", "no such upload")
+            return 200, self._status(m.group(1)), "application/json"
+        if method == "POST" and path == "/api/v1/quotes":
+            req = json.loads(body)
+            u = self.uploads.get(req["uploadId"])
+            assert u is not None and u["finalized"]
+            if req["material"] != "AL_6061_T6":
+                return self._err(400, "INVALID_INPUT", f"unknown material {req['material']}")
+            qid = f"q_{uuid.uuid4().hex[:8]}"
+            self.quotes[qid] = {"material": req["material"], "qty": req["qty"],
+                                "priced": not (self.unpriced and self.causes),
+                                "decline": list(self.decline), "causes": list(self.causes),
+                                "advisories": list(self.advisories)}
+            u["quote"] = qid
+            return 201, self._quote_body(qid), "application/json"
+        if method == "GET" and (m := re.fullmatch(r"/api/v1/quotes/(\w+)", path)):
+            if m.group(1) not in self.quotes:
+                return self._err(404, "NOT_FOUND", "no such quote")
+            return 200, self._quote_body(m.group(1)), "application/json"
+        return self._err(404, "NOT_FOUND", f"{method} {path}")
 
     def close(self) -> None:
         self._srv.close()

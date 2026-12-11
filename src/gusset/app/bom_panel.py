@@ -289,7 +289,7 @@ class BomPanel(QWidget):
         elif r.get("included"):
             rows.append(f"{g['name']} prices the hardware it presses in with the part")
         elif r["kind"] == "made":
-            rows.append("No price yet: Check live (OSH Cut, RMFG) or Get quote in the Manufacturers tab")
+            rows.append("No price yet: Check live (OSH Cut, RMFG, Arthan) or Get quote in the Manufacturers tab")
         elif r["kind"] == "mock":
             rows.append("A mock part: lock it down before ordering")
         elif r.get("buy_pn"):

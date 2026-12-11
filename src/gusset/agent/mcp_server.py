@@ -99,6 +99,7 @@ class StandaloneBackend:
         s = self.service
         args.pop("use", None)  # a new part's words for the app's guided assembly; nothing here shows them
         args.pop("title", None)
+        args.pop("comes_from", None)  # the way a part joins, for the app's guided assembly too
         if tool == "get_selection":
             return {"selection": [], "note": "no Gusset window is attached; selection is empty"}
         if tool == "ask_position":
@@ -429,7 +430,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
                   position: float | None = None, angles: list[float] | None = None, limits: Any = None,
                   angle_limits: list[float] | None = None, position_limits: list[float] | None = None,
                   offset: Any = None, offset_rotate: list[float] | None = None,
-                  flip: bool | None = None, join: Any = None) -> dict[str, Any]:
+                  flip: bool | None = None, join: Any = None, comes_from: Any = None) -> dict[str, Any]:
         """Connect two component instances. type: rigid, revolute (angle, limits deg), linear (position,
         limits mm), cylindrical (angle, position, angle_limits, position_limits) or ball (angles [rx, ry,
         rz], limits [[lo, hi] x3]). a and b are refs on components only: "inst" (origin),
@@ -447,10 +448,10 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         fit, else the part's catalog data gives it). A pressed joint's sides may overlap as a press fit with
         no interference error and no ask_interference; check_assembly advises the made seat's tolerance and
         how to hold it (the maker's tolerance, or a ream or bore after). A nut, washer or set screw on a side,
-        or a mock part, needs none, but give a press-fitted mock "pressed" to have its fit checked. Returns the assembly with DOF and checks."""
+        or a mock part, needs none, but give a press-fitted mock "pressed" to have its fit checked. Returns the assembly with DOF and checks. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
         return call("add_joint", type=type, a=a, b=b, name=name, angle=angle, position=position, angles=angles,
                     limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
-                    offset_rotate=offset_rotate, flip=flip, join=join)
+                    offset_rotate=offset_rotate, flip=flip, join=join, comes_from=comes_from)
 
     @server.tool(structured_output=True)
     def edit_joint(name: str, type: str | None = None, a: Any = None, b: Any = None,  # noqa: A002
@@ -458,12 +459,13 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
                    limits: Any = None, angle_limits: list[float] | None = None,
                    position_limits: list[float] | None = None, offset: Any = None,
                    offset_rotate: list[float] | None = None, flip: bool | None = None,
-                   join: Any = None) -> dict[str, Any]:
+                   join: Any = None, comes_from: Any = None) -> dict[str, Any]:
         """Change a joint in assembly.py: its type, sides, values, limits, offset, flip or a rigid
-        joint's join (how it is held; see add_joint)."""
+        joint's join (how it is held; see add_joint). A change that moves the part it places plays its join
+        again, from where it was. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
         return call("edit_joint", name=name, type=type, a=a, b=b, angle=angle, position=position, angles=angles,
                     limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
-                    offset_rotate=offset_rotate, flip=flip, join=join)
+                    offset_rotate=offset_rotate, flip=flip, join=join, comes_from=comes_from)
 
     @server.tool(structured_output=True)
     def ask_position(component: str, at: list[float], why: str, rotate: list[float] | None = None) -> dict[str, Any]:
@@ -514,11 +516,11 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def fix_position(component: str, at: list[float] | None = None, rotate: list[float] | None = None,
-                     release: bool = False) -> dict[str, Any]:
+                     release: bool = False, comes_from: Any = None) -> dict[str, Any]:
         """Hold a component at a position in the world (fixed=True, drawn with an anchor) instead of by a joint:
         only the position the user allowed after ask_position (Gusset refuses any other). release=True takes the
-        position away (it floats until a joint places it), e.g. before you join it after all."""
-        return call("fix_position", component=component, at=at, rotate=rotate, release=release)
+        position away (it floats until a joint places it), e.g. before you join it after all. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
+        return call("fix_position", component=component, at=at, rotate=rotate, release=release, comes_from=comes_from)
 
     @server.tool(structured_output=True)
     def set_joint_value(name: str, value: Any = None, angle: float | None = None, position: float | None = None,
@@ -534,7 +536,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def fasten(screw: str, hole: Any, seat: Any = None, name: str | None = None, depth: float = 0.0,
-               holds: str | None = None) -> dict[str, Any]:
+               holds: str | None = None, comes_from: Any = None) -> dict[str, Any]:
         """Put a screw into a hole: the screw's axis on the hole's axis and the underside of its head on
         the seat (a planar face around the hole; default: the hole's end facing out along +z). screw is a
         screw instance, or a screw component (a new instance is added). hole is a cylindrical face or
@@ -542,8 +544,9 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         joins the fastened rigid joint it holds: holds=<that joint's name>, or found on its own when the
         hole's part has one such joint (or the screw threads into the other side of one). Its thread must
         end in a tapped hole of the other part, or put a nut on it (add_joint rigid from
-        "<screw>/frame/head" to "<nut>/frame/axis", offset = the clamped thickness)."""
-        return call("fasten", screw=screw, hole=hole, seat=seat, name=name, depth=depth, holds=holds)
+        "<screw>/frame/head" to "<nut>/frame/axis", offset = the clamped thickness). `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
+        return call("fasten", screw=screw, hole=hole, seat=seat, name=name, depth=depth, holds=holds,
+                    comes_from=comes_from)
 
     @server.tool(structured_output=True)
     def check_assembly(motion: bool = True) -> dict[str, Any]:
@@ -572,7 +575,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def add_constraint(name: str, kind: str, a: Any, b: Any, tol: float | None = None,
-                       about: Any = None) -> dict[str, Any]:
+                       about: Any = None, comes_from: Any = None) -> dict[str, Any]:
         """Add a constraint to assembly.py, drawn as a symbol between its two refs at all times: kind "parallel",
         "perpendicular" (axes and planes), "coaxial" (two axes on one line) or "coincident" (a point on a point,
         axis or plane; an axis in a plane; two planes in one), "midpoint" (a point at a reference line's middle),
@@ -582,8 +585,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         tol (mm and degrees); one that does not hold is an assembly.constraint error. A reference, and a component
         with freedom left (a floating one in all six, a jointed one through its joints' free values), moves so it
         holds; assembly.py keeps where they start. Refs as for add_dimension.
-        The same name replaces it; remove(name) deletes it. Returns whether it holds and how far off."""
-        return call("add_constraint", name=name, kind=kind, a=a, b=b, tol=tol, about=about)
+        The same name replaces it; remove(name) deletes it. Returns whether it holds and how far off. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
+        return call("add_constraint", name=name, kind=kind, a=a, b=b, tol=tol, about=about, comes_from=comes_from)
 
     @server.tool(structured_output=True)
     def set_dimension(name: str, value: float | None = None, tol: float | None = None,
@@ -948,7 +951,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
               target: Any = None, joint: str | None = None, frame: str | None = None, offset: Any = None,
               flip: bool | None = None, at: list[float] | None = None, rotate: list[float] | None = None,
               ground: bool = False, use: str | None = None,
-              title: str | None = None) -> dict[str, Any]:
+              title: str | None = None, comes_from: Any = None) -> dict[str, Any]:
         """Drop a bought component into the project and the assembly as one undoable step. component: a
         catalog id from catalog_search ("bearing_deep_groove/M10-26-8", or a family with size), "lib:<name>"
         from My library, or a component the project has (an imported STEP). choices: {"length": 12} for a
@@ -959,10 +962,10 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         collar slides onto a shaft from its tip. joint overrides the type (e.g. "revolute"), frame the
         component's frame, offset/flip adjust it. Without a target the component floats beside the assembly
         (the first one is grounded) until a joint places it; at/rotate are for the grounded one only (a position for
-        any other is refused: ask_position). Returns the joint, why, and the DOF and floating check. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
+        any other is refused: ask_position). Returns the joint, why, and the DOF and floating check. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
         return call("place", component=component, size=size, name=name, choices=choices, target=target,
                     joint=joint, frame=frame, offset=offset, flip=flip, at=at, rotate=rotate, ground=ground, use=use,
-                    title=title)
+                    title=title, comes_from=comes_from)
 
     @server.tool(structured_output=True)
     def new_mock(name: str, code: str, attach: list[dict[str, Any]], instance: str | None = None,

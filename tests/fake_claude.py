@@ -66,6 +66,17 @@ result = Box(10, 10, 10)
 
 # a new part's plain-English name and what it does: Gusset refuses a task agent's new part without them
 WORDS = {"title": "Test part", "use": "shows the guided assembly"}
+WAY_TOOLS = {"add_joint", "edit_joint", "fasten", "place", "fix_position", "add_constraint"}
+
+
+def with_way(name: str, args: dict) -> dict:
+    """A call that places or moves a part with the way it comes in, which a task refuses without
+    (gusset.app.incoming.needs_way): this scripted agent's parts come from above."""
+    if name not in WAY_TOOLS or "comes_from" in args:
+        return args
+    if (name == "place" and not args.get("target")) or (name == "fix_position" and args.get("release")):
+        return args
+    return {**args, "comes_from": "above"}
 
 
 def emit(obj: dict) -> None:
@@ -102,6 +113,7 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
         record["tools"] = tools
 
         async def call(name: str, args: dict) -> tuple[bool, dict | str]:
+            args = with_way(name, args)
             tid = f"toolu_{uuid.uuid4().hex[:12]}"
             emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, "name": f"mcp__gusset__{name}", "input": args}]}})
             result = await client.call_tool(name, args)

@@ -47,6 +47,14 @@ KERNEL_TEETH, AGENT_TEETH, MODULE = 10, 7, 2.6
 ANCHOR = (34, 32)  # the kernel's gear centre, in from the view's bottom-right corner
 MESH_AT = math.radians(60)  # where the agent's gear sits around the kernel's when both turn (up and to the right)
 CAPTION_GAP = 8.0
+
+
+def band() -> tuple[float, float]:
+    """How far the gears reach up from the view's bottom edge (logical pixels): the kernel's gear's lowest tooth tip,
+    and the agent's gear's highest when the two mesh. The guided assembly's bubble (app/incoming.py) spans the same."""
+    kernel_r, agent_r = (KERNEL_TEETH / 2 + 1) * MODULE, (AGENT_TEETH / 2 + 1) * MODULE
+    mesh = MODULE * (KERNEL_TEETH + AGENT_TEETH) / 2 * math.sin(MESH_AT)
+    return ANCHOR[1] - kernel_r, ANCHOR[1] + mesh + agent_r
 # a step's first word -> what the caption says it is doing (the kernel's steps: kernel/worker.py, kernel/runner.py)
 VERBS = {"build": "Building", "part": "Building", "component": "Loading", "assembly": "Solving the assembly"}
 

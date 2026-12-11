@@ -17,11 +17,52 @@ import pytest
 from PySide6.QtCore import QTimer
 
 from gusset.app.capture import capture_window
-from gusset.app.incoming import JOIN_PHASES, total_ms
+from gusset.app.incoming import JOIN_PHASES, JOIN_SEEN, total_ms
 from gusset.service import ServiceError
 from tests.ui.helpers import open_window
 
 pytestmark = pytest.mark.gl
+
+
+def _on_screen(core, box) -> tuple[float, float, float, float]:
+    """Where a box (lo, hi) is in the view now: x0, y0, x1, y1 in the view's pixels."""
+    from OCP.gp import gp_Pnt
+
+    cam, (width, height) = core.view.Camera(), core.window.Size()
+    lo, hi = box
+    pts = []
+    for x in (lo[0], hi[0]):
+        for y in (lo[1], hi[1]):
+            for z in (lo[2], hi[2]):
+                q = cam.Project(gp_Pnt(x, y, z))
+                pts.append(((q.X() + 1) * width / 2, (1 - q.Y()) * height / 2))
+    return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+
+
+def _point_on_screen(core, p) -> tuple[float, float]:
+    from OCP.gp import gp_Pnt
+
+    q = core.view.Camera().Project(gp_Pnt(*p))
+    width, height = core.window.Size()
+    return (q.X() + 1) * width / 2, (1 - q.Y()) * height / 2
+
+
+def _centred_and_seen(core, samples) -> None:
+    """Asked for by Faraz on 2026-12-11: while the camera is in (the part waiting just off its place, sliding in and
+    landing) the joint is in the middle of the view, and once the part is in at least half of it is in view (then
+    asked for 80 %: ``JOIN_SEEN``)."""
+    width, height = core.window.Size()
+    still = [s for s in samples if s[4] in ("hold", "join", "landed")]
+    assert still, [s[4] for s in samples]
+    for s in still:
+        x, y = s[6]
+        assert abs(x - width / 2) <= 2 and abs(y - height / 2) <= 2, (s[4], s[6], width, height)
+    landed = [s for s in samples if s[4] == "landed"]
+    assert landed, [s[4] for s in samples]
+    for s in landed:
+        x0, y0, x1, y1 = s[5]
+        inside = max(0.0, min(x1, width) - max(x0, 0.0)) * max(0.0, min(y1, height) - max(y0, 0.0))
+        assert inside >= (JOIN_SEEN - 0.03) * (x1 - x0) * (y1 - y0), (s[5], width, height)
 
 
 def _call(qtbot, w, tool: str, **args):
@@ -120,7 +161,9 @@ def test_parts_join_one_at_a_time_in_a_guided_assembly(qtbot, demo_project, evid
     assert w.live.hover["name"] == "bearing_2" and tasks.uses("T-1")["bearing_2"]["title"] == "Shaft end bearing"
     bubble = core.guide_overlay.bubble
     assert (bubble["step"], bubble["title"], bubble["use"], bubble["to"]) == (
-        1, "Shaft end bearing", "holds the shaft's far end so it spins true", "Waits for its joint")
+        1, "Shaft end bearing · 6000-2RS, 10 × 26 × 8", "holds the shaft's far end so it spins true",
+        "Waits for its joint")  # its sizes in its name: bore × OD × width
+    assert bubble["by"] == "Catalog part · from McMaster-Carr"  # who it is ordered from
     # drawn only: assembly.py has no position for it, the scene's item keeps where it floats, and nothing to drag
     scene_bearing = next(i for i in w.scene_items if i.name == "bearing_2")
     assert "bearing_2" in core.drawn_at and _key(scene_bearing.trsf()) != _key(core.drawn_at["bearing_2"])
@@ -135,7 +178,7 @@ def test_parts_join_one_at_a_time_in_a_guided_assembly(qtbot, demo_project, evid
     with _Film(w, evidence_dir, "join") as film:
         t0 = time.monotonic()
         _call(qtbot, w, "add_joint", type="rigid", name="bearing_2_on_plate", a="base_plate/face/12",
-              b="bearing_2/frame/outer", offset=75, join="pressed")
+              b="bearing_2/frame/outer", offset=75, join="pressed", comes_from="above")
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "bearing_2", timeout=60000)
         # 3. a knob the agent adds meanwhile waits its turn, not shown
         _call(qtbot, w, "add_component", source="knob", name="knob_2", title="Spare knob",
@@ -150,7 +193,7 @@ def test_parts_join_one_at_a_time_in_a_guided_assembly(qtbot, demo_project, evid
     end = core.items["bearing_2"].trsf()
     assert _key(core.ais["bearing_2"].LocalTransformation()) == _key(end)  # landed where it is placed
     # the turn zoomed in (a smaller scale) with the bubble saying where it goes, then said it joined
-    joining = [b for b in film.bubbles if b.get("title") == "Shaft end bearing"]
+    joining = [b for b in film.bubbles if b.get("title", "").startswith("Shaft end bearing")]
     assert any(b["to"] == "→ onto Base plate" for b in joining), joining[:3]
     assert any(b.get("done") and b["to"] == "✓ Joined to Base plate" for b in joining)
     assert min(film.scales) < 0.7 * fit_scale, (min(film.scales), fit_scale)
@@ -199,7 +242,7 @@ def test_a_bought_part_flies_into_the_mocks_place_it_replaces(qtbot, tmp_path, s
     qtbot.waitUntil(lambda: w.controller.preview_id == "T-1" and w.live.hover is not None, timeout=60000)
     qtbot.waitUntil(_idle(w), timeout=60000)
     assert w.live.hover["name"] == "pump_body"
-    assert (core.guide_overlay.bubble["title"], core.guide_overlay.bubble["to"]) == ("Coolant pump",
+    assert (core.guide_overlay.bubble["title"], core.guide_overlay.bubble["to"]) == ("Coolant pump · 26 × 26 × 7",
                                                                                     "Waits for its joint")
     hovered = core.drawn_at["pump_body"].TranslationPart()
     w.statusBar().clearMessage()
@@ -215,7 +258,7 @@ def test_a_bought_part_flies_into_the_mocks_place_it_replaces(qtbot, tmp_path, s
         first = core.guide_overlay.bubble
         start = core.drawn_at["pump"].TranslationPart()
         qtbot.waitUntil(_idle(w), timeout=60000)
-    assert first["title"] == "Coolant pump" and first["to"] == "→ in place of the Pump mock", first
+    assert first["title"] == "Coolant pump · 26 × 26 × 7" and first["to"] == "→ in place of the Pump mock", first
     assert start.Subtracted(hovered).Modulus() < 5  # it flies from where it hovered (it bobs), not from nowhere
     assert w.live.hover is None and "pump_body" not in core.drawn_at
     assert any(b.get("done") and b.get("to") == "✓ Replaced the Pump mock" for b in film.bubbles)
@@ -272,26 +315,31 @@ def test_a_part_joins_seen_iso_to_its_face_through_what_is_in_its_way(qtbot, tmp
     own = finish()
 
     with _Film(w, evidence_dir, "iso") as film:
-        seen: list = []  # (phase, faded, the camera's direction) at each sample
+        seen: list = []  # (faded, the camera's direction, its scale, the turn's phase) at each sample
 
         def sample() -> None:
-            if w.live.step is not None and w.live.step["kind"] == "join":
+            if w.live.step is not None and w.live.step["kind"] == "join" and w.live.step.get("phase"):
                 d = core.view.Camera().Direction()
-                seen.append((dict(core.guide_faded), (-d.X(), -d.Y(), -d.Z()), core.view.Camera().Scale()))
+                phase = w.live.step["phase"]  # the drawn frame's, not the clock's: a busy machine draws late
+                seen.append((dict(core.guide_faded), (-d.X(), -d.Y(), -d.Z()), core.view.Camera().Scale(), phase))
 
         film.timer.timeout.connect(sample)
         _call(qtbot, w, "add_joint", type="revolute", name="pivot_bushing_in_tube", a="swingarm/datum/pivot",
-              b="bushing/frame/bore", offset=-20)
+              b="bushing/frame/bore", offset=-20, comes_from="+y")  # in along the pivot (the world's Y)
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "bushing", timeout=60000)
         qtbot.waitUntil(_idle(w), timeout=60000)
     # the tube was in its way: it turned see-through while the bushing went in
-    faded = [f for f, _d, _s in seen if f]
+    faded = [f for f, _d, _s, _p in seen if f]
     assert faded and all(set(f) == {"swingarm"} for f in faded), seen[:3]
     assert max(f["swingarm"] for f in faded) >= 0.7
-    # zoomed in, the camera looked at the joint face isometrically: 54.7° from the pivot's axis (X)
+    # zoomed in (the camera still while the bushing waits, slides in and lands; not a frame of the zoom, which a busy
+    # machine can catch at a smaller scale), the camera looked at the joint face isometrically: 54.7° from the pivot's
+    # axis (the world's Y: the swing arm is turned in its assembly)
     iso = math.degrees(math.acos(1 / math.sqrt(3)))
-    close = min(seen, key=lambda s: s[2])
-    assert abs(math.degrees(math.acos(abs(close[1][0]))) - iso) < 1.0, close
+    still = [s for s in seen if s[3] in ("hold", "join", "landed")]
+    assert still, [s[3] for s in seen]
+    close = min(still, key=lambda s: s[2])
+    assert all(abs(math.degrees(math.acos(abs(s[1][1]))) - iso) < 1.0 for s in still), close
     assert close[1][2] > 0  # from above
     # in: the tube's own finish again
     assert not core.guide_faded
@@ -299,4 +347,139 @@ def test_a_part_joins_seen_iso_to_its_face_through_what_is_in_its_way(qtbot, tmp
     assert _key(core.ais["bushing"].LocalTransformation()) == _key(core.items["bushing"].trsf())
     capture_window(w, w.viewer, evidence_dir / "iso-after.png")
     assert film.samples >= 30
+    w.close()
+
+
+BOLT = """[source]
+kind = "bought"
+vendor = "library"
+description = "Hex head screw M12 x 30, ISO 4017"
+cad_origin = "parametric"
+retrieved = "2026-12-10"
+
+[library]
+generator = "bd_warehouse.fastener.HexHeadScrew"
+size = "M12-1.75"
+params = { length = 30, fastener_type = "iso4017" }
+"""
+
+
+@pytest.mark.pr_ui
+def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp_path, evidence_dir, monkeypatch):
+    """Asked for by Faraz on 2026-12-10: the join turn plays for every joint the agent makes, not only a new part's: a
+    part it re-arranges flies from where it was into its new place. And the way a part comes in is the agent's to say
+    (``comes_from``), from what the part is: a bolt from its head's side, never head first. On the swing arm the agent
+    moves the axle up into the pivot tube (its joint changed: it joins again from where it was), then puts an M12 bolt
+    through the arm's axle hole, its head inside the U, where Gusset's own rule (the side away from the assembly) would
+    bring it in head first."""
+    from gusset.app import flyin
+    from gusset.app.incoming import WHY_AGENT
+
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+    project = tmp_path / "swingarm"
+    shutil.copytree(SWINGARM, project, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    (project / "components" / "bolt_m12x30").mkdir()
+    (project / "components" / "bolt_m12x30" / "component.toml").write_text(BOLT, encoding="utf-8")
+    w = open_window(qtbot, project, count=3)
+    w.resize(1500, 950)
+    core = w.viewer.core
+    tasks = w.controller.tasks
+    assert tasks.start("Move the axle into the pivot tube and bolt the arm's axle hole")["id"] == "T-1"
+    _call(qtbot, w, "remove", name="axle_on_axis")  # the axle leaves the axle holes: their constraint goes
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1", timeout=60000)
+    qtbot.waitUntil(_idle(w), timeout=60000)
+    was = _key(core.items["axle"].trsf())
+
+    def sampler(film, name, seen):
+        def sample() -> None:
+            step = w.live.step
+            if step is not None and step["name"] == name and step["kind"] == "join" and name in core.drawn_at:
+                at = core.drawn_at[name].TranslationPart()
+                box = core.guide_overlay.box
+                phase = step.get("phase")  # the drawn frame's, not the clock's: a busy machine draws late
+                seen.append((dict(step), (at.X(), at.Y(), at.Z()), dict(core.guide_overlay.bubble or {}),
+                             box and tuple(round(box[k]) for k in ("x", "y", "w", "h")), phase,
+                             _on_screen(core, core.box_of([name], at={name: core.drawn_at[name]})),
+                             _point_on_screen(core, step["aim"]) if step.get("aim") else None))
+
+        film.timer.timeout.connect(sample)
+
+    # 1. the agent re-arranges the axle: its joint now goes to the pivot. It joins again, from where it was.
+    axle: list = []
+    with _Film(w, evidence_dir, "moved") as film:
+        sampler(film, "axle", axle)
+        with pytest.raises(ServiceError, match="`comes_from`"):  # a move without its way in is refused
+            _call(qtbot, w, "edit_joint", name="axle_spin", a="swingarm/datum/pivot")
+        assert "swingarm/datum/pivot" not in (tasks.sandbox_root("T-1") / "assembly.py").read_text(encoding="utf-8")
+        # a shaft slides in from the end of its tube: along the pivot (the world's Y)
+        _call(qtbot, w, "edit_joint", name="axle_spin", a="swingarm/datum/pivot", comes_from="+y")
+        qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "axle", timeout=60000)
+        assert _key(w.live.step["from"]) == was  # its turn starts where it was
+        qtbot.waitUntil(_idle(w), timeout=60000)
+    assert axle and all(s[0].get("moves") for s in axle)
+    end_at = core.items["axle"].trsf().TranslationPart()
+    start_at, end_at = (was[3], was[7], was[11]), (end_at.X(), end_at.Y(), end_at.Z())
+    assert math.dist(start_at, end_at) > 300  # from the axle holes up to the pivot tube, 420 mm
+    # it flew from where it was (no jump to its new place) and slid into its new place
+    assert math.dist(axle[0][1], start_at) < 50, (axle[0][1], start_at)
+    assert min(math.dist(s[1], end_at) for s in axle) < 5
+    assert any(s[2].get("to", "").startswith("→ moves onto Swingarm") for s in axle), axle[0][2]
+    assert any(s[2].get("done") and s[2]["to"].startswith("✓ Moved onto") for s in axle)
+    _centred_and_seen(core, axle)
+    # its bubble stayed still in the view's lower left, as tall as the busy gears and level with them, while the axle
+    # flew across the view (asked for by Faraz on 2026-12-11)
+    from gusset.app.busy_gear import band
+
+    boxes = {s[3] for s in axle if s[3]}
+    assert len(boxes) == 1, boxes
+    (bx, by, bw, bh), = boxes
+    vw, vh = core.window.Size()
+    low, high = band()
+    assert abs(bx - 14 * core.scale) <= 1 and abs(by - (vh - high * core.scale)) <= 1, (boxes, vw, vh)
+    assert abs(bh - (high - low) * core.scale) <= 1 and bx + bw < vw - 300 * core.scale, (boxes, vw, vh)
+    end = core.items["axle"].trsf()
+    assert _key(end) != was and _key(core.ais["axle"].LocalTransformation()) == _key(end)
+    assert not core.drawn_at
+
+    # 2. a bolt through the arm's axle hole, its head inside the U (+X), its shank out through the arm (-X)
+    _call(qtbot, w, "add_component", source="bolt_m12x30", name="arm_bolt", title="Arm bolt",
+          use="closes the old axle hole")
+    qtbot.waitUntil(lambda: w.live.hover is not None and w.live.hover["name"] == "arm_bolt", timeout=60000)
+    qtbot.waitUntil(_idle(w), timeout=60000)
+    bubble = core.guide_overlay.bubble  # its sizes in its name, and who makes or sells it
+    assert (bubble["title"], bubble["by"]) == ("Arm bolt · M12 × 30", "Catalog part")
+    w.statusBar().clearMessage()
+    capture_window(w, w.viewer, evidence_dir / "bolt-hover.png")
+    bolt: list = []
+    with _Film(w, evidence_dir, "bolt") as film:
+        sampler(film, "arm_bolt", bolt)
+        # the agent works out the bolt's way in: its head points along the axle datum, so from that side
+        arm = next(i for i in w.assembly["instances"] if i["name"] == "swingarm")["placement"]
+        heads = [arm[0], arm[4], arm[8]]  # the datum's +x (the swing arm's own x) in the world
+        with pytest.raises(ServiceError, match="`comes_from`"):  # a joint without its way in is refused
+            _call(qtbot, w, "add_joint", type="rigid", name="arm_bolt_in_hole", a="swingarm/datum/axle",
+                  b="arm_bolt/frame/axis", offset=-163.5)
+        _call(qtbot, w, "add_joint", type="rigid", name="arm_bolt_in_hole", a="swingarm/datum/axle",
+              b="arm_bolt/frame/axis", offset=-163.5, comes_from=heads)
+        assert tasks.ways("T-1")["arm_bolt_in_hole"] == pytest.approx(heads)
+        assert "comes_from" not in (tasks.sandbox_root("T-1") / "assembly.py").read_text(encoding="utf-8")
+        qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "arm_bolt", timeout=60000)
+        qtbot.waitUntil(_idle(w), timeout=60000)
+    placed = core.items["arm_bolt"].trsf()
+    final = (placed.TranslationPart().X(), placed.TranslationPart().Y(), placed.TranslationPart().Z())
+    head = (placed.Value(1, 3), placed.Value(2, 3), placed.Value(3, 3))  # its own +z: from its tip toward its head
+    held = [s for s in bolt if s[0].get("why")]
+    assert held and held[0][0]["why"] == WHY_AGENT
+    assert sum(heads[i] * head[i] for i in range(3)) > 0.99  # the agent's way: the bolt's head side
+    # just off its place and sliding in, it is on its head's side and moves toward its tip: shank first
+    along = [sum((p[i] - final[i]) * head[i] for i in range(3)) for _st, p, *_ in held]
+    _centred_and_seen(core, bolt)
+    assert max(along) > 20, along[::5]
+    assert all(a > -0.5 for a in along), along  # never on its tip's side: never driven head first
+    # Gusset's own rule (along the joint's axis, the side away from the rest) came from its tip's side: head first
+    side = flyin.joint_side(w.assembly, "arm_bolt_in_hole")
+    old = flyin.approach(core.box_of(["arm_bolt"]), side["axis"], core.box_of(skip={"arm_bolt"}))
+    assert sum(old[i] * head[i] for i in range(3)) < 0, (old, head)
+    assert _key(core.ais["arm_bolt"].LocalTransformation()) == _key(core.items["arm_bolt"].trsf())
+    capture_window(w, w.viewer, evidence_dir / "bolt-in.png")
     w.close()

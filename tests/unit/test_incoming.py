@@ -1,18 +1,19 @@
 """The guided assembly's pure parts (app/incoming.py): which parts wait, the timeline, where a part hovers and
-where it comes in from, where the bubble goes, the words."""
+where it comes in from, how close a join is framed, the words."""
 
 import math
 
 from gusset.app.flyin import approach, iso_view, sight_points
 from gusset.app.incoming import (
     JOIN_PHASES,
-    bubble_place,
     change_words,
     described,
+    details_of,
     hover_move,
     humanize,
     incoming_names,
     join_words,
+    made_by,
     named_in,
     numbered,
     phase_at,
@@ -84,24 +85,13 @@ def test_a_new_part_hovers_beside_the_assembly_to_the_screens_right():
     assert hover_move(None, part, (1.0, 0.0, 0.0))[0] == -205.0  # nothing else: at the origin
 
 
-def test_the_bubble_sits_beside_the_part_away_from_where_it_goes():
-    part, size, view = (500, 300, 600, 400), (200, 90), (1200, 800)
-    (x, y), side, anchor = bubble_place(part, size, view, away=(900, 350))  # the assembly on its right
-    assert side == "left" and x + 200 < 500 and anchor[0] > 500  # away from it; its leader reaches into the part
-    assert bubble_place(part, size, view, away=(550, 700))[1] == "above"  # it goes down: the bubble above
-    assert bubble_place(part, size, view, away=(550, 700), side="left")[1] == "left"  # a side across is kept
-    (x, y), side, _ = bubble_place((20, 300, 120, 400), size, view, away=(900, 350))
-    assert side == "right" and x > 120  # no room on the left
-    (x, y), side, _ = bubble_place((0, 0, 1200, 800), size, view)  # fills the view: kept inside it
-    assert 0 <= x <= 1000 and 0 <= y <= 710
-    assert bubble_place((500, 20, 600, 120), size, view, top=100)[0][1] >= 100  # below the ticker
-
-
 def test_a_parts_words_and_its_name_in_words_without_them():
     uses = {"bearing_2": {"title": "Shaft end bearing", "use": "holds the shaft's free end"}}
     assert words_of("bearing_2", "bearing_6000", uses) == {"title": "Shaft end bearing",
-                                                          "use": "holds the shaft's free end"}
-    assert words_of("plate", "base_plate", {}) == {"title": "Base plate", "use": ""}
+                                                          "use": "holds the shaft's free end", "by": "",
+                                                          "name": "Shaft end bearing"}
+    assert words_of("plate", "base_plate", {}) == {"title": "Base plate", "use": "", "by": "",
+                                                    "name": "Base plate"}
     assert humanize("lead_screw-bearing") == "Lead screw bearing"
 
 
@@ -130,21 +120,60 @@ def test_a_replaced_instance_is_new_to_the_guide():
     assert incoming_names(asm, [], project, []) == ["pivot_washer"]
 
 
+def test_a_parts_sizes_join_its_name_and_its_maker_or_vendor_is_said():
+    """Asked for by Faraz on 2026-12-10: "numerical part details too (m6, length, bore, etc) as part of its name. And
+    the vendor or maker of the part"."""
+    bolt = {"kind": "bought", "vendor": "library", "library": {
+        "generator": "bd_warehouse.fastener.HexHeadScrew", "size": "M12-1.75",
+        "params": {"length": 30, "fastener_type": "iso4017"}, "order_as": {"vendor": "mcmaster"}}}
+    said = {"arm_bolt": {"title": "Arm bolt", "use": "closes the hole"}}
+    assert words_of("arm_bolt", "bolt_m12x30", said, bolt) == {
+        "title": "Arm bolt · M12 × 30", "use": "closes the hole", "by": "Catalog part · from McMaster-Carr",
+        "name": "Arm bolt"}
+    said = {"arm_bolt": {"title": "M12 x 30 arm bolt", "use": ""}}  # in its name already: not twice
+    assert words_of("arm_bolt", "bolt_m12x30", said, bolt)["title"] == "M12 x 30 arm bolt"
+    bearing = {"kind": "bought", "vendor": "library", "library": {
+        "generator": "bd_warehouse.bearing.SingleRowDeepGrooveBallBearing", "size": "M8-22-7",
+        "params": {"bearing_type": "SKT"}, "family": "bearing_deep_groove", "options": {"seal": "2RS"}}}
+    assert details_of(bearing) == "608-2RS, 8 × 22 × 7"  # bore × OD × width
+    assert made_by(bearing) == "Catalog part"
+    shaft = {"kind": "bought", "vendor": "library", "library": {
+        "generator": "gusset.catalog.generators.Shaft", "size": "12", "params": {"length": 400}, "family": "shaft_round"}}
+    assert details_of(shaft) == "12 mm × 400"
+    assert words_of("axle", "axle_12x400", {}, shaft)["title"] == "Axle 12x400"  # its name has its sizes already
+    tube = {"kind": "made", "process": "tube", "material": "6063-T52", "profile": "round", "size": 25.4, "wall": 3.175,
+            "maker": "oshcut", "maker_name": "OSH Cut"}
+    assert (details_of(tube), made_by(tube)) == ("Ø25.4 × 3.175 tube", "OSH Cut · 6063-T52")
+    assert details_of({"kind": "made", "process": "sheet_metal", "thickness": 1.6}) == "1.6 mm sheet"
+    assert details_of({"kind": "made", "process": "turned", "bar_diameter": 12}) == "Ø12 bar"
+    assert details_of({"kind": "made", "process": "machined", "stock": [85, 65, 10]}) == "85 × 65 × 10 block"
+    assert details_of({"kind": "made", "process": "printed"}) == ""
+    step = {"kind": "bought", "vendor": "own", "spec": {"bbox": [20.0, 20.0, 4.0], "thread": "M5 clearance"}}
+    assert (details_of(step), made_by(step)) == ("20 × 20 × 4", "Your own STEP")
+    screw = {"kind": "bought", "vendor": "mcmaster", "part_number": "91290A123",
+             "description": "Black-Oxide Alloy Steel Socket Head Screw, M6 x 1 mm Thread, 20 mm Long"}
+    assert (details_of(screw), made_by(screw)) == ("M6 × 20", "McMaster-Carr 91290A123")
+    assert made_by({"kind": "mock"}) == "Mock: source not decided" and details_of(None) == made_by(None) == ""
+
+
 def test_a_part_without_words_is_named_by_its_description_never_its_part_number():
     bought = {"kind": "bought", "vendor": "mcmaster", "part_number": "91201A033",
               "description": 'Steel Oversized Washer, for 1/2" Screw Size, 0.531" ID, 1.000" OD'}
     # a mock locked down to it keeps its instance's name; the description says what it is
     assert words_of("pivot_washer", "washer_91201a033", {}, bought) == {
-        "title": "Pivot washer", "use": 'Steel Oversized Washer, for 1/2" Screw Size, 0.531" ID, 1.000" OD'}
+        "title": "Pivot washer", "use": 'Steel Oversized Washer, for 1/2" Screw Size, 0.531" ID, 1.000" OD',
+        "by": "McMaster-Carr 91201A033", "name": "Pivot washer"}
     # nothing but part numbers: the description's first clause, the rest as its use
     assert words_of("mcm_91201a033", "mcm_91201a033", {}, bought) == {
-        "title": "Steel Oversized Washer", "use": 'for 1/2" Screw Size, 0.531" ID, 1.000" OD'}
+        "title": "Steel Oversized Washer", "use": 'for 1/2" Screw Size, 0.531" ID, 1.000" OD',
+        "by": "McMaster-Carr 91201A033", "name": "Steel Oversized Washer"}
     assert numbered("washer_91201a033") and numbered("mcm_6659k712_bushing") and numbered("91201A033")
     assert not any(numbered(n) for n in ("pivot_washer", "bearing_2", "shcs_m5x25", "bearing_6000", "stepper_nema_17x48"))
     # what the agent said wins; a bought part without a use says its vendor and part number
     said = {"washer_91201a033": {"title": "Pivot washer", "use": ""}}
     assert words_of("pivot_washer", "washer_91201a033", said, bought) == {
-        "title": "Pivot washer", "use": "McMaster-Carr 91201A033"}
+        "title": "Pivot washer", "use": "McMaster-Carr 91201A033", "by": "",
+        "name": "Pivot washer"}  # said once
     assert described("a " + "very " * 20 + "long clause, and more")[0].endswith("very")
     assert len(described("a " + "very " * 20 + "long clause")[0]) <= 60
     assert words_of("plate", "base_plate", {}, {"kind": "made", "description": ""})["title"] == "Base plate"
@@ -190,3 +219,31 @@ def test_the_camera_looks_at_the_joint_face_isometrically_from_the_side_the_part
 def test_sight_points_fill_the_part_a_little_in_from_its_faces():
     pts = sight_points(((0, 0, 0), (10, 20, 30)))
     assert len(pts) == 27 and (1, 2, 3) in pts and (5, 10, 15) in pts and (9, 18, 27) in pts
+
+
+def test_a_join_is_framed_as_close_as_leaves_half_the_part_in_view():
+    """Asked for by Faraz on 2026-12-11: the view centres on the joint and zooms in no closer than leaves at least
+    half the joined part in view."""
+    from gusset.app.viewer import joint_view_share, smallest_scale
+
+    # a 20 mm bolt shank straight down from its joint, 6 mm across, in a square view
+    across, upward = [-3, 3, -3, 3], [0, 0, -20, -20]
+    share_at = joint_view_share(across, upward, 1.0, 1.0)
+    assert share_at(40) == 1.0 and share_at(20) == 0.5 and share_at(0.001) < 0.01
+    scale = smallest_scale(share_at, 0.6, across, upward, 1.0, 1.0)
+    assert math.isclose(scale, 24, rel_tol=1e-3)  # half the view's height is 12 mm: 60 % of the shank
+    assert share_at(scale) >= 0.6 > share_at(0.98 * scale)
+    # a part all on one side of the joint still shows: the view only grows to see enough of it
+    far = joint_view_share([50, 60], [50, 60], 1.5, 0.84)
+    scale = smallest_scale(far, 0.6, [50, 60], [50, 60], 1.5, 0.84)
+    assert far(scale) >= 0.6 and math.isfinite(scale)
+
+
+def test_a_bubble_line_too_long_is_cut_short():
+    from gusset.app.diff_callouts import _width
+    from gusset.app.incoming import elided
+
+    assert elided("Arm bolt", 13, 500) == "Arm bolt"
+    cut = elided("closes the old axle hole in the swing arm's end", 12, 120)
+    assert cut.endswith("…") and _width(cut, 12) <= 120 and cut.startswith("closes")
+    assert elided("Arm bolt", 13, 2) == ""

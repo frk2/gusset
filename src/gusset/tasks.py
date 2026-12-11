@@ -1333,6 +1333,34 @@ class TaskManager:
                 out[str(k)] = {"title": "", "use": str(v)}
         return out
 
+    def note_way(self, task_id: str | None, keys: list[str], way: list[float] | tuple[float, ...]) -> None:
+        """The way the agent said a part comes in as it joins (a joint tool's ``comes_from``: a world direction from
+        its place), by the joint that places it or the part (app/incoming.py ``way_keys``): the guided assembly flies
+        it in from there. Kept with the task (``ways.json``), never in the project's files."""
+        if not keys or way is None or not self.is_open(task_id):
+            return
+        with self._lock:
+            ways = self.ways(task_id)
+            ways.update(dict.fromkeys(keys, [float(x) for x in way]))
+            d = self.task_dir(task_id)
+            d.mkdir(parents=True, exist_ok=True)
+            tmp = d / "ways.json.tmp"
+            tmp.write_text(json.dumps(ways, indent=1), encoding="utf-8")
+            os.replace(tmp, d / "ways.json")
+
+    def ways(self, task_id: str | None) -> dict[str, list[float]]:
+        """``note_way``'s directions of a task: joint or instance name -> [x, y, z]."""
+        if not task_id:
+            return {}
+        try:
+            data = json.loads((self.task_dir(task_id) / "ways.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): [float(x) for x in v] for k, v in data.items()
+                if isinstance(v, list) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v)}
+
     def note_drawn(self, task_id: str | None) -> None:
         """Keep each new part's source as it was first staged: its part card's "before" (the part as drawn)."""
         if not self.is_open(task_id):

@@ -165,6 +165,14 @@ slides into place slowly, and the view zooms out before the next. So:
   `lock_mock`. The user watches the real part fly into the mock's place.
 - Add one part, then join it (`add_joint`, `fasten`, `place(target=...)`, a constraint, or a position the user
   allowed) before you add the next. Never leave several new parts loose at once.
+- Say which way each part goes in: every call that places or moves a part (`add_joint`, `edit_joint`, `fasten`,
+  `place`, `fix_position`, `add_constraint`, also a shortcut's call) needs `comes_from` (refused without it), a world direction [x, y, z] from its place toward
+  where it comes from (or "+x", "-y", "above", "below"). Work it out from the part and how it is fitted, as a fitter
+  would: a screw or bolt from its head's side so its tip leads, never head first; a nut or washer from the screw's
+  tip; a part on a face from outside that face; a shaft from the end it slides in from. Check the part's frames
+  (`joint_frames`) and the assembly's placements (`list_assembly`) for which way that is in the world.
+- Re-arranging plays the same: a part you move with a joint, a constraint or a position flies from where it was into
+  its new place, the parts on it moving with it. Give `comes_from` then too.
 
 ## Place components by joints, never by a position
 

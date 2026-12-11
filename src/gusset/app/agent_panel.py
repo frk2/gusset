@@ -591,7 +591,8 @@ class AgentPanel(QWidget):
             self.scratchpads.add(conv_id)
             c = self.conversation(conv_id)
             c.entries = [e for e in c.entries if e["role"] != "scratchpad"]  # one card: the latest page
-            c.entries.append({"role": "scratchpad", "text": f"Scratchpad: {title}", "title": title,
+            what = "Diff" if conv_id else "Show me's"  # a task's, else the main agent's
+            c.entries.append({"role": "scratchpad", "text": f"{what}: {title}", "title": title,
                               "views": [{"id": v["id"], "label": v.get("label") or v["id"]} for v in views or []]})
             c.streaming_index = None
             if conv_id == self.current:

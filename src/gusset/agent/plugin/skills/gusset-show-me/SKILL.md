@@ -1,30 +1,30 @@
 ---
-name: gusset-scratchpad
-description: How a Gusset agent shows the user what it staged or found - its conversation's scratchpad (a task's staged changes shown as a diff in the viewport) and the Show me's that explain it with text and measured dimensions on the real geometry. Use whenever you would otherwise describe a change, an option, research findings or a comparison only in words, and before asking the user to choose.
+name: gusset-show-me
+description: How a Gusset agent shows the user what it staged or found - a task's Diff (its staged changes shown as a diff in the viewport) and the Show me's that explain it with text and measured dimensions on the real geometry. Use whenever you would otherwise describe a change, an option, research findings or a comparison only in words, and before asking the user to choose.
 ---
 
-# The scratchpad
+# Show me's and the Diff
 
-Every agent conversation in Gusset has one **scratchpad** in its viewport.
+Every agent conversation in Gusset can show the user its work in the viewport.
 
-- **A task agent's scratchpad is what it staged.** Gusset shows your task's staged model as a diff against the
+- **A task agent's Diff is what it staged.** Gusset shows your task's staged model as a diff against the
   project: **green** added, **red** removed, **orange** changed or moved, each change numbered in a list beside
   the viewport. It updates as you stage with your ordinary tools (`new_part`, `edit_part`, `place`, `add_joint`...),
   before you propose and after. Stage anything that helps you show an idea: a mock, a part that is not joined yet,
   an option you want the user to see. Approve still holds the task to Gusset's rules, so tidy it before you
   propose.
-- **The main agent's scratchpad shows the project as applied.** The main agent never stages: it points at things
+- **The main agent's Show me's are on the project as applied.** The main agent never stages: it points at things
   for research or questions, and anything to change is a task.
 
-`scratchpad(title, views)` gives it a title and your **Show me's**, and a new call replaces them. The user opens
-a task's with **Diff** on its conversation's review bar (the app calls a task's scratchpad its Diff), the main
-agent's with **Show ›** on the "Show me's updated" card in your conversation; it never opens by itself.
-Approve or Reject releases a task's; the main agent's goes when it writes another or the user starts a new chat.
+`show_me(title, views)` gives your conversation a title and your **Show me's**, and a new call replaces them. The
+user opens a task's Diff with **Diff** on its conversation's review bar, the main agent's Show me's with **Show ›**
+on the "Show me's updated" card in your conversation; neither opens by itself. Approve or Reject releases a task's;
+the main agent's go when it writes others or the user starts a new chat.
 
 ## Show me's
 
 A Show me is a point of interest that explains one thing. Each one is a blue **Show me** pill in your conversation
-and in the scratchpad's list. A click glides the camera there, turns every part it does not name see-through (a
+and in the list beside the viewport. A click glides the camera there, turns every part it does not name see-through (a
 staged change keeps its green, red or orange), draws the faces and edges it names on top of everything, and puts
 its notes and dimensions on the geometry until Esc. Never ask the user to look for something: give a Show me.
 
@@ -64,7 +64,7 @@ A part's DFM fixes are its part card (`show_part_options`), a bridge is `propose
 
 ## Your reply
 
-In your final reply of the turn, explain the scratchpad briefly, as a reviewer's note: what you staged, the
+In your final reply of the turn, explain what you show briefly, as a reviewer's note: what you staged, the
 numbers that decide it (Gusset's measured ones: the dimensions above, `dfm`, `regen`, `maker_quote`,
 `bridge_context`; say which are estimates), what you recommend and why. Link each Show me where you talk about it:
 `[why a rib](gusset:view/rib)` shows as a pill. Every link must name a Show me you defined.

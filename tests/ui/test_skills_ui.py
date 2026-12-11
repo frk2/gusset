@@ -39,7 +39,7 @@ def test_skill_settings_lists_flags_and_removes(qtbot, evidence_dir):
     mine = [t[0] for t in texts[1:texts.index(("Built-in — read-only", ""))]]
     assert mine == ["deburr-edges", "gusset-task", "shop-fasteners"]
     built = [t[0] for t in texts[texts.index(("Built-in — read-only", "")) + 1:]]
-    assert {"gusset-task", "gusset-scratchpad", "gusset-casting"} <= set(built)
+    assert {"gusset-task", "gusset-show-me", "gusset-casting"} <= set(built)
     flagged = rows[2]
     assert flagged.text(1).startswith("⚠ Not loaded: the built-in skill gusset-task takes precedence")
     assert flagged.foreground(0).color() == QColor(WARN)

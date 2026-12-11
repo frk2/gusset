@@ -63,7 +63,7 @@ Steps (each one a pytest group or a direct check):
               the Components panel with McMaster-Carr's search and Get STEP from a stand-in client (GL);
               agent tasks: a request
               staged as a task with its report card and Tasks tab row, pen markup in the live view sent from the
-              chat's region pill with the faces under a region, the agent's revision, Approve as one step, undo, Reject; scratchpads: a task's
+              chat's region pill with the faces under a region, the agent's revision, Approve as one step, undo, Reject; a task's Diff: its
               staged changes as a diff, Show me pills in its reply that glide the camera, fade the other parts and
               draw notes and measured dimensions, release on Approve, Reject and New chat; the Dimension tool: hover snaps to a vertex, midpoint, centre and
               axis, two picks and the Dimension bar, Add (variable, driving, diameter, a constraint) as one undoable
@@ -71,7 +71,7 @@ Steps (each one a pytest group or a direct check):
   agent       scripted agent scenarios with the mock CLI (changes approved as tasks), and the standalone
               MCP server
   live        real turns over the Claude Code subscription (only with --live): a part, a task agent's
-              scratchpad shown, followed and released on Approve and Reject, and a driving dimension added
+              Diff and Show me's shown, followed and released on Approve and Reject, and a driving dimension added
               with the Dimension tool held by the agent through Edit value and model changes, then variable
   package     the installed (frozen) build, Linux (only with --package): builds dist/gusset with PyInstaller
               when it is missing (or with --package-build), then its smoke test (frozen resources, every

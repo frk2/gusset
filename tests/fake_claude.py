@@ -736,7 +736,7 @@ async def from_mcmaster(call) -> str:
     if not ok or not found.get("results"):
         return f"McMaster's search failed: {found}"
     hit = found["results"][0]
-    ok, out = await call("vendor_fetch_cad", {"vendor": "mcmaster", "part_number": hit["part_number"]})
+    ok, out = await call("vendor_fetch_cad", {**WORDS, "vendor": "mcmaster", "part_number": hit["part_number"]})
     if not ok:
         return f"vendor_fetch_cad failed: {out}"
     ok, placed = await call("place", {**WORDS, "component": out["component"]})

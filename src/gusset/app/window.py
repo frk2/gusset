@@ -34,7 +34,9 @@ from PySide6.QtWidgets import (
 )
 
 from .. import runtime, vendors
-from ..agent.cli import quick_effort, setup_help
+from ..agent.backends import backend, split_session
+from ..agent.backends import label as agent_label
+from ..agent.cli import quick_effort
 from ..agent.prompt import (
     ADD_MAKER_PREFIX,
     compose_add_maker,
@@ -60,7 +62,7 @@ from ..vendors.base import VendorError
 from ..versions import version_spec
 from . import motion, visibility
 from .agent_panel import AgentPanel
-from .agent_session import AgentSession
+from .agent_session import AgentChecker, AgentSession
 from .annotation_keys import REFERENCE_KIND, REFERENCE_KINDS, related_keys
 from .assembly_panels import Animator, AssemblyPanel, JointsPanel, MateBar, pairs_text
 from .bridge_panels import SelectionBar
@@ -72,7 +74,15 @@ from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree, provenance_detail
 from .part_drag import PartDrag
 from .scene import flat_variant, loose_names
-from .settings import SETTING_QUICK, SETTING_READY, app_settings
+from .settings import (
+    SETTING_AGENT,
+    SETTING_QUICK,
+    SETTING_READY,
+    agent_option_keys,
+    app_settings,
+    saved_agent,
+    saved_agent_options,
+)
 from .task_panel import TasksPanel, task_parts
 from .theme import CURRENT, ERROR, MUTE, ON_ACCENT, SETTING_DARK, Theme, qss
 from .turns import next_turn
@@ -323,6 +333,11 @@ class MainWindow(QMainWindow):
         self.symmetric_pending = False  # the pair's Symmetric…: the next click on a plane, axis or line adds it
         # the main agent (the dispatcher): its process stays between turns while agents are kept ready
         self.session = AgentSession(self, keep_alive=app_settings().value(SETTING_READY, True, type=bool))
+        self.session.backend = saved_agent()  # the agent picker's CLI
+        self.cli_status: dict[str, Any] = {}  # each agent CLI's last check (CliStatus), by name
+        self.agent_checker = AgentChecker(self)
+        self.agent_checker.checked.connect(lambda name, status: self._on_agent_checked(name, status))
+        self._agents_checking: set[str] = set()
         self._spare: AgentSession | None = None  # a task agent started ahead of the next new task
         self._spares = 0
         self.task_sessions: dict[str, AgentSession] = {}  # each task's agent, by task id
@@ -610,6 +625,9 @@ class MainWindow(QMainWindow):
         self.agent.newChatRequested.connect(lambda: c.scratchpads is not None and c.run_async(
             c.scratchpads.release, SCRATCH_MAIN, busy="Clearing the main agent's scratchpad…"))
         self.agent.turnOptionsChanged.connect(self._save_agent_options)
+        self.agent.set_agent(self.session.backend)
+        self.agent.agentChanged.connect(self._save_agent_cli)
+        self.agent.agentOptionsShown.connect(self._check_agents)
         self.agent.chipRemoved.connect(c.remove_from_selection)
         self.agent.conversationChanged.connect(self._on_conversation)
         c.taskMessage.connect(self._on_task_message)
@@ -792,7 +810,7 @@ class MainWindow(QMainWindow):
         self._opened = False
         QTimer.singleShot(AFTER_OPEN_MS, self, self._after_open)  # the view never started (no OpenGL): all the same
         help_menu = self.menuBar().addMenu("&Help")
-        self.act_claude_setup = QAction(action_icon("terminal"), "Set up Claude Code…", self,
+        self.act_claude_setup = QAction(action_icon("terminal"), f"Set up {self.session.label}…", self,
                                         triggered=self.show_claude_setup)
         self.act_about = QAction(action_icon("about"), "About Gusset", self, triggered=self.show_about)
         help_menu.addAction(self.act_claude_setup)
@@ -2146,34 +2164,90 @@ class MainWindow(QMainWindow):
             dlg.refresh()
 
     def _on_cli_status(self, status) -> None:
-        self.agent.set_status(status.ok, status.message, setup_help(status))
-        settings = app_settings()
-        self.agent.set_turn_options(status.models, settings.value("agent/model", "", type=str),
-                                    settings.value("agent/effort", "", type=str))
-        for sess in self.task_sessions.values():
-            sess.status = status
-        if self._spare is not None:
+        """The main agent's CLI checked: the panel's status, setup card and model list are that CLI's."""
+        name = self.session.backend
+        self._agent_checked(name, status)
+        self.agent.set_status(status.ok, status.message, backend(name).setup_help(status))
+        self.agent.set_turn_options(status.models, *saved_agent_options(name))
+        if self._spare is not None and self._spare.backend == name:
             self._spare.status = status
         self._apply_turn_options()
         self._update_shortcuts()
 
+    def _agent_checked(self, name: str, status) -> None:
+        """An agent CLI's status, for the sessions that run in it and the picker's list."""
+        self.cli_status[name] = status
+        for sess in self.task_sessions.values():
+            if sess.backend == name:
+                sess.status = status
+        help_ = backend(name).setup_help(status)
+        problem = {"missing": "not installed", "signed_out": "not signed in"}.get(help_.get("state"))
+        self.agent.set_agent_state(name, problem)
+
+    def _check_agents(self) -> None:
+        """The agent picker opened: check the CLIs Gusset has not checked yet (installed, signed in, models)."""
+        from ..agent.backends import NAMES
+
+        for name in NAMES:
+            if name != self.session.backend and name not in self.cli_status and name not in self._agents_checking:
+                self._agents_checking.add(name)
+                self.agent_checker.check(name)
+
+    def _on_agent_checked(self, name: str, status) -> None:
+        self._agents_checking.discard(name)
+        if name != self.session.backend:  # (the main agent's own check updates the panel)
+            self._agent_checked(name, status)
+
+    def _save_agent_cli(self, name: str) -> None:
+        """The agent picker: the CLI of the main agent and new tasks. The main agent's conversation starts again in it
+        (a conversation cannot move between CLIs); a running task keeps its agent."""
+        app_settings().setValue(SETTING_AGENT, name)
+        self._drop_spare()
+        sess = self.session
+        if sess.backend != name:
+            if not sess.busy:
+                sess.shutdown()
+            sess.backend = name
+            if sess.session_id:
+                sess.session_id = None
+                self.agent.add_entry("info", f"The main agent is now {agent_label(name)}: a new conversation.", conv="")
+            sess.status = self.cli_status.get(name)
+        self.act_claude_setup.setText(f"Set up {agent_label(name)}…")
+        if sess.status is not None:
+            self._on_cli_status(sess.status)
+        else:
+            self.agent.status.setText(f"Checking {agent_label(name)}…")
+            self.agent.setup.show_help(None)
+            self.agent.set_turn_options((), *saved_agent_options(name))
+            self._apply_turn_options()
+            self._update_shortcuts()
+        sess.refresh_status()
+
     def _save_agent_options(self, model: str, effort: str) -> None:
         settings = app_settings()
-        settings.setValue("agent/model", model)
-        settings.setValue("agent/effort", effort)
+        model_key, effort_key = agent_option_keys(self.agent.agent_name())
+        settings.setValue(model_key, model)
+        settings.setValue(effort_key, effort)
         self._apply_turn_options()
+
+    def _turn_options_for(self, name: str) -> tuple[str, str]:
+        """The model and effort for an agent in CLI ``name``: the picker's when it is the picked CLI, else that CLI's
+        saved ones (a task that keeps another CLI)."""
+        return self.agent.turn_options() if name == self.agent.agent_name() else saved_agent_options(name)
 
     def _apply_turn_options(self) -> None:
         """The model and effort of each agent's next turn: the user's choice, but the main agent routes at low effort
         when Quick main agent is on. A spare task agent started with other options starts again."""
-        model, effort = self.agent.turn_options()
+        model, effort = self._turn_options_for(self.session.backend)
         status = self.session.status
         quick = quick_effort(status.models if status else (), model) if self.act_quick_dispatch.isChecked() else None
         self.session.model, self.session.effort = model, quick or effort
         for sess in self.task_sessions.values():
-            sess.model, sess.effort = model, effort
+            sess.model, sess.effort = self._turn_options_for(sess.backend)
+        model, effort = self.agent.turn_options()
         spare = self._spare
-        if spare is not None and ((spare.model, spare.effort) != (model, effort) or spare.stale_skills):
+        if spare is not None and ((spare.model, spare.effort) != (model, effort) or spare.stale_skills
+                                  or spare.backend != self.agent.agent_name()):
             self._drop_spare()  # (or it loaded the user's skills before they changed)
         if not self.session.busy and self.session.started and not self.session.ready:
             self.session.shutdown()  # an idle main agent started with the old options
@@ -2206,8 +2280,9 @@ class MainWindow(QMainWindow):
             return
         self._spares += 1
         spare = AgentSession(self, agent=f"spare-{self._spares}")
-        spare.status, spare.project_root, spare.control_env = self.session.status, self.session.project_root, \
-            self.session.control_env
+        spare.backend = self.agent.agent_name()
+        spare.status, spare.project_root, spare.control_env = self.cli_status.get(spare.backend), \
+            self.session.project_root, self.session.control_env
         spare.model, spare.effort = self.agent.turn_options()
         if spare.prestart():
             self._spare = spare
@@ -2226,7 +2301,8 @@ class MainWindow(QMainWindow):
         sess = self.task_session(tid)
         spare = self._spare
         if (spare is None or sess.session_id or sess.busy or sess.started
-                or not spare.ready or (spare.model, spare.effort) != (sess.model, sess.effort)):
+                or not spare.ready or (spare.model, spare.effort, spare.backend) != (sess.model, sess.effort,
+                                                                                     sess.backend)):
             return sess
         self._spare = None
         self.controller.agent_alias[spare.agent] = tid
@@ -2239,12 +2315,12 @@ class MainWindow(QMainWindow):
         return spare
 
     def show_claude_setup(self) -> None:
-        """Help ▸ Set up Claude Code: the agent panel's setup card, checked again now."""
+        """Help ▸ Set up <the agent CLI>: the agent panel's setup card, checked again now."""
         self.agent_dock.show()
         self.agent_dock.raise_()
         self.session.refresh_status()
         status = self.session.status
-        if status is not None and status.ok and setup_help(status)["state"] == "ok":
+        if status is not None and status.ok and backend(self.session.backend).setup_help(status)["state"] == "ok":
             self.statusBar().showMessage(f"{status.message} — the agent is ready", 8000)
 
     def about_html(self) -> str:
@@ -2259,7 +2335,7 @@ class MainWindow(QMainWindow):
                 ("Location", str(where) if where else str(runtime.resource_root())),
                 ("OpenGL", f"{gl.get('GLdevice', 'not started yet')} · {gl.get('GLversion', '')}".strip(" ·")),
                 ("System", f"{platform.system()} {platform.release()}"),
-                ("Claude Code", self.session.status.message if self.session.status else "checking…")]
+                (self.session.label, self.session.status.message if self.session.status else "checking…")]
         body = "".join(f"<tr><td style='color:{MUTE}; padding-right:10px'>{_html.escape(k)}</td>"
                        f"<td>{_html.escape(v)}</td></tr>" for k, v in rows)
         lic_line = (f"<p>Third-party components and their licenses: "
@@ -2925,7 +3001,7 @@ class MainWindow(QMainWindow):
         if self.controller.service is None:
             return False, "open a project first"
         if status is None:
-            return False, "the agent does this: checking for Claude Code…"
+            return False, f"the agent does this: checking for {self.session.label}…"
         if not status.ok:
             return False, f"the agent does this: {status.message}"
         tid = self.shortcut_task()
@@ -3735,12 +3811,14 @@ class MainWindow(QMainWindow):
         if sess is not None:
             return sess
         sess = AgentSession(self, agent=tid)
-        sess.status = self.session.status
-        sess.project_root = self.session.project_root
-        sess.control_env = self.session.control_env
-        sess.model, sess.effort = self.agent.turn_options()
         task = self._task(tid)
         sess.session_id = (task or {}).get("session_id")
+        # a task keeps the CLI its conversation began in; a new one starts in the picked CLI
+        sess.backend = split_session(sess.session_id)[0] if sess.session_id else self.agent.agent_name()
+        sess.status = self.cli_status.get(sess.backend)
+        sess.project_root = self.session.project_root
+        sess.control_env = self.session.control_env
+        sess.model, sess.effort = self._turn_options_for(sess.backend)
         self._wire_task_session(sess, tid)
         self.task_sessions[tid] = sess
         return sess

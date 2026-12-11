@@ -58,6 +58,8 @@ VIOLATIONS = REPO / "examples" / "dfm_violations"
 BRIDGE_DEMO = REPO / "examples" / "bridge_demo"
 BAD_PROJECT = REPO / "tests" / "fixtures" / "bad_project"
 FAKE_CLAUDE = REPO / "tests" / "fake_claude.py"
+FAKE_CODEX = REPO / "tests" / "fake_codex.py"
+FAKE_AGY = REPO / "tests" / "fake_agy.py"
 
 
 def pytest_addoption(parser):
@@ -123,6 +125,31 @@ def fake_cli(monkeypatch, tmp_path) -> Path:
     monkeypatch.setenv("GUSSET_CLAUDE", str(FAKE_CLAUDE))
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "must-not-reach-the-cli")
+    return log
+
+
+@pytest.fixture(autouse=True)
+def other_agent_clis(monkeypatch):
+    """No test runs the user's real Codex or Antigravity: the agent picker checks these stand-ins."""
+    monkeypatch.setenv("GUSSET_CODEX", str(FAKE_CODEX))
+    monkeypatch.setenv("GUSSET_ANTIGRAVITY", str(FAKE_AGY))
+
+
+@pytest.fixture
+def fake_codex(monkeypatch, tmp_path) -> Path:
+    """Codex's stand-in with its log; returns the log's path."""
+    log = tmp_path / "fake_codex.jsonl"
+    monkeypatch.setenv("FAKE_CODEX_LOG", str(log))
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-reach-the-cli")
+    return log
+
+
+@pytest.fixture
+def fake_agy(monkeypatch, tmp_path) -> Path:
+    """Antigravity's stand-in with its log; returns the log's path."""
+    log = tmp_path / "fake_agy.jsonl"
+    monkeypatch.setenv("FAKE_AGY_LOG", str(log))
+    monkeypatch.setenv("GEMINI_API_KEY", "must-not-reach-the-cli")
     return log
 
 

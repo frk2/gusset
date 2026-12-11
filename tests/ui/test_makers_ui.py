@@ -45,7 +45,7 @@ def test_tree_and_panel_show_the_maker(qtbot, demo_project, fake_cli):
     assert panel.overview.rowCount() == 0  # a hidden tab builds its list only when it is shown
     w.show_makers()
     assert panel.table.isHidden() and panel.overview.rowCount() == BUILTIN_MAKERS
-    uses = {panel.overview.item(i, 0).text(): panel.overview.item(i, 4).text() for i in range(BUILTIN_MAKERS)}
+    uses = {panel.overview.item(i, 0).text(): panel.overview.item(i, 5).text() for i in range(BUILTIN_MAKERS)}
     assert uses["OSH Cut"] == "bracket, handle" and uses["JLC3DP"] == "—"
     assert uses["TraceFrame"] == uses["Fabworks"] == "—" and uses["Digital Metal"] == "clevis"
 
@@ -446,3 +446,46 @@ def test_arthan_by_rest_or_mcp_from_the_manufacturers_tab(qtbot, demo_project, f
     assert sent == [("Check base_plate at Arthan", "maker_step", {"part": "base_plate", "maker": "arthan"},
                      "maker_quote")]
     assert opened == ["https://arthan.com/docs/api"]
+    # with no part selected the tab lists every maker, each live one with its own choice
+    w.tree.setCurrentItem(None)
+    w._show_item(None, switch=False)
+    w.show_makers()
+    rows = {dlg.overview.item(i, 0).text(): i for i in range(dlg.overview.rowCount())}
+    assert dlg.overview.cellWidget(rows["Arthan"], 1).currentData() == "mcp"
+    rmfg = dlg.overview.cellWidget(rows["RMFG"], 1)
+    rmfg.setCurrentIndex(1)
+    rmfg.activated.emit(1)
+    assert mcp.connection(registry.get("rmfg")) == "mcp" and dlg.overview.cellWidget(rows["JLCCNC"], 1) is None
+    qtbot.wait(50)
+    dlg.grab().save(str(evidence_dir / "ui-manufacturers-overview-reached-by.png"))
+
+
+@pytest.mark.pr_ui
+def test_each_live_maker_is_reached_by_rest_or_mcp_from_settings(qtbot, evidence_dir):
+    """Settings → Manufacturers: a Reached by choice per live maker (OSH Cut: REST only, and says why); an MCP server
+    not set up in any agent CLI says so; the pick is saved for every project."""
+    from PySide6.QtWidgets import QComboBox
+
+    from gusset.app.maker_dialog import ManufacturerSettingsDialog
+    from gusset.makers import mcp, registry
+
+    dlg = ManufacturerSettingsDialog(None, controller=None)
+    qtbot.addWidget(dlg)
+    dlg.resize(1100, 520)
+    dlg.show()
+    combos = {dlg.overview.item(i, 0).text(): dlg.overview.cellWidget(i, 5) for i in range(dlg.overview.rowCount())}
+    live = {name: c for name, c in combos.items() if isinstance(c, QComboBox)}
+    assert set(live) == {"OSH Cut", "RMFG", "Arthan"}
+    assert not live["OSH Cut"].isEnabled() and "inside a tool call" in live["OSH Cut"].toolTip()
+    arthan = live["Arthan"]
+    assert [arthan.itemText(i) for i in range(arthan.count())] == ["REST API", "MCP server · not set up"]
+    arthan.setCurrentIndex(1)
+    arthan.activated.emit(1)
+    assert mcp.connection(registry.get("arthan")) == "mcp" and mcp.connection(registry.get("rmfg")) == "rest"
+    qtbot.wait(50)
+    dlg.grab().save(str(evidence_dir / "ui-manufacturers-reached-by.png"))
+    # a new dialog (or project) shows the saved pick
+    again = ManufacturerSettingsDialog(None, controller=None)
+    qtbot.addWidget(again)
+    rows = {again.overview.item(i, 0).text(): i for i in range(again.overview.rowCount())}
+    assert again.overview.cellWidget(rows["Arthan"], 5).currentData() == "mcp"

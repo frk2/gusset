@@ -1696,9 +1696,10 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
     instant-quote limits (`[maker.arthan.machined.review]`: pocket and drill depth ratios, drill sizes, setups,
     stock weight) as warnings that a machinist reviews the part first.
   - **REST or MCP (decided 2026-12-11).** RMFG and Arthan also publish MCP servers for agents; OSH Cut's takes a
-    file only inline in a tool call, so it stays on REST. The user picks per maker in the Manufacturers tab (a
-    REST API / MCP server choice beside Check live; `connections` in makers.toml, the pick in the maker data
-    folder's `connections.json`, every project). By MCP, Gusset finds the maker's server by URL in the user's agent
+    file only inline in a tool call, so it stays on REST. The user picks per maker (`connections` in makers.toml, the pick in the
+    maker data folder's `connections.json`, every project): a Reached by choice in the Manufacturers tab's list of
+    makers and in Settings -> Manufacturers (OSH Cut's is fixed at REST API and says why; an MCP server not set up in
+    any agent CLI reads "MCP server · not set up"), and beside Check live for the selected maker. By MCP, Gusset finds the maker's server by URL in the user's agent
     CLI configs (Claude Code's `~/.claude.json`, Codex's `config.toml`, Antigravity's `mcp_config.json`; names and
     URLs only) and passes it to its task agents under the user's own name, so the CLI signs in as it does for the
     user (Claude Code: `--mcp-config` plus `--allowedTools`, `--disallowedTools` for the maker's `deny`; Codex: `-c

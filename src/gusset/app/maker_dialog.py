@@ -59,6 +59,57 @@ VERDICT = {"ok": ("makes it", OK_COLOR), "check": ("check notes", AMBER), "no": 
 QUOTE = {"live": "live quote", "upload": "quote on its site", "none": "—"}
 
 
+REST_ONLY_WHY = {"oshcut": "OSH Cut's MCP server takes a file only inside a tool call, which an agent cannot send, so "
+                           "Gusset reaches OSH Cut by its REST API"}
+
+
+def connection_combo(maker: Maker, on_change: Callable[[], None] | None = None) -> QComboBox | None:
+    """How Gusset reaches a live maker, the user's pick (``makers.mcp``: REST API or MCP server), for a table cell;
+    None for a maker that is not live. Picking saves it for the user (every project); an MCP server not set up in any
+    agent CLI says so (Check live then opens its setup page)."""
+    from ..makers import mcp
+
+    ways = mcp.connections(maker)
+    if not ways:
+        return None
+    combo = QComboBox()
+    combo.setObjectName(f"makerConnection_{maker.id}")
+    st = mcp.status(maker, cli="")
+    for way in ways:
+        label = mcp.CONNECTION_LABELS.get(way, way)
+        if way == "mcp" and st is not None and not st["configured"]:
+            label += " · not set up"
+        combo.addItem(label, way)
+    combo.setCurrentIndex(max(0, combo.findData(mcp.connection(maker))))
+    if len(ways) == 1:
+        combo.setEnabled(False)
+        combo.setToolTip(REST_ONLY_WHY.get(maker.id, f"Gusset reaches {maker.name} by its REST API"))
+    else:
+        where = (f"its MCP server is set up in {', '.join(st['clis'])}" if st and st["configured"]
+                 else f"its MCP server is not set up in your agent CLI yet ({(st or {}).get('setup_url')})")
+        combo.setToolTip(f"How Gusset reaches {maker.name}. REST API: Gusset sends the part to its API itself (it "
+                         f"asks first, per project). MCP server: a task agent uses {maker.name}'s own MCP server, "
+                         f"signed in as your agent CLI is; {where}. Saved for every project.")
+
+    def picked(index: int) -> None:
+        way = combo.itemData(index)
+        if way and way != mcp.connection(maker):
+            mcp.set_connection(maker, way)
+            if on_change is not None:
+                on_change()
+
+    combo.activated.connect(picked)
+    return combo
+
+
+def _combo_width_text(combo: QComboBox | None) -> str:
+    """The text under a cell's choice: its longest label plus room for the arrow, so the column sizes to the choice
+    (a cell widget does not size its column); "—" for a maker without one."""
+    if combo is None:
+        return "—"
+    return max((combo.itemText(i) for i in range(combo.count())), key=len) + "\u2003\u2003\u2003"
+
+
 def _maker_processes(maker: Maker) -> tuple[str, str]:
     if maker.reference:
         label = f"{maker.reference['process']} (reference only)"
@@ -161,7 +212,7 @@ class MakersPanel(QWidget):
 
     COLUMNS = ("Maker", "Verdict", "DFM there", "Stock", "Its tooling / machines", "Price", "Lead time")
     PRICE = 5
-    OVERVIEW = ("Maker", "Makes", "Where", "Data", "Parts here")
+    OVERVIEW = ("Maker", "Reached by", "Makes", "Where", "Data", "Parts here")
 
     useRequested = Signal(str, str, str)  # part, maker id, maker name: the window asks the agent (a shortcut)
     checkRequested = Signal(str, str, str, int)  # part, maker, name, quantity: a task agent checks it by MCP
@@ -390,14 +441,19 @@ class MakersPanel(QWidget):
                 data = f"stock {st.get('state')}"
             name = m.name + ("  (added)" if m.origin == "added" else "")
             processes, process_tip = _maker_processes(m)
-            cells = (name, processes, m.location or "—", data,
+            combo = connection_combo(m)
+            cells = (name, _combo_width_text(combo), processes, m.location or "—", data,
                      ", ".join(uses.get(m.id, [])) or "—")
             for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
-                it.setToolTip(process_tip if c == 1 else text if c else (m.homepage or text))
-                if c == 3 and m.origin == "added":
+                it.setToolTip(process_tip if c == 2 else text if c else (m.homepage or text))
+                if c == 4 and m.origin == "added":
                     it.setForeground(QBrush(QColor(theme.ACCENT)))
                 self.overview.setItem(i, c, it)
+            if combo is not None:
+                self.overview.setCellWidget(i, 1, combo)
+            else:
+                self.overview.removeCellWidget(i, 1)
 
     def start(self, force: bool = False) -> None:
         """Compare the makers for the shown part. One comparison runs at a time (they build in the same staging
@@ -1114,13 +1170,14 @@ class ManufacturerSettingsDialog(QDialog):
         self.tabs = QTabWidget()
         self.tabs.setObjectName("manufacturerTabs")
         lay.addWidget(self.tabs, 1)
-        self.overview = QTableWidget(0, 6)
+        self.overview = QTableWidget(0, 7)
         self.overview.setObjectName("makersTable")
-        self.overview.setHorizontalHeaderLabels(("Maker", "Makes", "Ships to", "Price", "Data", "Account"))
+        self.overview.setHorizontalHeaderLabels(("Maker", "Makes", "Ships to", "Price", "Data", "Reached by",
+                                                 "Account"))
         self.overview.verticalHeader().setVisible(False)
-        for col in range(5):
+        for col in range(6):
             self.overview.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        self.overview.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        self.overview.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
         self.overview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.overview.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.overview.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -1209,12 +1266,18 @@ class ManufacturerSettingsDialog(QDialog):
             else:
                 data = f"{st.get('state')} · {_local_date(st['updated']) if st.get('updated') else '?'}"
             processes, process_tip = _maker_processes(m)
-            cells = (m.name, processes, ", ".join(m.ships_to) or "—",
-                     QUOTE.get(m.quote, m.quote), data, m.account or ("none needed to quote" if m.quote == "live" else ""))
+            combo = connection_combo(m)
+            cells = (m.name, processes, ", ".join(m.ships_to) or "—", QUOTE.get(m.quote, m.quote), data,
+                     _combo_width_text(combo),
+                     m.account or ("none needed to quote" if m.quote == "live" else ""))
             for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
                 it.setToolTip((m.terms or m.homepage) if c == 0 else process_tip if c == 1 else text)
                 self.overview.setItem(i, c, it)
+            if combo is not None:
+                self.overview.setCellWidget(i, 5, combo)
+            else:
+                self.overview.removeCellWidget(i, 5)
         self.stock.refresh()
 
     def save(self) -> None:

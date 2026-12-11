@@ -154,6 +154,7 @@ def test_a_parts_sizes_join_its_name_and_its_maker_or_vendor_is_said():
     shaft = {"kind": "bought", "vendor": "library", "library": {
         "generator": "gusset.catalog.generators.Shaft", "size": "12", "params": {"length": 400}, "family": "shaft_round"}}
     assert details_of(shaft) == "12 mm × 400"
+    assert words_of("axle", "axle_12x400", {}, shaft)["title"] == "Axle 12x400"  # its name has its sizes already
     tube = {"kind": "made", "process": "tube", "material": "6063-T52", "profile": "round", "size": 25.4, "wall": 3.175,
             "maker": "oshcut", "maker_name": "OSH Cut"}
     assert (details_of(tube), made_by(tube)) == ("Ø25.4 × 3.175 tube", "OSH Cut · 6063-T52")

@@ -423,7 +423,8 @@ def words_of(name: str, source: str, uses: dict[str, dict[str, str]],
     if use == source_line:
         source_line = ""  # said already
     plain, sizes = title, details_of(prov)
-    if sizes and "".join(sizes.split()).lower().replace("×", "x") not in "".join(title.split()).lower().replace("×", "x"):
+    numbers = set(re.findall(r"\d+(?:\.\d+)?", sizes))
+    if numbers and not numbers <= set(re.findall(r"\d+(?:\.\d+)?", title)):  # not in its name already ("Axle 12x400")
         title = f"{title} · {sizes}"
     return {"title": title, "use": use, "by": source_line, "name": plain}
 

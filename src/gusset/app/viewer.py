@@ -2588,8 +2588,9 @@ class ViewerCore:
         and ``dimensions`` name turns see-through (``fade``), keeping its own look (a whole part is never tinted); the
         faces and edges in ``refs`` are drawn over everything in the Show me blue; each note ``{text, at}`` is a balloon
         with a leader to its point, and each dimension (``showme_geometry.measure``) is measured on the shown geometry
-        and drawn. Returns ``box`` (what to frame: None when none of it is shown), ``measured`` and ``missing`` (what
-        could not be found). ``clear_show_me`` puts the look back."""
+        and drawn. Returns ``box`` (what to frame: None when none of it is shown), ``marks`` (the box of what it marks:
+        its faces and edges, point, notes and dimensions, without its whole parts; None without any), ``measured`` and
+        ``missing`` (what could not be found). ``clear_show_me`` puts the look back."""
         from OCP.gp import gp_Pnt
 
         from ..showme_geometry import MeasureError, measure, point_of
@@ -2631,6 +2632,7 @@ class ViewerCore:
         from OCP.Bnd import Bnd_Box
 
         box = self.focus_box(list(names), [r for r in refs], point, size) or Bnd_Box()
+        marks = self.focus_box([], [r for r in refs if r.get("topology") in ("face", "edge")], point, size) or Bnd_Box()
         missing: list[str] = []
         for n in notes:
             try:
@@ -2640,6 +2642,7 @@ class ViewerCore:
                 continue
             self.diff_callouts.add(None, {"label": "", "text": n["text"]}, [gp_Pnt(*p)])
             box.Add(gp_Pnt(*p))
+            marks.Add(gp_Pnt(*p))
         measured, drawn = [], []
         for k, d in enumerate(dimensions):
             try:
@@ -2653,6 +2656,7 @@ class ViewerCore:
                           "anchors": [("", m["a"]), ("", m["b"])], "key": k})
             for p in (m["a"], m["b"]):
                 box.Add(gp_Pnt(*p))
+                marks.Add(gp_Pnt(*p))
         marks = self.show_me_marks
         marks.items = {n: self.items[n] for n in keep_items if n in self.items}
         marks.data = {"dimensions": drawn}
@@ -2660,7 +2664,8 @@ class ViewerCore:
         self.show_me_state = {"faded": faded, "keep": sorted(keep), "measured": measured, "missing": missing}
         if redraw:
             self.redraw()
-        return {"box": None if box.IsVoid() else box, "measured": measured, "missing": missing}
+        return {"box": None if box.IsVoid() else box, "marks": None if marks.IsVoid() else marks, "measured": measured,
+                "missing": missing}
 
     def clear_show_me(self, redraw: bool = True) -> bool:
         """Put back what ``show_me`` changed; False when no Show me was on."""

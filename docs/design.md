@@ -2023,9 +2023,10 @@ assembly checks. The pill is `app/showme.py`: the Show me blue (`theme.show`, it
 from the Ubuntu-orange accent and the orange of "changed"), a crosshair and a short label; in rich text it is the
 same pill drawn as an image (`pill_html`). A click (`MainWindow.show_me`, `ViewerCore.show_me`):
 
-- glides the camera to frame what it names (and its notes and dimensions); an agent's Show me without a `direction`
-  flies in as a diff's change does (see "Fly-in"), only what is in its way see-through (2026-12-11: "this should be
-  identical to diffs");
+- glides the camera to frame what it names (and its notes and dimensions); an agent's Show me flies in as a diff's
+  change does (see "Fly-in"): what it marks (its faces, edges, notes and dimensions; at least 15 % of its parts' size)
+  framed, iso to a face of its parts, only what is in its way see-through. The view's `direction` is no longer used
+  (2026-12-11: "this should be identical to diffs");
 - turns every other part see-through (`SHOW_ME_FADE`) in its own look: a whole part is never tinted, and a staged
   change keeps its green, red or orange;
 - draws the faces and edges it names on top of everything (the Topmost layer) in the Show me blue, or a finding's
@@ -2042,8 +2043,8 @@ show the diff as it is.
 One zoom for every fly-in onto one thing (asked for by Faraz on 2026-12-10: "make this a common zoom method in gusset
 so all zooms/fly in work the same way"; `app/flyin.py`): a part joining in the guided assembly, a double-click on a
 model tree row (`MainWindow.focus_row`), a click on one change of a diff, its row or its Show me pill
-(`MainWindow.focus_change`), and an agent's Show me without a `direction` (`MainWindow.focus_view`: what it names,
-its faces' parts, its notes and dimensions). Each:
+(`MainWindow.focus_change`), and an agent's Show me (`MainWindow.focus_view`: what it marks, its parts choosing the
+face). Each:
 
 - frames the thing as close as a join does: its box with 35 % of its size around it (`ROOM`), and what else it frames
   (a joining part's target face and its place just off it), 8 % of the view to spare; the room never reaches past

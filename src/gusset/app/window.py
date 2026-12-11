@@ -231,6 +231,7 @@ SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld be
 SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (dimensions, constraints)
 # the selection row with nothing selected (the row keeps its height: the viewport under it never resizes with a pick)
 SELECTION_HINT = "Click a part to select it  ·  Ctrl+click adds or removes  ·  drag turns the view, Shift+drag pans"
+SHOW_ME_LEAST = 0.15  # an agent's Show me frames at least this share of its parts' size (``show_me``)
 ROW_FOCUS = "row:"  # the Show me key of a model tree row's double-click focus (``focus_row``): "row:" + its name
 SETTING_REFERENCES = "view/references"  # the view bar's Reference toggle (datums, reference geometry, primary planes)
 # and its ▾ menu's items, each "view/references/<kind>" (annotations.REFERENCE_KINDS), with their icons
@@ -5049,8 +5050,7 @@ class MainWindow(QMainWindow):
         shown = self.show_me(view.get("label") or view["id"], names=view.get("parts") or [],
                              refs=view.get("refs") or [], notes=view.get("notes") or [],
                              dimensions=view.get("dimensions") or [], point=view.get("point"), size=view.get("size"),
-                             direction=view.get("direction"), key=key, text=view.get("text") or "",
-                             fly_in=not view.get("direction"))
+                             key=key, text=view.get("text") or "", fly_in=True)
         if shown:
             self.diff_list.set_focus(key)
         return shown
@@ -5080,10 +5080,17 @@ class MainWindow(QMainWindow):
         result = core.show_me(list(names), list(refs), list(notes), list(dimensions), point, size, redraw=False,
                               color=color, fade=SHOW_ME_FADE if fade is None else fade)
         box = frame if frame is not None else result["box"]
-        if fly_in and box is not None:  # what it names, its faces' parts: never in its own way
+        if fly_in and box is not None:
+            # as a diff's change: what it marks (its faces, notes, dimensions) framed, at least SHOW_ME_LEAST of its
+            # parts' size so a small face is seen with what is around it; its parts choose the face to look at and
+            # are never in its own way. Without marks, its parts.
             on = dict.fromkeys([*names, *(r.get("component", "") for r in refs)])
             on = [i.name for n in on if n for i in core.items_for(n)]
-            fly = flyin.plan_on(core, self.assembly, on, subject=flyin.as_box(box))
+            subject = flyin.as_box(result.get("marks")) or flyin.as_box(box)
+            least = max(20.0, SHOW_ME_LEAST * flyin.size_of(flyin.as_box(box)))
+            if flyin.size_of(subject) < least:
+                subject = flyin.grown(subject, (least - flyin.size_of(subject)) / (2 * 3 ** 0.5))
+            fly = flyin.plan_on(core, self.assembly, on, subject=subject)
         if box is None and fly is None:
             core.clear_show_me()
             self.statusBar().showMessage(f"{label}: not in the model shown", 6000)

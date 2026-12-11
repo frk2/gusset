@@ -13,6 +13,7 @@ step and rebuilds.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -143,13 +144,19 @@ class MakerToolsMixin:
             r["current"] = r["maker"] == current if current else False
             if part is not None and r.get("quote") == "live":
                 r["live"] = self._live_summary(part, r["maker"])
+            if r.get("quote") == "live" and (m := registry.get(r["maker"])) is not None:
+                from . import mcp
+
+                r["connection"] = mcp.connection(m)
+                r["connections"] = mcp.connections(m)
         return {"part": part, "process": process, "material": material, "ship_to": settings.get("ship_to"),
                 "makers": rows,
-                "note": "verdict ok = makes it; check = makes it, read the notes; no = cannot. Prices: OSH Cut "
-                        "and RMFG check and quote live (maker_quote, once the user allows it for the project; a "
-                        "row's live is the last result, stale when the part changed since); the others quote on "
-                        "their site (the user's Get quote). Change a part's maker with set_maker once the user "
-                        "agrees."}
+                "note": "verdict ok = makes it; check = makes it, read the notes; no = cannot. Prices: OSH Cut, "
+                        "RMFG and Arthan check and quote live, each by the user's choice of connection: rest "
+                        "(maker_quote, once the user allows it for the project) or mcp (maker_step, then the maker's "
+                        "own MCP tools); a row's live is the last result, stale when the part changed since. The "
+                        "others quote on their site (the user's Get quote). Change a part's maker with set_maker "
+                        "once the user agrees."}
 
     def _live_summary(self, part: str, maker: str) -> dict[str, Any] | None:
         m = registry.get(maker)
@@ -495,9 +502,11 @@ class MakerToolsMixin:
         return out
 
     # ------------------------------------------------------------------ live
-    # OSH Cut and RMFG check and price a part through their APIs once the user allows it for the
-    # project (live.py). The agent may ask for a quote (maker_quote); only the user prepares a cart
-    # (prepare_cart is not an agent tool), and nothing checks out or pays.
+    # OSH Cut, RMFG and Arthan check and price a part themselves. By REST (mcp.connection) Gusset calls their APIs
+    # once the user allows it for the project (live.py, maker_quote); only the user prepares a cart (prepare_cart is
+    # not an agent tool). By MCP the task agent calls the maker's MCP server as the user set it up in their agent CLI:
+    # Gusset exports the STEP (maker_step), uploads it to the maker's upload link (maker_upload) and keeps the result
+    # the agent reports (record_quote). Nothing checks out or pays.
 
     def _built_prov(self, part: str) -> dict[str, Any]:
         item = self.results.get(part)
@@ -592,9 +601,12 @@ class MakerToolsMixin:
 
     def maker_quote(self, part: str, maker: str | None = None, quantity: int = 1,
                     refresh: bool = False) -> dict[str, Any]:
-        """A live manufacturability check and price for a part at OSH Cut or RMFG (default: the part's maker).
+        """A live manufacturability check and price for a part at OSH Cut, RMFG or Arthan (default: the part's maker),
+        through Gusset's REST client (the user's choice of connection; by MCP the agent uses maker_step).
         Sends the part's STEP to the maker's API, only after the user allowed it for this project; the
         result is cached until the part changes. Never orders: carts are the user's to prepare."""
+        from . import mcp
+
         quantity = max(1, int(quantity or 1))
         prov = self._built_prov(part)
         m = self._live_maker(part, maker, prov)
@@ -602,6 +614,9 @@ class MakerToolsMixin:
         cached = self._cached(part, m, spec)
         if cached and not refresh and not cached["stale"] and cached.get("qty") == quantity:
             return {**cached, "cached": True}
+        if mcp.connection(m) == "mcp":
+            raise self._error(f"the user reaches {m.name} through its MCP server (the Manufacturers tab's choice): "
+                              f"call maker_step(part={part!r}, maker={m.id!r}) and go on with {m.name}'s own tools")
         self._check_consent(m, part)
         item = self._with_file(spec, m)
         try:
@@ -619,6 +634,115 @@ class MakerToolsMixin:
         live.write_cached(self.root, m.id, part, result)
         return result
 
+    def _mcp_maker(self, part: str, maker: str | None, prov: dict[str, Any]):
+        """The maker the user reaches through its MCP server, set up in this agent's CLI (else its setup page)."""
+        from . import mcp
+
+        m = self._live_maker(part, maker, prov)
+        if mcp.connection(m) != "mcp":
+            raise self._error(f"the user reaches {m.name} through Gusset's REST client (the Manufacturers tab's "
+                              f"choice): call maker_quote(part={part!r}, maker={m.id!r})")
+        st = mcp.status(m)
+        if st is None or not st["configured"]:
+            raise self._error(mcp.not_set_up(m))
+        return m, st
+
+    def maker_step(self, part: str, maker: str | None = None) -> dict[str, Any]:
+        """For a maker the user reaches through its MCP server: export the part's STEP for it and say its file name,
+        size and SHA-256 (what the maker's upload tool asks for), the maker's server in the agent's tools and what to
+        call next. Refused, with the maker's setup page, when the agent's CLI does not have the server."""
+        from ..processes import data
+
+        prov = self._built_prov(part)
+        m, st = self._mcp_maker(part, maker, prov)
+        spec = self._live_spec(part, m, prov, 1)
+        path = Path(self._with_file(spec, m)["file"])
+        raw = path.read_bytes()
+        state = live.read_state(self.root, m.id)
+        state.setdefault("step", {})[part] = {"hash": spec["hash"], "file": str(path)}
+        live.write_state(self.root, m.id, state)
+        table = data.maker_table(m.id)
+        canonical = data.material(prov.get("material") or "")[0] or prov.get("material")
+        out = {"part": part, "maker": m.id, "maker_name": m.name, "filename": f"{part}.step", "size_bytes": len(raw),
+               "sha256": hashlib.sha256(raw).hexdigest(), "server": st["name"], "material": canonical,
+               "process": prov.get("process"),
+               "next": (f"Use {m.name}'s tools (mcp__{st['name']}__*) to reserve an upload for this file, then "
+                        f"maker_upload(part={part!r}, maker={m.id!r}, url=..., headers=...) with the link and headers "
+                        f"it returns, then its check and quote. Report every finding in {m.name}'s words, then "
+                        "record_quote with the result. Never order or pay; a checkout link is for the user."),
+               "how": table.get("mcp_notes") or ""}
+        codes = table.get("material_codes") or {}
+        if codes.get(canonical):
+            out["material_code"] = codes[canonical]
+        elif codes:
+            out["material_note"] = f"{m.name} machines only {', '.join(codes)}, not {canonical}"
+        return out
+
+    def maker_upload(self, part: str, maker: str, url: str, headers: dict[str, str] | None = None,
+                     method: str = "PUT") -> dict[str, Any]:
+        """Upload the STEP that maker_step exported to the upload link the maker's MCP server returned (the agent
+        cannot send a file itself): an https link only (the tests' loopback stand-in aside), the bytes maker_step
+        measured, never an Authorization header."""
+        import urllib.parse
+
+        prov = self._built_prov(part)
+        m, _st = self._mcp_maker(part, maker, prov)
+        got = (live.read_state(self.root, m.id).get("step") or {}).get(part)
+        spec = self._live_spec(part, m, prov, 1)
+        if not got or got.get("hash") != spec["hash"] or not Path(got["file"]).is_file():
+            raise self._error(f"call maker_step(part={part!r}, maker={m.id!r}) first: the part changed since, or its "
+                              "STEP was not exported for this maker")
+        u = urllib.parse.urlsplit(url)
+        if u.scheme != "https" and not (u.scheme == "http" and live._loopback(u.hostname or "")):
+            raise self._error("the upload link must be https")
+        if method.upper() not in ("PUT", "POST"):
+            raise self._error("the upload method is PUT or POST")
+        hdrs = {str(k): str(v) for k, v in (headers or {}).items() if str(k).lower() != "authorization"}
+        try:
+            status, _h, _body = live.request(url, method=method.upper(), headers=hdrs,
+                                             data=Path(got["file"]).read_bytes(), timeout=600.0)
+        except live.HttpError as exc:
+            if exc.status != 412:  # 412: the file is already stored
+                raise self._error(f"{m.name}'s upload link refused the file: {exc}") from exc
+            status = 412
+        except MakerError as exc:
+            raise self._error(f"{m.name}: {exc}") from exc
+        return {"part": part, "maker": m.id, "status": status, "uploaded": True,
+                "next": f"finish the upload with {m.name}'s tools, then check and quote it"}
+
+    def record_quote(self, part: str, maker: str, quantity: int = 1, status: str = "", verdict: str | None = None,
+                     total: float | None = None, unit: float | None = None, currency: str = "usd",
+                     lead_time: str | None = None, ship_date: str | None = None,
+                     findings: list[dict[str, Any]] | None = None, review_url: str | None = None,
+                     quote_id: str | None = None, note: str | None = None) -> dict[str, Any]:
+        """Keep a maker's check and price that the agent got through the maker's MCP server, as Gusset keeps a REST
+        check: the Manufacturers tab, the BOM and compare_makers show it until the part changes (stale)."""
+        quantity = max(1, int(quantity or 1))
+        prov = self._built_prov(part)
+        m, _st = self._mcp_maker(part, maker, prov)
+        spec = self._live_spec(part, m, prov, quantity)
+        clean = []
+        for f in findings or []:
+            sev = str(f.get("severity") or "warning").lower()
+            clean.append(live.finding(sev if sev in live.SEVERITIES else "warning", str(f.get("code") or m.id),
+                                      str(f.get("message") or f.get("detail") or "")))
+        price = None
+        if total is not None:
+            price = {"currency": str(currency or "usd").lower(), "quantity": quantity,
+                     "options": [{"name": "Standard", "total": round(float(total), 2), "lead_time": lead_time,
+                                  "ship_date": ship_date}],
+                     "unit": round(float(unit), 2) if unit is not None else None,
+                     "note": f"{m.name}'s price before shipping and tax" + (f"; lead time {lead_time}" if lead_time
+                                                                           else "")}
+        result = {"maker": m.id, "maker_name": m.name, "part": part, "qty": quantity, "hash": spec["hash"],
+                  "at": live.now(), "stock": (spec["stock"] or {}).get("label"), "findings": clean,
+                  "status": str(status or "").lower(), "verdict": verdict, "price": price, "quote": quote_id,
+                  "via": "mcp", "review_url": review_url, "note": note, "dfm": live.summarize(clean),
+                  "stale": False, "cached": False}
+        result = {k: v for k, v in result.items() if v is not None}
+        live.write_cached(self.root, m.id, part, result)
+        return result
+
     def live_results(self, part: str) -> dict[str, Any]:
         """The cached live checks of a part at each live maker, each marked stale when the part has changed
         since (no network)."""
@@ -631,7 +755,14 @@ class MakerToolsMixin:
             got = self._cached(part, m, spec)
             if got:
                 out.append(got)
-        return {"part": part, "results": out, "consent": self.live_consent()}
+        return {"part": part, "results": out, "consent": self.live_consent(), "connection": self.live_connections()}
+
+    def live_connections(self) -> dict[str, Any]:
+        """How Gusset reaches each live maker (the user's pick: rest or mcp) and its MCP server's state."""
+        from . import mcp
+
+        return {m.id: {"connection": mcp.connection(m), "connections": mcp.connections(m), "mcp": mcp.status(m)}
+                for m in registry.makers().values() if m.quote == "live"}
 
     def _quantities(self) -> dict[str, int]:
         try:
@@ -654,7 +785,7 @@ class MakerToolsMixin:
         return {"maker": m.id, "maker_name": m.name, "parts": parts}
 
     def prepare_cart(self, maker: str, parts: dict[str, int] | list[str] | None = None) -> dict[str, Any]:
-        """Put parts in a cart at OSH Cut or RMFG and return its link, for the user to review and check out on
+        """Put parts in a cart at OSH Cut or RMFG (Arthan: a checkout link per part) and return its link, for the user to review and check out on
         the maker's site. Only the user's click calls this (it is not an agent tool); Gusset never checks
         out or pays."""
         m = registry.get(maker)
@@ -668,6 +799,11 @@ class MakerToolsMixin:
             wanted = dict.fromkeys(parts, 1)
         if not wanted:
             raise self._error(f"no parts to put in a {m.name} cart")
+        from . import mcp
+
+        if mcp.connection(m) == "mcp":
+            raise self._error(f"{m.name} is reached through its MCP server (the Manufacturers tab's choice): ask the "
+                              "agent for its checkout")
         self._check_consent(m, None)
         items = []
         for part, qty in wanted.items():

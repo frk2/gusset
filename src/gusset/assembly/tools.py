@@ -1251,7 +1251,7 @@ class AssemblyToolsMixin:
     def bom_view(self, assembly: dict[str, Any] | None = None,
                  results: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
         """The BOM panel's groups (``bom.groups``) of the solved assembly (default: the project's last build), with the
-        prices Gusset already has: each made part's cached live quote at OSH Cut or RMFG, each vendor part's looked-up
+        prices Gusset already has: each made part's cached live quote at OSH Cut, RMFG or Arthan, each vendor part's looked-up
         price (``vendor_lookup``'s cache). Reads files only: nothing reaches a maker or a vendor."""
         from ..makers import live
         from ..makers import registry as makers

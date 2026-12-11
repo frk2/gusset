@@ -85,6 +85,10 @@ Gusset does not fetch TraceFrame content or bundle its documentation.
 Digital Metal's casting limits and alloy list in `makers.toml` are Gusset's own numeric facts restated from its
 public pages (read 2026-12-03, see [maker sources](maker-sources.md)). Gusset fetches nothing from digitalmetal.io,
 does not call its key-protected API and bundles none of its text.
+Arthan's machining limits, tolerance and instant-quote limits in `makers.toml` are Gusset's own numeric facts restated
+from its public API capabilities and docs (`arthan.com/docs/api`, read 2026-12-11). Gusset downloads no stock from
+arthan.com (it machines one material, 6061-T6) and bundles none of its text; its live quote runs on the user's own
+Arthan sign-in, only after the user allows it for the project.
 
 ### JLCCNC and JLC3DP: curated, not downloaded
 

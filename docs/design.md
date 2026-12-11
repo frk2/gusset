@@ -33,7 +33,7 @@ workspace Scratchpad "Gusset — design & mockups".
 | UI look | On Linux the Ubuntu theme (Yaru-like: orange `#E95420` accent, neutral greys, Ubuntu Sans), elsewhere the classic blue on warm grey. Both come dark (the default: near-black panels, a charcoal viewport, a floor, edge lines and view cube to match) or light; Settings ▸ Dark mode switches from the next start. `GUSSET_THEME` overrides family, mode or both (`ubuntu`, `light`, `classic-dark`). All colours come from `app/theme.py`. View changes glide (eased camera), bars and tabs fade in; `GUSSET_REDUCED_MOTION=1` makes them instant. |
 | Source of truth | A project is a folder. Each made part is a build123d Python file with a declared process header. Git-friendly and diffable. |
 | Provenance | **Every part and component carries metadata saying where it comes from** (see below). A part without valid provenance is an error. |
-| Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, JLC3DP, Fabworks, Digital Metal or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
+| Manufacturers | Every made part names its maker, `made(by="oshcut", process=...)`: OSH Cut, RMFG, SendCutSend, JLCCNC, Arthan, JLC3DP, Fabworks, Digital Metal or Homegrown (the user's own shop), plus `gusset.makers` addons. The maker's stock, tooling and limits are the part's DFM. Decided with Faraz on 2026-11-29; see "Manufacturers". |
 | No manual edits | Gusset has no manual edits as traditional CAD has them. Every change to a part or the assembly is an agent **task** the user reviews and approves. The quick buttons that change parts or the assembly (Mate, Use on a bridge card, Keep pose, Lock down to a bought component, Use <maker>) are **UI shortcuts**: each sends the agent the change the user chose, with the selection, and the agent stages it in a task. Drop in, bought STEP import, Undo/Redo, Revert to and settings stay direct. Made STEP import goes to the agent. Decided with Faraz on 2026-11-30; see "UI shortcuts". Dimensions and constraints the user adds with the Dimension tool are direct too (they never change geometry); only a driving dimension's new value goes to the agent (decided with Faraz on 2026-12-05, "Dimensions by hand"). A Ctrl-drag of a component through its degrees of freedom is direct too: release writes where it left it (decided with Faraz on 2026-12-08, Q3 B of "Component DOF and Ctrl-drag"; see "Ctrl-drag"). |
 | Scratchpads | Every agent conversation has one **scratchpad** in the viewport. A task agent's is what it staged, coloured as a diff (green added, red removed, orange changed) as it stages; the main agent's is the project. The agent explains it with **Show me's**: blue pills that glide the camera there, turn the other parts see-through and draw its notes and Gusset's measured dimensions on the geometry. Every Show me in the app looks and behaves the same. Decided with Faraz on 2026-12-07 (replacing the 2026-12-04 proposals); on 2026-12-09 the app named a task's the **Diff**, a toggle on its conversation's review bar beside Approve and Reject, and Preview went; see "Scratchpads" and "Show me". |
 | Mock parts | A part whose vendor or maker is not decided yet is a **mock**, `PART = mock("what it is", becomes=...)`: modelled from scratch by the agent around at least one attach point, no maker, DFM or quote until it is locked down to a bought component or a made part. Decided with Faraz on 2026-11-30; see "Mock parts". |
@@ -1663,8 +1663,9 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
   files); Settings -> Manufacturers removes it. A part can use it (`set_maker`) only after the approval, in a new
   task. Without the app (the standalone MCP server) `add_maker` saves at once.
 - **Agent tools**: `makers`, `compare_makers`, `set_maker`, `maker_stock(action, maker, user_asked)`,
-  `maker_quote`, `materials(query, process, maker=)`, `maker_page(url)` and `add_maker(id, maker)`.
-- **Live checks and quotes (D4, PR 2).** OSH Cut and RMFG (`quote = "live"`, their `api_url` in
+  `maker_quote`, `maker_step`, `maker_upload`, `record_quote`, `materials(query, process, maker=)`, `maker_page(url)`
+  and `add_maker(id, maker)`.
+- **Live checks and quotes (D4, PR 2).** OSH Cut, RMFG and Arthan (`quote = "live"`, their `api_url` in
   makers.toml) check and price a built part themselves. `maker_quote(part, maker=None, quantity=1,
   refresh=False)` exports the part's STEP into `.gusset/makers/<maker>/upload/` and sends it:
   - **Opt-in.** Nothing leaves the machine until the user allows that maker for the project, asked the
@@ -1683,6 +1684,31 @@ the research table and the mockups). Code: `src/gusset/makers/` (`base.py` the i
     only in the OS keyring, `gusset/maker/rmfg`; a 410 starts a new one), `POST /v1/analyze` (polled),
     `POST /v1/quotes` in the stock row's catalog id. Every finding is reported (blocking as errors);
     Gusset never accepts a risk or substitutes a material.
+  - **Arthan** (3-axis CNC milling of 6061-T6 in the Bay Area; its REST API, `/api/v1`, decided 2026-12-11): on the
+    user's own Arthan account, so it uses the sign-in the user made with Arthan's `arthan-quote` skill
+    (`~/.config/arthan/token.json`); Gusset adds no sign-in, dialog or key of its own and only says how to sign in
+    with the skill when there is none or Arthan rejects it. `POST /uploads/presign`, the STEP PUT to the signed URL
+    (no token), `finalize`, `status` polled, `POST /quotes` in its material code (`material_codes`). Decline reasons
+    are errors, review causes warnings, advisories info. A part a machinist must price (`IN_REVIEW`, within one
+    business day) is never uploaded again: the part hash's upload id is kept in `.gusset/makers/arthan/state.json`.
+    The quote's `payUrl` never reaches the agent; "Prepare cart" (the user's click) gives a checkout link per part.
+    The built-in DFM has Arthan's hard limits (material, 3 axes, envelope, Ø3 cutter, wall) as errors and its
+    instant-quote limits (`[maker.arthan.machined.review]`: pocket and drill depth ratios, drill sizes, setups,
+    stock weight) as warnings that a machinist reviews the part first.
+  - **REST or MCP (decided 2026-12-11).** RMFG and Arthan also publish MCP servers for agents; OSH Cut's takes a
+    file only inline in a tool call, so it stays on REST. The user picks per maker (`connections` in makers.toml, the pick in the
+    maker data folder's `connections.json`, every project): a Reached by choice in the Manufacturers tab's list of
+    makers and in Settings -> Manufacturers (OSH Cut's is fixed at REST API and says why; an MCP server not set up in
+    any agent CLI reads "MCP server · not set up"), and beside Check live for the selected maker. By MCP, Gusset finds the maker's server by URL in the user's agent
+    CLI configs (Claude Code's `~/.claude.json`, Codex's `config.toml`, Antigravity's `mcp_config.json`; names and
+    URLs only) and passes it to its task agents under the user's own name, so the CLI signs in as it does for the
+    user (Claude Code: `--mcp-config` plus `--allowedTools`, `--disallowedTools` for the maker's `deny`; Codex: `-c
+    mcp_servers.<name>.url`, `disabled_tools`; Antigravity: an http server in `session/new`, its permission asks
+    allowed for that server). The agent calls `maker_step` (the STEP exported, its name, size, SHA-256 and the
+    maker's material code), the maker's upload tool, `maker_upload` (Gusset PUTs the bytes to the https link the
+    maker returned, never with a token), the maker's check and quote, then `record_quote`, which keeps the result as
+    a REST check is kept (a task's copy also goes to the project when the part is the same). When the server is not
+    set up in the agent's CLI, `maker_step` and Check live send the user to the maker's setup page.
   - **Cache.** `.gusset/makers/<maker>/<part>.json` keeps the last result with the part's hash (its
     source, built provenance and the maker's stock row) and quantity. The same part and quantity is not
     sent again; a changed part keeps its result marked `stale` (the tab's Price column, the

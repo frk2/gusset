@@ -13,7 +13,7 @@ from tests.conftest import MAKER_FIXTURES, native_on_screen, read_log
 from tests.ui.helpers import approve_task, chat_text, open_window
 
 pytestmark = pytest.mark.gl
-BUILTIN_MAKERS = 9
+BUILTIN_MAKERS = 10
 COMPARABLE_MAKERS = BUILTIN_MAKERS - 1  # TraceFrame is reference only
 
 
@@ -45,7 +45,7 @@ def test_tree_and_panel_show_the_maker(qtbot, demo_project, fake_cli):
     assert panel.overview.rowCount() == 0  # a hidden tab builds its list only when it is shown
     w.show_makers()
     assert panel.table.isHidden() and panel.overview.rowCount() == BUILTIN_MAKERS
-    uses = {panel.overview.item(i, 0).text(): panel.overview.item(i, 4).text() for i in range(BUILTIN_MAKERS)}
+    uses = {panel.overview.item(i, 0).text(): panel.overview.item(i, 5).text() for i in range(BUILTIN_MAKERS)}
     assert uses["OSH Cut"] == "bracket, handle" and uses["JLC3DP"] == "—"
     assert uses["TraceFrame"] == uses["Fabworks"] == "—" and uses["Digital Metal"] == "clevis"
 
@@ -389,3 +389,103 @@ def test_a_maker_switch_with_dfm_errors_cannot_be_approved(qtbot, demo_project, 
     assert "cannot be applied: it adds errors" in refused.args[0]
     assert tasks.get(task["id"])["status"] == "blocked"
     assert 'by="jlccnc"' in (demo_project / "parts" / "base_plate.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.pr_ui
+def test_arthan_by_rest_or_mcp_from_the_manufacturers_tab(qtbot, demo_project, fake_cli, evidence_dir, arthan_api,
+                                                         monkeypatch):
+    """The user picks how Gusset reaches Arthan (REST API or MCP server) beside Check live. By REST Gusset quotes it
+    itself (it asks first); by MCP with no server set up Check live opens Arthan's setup page, and with one it asks
+    a task agent (a shortcut to maker_step)."""
+    import json as _json
+
+    from gusset.app import maker_dialog
+    from gusset.makers import mcp, registry
+
+    monkeypatch.setattr(maker_dialog, "ask_live_consent", lambda parent, name, part: True)
+    w = open_window(qtbot, demo_project)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    w.resize(1500, 950)
+    w.tree.setCurrentItem(w.tree.instance_rows["base_plate"])
+    w.process_panel._on_link("maker:change")
+    dlg = w.makers_panel
+    opened = []
+    dlg.open_url = opened.append
+    qtbot.waitUntil(lambda: dlg.table.rowCount() == COMPARABLE_MAKERS and dlg.running is None, timeout=120000)
+    names = [dlg.table.item(i, 0).text().split("  ")[0] for i in range(COMPARABLE_MAKERS)]
+    dlg.table.selectRow(names.index("Arthan"))
+    assert dlg.table.item(names.index("Arthan"), 1).text() in ("makes it", "check")
+    assert dlg.via.isVisible() and [dlg.via.itemText(i) for i in range(dlg.via.count())] == ["REST API", "MCP server"]
+    assert dlg.check.isVisible() and dlg.cart.isVisible()
+    # REST: Gusset asks Arthan itself, on the arthan-quote skill's sign-in
+    dlg.check.click()
+    qtbot.waitUntil(lambda: "arthan" in dlg.live, timeout=60000)
+    assert "$84.50" in dlg.table.item(names.index("Arthan"), dlg.PRICE).text()
+    assert "48 hours" in dlg.detail.text()
+    w.center.setSizes([500, 400])
+    qtbot.wait(100)
+    dlg.grab().save(str(evidence_dir / "ui-maker-arthan-rest.png"))
+    # MCP, not set up in any agent CLI: Check live opens Arthan's setup page; no cart by MCP
+    dlg.via.setCurrentIndex(1)
+    dlg.via.activated.emit(1)
+    assert mcp.connection(registry.get("arthan")) == "mcp" and not dlg.cart.isVisible()
+    assert "set it up" in dlg.detail.text()
+    dlg.check.click()
+    assert opened == ["https://arthan.com/docs/api"] and "setup page" in dlg.detail.text()
+    qtbot.wait(50)
+    dlg.grab().save(str(evidence_dir / "ui-maker-arthan-mcp-missing.png"))
+    # set up in Claude Code: Check live sends the agent the exact call
+    home = mcp._home()
+    (home / ".claude.json").write_text(_json.dumps({"mcpServers": {"arthan": {"type": "http",
+                                                                              "url": "https://arthan.com/api/v1/mcp"}}}))
+    dlg._selected()
+    assert "set up in Claude Code" in dlg.detail.text()
+    sent = []
+    monkeypatch.setattr(w, "send_shortcut", lambda *a, **k: sent.append(a) or True)
+    dlg.check.click()
+    assert sent == [("Check base_plate at Arthan", "maker_step", {"part": "base_plate", "maker": "arthan"},
+                     "maker_quote")]
+    assert opened == ["https://arthan.com/docs/api"]
+    # with no part selected the tab lists every maker, each live one with its own choice
+    w.tree.setCurrentItem(None)
+    w._show_item(None, switch=False)
+    w.show_makers()
+    rows = {dlg.overview.item(i, 0).text(): i for i in range(dlg.overview.rowCount())}
+    assert dlg.overview.cellWidget(rows["Arthan"], 1).currentData() == "mcp"
+    rmfg = dlg.overview.cellWidget(rows["RMFG"], 1)
+    rmfg.setCurrentIndex(1)
+    rmfg.activated.emit(1)
+    assert mcp.connection(registry.get("rmfg")) == "mcp" and dlg.overview.cellWidget(rows["JLCCNC"], 1) is None
+    qtbot.wait(50)
+    dlg.grab().save(str(evidence_dir / "ui-manufacturers-overview-reached-by.png"))
+
+
+@pytest.mark.pr_ui
+def test_each_live_maker_is_reached_by_rest_or_mcp_from_settings(qtbot, evidence_dir):
+    """Settings → Manufacturers: a Reached by choice per live maker (OSH Cut: REST only, and says why); an MCP server
+    not set up in any agent CLI says so; the pick is saved for every project."""
+    from PySide6.QtWidgets import QComboBox
+
+    from gusset.app.maker_dialog import ManufacturerSettingsDialog
+    from gusset.makers import mcp, registry
+
+    dlg = ManufacturerSettingsDialog(None, controller=None)
+    qtbot.addWidget(dlg)
+    dlg.resize(1100, 520)
+    dlg.show()
+    combos = {dlg.overview.item(i, 0).text(): dlg.overview.cellWidget(i, 5) for i in range(dlg.overview.rowCount())}
+    live = {name: c for name, c in combos.items() if isinstance(c, QComboBox)}
+    assert set(live) == {"OSH Cut", "RMFG", "Arthan"}
+    assert not live["OSH Cut"].isEnabled() and "inside a tool call" in live["OSH Cut"].toolTip()
+    arthan = live["Arthan"]
+    assert [arthan.itemText(i) for i in range(arthan.count())] == ["REST API", "MCP server · not set up"]
+    arthan.setCurrentIndex(1)
+    arthan.activated.emit(1)
+    assert mcp.connection(registry.get("arthan")) == "mcp" and mcp.connection(registry.get("rmfg")) == "rest"
+    qtbot.wait(50)
+    dlg.grab().save(str(evidence_dir / "ui-manufacturers-reached-by.png"))
+    # a new dialog (or project) shows the saved pick
+    again = ManufacturerSettingsDialog(None, controller=None)
+    qtbot.addWidget(again)
+    rows = {again.overview.item(i, 0).text(): i for i in range(again.overview.rowCount())}
+    assert again.overview.cellWidget(rows["Arthan"], 5).currentData() == "mcp"

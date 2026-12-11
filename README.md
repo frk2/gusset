@@ -68,9 +68,9 @@ Every part names its maker and process before any geometry, such as `made(by="os
   <img src="docs/images/dfm.png" alt="DFM findings on parts that break a maker's rules, with the offending faces highlighted" width="100%">
 </p>
 
-### 7. Live DFM and prices from OSH Cut and RMFG
+### 7. Live DFM and prices from OSH Cut, RMFG and Arthan
 
-OSH Cut and RMFG check a part with their own live DFM and price it. Once you allow a maker for the project, the agent sends it the part's STEP, gets the maker's findings and a price for each lead time, edits the part to clear them and checks again. A price from before an edit is marked stale. Only your click prepares a cart, and Gusset never places an order.
+OSH Cut, RMFG and Arthan check a part with their own live DFM and price it. Once you allow a maker for the project, the agent sends it the part's STEP, gets the maker's findings and a price for each lead time, edits the part to clear them and checks again. In the Manufacturers tab you choose how Gusset reaches RMFG and Arthan: their REST API, or their MCP server as you set it up in your agent CLI. A price from before an edit is marked stale. Only your click prepares a cart, and Gusset never places an order.
 
 <p align="center">
   <img src="docs/images/live-check.png" alt="The Manufacturers tab after a live check: OSH Cut's finding on the bracket and its price for each lead time" width="100%">
@@ -101,6 +101,7 @@ Gusset knows these shops' stock, tooling and limits, and checks every made part 
 <p align="center">
 <a href="https://www.oshcut.com"><img src="docs/images/makers/oshcut.png" alt="OSH Cut: sheet metal and tube" width="180"></a>
 <a href="https://www.rmfg.com"><img src="docs/images/makers/rmfg.png" alt="RMFG: sheet metal and tube" width="180"></a>
+<a href="https://arthan.com"><img src="docs/images/makers/arthan.png" alt="Arthan: CNC machining" width="180"></a>
 <a href="https://sendcutsend.com"><img src="docs/images/makers/sendcutsend.png" alt="SendCutSend: sheet metal and machining" width="180"></a>
 <a href="https://www.fabworks.com/"><img src="docs/images/makers/fabworks.png" alt="Fabworks: sheet metal and tube" width="180"></a>
 <a href="https://jlccnc.com"><img src="docs/images/makers/jlccnc.png" alt="JLCCNC: machining, turning and sheet metal" width="180"></a>

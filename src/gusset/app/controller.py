@@ -34,7 +34,7 @@ AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "d
                "propose_bridge", "apply_bridge", "undo", "redo", "history", "catalog_search", "place", "import_step",
                "import_part_step", "inspect_step_parts", "import_step_parts",
                "component_frames", "my_library", "vendor_lookup", "vendor_fetch_cad", "makers", "compare_makers",
-               "set_maker", "maker_stock", "maker_quote", "add_maker", "maker_page", "new_mock", "lock_mock", "mocks",
+               "set_maker", "maker_stock", "maker_quote", "maker_step", "maker_upload", "record_quote", "add_maker", "maker_page", "new_mock", "lock_mock", "mocks",
                "modify_bought",
                "versions", "part_diff", "catalogs", "catalog_save", "catalog_remove", "set_material", "repair_options",
                "try_part", "step_faces", "set_part_geometry", "component_rebuild", "fix_position",
@@ -626,9 +626,29 @@ class AppController(QObject):
             clean = {k: v for k, v in args.items() if not k.startswith("_") and (v is not None or tool == "regen")}
             fn = getattr(service, ALIASES.get(tool, tool))
             if tool == "maker_quote":
-                return self._with_consent(service, lambda: fn(**clean))
-            return fn(**clean)
+                out = self._with_consent(service, lambda: fn(**clean))
+            else:
+                out = fn(**clean)
+            if tool in ("maker_quote", "record_quote") and service is not self.project_service:
+                self._keep_live_result(out)
+            return out
         raise ServiceError(f"unknown tool {tool!r}")
+
+    def _keep_live_result(self, out: Any) -> None:
+        """A maker's check from a task's staged copy, kept for the project too when the part there is the same (its
+        hash matches), so the Manufacturers tab and the BOM show it."""
+        from ..makers import live, registry
+
+        proj = self.project_service
+        if proj is None or not isinstance(out, dict) or not out.get("maker") or not out.get("part"):
+            return
+        try:
+            m = registry.get(out["maker"])
+            prov = proj._built_prov(out["part"])
+            if m is not None and proj._live_spec(out["part"], m, prov, 1)["hash"] == out.get("hash"):
+                live.write_cached(proj.root, m.id, out["part"], out)
+        except Exception:  # noqa: BLE001 - only a copy; the task keeps its own
+            pass
 
     def _with_consent(self, service: ProjectService, fn: Callable[[], Any]) -> Any:
         """Run a live maker call; the first time a project would send geometry to a maker, ask the user (on the

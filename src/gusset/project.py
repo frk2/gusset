@@ -373,7 +373,7 @@ def check_part_source(source: str, *, where: str = "part") -> None:
     if not is_mock and not any(k.arg == "by" for k in call.keywords) and not any(k.arg is None for k in call.keywords):
         raise ProvenanceError(
             f"{where}: line {call.lineno}: the provenance header names no maker; add `by=\"<maker>\"` "
-            "(oshcut, rmfg, sendcutsend, jlccnc, jlc3dp or homegrown), e.g. "
+            "(oshcut, rmfg, sendcutsend, jlccnc, arthan, jlc3dp or homegrown), e.g. "
             "`PART = made(by=\"oshcut\", process=SheetMetal(...))`"
         )
     for node in tree.body[:part_index]:

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from .backends import Driver, Launch, Process, join_session, mcp_env, prompt_text, scrubbed_env
+from .backends import Driver, Launch, Process, join_session, maker_servers, mcp_env, prompt_text, scrubbed_env
 from .cli import CliStatus, ModelOption
 from .stream import AgentEvent
 
@@ -108,9 +108,10 @@ def mcp_servers(launch: Launch) -> list[dict[str, Any]]:
     from ..runtime import module_command
 
     command, *args = module_command("gusset.agent.mcp_server")
-    env = mcp_env(launch)
+    env = mcp_env(launch, NAME)
+    makers = [{"type": "http", "name": m["name"], "url": m["url"], "headers": []} for m in maker_servers(launch, NAME)]
     return [{"name": "gusset", "command": command, "args": args,
-             "env": [{"name": k, "value": v} for k, v in env.items()]}]
+             "env": [{"name": k, "value": v} for k, v in env.items()]}, *makers]
 
 
 def workspace(launch: Launch) -> Path:
@@ -120,13 +121,17 @@ def workspace(launch: Launch) -> Path:
     return path
 
 
-def allowed(tool: dict[str, Any], dispatcher: bool) -> bool:
+def allowed(tool: dict[str, Any], dispatcher: bool, makers: list[dict[str, Any]] | None = None) -> bool:
     """Whether Gusset lets Antigravity run a tool call it asked about: Gusset's MCP tools, and a task agent's web
-    search."""
+    search and makers' MCP servers (``makers``, ``backends.maker_servers``) but the tools each maker denies."""
     raw = tool.get("rawInput") if isinstance(tool.get("rawInput"), dict) else {}
     name = str(tool.get("name") or "")
     if name == "call_mcp_tool":
-        return raw.get("ServerName") == "gusset"
+        server = raw.get("ServerName")
+        if server == "gusset":
+            return True
+        m = next((m for m in makers or [] if m["name"] == server), None)
+        return not dispatcher and m is not None and raw.get("ToolName") not in (m.get("deny") or [])
     return not dispatcher and name in WEB_TOOLS
 
 
@@ -245,7 +250,7 @@ class AcpDriver(Driver):
         if msg.get("method") == "session/request_permission":
             params = msg.get("params") or {}
             tool = params.get("toolCall") or {}
-            want = "allow_once" if allowed(tool, self.dispatcher) else "reject_once"
+            want = "allow_once" if allowed(tool, self.dispatcher, maker_servers(self.launch, NAME)) else "reject_once"
             options = [o for o in params.get("options") or [] if isinstance(o, dict)]
             pick = next((o for o in options if o.get("kind") == want), None)
             if pick is None and want == "reject_once":

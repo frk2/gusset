@@ -24,7 +24,7 @@ def service(kernel, demo_project):
 def test_makers_lists_makers_and_project_settings(service):
     out = service.makers()
     assert [m["id"] for m in out["makers"]] == [
-        "oshcut", "rmfg", "sendcutsend", "jlccnc", "jlc3dp", "fabworks", "traceframe", "digitalmetal", "homegrown",
+        "oshcut", "rmfg", "sendcutsend", "jlccnc", "arthan", "jlc3dp", "fabworks", "traceframe", "digitalmetal", "homegrown",
     ]
     hg = next(m for m in out["makers"] if m["id"] == "homegrown")
     assert hg["shop"] == "project" and {m["id"] for m in hg["machines"]} == {"bridgeport", "tormach", "lathe", "voron"}

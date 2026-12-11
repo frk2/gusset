@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .backends import Driver, Launch, Process, join_session, mcp_env, prompt_text, scrubbed_env
+from .backends import Driver, Launch, Process, join_session, maker_servers, mcp_env, prompt_text, scrubbed_env
 from .cli import CliStatus, ModelOption
 from .stream import AgentEvent
 
@@ -145,7 +145,7 @@ def exec_args(launch: Launch, prompt: str | None) -> list[str]:
     """``codex exec`` arguments for one turn (``prompt``: the developer instructions of a new thread)."""
     from ..runtime import module_command
 
-    env = mcp_env(launch)
+    env = mcp_env(launch, NAME)
     command, *args = module_command("gusset.agent.mcp_server")
     table = {k: v for k, v in env.items() if k not in FORWARDED}
     server = {
@@ -160,6 +160,12 @@ def exec_args(launch: Launch, prompt: str | None) -> list[str]:
             "-c", f"web_search={toml('disabled' if launch.dispatcher else 'live')}"]
     for key, value in server.items():
         out += ["-c", f"mcp_servers.gusset.{key}={toml(value)}"]
+    # the makers' MCP servers the user set up in Codex and reaches by MCP (a task agent's): Codex signs in as for the user
+    for m in maker_servers(launch, NAME):
+        out += ["-c", f"mcp_servers.{m['name']}.url={toml(m['url'])}",
+                "-c", f'mcp_servers.{m["name"]}.default_tools_approval_mode="approve"']
+        if m.get("deny"):
+            out += ["-c", f"mcp_servers.{m['name']}.disabled_tools={toml(list(m['deny']))}"]
     if launch.model:
         out += ["-m", launch.model]
     if launch.effort:
@@ -285,5 +291,5 @@ class CodexBackend:
         prompt = None if launch.session_id else prompt_text(NAME, launch.dispatcher)
         inline = prompt is not None and (sys.platform != "win32" or len(prompt) <= PROMPT_ARG_MAX)
         args = exec_args(launch, prompt if inline else None)
-        env = {**scrubbed_env(STRIPPED_ENV), **{k: v for k, v in mcp_env(launch).items() if k in FORWARDED}}
+        env = {**scrubbed_env(STRIPPED_ENV), **{k: v for k, v in mcp_env(launch, NAME).items() if k in FORWARDED}}
         return Process([*cmd, *args], launch.project_root, env, CodexDriver("" if inline else (prompt or ""), launch.model))

@@ -111,7 +111,8 @@ src/gusset/
                     added.toml, maker_page), compare_makers (compare.py), every maker's stock downloaded on the
                     user's machine (stock/: one StockSource per maker, the HTTP client, state, refresh), live
                     checks, quotes and carts (live.py: opt-in, cache, the one HTTP request; oshcut_api.py,
-                    rmfg_api.py), service tools (tools.py), CLI (python -m gusset.makers)
+                    rmfg_api.py, arthan_api.py), REST or MCP per maker and the makers' MCP servers in the user's agent
+                    CLIs (mcp.py), service tools (tools.py), CLI (python -m gusset.makers)
 scripts/stock_snapshot.py refreshes the test snapshots in tests/fixtures/stock/ from the makers (run by hand)
 scripts/catalog_index.py regenerates data/catalog_index.json from bd_warehouse's size tables
 scripts/pr_checks.py runs a PR's checks in development mode (lint, focused UI probes, the branch's tests)
@@ -205,7 +206,7 @@ examples/bridge_demo/    a bearing floating 58 mm above a sheet plate, beside a 
 examples/catalog_demo/   a NEMA 17 on a sheet bracket, coupling, shaft in two 608s, 2020 rail, an imported STEP
 examples/mock_demo/      a mock gear pump (vendor not chosen) on the rail, driven through the coupler: two attach points
 examples/swingarm/       a bent-tube swing arm: pivot and axle datums, a 420 mm pivot-to-axle dimension, constraints
-tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, test shop, mock OSH Cut and RMFG
+tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, test shop, mock OSH Cut, RMFG and Arthan
                     APIs), stock (downloaders against the local stand-in of the makers' sources), assembly,
                     bridge, catalog, vendors (mock McMaster API, fake addon), gl (render), ui (pytest-qt), agent
                     (mock CLI), live, package (the frozen build)
@@ -235,8 +236,13 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   had the agent add (`add_maker`, researched with `maker_page`) is the user's data: approved in a task, saved in
   `added.toml` in the maker data folder (every project), never in a project or in Gusset.
   SendCutSend's catalog is never committed: its tests use the synthetic fixture. Two places reach a maker: `makers/stock/http.py`
-  (stock, and `maker_page`'s read of a maker's public page) and `makers/live.py`'s `request()`, the only way to OSH Cut's and RMFG's APIs, used only after the user
-  allowed that maker for the project (`.gusset/makers/consent.json`; the agent never sets it). Only the user's
+  (stock, and `maker_page`'s read of a maker's public page) and `makers/live.py`'s `request()`, the only way to OSH
+  Cut's, RMFG's and Arthan's APIs (and to the upload link a maker's MCP server gives, `maker_upload`), used only after
+  the user allowed that maker for the project (`.gusset/makers/consent.json`; the agent never sets it). The user picks
+  how Gusset reaches RMFG and Arthan in the Manufacturers tab (`makers/mcp.py`, `connections` in makers.toml): their
+  REST API, or their MCP server as the user set it up in their agent CLI (found by URL, only names and URLs read),
+  which Gusset then passes to its task agents; a missing server sends the user to the maker's setup page. Arthan's REST
+  API uses the sign-in the user made with Arthan's arthan-quote skill (Gusset adds none). Only the user's
   click prepares a cart (`prepare_cart` is not an agent tool). Nothing places an order, checks out, pays, creates
   an account or accepts terms; RMFG's project key lives only in the OS keyring. No test or CI step contacts a
   maker (`tests/fixtures/mock_makers.py`, the stock stand-in, `GUSSET_NO_NETWORK`). Homegrown checks the user's machines
@@ -247,7 +253,8 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
   `agent/antigravity.py`); `agent/backends.py` starts each and turns its output into the same events (design.md,
   "Agent CLIs"). Never set, read or ask for an API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`…);
   Gusset strips them from every CLI's environment. Each CLI gets only Gusset's MCP tools (and a task agent's web
-  search); tests use the stand-ins `tests/fake_claude.py`, `fake_codex.py` and `fake_agy.py`, never a real CLI.
+  search and the makers' MCP servers the user chose to reach by MCP, `backends.maker_servers`, minus each maker's
+  `deny` tools); tests use the stand-ins `tests/fake_claude.py`, `fake_codex.py` and `fake_agy.py`, never a real CLI.
 - Vendors are addons (`src/gusset/vendors/`, the `gusset.vendors` entry point group); Gusset's core
   talks only to the `Vendor` interface and applies the vendor's policy. McMaster-Carr is reached only
   through mcmaster-cli in `vendors/mcmaster.py`, with a session `vendors/mcmaster_session.py` opens in Qt WebEngine

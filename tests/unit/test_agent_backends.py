@@ -274,3 +274,63 @@ def test_no_provider_key_reaches_a_cli(name, monkeypatch, tmp_path):
         monkeypatch.setenv(key, "must-not-reach-the-cli")
     spec = backends.backend(name).launch(launch(tmp_path))
     assert not {"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"} & set(spec.env)
+
+
+# ------------------------------------------------------------------ makers' MCP servers
+@pytest.fixture
+def arthan_by_mcp(monkeypatch, tmp_path):
+    """Arthan reached by MCP (the Manufacturers tab's choice), its server set up in every CLI under the user's
+    own names; RMFG's is set up too but RMFG stays on REST."""
+    from gusset.makers import mcp, registry
+
+    home = tmp_path / "home"
+    (home / ".codex").mkdir(parents=True)
+    (home / ".gemini" / "config").mkdir(parents=True)
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": {
+        "my-arthan": {"type": "http", "url": "https://arthan.com/api/v1/mcp"},
+        "rmfg": {"type": "http", "url": "https://api.rmfg.com/mcp"}}}))
+    (home / ".codex" / "config.toml").write_text('[mcp_servers.arthan]\nurl = "https://arthan.com/api/v1/mcp"\n')
+    (home / ".gemini" / "config" / "mcp_config.json").write_text(json.dumps({"mcpServers": {
+        "arthan": {"serverUrl": "https://arthan.com/api/v1/mcp"}}}))
+    monkeypatch.setenv("GUSSET_CLI_HOME", str(home))
+    mcp.set_connection(registry.get("arthan"), "mcp")
+
+
+def test_a_task_agent_gets_the_makers_mcp_servers_the_user_chose(tmp_path, arthan_by_mcp, monkeypatch):
+    from gusset.agent import cli
+
+    monkeypatch.setattr(cli, "cli_command", lambda: ["claude"])
+    spec = backends.ClaudeBackend().launch(launch(tmp_path))
+    argv = spec.command
+    cfg = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text())
+    assert cfg["mcpServers"]["my-arthan"] == {"type": "http", "url": "https://arthan.com/api/v1/mcp"}
+    assert "rmfg" not in cfg["mcpServers"]  # RMFG stays on Gusset's REST client
+    assert cfg["mcpServers"]["gusset"]["env"]["GUSSET_AGENT_CLI"] == "claude"
+    allowed = argv[argv.index("--allowedTools") + 1:]
+    assert "mcp__my-arthan" in allowed and "mcp__rmfg" not in allowed
+    # the dispatcher gets none
+    spec = backends.ClaudeBackend().launch(launch(tmp_path, agent="dispatcher"))
+    cfg = json.loads(Path(spec.command[spec.command.index("--mcp-config") + 1]).read_text())
+    assert list(cfg["mcpServers"]) == ["gusset"]
+
+
+def test_codex_and_antigravity_get_them_too(tmp_path, arthan_by_mcp, monkeypatch):
+    from gusset.makers import mcp, registry
+
+    cfg = " ".join(codex.exec_args(launch(tmp_path), None))
+    assert 'mcp_servers.arthan.url="https://arthan.com/api/v1/mcp"' in cfg
+    assert 'mcp_servers.arthan.default_tools_approval_mode="approve"' in cfg and "mcp_servers.rmfg" not in cfg
+    servers = antigravity.mcp_servers(launch(tmp_path))
+    assert servers[1] == {"type": "http", "name": "arthan", "url": "https://arthan.com/api/v1/mcp", "headers": []}
+    makers = backends.maker_servers(launch(tmp_path), "antigravity")
+    call = {"name": "call_mcp_tool", "rawInput": {"ServerName": "arthan", "ToolName": "create_quote"}}
+    assert antigravity.allowed(call, False, makers) and not antigravity.allowed(call, True, makers)
+    # RMFG by MCP: its account and order tools are denied
+    mcp.set_connection(registry.get("rmfg"), "mcp")
+    argv = codex.exec_args(launch(tmp_path), None)
+    assert not any("mcp_servers.rmfg" in a for a in argv)  # not set up in Codex
+    from gusset.agent import cli
+
+    args = cli.turn_args(tmp_path / "mcp.json", None, makers=backends.maker_servers(launch(tmp_path), "claude"))
+    denied = args[args.index("--disallowedTools") + 1:]
+    assert "mcp__rmfg__connect_account" in denied and "mcp__rmfg__list_orders" in denied

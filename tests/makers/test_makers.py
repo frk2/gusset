@@ -19,7 +19,7 @@ FIX = Path(__file__).resolve().parents[1] / "fixtures" / "makers"
 
 def test_builtin_makers():
     ms = registry.makers()
-    assert list(ms) == ["oshcut", "rmfg", "sendcutsend", "jlccnc", "jlc3dp", "fabworks", "traceframe", "digitalmetal",
+    assert list(ms) == ["oshcut", "rmfg", "sendcutsend", "jlccnc", "arthan", "jlc3dp", "fabworks", "traceframe", "digitalmetal",
                         "homegrown"]
     assert ms["rmfg"].processes == ["sheet_metal", "tube"] and ms["rmfg"].limits("tube")["bending"] is False
     assert ms["jlc3dp"].processes == ["printed"] and set(ms["jlc3dp"].technologies()) == {"SLA", "MJF", "SLS", "FDM"}

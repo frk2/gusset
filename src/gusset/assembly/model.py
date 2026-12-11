@@ -304,13 +304,14 @@ class Join:
     """How a rigid joint is held: ``kind`` is fastened (``screws``: screw instances), clamped
     (``clamps``: the instances that clamp), welded (``edge``: the weld's edge on one of the two
     components; ``process``: the weld process the viewer draws, or None to choose it from the materials) or
-    pressed."""
+    pressed (``fit``: the ISO 286 fit such as "H7/s7", or None for the press-in part's default)."""
 
     kind: str
     screws: tuple[str, ...] = ()
     clamps: tuple[str, ...] = ()
     edge: Ref | None = None
     process: str | None = None
+    fit: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"kind": self.kind}
@@ -322,6 +323,8 @@ class Join:
             out["edge"] = self.edge.to_dict()
             if self.process:
                 out["process"] = self.process
+        elif self.kind == "pressed" and self.fit:
+            out["fit"] = self.fit
         return out
 
     def label(self) -> str:
@@ -332,6 +335,8 @@ class Join:
         if self.kind == "welded" and self.edge is not None:
             how = f" ({self.process.upper()})" if self.process else ""
             return f"welded{how} along {self.edge.instance} edge {self.edge.index}"
+        if self.kind == "pressed" and self.fit:
+            return f"pressed ({self.fit})"
         return self.kind
 
 
@@ -375,9 +380,21 @@ def welded(along: Any, process: str | None = None) -> Join:
     return Join("welded", edge=along, process=process)
 
 
-def pressed() -> Join:
-    """A press fit: one side is a press-in part (a bearing, bushing, PEM or insert)."""
-    return Join("pressed")
+def pressed(fit: str | None = None) -> Join:
+    """A press fit: one side is a press-in part (a bearing, bushing, PEM or insert). The two may overlap as a press
+    fit (a thin ring on the seat's cylinder) without an interference error. ``fit`` is the ISO 286 fit, "H7/s7"
+    (the hole's class and the shaft's) or one side's class alone ("H7"); left out, the press-in part's catalog
+    data gives it (data/fits.toml). Gusset advises how the made side's seat holds it."""
+    if fit is not None:
+        from ..fits import FitError, parse_fit
+
+        if not isinstance(fit, str):
+            raise AssemblyError(f"pressed(): fit is text such as 'H7/s7', got {fit!r}")
+        try:
+            parse_fit(fit)
+        except FitError as e:
+            raise AssemblyError(f"pressed(): {e}") from e
+    return Join("pressed", fit=fit.strip() if fit else None)
 
 
 # ------------------------------------------------------------------------------ instances

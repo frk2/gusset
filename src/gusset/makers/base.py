@@ -108,6 +108,26 @@ class Maker:
         table = self.table.get("duty", {}).get(process, {})
         return float(table[family]) if family and family in table else None
 
+    def tolerance_tiers(self, process: str, op: str) -> list[dict[str, Any]]:
+        """What the maker holds for the operation ``op`` of ``process`` (makers.toml ``[maker.<id>.tolerance]``):
+        its standard tolerance first, then the tighter options it offers, each {"name", "tolerance" (± mm, an ISO
+        grade "IT7", "ISO2768-m" or [lower, upper] mm), "cost" ("extra" or None), "source"}; [] when it says
+        nothing for that operation (gusset.fits then uses the generic process number)."""
+        table = self.table.get("tolerance") or {}
+        per = table.get(process) or {}
+        if op not in per:
+            return []
+        source = str(table.get("source", ""))
+        out = [{"name": "standard", "tolerance": per[op], "cost": None, "source": source}]
+        for opt in per.get("options") or []:
+            out.append({"name": str(opt.get("name", "tight")), "tolerance": opt["tolerance"],
+                        "cost": opt.get("cost"), "source": source})
+        return out
+
+    def second_ops(self) -> list[str]:
+        """The operations the maker does after a part's own process to hold a tolerance (ream, bore)."""
+        return list((self.table.get("tolerance") or {}).get("second_ops") or [])
+
     def ships(self, country: str | None) -> bool | None:
         """Whether the maker ships to ``country`` (None when that is not known)."""
         if not country or self.kind == "homegrown":

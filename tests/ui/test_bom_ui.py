@@ -61,7 +61,7 @@ def test_bom_tab_groups_by_supplier_with_lead_times_and_totals(qtbot, tmp_path, 
     assert "12 lines · 22 pieces" in panel.summary.text() and "3 suppliers" in panel.summary.text()
     jlc = groups["JLCCNC"][0].data(0, DETAIL)
     assert jlc.startswith("made · 1 line · lead time: CNC from 3 d") and groups["JLCCNC"][0].text(2) == "—"
-    assert "machined · 6061-T6 · stock 40 x 46 x 40 mm" in groups["JLCCNC"][1].data(0, DETAIL)
+    assert "machined, then bore Ø22 H7 (Homegrown) · 6061-T6 · stock 40 x 46 x 40 mm" in groups["JLCCNC"][1].data(0, DETAIL)
 
     # a live quote from before the part changed: an estimate (≈); the quote's Standard lead time is the group's
     osh = groups["OSH Cut"]

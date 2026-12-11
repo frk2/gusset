@@ -1,0 +1,120 @@
+# Fits and tolerances (gusset.fits; docs/design.md, "Press fits and tolerances", decided with Faraz on 2026-12-10).
+#
+# A rigid joint held by pressed(fit=...) is a press fit: its two sides may overlap as a thin ring on the seat's
+# cylinder, and Gusset advises how the made side's seat holds its class. The bought side's tolerance comes first
+# from its vendor's data (the component's [spec]: od_tolerance / bore_tolerance / tolerance), then from the catalog
+# family or category below. The made side's tolerance comes from its maker (makers.toml [maker.<id>.tolerance],
+# a Homegrown shop's machines), then from [process] below.
+
+[seat]
+# Two cylinders, one of each side, make a seat when they are coaxial within these and their diameters are close.
+axis_distance = 0.1        # mm between the two axes
+axis_angle = 0.5           # degrees between them
+max_difference = 0.02      # of the diameter: the model's largest size difference (interference or clearance)
+min_length = 1.0           # mm of axial overlap
+volume_slack = 0.15        # the overlap may exceed the seat's ring by this much (a chamfer, the model's noise)
+
+[iso286]
+# ISO 286-1/-2 in µm. A nominal size d falls in the first range whose upper bound is >= d (above the bound before).
+bounds = [3, 6, 10, 18, 30, 50, 80, 120, 180, 250, 315, 400, 500]
+
+[iso286.it]
+"5" = [4, 5, 6, 8, 9, 11, 13, 15, 18, 20, 23, 25, 27]
+"6" = [6, 8, 9, 11, 13, 16, 19, 22, 25, 29, 32, 36, 40]
+"7" = [10, 12, 15, 18, 21, 25, 30, 35, 40, 46, 52, 57, 63]
+"8" = [14, 18, 22, 27, 33, 39, 46, 54, 63, 72, 81, 89, 97]
+"9" = [25, 30, 36, 43, 52, 62, 74, 87, 100, 115, 130, 140, 155]
+"10" = [40, 48, 58, 70, 84, 100, 120, 140, 160, 185, 210, 230, 250]
+"11" = [60, 75, 90, 110, 130, 160, 190, 220, 250, 290, 320, 360, 400]
+"12" = [100, 120, 150, 180, 210, 250, 300, 350, 400, 460, 520, 570, 630]
+"13" = [140, 180, 220, 270, 330, 390, 460, 540, 630, 720, 810, 890, 970]
+
+[iso286.shaft]
+# Fundamental deviations of shafts: f, g, h are the upper deviation (es), k to s the lower (ei). Holes F, G, H
+# mirror f, g, h (EI = -es); K, M, N, P use ES = -ei + delta (delta = IT(n) - IT(n-1)).
+f = [-6, -10, -13, -16, -20, -25, -30, -36, -43, -50, -56, -62, -68]
+g = [-2, -4, -5, -6, -7, -9, -10, -12, -14, -15, -17, -18, -20]
+h = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+k = [0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4, 5]       # grades 4 to 7; 0 above
+m = [2, 4, 6, 7, 8, 9, 11, 13, 15, 17, 20, 21, 23]
+n = [4, 8, 10, 12, 15, 17, 20, 23, 27, 31, 34, 37, 40]
+p = [6, 12, 15, 18, 22, 26, 32, 37, 43, 50, 56, 62, 68]
+
+[iso286.shaft_fine]
+# r and s change within the ranges above 50 mm: their own bounds.
+bounds = [3, 6, 10, 18, 30, 50, 65, 80, 100, 120, 140, 160, 180, 200, 225, 250, 280, 315, 355, 400, 450, 500]
+r = [10, 15, 19, 23, 28, 34, 41, 43, 51, 54, 63, 65, 68, 77, 80, 84, 94, 98, 108, 114, 126, 132]
+s = [14, 19, 23, 28, 35, 43, 53, 59, 71, 79, 92, 100, 108, 122, 130, 140, 158, 170, 190, 208, 232, 252]
+
+[iso492]
+# Rolling bearings, Normal tolerance class (ISO 492): the outer ring's OD and the inner ring's bore deviate from
+# nominal by 0 to these (µm, below nominal), the range picked as for ISO 286.
+bounds = [6, 18, 30, 50, 80, 120, 150, 180, 250, 315, 400, 500]
+od = [-8, -8, -9, -11, -13, -15, -18, -25, -30, -35, -40, -45]
+bore = [-8, -8, -10, -12, -15, -20, -25, -25, -30, -35, -40, -45]
+
+# A bought part's tolerance on its seat and the fit advised for the other side, by catalog family (first) or
+# category. od / bore: an ISO 286 class ("s7"), "iso492", or [lower, upper] deviation in mm. housing / shaft: the
+# class advised for the made side when the joint's fit= does not say. kind: what the fit is for.
+[bought.category.bushing]
+od = "s7"
+housing = "H7"
+shaft = "f7"
+kind = "press"
+source = "ISO 2795"  # sintered sleeve bushings: OD s7 into an H7 housing; the bore closes to about F7
+
+[bought.category.bearing]
+od = "iso492"
+bore = "iso492"
+housing = "H7"
+shaft = "k6"
+kind = "press"
+source = "ISO 492 Normal"  # a stationary outer ring in H7, a turning inner ring on k6
+
+[bought.category.pem]
+kind = "press"
+source = "PEM's own mounting hole (data/pem.toml)"
+
+[bought.category.insert]
+kind = "press"
+source = "the insert maker's hole"
+
+[bought.family.shaft_round]
+od = "h6"
+housing = "H7"
+kind = "press"
+source = "catalog h6"
+
+[process]
+# What a process holds on a hole or a diameter when its maker's data says nothing: +/- mm, or an ISO 286 grade
+# ("IT7": the grade's width at the seat's size). Keys are the operation that makes the seat.
+laser = 0.13          # a laser-cut hole in sheet
+tube_laser = 0.25     # a laser-cut hole in a tube's wall
+tube_id = [-0.127, 0.0]  # a DOM tube's inside as drawn: +0 / -0.005 in (ASTM A513 Types 5, 6; Chicago Tube)
+drilled = "IT11"
+milled = "IT9"
+turned = "IT8"
+bored = "IT7"         # a single-point bore on a mill or lathe
+reamed = "IT7"
+printed = 0.2
+cast = 0.01           # per mm of the size
+
+[homegrown]
+# What your own machines hold when a machine in your shop does not say (its `tolerance`, ± mm): by machine kind
+# (a mill without CNC: manual_mill). A shop with a mill or a lathe reams and bores.
+mill = 0.025
+manual_mill = 0.05
+lathe = 0.025
+printer = 0.2
+cutter = 0.15
+
+[second_op]
+# Second operations that bring a seat to its class after the part's own process: what each holds and needs.
+ream = { holds = "IT7", title = "ream" }
+bore = { holds = "IT7", title = "bore" }
+
+[ream_allowance]
+# The stock a reamer takes off, on the diameter (mm): a pilot this much under the finished size.
+bounds = [6, 12, 25, 50, 100]
+min = [0.1, 0.15, 0.2, 0.25, 0.3]
+max = [0.2, 0.25, 0.3, 0.4, 0.5]

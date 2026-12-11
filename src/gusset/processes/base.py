@@ -104,6 +104,8 @@ class ProcessBuilder:
         self.maker_id: str | None = part.maker if isinstance(part, MadePart) else None
         self._shape = None  # cached build123d shape of the finished part
         self.notes: list[str] = []
+        self.second_ops: list[dict[str, Any]] = []  # a ream or bore after the part's own process (gusset.fits)
+        self.toleranced: list[dict[str, Any]] = []  # features that ask their maker for a tolerance class (tol=)
 
     # ----------------------------------------------------------------- build
     def _changed(self) -> None:
@@ -137,7 +139,145 @@ class ProcessBuilder:
         findings = self._material_findings()
         findings += self._maker_findings()
         findings += self._dfm()
+        findings += self._tolerance_findings()
         return findings
+
+    # -------------------------------------------------------------- tolerances and second operations
+    # The operation a feature is made by for gusset.fits ("laser", "drilled", ...): the process's default.
+    seat_op: ClassVar[str] = ""
+
+    def _hole_class(self, tol: Any, what: str) -> str | None:
+        """A feature's ``tol=``: an ISO 286 hole class such as "H7", or None."""
+        if tol is None:
+            return None
+        from ..fits import FitError, is_hole
+
+        try:
+            if not isinstance(tol, str) or not is_hole(tol):
+                raise FitError(f"{tol!r} is not a hole class")
+        except FitError as e:
+            raise BuilderError(f"{what}: tol is an ISO 286 hole class such as \"H7\" ({e})") from e
+        return tol.strip()
+
+    def add_toleranced(self, op: str, diameter: float, tol: Any, *, count: int = 1, axes=None,
+                       feature: str = "") -> None:
+        """A feature that asks its maker to hold ``tol`` (an ISO 286 hole class) on ``diameter``: the maker's
+        standard tolerance or a tighter option (``tolerance.maker`` checks it; an option may cost extra)."""
+        cls = self._hole_class(tol, feature or op)
+        if cls is None:
+            return
+        self.toleranced.append({"op": op, "diameter": float(diameter), "class": cls, "count": int(count),
+                                "axes": axes, "feature": feature or op})
+
+    def add_second_op(self, kind: str, diameter: float, tol: Any = "H7", *, by: str | None = None, count: int = 1,
+                      before: float | None = None, before_range: tuple[float, float] | None = None,
+                      depth: float | None = None, axes=None, feature: str = "", after: str | None = None
+                      ) -> dict[str, Any]:
+        """A second operation (``kind``: ream or bore) that brings ``diameter`` to ``tol`` after the part's own
+        process. ``by`` is the maker that does it: by default the part's maker when it does, else Homegrown.
+        ``before`` is the size the part's process leaves (a pilot), ``before_range`` its spread (a tube's ID);
+        ``after`` the operation that leaves it (data/fits.toml [process]: drilled, milled, laser...)."""
+        from ..fits import data as fit_data
+        from ..fits import second_op_maker
+        from ..makers import registry
+
+        known = tuple(fit_data()["second_op"])
+        if kind not in known:
+            raise BuilderError(f"a second operation is one of {', '.join(known)}, got {kind!r}")
+        if not diameter > 0:
+            raise BuilderError(f"{kind}(): the diameter must be positive, got {diameter!r}")
+        cls = self._hole_class(tol, kind) or "H7"
+        who = second_op_maker(self.maker_id, kind, by)
+        if registry.get(who) is None:
+            raise BuilderError(f"{kind}(by={who!r}): no such maker; makers: {', '.join(registry.ids())}")
+        entry = {"kind": kind, "diameter": float(diameter), "class": cls, "by": who, "count": int(count),
+                 "before": None if before is None else float(before),
+                 "before_range": None if before_range is None else [float(v) for v in before_range],
+                 "depth": None if depth is None else float(depth), "axes": axes, "feature": feature or kind,
+                 "after": after}
+        self.second_ops.append(entry)
+        self._changed()
+        return entry
+
+    def tolerance_summary(self) -> dict[str, Any]:
+        """``second_ops`` and ``toleranced`` for the part's process_info (the Process tab, the BOM, the fit check)."""
+        from ..fits import maker_name
+
+        out: dict[str, Any] = {}
+        if self.second_ops:
+            out["second_ops"] = [{**op, "by_name": maker_name(op["by"])} for op in self.second_ops]
+        if self.toleranced:
+            out["toleranced"] = [dict(t) for t in self.toleranced]
+        return out
+
+    def _cylinder_faces(self, diameter: float) -> list:
+        """The finished part's cylindrical faces of ``diameter`` (to show a feature's faces)."""
+        try:
+            return [f for f in self.part().faces() if f.geom_type.name == "CYLINDER"
+                    and abs(2 * f.radius - diameter) < 0.01]
+        except Exception:  # noqa: BLE001 - only for highlighting
+            return []
+
+    def _tolerance_findings(self) -> list[Finding]:
+        """``second_op.maker``, ``second_op.stock`` and ``tolerance.maker``."""
+        from .. import fits
+        from ..makers import registry
+
+        out: list[Finding] = []
+        for op in self.second_ops:
+            d, cls, kind = op["diameter"], op["class"], op["kind"]
+            maker = registry.get(op["by"])
+            name = maker.name if maker else op["by"]
+            faces = self._cylinder_faces(d)
+            if maker is None or kind not in maker.second_ops():
+                why = ("add a mill or a lathe to your shop (Settings -> Manufacturers -> Homegrown)"
+                       if maker is not None and maker.kind == "homegrown" else
+                       "name a maker that does (by=\"homegrown\" for your own shop)")
+                out.append(Finding("second_op.maker", "error", f"{op['feature']}: {name} does not {kind}; {why}",
+                                   measured=name, unit="", faces=faces))
+            lo, hi = fits.limits(cls, d)
+            span = op.get("before_range") or ([op["before"], op["before"]] if op.get("before") is not None else None)
+            if span is None:
+                continue
+            if kind == "ream":
+                a_min, a_max = fits.ream_allowance(d)
+                if span[1] > d - a_min + 1e-9 or span[0] < d - a_max - 1e-9:
+                    out.append(Finding(
+                        "second_op.stock", "error",
+                        f"{op['feature']}: a reamer takes {fmt(a_min)}–{fmt(a_max)} mm off Ø{fmt(d)}, so the hole "
+                        f"before it must be Ø{fmt(d - a_max)}–{fmt(d - a_min)}; it is Ø{fmt(span[0])}–{fmt(span[1])}"
+                        + (": bore it instead (a single-point bore takes any stock)" if span[1] < d + hi else ""),
+                        measured=f"Ø{fmt(span[0])}–{fmt(span[1])}", limit=f"Ø{fmt(d - a_max)}–{fmt(d - a_min)}",
+                        faces=faces))
+            elif span[1] > d + hi + 1e-9:
+                out.append(Finding("second_op.stock", "error",
+                                   f"{op['feature']}: the hole is Ø{fmt(span[1])} before the {kind}, past Ø{fmt(d)} "
+                                   f"{cls}'s largest size ({fmt(d + hi)}): nothing is left to {kind}",
+                                   measured=fmt(span[1]), limit=f"<= {fmt(d + hi)}", faces=faces))
+
+        for t in self.toleranced:
+            d, cls = t["diameter"], t["class"]
+            standard, *options = fits.tiers(self.maker_id, self.process.kind, t["op"])
+            name = fits.maker_name(self.maker_id)
+            faces = self._cylinder_faces(d)
+            lo, hi = fits.limits(cls, d)
+            need = f"{cls} ({fits.range_text(d, lo, hi)}, {fits.fmt_um(hi - lo)})"
+            if fits.holds(standard["tolerance"], cls, d):
+                continue  # the maker's standard tolerance holds it
+            tight = next((o for o in options if fits.holds(o["tolerance"], cls, d)), None)
+            if tight is not None:
+                out.append(Finding("tolerance.maker", "info",
+                                   f"{t['feature']}: Ø{fmt(d)} {need}: ask {name} for its {tight['name']} tolerance "
+                                   f"{fits.describe(tight['tolerance'])}"
+                                   + (" (extra cost)" if tight.get("cost") else ""), faces=faces, unit=""))
+                continue
+            out.append(Finding("tolerance.maker", "error",
+                               f"{t['feature']}: Ø{fmt(d)} {need}: {name} holds "
+                               f"{fits.describe((options or [standard])[-1]['tolerance'])} at best; make it "
+                               f"Ø{fmt(fits.pilot(d))} and ream it (ream=\"{cls}\"), or bore it",
+                               measured=fits.describe((options or [standard])[-1]["tolerance"]),
+                               limit=fits.fmt_um(hi - lo), unit="", faces=faces))
+        return out
 
     # -------------------------------------------------------------- maker
     @property

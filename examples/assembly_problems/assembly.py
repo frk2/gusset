@@ -11,6 +11,7 @@
 - assembly.mock_unattached       a mock sensor that no joint attaches
 - assembly.rigid_join            the post stands on the plate, but nothing says how it is held
 - assembly.constraint            the hinge-to-seat dimension misses its 60 mm target (it is 63.25)
+- assembly.fit                   a bushing pressed into a housing whose milled seat cannot hold H7
 """
 
 from gusset.assembly import *
@@ -26,6 +27,8 @@ ASSEMBLY.add("lost_block", "stop_block", at=(0, 60, 0))
 ASSEMBLY.add("spare_block", "stop_block", at=(80, 0, 0))
 ASSEMBLY.add("second_ground", "stop_block", ground=True, at=(0, -70, 0))
 ASSEMBLY.add("loose_sensor", "sensor_mock", at=(-40, -60, 0))
+ASSEMBLY.add("housing", "plain_housing", fixed=True, at=(0, 90, 0))
+ASSEMBLY.add("bushing", "bushing_mock")
 
 # the arm swings 0..120 deg and meets the post on the way; posed at 150, outside its limits
 ASSEMBLY.revolute("arm_hinge", frame("plate", "hinge"), face("arm", 10, type="cylinder", radius=3, center=(-20, 0, 2.5)),
@@ -46,6 +49,9 @@ ASSEMBLY.rigid("lost", face("plate", 40, type="cylinder", radius=7.7, center=(1,
 # joints connect components only
 ASSEMBLY.rigid("to_a_point", origin("plate"), (10, 0, 0))
 ASSEMBLY.rigid("to_a_part", origin("plate"), frame("bare_part"))
+
+# a press fit: the bushing's overlap is its fit, but the housing's milled seat cannot hold H7 (ream or bore it)
+ASSEMBLY.rigid("bushing_pressed", frame("housing", "seat"), frame("bushing", "seat"), join=pressed())
 
 # dimensions and constraints
 # the hinge axis is 63.25 mm from the block seat, not the 60 this dimension asks for

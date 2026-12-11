@@ -59,6 +59,9 @@ RULES = {
     "assembly.constraint": ("Dimensions and constraints hold", "each dimension with a target is within its "
                             "tolerance and each constraint (parallel, perpendicular, coaxial, coincident, midpoint, equal, symmetric) holds at the "
                             "current pose"),
+    "assembly.fit": ("Press fits", "each pressed joint has a seat (coaxial cylinders, one in the other); its overlap "
+                     "is a press fit, not an interference; the bought side's tolerance and the fit give the made "
+                     "seat's class, held by its maker or a ream or bore after (data/fits.toml)"),
     "assembly.mock_unattached": ("Mock parts attached", "every mock part (source not decided yet) is joined to the "
                                  "assembly at one of its attach points at least"),
 }
@@ -814,6 +817,16 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                 if tip:
                     screw_length[sname] = abs(sum((t - o) * z for t, o, z in zip(tip["origin"], ax["origin"], ax["z"],
                                                                                  strict=True)))
+    # pressed joints: their seats, so a press fit's overlap is not an interference
+    from . import fitcheck
+
+    presses: dict[tuple[str, str], tuple[Any, dict[str, Any] | None]] = {}
+    for j in asm.joints.values():
+        if not fitcheck.is_pressed(j) or joints[j.name]["status"] not in ("ok", "loop_ok"):
+            continue
+        a, b = j.a.instance, j.b.instance
+        if a in located and b in located:
+            presses[tuple(sorted((a, b)))] = (j, fitcheck.find_seat(located[a], located[b]))
     for i, na in enumerate(names):
         for nb in names[i + 1:]:
             if boxes[na].IsOut(boxes[nb]):
@@ -832,14 +845,29 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                     f"{screw} engages a tapped hole in {other} ({hit['volume']:.2f} mm³ of thread)",
                     measured=round(hit["volume"], 3), unit="mm³", components=[na, nb]))
                 continue
+            press = presses.get((na, nb))
+            if hit and press is not None and fitcheck.is_press_overlap(press[1], hit["volume"]):
+                interfering.add((na, nb))  # a press fit, not an interference (and they move together)
+                findings.append(_finding(
+                    "assembly.interference", "info",
+                    f"{na} and {nb} overlap by {hit['volume']:.2f} mm³: the press fit of {press[0].name!r} "
+                    f"(Ø{press[1]['d_shaft']:g} in Ø{press[1]['d_hole']:g} over {press[1]['length']:.1f} mm)",
+                    measured=round(hit["volume"], 3), unit="mm³", components=[na, nb], joint=press[0].name))
+                continue
             if hit:
                 interfering.add((na, nb))
+                more = ""
+                if press is not None:
+                    more = ("; more than the press fit of " + repr(press[0].name) + " makes (a ring of "
+                            f"{fitcheck.ring_volume(press[1]):.2f} mm³)" if press[1] is not None else
+                            f"; {press[0].name!r} is pressed, but they share no seat")
                 findings.append(_finding(
                     "assembly.interference", "error",
-                    f"{na} and {nb} overlap by {hit['volume']:.2f} mm³ at the current pose",
+                    f"{na} and {nb} overlap by {hit['volume']:.2f} mm³ at the current pose{more}",
                     measured=round(hit["volume"], 3), limit=0, unit="mm³", components=[na, nb],
                     refs=_face_refs(na, shapes[na], hit["faces_a"]) + _face_refs(nb, shapes[nb], hit["faces_b"])))
     interference_seconds = time.perf_counter() - t1
+    fit_records = _fit_findings(asm, presses, sources, placements, shapes, findings)
     # a screw whose shank runs along a hole narrower than its thread (a tap drill) in another component
     for sname, (origin, z, radius) in screws.items():
         if sname not in screw_length:
@@ -946,10 +974,43 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         "annotations": annotations,
         "summary": {"errors": summary["error"], "warnings": summary["warning"], "info": summary["info"]},
         "motion": motion_report,
+        "fits": fit_records,
         "seconds": {"total": round(time.perf_counter() - t0, 3), "interference": round(interference_seconds, 3),
                     "motion": round(time.perf_counter() - t2, 3)},
         **({"pending": {"pairs": len(pending), "rules": list(PENDING_RULES)}} if pending else {}),
     }
+
+
+def _fit_findings(asm: Assembly, presses: dict[tuple[str, str], tuple[Any, dict[str, Any] | None]],
+                  sources: dict[str, _Src], placements: dict[str, Any], shapes: dict[str, Any],
+                  findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``assembly.fit``: each pressed joint's seat, fit and the made side's plan (``fitcheck.analyse``)."""
+    from ..fits import FitError
+    from . import fitcheck
+
+    records = []
+    for (_a, _b), (j, seat) in sorted(presses.items(), key=lambda kv: kv[1][0].name):
+        a, b = j.a.instance, j.b.instance
+        if seat is None:
+            findings.append(_finding("assembly.fit", "warning",
+                                     f"pressed joint {j.name!r}: {a} and {b} share no seat (a cylinder of one in a "
+                                     "hole of the other, coaxial and the same size): its fit cannot be checked",
+                                     joint=j.name, components=[a, b]))
+            continue
+        sides = fitcheck.pressed_sides(asm, j, sources, placements)
+        if sides is None:
+            continue
+        try:
+            rec = fitcheck.analyse(j.name, seat, sides, j.join.fit)
+        except FitError as e:
+            findings.append(_finding("assembly.fit", "warning", f"pressed joint {j.name!r}: {e}", joint=j.name,
+                                     components=[a, b]))
+            continue
+        refs = _face_refs(a, shapes[a], seat["faces_a"]) + _face_refs(b, shapes[b], seat["faces_b"])
+        findings.append(_finding("assembly.fit", rec["severity"], rec["message"], joint=j.name, components=[a, b],
+                                 refs=refs, fit={k: v for k, v in rec.items() if k not in ("severity", "message")}))
+        records.append({k: v for k, v in rec.items() if k != "message"} | {"message": rec["message"]})
+    return records
 
 
 def _weld_gap(edge_shape, edge_at, other_shape, other_at, samples: int = 9) -> float | None:

@@ -1814,7 +1814,7 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   (0.8 s), slides slowly into place (2.4 s, slow in and out), lands with an accent outline and "✓ Joined to <part>"
   (0.8 s), then the bubble goes and the view zooms out to the whole assembly (1.4 s) before the next part's turn. The
   bubble says "→ onto <part>" (the joint's other side, by its title) while it joins. While it joins (asked for by Faraz on
-  2026-12-10) the camera looks at the face it joins isometrically: the face's normal (the side the part comes from) 54.7°
+  2026-12-10; the zoom every fly-in shares, see "Fly-in") the camera looks at the face it joins isometrically: the face's normal (the side the part comes from) 54.7°
   from the line of sight, as a cube's face in an iso view, turned to the camera's side with the world's up up (a level
   face keeps the camera's heading), and the view zooms out from there. The bodies in its way, where a line of sight
   from the part (at its place or just off it) or from the joint's origin to the eye passes through them, fade to a
@@ -1904,6 +1904,30 @@ same pill drawn as an image (`pill_html`). A click (`MainWindow.show_me`, `Viewe
 Esc, or the next Show me, puts every part's look back; the camera stays. A change in the list shows its own note
 as its balloon. The markup and see-through are only for a Show me: the scratchpad and the Changes view otherwise
 show the diff as it is.
+
+### Fly-in
+
+One zoom for every fly-in onto one thing (asked for by Faraz on 2026-12-10: "make this a common zoom method in gusset
+so all zooms/fly in work the same way"; `app/flyin.py`): a part joining in the guided assembly, a double-click on a
+model tree row (`MainWindow.focus_row`) and a click on one change of a diff, its row or its Show me pill
+(`MainWindow.focus_change`). Each:
+
+- frames the thing as close as a join does: its box with 35 % of its size around it (`ROOM`), and what else it frames
+  (a joining part's target face and its place just off it), 8 % of the view to spare; the room never reaches past
+  the whole model, so a part that is most of the model is framed as the model is, never smaller;
+- looks at a face of it isometrically (`iso_view`): the face's normal 54.7° from the line of sight, as a cube's face in
+  an iso view, turned to the camera's side with the world's up up. The face (`face_for`): the face of the joint that
+  places it (a joint's row: that joint), from the side its part comes in from, as it joined; else (a grounded part,
+  one held by `at=`) its largest flat face, from the side the camera is on; else across its thinnest extent. A datum,
+  dimension or constraint: the face of the parts it is on. A change: the face of the instances it is about, or of the
+  parts its material is in. The status bar says which ("seen iso to its joint").
+- turns the shown bodies in its way from there (a line of sight from it to the eye passes through them) see-through
+  grey (`SEE_THROUGH`, 80 %; every shown body when that cannot be worked out) while the camera flies; what it is about
+  is never in its own way. In a diff they are never less see-through than its slider draws them, and stay so when the
+  slider moves.
+
+A join gets their finish back once the part is in; a tree row's at the next click in the viewport or the tree, or
+Esc; a change's when another change or every change is shown. The camera stays where it flew.
 
 ### UI shortcuts (no manual edits)
 
@@ -2141,12 +2165,12 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   added, removed or moved, or a margin the size of the smaller instance a joint, constraint or dimension
   involves), the bubbles go, and only that change is coloured: its added and removed material, the instances it
   is about tinted by its kind (a joint's, constraint's or dimension's smaller instances, never the frame it is set
-  in), the rest in its own finish and the assembly dimmed by the slider. The parts around the change turn a little
-  see-through, never hidden (`FOCUS_AROUND`, 50 %: the other parts the diff shows, and the rest of the assembly
-  at least that much), so a change inside the assembly (a shaft's groove in its bearing and plate) shows through
-  them; the part the change is in and the instances it is about stay solid (decided with Faraz on 2026-12-09:
-  option A of 50 %, 70 %, and 60 % with the changed part itself at 40 %). Every part around it, a part the diff
-  shows as much as the rest of the assembly, wears the same see-through grey (`CONTEXT_FINISH`: dark, rough, not
+  in), the rest in its own finish and the assembly dimmed by the slider. The camera flies in as every fly-in does
+  (see "Fly-in", 2026-12-10): as close as a joining part's, iso to the face of what it is about, and the parts in
+  its way turn see-through grey, never hidden (80 %), so a change inside the assembly (a shaft's groove in its
+  bearing and plate) shows through them; the part the change is in and the instances it is about stay solid. (It
+  replaced the 50 % see-through of every part around the change, option A decided with Faraz on 2026-12-09.) Every
+  part in its way, a part the diff shows as much as the rest of the assembly, wears the same see-through grey (`CONTEXT_FINISH`: dark, rough, not
   metallic), never its own finish: OCCT's PBR adds a metal's reflections of the studio at full strength whatever
   its transparency, so a steel tube round a bearing hid it as if solid (2026-12-09). The opened row shows its whole note;
   All changes or Esc goes back, Esc again leaves the diff. The diff's view is an ordinary viewport: each build

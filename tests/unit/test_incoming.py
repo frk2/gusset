@@ -3,21 +3,19 @@ where it comes in from, where the bubble goes, the words."""
 
 import math
 
+from gusset.app.flyin import approach, iso_view, sight_points
 from gusset.app.incoming import (
     JOIN_PHASES,
-    approach,
     bubble_place,
     change_words,
     described,
     hover_move,
     humanize,
     incoming_names,
-    iso_view,
     join_words,
     named_in,
     numbered,
     phase_at,
-    sight_points,
     smooth,
     target_words,
     total_ms,

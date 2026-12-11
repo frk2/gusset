@@ -1879,8 +1879,8 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   2026-12-10; the zoom every fly-in shares, see "Fly-in") the camera looks at the face it joins isometrically: the face's normal (the side the part comes from) 54.7°
   from the line of sight, as a cube's face in an iso view, turned to the camera's side with the world's up up (a level
   face keeps the camera's heading), and the view zooms out from there. It is centred on the joint (its origin, else
-  its target) and zoomed in as close as leaves 60 % of the part, once it is in, in the view (asked for by Faraz on
-  2026-12-11: "at least 50% visible"; measured by the part's box on screen), so the part may come in from past the
+  its target) and zoomed in as close as leaves 80 % of the part, once it is in, in the view (asked for by Faraz on
+  2026-12-11: "at least 50% visible", then 80 %; measured by the part's box on screen), so the part may come in from past the
   view's edge. The bodies in its way, where a line of sight
   from the part (at its place or just off it) or from the joint's origin to the eye passes through them, fade to a
   see-through grey during the zoom (80 %; every shown body when that cannot be worked out) and get their finish back as
@@ -1980,7 +1980,7 @@ model tree row (`MainWindow.focus_row`) and a click on one change of a diff, its
 - frames the thing as close as a join does: its box with 35 % of its size around it (`ROOM`), and what else it frames
   (a joining part's target face and its place just off it), 8 % of the view to spare; the room never reaches past
   the whole model, so a part that is most of the model is framed as the model is, never smaller; a join instead
-  centres its joint and zooms in as close as leaves 60 % of the part in view once it is in (2026-12-11; see the guided
+  centres its joint and zooms in as close as leaves 80 % of the part in view once it is in (2026-12-11; see the guided
   assembly);
 - looks at a face of it isometrically (`iso_view`): the face's normal 54.7° from the line of sight, as a cube's face in
   an iso view, turned to the camera's side with the world's up up. The face (`face_for`): the face of the joint that

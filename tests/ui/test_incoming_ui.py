@@ -17,7 +17,7 @@ import pytest
 from PySide6.QtCore import QTimer
 
 from gusset.app.capture import capture_window
-from gusset.app.incoming import JOIN_PHASES, total_ms
+from gusset.app.incoming import JOIN_PHASES, JOIN_SEEN, total_ms
 from gusset.service import ServiceError
 from tests.ui.helpers import open_window
 
@@ -49,7 +49,8 @@ def _point_on_screen(core, p) -> tuple[float, float]:
 
 def _centred_and_seen(core, samples) -> None:
     """Asked for by Faraz on 2026-12-11: while the camera is in (the part waiting just off its place, sliding in and
-    landing) the joint is in the middle of the view, and once the part is in at least half of it is in view."""
+    landing) the joint is in the middle of the view, and once the part is in at least half of it is in view (then
+    asked for 80 %: ``JOIN_SEEN``)."""
     width, height = core.window.Size()
     still = [s for s in samples if s[4] in ("hold", "join", "landed")]
     assert still, [s[4] for s in samples]
@@ -61,7 +62,7 @@ def _centred_and_seen(core, samples) -> None:
     for s in landed:
         x0, y0, x1, y1 = s[5]
         inside = max(0.0, min(x1, width) - max(x0, 0.0)) * max(0.0, min(y1, height) - max(y0, 0.0))
-        assert inside >= 0.5 * (x1 - x0) * (y1 - y0), (s[5], width, height)
+        assert inside >= (JOIN_SEEN - 0.03) * (x1 - x0) * (y1 - y0), (s[5], width, height)
 
 
 def _call(qtbot, w, tool: str, **args):

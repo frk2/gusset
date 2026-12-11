@@ -47,7 +47,8 @@ WHY_MOVED = "from where it was"
 WHY_AXIS = "along the joint's axis, from the side away from the assembly"
 ARRIVE_MS = 1200  # a new part dropping in beside the assembly, the camera taking it in
 # a part joining: the camera zooms in where it goes, it hovers just off its place, slides in, lands, the view zooms out
-JOIN_SEEN = 0.6  # the least share of a joined part in view once it is in, centred on its joint (asked: at least half)
+JOIN_SEEN = 0.8  # the least share of a joined part in view once it is in, centred on its joint (asked by Faraz on
+# 2026-12-11: at least half, then 0.8)
 JOIN_PHASES = (("zoom", 1400), ("hold", 800), ("join", 2400), ("landed", 800), ("out", 1400))
 STILL_MS = 3000  # reduced motion: how long a joined part's bubble stays
 PULSE_MS = 700  # a changed part's accent outline

@@ -9,8 +9,13 @@ where it hovered to just off its place, slides slowly into it and pulses, and th
 before the next part's turn. A mock locked down to a bought part (asked for by Faraz on 2026-12-10, "replace the
 McMaster part") is such a join: the bought part flies into the mock's place. While a part joins (asked for by Faraz on
 2026-12-10), the camera looks at the face it joins isometrically, from the side it comes from (``iso_view``), and the
-parts in its way, there or just off its place, turn see-through until it is in. A part the agent adds while another
-plays waits for its turn, not shown. Every rebuild pulses what it changed, and a line in the viewport's top-left corner
+parts in its way, there or just off its place, turn see-through until it is in. The way it comes in is the agent's to
+say (a joint tool's ``comes_from``, kept with the task: asked for by Faraz on 2026-12-10, "ask the agent to understand
+the part and give you this direction instead of codifying it"); without one, along the joint's axis from the side away
+from the assembly. A part the agent re-arranges (a new or changed joint, a constraint or a position puts it somewhere
+new) takes the same turn from where it was, with what hangs on it (``rearranged``). The bubble names the part with its
+sizes and says who makes or sells it (``details_of``, ``made_by``), beside the part with no leader. A part the agent
+adds while another plays waits for its turn, not shown. Every rebuild pulses what it changed, and a line in the viewport's top-left corner
 says what the agent did.
 
 All of it is drawn only: nothing here changes a file. The pure parts (which parts wait, the timeline, the approach,
@@ -32,6 +37,12 @@ from .flyin import GAP, Box, _unit, approach, centre, shifted, size_of, union
 # (and a bought component's STEP: it hovers beside the assembly until a joint or a mock's lock-down places it)
 USE_TOOLS = frozenset({"new_part", "add_component", "place", "new_mock", "import_part_step", "vendor_fetch_cad",
                        "import_step"})
+# the tools that place or move a part: they take ``comes_from``, the way it comes in as it joins (app/flyin.py
+# ``parse_way``; the agent's to say, from what the part is: asked for by Faraz on 2026-12-10)
+WAY_TOOLS = frozenset({"add_joint", "edit_joint", "fasten", "place", "fix_position", "add_constraint"})
+WHY_AGENT = "the agent's way in"
+WHY_MOVED = "from where it was"
+WHY_AXIS = "along the joint's axis, from the side away from the assembly"
 ARRIVE_MS = 1200  # a new part dropping in beside the assembly, the camera taking it in
 # a part joining: the camera zooms in where it goes, it hovers just off its place, slides in, lands, the view zooms out
 JOIN_PHASES = (("zoom", 1400), ("hold", 800), ("join", 2400), ("landed", 800), ("out", 1400))
@@ -125,6 +136,25 @@ def change_words(tool: str, args: dict[str, Any], out: Any = None) -> str:
     return f"{tool.replace('_', ' ')} {target}".strip()
 
 
+def way_keys(tool: str, args: dict[str, Any], out: Any) -> list[str]:
+    """What a ``comes_from`` is kept under (``tasks.note_way``): the joint a call makes or changes (the guided
+    assembly looks a joined part's way up by the joint that places it), else the parts it holds or constrains."""
+    joint = None
+    if tool in ("add_joint", "edit_joint", "place"):
+        found = out.get("joint") if isinstance(out, dict) else None
+        joint = found.get("name") if isinstance(found, dict) else None
+        if not joint and tool != "place":  # place's name is the instance's
+            joint = args.get("name")
+    elif tool == "fasten":
+        joint = args.get("name") or (f"fasten_{args['screw']}" if isinstance(args.get("screw"), str) else None)
+    if isinstance(joint, str) and joint:
+        return [joint]
+    names = [args.get("component")] if tool == "fix_position" else []
+    if tool == "add_constraint":
+        names = [str(args.get(k)).split("/", 1)[0] for k in ("a", "b") if isinstance(args.get(k), str)]
+    return [n for n in dict.fromkeys(names) if isinstance(n, str) and n and not n.startswith("ref:")]
+
+
 # ------------------------------------------------------------------------------------------------ what waits
 def sources_of(assembly: dict[str, Any] | None) -> dict[str, str]:
     """An assembly's instances: name -> the part or component it is an instance of."""
@@ -135,6 +165,92 @@ def is_new(inst: dict[str, Any], before: dict[str, str]) -> bool:
     """An instance the task added: one the project does not have, or one whose part or component it replaced (a mock
     locked down to a bought part, a part removed and added again under the same name)."""
     return before.get(inst["name"]) != (inst.get("source") or inst["name"])
+
+
+MOVED_MM = 0.1  # a part re-placed less than this (and turned less than MOVED_DEG) did not move: no turn of its own
+MOVED_DEG = 0.1
+# what defines a joint, not its value: a change to any of these re-arranges what it places
+JOINT_KEYS = ("type", "a", "b", "offset", "offset_rotate", "flip")
+
+
+def _rows(placement: list[float]) -> list[list[float]]:
+    m = [float(x) for x in placement]
+    return [m[0:4], m[4:8], m[8:12]]
+
+
+def relative(parent: list[float], child: list[float]) -> list[float]:
+    """``child``'s placement in ``parent``'s coordinates (12 floats, row major, as the assembly gives them)."""
+    p, c = _rows(parent), _rows(child)
+    rt = [[p[j][i] for j in range(3)] for i in range(3)]  # a rigid placement's turn: its inverse is its transpose
+    out = []
+    for i in range(3):
+        row = [sum(rt[i][k] * c[k][j] for k in range(3)) for j in range(3)]
+        row.append(sum(rt[i][k] * (c[k][3] - p[k][3]) for k in range(3)))
+        out.extend(row)
+    return out
+
+
+def moved_from(old: list[float] | None, new: list[float] | None) -> bool:
+    """Whether a placement moved: more than ``MOVED_MM`` or turned more than ``MOVED_DEG``."""
+    if not old or not new or len(old) != 12 or len(new) != 12:
+        return False
+    a, b = _rows(old), _rows(new)
+    if math.dist([r[3] for r in a], [r[3] for r in b]) > MOVED_MM:
+        return True
+    # the angle of the turn between them, from the trace of a's turn transposed times b's
+    trace = sum(a[k][i] * b[k][i] for i in range(3) for k in range(3))
+    return math.degrees(math.acos(max(-1.0, min(1.0, (trace - 1) / 2)))) > MOVED_DEG
+
+
+def rearranged(before: dict[str, Any] | None, after: dict[str, Any] | None, skip: Iterable[str] = ()
+               ) -> dict[str, list[str]]:
+    """The parts a task's agent re-arranged from one build to the next (asked for by Faraz on 2026-12-10: "do the fly
+    join animation any time the agent calls joint or constrain, not just for new parts"): each one a joint, a
+    constraint or a position placed somewhere new takes a join turn, with the parts that hang on it and kept their
+    place on it (they move with it). Returns each such part -> those that move with it. Not one only a joint's value
+    moved (a hinge turned: its joint's motion, not a new place), not one that moved because a part it is joined to
+    changed shape, not the ground, and not ``skip`` (new parts, those in play)."""
+    if not before or not after or not before.get("ok") or not after.get("ok"):
+        return {}
+    skip = set(skip)
+    old = {i["name"]: i for i in before.get("instances") or [] if i.get("placement")}
+    new = {i["name"]: i for i in after.get("instances") or [] if i.get("placement")}
+    old_joints = {j.get("name"): j for j in before.get("joints") or []}
+    joints = {j.get("name"): j for j in after.get("joints") or []}
+    moved = [n for n, i in new.items() if n in old and moved_from(old[n]["placement"], i["placement"])]
+    moving = set(moved)
+    leaders: list[str] = []
+    rides: dict[str, str] = {}  # a part -> the moved part it hangs on and moves with
+    for n in moved:
+        inst = new[n]
+        by = inst.get("placed_by")
+        jd = joints.get(by) if by else None
+        if inst.get("ground"):
+            continue
+        if jd is None:  # constraints, a fixed position, floating: the agent placed it somewhere new
+            leaders.append(n)
+            continue
+        parent = jd.get("parent")
+        was = old_joints.get(by)
+        same = was is not None and all(was.get(k) == jd.get(k) for k in JOINT_KEYS) \
+            and old[n].get("placed_by") == by
+        if parent in moving and parent in old:
+            kept = not moved_from(relative(old[parent]["placement"], old[n]["placement"]),
+                                  relative(new[parent]["placement"], inst["placement"]))
+            if same or kept:
+                rides[n] = parent
+                continue
+        if not same:
+            leaders.append(n)  # a new or changed joint placed it
+    out: dict[str, list[str]] = {n: [] for n in leaders if n not in skip}
+    for n in rides:
+        top, seen = rides[n], {n}
+        while top in rides and top not in out and top not in seen:
+            seen.add(top)
+            top = rides[top]
+        if top in out and n not in skip:
+            out[top].append(n)
+    return out
 
 
 def incoming_names(assembly: dict[str, Any] | None, results: Iterable[dict[str, Any]],
@@ -196,6 +312,86 @@ def _vendor_name(vendor: str) -> str:
     return getattr(found, "name", None) or vendor
 
 
+def _n(v: Any) -> str:
+    """A number as the bubble writes it: 1.6, 30, 3.175."""
+    try:
+        return f"{float(v):g}"
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def details_of(provenance: dict[str, Any] | None) -> str:
+    """A part's sizes in short, for its name in the bubble (asked for by Faraz on 2026-12-10: "numerical part details
+    too (m6, length, bore, etc) as part of its name"): a catalog part's own label ("M12 × 30", "12 mm × 400"; a
+    bearing's bore × OD × width too), a STEP's thread and length or its box, a made part's stock ("1.6 mm sheet",
+    "Ø25.4 × 3.175 tube", "Ø12 bar", "85 × 65 × 10 block"); empty when none is known."""
+    prov = provenance or {}
+    lib = prov.get("library") or {}
+    spec = prov.get("spec") or {}
+    text = ""
+    if lib:
+        try:
+            from ..catalog.index import entry_for_library
+
+            entry = entry_for_library(lib)
+            if entry is not None:
+                params = lib.get("params") or {}
+                chosen = {k: v for k, v in params.items() if k in entry.variable}
+                chosen.update({k: v for k, v in (lib.get("options") or {}).items() if k in entry.variable})
+                text = entry.title(chosen)
+                vals = entry.values(chosen)
+                if entry.category == "bearing" and all(vals.get(k) is not None for k in ("bore", "od", "width")):
+                    text = f"{text}, {_n(vals['bore'])} × {_n(vals['od'])} × {_n(vals['width'])}"
+        except Exception:  # noqa: BLE001 - a catalog that does not know it: its own numbers below
+            text = ""
+    thread = str(spec.get("thread") or "")
+    if not text and re.fullmatch(r"M\d+(\.\d+)?", thread) and spec.get("length"):
+        text = f"{thread} × {_n(spec['length'])}"
+    elif not text and isinstance(spec.get("bbox"), list) and len(spec["bbox"]) == 3:
+        text = " × ".join(_n(v) for v in spec["bbox"])
+    elif not text and prov.get("kind") == "made":
+        process = prov.get("process")
+        if process == "sheet_metal" and prov.get("thickness"):
+            text = f"{_n(prov['thickness'])} mm sheet"
+        elif process == "tube" and prov.get("size"):
+            shape = "Ø" if prov.get("profile", "round") == "round" else "□"
+            text = f"{shape}{_n(prov['size'])} × {_n(prov.get('wall'))} tube" if prov.get("wall") else \
+                f"{shape}{_n(prov['size'])} tube"
+        elif process == "turned" and prov.get("bar_diameter"):
+            text = f"Ø{_n(prov['bar_diameter'])} bar"
+        elif process == "machined" and isinstance(prov.get("stock"), list) and len(prov["stock"]) == 3:
+            text = " × ".join(_n(v) for v in prov["stock"]) + " block"
+    if not text and prov.get("kind") == "bought":  # a vendor's own words: "M6 x 1 mm Thread, 20 mm Long"
+        words = " ".join(str(prov.get("description") or "").split())
+        found = re.search(r"\bM(\d+(?:\.\d+)?)\b", words)
+        long = re.search(r"(\d+(?:\.\d+)?) mm Long", words)
+        text = " × ".join(x for x in (f"M{found.group(1)}" if found else "", long.group(1) if long else "") if x)
+    return text.replace(" x ", " × ").strip()
+
+
+def made_by(provenance: dict[str, Any] | None) -> str:
+    """Who makes or sells a part, for its bubble (asked for by Faraz on 2026-12-10: "and the vendor or maker of the
+    part"): a made part's maker and material ("OSH Cut · 6063-T52"), a bought part's vendor and part number
+    ("McMaster-Carr 91251A540"; a catalog part: who it is ordered from), a STEP of the user's own, a mock's "Mock: not
+    decided"; empty when none is known."""
+    prov = provenance or {}
+    kind = prov.get("kind")
+    if kind == "mock":
+        return "Mock: source not decided"
+    if kind in ("made", "modified"):
+        maker = prov.get("maker_name") or prov.get("maker") or ""
+        return " · ".join(x for x in (str(maker), str(prov.get("material") or "")) if x)
+    if kind == "bought":
+        vendor = str(prov.get("vendor") or "")
+        if vendor == "library":
+            order = ((prov.get("library") or {}).get("order_as") or {}).get("vendor")
+            return f"Catalog part · from {_vendor_name(order)}" if order else "Catalog part"
+        if vendor == "own":
+            return "Your own STEP"
+        return f"{_vendor_name(vendor)} {prov.get('part_number') or ''}".strip()
+    return ""
+
+
 def numbered(name: str) -> bool:
     """A name made of a part number ("washer_91201a033", "mcm_6659k712_bushing"): no name to show a person."""
     low = (name or "").lower()  # McMaster's 91201A033, 6659K712; a long catalog number
@@ -221,9 +417,15 @@ def words_of(name: str, source: str, uses: dict[str, dict[str, str]],
             title, use = head, use or rest
         else:
             title = humanize(source or name)
+    source_line = made_by(prov)
     if not use and prov.get("kind") == "bought" and prov.get("part_number"):
         use = f"{_vendor_name(prov.get('vendor') or '')} {prov['part_number']}".strip()
-    return {"title": title, "use": use}
+    if use == source_line:
+        source_line = ""  # said already
+    plain, sizes = title, details_of(prov)
+    if sizes and "".join(sizes.split()).lower().replace("×", "x") not in "".join(title.split()).lower().replace("×", "x"):
+        title = f"{title} · {sizes}"
+    return {"title": title, "use": use, "by": source_line, "name": plain}
 
 
 def target_words(title: str, ref: dict[str, Any] | None) -> str:
@@ -236,10 +438,13 @@ def target_words(title: str, ref: dict[str, Any] | None) -> str:
     return f"{title}: {entity}" if title and entity else title
 
 
-def join_words(to: str, replaces: str = "") -> tuple[str, str]:
-    """The bubble's last line while a part joins, and once it is in: where it goes, or what it takes the place of."""
+def join_words(to: str, replaces: str = "", moves: bool = False) -> tuple[str, str]:
+    """The bubble's last line while a part joins, and once it is in: where it goes, or what it takes the place of;
+    ``moves``: a part already in the assembly that the agent re-arranged."""
     if replaces:
         return f"→ in place of {replaces}", f"✓ Replaced {replaces}"
+    if moves:
+        return (f"→ moves onto {to}", f"✓ Moved onto {to}") if to else ("→ moves to its new place", "✓ Moved")
     return (f"→ onto {to}", f"✓ Joined to {to}") if to else ("→ into place", "✓ In place")
 
 
@@ -395,10 +600,12 @@ class GuideOverlay:
         title_size, use_size, to_size = max(12, round(14 * scale)), max(11, round(12.5 * scale)), max(11, round(12 * scale))
         pad, chip = 11 * scale, 10 * scale
         uses = wrap_caption(b.get("use") or "", use_size, BUBBLE_PX * scale)[:3] if b.get("use") else ()
+        by = b.get("by") or ""  # who makes or sells it
         to = b.get("to") or ""
         w = max([_width(b["title"], title_size) + 2 * chip + 8 * scale] + [_width(u, use_size) for u in uses]
-                + [_width(to, to_size)] + [150 * scale]) + 2 * pad
-        h = 2 * pad + max(title_size, 2 * chip) + len(uses) * (use_size + 5 * scale) + (to_size + 9 * scale if to else 0)
+                + [_width(by, use_size), _width(to, to_size)] + [150 * scale]) + 2 * pad
+        h = (2 * pad + max(title_size, 2 * chip) + len(uses) * (use_size + 5 * scale)
+             + (use_size + 5 * scale if by else 0) + (to_size + 9 * scale if to else 0))
         away = None
         pc = ((part[0] + part[2]) / 2, (part[1] + part[3]) / 2)
         for xyz in b.get("avoid") or ():  # the first that is not where the part is
@@ -413,14 +620,14 @@ class GuideOverlay:
                                             margin=10 * scale, away=away, top=top)
         if self.side is None:
             self.side = side  # kept as the turn's side; a frame where it does not fit uses another, then back
-        return {"x": x, "y": y, "w": w, "h": h, "anchor": anchor, "side": side, "uses": uses, "to": to,
+        return {"x": x, "y": y, "w": w, "h": h, "anchor": anchor, "side": side, "uses": uses, "by": by, "to": to,
                 "sizes": (title_size, use_size, to_size), "pad": pad, "chip": chip}
 
     def update(self, camera, width: int, height: int, scale: float, hide_bubble: bool = False) -> None:
         box = None if hide_bubble else self.layout(camera, width, height, scale)
         key = (box and (round(box["x"]), round(box["y"]), round(box["w"]), round(box["h"]),
                         round(box["anchor"][0]), round(box["anchor"][1]), self.bubble.get("title"),
-                        self.bubble.get("use"), box["to"], self.bubble.get("step"), self.bubble.get("done")),
+                        self.bubble.get("use"), box["by"], box["to"], self.bubble.get("step"), self.bubble.get("done")),
                tuple(self.ticker), width, height, scale)
         if key == self._drawn:
             return
@@ -439,7 +646,7 @@ class GuideOverlay:
         )
         from PySide6.QtCore import QPointF, QRectF
 
-        from .diff_callouts import FONT, _box, _circle, _fill, _ink, _polygon, _width
+        from .diff_callouts import FONT, _box, _circle, _fill, _ink, _width
         from .theme import CURRENT
 
         structure = self._structure()
@@ -460,20 +667,8 @@ class GuideOverlay:
             ticks.append((QRectF(12 * scale, y, _width(line, tick_size) + 30 * scale, line_h), line))
         rect = QRectF(box["x"], box["y"], box["w"], box["h"]) if box else None
         accent = CURRENT.ok if box and self.bubble.get("done") else CURRENT.accent
-        if rect is not None:  # the leader first: the card sits over its end
-            ax, ay = box["anchor"]
-            end = QPointF(min(max(ax, rect.left()), rect.right()), min(max(ay, rect.top()), rect.bottom()))
-            tip = QPointF(ax, ay)
-            dx, dy = tip.x() - end.x(), tip.y() - end.y()
-            length = math.hypot(dx, dy)
-            lead = _fill(structure, accent)
-            if length > 1:
-                nx, ny = -dy / length * 0.9 * scale, dx / length * 0.9 * scale
-                _polygon(lead, [QPointF(end.x() + nx, end.y() + ny), QPointF(tip.x() + nx, tip.y() + ny),
-                                QPointF(tip.x() - nx, tip.y() - ny), QPointF(end.x() - nx, end.y() - ny)])
-            _circle(lead, tip, 4.5 * scale, steps=20)
-            ring = _fill(structure, CURRENT.surface)
-            _circle(ring, tip, 2 * scale, steps=16)
+        # no leader to the part (asked for by Faraz on 2026-12-10: "the arrow ... overlaps with the part - lose the
+        # arrow"): the card sits beside the part, clear of it (``bubble_place``)
         border = _fill(structure, accent if rect is not None else CURRENT.border)
         if rect is not None:
             _box(border, rect, 7 * scale)
@@ -498,6 +693,9 @@ class GuideOverlay:
             y = row + max(title_size, 2 * chip) / 2 + 5 * scale
             for line in box["uses"]:
                 text(line, rect.left() + pad, y + use_size / 2, use_size, CURRENT.mute)
+                y += use_size + 5 * scale
+            if box["by"]:
+                text(box["by"], rect.left() + pad, y + use_size / 2, use_size, CURRENT.text)
                 y += use_size + 5 * scale
             if box["to"]:
                 text(box["to"], rect.left() + pad, y + 4 * scale + to_size / 2, to_size, accent, True)
@@ -583,7 +781,8 @@ class LiveChanges:
         self.landed: set[str] = set()  # what a joint placed in the last build shown (its turn joins it)
         self.ticker: list[tuple[float, str, str]] = []  # (when, task, line)
         self._live = False
-        self._shown: dict[str, Any] = {}  # what the build before this one showed: name -> (shape, placement, source, kind)
+        self._shown: dict[str, Any] = {}  # what the build before this one showed: name -> (shape, placement key, source, kind,
+        # placement)
         self._last: dict[str, Any] = {}  # what the last whole build showed, kept by ``land`` (a partial build's display
         # shows a slow build's parts early: they are still new to the guide)
         self._event: dict[str, Any] = {}
@@ -621,6 +820,8 @@ class LiveChanges:
 
     def _names(self) -> list[str]:
         out = [q["name"] for q in self.queue]
+        for q in [*self.queue, *([self.step] if self.step is not None else [])]:
+            out.extend(q.get("followers") or ())  # the parts that move with a re-arranged one
         if self.step is not None:
             out.append(self.step["name"])
         if self.hover is not None:
@@ -658,6 +859,7 @@ class LiveChanges:
         unheld = incoming_names(asm, event.get("items") or [], project.get("assembly"),
                                 [i["name"] for i in project.get("items") or []], prev)
         self.unheld[task] = unheld
+        before_asm = self._event.get("assembly") if same else None  # the last whole build shown, this task's
         self._event = event
         self.landed = set()
         seen = self.seen.setdefault(task, [])
@@ -704,12 +906,32 @@ class LiveChanges:
             source = sources.get(n, n)
             if n not in seen and source not in seen:
                 seen.append(n)
-        drawn: dict[str, Any] = {q["name"]: None for q in self.queue
-                                 if not (self.step is not None and q["name"] == self.step["name"])}
+        # parts the agent re-arranged (a joint, a constraint, a position placed them somewhere new): each joins in its
+        # turn from where it was, the parts that hang on it moving with it
+        busy = set(self._names()) | set(unheld) | {i["name"] for i in asm.get("instances") or [] if is_new(i, before)}
+        for n, riders in rearranged(before_asm, asm, busy).items():
+            was = self._shown.get(n)
+            if was is None or n not in names:
+                continue
+            riders = [r for r in riders if r in self._shown and r in names and r not in busy]
+            self.queue.append({"kind": "join", "name": n, "task": task, "replaces": None, "moves": True,
+                               "from": was[4], "followers": riders,
+                               "followers_from": {r: self._shown[r][4] for r in riders}})
+            busy |= {n, *riders}
+            self.landed.add(n)
+            if n not in seen and sources.get(n, n) not in seen:
+                seen.append(n)
+        drawn: dict[str, Any] = {}
+        for q in self.queue:
+            if self.step is not None and q["name"] == self.step["name"]:
+                continue
+            drawn[q["name"]] = q.get("from")  # a new part: not shown until its turn; a re-arranged one: where it was
+            drawn.update(q.get("followers_from") or {})
         if self.hover is not None:
             drawn[self.hover["name"]] = self.hover["now"]
         if self.step is not None and self.step.get("now") is not None:
             drawn[self.step["name"]] = self.step["now"]
+            drawn.update(self.step.get("followers_now") or {})
         core.set_drawn(drawn)
         self.refresh_ticker(redraw=False)
 
@@ -731,8 +953,8 @@ class LiveChanges:
         core = self.core
         if core is None:
             return set()
-        self._last = {n: (i.shape, _trsf_key(core.placed(n)), i.source, (i.provenance or {}).get("kind"))
-                      for n, i in core.items.items()}  # those waiting their turn too: the queue holds them
+        self._last = {n: (i.shape, _trsf_key(core.placed(n)), i.source, (i.provenance or {}).get("kind"),
+                          core.placed(n)) for n, i in core.items.items()}  # those waiting their turn too: the queue holds them
         if not self._live:
             return set()
         play = set(self._names())
@@ -808,15 +1030,21 @@ class LiveChanges:
 
     def _target(self, name: str) -> dict[str, Any]:
         """Where a placed part goes: the joint's other side (``ref``: its instance, kind and id), in words ("Base
-        plate: pivot axis"), and the joint's world frame (``origin``, ``axis``); empty without a joint."""
+        plate: pivot axis"), the joint's world frame (``origin``, ``axis``) and the way the agent said the part comes
+        in (``toward``: its ``comes_from``, by that joint, else by the part); only ``toward`` without a joint."""
         asm = self._event.get("assembly") or {}
-        side = flyin.joint_side(asm, flyin.placing_joint(asm, name))
+        c = self.w.controller
+        task = self.source[5:] if self.source and self.source.startswith("task:") else None
+        ways = c.tasks.ways(task) if c.tasks is not None and task else {}
+        joint = flyin.placing_joint(asm, name)
+        toward = ways.get(joint or "") or ways.get(name)
+        side = flyin.joint_side(asm, joint)
         if not side:
-            return {}
+            return {"toward": toward} if toward else {}
         ref = side["ref"]
         other = ref.get("instance")
-        return {"words": target_words(self._words(other)["title"] if other else "", ref), "ref": ref,
-                "origin": side["origin"], "axis": side["axis"]}
+        return {"words": target_words(self._words(other)["name"] if other else "", ref), "ref": ref,
+                "origin": side["origin"], "axis": side["axis"], "toward": toward}
 
     def _replaced_words(self, replaces: dict[str, Any] | None) -> str:
         """What a part took the place of, in words ("the Pivot washer mock"); empty when it replaced nothing."""
@@ -828,8 +1056,8 @@ class LiveChanges:
     def _bubble(self, name: str, to: str, done: bool, trsf, box: Box, avoid: Iterable[Any] = ()) -> dict[str, Any]:
         """The part's bubble; ``avoid``: world points it should not cover, the first not at the part counting."""
         words = self._words(name)
-        return {"step": self._number(name), "title": words["title"], "use": words["use"], "to": to, "done": done,
-                "corners": _corners(box, trsf), "avoid": [a for a in avoid if a is not None]}
+        return {"step": self._number(name), "title": words["title"], "use": words["use"], "by": words.get("by") or "",
+                "to": to, "done": done, "corners": _corners(box, trsf), "avoid": [a for a in avoid if a is not None]}
 
     def _camera(self, step: dict[str, Any], start, end, t: float):
         """The camera a fraction ``t`` of a glide, unless the user took the camera during this turn."""
@@ -908,7 +1136,15 @@ class LiveChanges:
         core, name = self.core, step["name"]
         sources = {i.name: i.source for i in self._event.get("scene") or []}
         final = core.placed(name)
-        start = None
+        start = step.get("from")  # a part the agent re-arranged flies from where it was
+        riders = [r for r in step.get("followers") or () if r in core.items]  # and what hangs on it, with it
+        from ..assembly import pose
+
+        def carried(now) -> dict[str, Any]:
+            """Where the parts that move with it are drawn while it is at ``now``."""
+            back = pose.mul(now, pose.inv(final))
+            return {r: pose.mul(back, core.placed(r)) for r in riders}
+
         h = self.hover
         if h is not None and h["name"] in (name, sources.get(name)):
             start = h["now"]  # it flies from where it hovered (a bought STEP hovers as its component)
@@ -918,9 +1154,12 @@ class LiveChanges:
                 core.release(h["name"])
         target = self._target(name)
         axis = target.get("axis")
-        to_words, done_words = join_words(target.get("words") or "", self._replaced_words(step.get("replaces")))
+        to_words, done_words = join_words(target.get("words") or "", self._replaced_words(step.get("replaces")),
+                                          bool(step.get("moves")))
         if not animate:
             core.release(name)
+            for r in riders:
+                core.release(r)
             own = core.box_of([name], at={name: final})
             self._fade(self._in_the_way(core.camera(), own, None, target.get("origin"), name), 1.0)
             core.pulse([name], redraw=False)
@@ -930,7 +1169,13 @@ class LiveChanges:
             return
         own = core.box_of([name], at={name: final})
         rest = core.box_of(skip=set(self._names()) | {name})
-        move = approach(own, axis, rest)
+        toward = target.get("toward")  # the agent's comes_from: it knows the part (a bolt from its head's side)
+        step["why"] = WHY_AGENT if toward is not None else WHY_AXIS
+        if toward is None and start is not None and not target.get("ref"):  # re-placed without a joint: from where
+            was = core.box_of([name], at={name: start})  # it was
+            toward = _unit(centre(was)[i] - centre(own)[i] for i in range(3)) if was is not None else None
+            step["why"] = WHY_MOVED if toward is not None else WHY_AXIS
+        move = approach(own, axis, rest, toward)
         off = _moved(final, move)
         size = size_of(own)
         # the camera flies in to where it goes: the joint's target (a face of the other part, its axis), the part
@@ -954,8 +1199,6 @@ class LiveChanges:
         else:
             core.reveal(name, start)
         core.show_target(target.get("ref"), target.get("origin"), axis, own, final)
-        from ..assembly import pose
-
         entered: set[str] = set()
         out: dict[str, Any] = {}
 
@@ -985,8 +1228,11 @@ class LiveChanges:
                 core.clear_pulse(redraw=False)
                 core.clear_see_through(redraw=False)
                 core.release(name)
+                for r in riders:
+                    core.release(r)
                 out["from"], out["to"] = core.camera(), core.camera_for(None)
             step["now"] = now
+            step["followers_now"] = carried(now) if riders and phase != "out" else {}
             if phase == "out":
                 core.set_bubble(None, redraw=False)
                 core.guide_frame(self._camera(step, out["from"], out["to"], t), {})
@@ -994,11 +1240,13 @@ class LiveChanges:
             done_ = phase == "landed"
             core.set_bubble(self._bubble(name, done_words if done_ else to_words, done_, now, step["box"], avoid),
                             redraw=False)
-            core.guide_frame(cam, {name: now})
+            core.guide_frame(cam, {name: now, **step["followers_now"]})
 
         def done() -> None:
             if "out" not in entered:
                 core.release(name)
+                for r in riders:
+                    core.release(r)
             core.clear_target(redraw=False)
             core.clear_see_through(redraw=False)
             core.clear_pulse(redraw=False)

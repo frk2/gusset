@@ -106,12 +106,17 @@ def thinnest(box: Box) -> tuple[float, float, float]:
     return tuple(1.0 if k == i else 0.0 for k in range(3))  # type: ignore[return-value]
 
 
-def approach(final: Box, axis: Iterable[float] | None, rest: Box | None) -> tuple[float, float, float]:
-    """Where a part hovers just before it joins: off its place along the joint's axis (a face's normal, a shaft's
-    axis), on the side away from the rest of the assembly; without an axis, straight out from the assembly.
-    Returns the move from its place (its direction: the side the joint's face is seen from)."""
+def approach(final: Box, axis: Iterable[float] | None, rest: Box | None,
+             toward: Iterable[float] | None = None) -> tuple[float, float, float]:
+    """Where a part hovers just before it joins: off its place toward ``toward`` when the way in is known (the
+    agent's ``comes_from``, or where a re-arranged part was); else along the joint's axis (a
+    face's normal, a shaft's axis), on the side away from the rest of the assembly; without an axis, straight out from
+    the assembly. Returns the move from its place (its direction: the side the joint's face is seen from)."""
     fc = centre(final)
     d = max(1.2 * size_of(final), 2 * GAP)
+    known = _unit(toward) if toward is not None else None
+    if known is not None:
+        return tuple(x * d for x in known)  # type: ignore[return-value]
     n = _unit(axis) if axis is not None else None
     rc = centre(rest) if rest is not None else None
     if n is None:
@@ -188,6 +193,34 @@ def joint_side(assembly: dict[str, Any] | None, joint: str | None) -> dict[str, 
     world = found.get("world") or {}
     return {"joint": joint, "instance": mover.get("instance"), "ref": ref, "origin": world.get("origin"),
             "axis": world.get("z")}
+
+
+# ------------------------------------------------------------------------------------------------------ the way in
+# The way a part comes in as it joins is the agent's to say (asked for by Faraz on 2026-12-10: "ask the agent to
+# understand the part and give you this direction instead of codifying it"): a joint tool's ``comes_from``, kept with
+# the task (``tasks.note_way``), never in a file. Without one, ``approach``'s own rule.
+NAMED_WAYS = {"+x": (1.0, 0.0, 0.0), "-x": (-1.0, 0.0, 0.0), "+y": (0.0, 1.0, 0.0), "-y": (0.0, -1.0, 0.0),
+              "+z": (0.0, 0.0, 1.0), "-z": (0.0, 0.0, -1.0), "above": (0.0, 0.0, 1.0), "below": (0.0, 0.0, -1.0)}
+
+
+def parse_way(value: Any) -> tuple[float, float, float] | None:
+    """A ``comes_from``: a world direction [x, y, z] (from the part's place toward where it comes from) or one of
+    ``NAMED_WAYS`` ("+x", "x", "-z", "above", "below"), as a unit vector; None for none. Raises ValueError for anything
+    else, with what it takes."""
+    if value is None or value == "" or value == []:
+        return None
+    if isinstance(value, str):
+        key = value.strip().lower()
+        key = key if key[:1] in "+-" or key in NAMED_WAYS else f"+{key}"
+        if key in NAMED_WAYS:
+            return NAMED_WAYS[key]
+    elif isinstance(value, (list, tuple)) and len(value) == 3 \
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in value):
+        way = _unit(value)
+        if way is not None:
+            return way
+    raise ValueError(f"comes_from must be a world direction [x, y, z] (not zero) or one of {', '.join(NAMED_WAYS)}; "
+                     f"got {value!r}")
 
 
 # ------------------------------------------------------------------------------------------------------ with a view

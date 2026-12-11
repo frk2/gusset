@@ -21,7 +21,8 @@ from ..scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key
 from ..service import ProjectService, ServiceError
 from ..taskdiff import TASK_ID
 from ..tasks import DISPATCH_TOOLS, PROJECT_TOOLS, TASK_TOOLS, TaskError, TaskManager, is_mutating
-from .incoming import USE_TOOLS, change_words, named_in
+from .flyin import parse_way
+from .incoming import USE_TOOLS, WAY_TOOLS, change_words, named_in, way_keys
 from .scene import items_from_results, prepare_scene
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
@@ -529,6 +530,8 @@ class AppController(QObject):
         # a new part's plain-English name and what it does: its bubble in the guided assembly (app/incoming.py)
         use = args.pop("use", None) if tool in USE_TOOLS else None
         title = args.pop("title", None) if tool in USE_TOOLS else None
+        # the way the part a joint places comes in, from the agent's understanding of it (app/flyin.py parse_way)
+        comes_from = args.pop("comes_from", None) if tool in WAY_TOOLS else None
         self.toolCalled.emit(tool)
         service = self.project_service
         if service is None:
@@ -569,9 +572,15 @@ class AppController(QObject):
                         "screw's free end so it spins true\"). The user watches each part join the assembly with them. "
                         "Call it again with both.")
                 try:
+                    way = parse_way(comes_from)
+                except ValueError as exc:
+                    raise ServiceError(str(exc)) from exc
+                try:
                     out = self._call_service(tool, args, service, agent=mine)
                 finally:
                     tasks.note_drawn(tid)
+                if tid and way is not None:
+                    tasks.note_way(tid, way_keys(tool, args, out), way)
                 if tid:
                     if use or title:
                         tasks.note_use(tid, named_in(args, out), str(use or ""), str(title or ""))

@@ -9,10 +9,12 @@ from gusset.app.incoming import (
     bubble_place,
     change_words,
     described,
+    details_of,
     hover_move,
     humanize,
     incoming_names,
     join_words,
+    made_by,
     named_in,
     numbered,
     phase_at,
@@ -100,8 +102,10 @@ def test_the_bubble_sits_beside_the_part_away_from_where_it_goes():
 def test_a_parts_words_and_its_name_in_words_without_them():
     uses = {"bearing_2": {"title": "Shaft end bearing", "use": "holds the shaft's free end"}}
     assert words_of("bearing_2", "bearing_6000", uses) == {"title": "Shaft end bearing",
-                                                          "use": "holds the shaft's free end"}
-    assert words_of("plate", "base_plate", {}) == {"title": "Base plate", "use": ""}
+                                                          "use": "holds the shaft's free end", "by": "",
+                                                          "name": "Shaft end bearing"}
+    assert words_of("plate", "base_plate", {}) == {"title": "Base plate", "use": "", "by": "",
+                                                    "name": "Base plate"}
     assert humanize("lead_screw-bearing") == "Lead screw bearing"
 
 
@@ -130,21 +134,59 @@ def test_a_replaced_instance_is_new_to_the_guide():
     assert incoming_names(asm, [], project, []) == ["pivot_washer"]
 
 
+def test_a_parts_sizes_join_its_name_and_its_maker_or_vendor_is_said():
+    """Asked for by Faraz on 2026-12-10: "numerical part details too (m6, length, bore, etc) as part of its name. And
+    the vendor or maker of the part"."""
+    bolt = {"kind": "bought", "vendor": "library", "library": {
+        "generator": "bd_warehouse.fastener.HexHeadScrew", "size": "M12-1.75",
+        "params": {"length": 30, "fastener_type": "iso4017"}, "order_as": {"vendor": "mcmaster"}}}
+    said = {"arm_bolt": {"title": "Arm bolt", "use": "closes the hole"}}
+    assert words_of("arm_bolt", "bolt_m12x30", said, bolt) == {
+        "title": "Arm bolt · M12 × 30", "use": "closes the hole", "by": "Catalog part · from McMaster-Carr",
+        "name": "Arm bolt"}
+    said = {"arm_bolt": {"title": "M12 x 30 arm bolt", "use": ""}}  # in its name already: not twice
+    assert words_of("arm_bolt", "bolt_m12x30", said, bolt)["title"] == "M12 x 30 arm bolt"
+    bearing = {"kind": "bought", "vendor": "library", "library": {
+        "generator": "bd_warehouse.bearing.SingleRowDeepGrooveBallBearing", "size": "M8-22-7",
+        "params": {"bearing_type": "SKT"}, "family": "bearing_deep_groove", "options": {"seal": "2RS"}}}
+    assert details_of(bearing) == "608-2RS, 8 × 22 × 7"  # bore × OD × width
+    assert made_by(bearing) == "Catalog part"
+    shaft = {"kind": "bought", "vendor": "library", "library": {
+        "generator": "gusset.catalog.generators.Shaft", "size": "12", "params": {"length": 400}, "family": "shaft_round"}}
+    assert details_of(shaft) == "12 mm × 400"
+    tube = {"kind": "made", "process": "tube", "material": "6063-T52", "profile": "round", "size": 25.4, "wall": 3.175,
+            "maker": "oshcut", "maker_name": "OSH Cut"}
+    assert (details_of(tube), made_by(tube)) == ("Ø25.4 × 3.175 tube", "OSH Cut · 6063-T52")
+    assert details_of({"kind": "made", "process": "sheet_metal", "thickness": 1.6}) == "1.6 mm sheet"
+    assert details_of({"kind": "made", "process": "turned", "bar_diameter": 12}) == "Ø12 bar"
+    assert details_of({"kind": "made", "process": "machined", "stock": [85, 65, 10]}) == "85 × 65 × 10 block"
+    assert details_of({"kind": "made", "process": "printed"}) == ""
+    step = {"kind": "bought", "vendor": "own", "spec": {"bbox": [20.0, 20.0, 4.0], "thread": "M5 clearance"}}
+    assert (details_of(step), made_by(step)) == ("20 × 20 × 4", "Your own STEP")
+    screw = {"kind": "bought", "vendor": "mcmaster", "part_number": "91290A123",
+             "description": "Black-Oxide Alloy Steel Socket Head Screw, M6 x 1 mm Thread, 20 mm Long"}
+    assert (details_of(screw), made_by(screw)) == ("M6 × 20", "McMaster-Carr 91290A123")
+    assert made_by({"kind": "mock"}) == "Mock: source not decided" and details_of(None) == made_by(None) == ""
+
+
 def test_a_part_without_words_is_named_by_its_description_never_its_part_number():
     bought = {"kind": "bought", "vendor": "mcmaster", "part_number": "91201A033",
               "description": 'Steel Oversized Washer, for 1/2" Screw Size, 0.531" ID, 1.000" OD'}
     # a mock locked down to it keeps its instance's name; the description says what it is
     assert words_of("pivot_washer", "washer_91201a033", {}, bought) == {
-        "title": "Pivot washer", "use": 'Steel Oversized Washer, for 1/2" Screw Size, 0.531" ID, 1.000" OD'}
+        "title": "Pivot washer", "use": 'Steel Oversized Washer, for 1/2" Screw Size, 0.531" ID, 1.000" OD',
+        "by": "McMaster-Carr 91201A033", "name": "Pivot washer"}
     # nothing but part numbers: the description's first clause, the rest as its use
     assert words_of("mcm_91201a033", "mcm_91201a033", {}, bought) == {
-        "title": "Steel Oversized Washer", "use": 'for 1/2" Screw Size, 0.531" ID, 1.000" OD'}
+        "title": "Steel Oversized Washer", "use": 'for 1/2" Screw Size, 0.531" ID, 1.000" OD',
+        "by": "McMaster-Carr 91201A033", "name": "Steel Oversized Washer"}
     assert numbered("washer_91201a033") and numbered("mcm_6659k712_bushing") and numbered("91201A033")
     assert not any(numbered(n) for n in ("pivot_washer", "bearing_2", "shcs_m5x25", "bearing_6000", "stepper_nema_17x48"))
     # what the agent said wins; a bought part without a use says its vendor and part number
     said = {"washer_91201a033": {"title": "Pivot washer", "use": ""}}
     assert words_of("pivot_washer", "washer_91201a033", said, bought) == {
-        "title": "Pivot washer", "use": "McMaster-Carr 91201A033"}
+        "title": "Pivot washer", "use": "McMaster-Carr 91201A033", "by": "",
+        "name": "Pivot washer"}  # said once
     assert described("a " + "very " * 20 + "long clause, and more")[0].endswith("very")
     assert len(described("a " + "very " * 20 + "long clause")[0]) <= 60
     assert words_of("plate", "base_plate", {}, {"kind": "made", "description": ""})["title"] == "Base plate"

@@ -17,7 +17,7 @@ import pytest
 from PySide6.QtCore import QTimer
 
 from gusset.app.capture import capture_window
-from gusset.app.incoming import JOIN_PHASES, phase_at, total_ms
+from gusset.app.incoming import JOIN_PHASES, total_ms
 from gusset.service import ServiceError
 from tests.ui.helpers import open_window
 
@@ -41,8 +41,8 @@ def _on_screen(core, box) -> tuple[float, float, float, float]:
 
 def _clear_of_bubble(samples) -> None:
     """While the camera is in (the part waiting just off its place and sliding in), the part is never under its
-    bubble (not the zoom's last frame, which the first sample after it can show)."""
-    still = [s for k, s in enumerate(samples) if s[4] in ("hold", "join") and k and samples[k - 1][4] != "zoom"]
+    bubble."""
+    still = [s for s in samples if s[4] in ("hold", "join")]
     assert still, [s[4] for s in samples]
     for s in still:
         (_x0, _y0, x1, y1), (bx, by, _bw, _bh) = s[5], s[3]
@@ -288,9 +288,9 @@ def test_a_part_joins_seen_iso_to_its_face_through_what_is_in_its_way(qtbot, tmp
         seen: list = []  # (faded, the camera's direction, its scale, the turn's phase) at each sample
 
         def sample() -> None:
-            if w.live.step is not None and w.live.step["kind"] == "join" and w.live.anim is not None:
+            if w.live.step is not None and w.live.step["kind"] == "join" and w.live.step.get("phase"):
                 d = core.view.Camera().Direction()
-                phase = phase_at(w.live.anim.currentTime(), JOIN_PHASES)[0]
+                phase = w.live.step["phase"]  # the drawn frame's, not the clock's: a busy machine draws late
                 seen.append((dict(core.guide_faded), (-d.X(), -d.Y(), -d.Z()), core.view.Camera().Scale(), phase))
 
         film.timer.timeout.connect(sample)
@@ -306,9 +306,7 @@ def test_a_part_joins_seen_iso_to_its_face_through_what_is_in_its_way(qtbot, tmp
     # machine can catch at a smaller scale), the camera looked at the joint face isometrically: 54.7° from the pivot's
     # axis (the world's Y: the swing arm is turned in its assembly)
     iso = math.degrees(math.acos(1 / math.sqrt(3)))
-    # (a sample's phase is read when it is taken, its camera is the last frame's: the first after the zoom can be the
-    # zoom's last frame)
-    still = [s for k, s in enumerate(seen) if s[3] in ("hold", "join", "landed") and k and seen[k - 1][3] != "zoom"]
+    still = [s for s in seen if s[3] in ("hold", "join", "landed")]
     assert still, [s[3] for s in seen]
     close = min(still, key=lambda s: s[2])
     assert all(abs(math.degrees(math.acos(abs(s[1][1]))) - iso) < 1.0 for s in still), close
@@ -368,7 +366,7 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
             if step is not None and step["name"] == name and step["kind"] == "join" and name in core.drawn_at:
                 at = core.drawn_at[name].TranslationPart()
                 box = core.guide_overlay.box
-                phase = phase_at(w.live.anim.currentTime(), JOIN_PHASES)[0] if w.live.anim is not None else None
+                phase = step.get("phase")  # the drawn frame's, not the clock's: a busy machine draws late
                 seen.append((dict(step), (at.X(), at.Y(), at.Z()), dict(core.guide_overlay.bubble or {}),
                              box and tuple(round(box[k]) for k in ("x", "y", "w", "h")), phase,
                              _on_screen(core, core.box_of([name], at={name: core.drawn_at[name]}))))

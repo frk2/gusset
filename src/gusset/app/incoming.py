@@ -1167,6 +1167,7 @@ class LiveChanges:
 
         def frame(ms: float) -> None:
             phase, t = phase_at(ms, JOIN_PHASES)
+            step["phase"] = phase  # the phase of the frame on screen (a probe reads it)
             cam = None
             if phase == "zoom":
                 now = pose.between(start, off, smooth(t)) if start is not None else off

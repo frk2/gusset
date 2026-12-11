@@ -223,13 +223,30 @@ def mcp_config(project_root: Path, control_env: dict[str, str], agent: str | Non
     }
 
 
+def prompt_path(mcp_config_path: Path, dispatcher: bool = False) -> Path:
+    """The file an agent's system prompt goes in, beside its ``--mcp-config`` (``write_prompt`` writes it)."""
+    return mcp_config_path.with_name("dispatcher-prompt.md" if dispatcher else "agent-prompt.md")
+
+
+def write_prompt(mcp_config_path: Path, dispatcher: bool = False) -> Path:
+    """Write the agent's system prompt where ``turn_args`` points the CLI (``prompt_path``). It goes in a file, not on
+    the command line: Windows' CreateProcess takes at most 32,767 characters, and the task agents' prompt alone is
+    near that, so on Windows a task agent's CLI never started."""
+    path = prompt_path(mcp_config_path, dispatcher)
+    text = DISPATCHER_PROMPT if dispatcher else SYSTEM_PROMPT
+    if not path.is_file() or path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
 def turn_args(
     mcp_config_path: Path, session_id: str | None, model: str | None = None, effort: str | None = None,
     dispatcher: bool = False,
 ) -> list[str]:
     """Arguments for an agent's headless CLI process. Its messages go to stdin as stream-json lines
     (``user_message``), so the process can be started before the first one and can take several turns. The dispatcher
-    gets its own system prompt and no WebSearch (a task agent researches)."""
+    gets its own system prompt and no WebSearch (a task agent researches). The system prompt is read from the file
+    ``write_prompt`` writes beside the MCP config."""
     args = [
         "-p",
         "--input-format",
@@ -252,8 +269,8 @@ def turn_args(
         *([] if dispatcher else ["WebSearch"]),
         "--permission-mode",
         "dontAsk",
-        "--append-system-prompt",
-        DISPATCHER_PROMPT if dispatcher else SYSTEM_PROMPT,
+        "--append-system-prompt-file",
+        str(prompt_path(mcp_config_path, dispatcher)),
     ]
     if model:
         args += ["--model", model]

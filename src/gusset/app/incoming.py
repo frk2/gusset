@@ -1,5 +1,6 @@
 """The guided assembly: a task agent's parts join the assembly one at a time (asked for by Faraz on 2026-12-09;
-decided the same day, Scratchpad mockup "Guided assembly — mockup", answers A, A, A). It replaces #163's Incoming row.
+decided the same day, Scratchpad mockup "Guided assembly — mockup", answers A, A, A). It replaces the Incoming row
+of pull request 163.
 
 While the viewport previews an open task, each part its agent adds takes its turn, like an assembly guide. It hovers
 beside the assembly in a bubble with its plain-English name and what it does (a tool's ``title`` and ``use``, kept with
@@ -961,16 +962,22 @@ class LiveChanges:
 
         def frame(ms: float) -> None:
             phase, t = phase_at(ms, JOIN_PHASES)
+            if phase == "out" and "landed" not in entered:
+                phase = "landed"  # a slow frame skipped it: it lands, and says so, before the camera leaves
             cam = None
             if phase == "zoom":
                 now = pose.between(start, off, smooth(t)) if start is not None else off
                 cam = self._camera(step, cam0, cam_in, t)
-            elif phase == "hold":
-                now = _moved(off, (0, 0, bob(t * JOIN_PHASES[1][1], size)))
-            elif phase == "join":
-                now = pose.between(off, final, smooth(t))
             else:
-                now = final
+                if "zoomed" not in entered:  # the zoom's end, also when a slow frame passed it: the camera holds there
+                    entered.add("zoomed")
+                    cam = self._camera(step, cam0, cam_in, 1.0)
+                if phase == "hold":
+                    now = _moved(off, (0, 0, bob(t * JOIN_PHASES[1][1], size)))
+                elif phase == "join":
+                    now = pose.between(off, final, smooth(t))
+                else:
+                    now = final
             if phase == "zoom":
                 self._fade(fade, t)
             elif phase != "out" and "faded" not in entered:

@@ -26,8 +26,10 @@ def test_a_slow_part_builds_last_after_a_snapshot_of_the_rest(kernel, demo_proje
     snapshots: list[dict] = []
     out = kernel.build(demo_project, known_only=True, on_progress=snapshots.append)
 
-    assert len(snapshots) == 1
-    snap = snapshots[0]
+    # one snapshot before the slow knob; a slower machine (Windows on software OpenGL in a VM) may also send one
+    # after PROGRESS_SECONDS of quick builds, each waiting for the rest and the knob
+    assert 1 <= len(snapshots) <= 2 and all("knob" in s["waiting"] for s in snapshots)
+    snap = snapshots[-1]
     assert snap["waiting"] == ["knob"]
     # the set screw is held only by the knob: it waits with it, not at the origin
     assert [i["name"] for i in snap["items"]] == [n for n in DEMO_ITEMS if n not in ("knob", "set_screw_m3x4")]
@@ -77,8 +79,8 @@ def test_the_service_shows_the_snapshot_and_keeps_only_whole_builds(kernel, demo
     assert time.perf_counter() - t0 < 120
 
     partial = [e for e in events if e.get("partial")]
-    assert len(partial) == 1 and events[0] is partial[0]
-    assert partial[0]["partial"] == {"waiting": ["knob"], "total": len(DEMO_ITEMS)}
+    assert 1 <= len(partial) <= 2 and events[0] is partial[0]  # two on a slow machine (as above)
+    assert partial[-1]["partial"] == {"waiting": ["knob"], "total": len(DEMO_ITEMS)}
     assert partial[0]["changed"] == []
     assert seen_results[0] == set()  # the service's results wait for the whole build
     assert not events[-1].get("partial") and set(service.results) == set(DEMO_ITEMS)

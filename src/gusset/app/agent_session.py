@@ -14,7 +14,7 @@ from pathlib import Path
 import shiboken6
 from PySide6.QtCore import QEventLoop, QObject, QProcess, QProcessEnvironment, QRunnable, QThreadPool, QTimer, Signal
 
-from ..agent.cli import CliStatus, check_cli, cli_command, cli_env, mcp_config, turn_args, user_message
+from ..agent.cli import CliStatus, check_cli, cli_command, cli_env, mcp_config, turn_args, user_message, write_prompt
 from ..agent.stream import AgentEvent, parse_line
 
 
@@ -148,6 +148,7 @@ class AgentSession(QObject):
         config_path = cache / ("mcp.json" if self.agent == "dispatcher" else f"mcp-{self.agent}.json")
         config_path.write_text(json.dumps(mcp_config(self.project_root, self.control_env, self.agent), indent=1),
                                encoding="utf-8")
+        write_prompt(config_path, dispatcher=self.agent == "dispatcher")
         proc = QProcess(self)
         env = QProcessEnvironment()
         for k, v in cli_env().items():

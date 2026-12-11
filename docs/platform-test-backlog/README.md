@@ -28,6 +28,16 @@ What to try on Windows and macOS: the feature, the UI to click through, installe
 The first line is `# #<number> <title>`, with the number the file is named after; the text after it is free
 Markdown. Never edit this README or another pull request's file to add yours.
 
+## Mark an entry done on a platform
+
+After running an entry's checks on a platform, add a heading to its file, `## Windows: done` or `## macOS: done`, and
+under it what ran, where, and what it showed (and the pull request that fixed what failed). `--todo windows` or
+`--todo macos` then leaves the entry out:
+
+```bash
+python3 scripts/platform_backlog.py --todo macos   # what is left to check on macOS
+```
+
 ## When development mode ends
 
 Run each entry's checks on Windows and macOS, then delete the entry files (keep this README, or remove the folder

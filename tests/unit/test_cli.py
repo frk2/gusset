@@ -133,21 +133,28 @@ def test_setup_help_signed_out(monkeypatch):
     assert help_["state"] == "signed_out" and "claude auth login" in json.dumps(help_["steps"])
 
 
-def test_turn_command_fits_a_windows_command_line():
-    """The system prompt goes on the command line (--append-system-prompt). Windows' CreateProcess takes
-    at most 32,767 characters, quoting included; past that the CLI never starts and every agent turn
-    fails on Windows only. Long user and temp paths, a session and the longest model name as given."""
+def test_turn_command_fits_a_windows_command_line(tmp_path):
+    """Windows' CreateProcess takes at most 32,767 characters, quoting included; past that the CLI never starts and
+    every agent turn fails on Windows only. The task agents' system prompt alone neared that (32,075 characters on
+    2026-12-10), so it goes in a file beside the MCP config (--append-system-prompt-file), never on the command
+    line. Long user and temp paths, a session and the longest model name as given."""
     import subprocess
-    from pathlib import Path
 
-    from gusset.agent.cli import turn_args
+    from gusset.agent.cli import DISPATCHER_PROMPT, SYSTEM_PROMPT, turn_args, write_prompt
 
     exe = r"C:\Users\someone-with-a-long-name\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe"
     config = Path(r"C:\Users\someone-with-a-long-name\AppData\Local\Temp\gusset-abcdefgh\mcp-config-1234567890.json")
-    args = turn_args(config, "7f6a9f0e-1d2c-4b5a-9e8f-5667b2e3e179", "claude-sonnet-5-5", "xhigh")
-    length = len(subprocess.list2cmdline([exe, *args]))
-    assert length < 32767, (f"the claude command line is {length} characters; Windows allows 32,767. Shorten the "
-                            "system prompt (agent/prompt.py): put details in the MCP tools' descriptions or skills")
+    for dispatcher in (False, True):
+        args = turn_args(config, "7f6a9f0e-1d2c-4b5a-9e8f-5667b2e3e179", "claude-sonnet-5-5", "xhigh", dispatcher)
+        length = len(subprocess.list2cmdline([exe, *args]))
+        assert length < 4000, f"the claude command line is {length} characters; Windows allows 32,767"
+        assert "--append-system-prompt" not in args and SYSTEM_PROMPT not in args
+    for dispatcher, text in ((False, SYSTEM_PROMPT), (True, DISPATCHER_PROMPT)):
+        mcp = tmp_path / ("mcp.json" if dispatcher else "mcp-T-1.json")
+        path = write_prompt(mcp, dispatcher)
+        args = turn_args(mcp, None, dispatcher=dispatcher)
+        assert Path(args[args.index("--append-system-prompt-file") + 1]) == path and path.parent == tmp_path
+        assert path.read_text(encoding="utf-8") == text
 
 
 def test_agent_processes_read_stream_json_messages(tmp_path):

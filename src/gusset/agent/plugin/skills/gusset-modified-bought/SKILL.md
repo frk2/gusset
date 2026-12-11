@@ -5,7 +5,7 @@ description: How to make a modified bought part in Gusset - a catalog or vendor 
 
 # Modified bought parts
 
-A modified bought part is a bought component (a T-slot rail, a shaft, a McMaster bracket) that a maker then machines
+A modified bought part is a bought component (a T-slot rail, a shaft, a catalog bracket) that a maker then machines
 or turns to fit. It costs **a purchase plus a machining job**, and the bought part often has to be shipped to the
 maker first. So it is the **last resort**, and **only the user chooses it**.
 

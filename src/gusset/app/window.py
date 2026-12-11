@@ -90,7 +90,7 @@ QToolButton:hover { border-color: $border; background: $surface; }
 QToolButton:checked { border-color: $accent; color: $accent; background: $surface; }
 QDockWidget::title { background: $chrome; padding: 5px 8px; border-bottom: 1px solid $border;
                      font-size: 11px; color: $mute; text-transform: uppercase; }
-QTreeWidget#modelTree { background: $surface_alt; border: 0; selection-background-color: transparent; }
+QTreeWidget#modelTree { background: $surface_alt; border: 0; selection-background-color: transparent; outline: 0; }
 QTreeWidget#modelTree QLabel { background: transparent; }
 QWidget#processPanel { background: $surface; border-top: 1px solid $border; }
 QWidget#processPanel QLabel { background: $surface; }
@@ -4506,11 +4506,13 @@ class MainWindow(QMainWindow):
         leave.activated.connect(self._escape)
 
     def _escape(self) -> None:
-        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): close the Mate card (the chip and
-        the picks stay), else undo Mark up's last region (leave Mark up when there is none), else end a
+        """Esc in the viewport (a shortcut there, so it reaches no widget's key handler): cancel a Ctrl-drag (the
+        component goes back), else close the Mate card (the chip and the picks stay), else undo Mark up's last region (leave Mark up when there is none), else end a
         Show me, else end Line's chain, else end Point, Axis, Plane or Line, else clear the Dimension tool's picks, else go from one change of a
         diff back to all of them, else hide the scratchpad or leave the changes, else clear the selection."""
-        if self.mate_bar.isVisible():
+        if self.viewer.cancel_component_drag():
+            pass
+        elif self.mate_bar.isVisible():
             self.mate_bar.dismiss()
         elif self.markup_active():
             self.markup_escape()

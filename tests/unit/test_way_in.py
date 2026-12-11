@@ -124,3 +124,18 @@ def test_a_rearranged_parts_bubble_says_it_moves():
     assert join_words("Base plate", moves=True) == ("→ moves onto Base plate", "✓ Moved onto Base plate")
     assert join_words("", moves=True) == ("→ moves to its new place", "✓ Moved")
     assert join_words("Base plate") == ("→ onto Base plate", "✓ Joined to Base plate")
+
+
+def test_a_call_that_places_or_moves_a_part_needs_its_way_in():
+    from gusset.app.incoming import needs_way
+
+    for tool in ("add_joint", "edit_joint", "fasten"):
+        assert needs_way(tool, {})
+    assert needs_way("place", {"component": "bearing_6000", "target": "base_plate/face/12"})
+    assert not needs_way("place", {"component": "bearing_6000"})  # floats beside the assembly
+    assert needs_way("fix_position", {"component": "axle", "at": [0, 0, 0]})
+    assert not needs_way("fix_position", {"component": "axle", "release": True})  # lets it go: it floats
+    assert needs_way("add_constraint", {"kind": "parallel", "a": "axle/axis", "b": "ref:Top"})
+    assert needs_way("add_constraint", {"kind": "parallel", "a": {"component": "axle"}, "b": "ref:Top"})
+    assert not needs_way("add_constraint", {"kind": "parallel", "a": "ref:A", "b": "ref:Top"})  # no part
+    assert not needs_way("add_component", {"source": "knob"})  # not a placing call

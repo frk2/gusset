@@ -1807,8 +1807,10 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   the viewport previews an open task, its agent's parts join the assembly one at a time, like an assembly guide. A part
   the agent adds that nothing holds yet (no joint, fixed position, dimension or constraint), or a new part no instance
   uses, drops in beside the assembly (to the screen's right, 1.2 s, the camera taking both in) and hovers there, bobbing
-  gently for 15 s, in a **bubble**: a card beside the part, clear of it and with no leader (asked for by Faraz on
-  2026-12-10: the arrow overlapped the part), its step number, its plain-English name (the tool's `title`) with its
+  gently for 15 s, in a **bubble**: a card that stays still in the viewport's lower right, just above the busy gears,
+  whatever the part and camera do (asked for by Faraz on 2026-12-10: a bubble beside the part bounced around, and its
+  leader overlapped the part; there is no leader), the camera panned the least it takes so the part, hovering or on its
+  way in, is never under it; its step number, its plain-English name (the tool's `title`) with its
   sizes (asked for the same day: a catalog part's own label, "M12 × 30", "12 mm × 400", a bearing's bore × OD × width
   too; a vendor's M-thread and length; a STEP's box; a made part's stock, "1.6 mm sheet", "Ø25.4 × 3.175 tube"), what
   it does (its `use`), who makes or sells it (a maker and material, "OSH Cut · 6063-T52"; a vendor and part number; a
@@ -1822,12 +1824,15 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   (`add_joint`, `edit_joint`, `fasten`, `place`, `fix_position`, `add_constraint`) takes `comes_from`, a world direction
   from its place toward where it comes from ([x, y, z], or "+x", "-y", "above", "below"), which the `gusset:gusset-task`
   skill has the agent work out from the part as a fitter would (a screw from its head's side so its tip leads, a nut
-  from the screw's tip, a part on a face from outside it). It is kept with the task by the joint it makes (else the
-  part) in `tasks/T-n/ways.json`, never in a file; without one, the part comes along the joint's axis from the side
-  away from the assembly. **Re-arranging plays too** (asked for the same day: "any time the agent calls joint or
+  from the screw's tip, a part on a face from outside it). It is required in a task (decided by Faraz the same day):
+  such a call without it is refused and the agent calls again with it, a UI shortcut's call too (the agent adds it);
+  not a release, a `place` that floats the part beside the assembly, or a constraint between two references. It is
+  kept with the task by the joint it makes (else the part) in `tasks/T-n/ways.json`, never in a file. A turn with none
+  (a part a mock's lock-down moves) comes along the joint's axis from the side away from the assembly, or, without a
+  joint, from where it was. **Re-arranging plays too** (asked for the same day: "any time the agent calls joint or
   constrain, not just for new parts"): a part already in the assembly that a new or changed joint, a constraint or a
   position puts somewhere new (more than 0.1 mm or 0.1°) takes the same turn, flying from where it was ("→ moves onto
-  <part>", "✓ Moved onto <part>"; without a joint or a `comes_from`, from the side it was on), and the parts that hang
+  <part>", "✓ Moved onto <part>"), and the parts that hang
   on it and keep their place on it move with it. A joint's value alone (a hinge turned), a part that moved because one
   it joins changed shape, and the ground do not take a turn. While it joins (asked for by Faraz on
   2026-12-10; the zoom every fly-in shares, see "Fly-in") the camera looks at the face it joins isometrically: the face's normal (the side the part comes from) 54.7°

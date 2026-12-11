@@ -166,7 +166,7 @@ slides into place slowly, and the view zooms out before the next. So:
 - Add one part, then join it (`add_joint`, `fasten`, `place(target=...)`, a constraint, or a position the user
   allowed) before you add the next. Never leave several new parts loose at once.
 - Say which way each part goes in: every call that places or moves a part (`add_joint`, `edit_joint`, `fasten`,
-  `place`, `fix_position`, `add_constraint`) takes `comes_from`, a world direction [x, y, z] from its place toward
+  `place`, `fix_position`, `add_constraint`, also a shortcut's call) needs `comes_from` (refused without it), a world direction [x, y, z] from its place toward
   where it comes from (or "+x", "-y", "above", "below"). Work it out from the part and how it is fitted, as a fitter
   would: a screw or bolt from its head's side so its tip leads, never head first; a nut or washer from the screw's
   tip; a part on a face from outside that face; a shaft from the end it slides in from. Check the part's frames

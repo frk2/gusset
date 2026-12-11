@@ -24,6 +24,31 @@ from tests.ui.helpers import open_window
 pytestmark = pytest.mark.gl
 
 
+def _on_screen(core, box) -> tuple[float, float, float, float]:
+    """Where a box (lo, hi) is in the view now: x0, y0, x1, y1 in the view's pixels."""
+    from OCP.gp import gp_Pnt
+
+    cam, (width, height) = core.view.Camera(), core.window.Size()
+    lo, hi = box
+    pts = []
+    for x in (lo[0], hi[0]):
+        for y in (lo[1], hi[1]):
+            for z in (lo[2], hi[2]):
+                q = cam.Project(gp_Pnt(x, y, z))
+                pts.append(((q.X() + 1) * width / 2, (1 - q.Y()) * height / 2))
+    return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+
+
+def _clear_of_bubble(samples) -> None:
+    """While the camera is in (the part waiting just off its place and sliding in), the part is never under its
+    bubble (not the zoom's last frame, which the first sample after it can show)."""
+    still = [s for k, s in enumerate(samples) if s[4] in ("hold", "join") and k and samples[k - 1][4] != "zoom"]
+    assert still, [s[4] for s in samples]
+    for s in still:
+        (_x0, _y0, x1, y1), (bx, by, _bw, _bh) = s[5], s[3]
+        assert x1 <= bx or y1 <= by, (s[4], s[5], s[3])
+
+
 def _call(qtbot, w, tool: str, **args):
     """A task agent's tool call, from another thread as the control server makes it; waits for its result."""
     out: dict = {}
@@ -123,7 +148,7 @@ def test_parts_join_one_at_a_time_in_a_guided_assembly(qtbot, demo_project, evid
     with _Film(w, evidence_dir, "join") as film:
         t0 = time.monotonic()
         _call(qtbot, w, "add_joint", type="rigid", name="bearing_2_on_plate", a="base_plate/face/12",
-              b="bearing_2/frame/outer", offset=75, join="pressed")
+              b="bearing_2/frame/outer", offset=75, join="pressed", comes_from="above")
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "bearing_2", timeout=60000)
         # 3. a knob the agent adds meanwhile waits its turn, not shown
         _call(qtbot, w, "add_component", source="knob", name="knob_2", title="Spare knob",
@@ -270,7 +295,7 @@ def test_a_part_joins_seen_iso_to_its_face_through_what_is_in_its_way(qtbot, tmp
 
         film.timer.timeout.connect(sample)
         _call(qtbot, w, "add_joint", type="revolute", name="pivot_bushing_in_tube", a="swingarm/datum/pivot",
-              b="bushing/frame/bore", offset=-20)
+              b="bushing/frame/bore", offset=-20, comes_from="+y")  # in along the pivot (the world's Y)
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "bushing", timeout=60000)
         qtbot.waitUntil(_idle(w), timeout=60000)
     # the tube was in its way: it turned see-through while the bushing went in
@@ -281,7 +306,9 @@ def test_a_part_joins_seen_iso_to_its_face_through_what_is_in_its_way(qtbot, tmp
     # machine can catch at a smaller scale), the camera looked at the joint face isometrically: 54.7° from the pivot's
     # axis (the world's Y: the swing arm is turned in its assembly)
     iso = math.degrees(math.acos(1 / math.sqrt(3)))
-    still = [s for s in seen if s[3] in ("hold", "join", "landed")]
+    # (a sample's phase is read when it is taken, its camera is the last frame's: the first after the zoom can be the
+    # zoom's last frame)
+    still = [s for k, s in enumerate(seen) if s[3] in ("hold", "join", "landed") and k and seen[k - 1][3] != "zoom"]
     assert still, [s[3] for s in seen]
     close = min(still, key=lambda s: s[2])
     assert all(abs(math.degrees(math.acos(abs(s[1][1]))) - iso) < 1.0 for s in still), close
@@ -340,7 +367,11 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
             step = w.live.step
             if step is not None and step["name"] == name and step["kind"] == "join" and name in core.drawn_at:
                 at = core.drawn_at[name].TranslationPart()
-                seen.append((dict(step), (at.X(), at.Y(), at.Z()), dict(core.guide_overlay.bubble or {})))
+                box = core.guide_overlay.box
+                phase = phase_at(w.live.anim.currentTime(), JOIN_PHASES)[0] if w.live.anim is not None else None
+                seen.append((dict(step), (at.X(), at.Y(), at.Z()), dict(core.guide_overlay.bubble or {}),
+                             box and tuple(round(box[k]) for k in ("x", "y", "w", "h")), phase,
+                             _on_screen(core, core.box_of([name], at={name: core.drawn_at[name]}))))
 
         film.timer.timeout.connect(sample)
 
@@ -348,7 +379,11 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
     axle: list = []
     with _Film(w, evidence_dir, "moved") as film:
         sampler(film, "axle", axle)
-        _call(qtbot, w, "edit_joint", name="axle_spin", a="swingarm/datum/pivot")
+        with pytest.raises(ServiceError, match="`comes_from`"):  # a move without its way in is refused
+            _call(qtbot, w, "edit_joint", name="axle_spin", a="swingarm/datum/pivot")
+        assert "swingarm/datum/pivot" not in (tasks.sandbox_root("T-1") / "assembly.py").read_text(encoding="utf-8")
+        # a shaft slides in from the end of its tube: along the pivot (the world's Y)
+        _call(qtbot, w, "edit_joint", name="axle_spin", a="swingarm/datum/pivot", comes_from="+y")
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "axle", timeout=60000)
         assert _key(w.live.step["from"]) == was  # its turn starts where it was
         qtbot.waitUntil(_idle(w), timeout=60000)
@@ -361,6 +396,13 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
     assert min(math.dist(s[1], end_at) for s in axle) < 5
     assert any(s[2].get("to", "").startswith("→ moves onto Swingarm") for s in axle), axle[0][2]
     assert any(s[2].get("done") and s[2]["to"].startswith("✓ Moved onto") for s in axle)
+    _clear_of_bubble(axle)
+    # its bubble stayed still in the view's lower right, above the busy gears, while the axle flew across the view
+    boxes = {s[3] for s in axle if s[3]}
+    assert len(boxes) == 1, boxes
+    (bx, by, bw, bh), = boxes
+    vw, vh = core.window.Size()
+    assert abs(bx + bw - (vw - 14 * core.scale)) <= 1 and abs(by + bh - (vh - 78 * core.scale)) <= 1, (boxes, vw, vh)
     end = core.items["axle"].trsf()
     assert _key(end) != was and _key(core.ais["axle"].LocalTransformation()) == _key(end)
     assert not core.drawn_at
@@ -380,6 +422,9 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
         # the agent works out the bolt's way in: its head points along the axle datum, so from that side
         arm = next(i for i in w.assembly["instances"] if i["name"] == "swingarm")["placement"]
         heads = [arm[0], arm[4], arm[8]]  # the datum's +x (the swing arm's own x) in the world
+        with pytest.raises(ServiceError, match="`comes_from`"):  # a joint without its way in is refused
+            _call(qtbot, w, "add_joint", type="rigid", name="arm_bolt_in_hole", a="swingarm/datum/axle",
+                  b="arm_bolt/frame/axis", offset=-163.5)
         _call(qtbot, w, "add_joint", type="rigid", name="arm_bolt_in_hole", a="swingarm/datum/axle",
               b="arm_bolt/frame/axis", offset=-163.5, comes_from=heads)
         assert tasks.ways("T-1")["arm_bolt_in_hole"] == pytest.approx(heads)
@@ -393,7 +438,8 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
     assert held and held[0][0]["why"] == WHY_AGENT
     assert sum(heads[i] * head[i] for i in range(3)) > 0.99  # the agent's way: the bolt's head side
     # just off its place and sliding in, it is on its head's side and moves toward its tip: shank first
-    along = [sum((p[i] - final[i]) * head[i] for i in range(3)) for _st, p, _b in held]
+    along = [sum((p[i] - final[i]) * head[i] for i in range(3)) for _st, p, *_ in held]
+    _clear_of_bubble(bolt)
     assert max(along) > 20, along[::5]
     assert all(a > -0.5 for a in along), along  # never on its tip's side: never driven head first
     # Gusset's own rule (along the joint's axis, the side away from the rest) came from its tip's side: head first

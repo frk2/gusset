@@ -375,7 +375,8 @@ SHORTCUTS (the user's buttons)
 Gusset has no manual edits: the user's quick buttons that change parts or the assembly (Mate, Use variant B on a
 bridge card, Keep pose on a joint, Lock down to a bought component, Use <maker>) send you a short message with a
 <gusset-shortcut> block: {"shortcut": ..., "tool": ..., "args": {...}}, the exact change the user chose.
-Call that tool with those args (in your task), run the check that fits (check_assembly after a joint, a pose or a
+Call that tool with those args (in your task), adding `comes_from` when it places or moves a part (the way it comes
+in, worked out from the part: the user never gives it), run the check that fits (check_assembly after a joint, a pose or a
 lock down; dfm after a maker or material change), and propose_task with one note (and one, with a why, per part or
 component it adds or removes). Fix errors the call causes in the same task. If the call fails, say why in one line.
 Clicks on the cards send use_part_option or set_material (the skill says how to answer them).

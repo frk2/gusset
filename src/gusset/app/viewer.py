@@ -733,6 +733,51 @@ class ViewerCore:
         self.view.Camera().Copy(save)
         return out
 
+    def clear_of_bubble(self, camera, box):
+        """``camera`` panned, the least it takes, so ``box`` (lo, hi: the part a turn shows) is not under the guided
+        assembly's bubble in the view's lower right (app/incoming.py): left or up, whichever keeps it in the view;
+        the camera itself when it is clear already or no bubble shows."""
+        from OCP.gp import gp_Pnt, gp_Vec
+        from OCP.Graphic3d import Graphic3d_Camera
+
+        width, height = self.window.Size()
+        if width < 1 or height < 1 or box is None:
+            return camera
+        cam = Graphic3d_Camera()
+        cam.Copy(camera)
+        cam.SetAspect(width / height)
+        bubble = self.guide_overlay.layout(cam, width, height, self.scale)
+        if bubble is None:
+            return camera
+
+        def screen(p) -> tuple[float, float]:
+            q = cam.Project(gp_Pnt(*p))
+            return (q.X() + 1) * width / 2, (1 - q.Y()) * height / 2
+
+        lo, hi = box
+        pts = [screen((x, y, z)) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+        x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
+        x1, y1 = max(p[0] for p in pts), max(p[1] for p in pts)
+        gap = 16 * self.scale
+        left, up = x1 - bubble["x"] + gap, y1 - bubble["y"] + gap
+        if left <= 0 or up <= 0:
+            return camera  # clear of it already
+        fits = [(d, k) for d, k in ((left, "left"), (up, "up")) if (x0 if k == "left" else y0) - d >= gap]
+        d, way = min(fits or [(left, "left"), (up, "up")])
+        # the world per pixel, along the screen's right and up
+        c = cam.Center()
+        up_dir = cam.Up()
+        right = cam.Direction().Crossed(up_dir)
+        one = screen((c.X() + right.X(), c.Y() + right.Y(), c.Z() + right.Z()))[0] - screen((c.X(), c.Y(), c.Z()))[0]
+        if abs(one) < 1e-9:
+            return camera
+        along = right if way == "left" else up_dir
+        shift = gp_Vec(along.X(), along.Y(), along.Z()).Multiplied(d / abs(one) * (1 if way == "left" else -1))
+        out = Graphic3d_Camera()
+        out.Copy(camera)  # moved right (or down) by the distance: what it sees goes left (or up)
+        out.SetEyeAndCenter(out.Eye().Translated(shift), out.Center().Translated(shift))
+        return out
+
     def guide_frame(self, camera, trsfs: dict[str, Any]) -> None:
         """One frame of the guided assembly: the camera (None: as it is) and the moving bodies, one redraw."""
         if camera is not None:
@@ -748,19 +793,6 @@ class ViewerCore:
         self.guide_overlay.set_bubble(bubble)
         if redraw:
             self.redraw()
-
-    def pick_bubble_side(self, camera) -> None:
-        """Choose the bubble's side as it will be seen from ``camera`` (a turn's end), to keep through the turn."""
-        from OCP.Graphic3d import Graphic3d_Camera
-
-        width, height = self.window.Size()
-        if width < 1 or height < 1:
-            return
-        cam = Graphic3d_Camera()
-        cam.Copy(camera)
-        cam.SetAspect(width / height)
-        self.guide_overlay.side = None
-        self.guide_overlay.layout(cam, width, height, self.scale)
 
     def set_ticker(self, lines: list[str], redraw: bool = True) -> None:
         """The agent's last changes, newest last, in the viewport's top-left corner (app/incoming.py)."""

@@ -14,12 +14,12 @@ say (a joint tool's ``comes_from``, kept with the task: asked for by Faraz on 20
 the part and give you this direction instead of codifying it"); without one, along the joint's axis from the side away
 from the assembly. A part the agent re-arranges (a new or changed joint, a constraint or a position puts it somewhere
 new) takes the same turn from where it was, with what hangs on it (``rearranged``). The bubble names the part with its
-sizes and says who makes or sells it (``details_of``, ``made_by``), beside the part with no leader. A part the agent
+sizes and says who makes or sells it (``details_of``, ``made_by``), still in the view's lower right. A part the agent
 adds while another plays waits for its turn, not shown. Every rebuild pulses what it changed, and a line in the viewport's top-left corner
 says what the agent did.
 
 All of it is drawn only: nothing here changes a file. The pure parts (which parts wait, the timeline, the approach,
-where the bubble goes, the ticker's words) need no OCCT; ``GuideOverlay`` draws the bubble and the ticker.
+the bubble's words, the ticker's words) need no OCCT; ``GuideOverlay`` draws the bubble and the ticker.
 """
 
 from __future__ import annotations
@@ -54,6 +54,8 @@ BOB_FOR_MS = 15000  # it bobs this long, then rests
 TICKER_MS = 6000  # how long a ticker line stays
 TICKER_LINES = 3
 BUBBLE_PX = 200  # the bubble's text wraps at this width (logical pixels)
+BUBBLE_MIN_PX = 300  # the bubble is at least this wide, so it keeps its place and size through a turn
+BUBBLE_RIGHT_PX, BUBBLE_BOTTOM_PX = 14, 78  # its lower-right corner, in from the view's: clear of the busy gears
 
 
 # ------------------------------------------------------------------------------------------------ the agent's words
@@ -134,6 +136,22 @@ def change_words(tool: str, args: dict[str, Any], out: Any = None) -> str:
     target = next((str(a[k]) for k in ("part", "name", "component", "joint", "instance") if isinstance(a.get(k), str)),
                   "")
     return f"{tool.replace('_', ' ')} {target}".strip()
+
+
+def needs_way(tool: str, args: dict[str, Any]) -> bool:
+    """A call that places or moves a part, so its ``comes_from`` is required in a task (decided with Faraz on
+    2026-12-10): every joint, fasten and position, a place onto a target, a constraint on a part; not a release, a
+    place that floats the part beside the assembly, or a constraint between two of the assembly's references."""
+    if tool not in WAY_TOOLS:
+        return False
+    if tool == "place":
+        return args.get("target") not in (None, "", {})
+    if tool == "fix_position":
+        return not args.get("release")
+    if tool == "add_constraint":
+        return any(isinstance(v, dict) or (isinstance(v, str) and v and not v.startswith("ref:"))
+                   for v in (args.get("a"), args.get("b")))
+    return True
 
 
 def way_keys(tool: str, args: dict[str, Any], out: Any) -> list[str]:
@@ -499,61 +517,22 @@ def hover_move(rest: Box | None, part: Box, right: tuple[float, float, float]) -
     return (target[0] - pc[0], target[1] - pc[1], target[2] + lift - pc[2])
 
 
-def bubble_place(part: tuple[float, float, float, float], size: tuple[float, float], view: tuple[float, float],
-                 side: str | None = None, gap: float = 28.0, margin: float = 10.0,
-                 away: tuple[float, float] | None = None, top: float | None = None
-                 ) -> tuple[tuple[float, float], str, tuple[float, float]]:
-    """Where the bubble goes beside the part's box on screen (``part``: x0, y0, x1, y1). ``away``: a screen point it
-    should not cover (where the part goes, or the rest of the assembly): the side facing away from it comes first,
-    then the sides across, left and right before above and below; it keeps the side it had (``side``) while that
-    fits. ``top``: the least y it may start at (the ticker is above). Returns its top-left
-    corner, the side, and where its leader meets the part."""
-    x0, y0, x1, y1 = part
-    top = margin if top is None else max(top, margin)
-    w, h = size
-    width, height = view
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    spots = {"left": (x0 - gap - w, cy - h / 2), "right": (x1 + gap, cy - h / 2),
-             "above": (cx - w / 2, y0 - gap - h), "below": (cx - w / 2, y1 + gap)}
-
-    def fits(spot: tuple[float, float]) -> bool:
-        x, y = spot
-        return x >= margin and y >= top and x + w <= width - margin and y + h <= height - margin
-
-    ax, ay = (cx - away[0], cy - away[1]) if away is not None else (cx - width / 2, 0.0)
-    n = math.hypot(ax, ay)
-    ax, ay = (ax / n, ay / n) if n > 1e-6 else (0.0, 0.0)
-    facing = {"left": -ax, "right": ax, "above": -ay, "below": ay}  # 1: away from the point, -1: toward it
-    order = sorted(spots, key=lambda k: -(facing[k] + (0.05 if k in ("left", "right") else 0.0)))
-    if side in spots:  # kept through a turn while it fits: a bubble that jumps sides is hard to follow
-        order = [side] + [k for k in order if k != side]
-    chosen = next((k for k in order if fits(spots[k])), order[0])
-    x, y = spots[chosen]
-    x = min(max(x, margin), max(margin, width - w - margin))
-    y = min(max(y, top), max(top, height - h - margin))
-    inset = 0.18
-    anchor = {"left": (x0 + inset * (x1 - x0), cy), "right": (x1 - inset * (x1 - x0), cy),
-              "above": (cx, y0 + inset * (y1 - y0)), "below": (cx, y1 - inset * (y1 - y0))}[chosen]
-    return (x, y), chosen, anchor
-
-
 # ------------------------------------------------------------------------------------------------ drawing
 class GuideOverlay:
-    """The part's bubble (its step, title, use and where it goes, a leader to the part) and the ticker (the agent's
-    last changes in the top-left corner): one non-pickable 2D structure in OCCT's TopOSD layer, so screenshots and the
-    agent's renders of the live view show them too. ``update`` projects the part's box again for each frame."""
+    """The part's bubble (its step, title with sizes, use, maker and where it goes) at the view's lower right, still
+    while the part moves (decided with Faraz on 2026-12-10: a bubble that follows the part bounces around), and the
+    ticker (the agent's last changes in the top-left corner): one non-pickable 2D structure in OCCT's TopOSD layer, so
+    screenshots and the agent's renders of the live view show them too."""
 
     def __init__(self, manager):
         self.manager = manager
         self.structure = None
-        self.bubble: dict[str, Any] | None = None  # {"step", "title", "use", "to", "done", "corners", "avoid"}
+        self.bubble: dict[str, Any] | None = None  # {"step", "title", "use", "by", "to", "done", "corners"}
         self.ticker: list[str] = []  # newest last
-        self.side: str | None = None  # where the bubble sits beside the part: it keeps it while it fits
         self._drawn: Any = None
+        self.box: dict[str, Any] | None = None  # the bubble as last drawn (``layout``), None when it is not
 
     def set_bubble(self, bubble: dict[str, Any] | None) -> None:
-        if bubble is None or self.bubble is None or bubble.get("title") != self.bubble.get("title"):
-            self.side = None
         self.bubble = dict(bubble) if bubble is not None else None
 
     def set_ticker(self, lines: list[str]) -> None:
@@ -564,7 +543,7 @@ class GuideOverlay:
         return bool(self.bubble or self.ticker)
 
     def clear(self) -> None:
-        self.bubble, self.ticker, self.side = None, [], None
+        self.bubble, self.ticker, self.box = None, [], None
         self._drawn = None
         if self.structure is not None:
             self.structure.Clear()
@@ -587,47 +566,33 @@ class GuideOverlay:
         return self.structure
 
     def layout(self, camera, width: int, height: int, scale: float) -> dict[str, Any] | None:
-        """The bubble on screen: its box, lines, leader and sizes; None when it has no part to point at."""
+        """The bubble on screen: its box, lines and sizes, its lower-right corner fixed above the busy gears in the
+        view's; None when no part is drawn for it. ``camera`` is not needed any more: the bubble does not follow the
+        part."""
         from .diff_callouts import _width, wrap_caption
 
         b = self.bubble
         if not b or not b.get("corners"):
             return None
-        pts = []
-        for xyz in b["corners"]:
-            p = camera.Project(_pnt(xyz))
-            pts.append(((p.X() + 1) * width / 2, (1 - p.Y()) * height / 2))
-        part = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
         title_size, use_size, to_size = max(12, round(14 * scale)), max(11, round(12.5 * scale)), max(11, round(12 * scale))
         pad, chip = 11 * scale, 10 * scale
         uses = wrap_caption(b.get("use") or "", use_size, BUBBLE_PX * scale)[:3] if b.get("use") else ()
         by = b.get("by") or ""  # who makes or sells it
         to = b.get("to") or ""
         w = max([_width(b["title"], title_size) + 2 * chip + 8 * scale] + [_width(u, use_size) for u in uses]
-                + [_width(by, use_size), _width(to, to_size)] + [150 * scale]) + 2 * pad
+                + [_width(by, use_size), _width(to, to_size)] + [BUBBLE_MIN_PX * scale - 2 * pad]) + 2 * pad
         h = (2 * pad + max(title_size, 2 * chip) + len(uses) * (use_size + 5 * scale)
              + (use_size + 5 * scale if by else 0) + (to_size + 9 * scale if to else 0))
-        away = None
-        pc = ((part[0] + part[2]) / 2, (part[1] + part[3]) / 2)
-        for xyz in b.get("avoid") or ():  # the first that is not where the part is
-            p = camera.Project(_pnt(xyz))
-            at = ((p.X() + 1) * width / 2, (1 - p.Y()) * height / 2)
-            if math.dist(at, pc) > 20 * scale:
-                away = at
-                break
-        lines = min(len(self.ticker), TICKER_LINES)  # the ticker's band in the top-left corner
-        top = 12 * scale + lines * (max(11, round(12.5 * scale)) + 14 * scale) + 6 * scale if lines else None
-        (x, y), side, anchor = bubble_place(part, (w, h), (width, height), self.side, gap=24 * scale,
-                                            margin=10 * scale, away=away, top=top)
-        if self.side is None:
-            self.side = side  # kept as the turn's side; a frame where it does not fit uses another, then back
-        return {"x": x, "y": y, "w": w, "h": h, "anchor": anchor, "side": side, "uses": uses, "by": by, "to": to,
+        w = min(w, max(width - 2 * BUBBLE_RIGHT_PX * scale, 0))
+        x = max(BUBBLE_RIGHT_PX * scale, width - BUBBLE_RIGHT_PX * scale - w)
+        y = max(BUBBLE_RIGHT_PX * scale, height - BUBBLE_BOTTOM_PX * scale - h)
+        return {"x": x, "y": y, "w": w, "h": h, "uses": uses, "by": by, "to": to,
                 "sizes": (title_size, use_size, to_size), "pad": pad, "chip": chip}
 
     def update(self, camera, width: int, height: int, scale: float, hide_bubble: bool = False) -> None:
         box = None if hide_bubble else self.layout(camera, width, height, scale)
-        key = (box and (round(box["x"]), round(box["y"]), round(box["w"]), round(box["h"]),
-                        round(box["anchor"][0]), round(box["anchor"][1]), self.bubble.get("title"),
+        self.box = box
+        key = (box and (round(box["x"]), round(box["y"]), round(box["w"]), round(box["h"]), self.bubble.get("title"),
                         self.bubble.get("use"), box["by"], box["to"], self.bubble.get("step"), self.bubble.get("done")),
                tuple(self.ticker), width, height, scale)
         if key == self._drawn:
@@ -669,7 +634,7 @@ class GuideOverlay:
         rect = QRectF(box["x"], box["y"], box["w"], box["h"]) if box else None
         accent = CURRENT.ok if box and self.bubble.get("done") else CURRENT.accent
         # no leader to the part (asked for by Faraz on 2026-12-10: "the arrow ... overlaps with the part - lose the
-        # arrow"): the card sits beside the part, clear of it (``bubble_place``)
+        # arrow"); the card stays in the view's lower right
         border = _fill(structure, accent if rect is not None else CURRENT.border)
         if rect is not None:
             _box(border, rect, 7 * scale)
@@ -994,7 +959,6 @@ class LiveChanges:
                 core.set_bubble(None)
             return
         self.step = step
-        core.guide_overlay.side = None  # each turn picks its bubble's side afresh, then keeps it
         step["took"] = self.w.viewer.took_camera
         step["box"] = core.local_box(step["name"])
         if step["box"] is None:
@@ -1054,11 +1018,11 @@ class LiveChanges:
         what = humanize(replaces.get("source") or "")
         return f"the {what} mock" if replaces.get("kind") == "mock" else what
 
-    def _bubble(self, name: str, to: str, done: bool, trsf, box: Box, avoid: Iterable[Any] = ()) -> dict[str, Any]:
-        """The part's bubble; ``avoid``: world points it should not cover, the first not at the part counting."""
+    def _bubble(self, name: str, to: str, done: bool, trsf, box: Box) -> dict[str, Any]:
+        """The part's bubble (``corners``: where the part is drawn, so it shows only while the part does)."""
         words = self._words(name)
         return {"step": self._number(name), "title": words["title"], "use": words["use"], "by": words.get("by") or "",
-                "to": to, "done": done, "corners": _corners(box, trsf), "avoid": [a for a in avoid if a is not None]}
+                "to": to, "done": done, "corners": _corners(box, trsf)}
 
     def _camera(self, step: dict[str, Any], start, end, t: float):
         """The camera a fraction ``t`` of a glide, unless the user took the camera during this turn."""
@@ -1100,20 +1064,16 @@ class LiveChanges:
         lift = 0.6 * (own[1][2] - own[0][2]) + GAP
         words_to = "Waits for its joint"
         self.hover = {"name": name, "trsf": hover, "now": hover, "size": size, "box": step["box"], "to": words_to,
-                      "since": time.monotonic(), "avoid": [centre(rest)] if rest is not None else []}
+                      "since": time.monotonic()}
         if not animate:
             core.reveal(name, hover)
-            core.set_bubble(self._bubble(name, words_to, False, hover, step["box"], self.hover["avoid"]), redraw=False)
+            core.set_bubble(self._bubble(name, words_to, False, hover, step["box"]), redraw=False)
             self._next() if self.queue else self._show_hover()
             return
-        self.hover["avoid"] = [centre(rest)] if rest is not None else []
         at = core.box_of([name], at={name: hover})
-        r = _unit(self._right()) or (1.0, 0.0, 0.0)
-        room = 0.35 * size_of(union(rest, at))  # beside the part, for its bubble
         cam0 = core.camera()
-        cam1 = core.camera_for(union(rest, at, shifted(at, tuple(room * x for x in r))), margin=0.12)
-        core.set_bubble(self._bubble(name, words_to, False, hover, step["box"], self.hover["avoid"]), redraw=False)
-        core.pick_bubble_side(cam1)  # where it hovers, as the turn ends
+        core.set_bubble(self._bubble(name, words_to, False, hover, step["box"]), redraw=False)
+        cam1 = core.clear_of_bubble(core.camera_for(union(rest, at), margin=0.12), at)  # the part not under it
         core.reveal(name, _moved(hover, (0, 0, lift)))
 
         def frame(ms: float) -> None:
@@ -1122,7 +1082,7 @@ class LiveChanges:
             k = ease_out(ms / ARRIVE_MS)
             now = _moved(hover, (0, 0, lift * (1 - k)))
             self.hover["now"] = now
-            core.set_bubble(self._bubble(name, words_to, False, now, step["box"], self.hover["avoid"]), redraw=False)
+            core.set_bubble(self._bubble(name, words_to, False, now, step["box"]), redraw=False)
             core.guide_frame(self._camera(step, cam0, cam1, ms / ARRIVE_MS), {name: now})
 
         def done() -> None:
@@ -1191,10 +1151,9 @@ class LiveChanges:
             points.append(tuple(float(x) for x in target["origin"]))
         fly = flyin.plan(core, own, move, around=[shifted(own, move), mark], skip=set(self._names()) | {name},
                          points=points, face="joint")
-        cam_in, fade = fly.camera, fly.in_the_way
-        avoid = [centre(own), centre(rest) if rest is not None else None]  # where it goes, else the assembly
-        core.set_bubble(self._bubble(name, to_words, False, off, step["box"], avoid), redraw=False)
-        core.pick_bubble_side(cam_in)  # just off its place, zoomed in
+        core.set_bubble(self._bubble(name, to_words, False, off, step["box"]), redraw=False)
+        # the bubble stays in the view's lower right: the part's way in is not under it
+        cam_in, fade = core.clear_of_bubble(fly.camera, union(own, shifted(own, move))), fly.in_the_way
         if start is None:
             core.reveal(name, off)
         else:
@@ -1239,7 +1198,7 @@ class LiveChanges:
                 core.guide_frame(self._camera(step, out["from"], out["to"], t), {})
                 return
             done_ = phase == "landed"
-            core.set_bubble(self._bubble(name, done_words if done_ else to_words, done_, now, step["box"], avoid),
+            core.set_bubble(self._bubble(name, done_words if done_ else to_words, done_, now, step["box"]),
                             redraw=False)
             core.guide_frame(cam, {name: now, **step["followers_now"]})
 
@@ -1300,7 +1259,7 @@ class LiveChanges:
         h, core = self.hover, self.core
         if h is None or core is None:
             return
-        core.set_bubble(self._bubble(h["name"], h["to"], False, h["now"], h["box"], h.get("avoid") or ()), redraw=False)
+        core.set_bubble(self._bubble(h["name"], h["to"], False, h["now"], h["box"]), redraw=False)
         core.redraw()
         from . import motion
 
@@ -1317,7 +1276,7 @@ class LiveChanges:
         if ms > BOB_FOR_MS:
             self._bob_timer.stop()
         h["now"] = now
-        core.set_bubble(self._bubble(h["name"], h["to"], False, now, h["box"], h.get("avoid") or ()), redraw=False)
+        core.set_bubble(self._bubble(h["name"], h["to"], False, now, h["box"]), redraw=False)
         core.guide_frame(None, {h["name"]: now})
 
     def _drop_hover(self) -> None:

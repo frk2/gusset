@@ -6,7 +6,6 @@ import math
 from gusset.app.flyin import approach, iso_view, sight_points
 from gusset.app.incoming import (
     JOIN_PHASES,
-    bubble_place,
     change_words,
     described,
     details_of,
@@ -84,19 +83,6 @@ def test_a_new_part_hovers_beside_the_assembly_to_the_screens_right():
     assert lo[0] >= 50 + 15  # clear of the assembly, on its right
     assert math.isclose(lo[1] + 5, 0.0)  # level with its middle
     assert hover_move(None, part, (1.0, 0.0, 0.0))[0] == -205.0  # nothing else: at the origin
-
-
-def test_the_bubble_sits_beside_the_part_away_from_where_it_goes():
-    part, size, view = (500, 300, 600, 400), (200, 90), (1200, 800)
-    (x, y), side, anchor = bubble_place(part, size, view, away=(900, 350))  # the assembly on its right
-    assert side == "left" and x + 200 < 500 and anchor[0] > 500  # away from it; its leader reaches into the part
-    assert bubble_place(part, size, view, away=(550, 700))[1] == "above"  # it goes down: the bubble above
-    assert bubble_place(part, size, view, away=(550, 700), side="left")[1] == "left"  # a side across is kept
-    (x, y), side, _ = bubble_place((20, 300, 120, 400), size, view, away=(900, 350))
-    assert side == "right" and x > 120  # no room on the left
-    (x, y), side, _ = bubble_place((0, 0, 1200, 800), size, view)  # fills the view: kept inside it
-    assert 0 <= x <= 1000 and 0 <= y <= 710
-    assert bubble_place((500, 20, 600, 120), size, view, top=100)[0][1] >= 100  # below the ticker
 
 
 def test_a_parts_words_and_its_name_in_words_without_them():

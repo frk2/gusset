@@ -22,7 +22,7 @@ from ..service import ProjectService, ServiceError
 from ..taskdiff import TASK_ID
 from ..tasks import DISPATCH_TOOLS, PROJECT_TOOLS, TASK_TOOLS, TaskError, TaskManager, is_mutating
 from .flyin import parse_way
-from .incoming import USE_TOOLS, WAY_TOOLS, change_words, named_in, way_keys
+from .incoming import USE_TOOLS, WAY_TOOLS, change_words, named_in, needs_way, way_keys
 from .scene import items_from_results, prepare_scene
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
@@ -571,6 +571,13 @@ class AppController(QObject):
                         "name (\"Lead screw end bearing\"), and `use`, what it does in this design (\"holds the lead "
                         "screw's free end so it spins true\"). The user watches each part join the assembly with them. "
                         "Call it again with both.")
+                if comes_from is None and needs_way(tool, args):  # decided with Faraz on 2026-12-10
+                    raise ServiceError(
+                        f"{tool} needs `comes_from`: the way the part it places or moves comes in as the user watches "
+                        "it join, a world direction [x, y, z] from its place toward where it comes from, or \"+x\", "
+                        "\"-y\", \"above\", \"below\". Work it out from what the part is and how it is fitted (a "
+                        "screw or bolt from its head's side, tip first; a nut from the screw's tip; a part on a face "
+                        "from outside the face; a shaft from the end it slides in from). Call it again with it.")
                 try:
                     way = parse_way(comes_from)
                 except ValueError as exc:

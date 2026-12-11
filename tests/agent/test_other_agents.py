@@ -94,5 +94,5 @@ def test_the_saved_agent_is_the_main_agent_at_start(qtbot, demo_project, fake_cl
     qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=30000)
     assert w.agent.status.text().endswith("Codex · ChatGPT plan")
     assert w.agent.turn_options() == ("gpt-fake-mini", "") and w.session.model == "gpt-fake-mini"
-    assert w.agent.model_button.text() == "Codex · GPT-Fake-Mini ▾"
+    assert w.agent.model_button.text() == "GPT-Fake-Mini ▾" and w.agent.model_button.toolTip().startswith("Codex · ")
     assert "claude" not in w.cli_status  # Claude Code is checked only when the picker opens

@@ -335,7 +335,8 @@ def test_the_agent_picker_names_each_cli_and_its_state(qtbot, evidence_dir):
     combo.setCurrentIndex(1)
     assert picked == ["codex"] and panel.model_button.text() == "Codex · Default model ▾"
     panel.set_turn_options((ModelOption("gpt-fake-6", "GPT-Fake-6", ("low", "high")),), "gpt-fake-6", "high")
-    assert panel.model_button.text() == "Codex · GPT-Fake-6 · High ▾"
+    assert panel.model_button.text() == "GPT-Fake-6 · High ▾"  # short: the model's name says whose it is
+    assert panel.model_button.toolTip().startswith("Codex · GPT-Fake-6 · High")
     assert panel.model_choice.accessibleName() == "Codex model" and "Codex's settings" in panel.model_choice.toolTip()
     panel.grab().save(str(evidence_dir / "agent-picker.png"))
     panel.set_agent_state("antigravity", None)

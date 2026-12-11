@@ -788,9 +788,14 @@ class AgentPanel(QWidget):
             if self.effort_choice.currentData():
                 text += f" · {effort}"
             agent = self.agent_name()
-            if agent != DEFAULT_AGENT:  # Claude Code's button says only its model, as it always has
+            # Claude Code's button says only its model, as it always has; another CLI's names the CLI when its model is
+            # the default (a chosen model's own name says whose it is, and the button stays short)
+            if agent != DEFAULT_AGENT and not self.model_choice.currentData():
                 text = f"{AGENT_LABELS[agent]} · {text}"
             self.model_button.setText(text + " ▾")
+            self.model_button.setToolTip(f"{AGENT_LABELS[agent]} · {model if self.model_choice.currentData() else 'default model'}"
+                                         + (f" · {effort}" if self.effort_choice.currentData() else "")
+                                         + ": the agent, model and effort for the next turn")
         has_models = self.model_choice.count() > 1
         has_effort = self.effort_choice.count() > 1
         self.model_choice.setEnabled(has_models and not busy)

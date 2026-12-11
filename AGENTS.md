@@ -289,6 +289,9 @@ tests/              unit, geometry, dfm, makers (synthetic SendCutSend catalog, 
 - A cosmetic (a weld bead, a thread) is only drawn: built or found in the kernel (`assembly/welds.py`, its
   numbers in `data/welds.toml`; `threads.py`, its look in `data/appearance.toml`), never part of a part's B-rep,
   DFM, mass, BOM or STEP, never an error, never pickable, and hidden by the view bar's Cosmetics toggle.
+- A user's own project (a folder outside this repo) is never changed by an agent working on Gusset: a request that
+  names one is a hint of what to fix in Gusset. Check it only on a copy with scratch settings, and keep it out of
+  everything public (`.claude/skills/user-projects`).
 - Every change to a project's files goes through `ProjectService.history` (a transaction is one
   undoable step); never write project files directly from a tool.
 - In the app, an agent change is a task (`tasks.py`): the agent's tools work on the open task's sandbox,

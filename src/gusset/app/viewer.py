@@ -97,8 +97,6 @@ DIFF_MODES = ("overlay", "side", "before", "after")
 DIFF_CONTEXT = (0.20, 0.20, 0.20)  # a dark grey: what it is in front of shows through it
 CONTEXT_FINISH = {"color": DIFF_CONTEXT, "metallic": 0.0, "roughness": 0.9}  # the parts around a diff
 SHOW_ME_FADE = 0.86  # how see-through Show me leaves the parts it is not about  # the rest of the assembly around a part diff
-TREE_FOCUS_FADE = 0.6  # a double-click on a model tree row: the rest of the model a little see-through
-FOCUS_AROUND = 0.5  # one change of a diff shown alone: how see-through the parts around it are (never hidden)
 DIFF_GAP = 0.25  # side by side: the gap between before and after, as a share of the part's width
 GLYPH_COLORS = {
     "rigid": (0.42, 0.41, 0.38),
@@ -438,7 +436,9 @@ class ViewerCore:
         self.guide_overlay = GuideOverlay(self.viewer.StructureManager())
         self.pulses: list[tuple[str, AIS_Shape]] = []
         self.target_marks: list[AIS_Shape] = []  # where a joining part goes (app/incoming.py)
-        self.guide_faded: dict[str, float] = {}  # the bodies in a joining part's way, see-through (app/incoming.py)
+        self.guide_faded: dict[str, float] = {}  # the bodies in a fly-in's way, see-through (app/flyin.py)
+        self._diff_base: dict[str, float] = {}  # in a diff, how see-through it drew them before
+        self._diff_way: str | None = None  # in a diff, the change shown alone whose way they are in
         from .markup import MarkupOverlay
 
         self.markup = MarkupOverlay(self.viewer.StructureManager(), scale)  # Mark up's pen lines
@@ -451,6 +451,7 @@ class ViewerCore:
         self.diff_changes: list = []  # (shape, placement) of the added and removed material drawn (fit_change)
         self.diff_items: list[dict[str, Any]] = []  # the shown diff's changes (taskdiff.change_items), with bubbles
         self.diff_focus_box = None  # the change shown alone (``focus``): what fit_diff frames
+        self.diff_focus_about: list[str] = []  # and the instances and builds it is about
         self._diff_placed: list = []  # where each diff body's pins are
         self._diff_swapped: dict[str, tuple[Any, Any]] = {}  # instance -> the scene's own (item, presentation)
         self.diff_owner: dict[int, str] = {}  # id(a diff presentation) -> the instance or part it shows (Show me)
@@ -953,18 +954,52 @@ class ViewerCore:
                     break
         return found
 
+    def flat_face(self, names: list[str]):
+        """The world normal of the largest flat face of the named bodies as placed (app/flyin.py: the face a fly-in
+        onto them is iso to); None when they have none."""
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.BRepGProp import BRepGProp
+        from OCP.GeomAbs import GeomAbs_SurfaceType
+        from OCP.GProp import GProp_GProps
+        from OCP.TopExp import TopExp_Explorer
+        from OCP.TopoDS import TopoDS
+
+        best, normal = 0.0, None
+        for name in names:
+            item = self.items.get(name)
+            if item is None or item.flat:
+                continue
+            trsf = self.placed(name)
+            exp = TopExp_Explorer(item.shape, TopAbs_FACE)
+            while exp.More():
+                face = TopoDS.Face(exp.Current())
+                exp.Next()
+                surface = BRepAdaptor_Surface(face)
+                if surface.GetType() != GeomAbs_SurfaceType.GeomAbs_Plane:
+                    continue
+                props = GProp_GProps()
+                BRepGProp.SurfaceProperties_s(face, props)
+                if props.Mass() <= best:
+                    continue
+                d = surface.Plane().Axis().Direction().Transformed(trsf)
+                best, normal = props.Mass(), (d.X(), d.Y(), d.Z())
+        return normal
+
     def set_see_through(self, fade: dict[str, float], redraw: bool = True) -> None:
-        """The bodies in a joining part's way (``occluders``), each see-through by its amount (0-1) in the plain grey
-        a diff draws its context in (a metal's own finish stays as good as opaque); ``clear_see_through`` puts their
-        finish back. Not in a diff, which draws its own."""
-        if self.diff_spec is not None:
-            self.guide_faded = {}
-            return
+        """The bodies in a fly-in's way (app/flyin.py ``in_the_way``: a part joining, a model tree row's, a diff's
+        change shown alone), each see-through by its amount (0-1) in the plain grey a diff draws its context in (a
+        metal's own finish stays as good as opaque); ``clear_see_through`` puts their finish back. In a diff, never
+        less see-through than the diff draws them (its slider), and ``set_diff`` keeps them so while the same change
+        is shown alone."""
         for name, amount in fade.items():
             ais = self.ais.get(name)
             if ais is None or name not in self.items:
                 continue
-            base = float(look.finish(self.items[name].provenance).get("transparency") or 0.0)
+            if self.diff_spec is not None:
+                base = self._diff_base.setdefault(name, float(ais.Transparency()))
+                self._diff_way = self.diff_spec.get("focus")
+            else:
+                base = float(look.finish(self.items[name].provenance).get("transparency") or 0.0)
             self._see_through(ais, max(base, float(amount)))
         self.guide_faded = dict(fade)
         if redraw:
@@ -972,7 +1007,13 @@ class ViewerCore:
 
     def clear_see_through(self, redraw: bool = True) -> None:
         faded, self.guide_faded = self.guide_faded, {}
-        if self.diff_spec is None:  # a diff restyled the bodies itself: its end puts their finish back
+        if self.diff_spec is not None:  # in a diff: as the diff draws them
+            for name in faded:
+                ais, was = self.ais.get(name), self._diff_base.get(name)
+                if ais is not None and was is not None:
+                    self.context.SetTransparency(ais, was, False)
+            self._diff_base = {}
+        else:
             for name in faded:
                 ais, item = self.ais.get(name), self.items.get(name)
                 if ais is None or item is None:
@@ -1029,6 +1070,7 @@ class ViewerCore:
         self.diff_welds = []
         self.diff_box = None
         self.diff_focus_box = None
+        self.diff_focus_about: list[str] = []  # the change shown alone: the instances and builds it is about
         self.diff_items = []
         was = self.diff_spec
         self.diff_spec = spec
@@ -1036,6 +1078,7 @@ class ViewerCore:
             self._draw_cosmetics()  # replace live cosmetics with the comparison's own
         if spec is None:
             if was is not None:
+                self.guide_faded, self._diff_base, self.diff_focus_about = {}, {}, []  # the diff's look goes with it
                 for name, ais in self.ais.items():
                     if not self.context.IsDisplayed(ais):
                         self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, MODE_BODY, False)
@@ -1092,9 +1135,9 @@ class ViewerCore:
         material = {i for it in shown for i in it["bodies"]} if bubbles else None
         tints = {n: k for n, k in (self._diff_tints(shown, joined=focus is not None) if bubbles else {}).items()
                  if n not in off}
-        # one change shown alone: the parts around it a little see-through, so what they hide (a shaft in its
-        # bearing, a pocket inside a part) shows through them; the parts the change is about stay solid
-        around = FOCUS_AROUND if focus is not None else 0.0
+        # one change shown alone: the parts in its way turn see-through as every fly-in's do (app/flyin.py, the
+        # window's ``focus_change``: ``set_see_through``, kept below while the same change is shown alone)
+        around = 0.0
         for name, ais in self.ais.items():
             self.context.Deactivate(ais)
             item = self.items[name]
@@ -1158,10 +1201,18 @@ class ViewerCore:
                         self.diff_callouts.add(None, {"label": it["label"], "bubble": it["kind"]}, points)
             else:
                 self.diff_focus_box = self._item_box(focus)
+                # the instances it is about and the builds of its material: never in their own way
+                self.diff_focus_about = sorted(set(focus["subjects"]) | set(focus["instances"])
+                                               | {owners[i] for i in focus["bodies"] if i < len(owners) and owners[i]})
                 points = self._item_anchors(focus, limit=2)
                 if points and focus.get("text"):  # Show me on a change: its note on the model, as the list words it
                     self.diff_callouts.add(None, {"label": focus["label"] if focus["label"] != "?" else "",
                                                   "text": focus["text"]}, points)
+        faded, self._diff_base = self.guide_faded, {}
+        if focus is not None and faded and self._diff_way == focus["key"]:  # restyled (the slider): still in its way
+            self.set_see_through(faded, redraw=False)
+        else:
+            self.guide_faded, self._diff_way = {}, None
         self.apply_filters()
         if redraw:
             self.redraw()

@@ -2806,31 +2806,38 @@ class MainWindow(QMainWindow):
 
     # --------------------------------------------------------------- assembly
     def focus_row(self, kind: str, name: str) -> bool:
-        """A double-click on a row of the model tree: glide to what it is (a part, an instance, a joint's two
-        components, a datum, reference, dimension or constraint), the rest of the model a little see-through
-        (``TREE_FOCUS_FADE``) and the row's selection kept. The next click in the viewport or the tree, or Esc, puts
-        the parts' look back (``end_row_focus``); the camera stays."""
-        from .viewer import TREE_FOCUS_FADE
+        """A double-click on a row of the model tree: fly in to what it is (a part, an instance, a joint, a datum,
+        reference, dimension or constraint) as a part joining in the guided assembly does (app/flyin.py: as close,
+        iso to its face, what is in its way see-through), the row's selection kept. A joint, or a part a joint
+        places: iso to the face it joins, from the side its part comes in from; else its largest flat face (a
+        datum, dimension or constraint: of the parts it is on). The next click in the viewport or the tree, or Esc,
+        puts the parts' look back (``end_row_focus``); the camera stays."""
+        from . import flyin
 
-        frame = None
+        core = self.viewer.ensure_core()
+        subject, joint = None, None
         if kind == "joint":
             j = self._joint(name)
             names = [j[s]["instance"] for s in ("a", "b") if j and (j.get(s) or {}).get("instance")]
+            joint = name
         elif kind == "annotation":
             names = self._mark_parts(name)
-            core = self.viewer.ensure_core()
             frame = core.mark_box(name)
             if frame is not None:  # a point datum is a point: frame it with some of what it is on around it
                 around = core.focus_box(names)
                 least = 20.0 if around is None else max(20.0, 0.15 * around.SquareExtent() ** 0.5)
                 frame.Enlarge(max(0.0, least - frame.SquareExtent() ** 0.5) / 2.0)
+            subject = flyin.as_box(frame)
+            if subject is None:
+                return False
         else:
-            names = [name]
-        if not names and frame is None:
+            names = [i.name for i in core.items_for(name)]
+        plan = flyin.plan_on(core, self.assembly, names, subject=subject, joint=joint)
+        if plan is None:
             return False
         label = name.split(":", 1)[1] if kind == "annotation" else name
-        return self.show_me(label, names=names, key=ROW_FOCUS + name, fade=TREE_FOCUS_FADE, keep_selection=True,
-                            frame=frame)
+        return self.show_me(label, names=names, key=ROW_FOCUS + name, keep_selection=True, fly=plan,
+                            text=f"seen iso to its {plan.face}")
 
     def end_row_focus(self) -> bool:
         """End a model tree row's double-click focus (``focus_row``), if one is on: the parts' own look again."""
@@ -4676,6 +4683,15 @@ class MainWindow(QMainWindow):
         context = 1.0 if d["mode"] == "side" else d["context"]
         core.set_diff(dict(d["spec"], mode=d["mode"], context=context, bubbles=True, focus=key,
                            user_hidden=self._diff_user_hidden()), redraw=False)
+        # one change alone: a fly-in as every one (app/flyin.py), iso to the face of the joint that places what it
+        # is about, else to their largest flat face, the parts in its way see-through
+        from . import flyin
+
+        box = flyin.as_box(core.diff_focus_box) if key is not None else None
+        plan = flyin.plan_on(core, self.assembly, core.diff_focus_about, subject=box) if box is not None else None
+        if plan is not None:
+            self.viewer.fly_to(plan.camera, lambda k: flyin.fade(core, plan.in_the_way, k))
+            return
         core.fit_diff(redraw=False, margin=0.2)
         self.viewer._glide_from(start)
 
@@ -4945,27 +4961,42 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------- Show me
     def show_me(self, label: str, names=(), refs=(), notes=(), dimensions=(), point=None, size=None,
                 direction=None, key: str | None = None, text: str = "", color: str | None = None,
-                glide: bool = True, keep_selection: bool = False, fade: float | None = None, frame=None) -> bool:
+                glide: bool = True, keep_selection: bool = False, fade: float | None = None, frame=None,
+                fly=None) -> bool:
         """Show me (``app/showme.py``), the same from every pill: glide the camera to what it names, the other parts
         see-through (``fade``: how much; Show me's own by default), its faces and edges on top (``color``: a finding's
         severity, else the Show me blue), its notes and measured dimensions on the geometry. ``frame``: a box to
-        glide to instead of what it names. Esc, or the next Show me, puts the view back."""
+        glide to instead of what it names. ``fly`` (app/flyin.py's ``FlyIn``): fly in there instead, only what is in
+        its way see-through. Esc, or the next Show me, puts the view back."""
+        from . import flyin
         from .viewer import SHOW_ME_FADE
 
         core = self.viewer.ensure_core()
         if not keep_selection:  # (a selected joint's Show me keeps the joint selected, for the agent)
             self.viewer.clear_selection()  # the selection colour would hide what it points at
+        if (self.showing_me or {}).get("fly") is not None and not self.live.playing:
+            core.clear_see_through(redraw=False)  # the last fly-in's way
+        fade = 0.0 if fly is not None else fade  # a fly-in: only what is in its way, below
         result = core.show_me(list(names), list(refs), list(notes), list(dimensions), point, size, redraw=False,
                               color=color, fade=SHOW_ME_FADE if fade is None else fade)
         box = frame if frame is not None else result["box"]
-        if box is None:
+        if box is None and fly is None:
             core.clear_show_me()
             self.statusBar().showMessage(f"{label}: not in the model shown", 6000)
             return False
-        self.showing_me = {"key": key, "label": label, "redo": lambda: self.show_me(
+        self.showing_me = {"key": key, "label": label, "fly": fly, "redo": lambda: self.show_me(
             label, names, refs, notes, dimensions, point, size, None, key, text, color, glide=False,
-            keep_selection=keep_selection, fade=fade)}
-        if glide:
+            keep_selection=keep_selection, fade=fade, fly=fly)}
+
+        def way(k: float) -> None:
+            flyin.fade(core, fly.in_the_way, k)
+
+        if fly is not None and glide:
+            self.viewer.fly_to(fly.camera, way)
+        elif fly is not None:
+            way(1.0)
+            core.redraw()
+        elif glide:
             self.viewer.glide(lambda c: c.focus(box, direction, redraw=False))
         else:
             core.redraw()
@@ -4980,10 +5011,12 @@ class MainWindow(QMainWindow):
         """Esc on a Show me: the parts' own look again (a diff's numbered bubbles too); the camera stays."""
         if self.showing_me is None:
             return False
-        key = self.showing_me.get("key")
+        key, fly = self.showing_me.get("key"), self.showing_me.get("fly")
         self.showing_me = None
         core = self.viewer.core
         if core is not None:
+            if fly is not None and not self.live.playing:
+                core.clear_see_through(redraw=False)  # a fly-in's way: their finish again
             core.clear_show_me(redraw=self.diff is None)
             if self.diff is not None:
                 self._apply_diff()

@@ -25,6 +25,9 @@ import time
 from collections.abc import Iterable
 from typing import Any
 
+from . import flyin
+from .flyin import GAP, Box, _unit, approach, centre, shifted, size_of, union
+
 # the tools that add a part: they take its ``title`` and ``use`` (the controller keeps them with the task)
 # (and a bought component's STEP: it hovers beside the assembly until a joint or a mock's lock-down places it)
 USE_TOOLS = frozenset({"new_part", "add_component", "place", "new_mock", "import_part_step", "vendor_fetch_cad",
@@ -40,9 +43,6 @@ BOB_FOR_MS = 15000  # it bobs this long, then rests
 TICKER_MS = 6000  # how long a ticker line stays
 TICKER_LINES = 3
 BUBBLE_PX = 200  # the bubble's text wraps at this width (logical pixels)
-GAP = 15.0  # the least gap between a hovering part and the assembly (mm)
-SEE_THROUGH = 0.8  # how see-through the bodies in a joining part's way turn (asked for by Faraz on 2026-12-10)
-WORLD_UP = (0.0, 0.0, 1.0)
 
 
 # ------------------------------------------------------------------------------------------------ the agent's words
@@ -274,40 +274,6 @@ def bob(ms: float, size: float) -> float:
 
 
 # ------------------------------------------------------------------------------------------------ where it hovers
-Box = tuple[tuple[float, float, float], tuple[float, float, float]]
-
-
-def centre(box: Box) -> tuple[float, float, float]:
-    return tuple((a + b) / 2 for a, b in zip(box[0], box[1], strict=True))  # type: ignore[return-value]
-
-
-def size_of(box: Box) -> float:
-    return math.dist(box[0], box[1])
-
-
-def union(*boxes: Box | None) -> Box | None:
-    real = [b for b in boxes if b is not None]
-    if not real:
-        return None
-    return (tuple(min(b[0][i] for b in real) for i in range(3)),  # type: ignore[return-value]
-            tuple(max(b[1][i] for b in real) for i in range(3)))
-
-
-def shifted(box: Box, move: tuple[float, float, float]) -> Box:
-    return (tuple(a + m for a, m in zip(box[0], move, strict=True)),  # type: ignore[return-value]
-            tuple(a + m for a, m in zip(box[1], move, strict=True)))
-
-
-def grown(box: Box, by: float) -> Box:
-    return tuple(a - by for a in box[0]), tuple(a + by for a in box[1])  # type: ignore[return-value]
-
-
-def _unit(v: Iterable[float]) -> tuple[float, float, float] | None:
-    v = tuple(float(x) for x in v)
-    n = math.sqrt(sum(x * x for x in v))
-    return tuple(x / n for x in v) if n > 1e-9 else None  # type: ignore[return-value]
-
-
 def hover_move(rest: Box | None, part: Box, right: tuple[float, float, float]) -> tuple[float, float, float]:
     """Where a new part hovers while it waits for its joint: beside the assembly (``rest``), to the screen's right
     (``right``), a little above its middle. Returns the move of the part from where its box ``part`` is."""
@@ -325,73 +291,6 @@ def hover_move(rest: Box | None, part: Box, right: tuple[float, float, float]) -
     lift = 0.15 * (rest[1][2] - rest[0][2])
     target = tuple(rc[i] + r[i] * along for i in range(3))
     return (target[0] - pc[0], target[1] - pc[1], target[2] + lift - pc[2])
-
-
-def approach(final: Box, axis: Iterable[float] | None, rest: Box | None) -> tuple[float, float, float]:
-    """Where a part hovers just before it joins: off its place along the joint's axis (a face's normal, a shaft's
-    axis), on the side away from the rest of the assembly; without an axis, straight out from the assembly.
-    Returns the move from its place."""
-    fc = centre(final)
-    d = max(1.2 * size_of(final), 2 * GAP)
-    n = _unit(axis) if axis is not None else None
-    rc = centre(rest) if rest is not None else None
-    if n is None:
-        out = _unit(fc[i] - rc[i] for i in range(3)) if rc is not None else None
-        n = out or (0.0, 0.0, 1.0)
-        return tuple(x * d for x in n)  # type: ignore[return-value]
-    if rc is not None:
-        plus = math.dist([fc[i] + n[i] * d for i in range(3)], rc)
-        minus = math.dist([fc[i] - n[i] * d for i in range(3)], rc)
-        sign = 1.0 if plus >= minus - 1e-9 else -1.0
-    else:
-        sign = 1.0 if n[2] >= 0 else -1.0  # from above
-    return tuple(sign * x * d for x in n)  # type: ignore[return-value]
-
-
-def _dot(a: Iterable[float], b: Iterable[float]) -> float:
-    return sum(x * y for x, y in zip(a, b, strict=True))
-
-
-def _cross(a, b) -> tuple[float, float, float]:
-    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-
-
-def iso_view(normal: Iterable[float], eye_now: Iterable[float], up_now: Iterable[float] = WORLD_UP
-             ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    """The camera that looks at a joint face isometrically (asked for by Faraz on 2026-12-10, "always have the viewport
-    iso to the jointing face"): its eye direction (from the face toward the eye) at the iso angle, 54.7°, from the face's
-    ``normal`` (toward the side the part comes from), as a cube's face is in an isometric view, and its up. Around the
-    normal it turns to the side the camera is now (``eye_now``, from the target toward the eye) and, for a face that
-    is not level, keeps the world's up up (seen from above); a level face keeps the camera's heading."""
-    n = _unit(normal) or WORLD_UP
-
-    def flat(v: Iterable[float]) -> tuple[float, float, float] | None:
-        v = tuple(v)
-        k = _dot(v, n)
-        return _unit(v[i] - k * n[i] for i in range(3))
-
-    if abs(_dot(n, WORLD_UP)) < 0.9:  # a wall, a slope: up the face and across it toward the camera's side
-        z = flat(WORLD_UP)
-        t = _unit(_cross(n, z))
-        side = 1.0 if _dot(t, eye_now) >= 0 else -1.0
-        h = _unit(z[i] + side * t[i] for i in range(3))
-    else:  # a floor or a ceiling: from the camera's side, or the iso view's
-        h = flat(eye_now) or flat((1.0, -1.0, 0.0)) or flat((1.0, 0.0, 0.0))
-    eye = _unit(n[i] + math.sqrt(2) * h[i] for i in range(3))
-    up = WORLD_UP if abs(_dot(eye, WORLD_UP)) < 0.95 else (_unit(up_now) or (0.0, 1.0, 0.0))
-    return eye, up  # type: ignore[return-value]
-
-
-def sight_points(box: Box, steps: int = 3, inset: float = 0.1) -> list[tuple[float, float, float]]:
-    """Points through a part's box, a little in from its faces: the lines of sight to them find what is in its way."""
-    lo, hi = box
-    out = []
-    for i in range(steps):
-        for j in range(steps):
-            for k in range(steps):
-                f = [inset + (1 - 2 * inset) * (n / (steps - 1) if steps > 1 else 0.5) for n in (i, j, k)]
-                out.append(tuple(lo[a] + f[a] * (hi[a] - lo[a]) for a in range(3)))
-    return out  # type: ignore[return-value]
 
 
 def bubble_place(part: tuple[float, float, float, float], size: tuple[float, float], view: tuple[float, float],
@@ -911,16 +810,13 @@ class LiveChanges:
         """Where a placed part goes: the joint's other side (``ref``: its instance, kind and id), in words ("Base
         plate: pivot axis"), and the joint's world frame (``origin``, ``axis``); empty without a joint."""
         asm = self._event.get("assembly") or {}
-        inst = next((i for i in asm.get("instances") or [] if i["name"] == name), {})
-        joint = next((j for j in asm.get("joints") or [] if j.get("name") == inst.get("placed_by")), None)
-        if not joint:
+        side = flyin.joint_side(asm, flyin.placing_joint(asm, name))
+        if not side:
             return {}
-        a, b = joint.get("a") or {}, joint.get("b") or {}
-        ref = a if b.get("instance") == name else b
+        ref = side["ref"]
         other = ref.get("instance")
-        world = joint.get("world") or {}
         return {"words": target_words(self._words(other)["title"] if other else "", ref), "ref": ref,
-                "origin": world.get("origin"), "axis": world.get("z")}
+                "origin": side["origin"], "axis": side["axis"]}
 
     def _replaced_words(self, replaces: dict[str, Any] | None) -> str:
         """What a part took the place of, in words ("the Pivot washer mock"); empty when it replaced nothing."""
@@ -945,37 +841,17 @@ class LiveChanges:
         blend_cameras(start, end, smooth(t), cam)
         return cam
 
-    def _eye(self) -> tuple[float, float, float]:
-        """The direction from the view's target toward its eye."""
-        d = self.core.view.Camera().Direction()
-        return (-d.X(), -d.Y(), -d.Z())
-
-    def _up(self) -> tuple[float, float, float]:
-        up = self.core.view.Camera().Up()
-        return (up.X(), up.Y(), up.Z())
-
     def _in_the_way(self, camera, own: Box | None, off: Box | None, origin, name: str) -> list[str]:
         """The shown bodies between ``camera`` and a joining part, at its place (``own``) and just off it (``off``),
-        and its joint's origin; every other shown body when that cannot be worked out (asked for by Faraz on
-        2026-12-10: "if it's hard to figure out what parts would be occluding, make everything someway transparent")."""
-        core = self.core
-        skip = set(self._names()) | {name}
-        points = [p for b in (own, off) if b is not None for p in sight_points(b)]
+        and its joint's origin (app/flyin.py ``in_the_way``)."""
+        points = [p for b in (own, off) if b is not None for p in flyin.sight_points(b)]
         if origin is not None:
             points.append(tuple(float(x) for x in origin))
-        try:
-            return core.occluders(camera, points, skip)
-        except Exception:  # noqa: BLE001 - a body OCCT cannot cut with a line: all of them
-            return [n for n, ais in core.ais.items() if n not in skip and core.context.IsDisplayed(ais)]
+        return flyin.in_the_way(self.core, camera, points, set(self._names()) | {name})
 
     def _fade(self, names: list[str], t: float) -> None:
-        """The bodies in the way, a fraction ``t`` of the way to see-through (in tenths: each step redraws them)."""
-        if not names:
-            return
-        amount = round(SEE_THROUGH * smooth(t), 1)
-        if amount <= 0.0 or all(self.core.guide_faded.get(n) == amount for n in names):
-            return
-        self.core.set_see_through({n: amount for n in names}, redraw=False)
+        """The bodies in the way, a fraction ``t`` of the way to see-through (app/flyin.py ``fade``)."""
+        flyin.fade(self.core, names, smooth(t))
 
     def _right(self) -> tuple[float, float, float]:
         cam = self.core.view.Camera()
@@ -1060,12 +936,16 @@ class LiveChanges:
         # the camera flies in to where it goes: the joint's target (a face of the other part, its axis), the part
         # just off it, room around to see what it joins
         mark = core.target_box(target.get("ref"), target.get("origin"), size)
-        near = grown(union(own, shifted(own, move), mark), 0.35 * size)  # an iso view sees a box at its widest
         cam0 = core.camera()
-        # isometric to the face it joins, from the side it comes from: where it goes, and it going there, both show
-        cam_in = core.camera_for(near, margin=0.08, eye=iso_view(move, self._eye(), self._up()))
-        # what is in its way, there and just off its place, turns see-through
-        fade = self._in_the_way(cam_in, own, shifted(own, move), target.get("origin"), name)
+        # the fly-in every zoom onto one thing makes (app/flyin.py): isometric to the face it joins, from the side it
+        # comes from, so where it goes and it going there both show; what is in its way, there and just off its place,
+        # turns see-through
+        points = flyin.sight_points(own) + flyin.sight_points(shifted(own, move))
+        if target.get("origin") is not None:
+            points.append(tuple(float(x) for x in target["origin"]))
+        fly = flyin.plan(core, own, move, around=[shifted(own, move), mark], skip=set(self._names()) | {name},
+                         points=points, face="joint")
+        cam_in, fade = fly.camera, fly.in_the_way
         avoid = [centre(own), centre(rest) if rest is not None else None]  # where it goes, else the assembly
         core.set_bubble(self._bubble(name, to_words, False, off, step["box"], avoid), redraw=False)
         core.pick_bubble_side(cam_in)  # just off its place, zoomed in

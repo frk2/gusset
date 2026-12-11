@@ -38,7 +38,7 @@ SKILLS = ("test_skills_ui.py",)
 BOM = ("test_bom_ui.py",)  # the BOM tab beside Components
 INCOMING = ("test_incoming_ui.py",)  # an agent's changes as they land, the Incoming row and its flights
 MODIFIED = ("test_modified_bought_ui.py",)  # a bought part machined to fit: tree badges, panel, Modify…, its card
-TREE_FOCUS = ("test_tree_focus_ui.py",)  # a double-click on a model tree row: fly to it, the rest see-through
+TREE_FOCUS = ("test_tree_focus_ui.py",)  # a double-click on a model tree row: fly in to it (app/flyin.py)
 
 # Paths ending with "/" match a directory. Multiple matching areas are unioned.
 # Shared entry points (the window, controller, theme, kernel, project model) select
@@ -96,6 +96,7 @@ SOURCE_AREAS = (
     (STATUS + BUSY_GEAR, ("activity.py",)),
     (BUSY_GEAR, ("app/busy_gear.py",)),
     (INCOMING + PART_DRAG, ("app/incoming.py",)),
+    (INCOMING + TREE_FOCUS + DIFF, ("app/flyin.py",)),  # the one fly-in: a join, a tree row's, a diff change's
     (SKILLS, ("skills.py", "app/skills_dialog.py")),
 )
 TEST_AREAS = {

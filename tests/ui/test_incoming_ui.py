@@ -350,7 +350,7 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
         sampler(film, "axle", axle)
         _call(qtbot, w, "edit_joint", name="axle_spin", a="swingarm/datum/pivot")
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "axle", timeout=60000)
-        assert _key(core.drawn_at["axle"]) == was  # its turn starts where it was
+        assert _key(w.live.step["from"]) == was  # its turn starts where it was
         qtbot.waitUntil(_idle(w), timeout=60000)
     assert axle and all(s[0].get("moves") for s in axle)
     end_at = core.items["axle"].trsf().TranslationPart()

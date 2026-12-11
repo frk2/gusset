@@ -2520,8 +2520,9 @@ class MainWindow(QMainWindow):
             self.viewer.fit()
         elif glide:
             self.viewer.fit_to(fit)
-        if not first:
+        if not first and self.part_drag.state == "idle":
             self._glide_moved(before, self.assembly, skip=flying)
+        self.part_drag.reapply()  # a build that lands mid-drag leaves the dragged parts where the drag has them
         self._first_load = False
         self._update_checks_tab()
         scratch = self.scratch

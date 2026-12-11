@@ -342,11 +342,15 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   rebuilt cope whose bore edge lies exactly on the cross tube's OD
   (`tests/geometry/test_rebuild_cope.py`). Linux x86_64, Windows and Intel macOS
   use it; Apple silicon keeps PyPI's build until an arm64 wheel exists.
-  Each pair's result is kept for the same two built shapes at the same two placements: in memory while the
+  Each pair's result is kept for the same two built shapes at the same relative pose: in memory while the
   kernel holds the builds, and on disk in `.gusset/cache/interference/` (`assembly/interference.py`
-  `PairStore`), keyed by both BREP files' content hashes, both placements, the OCCT build and the limits, so an
-  open of an unchanged project does not intersect every pair again (17 s of a 30 s open on a swing arm with a
-  motor). Each build records its BREP's content hash (`brep_hash`); a shape's metrics (volume, area, box,
+  `PairStore`), keyed by both BREP files' content hashes, where the second sits in the first's coordinates
+  (rounded to 1e-9 mm and 1e-12 in the rotation), the OCCT build and the limits, so an open of an unchanged
+  project does not intersect every pair again (17 s of a 30 s open on a swing arm with a motor). The check always
+  runs with the first shape in its own coordinates and the second at the rounded key, so one key always gets the
+  same Boolean; parts that move together (a swing arm's subtree after a Ctrl-drag) keep their results, and only
+  the pairs whose relative pose changed are intersected again (the solve after a 15° drag of that swing arm's
+  wheel: 42 s to 1.5 s). Each build records its BREP's content hash (`brep_hash`); a shape's metrics (volume, area, box,
   validity: seconds for a big STEP component) are kept per hash in `.gusset/cache/metrics/`
   (`kernel/diskcache.py`). Both are only caches: a missing or broken file is computed again, and the least
   recently used files go past a limit. A library or STEP component's first build uses the shape read back from
@@ -903,7 +907,11 @@ solves them on every change.
   still holding. The pull is the grabbed point's offset from the cursor's line of sight, square to it, so a free part
   slides in the view plane; a part moves before it turns (the solver's tiers), so a revolute swings, a part on an axis
   slides along it and turns about it, and what a child's joints cannot reach moves its floating root. A joint stops at
-  its limits; references never move. The viewport draws where it started (a dashed, see-through ghost) and the pull (a
+  its limits; references never move: they stay where the last solve put them (not at their `near`), so a dimension or
+  constraint through reference geometry holds during the drag too. A component the dimensions and constraints hold
+  fully is not dragged: the status bar says so and names them (`tire has no freedom to move: it is fully constrained
+  (coaxial_3)`). A build that lands during a drag (the open's interference check, an earlier release's solve) leaves
+  the dragged parts where the drag has them. The viewport draws where it started (a dashed, see-through ghost) and the pull (a
   dashed accent band from the grabbed point to the cursor); the status bar says `Dragging motor · 3 DOF · moved 42
   mm`. Release writes it into assembly.py (a floating root's `at=` and `rotate=`, a joint's `angle=` or `position=`) as
   one undoable step, without the agent, and the status bar says how far it moved (Undo puts it back); Esc puts it back

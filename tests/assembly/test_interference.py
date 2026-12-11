@@ -157,6 +157,46 @@ def test_resolve_reuses_exact_results_until_a_source_or_pose_changes(monkeypatch
 
 
 
+def test_parts_moved_together_keep_their_result(monkeypatch):
+    """A pair's result is kept by the relative pose: two parts moved and turned together as one (a swing arm's
+    subtree after a Ctrl-drag) are not intersected again, and the common shape comes back where they are now."""
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Trsf, gp_Vec
+    from OCP.TopLoc import TopLoc_Location
+
+    from gusset.assembly.interference import PairResults
+
+    calls = _counting(monkeypatch)
+    a = BRepPrimAPI_MakeBox(4, 4, 4).Shape()
+    b = BRepPrimAPI_MakeBox(gp_Pnt(1.9, -0.2, -0.3), 4, 4, 4).Shape()
+    tb = gp_Trsf()
+    tb.SetTranslation(gp_Vec(0.1, 0.2, 0.3))  # b's own placement: the box is where a's overlaps it by 2 mm
+    pairs = PairResults([a, b])
+    first = solver.overlap(a, b.Moved(TopLoc_Location(tb)), pairs)
+    assert len(calls) == 1 and first["volume"] == pytest.approx(32)
+    move = gp_Trsf()
+    move.SetRotation(gp_Ax1(gp_Pnt(-300, 10, 5), gp_Dir(0.3, 1, 0.2)), math.radians(14.5404))
+    shift = gp_Trsf()
+    shift.SetTranslation(gp_Vec(126.5, -550.001, 0.589))
+    move = shift.Multiplied(move)
+    # each part's own placement times the move, as the tree derives them: float noise in the relative pose
+    pa = move.Multiplied(gp_Trsf())
+    pb = move.Multiplied(tb)
+    moved = solver.overlap(a.Moved(TopLoc_Location(pa)), b.Moved(TopLoc_Location(pb)), pairs)
+    assert len(calls) == 1  # nothing intersected again
+    assert (moved["volume"], moved["faces_a"], moved["faces_b"]) == (first["volume"], first["faces_a"],
+                                                                     first["faces_b"])
+    centre = solver._bbox(moved["shape"])
+    lo, hi = centre.CornerMin(), centre.CornerMax()
+    expect = gp_Pnt(3, 2, 2).Transformed(pa)  # the common box's centre, carried by the move
+    assert [(lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, (lo.Z() + hi.Z()) / 2] == pytest.approx(
+        [expect.X(), expect.Y(), expect.Z()], abs=1e-6)
+    # one of them moved on its own: its relative pose changed, so it is intersected
+    nudge = gp_Trsf()
+    nudge.SetTranslation(gp_Vec(0.5, 0, 0))
+    again = solver.overlap(a.Moved(TopLoc_Location(pa)), b.Moved(TopLoc_Location(pb.Multiplied(nudge))), pairs)
+    assert len(calls) == 2 and again["volume"] == pytest.approx(24)
+
+
 def _hashed_sources(a, b, ha="a" * 32, hb="b" * 32):
     return solver.sources_from({name: ({"ok": True, "kind": "part", "brep_hash": h}, s, {})
                                 for name, s, h in (("a", a, ha), ("b", b, hb))})

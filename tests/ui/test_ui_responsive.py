@@ -125,24 +125,27 @@ def test_the_window_opens_in_steps(qtbot, demo_project, vendor_sandbox, monkeypa
     """Opening the window froze it for most of a second on the user's GPU (0.95 s with the swing arm, 2026-12-06):
     the Components panel read the OS keyring, the studio's lighting was made with numpy, the maker stock's age was
     read, the OpenGL driver, view and first frame were made in one go, and every widget beside the viewport got a
-    native window of its own, each resized as the window mapped. Now the keyring and the stock are read on threads,
-    the view starts once the window shows, a step at a time, and only the viewport and its ancestors are native."""
+    native window of its own, each resized as the window mapped. Now the vendors' status (the keyring, for a vendor
+    with settings) and the stock are read on threads, the view starts once the window shows, a step at a time, and
+    only the viewport and its ancestors are native. (McMaster needs no settings since #156: no keyring read; its
+    status is still read on a thread, as any vendor's.)"""
     from PySide6.QtWidgets import QApplication
 
     from gusset.app import stock as app_stock
     from gusset.app.window import MainWindow
+    from gusset.vendors.mcmaster import McMasterVendor
 
-    threads: dict[str, set[str]] = {"keyring": set(), "stock": set()}
-    get = vendor_sandbox.get_password
+    threads: dict[str, set[str]] = {"status": set(), "stock": set()}
+    status = McMasterVendor.status
 
-    def keyring_read(service, username):
-        threads["keyring"].add(threading.current_thread().name)
-        return get(service, username)
+    def status_read(self):
+        threads["status"].add(threading.current_thread().name)
+        return status(self)
 
     def due():
         threads["stock"].add(threading.current_thread().name)
         return []
-    monkeypatch.setattr(vendor_sandbox, "get_password", keyring_read)
+    monkeypatch.setattr(McMasterVendor, "status", status_read)
     monkeypatch.setattr(app_stock.StockRefresher, "due", staticmethod(due))
     ready: list[bool] = []
     w = MainWindow()
@@ -150,15 +153,16 @@ def test_the_window_opens_in_steps(qtbot, demo_project, vendor_sandbox, monkeypa
     w.viewer.ready.connect(lambda: ready.append(True))
     w.show()
     assert w.viewer.core is None  # the view starts after the window shows
-    # the keyring and the stock are read once the window is open (they held the GIL beside its build and opening)
-    assert not threads["keyring"] and not threads["stock"]
+    # the vendors' status and the stock are read once the window is open (they held the GIL beside its build and
+    # opening)
+    assert not threads["status"] and not threads["stock"]
     qtbot.waitUntil(lambda: bool(ready), timeout=30000)
-    qtbot.waitUntil(lambda: bool(threads["keyring"]) and bool(threads["stock"]), timeout=30000)
+    qtbot.waitUntil(lambda: bool(threads["status"]) and bool(threads["stock"]), timeout=30000)
     main = threading.main_thread().name
-    assert main not in threads["keyring"] and main not in threads["stock"], threads
-    # McMaster's section shows what the keyring said once the read is back
+    assert main not in threads["status"] and main not in threads["stock"], threads
+    # McMaster's section shows what the read said once it is back: search, no settings to make
     sec = w.components.vendor_sections["mcmaster"]
-    qtbot.waitUntil(lambda: "API: not configured" in sec.api_status.text(), timeout=30000)
+    qtbot.waitUntil(lambda: not sec.unread and sec.search_button.isVisibleTo(sec), timeout=30000)
     # native: the viewport and the widgets that hold it, nothing beside them
     holders, widget = set(), w.viewer
     while widget is not None:

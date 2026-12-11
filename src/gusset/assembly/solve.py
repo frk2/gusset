@@ -207,12 +207,12 @@ def _exact_common(a, b) -> BRepAlgoAPI_Common:
 def overlap(a, b, pairs: PairResults | None = None, *, known_only: bool = False) -> dict[str, Any] | None:
     """Interference of two located shapes: OCCT's exact Common, its volume and face history.
 
-    With a solve's ``pairs``, the same two built shapes at the same two placements reuse the
-    earlier result: the inputs are identical, so the check would give the same answer again. With ``known_only``
-    a pair not known yet is not checked: ``interference.PENDING``."""
+    With a solve's ``pairs``, the same two built shapes at the same relative pose reuse the earlier result: the
+    check is made in the first shape's coordinates, so its inputs are identical and it would give the same answer
+    again. With ``known_only`` a pair not known yet is not checked: ``interference.PENDING``."""
     if pairs is None:
         return _overlap(a, b)
-    return pairs.reuse(a, b, lambda: _overlap(a, b), known_only=known_only)
+    return pairs.reuse(a, b, _overlap, known_only=known_only)
 
 
 def _overlap(a, b) -> dict[str, Any] | None:
@@ -624,8 +624,10 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                                          unit=unit))
 
     # what a Ctrl-drag starts from (drag.py): the components where the layout put them, and how each can move
+    # and where it put the references (a drag starts them there, so what held holds: not at their ``near``)
     asm.drag_state = {"sources": sources, "tree": tree, "placements": dict(placements), "floating": group_roots,
-                      "joints": {n: {**jd, "values": dict(jd["values"])} for n, jd in joints.items()}}
+                      "joints": {n: {**jd, "values": dict(jd["values"])} for n, jd in joints.items()},
+                      "references": {n: list(v) for n, v in layout_solved["values"].items() if n in asm.references}}
 
     # loop-closing joints: is the pose the tree gives consistent with them?
     for name in loops:

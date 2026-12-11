@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import math
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QCoreApplication, QEasingCurve, QEvent, QPoint, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QCoreApplication, QEasingCurve, QEvent, QPoint, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
@@ -77,6 +78,9 @@ REDRAW_AFTER = 10
 # ms at most a resize's frame waits for the window system's expose of the resized window (10 ms later on X11, at times
 # over 100 ms while the app is busy): the resize, Qt's paint event and the expose draw one frame between them, not three
 EXPOSE_WAIT = 150
+# ms after a resize's frame that a paint event at the same size draws nothing: on Windows a shrunk window's paint event
+# comes again some 30 ms after its frame (the frame is still on screen: DWM keeps it). A later one (an expose) draws.
+PAINT_SETTLE = 120
 START_AFTER = 500  # ms after the viewport shows that its view starts if no paint started it first
 
 
@@ -133,6 +137,7 @@ class OCCViewerWidget(QWidget):
         self._redraw_timer.timeout.connect(self._queued_redraw)
         self._expose_wait = False
         self._resized = False  # the view sizes itself to the window again at the resize's frame (_queued_redraw)
+        self._settled: tuple[QSize, float] | None = None  # a resize's frame: its size and when (PAINT_SETTLE)
         self._pending: dict[str, Any] | None = None  # the scene to show once the view exists (set_scene's arguments)
         self._marking = False  # a pen line is being drawn (Mark up)
         self._press: QPoint | None = None
@@ -233,6 +238,10 @@ class OCCViewerWidget(QWidget):
         if self.core is None:
             self._queue_start()  # the window is on screen: start the view
         elif self._started:  # (the first frame draws in a turn of its own: _first_frame)
+            settled, self._settled = self._settled, None
+            if (settled is not None and settled[0] == self.size()
+                    and time.monotonic() - settled[1] < PAINT_SETTLE / 1000):
+                return  # the resize's frame is on screen at this size
             self._queue_redraw()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -268,6 +277,8 @@ class OCCViewerWidget(QWidget):
                 # resized window ("FBO blitting has failed", GL_INVALID_OPERATION). By the expose, it has the new one.
                 self.core.view.MustBeResized()
             self.core.redraw()
+            if resized:
+                self._settled = (self.size(), time.monotonic())
 
     # ----------------------------------------------------------------- camera
     def glide(self, change) -> None:
@@ -813,6 +824,14 @@ class OCCViewerWidget(QWidget):
         self._dragging = False
         self._button = Qt.MouseButton.NoButton
 
+    def cancel_component_drag(self) -> bool:
+        """Esc during a Ctrl-drag: the component goes back and nothing is written. Whether a drag was cancelled."""
+        if self._part is None or not self._part[0] or not self._dragging:
+            return False
+        self._part = ("", [])  # the rest of the drag moves nothing, and the release is not a click
+        self.componentDragCancelled.emit()
+        return True
+
     def type_key(self, key: int, text: str = "") -> bool:
         """A key for a dimension's value being typed in the viewport: the Dimension tool's draft (a digit typed while
         it follows the cursor places it there), or a saved dimension's (a double-click on its tag). Enter adds or sets
@@ -954,9 +973,8 @@ class OCCViewerWidget(QWidget):
             self.referenceCancelled.emit()
         elif event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.selected_annotation:
             self.annotationDeleteRequested.emit(self.selected_annotation)
-        elif event.key() == Qt.Key.Key_Escape and self._part is not None and self._part[0] and self._dragging:
-            self._part = ("", [])  # the rest of the drag moves nothing, and the release is not a click
-            self.componentDragCancelled.emit()
+        elif event.key() == Qt.Key.Key_Escape and self.cancel_component_drag():
+            pass
         elif event.key() == Qt.Key.Key_Escape and self.core and self.core.dimension_mode:
             self.core.snapper.clear()
             self.core.redraw()

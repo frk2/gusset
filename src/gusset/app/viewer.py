@@ -2938,16 +2938,20 @@ class ViewerCore:
         self.set_mark_hover(None)
         self.set_marks([])
         self.reftool.set_kind(kind, keep_plane=keep_plane)
-        self.show_sketch_plane()
+        if not self.show_sketch_plane() and self.diff_spec is not None:
+            self._draw_annotations()  # a diff draws the planes and datums only while a tool is on: they are its picks
         self.apply_filters()  # Point, Axis and Line snap on the parts' faces and edges
         self.redraw()
 
-    def show_sketch_plane(self) -> None:
-        """The primary planes as the tool's locked plane says: only it (the others' traces on it), or all three."""
+    def show_sketch_plane(self) -> bool:
+        """The primary planes as the tool's locked plane says: only it (the others' traces on it), or all three.
+        True when that changed and they were drawn again."""
         on = self.reftool.basis
         if self.annotations.primary_only != on:
             self.annotations.primary_only = on
             self._draw_annotations()
+            return True
+        return False
 
     def set_markup_mode(self, on: bool) -> None:
         """Mark up on or off: on, nothing under the cursor lights up; off, the marks go."""

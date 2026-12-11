@@ -32,7 +32,7 @@ WELD_DIFF = ("test_weld_diff_ui.py",)
 RENDER = ("test_render_view_screen.py",)
 VISIBILITY = ("test_visibility_ui.py", "test_diff_hide_ui.py")  # hide, Isolate, Unisolate; in a diff too
 BUSY_GEAR = ("test_busy_gear_ui.py",)
-PART_DRAG = ("test_part_drag_ui.py",)
+PART_DRAG = ("test_part_drag_ui.py", "test_part_drag_held_ui.py")  # the held one: what constraints hold
 TREE_DOF = ("test_tree_dof_ui.py", "test_checks_dof_ui.py")  # the tree, the Checks panel and status bar
 SKILLS = ("test_skills_ui.py",)
 BOM = ("test_bom_ui.py",)  # the BOM tab beside Components
@@ -102,6 +102,7 @@ SOURCE_AREAS = (
 TEST_AREAS = {
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},
     "test_ui_responsive.py": VIEWPORT,  # no short probe of its own
+    "test_readme_screenshots.py": (),  # the README's pictures, taken by hand (GUSSET_README_SHOTS): no probe
 }
 # files no UI probe covers: the frozen build's smoke test and the provenance CLI
 NO_PROBES = ("smoke.py", "validate.py")

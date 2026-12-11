@@ -55,8 +55,11 @@ def mint(out: Path, timeout_s: float | None = None) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="gusset-mcmaster-") as tmp:
         target = Path(tmp) / "session.json"
         try:
+            # no console window: an installed Gusset is a windowed app, and on Windows its console child
+            # (gusset-cli.exe) would open one of its own for the few seconds the session takes
             proc = subprocess.run(module_command("gusset.vendors.mcmaster_session", str(target)), env=env,
-                                  capture_output=True, text=True, timeout=float(cfg["timeout_s"]) + 30)
+                                  capture_output=True, text=True, timeout=float(cfg["timeout_s"]) + 30,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired as exc:
             raise VendorError("McMaster-Carr did not answer in time; try again in a minute") from exc
         if proc.returncode != 0 or not target.is_file():

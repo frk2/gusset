@@ -8,7 +8,8 @@ from the grabbed point to the cursor); the status bar says its DOF and how far i
 into assembly.py as one undoable step, without the agent (``AssemblyToolsMixin.drag_end``); Esc puts it back.
 
 The kernel calls run one at a time on the thread pool, in order: start, then the moves (only the latest cursor while
-one runs), then the end.
+one runs), then the end. A build that lands meanwhile (the open's interference check, an earlier release's solve)
+does not put the dragged parts back: the window calls ``reapply``.
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ class PartDrag(QObject):
         self.busy = False
         self.pending: tuple[list[float], list[float]] | None = None  # a move waiting for the one in the kernel
         self.last: dict[str, Any] | None = None  # the end's result (tests)
+        self.shown: dict[str, Any] = {}  # where the drag has put the parts it moved (placement lists)
         self._finished.connect(self._done)
 
     # ----------------------------------------------------------------- the viewport's signals
@@ -70,7 +72,7 @@ class PartDrag(QObject):
         item = core.items.get(instance)
         self.instance, self.state, self.free, self.keep = instance, "starting", None, True
         self.start_place = item.trsf() if item is not None else None
-        self.point, self.ray, self.pending = list(grab), None, None
+        self.point, self.ray, self.pending, self.shown = list(grab), None, None, {}
         self.moved = {"mm": 0.0, "deg": 0.0}
         w.statusBar().showMessage(f"Dragging {instance}…")
         self._run("start", service.drag_start, instance, list(grab))
@@ -166,11 +168,21 @@ class PartDrag(QObject):
     def _apply(self, result: dict[str, Any]) -> None:
         from ..assembly import pose
 
-        self.w.viewer.set_placements({n: pose.from_list(v) for n, v in (result.get("placements") or {}).items()})
+        self.shown = dict(result.get("placements") or {})
+        self.w.viewer.set_placements({n: pose.from_list(v) for n, v in self.shown.items()})
         self.point = result.get("point") or self.point
         self.moved = result.get("moved") or self.moved
         self._draw()
         self._say()
+
+    def reapply(self) -> None:
+        """A build that lands during a drag (the open's interference check, an earlier release's solve) has put
+        every part where that solve has it: the parts the drag moved go back where the drag has them."""
+        from ..assembly import pose
+
+        if self.state in ("starting", "active") and self.shown:
+            self.w.viewer.set_placements({n: pose.from_list(v) for n, v in self.shown.items()})
+            self._draw()
 
     def _say(self) -> None:
         dof = f" · {self.free} DOF" if self.free is not None else ""
@@ -204,7 +216,7 @@ class PartDrag(QObject):
         if core is not None:
             core.set_drag(None)
             core.redraw()
-        self.state, self.instance, self.pending, self.ray = "idle", None, None, None
+        self.state, self.instance, self.pending, self.ray, self.shown = "idle", None, None, None, {}
         self.changed.emit()
 
     def _blocked(self) -> str | None:

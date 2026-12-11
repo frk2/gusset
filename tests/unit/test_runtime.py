@@ -137,6 +137,22 @@ def test_stock_is_downloaded_in_checkout_and_installed_build_alike(monkeypatch, 
         registry.reload()
 
 
+def test_gussets_own_data_and_skills_pass_the_bundle_check(tmp_path):
+    """Every file the frozen build copies from src/gusset (data, the agent's skills) passes the McMaster bundle
+    check, so a skill that names McMaster fails here and not only in a release build (#166's skill did)."""
+    from check_bundle import check
+
+    internal = tmp_path / "gusset" / "_internal"
+    src = REPO / "src" / "gusset"
+    for f in src.rglob("*"):
+        if f.is_file() and f.suffix not in (".py", ".pyc") and "__pycache__" not in f.parts:
+            dest = internal / "gusset" / f.relative_to(src)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(f, dest)
+    report = check(tmp_path / "gusset")
+    assert report["ok"], report["findings"]
+
+
 def test_bundle_check_allows_gussets_own_task_skill_only_at_its_bundled_path(tmp_path):
     from check_bundle import check
 

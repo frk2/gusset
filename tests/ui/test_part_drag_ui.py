@@ -20,6 +20,7 @@ from gusset.app.capture import capture_window
 from gusset.app.settings import app_settings
 from tests.assembly.cases import HEAD
 from tests.conftest import REPO
+from tests.ui.helpers import activate
 
 pytestmark = pytest.mark.gl
 
@@ -86,6 +87,7 @@ def test_ctrl_drag_moves_a_component_through_its_freedom(qtbot, tmp_path, eviden
     qtbot.addWidget(w)
     w.show()
     qtbot.waitExposed(w)
+    activate(qtbot, w)  # as a desktop's window: its shortcuts take keys (Windows ran the Esc below through one)
     w.open_project(root)
     qtbot.waitUntil(lambda: bool(w.assembly and w.assembly.get("ok")) and not w._first_load, timeout=90000)
     w.resize(1500, 950)
@@ -145,7 +147,11 @@ def test_ctrl_drag_moves_a_component_through_its_freedom(qtbot, tmp_path, eviden
     before = (root / "assembly.py").read_text()
     place = core.items["block"].trsf()
     _drag(w, qtbot, "block", (-120, 40), release=False)
-    QApplication.sendEvent(w.viewer, _key(Qt.Key.Key_Escape))
+    # the real key, with the viewport focused as a real Ctrl-click leaves it: the window's Esc shortcut there takes the
+    # key before the viewport sees it (it did not cancel the drag, and the release wrote it, on Windows)
+    w.viewer.setFocus()
+    qtbot.waitUntil(w.viewer.hasFocus, timeout=5000)
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
     _mouse(w, QEvent.Type.MouseButtonRelease, _centre(w, "block"))
     qtbot.waitUntil(lambda: w.part_drag.state == "idle", timeout=20000)
     assert (root / "assembly.py").read_text() == before
@@ -171,12 +177,6 @@ def test_ctrl_drag_moves_a_component_through_its_freedom(qtbot, tmp_path, eviden
 def _grab(widget, path):
     path.parent.mkdir(parents=True, exist_ok=True)
     widget.grab().save(str(path))
-
-
-def _key(key):
-    from PySide6.QtGui import QKeyEvent
-
-    return QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
 
 
 def _same(a, b) -> bool:

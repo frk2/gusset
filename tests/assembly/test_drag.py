@@ -22,6 +22,10 @@ GROUP = ('ASSEMBLY.add("base", "plate", at=(0, 0, 80))\nASSEMBLY.add("arm")\n'
          'ASSEMBLY.revolute("hinge", frame("base", "hinge"), face("arm", 10, type="cylinder", radius=3, '
          'center=(-20, 0, 2.5)), angle=0, limits=(0, 120))\n')
 DOWN = [0.0, 0.0, -1.0]  # looking down on Top
+# a plane square to Front, dimensioned 40° from it (its near: on Front), and the arm's side face parallel to it
+TILTED = ('ASSEMBLY.plane("pl", "front", near=(0, 0), about="z")\n'
+          'ASSEMBLY.dimension("tilt", reference("pl"), reference("front"), kind="angle", value=40)\n'
+          'ASSEMBLY.constrain("arm_along", "parallel", face("arm", 3, type="plane"), reference("pl"))\n')
 
 
 # ------------------------------------------------------------------------------------------ the math
@@ -110,6 +114,19 @@ def test_what_cannot_move_is_not_dragged(project, kernel):
     _solve(kernel, project, HINGE)
     with pytest.raises(KernelError, match="plate has no freedom to move: it is grounded"):
         kernel.drag_start(project, "plate", [0, 0, 0])
+
+
+def test_a_constraint_through_a_reference_holds_during_a_drag(project, kernel):
+    """The references start where the solve put them, not at their near: the plane is 40° from Front, so the arm
+    held parallel to it has no freedom left, and the drag says what holds it (on the swing arm, a dimension and a
+    coaxial constraint through reference geometry held the arm, and the drag swung it anyway)."""
+    from gusset.kernel.client import KernelError
+
+    asm = _solve(kernel, project, HINGE + TILTED)
+    assert next(j for j in asm["joints"] if j["name"] == "hinge")["values"]["angle"] == pytest.approx(40, abs=1e-6)
+    assert _inst(asm, "arm")["free"] == 0
+    with pytest.raises(KernelError, match=r"arm has no freedom to move: it is fully constrained \(arm_along\)"):
+        kernel.drag_start(project, "arm", [0, 0, 10])
 
 
 def test_release_writes_one_undoable_step(project, kernel):

@@ -196,8 +196,20 @@ not floating; `fix_position(component, release=True)` takes the position away be
 ## An interference the design means: ask first
 
 An interference blocks the task: the user cannot approve it until no two components overlap. Fix every overlap you
-can. Only when the overlap is the design (a press or interference fit, a crush rib, a part the user asked to
-overlap another):
+can.
+
+**A press fit is not an interference: mark it, never ask.** A bushing, bearing, pin or insert pressed into a part
+is a rigid joint with `join: {"kind": "pressed", "fit": "H7/s7"}` (`pressed(fit="H7/s7")`; leave out fit for the
+press-in part's catalog default). Its overlap on the seat is the fit, so `check_assembly` reports it as info, not an
+error, and there is nothing to allow. Its `assembly.fit` finding gives the made seat's class and range from the
+bought part's tolerance (its vendor's `[spec]` `od_tolerance`/`bore_tolerance` first, then the catalog), and says
+whether the part's maker holds it. When it does not, follow its plan in the part file: the maker's tighter tolerance
+(`tol="H7"`, which may cost extra), or a second operation after the part's process: `tb.bore(32, "H7", end=...,
+depth=...)` or `tb.ream(...)` on a tube's end, `sm.hole(d, ..., ream="H7")`, `setup.ream(d, "H7", ...)` (by the maker
+if it reams, else Homegrown; `by=` names another). A mock press-in part may carry its vendor's numbers:
+`mock(..., spec={"od_tolerance": [0.025, 0.05]})`. Say the fit, the seat's range and the plan in a note.
+
+Only when another overlap is the design (a crush rib, a part the user asked to overlap another):
 
 1. `ask_interference(a, b, why)`: the two instances `check_assembly` says overlap (now or over motion) and what the
    overlap is for. Gusset shows the user a card with the overlap's volume, **Fix the overlap** and **Allow this

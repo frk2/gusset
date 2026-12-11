@@ -50,3 +50,19 @@ def test_normalize_tool_input():
     ("Washer-faced bracket", None)])
 def test_category_from_the_head_noun(description, cat):
     assert joins.category({"kind": "bought", "description": description}) == cat
+
+
+def test_a_pressed_join_names_its_fit():
+    from gusset.assembly import source
+    from gusset.assembly.model import AssemblyError, pressed
+
+    assert joins.normalize({"kind": "pressed", "fit": "H7/s7"}) == {"kind": "pressed", "fit": "H7/s7"}
+    with pytest.raises(ValueError):
+        joins.normalize({"kind": "pressed", "fit": "H7/Z9"})
+    assert pressed(fit="H7/p6").fit == "H7/p6" and pressed().fit is None
+    with pytest.raises(AssemblyError):
+        pressed(fit="seven")
+    code = source.join_code({"kind": "pressed", "fit": "H7/s7"})
+    assert code == 'pressed(fit="H7/s7")'
+    stmt = source.statements(f'ASSEMBLY.rigid("j", frame("a", "s"), frame("b", "s"), join={code})\n')[0]
+    assert source.join_of(stmt) == {"kind": "pressed", "fit": "H7/s7"}

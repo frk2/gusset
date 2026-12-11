@@ -73,3 +73,10 @@ def test_groups_total_known_prices_and_count_the_rest():
     assert round(view["total"], 2) == 66.20 and view["priced"] == 2 and view["unpriced"] == 4 and view["days"] == 8
     empty = bom.groups([])
     assert empty["groups"] == [] and empty["total"] == 0 and empty["days"] is None
+
+
+def test_a_second_operation_follows_its_part_on_its_line():
+    bore = {"kind": "bore", "diameter": 32.0, "class": "H7", "by": "homegrown", "by_name": "Homegrown", "count": 2}
+    rows = {r["name"]: r for r in bom.rows(_asm(), None, None, {"block": [{**bore, "count": 1}, {**bore, "count": 1}]})}
+    assert rows["block"]["process"] == "machined, then bore 2 × Ø32 H7 (Homegrown)"
+    assert rows["plate"]["process"] == "sheet metal"

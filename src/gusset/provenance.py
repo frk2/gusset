@@ -437,6 +437,7 @@ class MockPart:
     description: str
     becomes: str = "either"
     mass: float | None = None  # kg; None = volume x a generic density (data/mechanics.toml)
+    spec: tuple[tuple[str, Any], ...] = ()  # what the vendor says (od_tolerance, ...): the spec card, as pairs
 
     tag: ClassVar[str] = "MOCK"
 
@@ -445,10 +446,13 @@ class MockPart:
                                "becomes": self.becomes}
         if self.mass is not None:
             out["mass"] = self.mass
+        if self.spec:
+            out["spec"] = {k: list(v) if isinstance(v, tuple) else v for k, v in self.spec}
         return out
 
 
-def mock(description: str, *, becomes: str = "either", mass: float | None = None) -> MockPart:
+def mock(description: str, *, becomes: str = "either", mass: float | None = None,
+         spec: dict[str, Any] | None = None) -> MockPart:
     """Declare a mock part: a stand-in whose vendor or maker is not decided yet. Call it at the top
     of a part file, before any geometry::
 
@@ -459,14 +463,18 @@ def mock(description: str, *, becomes: str = "either", mass: float | None = None
 
     ``becomes`` says what it will be when it is locked down: ``"bought"``, a process
     (``"sheet_metal"``, ``"tube"``, ``"machined"``, ``"turned"``, ``"printed"``, ``"cast"``) or ``"either"``.
-    ``mass`` (kg) is optional.
+    ``mass`` (kg) is optional. ``spec`` is what the vendor's listing says that Gusset can use, like a bought
+    component's ``[spec]``: ``od_tolerance=[0.025, 0.05]`` (mm from nominal) or ``"s7"`` for a press-in part's
+    seat (data/fits.toml), which comes before the catalog's default.
     """
     _require(isinstance(description, str) and description.strip() != "",
              "mock(description) is required: say what the part is (what it does, its rough size, its interfaces)")
     _require(becomes in MOCK_BECOMES, f"mock(becomes=...) must be one of {', '.join(MOCK_BECOMES)}, got {becomes!r}")
     _positive("mock(mass=...)", mass, optional=True)
+    table = parse_spec(spec, "mock(spec=...)") if spec is not None else {}
     return MockPart(description=description.strip(), becomes=becomes,
-                    mass=float(mass) if mass is not None else None)
+                    mass=float(mass) if mass is not None else None,
+                    spec=tuple((k, tuple(v) if isinstance(v, list) else v) for k, v in table.items()))
 
 
 # ------------------------------------------------------------------------- bought

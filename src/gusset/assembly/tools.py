@@ -30,7 +30,9 @@ ASSEMBLY_HINT = (
     "joint_frames(component) lists a component's named frames and faces.\n"
     "A rigid joint says how it is held: join=fastened(\"screw_1\", ...) (screws placed with fasten, each into a "
     "nut or a tapped hole), clamped(\"clamp\") (the part or parts that clamp), welded(edge(...)) (the edge the "
-    "weld runs along) or pressed() (a press-in part such as a bearing).\n"
+    "weld runs along) or pressed() (a press-in part such as a bearing or bushing; pressed(fit=\"H7/s7\") names the "
+    "ISO 286 fit, else the part's catalog data gives it). A pressed joint's two sides may overlap as a press fit "
+    "without an interference error; check_assembly advises the made seat's tolerance and how to hold it.\n"
     "Dimensions and constraints (drawn in the viewport, checked on every solve) follow the joints:\n"
     "  ASSEMBLY.dimension(\"pivot_to_axle\", datum(\"arm\", \"pivot\"), datum(\"arm\", \"axle\"), value=420, tol=0.5)\n"
     "  ASSEMBLY.constrain(\"axle_parallel\", \"parallel\", datum(\"arm\", \"axle\"), datum(\"arm\", \"pivot\"))\n"
@@ -1262,7 +1264,8 @@ class AssemblyToolsMixin:
         hardware = {n: hw for n, r in results.items() if (hw := (r.get("process_info") or {}).get("hardware"))}
         sizes = {n: ((r.get("metrics") or {}).get("bbox") or {}).get("size") for n, r in results.items()
                  if (r.get("provenance") or {}).get("kind") == "mock"}
-        table = bom.rows(asm, hardware, sizes)
+        ops = {n: o for n, r in results.items() if (o := (r.get("process_info") or {}).get("second_ops"))}
+        table = bom.rows(asm, hardware, sizes, ops)
         prices: dict[str, dict[str, Any]] = {}
         leads: dict[str, str] = {}
         for r in table:
@@ -1315,7 +1318,8 @@ class AssemblyToolsMixin:
         asm = self._solved()
         sizes = {n: ((r.get("metrics") or {}).get("bbox") or {}).get("size") for n, r in self.results.items()
                  if (r.get("provenance") or {}).get("kind") == "mock"}
-        table = bom.rows(asm, self._hardware(), sizes)
+        ops = {n: o for n, r in self.results.items() if (o := (r.get("process_info") or {}).get("second_ops"))}
+        table = bom.rows(asm, self._hardware(), sizes, ops)
         files = bom.write(table, self.root / "exports", "bom", f"{self.project.name}: bill of materials", kind)
         out = {"rows": table, "files": [{"path": p.relative_to(self.root).as_posix(), "bytes": p.stat().st_size}
                                         for p in files],

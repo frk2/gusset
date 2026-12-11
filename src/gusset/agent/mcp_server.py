@@ -444,8 +444,11 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         "clamped", "clamps": [the instance(s) that clamp; a coupler or collar may clamp itself]}, {"kind":
         "welded", "edge": "inst/edge/<n>" (where the weld runs, along where the two meet), "process": "mig" or "tig"
         (optional: how the viewer draws the bead; by default from the materials)} or "pressed"
-        (a press-in part: bearing, bushing, PEM, insert). A nut, washer or set screw on a side, or a mock
-        part, needs none. Returns the assembly with DOF and checks. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
+        (a press-in part: bearing, bushing, PEM, insert; {"kind": "pressed", "fit": "H7/s7"} names the ISO
+        fit, else the part's catalog data gives it). A pressed joint's sides may overlap as a press fit with
+        no interference error and no ask_interference; check_assembly advises the made seat's tolerance and
+        how to hold it (the maker's tolerance, or a ream or bore after). A nut, washer or set screw on a side,
+        or a mock part, needs none, but give a press-fitted mock "pressed" to have its fit checked. Returns the assembly with DOF and checks. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
         return call("add_joint", type=type, a=a, b=b, name=name, angle=angle, position=position, angles=angles,
                     limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
                     offset_rotate=offset_rotate, flip=flip, join=join, comes_from=comes_from)

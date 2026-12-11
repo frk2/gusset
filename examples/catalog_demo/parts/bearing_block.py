@@ -15,7 +15,7 @@ EAR = 6  # the ears' thickness above the foot
 m = PART.builder()
 m.stock()  # 40 x 46 x 40, centred on X/Y, bottom on Z = 0
 top = m.setup("top", "+Z")
-top.bore(22, through=True, at=(0, BORE_Y))  # 608: 22 mm OD, a bearing pressed in from each face
+top.bore(22, through=True, at=(0, BORE_Y), finish="bore")  # 608: 22 mm OD H7, a bearing pressed in from each face
 back = m.setup("back", "+Y")  # work plane on y = 23: x along -X, y along +Z (from the block's middle, z = 20)
 back.pocket(Rectangle(60, 14), depth=46 - EAR, at=[(0, -17), (0, 17)], corner_radius=6)  # ears: z 0..10, 30..40
 front = m.setup("front", "-Y")  # the foot: x along +X, y along +Z (from z = 20)

@@ -2632,7 +2632,7 @@ class ViewerCore:
         from OCP.Bnd import Bnd_Box
 
         box = self.focus_box(list(names), [r for r in refs], point, size) or Bnd_Box()
-        marks = self.focus_box([], [r for r in refs if r.get("topology") in ("face", "edge")], point, size) or Bnd_Box()
+        marked = self.focus_box([], [r for r in refs if r.get("topology") in ("face", "edge")], point, size) or Bnd_Box()
         missing: list[str] = []
         for n in notes:
             try:
@@ -2642,7 +2642,7 @@ class ViewerCore:
                 continue
             self.diff_callouts.add(None, {"label": "", "text": n["text"]}, [gp_Pnt(*p)])
             box.Add(gp_Pnt(*p))
-            marks.Add(gp_Pnt(*p))
+            marked.Add(gp_Pnt(*p))
         measured, drawn = [], []
         for k, d in enumerate(dimensions):
             try:
@@ -2656,7 +2656,7 @@ class ViewerCore:
                           "anchors": [("", m["a"]), ("", m["b"])], "key": k})
             for p in (m["a"], m["b"]):
                 box.Add(gp_Pnt(*p))
-                marks.Add(gp_Pnt(*p))
+                marked.Add(gp_Pnt(*p))
         marks = self.show_me_marks
         marks.items = {n: self.items[n] for n in keep_items if n in self.items}
         marks.data = {"dimensions": drawn}
@@ -2664,7 +2664,7 @@ class ViewerCore:
         self.show_me_state = {"faded": faded, "keep": sorted(keep), "measured": measured, "missing": missing}
         if redraw:
             self.redraw()
-        return {"box": None if box.IsVoid() else box, "marks": None if marks.IsVoid() else marks, "measured": measured,
+        return {"box": None if box.IsVoid() else box, "marks": None if marked.IsVoid() else marked, "measured": measured,
                 "missing": missing}
 
     def clear_show_me(self, redraw: bool = True) -> bool:

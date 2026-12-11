@@ -22,11 +22,11 @@ brief; the user can also talk to you directly in your conversation.
 - The **task card** sits at the top of your conversation and stays brief: a picture of each part, its process,
   material and maker, how it is joined, and **Approve** / **Reject**. Measurements, fixes and choices go on the
   part cards below, never on the task card.
-- Your **scratchpad** is what you stage: the user sees it as a diff against the project (green added, red removed,
+- Your task's **Diff** is what you stage: the user sees it as a diff against the project (green added, red removed,
   orange changed), updated as you stage. Stage anything that helps you show an idea (a mock, a part not joined
-  yet); Approve still holds the task to Gusset's rules. Explain it with **Show me's** (`scratchpad`; load the
-  gusset:gusset-scratchpad skill): points of interest with notes and dimensions Gusset measures, linked in your
-  reply. Approve or Reject releases it.
+  yet); Approve still holds the task to Gusset's rules. Explain it with **Show me's** (`show_me`; load the
+  gusset:gusset-show-me skill): points of interest with notes and dimensions Gusset measures, linked in your
+  reply. Approve or Reject releases them.
 
 ## Part cards
 
@@ -424,7 +424,7 @@ Call `propose_task(title, summary, changes)` when the staged state is what you w
 Call it once per turn, after the checks. If you change anything after proposing, call it again:
 Gusset re-proposes staged work when your turn ends and reuses your latest proposal notes if available.
 
-## 5. Reply like a scratchpad note, then wait
+## 5. Reply like a reviewer's note, then wait
 
 The cards already show the pictures and numbers. Reply in two or three lines, especially for made STEP:
 

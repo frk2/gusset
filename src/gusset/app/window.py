@@ -626,7 +626,7 @@ class MainWindow(QMainWindow):
         self.agent.newChatRequested.connect(lambda: QTimer.singleShot(0, self._prewarm_agents))
         # on the pool: an agent writing its scratchpad holds the scratchpads' lock while it builds the proposals
         self.agent.newChatRequested.connect(lambda: c.scratchpads is not None and c.run_async(
-            c.scratchpads.release, SCRATCH_MAIN, busy="Clearing the main agent's scratchpad…"))
+            c.scratchpads.release, SCRATCH_MAIN, busy="Clearing the main agent's Show me's…"))
         self.agent.turnOptionsChanged.connect(self._save_agent_options)
         self.agent.set_agent(self.session.backend)
         self.agent.status.setText(f"Checking {self.session.label}…")

@@ -231,13 +231,20 @@ def test_every_agent_has_the_tool_and_the_skill_says_how():
 
     for agent in ("dispatcher", "T-1"):
         tools = {t.name: t for t in asyncio.run(build_server(Backend(), agent=agent).list_tools())}
-        assert "gusset:gusset-scratchpad" in tools["scratchpad"].description
-        props = tools["scratchpad"].input_schema["properties"]
-        assert set(props) == {"title", "views"}  # no proposals, no model: the scratchpad is what is staged
-    assert not is_mutating("scratchpad")  # it never changes the project: no task opens for it
-    skill = (cli.PLUGIN_DIR / "skills" / "gusset-scratchpad" / "SKILL.md").read_text(encoding="utf-8")
-    assert skill.startswith("---\nname: gusset-scratchpad\n") and "gusset:view/" in skill
+        assert "gusset:gusset-show-me" in tools["show_me"].description
+        assert "scratchpad" not in tools["show_me"].description.lower()  # the app says Diff and Show me's
+        props = tools["show_me"].input_schema["properties"]
+        assert set(props) == {"title", "views"}  # no proposals, no model: a task's Diff is what is staged
+        assert "scratchpad" not in tools
+    assert not is_mutating("show_me")  # it never changes the project: no task opens for it
+    skills = cli.PLUGIN_DIR / "skills"
+    skill = (skills / "gusset-show-me" / "SKILL.md").read_text(encoding="utf-8")
+    assert skill.startswith("---\nname: gusset-show-me\n") and "gusset:view/" in skill
     assert "never write the number" in skill
-    assert "gusset:gusset-scratchpad" in (cli.PLUGIN_DIR / "skills" / "gusset-task" / "SKILL.md").read_text(encoding="utf-8")
+    assert "gusset:gusset-show-me" in (skills / "gusset-task" / "SKILL.md").read_text(encoding="utf-8")
     assert "scratchpad" not in cli.SYSTEM_PROMPT  # the prompt is near Windows' command line limit: the skill says it
-    assert "gusset:gusset-scratchpad" in cli.DISPATCHER_PROMPT  # the main agent explains its scratchpad before start_task
+    # no skill or prompt the agents get says scratchpad: the user sees a Diff and Show me's, never a scratchpad
+    for path in skills.glob("*/SKILL.md"):
+        assert "scratchpad" not in path.read_text(encoding="utf-8").lower(), path
+    assert "scratchpad" not in cli.DISPATCHER_PROMPT.lower()
+    assert "gusset:gusset-show-me" in cli.DISPATCHER_PROMPT  # the main agent explains its Show me's before start_task

@@ -69,7 +69,7 @@ DISPATCHER_TOOLS = frozenset({
     "list_project", "get_selection", "read_part", "dfm", "materials", "list_assembly", "joint_frames",
     "check_assembly", "export_bom", "history", "catalog_search", "catalogs", "my_library", "vendor_lookup", "makers",
     "compare_makers", "maker_stock", "maker_page", "mocks", "render_view", "versions", "part_diff", "get_task",
-    "view_markup", "inspect_step_parts", "step_faces", "scratchpad", "start_task", "message_task", "list_tasks",
+    "view_markup", "inspect_step_parts", "step_faces", "show_me", "start_task", "message_task", "list_tasks",
     "skills",
 })
 DISPATCH_ONLY = frozenset({"start_task", "message_task", "list_tasks"})
@@ -115,8 +115,8 @@ class StandaloneBackend:
                                "(what the maker would do, why no made part can, what you tried) and call "
                                "modify_bought only after they say yes")
         if tool in ("propose_task", "get_task", "view_markup", "show_part_options", "show_ready_parts",
-                    "use_part_option", "start_task", "message_task", "list_tasks", "scratchpad"):
-            raise RuntimeError("tasks and scratchpads need the Gusset app: without a window, each change is applied to the project "
+                    "use_part_option", "start_task", "message_task", "list_tasks", "show_me"):
+            raise RuntimeError("tasks and Show me's need the Gusset app: without a window, each change is applied to the project "
                                "directly as one undoable history step")
         if tool == "render_view" and isinstance(args.get("diff"), str) and TASK_ID.match(args["diff"]):
             spec = load_spec(s.root, args["diff"])  # a task the app proposed: its record is in the project
@@ -836,18 +836,18 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("try_part", part=part, code=code)
 
     @server.tool(structured_output=True)
-    def scratchpad(title: str, views: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        """Your conversation's one scratchpad, in Gusset's viewport (this call replaces its title and Show me's).
-        Follow the gusset:gusset-scratchpad skill. A task agent's scratchpad IS what it staged: Gusset shows it as
-        a diff against the project (green added, red removed, orange changed) and updates it as you stage with your
-        ordinary tools. The main agent's shows the project (it never stages). views: your Show me's, each {id,
+    def show_me(title: str, views: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """Your conversation's Show me's in Gusset's viewport, with a title (this call replaces the last ones).
+        Follow the gusset:gusset-show-me skill. A task agent's Show me's are on its Diff, which IS what it staged:
+        Gusset shows it as a diff against the project (green added, red removed, orange changed) and updates it as
+        you stage with your ordinary tools. The main agent's are on the project (it never stages). views: your Show me's, each {id,
         label, text (one or two sentences), parts: [part, component or instance] | refs: [{component, topology:
         face|edge|body, index}] | point: [x, y, z] with size (mm), notes: [{text, at: ref or [x, y, z]}] (words on
         the geometry), dimensions: [{between: [a, b]} | {of: ref}, with an optional label] (Gusset measures each:
         never write the number)}. A Show me click flies the camera in to it as to one change of a diff (iso to a
         face of what it names), turns the parts in its way see-through and draws its notes and dimensions.
         Link them in your reply as [a label](gusset:view/<id>). Returns the dimensions as measured."""
-        return call("scratchpad", title=title, views=views)
+        return call("show_me", title=title, views=views)
 
     @server.tool(structured_output=True)
     def start_task(title: str, brief: str = "") -> dict[str, Any]:

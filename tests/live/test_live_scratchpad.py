@@ -19,10 +19,10 @@ from tests.ui.helpers import open_window
 pytestmark = [pytest.mark.live, pytest.mark.gl]
 
 STIFFEN = ("compare two ways to stiffen the bracket's upright: a welded or bolted gusset rib, or a return flange "
-           "along its free edge. Stage the one you recommend, explain both in your scratchpad with Show me's (a note "
+           "along its free edge. Stage the one you recommend, explain both with Show me's (a note "
            "and a dimension where each goes), then propose it.")
 HOLE = ("compare a Ø10.5 and a Ø12.5 cable hole in the bracket for M8 and M10 glands: stage the one you would "
-        "pick, show the hole and its measured diameter in your scratchpad, and propose it.")
+        "pick, show the hole and its measured diameter with a Show me, and propose it.")
 
 
 def turn(qtbot, w, text: str) -> None:

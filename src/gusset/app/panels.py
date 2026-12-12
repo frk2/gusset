@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from ..assembly.holds import hold_words
 from ..assembly.references import on_label
+from .icons import action_icon
 from .scene import TAG_COLORS, tag_group
 from .showme import PILL_ROW, SHOW_ME_COLUMN, add_show_me
 from .theme import (
@@ -368,7 +369,8 @@ _SECTION_GLYPHS = {
 
 
 THUMB_KINDS = ("instance", "part")  # rows with a thumbnail of the part beside the name (``app/tree_thumbs.py``)
-EYE_COLUMN = 1  # the model tree's eye: shown or hidden in the viewport (``app/visibility.py``)
+ISOLATE_COLUMN = 1  # only while a part is isolated
+EYE_COLUMN = 2  # the model tree's eye: shown or hidden in the viewport (``app/visibility.py``)
 EYE_WIDTH = 30
 HIDDEN_OPACITY = 0.45  # a hidden row's label
 THUMB_GAP = 6  # between a part's thumbnail and its name
@@ -425,6 +427,7 @@ class ModelTree(QTreeWidget):
     annotationMenuRequested = Signal(str, object)  # the same key and the global position of a right-click
     annotationDeleteRequested = Signal(str)  # Delete (or Backspace) on a dimension's or constraint's row: its key
     sceneMenuRequested = Signal(str, object)  # right-click on a part's or joint's row: its key, the global position
+    unisolateRequested = Signal()
     visibilityToggled = Signal(str)  # a click on a row's eye: its key (``part:<name>``, ``joint:<name>``, an
     # annotation's, ``section:<section>``)
     rowFocused = Signal(str, str)  # a double-click on a row (not its eye): its kind ("part", "instance", "joint",
@@ -434,12 +437,15 @@ class ModelTree(QTreeWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setHeaderHidden(True)
-        self.setColumnCount(2)
+        self.setColumnCount(3)
         header = self.header()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(EYE_COLUMN, QHeaderView.ResizeMode.Fixed)
-        header.resizeSection(EYE_COLUMN, EYE_WIDTH)
+        for column in (ISOLATE_COLUMN, EYE_COLUMN):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
+            header.resizeSection(column, EYE_WIDTH)
+        self.setColumnHidden(ISOLATE_COLUMN, True)
+        self._isolated: str | None = None
         self.setIndentation(12)
         self.setIconSize(QSize(_SECTION_ICON_SIZE, _SECTION_ICON_SIZE))
         self.setMouseTracking(True)
@@ -653,6 +659,7 @@ class ModelTree(QTreeWidget):
         self._unattached.clear()
         for root in self._roots():
             root.takeChildren()
+        self._isolated = None
         self.dim_labels.clear()
         self.chain_rows.clear()
         self.rows.clear()
@@ -826,6 +833,22 @@ class ModelTree(QTreeWidget):
         self.dim_labels[key] = self._add_row(root, key, "annotation", text, tip)[1]
 
     # ------------------------------------------------------------------ eyes
+    def set_isolated(self, name: str | None) -> None:
+        """A clickable Isolate icon beside the isolated part's eye. Leave the eye itself usable."""
+        previous = self.instance_rows.get(self._isolated) or self.rows.get(self._isolated)
+        row = self.instance_rows.get(name) or self.rows.get(name)
+        if previous is not None and previous is not row:
+            previous.setIcon(ISOLATE_COLUMN, QIcon())
+            previous.setToolTip(ISOLATE_COLUMN, "")
+        if row is not None and row is not previous:
+            icon = action_icon("isolate", checked=True)
+            row.setIcon(ISOLATE_COLUMN, QIcon(icon.pixmap(18, 18, QIcon.Mode.Normal, QIcon.State.On)))
+            row.setToolTip(ISOLATE_COLUMN, f"Unisolate {name}")
+        self._isolated = name
+        if self.isColumnHidden(ISOLATE_COLUMN) != (row is None):
+            self.setColumnHidden(ISOLATE_COLUMN, row is None)
+            self._fit()
+
     def eye_rows(self) -> dict[str, QTreeWidgetItem]:
         """Every row with an eye, sections included, by its key."""
         out: dict[str, QTreeWidgetItem] = {}
@@ -867,7 +890,17 @@ class ModelTree(QTreeWidget):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
         self.pressed.emit()
-        key = self.eye_at(event.position().toPoint()) if event.button() == Qt.MouseButton.LeftButton else None
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        pos = event.position().toPoint()
+        index = self.indexAt(pos)
+        if (index.column() == ISOLATE_COLUMN and self._isolated is not None
+                and index.siblingAtColumn(EYE_COLUMN).data(Qt.ItemDataRole.UserRole) == f"part:{self._isolated}"):
+            self.unisolateRequested.emit()
+            event.accept()
+            return
+        key = self.eye_at(pos)
         if key:  # the eye shows or hides; it neither selects the row nor folds its section
             self.visibilityToggled.emit(key)
             event.accept()

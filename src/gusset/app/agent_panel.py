@@ -10,9 +10,10 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeyEvent, QPainter, QTextDocument
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -504,8 +505,7 @@ class AgentPanel(QWidget):
                               "view to point at them: they are sent with your message.")
         self.model_button = QToolButton(objectName="agentModelButton", checkable=True)
         self.model_button.setToolTip("Model and effort for the next turn")
-        self.model_button.toggled.connect(self.options.setVisible)
-        self.model_button.toggled.connect(lambda on: on and self.agentOptionsShown.emit())
+        self.model_button.toggled.connect(self._toggle_options)
         self.send_button = QPushButton("Send")
         self.send_button.setObjectName("sendButton")
         self.send_button.clicked.connect(self._on_send)
@@ -734,6 +734,38 @@ class AgentPanel(QWidget):
         self._update_turn_options()
 
     # ------------------------------------------------------------ turn options
+    def _toggle_options(self, shown: bool) -> None:
+        self.options.setVisible(shown)
+        if shown:
+            QApplication.instance().installEventFilter(self)
+            self.agentOptionsShown.emit()
+        else:
+            QApplication.instance().removeEventFilter(self)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self.model_button.setChecked(False)
+        super().hideEvent(event)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        """While the picker is open, let outside clicks through and take Esc before viewport shortcuts."""
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonPress and isinstance(obj, QWidget):
+            # A label's press can bubble past the row. A combo's list is a separate popup window.
+            pos = event.globalPosition().toPoint()
+            popup = QApplication.activePopupWidget()
+            inside = [self.options, self.model_button]
+            if popup and self.options.isAncestorOf(popup.parentWidget()):
+                inside.append(popup)
+            if not any(w.rect().contains(w.mapFromGlobal(pos)) for w in inside):
+                self.model_button.setChecked(False)
+        elif (kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and event.key() == Qt.Key.Key_Escape
+              and isinstance(obj, QWidget) and obj.window() is self.window() and not QApplication.activePopupWidget()):
+            event.accept()
+            if kind == QEvent.Type.KeyPress:
+                self.model_button.setChecked(False)
+            return True
+        return False
+
     def set_turn_options(self, models: tuple[ModelOption, ...], model: str = "", effort: str = "") -> None:
         self._models = {option.value: option for option in models}
         with QSignalBlocker(self.model_choice):

@@ -109,7 +109,9 @@ bought parts, MOCK and "undecided" for mock parts.
   [tree_thumbnail]`), in the finish the viewer gives it, beside its name; an outlined slot until it is in, none for a
   part that does not build; a hidden part's is dimmed with its name. Drawn in the kernel worker (op
   `part_thumbnail`) from the BREP the kernel already wrote for the viewer, by the catalog's rasterizer
-  (`catalog/thumbnail.py`, its look from `data/catalog.toml [thumbnail]`), and kept as a PNG in the project's
+  (`catalog/thumbnail.py`, its look from `data/catalog.toml [thumbnail]`; a rod or rail laid along the diagonal, a
+  flat or bent part seen from higher when that shows it bigger, a thin body drawn at least `min_width` wide so it is
+  never a hairline), and kept as a PNG in the project's
   `shared_cache_dir` (`thumbnails/`, the 2000 most recently used): a vendor's CAD, and its picture, never leaves its
   project. A PNG is named by the BREP's content hash, the finish and the look, so a part drawn once is read again on
   every open, and a changed part or finish gets a new one. The tree asks for them after it is shown, on one

@@ -93,15 +93,27 @@ def _vertex_normals(verts: np.ndarray, tris: np.ndarray) -> tuple[np.ndarray, np
     return tn, vn
 
 
-def rasterize(verts: np.ndarray, tris: np.ndarray, faces: np.ndarray, size: int, view, margin: float = 0.06):
-    """Draw the triangles in an orthographic view from ``view``: (mask, depth, normal, face) buffers of
-    ``size`` × ``size`` (row 0 at the top). Vectorized over triangles of similar size (no per-pixel Python)."""
+def view_basis(view, roll: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(right, up, towards the eye) of an orthographic view from ``view``, Z up on the screen, the picture turned
+    by ``roll`` radians (counter-clockwise)."""
     d = _unit(view)  # towards the eye
     up = np.array([0.0, 0.0, 1.0])
     if abs(d @ up) > 0.99:
         up = np.array([0.0, 1.0, 0.0])
     right = _unit(np.cross(up, d))
     upv = np.cross(d, right)
+    if roll:
+        c, s = math.cos(roll), math.sin(roll)
+        right, upv = c * right - s * upv, s * right + c * upv
+    return right, upv, d
+
+
+def rasterize(verts: np.ndarray, tris: np.ndarray, faces: np.ndarray, size: int, view, margin: float = 0.06,
+              roll: float = 0.0):
+    """Draw the triangles in an orthographic view from ``view`` (turned by ``roll``): (mask, depth, normal, face)
+    buffers of ``size`` × ``size`` (row 0 at the top). Vectorized over triangles of similar size (no per-pixel
+    Python)."""
+    right, upv, d = view_basis(view, roll)
     sx, sy, sz = verts @ right, verts @ upv, verts @ d
     lo_x, hi_x, lo_y, hi_y = sx.min(), sx.max(), sy.min(), sy.max()
     span = max(hi_x - lo_x, hi_y - lo_y) or 1.0

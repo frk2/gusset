@@ -16,8 +16,9 @@ a second time.
 
 The view has two quality tiers (``quality``). On a hardware GPU ("high") an overhead light casts
 a shadow map onto a ground under the scene: a disc that fades into the background, so the
-parts sit on something. Software OpenGL (Mesa llvmpipe: CI, virtual displays, a Windows VM)
-gets "low": the same lighting and edges without the ground, shadow and outline, which would cost it frames.
+parts sit on something, with a grid on it (lines every 10^n mm, finer as the view zooms in, fainter towards the back
+of the floor) that shows the floor's lie and the scene's scale. Software OpenGL (Mesa llvmpipe: CI, virtual displays, a Windows VM)
+gets "low": the same lighting and edges without the ground, grid, shadow and outline, which would cost it frames.
 ``GUSSET_VIEW_QUALITY=high|low`` overrides the choice.
 """
 
@@ -392,6 +393,89 @@ GROUND_TEXTURE = 256
 GROUND_RAMP = 0.7  # the outer share of the disc's radius over which it fades out
 GROUND_REACH = 1.6  # the disc's radius, in multiples of the scene's horizontal half-diagonal
 GROUND_GAP = 0.002  # below the lowest point, in multiples of the scene's diagonal (no z-fighting with a base face)
+# The grid on the ground (``grid_program``): lines every 10^n mm, a few levels at once. The finest level shown has
+# cells of at least GRID_CELL px and fades in as it grows to ten times that, when it is the next level's coarser
+# lines; so the spacing follows the zoom without a jump. The lines fade out before the disc does (GRID_REACH of its
+# radius, over GRID_RAMP of that) and towards the back of the floor (to GRID_FAR of their opacity), which reads as
+# depth in the orthographic view.
+GRID_CELL = 9.0  # px
+GRID_LINE = 1.0  # px, the lines' width
+GRID_REACH = 0.8
+GRID_RAMP = 0.6
+GRID_FAR = 0.35
+GRID_LIFT = 0.25  # above the disc, in multiples of GROUND_GAP (between the disc and the scene's lowest point)
+
+# Unlit lines on the ground's plane, antialiased by their screen footprint (fwidth). The grid's face is the square
+# -1..1 in its own coordinates, scaled and moved onto the disc, so its vertices say where each point is on the disc and
+# the program needs no uniform: its numbers are constants written into the source, and every GL context (the viewport,
+# a report's renderer) builds it alike. OCCT's declarations give the matrices, THE_SHADER_IN/OUT and occSetFragColor
+# on every GLSL version it targets.
+GRID_VERTEX = """
+THE_SHADER_OUT vec3 vWorld;
+THE_SHADER_OUT vec2 vDisc;
+void main()
+{
+  vec4 aWorld = occModelWorldMatrix * occVertex;
+  vWorld = aWorld.xyz;
+  vDisc = occVertex.xy;  // the face is -1..1 in its own coordinates, scaled to the grid's reach on the disc
+  gl_Position = occProjectionMatrix * occWorldViewMatrix * aWorld;
+}
+"""
+GRID_FRAGMENT = """
+THE_SHADER_IN vec3 vWorld;
+THE_SHADER_IN vec2 vDisc;  // -1..1 across the grid's reach
+const vec3  THE_COLOR = vec3(%(r)s, %(g)s, %(b)s);
+const float THE_FAINT = %(faint)s;  // the finest level's opacity once grown
+const float THE_STRONG = %(strong)s;  // the coarsest level's
+const float THE_CELL = %(cell)s;  // px, the finest cell shown
+const float THE_WIDTH = %(width)s;  // px
+const float THE_RAMP = %(ramp)s;
+const float THE_FAR = %(far)s;
+
+float gridLine(vec2 thePos, vec2 thePx, float theStep)
+{
+  vec2 aDist = abs(fract(thePos / theStep - 0.5) - 0.5) * theStep / thePx;  // to the nearest line, in px
+  return 1.0 - clamp(min(aDist.x, aDist.y) - 0.5 * THE_WIDTH + 0.5, 0.0, 1.0);
+}
+
+void main()
+{
+  vec2 aPx = max(fwidth(vWorld.xy), vec2(1.0e-6));  // mm per pixel along x and y
+  float aLod = log(max(aPx.x, aPx.y) * THE_CELL) / log(10.0);
+  float aGrow = 1.0 - fract(aLod);  // 0 as the finest level appears, 1 when its cells are ten times THE_CELL
+  float aStep = pow(10.0, floor(aLod) + 1.0);
+  float anAlpha = max(gridLine(vWorld.xy, aPx, aStep) * THE_FAINT * aGrow,
+                  max(gridLine(vWorld.xy, aPx, aStep * 10.0) * mix(THE_FAINT, THE_STRONG, aGrow),
+                      gridLine(vWorld.xy, aPx, aStep * 100.0) * THE_STRONG));
+  float aRim = clamp((1.0 - length(vDisc)) / THE_RAMP, 0.0, 1.0);
+  anAlpha *= aRim * aRim * (3.0 - 2.0 * aRim);
+  // fainter towards the back of the floor: the view direction's horizontal part (the world-to-eye matrix's third
+  // row is the eye's backward axis); none from straight above
+  vec2 aBack = -vec2(occWorldViewMatrix[0].z, occWorldViewMatrix[1].z);
+  anAlpha *= mix(1.0, THE_FAR, 0.5 + 0.5 * clamp(dot(vDisc, aBack), -1.0, 1.0));
+  if (anAlpha < 0.002)
+  {
+    discard;  // between the lines: nothing to blend (most of the face)
+  }
+  occSetFragColor(vec4(THE_COLOR, anAlpha));
+}
+"""
+
+
+@functools.cache
+def grid_program(color: tuple[float, float, float], faint: float, strong: float):
+    """The grid's shader program for a theme's ``grid`` (one per theme: a program carries its constants)."""
+    from OCP.Graphic3d import Graphic3d_ShaderObject, Graphic3d_ShaderProgram, Graphic3d_TypeOfShaderObject
+
+    numbers = {"r": color[0], "g": color[1], "b": color[2], "faint": faint, "strong": strong, "cell": GRID_CELL,
+               "width": GRID_LINE, "ramp": GRID_RAMP, "far": GRID_FAR}
+    program = Graphic3d_ShaderProgram()
+    program.SetId(TCollection_AsciiString("gusset_grid_" + "_".join(f"{v:g}" for v in (*color, faint, strong))))
+    for kind, source in ((Graphic3d_TypeOfShaderObject.Graphic3d_TOS_VERTEX, GRID_VERTEX),
+                         (Graphic3d_TypeOfShaderObject.Graphic3d_TOS_FRAGMENT,
+                          GRID_FRAGMENT % {k: f"{float(v):.4f}" for k, v in numbers.items()})):
+        program.AttachShader(Graphic3d_ShaderObject.CreateFromSource_s(kind, TCollection_AsciiString(source)))
+    return program
 
 
 @functools.cache
@@ -419,17 +503,20 @@ def ground_texture() -> Path:
 
 
 class Ground:
-    """A ground under the scene that catches the overhead light's shadow and fades into the background.
+    """A ground under the scene that catches the overhead light's shadow and fades into the background, with a grid
+    on it whose spacing follows the zoom (``grid_program``).
 
-    A textured square face with a radial alpha ramp, under the scene's bounding box, placed on each ``update``
-    (the view's redraw). When the scene's bounds change it is made again in place (two triangles): OCCT draws no
-    shaded faces of a textured shape that has a location or a replaced shape. It is not selectable, is hidden when
-    the camera looks from the horizon or below, and stays out of the scene's bounds: ``aside`` marks it infinite
-    while a fit or ``update`` measures them (OCCT never draws an infinite structure, so only meanwhile)."""
+    Two square faces under the scene's bounding box, placed on each ``update`` (the view's redraw): the disc, textured
+    with a radial alpha ramp, and just above it the grid, drawn after it. When the scene's bounds change they are made
+    again in place (two triangles each): OCCT draws no shaded faces of a textured shape that has a location or a
+    replaced shape. They are not selectable, are hidden when the camera looks from the horizon or below, and stay out
+    of the scene's bounds: ``aside`` marks them infinite while a fit or ``update`` measures them (OCCT never draws an
+    infinite structure, so only meanwhile)."""
 
     def __init__(self, context):
         self.context = context
         self.ais = None
+        self.grid = None
         self.placed: tuple[float, float, float, float] | None = None
         self.shown = False
 
@@ -445,6 +532,7 @@ class Ground:
         ais.SetTextureRepeat(False, 1.0, 1.0)
         ais.SetTextureMapOn()
         ais.EnableTextureModulate()
+        ais.SetDisplayMode(3)  # AIS_TexturedShape's textured shading
         color, emission = CURRENT.ground
         ais.SetMaterial(material({"color": color, "metallic": 0.0, "roughness": 0.95, "emission": emission}))
         drawer = ais.Attributes()
@@ -453,22 +541,51 @@ class Ground:
         drawer.ShadingAspect().Aspect().SetAlphaMode(Graphic3d_AlphaMode.Graphic3d_AlphaMode_Blend, 0.5)
         return ais
 
+    @staticmethod
+    def _make_grid(x: float, y: float, z: float, half: float):
+        """The grid's face: the square -1..1 scaled to the grid's reach and moved onto the disc (an untextured shape
+        draws with a location), drawn by its program alone."""
+        from OCP.AIS import AIS_Shape
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+        from OCP.gp import gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
+
+        ais = AIS_Shape(BRepBuilderAPI_MakeFace(gp_Pln(), -1.0, 1.0, -1.0, 1.0).Face())
+        ais.SetDisplayMode(1)  # shaded
+        drawer = ais.Attributes()
+        drawer.SetupOwnShadingAspect()
+        drawer.SetFaceBoundaryDraw(False)
+        drawer.SetFreeBoundaryDraw(False)
+        aspect = drawer.ShadingAspect().Aspect()
+        aspect.SetAlphaMode(Graphic3d_AlphaMode.Graphic3d_AlphaMode_Blend, 0.5)
+        aspect.SetShaderProgram(grid_program(*CURRENT.grid))
+        trsf = gp_Trsf()
+        trsf.SetScale(gp_Pnt(0, 0, 0), half)
+        moved = gp_Trsf()
+        moved.SetTranslation(gp_Vec(x, y, z))
+        ais.SetLocalTransformation(moved.Multiplied(trsf))
+        return ais
+
+    def _faces(self):
+        return [ais for ais in (self.ais, self.grid) if ais is not None]
+
     @contextmanager
     def aside(self, view) -> Iterator[None]:
         """Leave the ground out of ``view``'s bounds (``FitAll``, ``MinMaxValues``) inside: infinite meanwhile, with
         OCCT's cached bounds dropped before and after."""
-        ais = self.ais if self.shown else None
-        if ais is None:
+        faces = self._faces() if self.shown else []
+        if not faces:
             yield
             return
         from OCP.Graphic3d import Graphic3d_ZLayerId_Default
 
-        ais.SetInfiniteState(True)
+        for ais in faces:
+            ais.SetInfiniteState(True)
         view.View().InvalidateZLayerBoundingBox(Graphic3d_ZLayerId_Default)
         try:
             yield
         finally:
-            ais.SetInfiniteState(False)
+            for ais in faces:
+                ais.SetInfiniteState(False)
             view.View().InvalidateZLayerBoundingBox(Graphic3d_ZLayerId_Default)
 
     def update(self, view) -> None:
@@ -485,14 +602,21 @@ class Ground:
         if self.placed is None or any(abs(a - b) > 1e-6 * diag for a, b in zip(placed, self.placed, strict=True)):
             self._show(False)
             self.placed = placed
-            self.ais = self._make(*placed)
+            x, y, z, half = placed
+            self.ais = self._make(x, y, z, half)
+            self.grid = self._make_grid(x, y, z + GRID_LIFT * GROUND_GAP * diag, half * GRID_REACH)
         self._show(True)
 
     def _show(self, on: bool) -> None:
         if on == self.shown or self.ais is None:
             return
-        if on:
-            self.context.Display(self.ais, 3, -1, False)  # 3: AIS_TexturedShape's textured shading
-        else:
-            self.context.Remove(self.ais, False)
+        from OCP.Graphic3d import Graphic3d_DisplayPriority
+
+        for ais in self._faces():
+            if on:
+                self.context.Display(ais, False)
+                if ais is self.grid:  # blended after the disc
+                    self.context.SetDisplayPriority(ais, Graphic3d_DisplayPriority.Graphic3d_DisplayPriority_Above)
+            else:
+                self.context.Remove(ais, False)
         self.shown = on

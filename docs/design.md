@@ -349,8 +349,8 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   shape, so the solve then reads every pair as before and finds the same results. The first look at a build starts
   the workers when pairs wait, so they are ready for the full solve; they stop after two idle minutes or with the
   kernel, and a worker that fails leaves its pairs to the kernel. On the swing arm (98 pairs, none known): the full
-  solve's interference 20.5 s before, 13.5 s with the near solids and meshes alone, about 7 s with three workers
-  (measured on a loaded machine).
+  solve's interference 20.5 s before, 13.5 s with the near solids and meshes alone, about 7 s with three workers;
+  on a loaded machine the whole cold solve went from 45–57 s to 11 s.
   More than 0.01 mm³ is an error with the faces of both; flush faces and exact fits
   (a shaft in a bore) have no volume. The limits live in `data/interference.toml`.
   Gusset ships OCCT 8.0.1 with two Boolean fixes (frk2/OCCT 62897471d2, the wheels
@@ -398,8 +398,8 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   Only a whole project's build reuses (opening it, a rebuild of everything): a part named to build (an edit, a
   rebuild of that part) always runs its script, and so does every part while the Status tab's Verbose is on.
   The kernel then measures and solves against the BREP read back without the viewer's triangles; its content hash
-  is the build's, so the pair and metrics caches still find it. The Status tab says "cached". On the swing arm the
-  first look went from 22 s to 1.8 s.
+  is the build's, so the pair and metrics caches still find it. The Status tab says "cached". On the swing arm
+  (measured on a loaded machine, main and this change in turn) a reopen's first look went from 35–40 s to 3–4 s.
   **The model while a slow part builds.** The app's builds (`regen_async`: opening a project, a whole rebuild)
   ask the kernel for `progress`: the sources that were quick last time build first (each source's last build time
   is kept in the project's cache folder, `build_seconds.json`, only a hint), and before one that took a second or

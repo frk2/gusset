@@ -26,7 +26,7 @@ MEMORY_LIMIT = 600  # images kept for this session (the oldest go first)
 
 class TreeThumbs(QObject):
     ready = Signal(str, QImage)  # the image's key (its PNG's path) and the image, sized for ``size`` logical pixels
-    _done = Signal(str, object)  # from the thread: the key, and the QImage or None
+    _done = Signal(str, object)  # from the thread: the key, and the PNG's bytes or None
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -76,33 +76,33 @@ class TreeThumbs(QObject):
             if key is None or self.closed:
                 return
             path = Path(key)
-            img = None
+            data = None
             try:
                 if path.is_file():
                     os.utime(path)  # recently used: the cache keeps it (``part_thumbnails.LIMIT``)
                 elif self.kernel is not None and Path(brep).is_file():
                     self.kernel.part_thumbnail(brep, finish, path)
                     self.renders += 1
-                img = QImage.fromData(path.read_bytes())
-                if img.isNull():
-                    img = None
-                else:
-                    img.setDevicePixelRatio(max(1.0, img.width() / self.size))
+                data = path.read_bytes()  # only bytes here: Qt decodes it on the UI thread (``_on_done``)
             except Exception:  # noqa: BLE001 - a row without its image, never an error
-                img = None
+                data = None
             if self.closed:
                 return
             try:
-                self._done.emit(key, img)
+                self._done.emit(key, data)
             except RuntimeError:  # the tree went away while it drew
                 return
 
     # -------------------------------------------------------------- results (UI thread)
-    def _on_done(self, key: str, img: QImage | None) -> None:
+    def _on_done(self, key: str, data: bytes | None) -> None:
+        """A thumbnail's PNG in, decoded here on the UI thread (a 72 px PNG: a fraction of a millisecond). Decoded on
+        the thread, a probe hung with the thread inside QImage.fromData and the UI thread blocked in its event loop."""
         self.pending.discard(key)
-        if img is None:
+        img = QImage.fromData(data, "PNG") if data else None
+        if img is None or img.isNull():
             self.failed.add(key)
             return
+        img.setDevicePixelRatio(max(1.0, img.width() / self.size))
         self.images[key] = img
         while len(self.images) > MEMORY_LIMIT:
             self.images.pop(next(iter(self.images)))

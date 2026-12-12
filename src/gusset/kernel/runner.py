@@ -164,11 +164,31 @@ def _build_mock(project: Project, part: PartFile, prov: MockPart, namespace: dic
     return shape
 
 
-def build_part(project: Project, part: PartFile, *, unmodified_import: bool = False) -> dict[str, Any]:
+def build_part(project: Project, part: PartFile, *, unmodified_import: bool = False,
+               reuse: bool = False) -> dict[str, Any]:
+    """Build a part. With ``reuse`` (a whole project's build: opening it, a rebuild of everything) read its last build
+    back when nothing it was built from has changed (``partcache``), unless the Status tab's Verbose wants the
+    script's debug records; a part named to build always runs, and a successful build is kept either way."""
+    from . import partcache
+
     with events.step(f"part {part.name}"):
-        out = _build_part(project, part, unmodified_import=unmodified_import)
+        build_key = partcache.key(project, part, unmodified_import=unmodified_import)
+        reuse = reuse and build_key is not None and not events.verbose()
+        kept = partcache.load(project, part, build_key) if reuse else None
+        if kept is not None:
+            out, shape = kept
+            _remember(project, out, shape, out.get("frames"))
+        else:
+            _COMPONENTS_READ.clear()
+            out = _build_part(project, part, unmodified_import=unmodified_import)
+            if build_key and out.get("ok") and not out.get("dfm_error"):
+                partcache.save(project, part, build_key, out, partcache.project_modules(project),
+                               list(_COMPONENTS_READ))
     _report_item(out)
     return out
+
+
+_COMPONENTS_READ: list[Path] = []  # the folders of the components the part being built loaded (``_bought_base``)
 
 
 def _report_item(out: dict[str, Any]) -> None:
@@ -428,6 +448,7 @@ def _bought_base(project: Project, name: str) -> dict[str, Any]:
     if comp is None:
         raise BuilderError(f"no bought component {name!r} in components/: a modified bought part starts from one the "
                            "project has (place or import it first)")
+    _COMPONENTS_READ.append(comp.path)
     if comp.missing_model:
         raise BuilderError(f"components/{name}: {comp.error}")
     if comp.error or comp.source is None:
@@ -677,7 +698,8 @@ def build_project(root: str, parts: list[str] | None = None, components: bool | 
             _send_progress(project, [s.name for _, s in todo[i:]])
             shown, since = time.perf_counter(), 0
         t0 = time.perf_counter()
-        built[(kind, src.name)] = (build_part(project, src, unmodified_import=unmodified_import) if kind == "part"
+        built[(kind, src.name)] = (build_part(project, src, unmodified_import=unmodified_import,
+                                              reuse=wanted is None) if kind == "part"
                                    else build_component(project, src))
         since, took = since + 1, time.perf_counter() - t0
     order = [("part", p.name) for p in project.parts] + [("component", c.name) for c in project.components]

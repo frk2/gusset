@@ -50,6 +50,9 @@ os.environ.setdefault("GUSSET_NO_NETWORK", "1")
 # Gusset's cache folder (built-in catalog renders): a scratch folder, never the user's
 os.environ.setdefault("GUSSET_CACHE", tempfile.mkdtemp(prefix="gusset-test-cache-"))
 os.environ.setdefault("GUSSET_STOCK_AUTO", "0")
+# no interference pair workers (kernel/pairpool.py): each test's kernel checks its few pairs itself, as it would with
+# fewer than pairpool.MIN_PAIRS; tests/assembly/test_pair_workers.py turns them on
+os.environ.setdefault("GUSSET_PAIR_WORKERS", "0")
 # the app's settings (view toggles, last project, the agent's model; app/settings.py): a scratch file, never the
 # user's. A test that turns the Dimensions display off must not turn it off in the user's own Gusset (it did: a
 # dimension the user then added was saved but never drawn).

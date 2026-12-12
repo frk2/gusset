@@ -174,6 +174,11 @@ def install() -> None:
 _verbose: bool | None = None
 
 
+def verbose() -> bool:
+    """Is the Status tab's Verbose on (build123d's debug records wanted)?"""
+    return bool(_verbose)
+
+
 def set_verbose(on: bool) -> None:
     """Verbose: build123d's debug records and every library's info records; else warnings (and Gusset's info)."""
     global _verbose

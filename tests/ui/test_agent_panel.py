@@ -311,6 +311,42 @@ def test_the_message_box_is_one_line_and_the_model_button_shows_the_choices(qtbo
 
 
 @pytest.mark.pr_ui
+def test_model_picker_dismisses_on_outside_click_or_escape(qtbot, demo_project, fake_cli, tmp_path, monkeypatch):
+    monkeypatch.setenv("GUSSET_SETTINGS", str(tmp_path / "picker.ini"))
+    w = open_window(qtbot, demo_project)
+    panel = w.agent
+    combo = panel.model_choice
+    qtbot.waitUntil(lambda: combo.findData("sonnet") > 0)
+    left = Qt.MouseButton.LeftButton
+
+    qtbot.mouseClick(panel.model_button, left)
+    qtbot.mouseClick(panel.options.findChild(QLabel), left)
+    qtbot.mouseClick(combo, left)
+    view = combo.view()
+    qtbot.waitUntil(view.isVisible)
+    qtbot.wait(QApplication.doubleClickInterval())  # Qt guards against releasing the opening click on an item
+    index = combo.model().index(combo.findData("sonnet"), 0)
+    qtbot.mouseClick(view.viewport(), left, pos=view.visualRect(index).center())
+    assert combo.currentData() == "sonnet" and panel.options.isVisible()
+    qtbot.mouseClick(panel.model_button, left)
+    assert not panel.options.isVisible()
+
+    for target in (panel.transcript.viewport(), w.tree.viewport(), w.viewer, panel.input.viewport()):
+        qtbot.mouseClick(panel.model_button, left)
+        assert panel.options.isVisible()
+        qtbot.mouseClick(target, left)
+        assert not panel.options.isVisible() and not panel.model_button.isChecked()
+    assert panel.input.hasFocus()  # the outside click still reaches its target
+
+    for target in (combo, w.viewer):
+        qtbot.mouseClick(panel.model_button, left)
+        target.setFocus()
+        qtbot.keyClick(target, Qt.Key.Key_Escape)
+        assert not panel.options.isVisible() and not panel.model_button.isChecked()
+    assert combo.currentData() == "sonnet"
+
+
+@pytest.mark.pr_ui
 def test_the_agent_picker_names_each_cli_and_its_state(qtbot, evidence_dir):
     from gusset.agent.cli import ModelOption
     from gusset.app.window import STYLE

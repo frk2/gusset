@@ -99,6 +99,8 @@ class StandaloneBackend:
         s = self.service
         args.pop("use", None)  # a new part's words for the app's guided assembly; nothing here shows them
         args.pop("title", None)
+        args.pop("intent", None)
+        args.pop("together", None)
         args.pop("comes_from", None)  # the way a part joins, for the app's guided assembly too
         if tool == "get_selection":
             return {"selection": [], "note": "no Gusset window is attached; selection is empty"}
@@ -198,6 +200,12 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
                 keep = name in DISPATCHER_TOOLS
             else:
                 keep = name not in DISPATCH_ONLY and (agent is not None or name not in TASK_AGENT_ONLY)
+            if "together" in fn.__annotations__:
+                fn.__doc__ += (
+                    "\nGroup all moving instances serving one purpose on the same host or joined to each other. "
+                    "Repeat the same short `intent` and `together` (all their instance names) on every add and mate. "
+                    "Separate different purposes. Omit together only for a single part. "
+                    "Every call requiring comes_from also requires intent.")
             return register(**kw)(fn) if keep else fn
         return deco
 
@@ -234,7 +242,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("read_part", name=name)
 
     @server.tool(structured_output=True)
-    def new_part(name: str, code: str, use: str | None = None, title: str | None = None) -> dict[str, Any]:
+    def new_part(name: str, code: str, use: str | None = None, title: str | None = None,
+                 intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Create parts/<name>.py and build it. The code starts with its provenance header
         `PART = made(by=<maker>, process=...)`, builds with that process's builder (`b = PART.builder()`) and
         assigns `result = b.part()`. Add the fewest datums that define it (an axis it turns about, a bore, a mounting
@@ -242,8 +251,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         `DATUMS = {"pivot": Axis(...), "mount": Plane(...)}`, named for their job once the user has said what the
         part is for, else generically (axis_1, plane_1): Gusset draws them in the viewport and they are joint frames
         too. Returns build status, errors, metrics and the DFM summary (errors, warnings, info and each
-        finding). `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
-        return call("new_part", name=name, code=code, use=use, title=title)
+        finding). `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them."""
+        return call("new_part", name=name, code=code, use=use, title=title, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def edit_part(name: str, code: str | None = None, find: str | None = None, replace: str | None = None) -> dict[str, Any]:
@@ -453,22 +462,24 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     @server.tool(structured_output=True)
     def add_component(source: str, name: str | None = None, count: int = 1, ground: bool = False,
                       at: list[float] | None = None, rotate: list[float] | None = None,
-                      use: str | None = None, title: str | None = None) -> dict[str, Any]:
+                      use: str | None = None, title: str | None = None,
+                      intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Add an instance (or `count` instances) of a part (parts/<source>.py) or bought component
         (components/<source>/) to assembly.py, creating it if needed. The first one is grounded; give
         ground=True for the one that stays put. at/rotate (mm, degrees) place only the grounded instance: every
         other one is placed by a joint (add_joint, fasten, place(target=...)) and a position for it is refused.
         If nothing can hold it yet, ask the user with ask_position before you hold it at a position (fix_position).
-        Provenance comes from the source. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
+        Provenance comes from the source. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them."""
         return call("add_component", source=source, name=name, count=count, ground=ground, at=at, rotate=rotate,
-                    use=use, title=title)
+                    use=use, title=title, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def add_joint(type: str, a: Any, b: Any, name: str | None = None, angle: float | None = None,  # noqa: A002
                   position: float | None = None, angles: list[float] | None = None, limits: Any = None,
                   angle_limits: list[float] | None = None, position_limits: list[float] | None = None,
                   offset: Any = None, offset_rotate: list[float] | None = None,
-                  flip: bool | None = None, join: Any = None, comes_from: Any = None) -> dict[str, Any]:
+                  flip: bool | None = None, join: Any = None, comes_from: Any = None,
+                  intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Connect two component instances. type: rigid, revolute (angle, limits deg), linear (position,
         limits mm), cylindrical (angle, position, angle_limits, position_limits) or ball (angles [rx, ry,
         rz], limits [[lo, hi] x3]). a and b are refs on components only: "inst" (origin),
@@ -489,7 +500,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         or a mock part, needs none, but give a press-fitted mock "pressed" to have its fit checked. Returns the assembly with DOF and checks. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
         return call("add_joint", type=type, a=a, b=b, name=name, angle=angle, position=position, angles=angles,
                     limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
-                    offset_rotate=offset_rotate, flip=flip, join=join, comes_from=comes_from)
+                    offset_rotate=offset_rotate, flip=flip, join=join, comes_from=comes_from, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def edit_joint(name: str, type: str | None = None, a: Any = None, b: Any = None,  # noqa: A002
@@ -497,13 +508,14 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
                    limits: Any = None, angle_limits: list[float] | None = None,
                    position_limits: list[float] | None = None, offset: Any = None,
                    offset_rotate: list[float] | None = None, flip: bool | None = None,
-                   join: Any = None, comes_from: Any = None) -> dict[str, Any]:
+                   join: Any = None, comes_from: Any = None,
+                   intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Change a joint in assembly.py: its type, sides, values, limits, offset, flip or a rigid
         joint's join (how it is held; see add_joint). A change that moves the part it places plays its join
         again, from where it was. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
         return call("edit_joint", name=name, type=type, a=a, b=b, angle=angle, position=position, angles=angles,
                     limits=limits, angle_limits=angle_limits, position_limits=position_limits, offset=offset,
-                    offset_rotate=offset_rotate, flip=flip, join=join, comes_from=comes_from)
+                    offset_rotate=offset_rotate, flip=flip, join=join, comes_from=comes_from, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def ask_position(component: str, at: list[float], why: str, rotate: list[float] | None = None) -> dict[str, Any]:
@@ -554,11 +566,12 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def fix_position(component: str, at: list[float] | None = None, rotate: list[float] | None = None,
-                     release: bool = False, comes_from: Any = None) -> dict[str, Any]:
+                     release: bool = False, comes_from: Any = None,
+                     intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Hold a component at a position in the world (fixed=True, drawn with an anchor) instead of by a joint:
         only the position the user allowed after ask_position (Gusset refuses any other). release=True takes the
         position away (it floats until a joint places it), e.g. before you join it after all. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
-        return call("fix_position", component=component, at=at, rotate=rotate, release=release, comes_from=comes_from)
+        return call("fix_position", component=component, at=at, rotate=rotate, release=release, comes_from=comes_from, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def set_joint_value(name: str, value: Any = None, angle: float | None = None, position: float | None = None,
@@ -574,7 +587,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def fasten(screw: str, hole: Any, seat: Any = None, name: str | None = None, depth: float = 0.0,
-               holds: str | None = None, comes_from: Any = None) -> dict[str, Any]:
+               holds: str | None = None, comes_from: Any = None,
+               intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Put a screw into a hole: the screw's axis on the hole's axis and the underside of its head on
         the seat (a planar face around the hole; default: the hole's end facing out along +z). screw is a
         screw instance, or a screw component (a new instance is added). hole is a cylindrical face or
@@ -584,7 +598,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         end in a tapped hole of the other part, or put a nut on it (add_joint rigid from
         "<screw>/frame/head" to "<nut>/frame/axis", offset = the clamped thickness). `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
         return call("fasten", screw=screw, hole=hole, seat=seat, name=name, depth=depth, holds=holds,
-                    comes_from=comes_from)
+                    comes_from=comes_from, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def check_assembly(motion: bool = True) -> dict[str, Any]:
@@ -613,7 +627,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def add_constraint(name: str, kind: str, a: Any, b: Any, tol: float | None = None,
-                       about: Any = None, comes_from: Any = None) -> dict[str, Any]:
+                       about: Any = None, comes_from: Any = None,
+                       intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Add a constraint to assembly.py, drawn as a symbol between its two refs at all times: kind "parallel",
         "perpendicular" (axes and planes), "coaxial" (two axes on one line) or "coincident" (a point on a point,
         axis or plane; an axis in a plane; two planes in one), "midpoint" (a point at a reference line's middle),
@@ -624,7 +639,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         with freedom left (a floating one in all six, a jointed one through its joints' free values), moves so it
         holds; assembly.py keeps where they start. Refs as for add_dimension.
         The same name replaces it; remove(name) deletes it. Returns whether it holds and how far off. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
-        return call("add_constraint", name=name, kind=kind, a=a, b=b, tol=tol, about=about, comes_from=comes_from)
+        return call("add_constraint", name=name, kind=kind, a=a, b=b, tol=tol, about=about, comes_from=comes_from, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def set_dimension(name: str, value: float | None = None, tol: float | None = None,
@@ -989,7 +1004,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
               target: Any = None, joint: str | None = None, frame: str | None = None, offset: Any = None,
               flip: bool | None = None, at: list[float] | None = None, rotate: list[float] | None = None,
               ground: bool = False, use: str | None = None,
-              title: str | None = None, comes_from: Any = None) -> dict[str, Any]:
+              title: str | None = None, comes_from: Any = None,
+              intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Drop a bought component into the project and the assembly as one undoable step. component: a
         catalog id from catalog_search ("bearing_deep_groove/M10-26-8", or a family with size), "lib:<name>"
         from My library, or a component the project has (an imported STEP). choices: {"length": 12} for a
@@ -1000,14 +1016,15 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         collar slides onto a shaft from its tip. joint overrides the type (e.g. "revolute"), frame the
         component's frame, offset/flip adjust it. Without a target the component floats beside the assembly
         (the first one is grounded) until a joint places it; at/rotate are for the grounded one only (a position for
-        any other is refused: ask_position). Returns the joint, why, and the DOF and floating check. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
+        any other is refused: ask_position). Returns the joint, why, and the DOF and floating check. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. `comes_from`: the way the part this places or moves comes in, as the user watches it join: a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above", "below". Work it out from what the part is and how it is fitted: a screw or bolt from its head's side (its tip leads, never head first), a nut or washer from the screw's tip, a part on a face from outside the face, a shaft from the end it slides in from. Shown only, never written to a file. Required in a task whenever a call places or moves a part (not a release, a place without a target, or a constraint between two references)."""
         return call("place", component=component, size=size, name=name, choices=choices, target=target,
                     joint=joint, frame=frame, offset=offset, flip=flip, at=at, rotate=rotate, ground=ground, use=use,
-                    title=title, comes_from=comes_from)
+                    title=title, comes_from=comes_from, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def new_mock(name: str, code: str, attach: list[dict[str, Any]], instance: str | None = None,
-                 use: str | None = None, title: str | None = None) -> dict[str, Any]:
+                 use: str | None = None, title: str | None = None, comes_from: Any = None,
+                 intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Add a mock part: a stand-in for a part whose vendor or maker is not decided yet (the user asked for a
         mock, or no catalog or vendor part is chosen), modelled from scratch around its attach points, as one
         undoable step. code: parts/<name>.py with `PART = mock("what it is, its rough size and interfaces",
@@ -1018,9 +1035,10 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         component: the user's selection or "plate/face/4", "coupler/frame/bore_b">, "type": "rigid" (default) |
         "revolute" | ..., "offset", "flip", "angle", "name"}; the first places the mock, each further one closes a
         loop the assembly checks. Returns the mock's size, attach points, joints and the assembly's checks. A mock
-        has no maker, DFM rules or quote; the BOM lists it as to be decided. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
+        has no maker, DFM rules or quote; the BOM lists it as to be decided. Give `comes_from` for this attachment
+        (required in a task, a world direction toward where it comes from, e.g. "above" or [1, 0, 0]). `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them."""
         return call("new_mock", name=name, code=code, attach=attach, instance=instance, use=use,
-                    title=title)
+                    title=title, comes_from=comes_from, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def mocks() -> dict[str, Any]:
@@ -1030,7 +1048,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def lock_mock(part: str, component: str, frame_map: dict[str, str] | None = None, size: str | None = None,
-                  choices: dict[str, Any] | None = None, comes_from: Any = None) -> dict[str, Any]:
+                  choices: dict[str, Any] | None = None, comes_from: Any = None,
+                  intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Lock a mock down to a bought component once the user has chosen it, as one undoable step: component
         is a catalog id, "lib:<name>" or a component the project has (an imported STEP; give it frames with
         component_frames first). Every instance of the mock becomes the component and each joint on a mock
@@ -1044,21 +1063,22 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         onto its face from outside that face, a shaft from the end it slides in from. Shown only, never written to a
         file."""
         return call("lock_mock", part=part, component=component, frame_map=frame_map, size=size, choices=choices,
-                    comes_from=comes_from)
+                    comes_from=comes_from, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def import_step(path: str, name: str | None = None, vendor: str = "mcmaster", part_number: str | None = None,
                     description: str | None = None, url: str | None = None, use: str | None = None,
-                    title: str | None = None) -> dict[str, Any]:
+                    title: str | None = None,
+                    intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Import a STEP file the user downloaded or dropped (a local path; never a URL) as a bought
         component of this project: components/<name>/model.step and component.toml with provenance (vendor
         "mcmaster" needs the part number; the product page is kept as text; McMaster's model is git-ignored),
         units converted to mm, several solids as one component, healed. Gusset proposes joint frames
         (bore, outer, bottom, top, hole_n) and a spec card (bore, OD, width, thread) from the geometry; refine
         them with component_frames. The file stays in this project. Then place(name, target=...) adds it, or
-        lock_mock(mock, name) puts it in a mock's place. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
+        lock_mock(mock, name) puts it in a mock's place. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them."""
         return call("import_step", path=path, name=name, vendor=vendor, part_number=part_number,
-                    description=description, url=url, use=use, title=title)
+                    description=description, url=url, use=use, title=title, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def inspect_step_parts(path: str) -> dict[str, Any]:
@@ -1090,7 +1110,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
                          bar_diameter: float | None = None, technology: str | None = None,
                          setups: list[str] | None = None, orient: str | None = None, profile: str | None = None,
                          size: float | list[float] | None = None, wall: float | None = None,
-                         use: str | None = None, title: str | None = None) -> dict[str, Any]:
+                         use: str | None = None, title: str | None = None,
+                         intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Import a STEP file the user designed (a local path; never a URL) as a MADE part of this project, not a
         bought component: parts/<name>.step and parts/<name>.py with the provenance header and PART.imported(...).
         process: sheet_metal, tube, printed, machined or turned. maker and material default to the
@@ -1101,11 +1122,11 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         printed part's build direction. The file
         must be one solid (otherwise inspect_step_parts and import_step_parts). Builds it with DFM on the file's geometry and adds it to the assembly beside the
         others; one history step. In a task, you can then stage geometry changes in the part code. Do not
-        overwrite the saved STEP. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
+        overwrite the saved STEP. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them."""
         return call("import_part_step", path=path, process=process, maker=maker, material=material, name=name,
                     description=description, thickness=thickness, bar_diameter=bar_diameter,
                     technology=technology, setups=setups, orient=orient, profile=profile, size=size, wall=wall, place={},
-                    use=use, title=title)
+                    use=use, title=title, intent=intent, together=together)
 
     @server.tool(structured_output=True)
     def component_frames(component: str, frames: dict[str, Any] | None = None, spec: dict[str, Any] | None = None,
@@ -1141,13 +1162,14 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
     @server.tool(structured_output=True)
     def vendor_fetch_cad(vendor: str, part_number: str, name: str | None = None,
                          description: str | None = None, use: str | None = None,
-                         title: str | None = None) -> dict[str, Any]:
+                         title: str | None = None,
+                         intent: str | None = None, together: list[str] | None = None) -> dict[str, Any]:
         """Fetch a part's STEP from the vendor and import it into this project as one undoable step
         (provenance: the vendor, part number, product URL, cad_origin "vendor_api"), with proposed frames and
         spec. Then place(name, target=...), or lock_mock(mock, name) to put it in a mock's place. Name it for what
-        it is ("pivot_washer", not the part number). Same refusals as vendor_lookup. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them. Add one part, join it, then the next."""
+        it is ("pivot_washer", not the part number). Same refusals as vendor_lookup. `title` (its plain-English name, e.g. "Lead screw end bearing") and `use` (what it does in this design, e.g. "holds the lead screw's free end so it spins true"): required in a task; the user watches the part join the assembly in a bubble with them."""
         return call("vendor_fetch_cad", vendor=vendor, part_number=part_number, name=name, description=description,
-                    use=use, title=title)
+                    use=use, title=title, intent=intent, together=together)
 
 
     return server

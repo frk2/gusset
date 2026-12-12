@@ -954,13 +954,14 @@ class ViewerCore:
         return (lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())
 
     def show_target(self, ref: dict[str, Any] | None, origin: list[float] | None, axis: list[float] | None,
-                    own, final) -> None:
+                    own, final, *, append: bool = False) -> None:
         """Mark where a joining part goes (app/incoming.py): its target face or edge in the accent colour, and a ring
         at the joint's origin across its axis, the part's width. ``own``: the part's world box at ``final``."""
         from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
         from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
 
-        self.clear_target(redraw=False)
+        if not append:
+            self.clear_target(redraw=False)
         accent = _hex_color(ACCENT)
         found = self._target_shape(ref)
         if found is not None:

@@ -390,7 +390,7 @@ class Scratchpads:
             fn(agent, record)
 
     # ------------------------------------------------------------------ write
-    def write(self, agent: str, title: str, views: list[Any] | None = None) -> dict[str, Any]:
+    def write(self, agent: str, title: str, views: list[Any] | None = None, *, groups=()) -> dict[str, Any]:
         """Write (or replace) ``agent``'s scratchpad: check its Show me's against the model it shows and measure
         their dimensions there."""
         from .showme_geometry import MeasureError, instance_lookup, measure, point_of
@@ -410,6 +410,17 @@ class Scratchpads:
         lookup = instance_lookup(svc.results, scene)
         measured: list[dict[str, Any]] = []
         for v in views:
+            # Save the expansion with the view so older links keep the same scope after review.
+            named = set(view_names(v))
+            sources = named - scene.keys()
+            named.update(n for n, i in scene.items() if i["source"] in sources)
+            for group in groups:
+                parts = group["parts"]
+                if len(parts) > 1 and named.intersection(parts) and set(parts) <= scene.keys():
+                    v["parts"].extend(n for n in parts if n not in v["parts"])
+                    v.setdefault("join_groups", []).append(group)
+                    if v["label"] == v["id"]:
+                        v["label"] = group["intent"]
             missing = [n for n in view_names(v) if n not in known]
             if missing:
                 raise ScratchpadError(f"view {v['id']}: {', '.join(missing)} not in the {where} model "

@@ -1,5 +1,5 @@
 """The guided assembly (decided with Faraz on 2026-12-09, Scratchpad mockup "Guided assembly — mockup", answers A, A,
-A): in a task the viewport previews, each part the agent adds takes its turn. It hovers beside the assembly in a bubble
+A): in a task the viewport previews, each group with one purpose takes its turn. It hovers beside the assembly in a bubble
 with its plain-English name and what it does; its joint zooms the camera in where it goes, slides it in slowly from just
 off its place, and zooms out to the whole assembly before the next part. A part added meanwhile waits its turn, not
 shown. The agent must give each part a ``title`` and ``use``. The files never see any of it."""
@@ -139,7 +139,7 @@ class _Film:
 
 
 @pytest.mark.pr_ui
-def test_parts_join_one_at_a_time_in_a_guided_assembly(qtbot, demo_project, evidence_dir, monkeypatch):
+def test_unrelated_parts_take_separate_turns_in_a_guided_assembly(qtbot, demo_project, evidence_dir, monkeypatch):
     monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")  # the tests' default is reduced motion: here the parts move
     w = open_window(qtbot, demo_project)
     w.resize(1500, 950)
@@ -178,7 +178,7 @@ def test_parts_join_one_at_a_time_in_a_guided_assembly(qtbot, demo_project, evid
     with _Film(w, evidence_dir, "join") as film:
         t0 = time.monotonic()
         _call(qtbot, w, "add_joint", type="rigid", name="bearing_2_on_plate", a="base_plate/face/12",
-              b="bearing_2/frame/outer", offset=75, join="pressed", comes_from="above")
+              b="bearing_2/frame/outer", offset=75, join="pressed", comes_from="above", intent="Seat the end bearing")
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "bearing_2", timeout=60000)
         # 3. a knob the agent adds meanwhile waits its turn, not shown
         _call(qtbot, w, "add_component", source="knob", name="knob_2", title="Spare knob",
@@ -279,7 +279,7 @@ def test_a_bought_part_flies_into_the_mocks_place_it_replaces(qtbot, tmp_path, s
 
         monkeypatch.setattr(tasks, "note_way", slow_save)
         # the agent works it out from the part: a pump onto its mount from above
-        _call(qtbot, w, "lock_mock", **lock, comes_from="above")
+        _call(qtbot, w, "lock_mock", **lock, comes_from="above", intent="Drive the coolant pump")
         assert tasks.ways("T-1") == {"pump_on_rail": [0.0, 0.0, 1.0]}  # by the joint that places it
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "pump", timeout=60000)
         first = core.guide_overlay.bubble
@@ -359,7 +359,7 @@ def test_a_part_joins_seen_iso_to_its_face_through_what_is_in_its_way(qtbot, tmp
 
         film.timer.timeout.connect(sample)
         _call(qtbot, w, "add_joint", type="revolute", name="pivot_bushing_in_tube", a="swingarm/datum/pivot",
-              b="bushing/frame/bore", offset=-20, comes_from="+y")  # in along the pivot (the world's Y)
+              b="bushing/frame/bore", offset=-20, comes_from="+y", intent="Support the pivot")  # in along the pivot (the world's Y)
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "bushing", timeout=60000)
         qtbot.waitUntil(_idle(w), timeout=60000)
     # the tube was in its way: it turned see-through while the bushing went in
@@ -446,7 +446,7 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
             _call(qtbot, w, "edit_joint", name="axle_spin", a="swingarm/datum/pivot")
         assert "swingarm/datum/pivot" not in (tasks.sandbox_root("T-1") / "assembly.py").read_text(encoding="utf-8")
         # a shaft slides in from the end of its tube: along the pivot (the world's Y)
-        _call(qtbot, w, "edit_joint", name="axle_spin", a="swingarm/datum/pivot", comes_from="+y")
+        _call(qtbot, w, "edit_joint", name="axle_spin", a="swingarm/datum/pivot", comes_from="+y", intent="Move the axle to the pivot")
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "axle", timeout=60000)
         assert _key(w.live.step["from"]) == was  # its turn starts where it was
         qtbot.waitUntil(_idle(w), timeout=60000)
@@ -494,7 +494,7 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
             _call(qtbot, w, "add_joint", type="rigid", name="arm_bolt_in_hole", a="swingarm/datum/axle",
                   b="arm_bolt/frame/axis", offset=-163.5)
         _call(qtbot, w, "add_joint", type="rigid", name="arm_bolt_in_hole", a="swingarm/datum/axle",
-              b="arm_bolt/frame/axis", offset=-163.5, comes_from=heads)
+              b="arm_bolt/frame/axis", offset=-163.5, comes_from=heads, intent="Secure the arm")
         assert tasks.ways("T-1")["arm_bolt_in_hole"] == pytest.approx(heads)
         assert "comes_from" not in (tasks.sandbox_root("T-1") / "assembly.py").read_text(encoding="utf-8")
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "arm_bolt", timeout=60000)
@@ -516,4 +516,117 @@ def test_a_rearranged_part_joins_again_and_a_bolt_goes_in_shank_first(qtbot, tmp
     assert sum(old[i] * head[i] for i in range(3)) < 0, (old, head)
     assert _key(core.ais["arm_bolt"].LocalTransformation()) == _key(core.items["arm_bolt"].trsf())
     capture_window(w, w.viewer, evidence_dir / "bolt-in.png")
+    w.close()
+
+
+@pytest.mark.pr_ui
+def test_one_flight_per_intent_and_one_row_in_review(qtbot, tmp_path, evidence_dir, monkeypatch):
+    """Four mounting screws on the demo plate and a separate through bolt with a washer and nut."""
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+    demo = MOCK_DEMO.parent / "demo_bracket"
+    project = tmp_path / "mounting_plate"
+    (project / "parts").mkdir(parents=True)
+    shutil.copy(demo / "gusset.toml", project)
+    plate = (demo / "parts/base_plate.py").read_text()
+    plate = plate.replace('top.tap("M5", depth=8, through=True, at=[(-30, y) for y in (-20, 20)])',
+                          'top.drill(5.5, through=True, at=[(-30, -20), (-30, 20), (0, -21)])')
+    (project / "parts/base_plate.py").write_text(plate)
+    (project / "assembly.py").write_text((demo / "assembly.py").read_text().split('ASSEMBLY.add("bearing"')[0])
+    w = open_window(qtbot, project, count=1)
+    w.resize(1600, 950)
+    core = w.viewer.core
+    tasks = w.controller.tasks
+    tasks.start("Fit the mounting hardware")
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1", timeout=60000)
+    faces = _call(qtbot, w, "joint_frames", component="base_plate")["faces"]
+    holes = {tuple(round(v) for v in f["center"][:2]): f["ref"] for f in faces
+             if f.get("radius") == 2.75 and f["type"] == "cylinder"}
+    bolts = [f"mount_{i}" for i in range(1, 5)]
+    mount = dict(intent="Secure the plate at all four corners", together=bolts)
+    screw = dict(component="shcs/M5-0.8", choices={"length": 16}, title="Socket screw",
+                 use="holds the plate down", comes_from="above")
+    with pytest.raises(ServiceError, match="intent"):
+        _call(qtbot, w, "place", **screw, name=bolts[0], target=holes[-30, -20])
+    for n, hole in zip(bolts, [(-30, -20), (-30, 20), (30, -20), (30, 20)], strict=True):
+        if n == bolts[-1]:
+            with pytest.raises(ServiceError, match="intent"):
+                _call(qtbot, w, "place", **screw, name=n, target=holes[hole],
+                      together=bolts, intent="Support the shaft")
+        _call(qtbot, w, "place", **screw, **mount, name=n, target=holes[hole])
+        if n != bolts[-1]:
+            assert not w.live.step and core.drawn_at[n] is None
+            assert not core.context.IsDisplayed(core.ais[n])
+    qtbot.waitUntil(lambda: (w.live.step or {}).get("phase") == "join", timeout=15000)
+    bubble = core.guide_overlay.bubble
+    assert bubble["title"] == mount["intent"] and "4 × Socket screw · M5 × 16" in bubble["use"], bubble
+    assert all(core.drawn_at[n].Value(3, 4) > core.placed(n).Value(3, 4) for n in bolts)
+    if not os.environ.get("GUSSET_GUIDE_VIDEO"):
+        capture_window(w, w.viewer, evidence_dir / "mount-group.png")
+    qtbot.waitUntil(_idle(w), timeout=15000)
+    assert not core.drawn_at and not w.live.collecting
+
+    stack = dict(intent="Clamp the front edge", together=["bolt", "washer", "nut"])
+    _call(qtbot, w, "place", **screw, **stack, name="bolt", target=holes[0, -21])
+    _call(qtbot, w, "place", **stack, component="washer/M5", name="washer", title="Washer",
+          target="bolt/frame/axis", frame="top", offset=-8, use="spreads the load", comes_from="below")
+    assert not w.live.step and set(w.live.collecting) == {"bolt", "washer"}
+    _call(qtbot, w, "place", **stack, component="hex_nut/M5-0.8", name="nut", title="Hex nut",
+          target="washer/frame/axis", frame="top", use="locks the bolt", comes_from="below")
+    qtbot.waitUntil(lambda: (w.live.step or {}).get("phase") == "join", timeout=15000)
+    bubble = core.guide_overlay.bubble
+    assert bubble["title"] == stack["intent"] and all(t in bubble["use"] for t in ("Socket screw", "Washer", "Hex nut"))
+    for n in stack["together"]:
+        assert (core.drawn_at[n].Value(3, 4) > core.placed(n).Value(3, 4)) == (n == "bolt")
+    if not os.environ.get("GUSSET_GUIDE_VIDEO"):
+        capture_window(w, w.viewer, evidence_dir / "stack-group.png")
+    qtbot.waitUntil(_idle(w), timeout=15000)
+    assert not core.drawn_at and not w.live.collecting
+    _call(qtbot, w, "show_me", title="Mounting hardware",
+          views=[{"id": "clamp", "parts": ["nut"]}, {"id": "corners", "parts": ["mount_2"]}])
+    w.show_scratchpad("T-1")
+    qtbot.waitUntil(lambda: w.diff is not None and w.diff_list.isVisible(), timeout=30000)
+    rows = w.diff_list.items
+    assert len(rows) == len({r["label"] for r in rows}) == 2, [(it["text"], it["subjects"]) for it in rows]
+    for group, key in [(mount, "corners"), (stack, "clamp")]:
+        row = next(it for it in rows if group["intent"] in it["text"])
+        assert set(row["subjects"]) == set(group["together"])
+        w.diff_list.picked.emit(row["key"])
+        assert set(core.diff_focus_about) == set(group["together"])
+        if os.environ.get("GUSSET_GUIDE_VIDEO"):
+            qtbot.wait(1600)
+        w.diff_list.picked.emit("view:" + key)
+        assert set(core.show_me_state["keep"]) == set(group["together"])
+        if os.environ.get("GUSSET_GUIDE_VIDEO"):
+            qtbot.wait(1200)
+    w.close()
+
+
+@pytest.mark.pr_ui
+def test_loose_group_waits_and_unrelated_bearing_is_separate(qtbot, demo_project, monkeypatch):
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "1")
+    w = open_window(qtbot, demo_project)
+    core = w.viewer.core
+    w.controller.tasks.start("Secure the base and support the shaft")
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1", timeout=60000)
+    pair = ["foot_1", "foot_2"]
+    plan = dict(intent="Anchor the base", together=pair)
+    _call(qtbot, w, "add_component", source="screw_m5x12", name="foot", count=2, title="Foot screw",
+          use="secures one corner", **plan)
+    assert not w.live.step and not w.live.hover and set(w.live.collecting) == set(pair)
+    holes = [f["ref"] for f in _call(qtbot, w, "joint_frames", component="base_plate")["faces"]
+             if f["type"] == "cylinder" and f.get("radius") == 2.75]
+    _call(qtbot, w, "fasten", screw=pair[0], hole=holes[0], comes_from="above", **plan)
+    with pytest.raises(ServiceError, match="foot_2"):
+        _call(qtbot, w, "propose_task", title="Half finished")
+    with pytest.raises(ServiceError, match="same host"):
+        _call(qtbot, w, "fasten", screw=pair[1], hole="bracket/face/10", comes_from="above", **plan)
+    _call(qtbot, w, "place", component="bearing_6000", name="shaft_support", target="base_plate/face/12",
+          offset=75, title="End bearing", use="guides the shaft", intent="Support the shaft", comes_from="above")
+    assert w.live.step["name"] == "shaft_support" and not w.live.anim
+    assert all(core.drawn_at[n] is None for n in pair)
+    _call(qtbot, w, "fasten", screw=pair[1], hole=holes[1], comes_from="above", **plan)
+    qtbot.waitUntil(lambda: (core.guide_overlay.bubble or {}).get("title") == plan["intent"], timeout=10000)
+    assert core.guide_overlay.bubble["done"] and "2 × Foot screw" in core.guide_overlay.bubble["use"]
+    assert all(core.context.IsDisplayed(core.ais[n]) for n in pair)
+    assert not w.live.anim and not core.drawn_at
     w.close()

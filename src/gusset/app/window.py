@@ -5049,10 +5049,14 @@ class MainWindow(QMainWindow):
         if self.diff is not None and self.diff.get("focus") is not None:
             self.diff["focus"] = None
             self._apply_diff()
+        groups = view.get("join_groups") or []
+        words = [f"{g['intent']} · {g['contents']}" for g in groups]
+        if view.get("text"):
+            words.append(view["text"])
         shown = self.show_me(view.get("label") or view["id"], names=view.get("parts") or [],
                              refs=view.get("refs") or [], notes=view.get("notes") or [],
                              dimensions=view.get("dimensions") or [], point=view.get("point"), size=view.get("size"),
-                             key=key, text=view.get("text") or "", fly_in=True)
+                             key=key, text=" · ".join(words), fly_in=True, whole_group=bool(groups))
         if shown:
             self.diff_list.set_focus(key)
         return shown
@@ -5061,7 +5065,7 @@ class MainWindow(QMainWindow):
     def show_me(self, label: str, names=(), refs=(), notes=(), dimensions=(), point=None, size=None,
                 direction=None, key: str | None = None, text: str = "", color: str | None = None,
                 glide: bool = True, keep_selection: bool = False, fade: float | None = None, frame=None,
-                fly=None, fly_in: bool = False) -> bool:
+                fly=None, fly_in: bool = False, whole_group: bool = False) -> bool:
         """Show me (``app/showme.py``), the same from every pill: glide the camera to what it names, the other parts
         see-through (``fade``: how much; Show me's own by default), its faces and edges on top (``color``: a finding's
         severity, else the Show me blue), its notes and measured dimensions on the geometry. ``frame``: a box to
@@ -5088,7 +5092,7 @@ class MainWindow(QMainWindow):
             # are never in its own way. Without marks, its parts.
             on = dict.fromkeys([*names, *(r.get("component", "") for r in refs)])
             on = [i.name for n in on if n for i in core.items_for(n)]
-            subject = flyin.as_box(result.get("marks")) or flyin.as_box(box)
+            subject = flyin.as_box(box) if whole_group else flyin.as_box(result.get("marks")) or flyin.as_box(box)
             least = max(20.0, SHOW_ME_LEAST * flyin.size_of(flyin.as_box(box)))
             if flyin.size_of(subject) < least:
                 subject = flyin.grown(subject, (least - flyin.size_of(subject)) / (2 * 3 ** 0.5))

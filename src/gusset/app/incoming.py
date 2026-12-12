@@ -1,9 +1,9 @@
-"""The guided assembly: a task agent's parts join the assembly one at a time (asked for by Faraz on 2026-12-09;
+"""The guided assembly: a task agent's parts join by shared intent (asked for by Faraz on 2026-12-09;
 decided the same day, Scratchpad mockup "Guided assembly — mockup", answers A, A, A). It replaces the Incoming row
 of pull request 163.
 
-While the viewport previews an open task, each part its agent adds takes its turn, like an assembly guide. It hovers
-beside the assembly in a bubble with its plain-English name and what it does (a tool's ``title`` and ``use``, kept with
+Each shared purpose takes one turn. The guide holds the group's members until their mates are ready, then
+frames and moves them together. A lone part hovers beside the assembly in a bubble with its plain-English name and what it does (a tool's ``title`` and ``use``, kept with
 the task; without them its name or description, never a bare part number). When a joint, a constraint or a position
 places it, the camera flies in to the joint's target (a face lit, a ring where its frame lands), the part flies from
 where it hovered to just off its place, slides slowly into it and pulses, and the view zooms out to the whole assembly
@@ -30,7 +30,9 @@ from __future__ import annotations
 import math
 import re
 import time
+from collections import Counter
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from . import flyin
@@ -43,7 +45,7 @@ USE_TOOLS = frozenset({"new_part", "add_component", "place", "new_mock", "import
 # the tools that place or move a part: they take ``comes_from``, the way it comes in as it joins (app/flyin.py
 # ``parse_way``; the agent's to say, from what the part is: asked for by Faraz on 2026-12-10)
 # (and a mock's lock-down: the bought part flies into the mock's place, asked for by Faraz on 2026-12-11)
-WAY_TOOLS = frozenset({"add_joint", "edit_joint", "fasten", "place", "fix_position", "add_constraint", "lock_mock"})
+WAY_TOOLS = frozenset({"new_mock", "add_joint", "edit_joint", "fasten", "place", "fix_position", "add_constraint", "lock_mock"})
 WHY_AGENT = "the agent's way in"
 WHY_MOVED = "from where it was"
 WHY_AXIS = "along the joint's axis, from the side away from the assembly"
@@ -164,10 +166,115 @@ def needs_way(tool: str, args: dict[str, Any]) -> bool:
     return True
 
 
+def _instance(ref: Any) -> str:
+    return _ref(ref).split("/", 1)[0]
+
+
+def join_group(tool: str, args: dict, intent: Any, together: Any, assembly: dict | None, groups: list[dict]
+               ) -> dict | None:
+    """Check the agent's plan before changing the assembly. The agent decides which jobs match. We can
+    check the names, the shared wording and the connections, including a stack fitted from the host out."""
+    intent = " ".join(intent.split()) if isinstance(intent, str) else ""
+    if not intent:
+        raise ValueError(f"{tool} needs `intent`: the shared purpose of every part in this step. Give `together` "
+                         "with all moving instance names for the same job on one host or on each other.")
+    if together is not None and (not isinstance(together, list) or len(together) < 2
+                                 or any(not isinstance(n, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", n)
+                                        for n in together) or len(set(together)) != len(together)):
+        raise ValueError("`together` needs at least two distinct instance names. Omit it for one part.")
+    members = set(together or [])
+    asm = assembly or {}
+    if any(i.get("ground") and i["name"] in members for i in asm.get("instances", [])):
+        raise ValueError("Leave the stationary host out of `together`.")
+    # The mover and host for the common placing tools. Either side of a joint can be the moving one.
+    locked = []
+    a, b = _instance(args.get("a")), _instance(args.get("b"))
+    if tool == "edit_joint":
+        joint = next((j for j in asm.get("joints", []) if j["name"] == args.get("name")), {})
+        a, b = a or _instance(joint.get("a")), b or _instance(joint.get("b"))
+    if tool == "place":
+        a, b = _instance(args.get("target")), args.get("name")
+    elif tool == "fasten":
+        a, b = _instance(args.get("hole")), args.get("screw")
+    elif tool == "new_mock":
+        attach = (args.get("attach") or [{}])[0]
+        a, b = _instance(attach.get("to") if isinstance(attach, dict) else None), args.get("instance") or args.get("name")
+    elif tool == "fix_position":
+        b = args.get("component")
+    elif tool == "lock_mock":
+        locked = [n for n, src in sources_of(asm).items() if src == args.get("part")]
+        if members and not members.issuperset(locked):
+            raise ValueError("`together` must include the mock's instances")
+        b = next(iter(locked), None)
+        if len(locked) > 1 and not members:
+            raise ValueError("Include every moving mock instance in `together`.")
+    if tool in ("add_joint", "edit_joint", "add_constraint"):
+        fixed = {i["name"] for i in asm.get("instances", []) if i.get("ground") or i.get("fixed")}
+        floating = set(asm.get("floating") or [])
+        if (b in fixed or (a in members and b not in members) or b.startswith("ref:")
+                or (a in floating and b not in floating)):
+            a, b = b, a
+    if members and tool == "fasten" and b not in sources_of(asm):
+        raise ValueError("For grouped fasteners add named instances with add_component first, or use place(target=...).")
+    if members and tool == "place" and b not in members:
+        raise ValueError("Give place an explicit instance name from `together`.")
+    if members and needs_way(tool, args) and b not in members:
+        raise ValueError(f"Include the moving instance {b or '(give it a name)'} in `together`.")
+    if tool == "add_component" and members:
+        base = args.get("name") or args.get("source")
+        count = int(args.get("count", 1))
+        if count > 100:
+            raise ValueError("count must be 1..100")
+        added = {f"{base}_{i + 1}" for i in range(count)} if count > 1 else {base}
+        if not added <= members:
+            raise ValueError("Include every added instance in `together`.")
+    plan = {"intent": intent, "parts": together or ([b] if b else [])}
+    for old in groups:
+        prior = set(old["parts"])
+        same = old["intent"].casefold() == intent.casefold()
+        if prior == set(plan["parts"]) and same:
+            plan = old
+            break
+        if prior.intersection(plan["parts"]) and (len(prior) > 1 or members):
+            # An edit can revise the plan (also how to correct a bad list). A new mate must match it.
+            if tool == "edit_joint":
+                if same:
+                    plan["mates"] = {n: h for n, h in old.get("mates", {}).items() if n in members}
+                continue
+            raise ValueError(f"Repeat the group's `intent` {old['intent']!r} and `together` {old['parts']}.")
+        if same and a and (a in prior or a in old.get("mates", {}).values()):
+            raise ValueError("Group all parts with that intent on the same host or each other in one `together` list.")
+    if needs_way(tool, args):
+        movers = locked or ([b] if b else [])
+        mates = {**plan.get("mates", {}), **dict.fromkeys(movers, a)}
+        outside = set(mates.values()) - members - {""}
+        if members and len(outside) > 1:
+            raise ValueError("Parts in `together` must join the same host or each other.")
+        plan = dict(plan, mates=mates)
+    return plan
+
+
+def group_contents(parts: list[str], assembly: dict, uses: dict) -> str:
+    """Count copies by source, keeping different sizes separate and each size beside its part."""
+    instances = {i["name"]: i for i in assembly.get("instances", [])}
+    counts = Counter()
+    titles = {}
+    for name in parts:
+        item = instances.get(name) or {}
+        source = item.get("source") or name
+        counts[source] += 1
+        if source not in titles:
+            title = words_of(name, source, uses, item.get("provenance"))["title"]
+            titles[source] = title + " mm" if re.search(r" · M[\d.]+ × [\d.]+$", title) else title
+    return "   •   ".join((f"{n} × " if n > 1 else "") + titles[s] for s, n in counts.items())
+
+
 def way_keys(tool: str, args: dict[str, Any], out: Any) -> list[str]:
     """What a ``comes_from`` is kept under (``tasks.note_way``): the joint a call makes or changes (the guided
     assembly looks a joined part's way up by the joint that places it), else the parts it holds or constrains."""
     joint = None
+    if tool == "new_mock":
+        return [out["instance"]]
     if tool == "lock_mock":  # the joints that place the mock's instances, now the bought part's; else the instances
         placed = out.get("placed_by") if isinstance(out, dict) else None
         insts = out.get("instances") if isinstance(out, dict) else None
@@ -179,12 +286,15 @@ def way_keys(tool: str, args: dict[str, Any], out: Any) -> list[str]:
         if not joint and tool != "place":  # place's name is the instance's
             joint = args.get("name")
     elif tool == "fasten":
-        joint = args.get("name") or (f"fasten_{args['screw']}" if isinstance(args.get("screw"), str) else None)
+        made = out.get("changed", []) if isinstance(out, dict) else []
+        joint = args.get("name") or next((n for n in made if n.startswith("fasten_")), None)
+        if not joint and isinstance(args.get("screw"), str):
+            joint = f"fasten_{args['screw']}"
     if isinstance(joint, str) and joint:
         return [joint]
     names = [args.get("component")] if tool == "fix_position" else []
     if tool == "add_constraint":
-        names = [str(args.get(k)).split("/", 1)[0] for k in ("a", "b") if isinstance(args.get(k), str)]
+        names = [_instance(args.get(k)) for k in ("a", "b")]
     return [n for n in dict.fromkeys(names) if isinstance(n, str) and n and not n.startswith("ref:")]
 
 
@@ -614,6 +724,7 @@ class GuideOverlay:
         the title with its sizes and who makes or sells it; line two: where it goes, then what it does. ``camera`` is
         not needed: the bubble does not follow the part."""
         from .busy_gear import band
+        from .diff_callouts import wrap_caption
 
         b = self.bubble
         if not b or not b.get("corners"):
@@ -630,12 +741,25 @@ class GuideOverlay:
         chip = big / 2 + 2 * scale  # the step's dot, beside the title
         runs: list[tuple[str, float, float, int, str, bool]] = []
         left, right = x + pad + 2 * chip + 6 * scale, x + w - pad
-        at = _run(runs, b["title"], left, right, row1, big, "text", True)
-        if b.get("by"):  # who makes or sells it
-            _run(runs, f"·  {b['by']}", at + 6 * scale, right, row1, small, "mute", False)
-        at = _run(runs, b.get("to") or "", left, right, row2, small, "accent", True)
-        if b.get("use"):
-            _run(runs, f"·  {b['use']}", at + 6 * scale, right, row2, small, "mute", False)
+        if b.get("group"):
+            # Keep the lower edge fixed. Extra rows grow up only when the whole list will not fit.
+            titles = wrap_caption(b["title"], big, (right - left) / 1.07)
+            lines = wrap_caption(b["use"], small, right - left - 52 * scale)
+            extra = (len(titles) - 1) * (big + gap) + (len(lines) - 1) * (small + gap)
+            y, h, row1 = y - extra, h + extra, row1 - extra
+            for i, line in enumerate(titles):
+                _run(runs, line, left, right, row1 + i * (big + gap), big, "text", True)
+            row2 -= (len(lines) - 1) * (small + gap)
+            _run(runs, b["to"], left, right, row2, small, "accent", True)
+            for i, line in enumerate(lines):
+                _run(runs, line, left + 52 * scale, right, row2 + i * (small + gap), small, "text", False)
+        else:
+            at = _run(runs, b["title"], left, right, row1, big, "text", True)
+            if b.get("by"):  # who makes or sells it
+                _run(runs, f"·  {b['by']}", at + 6 * scale, right, row1, small, "mute", False)
+            at = _run(runs, b.get("to") or "", left, right, row2, small, "accent", True)
+            if b.get("use"):
+                _run(runs, f"·  {b['use']}", at + 6 * scale, right, row2, small, "mute", False)
         return {"x": x, "y": y, "w": w, "h": h, "runs": runs, "chip": (x + pad + chip, row1, chip),
                 "by": b.get("by") or "", "to": b.get("to") or ""}
 
@@ -766,6 +890,30 @@ def _corners(box: Box, trsf) -> list[tuple[float, float, float]]:
 
 
 # ------------------------------------------------------------------------------------------------ the window's side
+@dataclass
+class _Approach:
+    """One independently moving member of a join, in world coordinates."""
+
+    start: Any  # where it was, if already shown
+    off: Any  # where it hovers
+    final: Any  # where it mates
+    own: Box
+    move: tuple[float, float, float]
+    target: dict
+    riders: list[str]
+
+    def at(self, phase: str, t: float):
+        from ..assembly import pose
+
+        if phase == "zoom":
+            return pose.between(self.start, self.off, smooth(t)) if self.start is not None else self.off
+        if phase == "hold":
+            return _moved(self.off, (0, 0, bob(t * JOIN_PHASES[1][1], size_of(self.own))))
+        if phase == "join":
+            return pose.between(self.off, self.final, smooth(t))
+        return self.final
+
+
 class LiveChanges:
     """The window's side of the guided assembly and the ticker. Before a build shows (``prepare``) it works out which
     parts take a turn (one that arrived loose: ``arrive``; one a joint placed: ``join``) and where the viewer draws
@@ -780,6 +928,7 @@ class LiveChanges:
         self.source: str | None = None  # whose build the viewport showed last ("task:T-n", "project")
         self.seen: dict[str, list[str]] = {}  # each task's new parts in the order they came: their step numbers
         self.unheld: dict[str, list[str]] = {}  # each task's new parts nothing held at its last build
+        self.collecting: dict[str, dict] = {}  # joined members waiting for the rest of their group
         self.queue: list[dict[str, Any]] = []  # turns waiting: {"kind": "arrive" | "join", "name", "task"}
         self.step: dict[str, Any] | None = None  # the turn playing
         self.hover: dict[str, Any] | None = None  # the part that arrived and waits for its joint
@@ -824,15 +973,51 @@ class LiveChanges:
     def core(self):
         return self.w.viewer.core
 
+    def _turns(self):
+        for step in self.queue:
+            yield step
+            yield from step.get("others", [])
+        yield from self.collecting.values()
+
     def _names(self) -> list[str]:
-        out = [q["name"] for q in self.queue]
-        for q in [*self.queue, *([self.step] if self.step is not None else [])]:
-            out.extend(q.get("followers") or ())  # the parts that move with a re-arranged one
-        if self.step is not None:
-            out.append(self.step["name"])
+        turns = list(self._turns())
+        if self.step:
+            turns.extend([self.step, *self.step.get("others", [])])
+        out = [n for q in turns for n in [q["name"], *q.get("followers", [])]]
         if self.hover is not None:
             out.append(self.hover["name"])
         return out
+
+    def _collect(self, groups: list[dict], names: set[str]) -> None:
+        """Hold loose additions and intermediate solves off screen. Only complete joins enter the play queue."""
+        plans = {n: g for g in groups if len(g["parts"]) > 1 for n in g["parts"]}
+        for n in list(self.collecting):
+            if n not in names:
+                del self.collecting[n]
+            elif n not in plans:
+                self.queue.append(self.collecting.pop(n))
+        ready = []
+        pending = {q["name"] for q in self.queue}
+        for q in self.queue:
+            n = q["name"]
+            if q.get("group") or n not in plans:
+                ready.append(q)
+                continue
+            self.collecting[n] = q
+            group = plans[n]
+            parts = group["parts"]
+            if not set(parts) <= names & group.get("mates", {}).keys():
+                continue
+            # A preview reopened mid-group may already show the first members at their seats.
+            for p in parts:
+                if p not in pending and p not in self.collecting and p in self._shown:
+                    self.collecting[p] = {"kind": "join", "name": p, "task": q["task"], "from": self._shown[p][4]}
+            if all(self.collecting.get(p, {}).get("kind") == "join" for p in parts):
+                head, *others = [self.collecting.pop(p) for p in parts]
+                seen = self.seen[head["task"]]
+                seen[:] = [p for p in seen if p not in parts[1:]]
+                ready.append(dict(head, others=others, group=group))
+        self.queue = ready
 
     def shown_task(self, event: dict[str, Any]) -> str | None:
         source = str(event.get("source") or "")
@@ -879,7 +1064,8 @@ class LiveChanges:
         sources = {i.name: i.source for i in event.get("scene") or []}
         names = {i.name for i in event.get("scene") or []}
         # gone (an undo, a remove): out of play
-        self.queue = [q for q in self.queue if q["name"] in names]
+        self.queue = [q for q in self.queue if q["name"] in names and
+                      all(m["name"] in names for m in q.get("others", []))]
         if self.hover is not None and self.hover["name"] not in unheld:
             joined = self.hover["name"]  # a part or component: an instance of it took it (its joint plays from here)
             if not any(sources.get(n) == joined or n == joined for n in names if n not in unheld):
@@ -890,13 +1076,14 @@ class LiveChanges:
                 if n not in seen:
                     seen.append(n)
         hovering = self.hover["name"] if self.hover is not None else None
+        joining = {q["name"] for q in self._turns() if q["kind"] == "join"}
+        if self.step and self.step["kind"] == "join":
+            joining.update(m["name"] for m in [self.step, *self.step.get("others", [])])
         for inst in asm.get("instances") or []:
             n = inst["name"]
             if not is_new(inst, before) or n in unheld or not inst.get("placement"):
                 continue
-            if self.step is not None and self.step["name"] == n and self.step["kind"] == "join":
-                continue
-            if any(q["name"] == n and q["kind"] == "join" for q in self.queue):
+            if n in joining:
                 continue
             arriving = self.step is not None and self.step["name"] == n  # it joins once it has dropped in
             was_loose = (n in prev or hovering in (n, sources.get(n)) or any(q["name"] == n for q in self.queue)
@@ -927,17 +1114,17 @@ class LiveChanges:
             self.landed.add(n)
             if n not in seen and sources.get(n, n) not in seen:
                 seen.append(n)
+        self._collect(c.tasks.join_groups(task) if c.tasks else [], names)
         drawn: dict[str, Any] = {}
-        for q in self.queue:
+        for q in self._turns():
             if self.step is not None and q["name"] == self.step["name"]:
                 continue
             drawn[q["name"]] = q.get("from")  # a new part: not shown until its turn; a re-arranged one: where it was
             drawn.update(q.get("followers_from") or {})
         if self.hover is not None:
             drawn[self.hover["name"]] = self.hover["now"]
-        if self.step is not None and self.step.get("now") is not None:
-            drawn[self.step["name"]] = self.step["now"]
-            drawn.update(self.step.get("followers_now") or {})
+        if self.step is not None:
+            drawn.update(self.step.get("drawn") or {})
         core.set_drawn(drawn)
         self.refresh_ticker(redraw=False)
 
@@ -1074,14 +1261,6 @@ class LiveChanges:
         blend_cameras(start, end, smooth(t), cam)
         return cam
 
-    def _in_the_way(self, camera, own: Box | None, off: Box | None, origin, name: str) -> list[str]:
-        """The shown bodies between ``camera`` and a joining part, at its place (``own``) and just off it (``off``),
-        and its joint's origin (app/flyin.py ``in_the_way``)."""
-        points = [p for b in (own, off) if b is not None for p in flyin.sight_points(b)]
-        if origin is not None:
-            points.append(tuple(float(x) for x in origin))
-        return flyin.in_the_way(self.core, camera, points, set(self._names()) | {name})
-
     def _fade(self, names: list[str], t: float) -> None:
         """The bodies in the way, a fraction ``t`` of the way to see-through (app/flyin.py ``fade``)."""
         flyin.fade(self.core, names, smooth(t))
@@ -1133,131 +1312,140 @@ class LiveChanges:
         self._play(ARRIVE_MS, frame, done)
 
     def _join(self, step: dict[str, Any], animate: bool) -> None:
-        """A placed part: zoom in where it goes, hover just off its place, slide in, land, zoom out."""
-        core, name = self.core, step["name"]
-        sources = {i.name: i.source for i in self._event.get("scene") or []}
-        final = core.placed(name)
-        start = step.get("from")  # a part the agent re-arranged flies from where it was
-        riders = [r for r in step.get("followers") or () if r in core.items]  # and what hangs on it, with it
+        """One camera and clock for the whole step. Each member keeps its own way in and its riders."""
         from ..assembly import pose
 
-        def carried(now) -> dict[str, Any]:
-            """Where the parts that move with it are drawn while it is at ``now``."""
-            back = pose.mul(now, pose.inv(final))
-            return {r: pose.mul(back, core.placed(r)) for r in riders}
-
-        h = self.hover
-        if h is not None and h["name"] in (name, sources.get(name)):
-            start = h["now"]  # it flies from where it hovered (a bought STEP hovers as its component)
-            self._bob_timer.stop()
-            self.hover = None
-            if h["name"] != name:  # its component, now the instance's: no more drawn on its own
-                core.release(h["name"])
-        target = self._target(name)
-        axis = target.get("axis")
-        to_words, done_words = join_words(target.get("words") or "", self._replaced_words(step.get("replaces")),
-                                          bool(step.get("moves")))
-        if not animate:
-            core.release(name)
-            for r in riders:
-                core.release(r)
+        core = self.core
+        members = [step, *step.get("others", [])]
+        names = [m["name"] for m in members]
+        rest = core.box_of(skip=set(self._names()))
+        paths = {}
+        points, around = [], []
+        for member in members:
+            name = member["name"]
+            final = core.placed(name)
+            start = member.get("from")
+            h = self.hover
+            if h is not None and h["name"] in (name, core.items[name].source):
+                start = h["now"]
+                self._drop_hover()
+            target = self._target(name)
             own = core.box_of([name], at={name: final})
-            self._fade(self._in_the_way(core.camera(), own, None, target.get("origin"), name), 1.0)
-            core.pulse([name], redraw=False)
+            toward = target.get("toward")
+            member["why"] = WHY_AGENT if toward is not None else WHY_AXIS
+            if toward is None and start is not None and not target.get("ref"):
+                was = core.box_of([name], at={name: start})
+                toward = _unit(centre(was)[i] - centre(own)[i] for i in range(3)) if was is not None else None
+                member["why"] = WHY_MOVED if toward is not None else WHY_AXIS
+            move = approach(own, target.get("axis"), rest, toward)
+            off = _moved(final, move)
+            origin = target.get("origin")
+            mark = core.target_box(target.get("ref"), origin, size_of(own))
+            points.extend(flyin.sight_points(own))
+            if animate:
+                points.extend(flyin.sight_points(shifted(own, move)))
+            if origin is not None:
+                points.append(tuple(origin))
+            around.extend([shifted(own, move), mark])
+            riders = [r for r in member.get("followers") or [] if r in core.items and r not in names]
+            paths[name] = _Approach(start, off, final, own, move, target, riders)
+
+        first = step["name"]
+        lead = paths[first]
+        subject = union(*(path.own for path in paths.values()))
+        to, landed = join_words(lead.target.get("words") or "", self._replaced_words(step.get("replaces")),
+                                bool(step.get("moves")))
+        group = step.get("group")
+        if group:
+            to, landed = "Joining", "Joined"
+        bubble = self._bubble(first, to, False, lead.off, step["box"])
+        if group:
+            bubble.update(title=group["intent"], use=group["contents"], by="", group=True)
+
+        def release() -> None:
+            for n, path in paths.items():
+                core.release(n)
+                for rider in path.riders:
+                    core.release(rider)
+
+        if not animate:
+            for n, path in paths.items():
+                core.reveal(n, path.final)
+            release()
+            self._fade(flyin.in_the_way(core, core.camera(), points, self._names()), 1.0)
+            core.pulse(names, redraw=False)
             self._pulse_timer.start(PULSE_MS)
-            core.set_bubble(self._bubble(name, done_words, True, final, step["box"]))
+            core.set_bubble(dict(bubble, to=landed, done=True))
             self._still_timer.start(STILL_MS)
             return
-        own = core.box_of([name], at={name: final})
-        rest = core.box_of(skip=set(self._names()) | {name})
-        toward = target.get("toward")  # the agent's comes_from: it knows the part (a bolt from its head's side)
-        step["why"] = WHY_AGENT if toward is not None else WHY_AXIS
-        if toward is None and start is not None and not target.get("ref"):  # re-placed without a joint: from where
-            was = core.box_of([name], at={name: start})  # it was
-            toward = _unit(centre(was)[i] - centre(own)[i] for i in range(3)) if was is not None else None
-            step["why"] = WHY_MOVED if toward is not None else WHY_AXIS
-        move = approach(own, axis, rest, toward)
-        off = _moved(final, move)
-        size = size_of(own)
-        # the camera flies in to where it goes: the joint's target (a face of the other part, its axis), the part
-        # just off it, room around to see what it joins
-        mark = core.target_box(target.get("ref"), target.get("origin"), size)
+
         cam0 = core.camera()
-        # the fly-in every zoom onto one thing makes (app/flyin.py): isometric to the face it joins, from the side it
-        # comes from, so where it goes and it going there both show; what is in its way, there and just off its place,
-        # turns see-through
-        points = flyin.sight_points(own) + flyin.sight_points(shifted(own, move))
-        if target.get("origin") is not None:
-            points.append(tuple(float(x) for x in target["origin"]))
-        # centred on the joint, as close as leaves JOIN_SEEN of the part in view once it is in (asked for by Faraz
-        # on 2026-12-11); the joint's origin, else its target, else the part's own middle
-        at = target.get("origin")
-        at = at if at is not None else centre(mark) if mark is not None else centre(own)
-        step["aim"] = tuple(float(v) for v in at)  # where the camera centres (a probe reads it)
-        fly = flyin.plan(core, own, move, around=[shifted(own, move), mark], skip=set(self._names()) | {name},
-                         points=points, face="joint", aim=lambda cam: core.centred_on(cam, at, own, JOIN_SEEN))
-        core.set_bubble(self._bubble(name, to_words, False, off, step["box"]), redraw=False)
-        cam_in, fade = fly.camera, fly.in_the_way
-        if start is None:
-            core.reveal(name, off)
-        else:
-            core.reveal(name, start)
-        core.show_target(target.get("ref"), target.get("origin"), axis, own, final)
+        # A single join centres the joint. A group frames every approach and seat from the first join's side.
+        at = lead.target.get("origin")
+        at = at if at is not None else centre(around[1] or lead.own)
+        step["aim"] = centre(subject) if group else tuple(at)
+        core.set_bubble(bubble, redraw=False)
+
+        def aim(cam):
+            if not group:
+                return core.centred_on(cam, at, lead.own, JOIN_SEEN)
+            # Leave room for the balloon even with opposing approaches on a short viewport.
+            width, height = core.window.Size()
+            card = core.guide_overlay.layout(cam, width, height, core.scale)
+            if card:
+                cam.SetScale(cam.Scale() * (1 + (height - card["y"] + 24 * core.scale) / max(height, 1)))
+            return core.clear_of_bubble(cam, union(subject, *around))
+
+        fly = flyin.plan(core, subject, lead.move, around=around, skip=self._names(), points=points,
+                         face="joint", aim=aim)
+        for i, (n, path) in enumerate(paths.items()):
+            target = path.target
+            core.reveal(n, path.start if path.start is not None else path.off)
+            core.show_target(target.get("ref"), target.get("origin"), target.get("axis"), path.own, path.final,
+                             append=i > 0)
         entered: set[str] = set()
         out: dict[str, Any] = {}
 
         def frame(ms: float) -> None:
             phase, t = phase_at(ms, JOIN_PHASES)
             if phase == "out" and "landed" not in entered:
-                phase = "landed"  # a slow frame skipped it: it lands, and says so, before the camera leaves
-            step["phase"] = phase  # the phase of the frame on screen (a probe reads it)
+                phase = "landed"
+            step["phase"] = phase
             cam = None
             if phase == "zoom":
-                now = pose.between(start, off, smooth(t)) if start is not None else off
-                cam = self._camera(step, cam0, cam_in, t)
-            else:
-                if "zoomed" not in entered:  # the zoom's end, also when a slow frame passed it: the camera holds there
-                    entered.add("zoomed")
-                    cam = self._camera(step, cam0, cam_in, 1.0)
-                if phase == "hold":
-                    now = _moved(off, (0, 0, bob(t * JOIN_PHASES[1][1], size)))
-                elif phase == "join":
-                    now = pose.between(off, final, smooth(t))
-                else:
-                    now = final
-            if phase == "zoom":
-                self._fade(fade, t)
-            elif phase != "out" and "faded" not in entered:
-                entered.add("faded")
-                self._fade(fade, 1.0)
-            if phase in ("landed", "out") and "landed" not in entered:
+                cam = self._camera(step, cam0, fly.camera, t)
+                self._fade(fly.in_the_way, t)
+            elif "zoomed" not in entered:
+                entered.add("zoomed")
+                cam = self._camera(step, cam0, fly.camera, 1.0)
+                self._fade(fly.in_the_way, 1.0)
+            if phase == "landed" and "landed" not in entered:
                 entered.add("landed")
                 core.clear_target(redraw=False)
-                core.pulse([name], redraw=False)
-            if phase == "out" and "out" not in entered:
-                entered.add("out")
-                core.clear_pulse(redraw=False)
-                core.clear_see_through(redraw=False)
-                core.release(name)
-                for r in riders:
-                    core.release(r)
-                out["from"], out["to"] = core.camera(), core.camera_for(None)
-            step["now"] = now
-            step["followers_now"] = carried(now) if riders and phase != "out" else {}
+                core.pulse(names, redraw=False)
+                core.set_bubble(dict(bubble, to=landed, done=True), redraw=False)
             if phase == "out":
-                core.set_bubble(None, redraw=False)
+                if not out:
+                    core.clear_pulse(redraw=False)
+                    core.clear_see_through(redraw=False)
+                    release()
+                    step["drawn"] = {}
+                    out["from"], out["to"] = core.camera(), core.camera_for(None)
+                    core.set_bubble(None, redraw=False)
                 core.guide_frame(self._camera(step, out["from"], out["to"], t), {})
                 return
-            done_ = phase == "landed"
-            core.set_bubble(self._bubble(name, done_words if done_ else to_words, done_, now, step["box"]),
-                            redraw=False)
-            core.guide_frame(cam, {name: now, **step["followers_now"]})
+            drawn = {}
+            for n, path in paths.items():
+                drawn[n] = path.at(phase, t)
+                if path.riders:
+                    back = pose.mul(drawn[n], pose.inv(path.final))
+                    drawn.update({r: pose.mul(back, core.placed(r)) for r in path.riders if r in core.items})
+            step["drawn"] = drawn
+            core.guide_frame(cam, drawn)
 
         def done() -> None:
-            if "out" not in entered:
-                core.release(name)
-                for r in riders:
-                    core.release(r)
+            if not out:
+                release()
             core.clear_target(redraw=False)
             core.clear_see_through(redraw=False)
             core.clear_pulse(redraw=False)
@@ -1344,6 +1532,7 @@ class LiveChanges:
             anim.stop()
         self._bob_timer.stop()
         self._still_timer.stop()
+        self.collecting.clear()
         self.step, self.hover, self.queue = None, None, []
         core = self.core
         if core is not None:

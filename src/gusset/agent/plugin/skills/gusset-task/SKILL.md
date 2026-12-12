@@ -150,12 +150,21 @@ On the card, say "rebuilt" or "STEP" with the largest deviation and how many spl
 user's **Use STEP** / **Use rebuild** click sends you `set_part_geometry(name, "step"|"rebuild")`: call it, nothing
 else.
 
-## One part at a time: name it, join it, then the next
+## Join a whole group with one purpose at once
 
-The user watches your parts join the assembly in the viewport, one at a time, like an assembly guide: each new part
-hovers beside the assembly in a bubble with its name and what it does, then the camera zooms in where it goes and it
-slides into place slowly, and the view zooms out before the next. So:
+Plan the groups **before adding parts**. Work out the mechanical purpose of each part. Collect **all** the parts
+with the same purpose that mate to a common part or to each other, including chains. Check every member against
+that purpose. Five bolts securing a plate belong together. A bearing on that plate supports a shaft and goes
+separately. A bolt, washer and nut clamping an ear belong together even though their individual roles differ.
 
+- Give every mate or move a short plain-English `intent` that says what the group achieves, even for a single part.
+  For a group, repeat the exact same intent and `together` list of **all moving instance names**, including this
+  one, on every add and mate. Leave out the stationary host. Use explicit instance names. Omit `together` only
+  for a lone part. Finish one group before starting the next. Join from the host outwards.
+- Example for each of three calls: `intent="Clamp the pivot ear", together=["bolt", "washer", "nut"]`.
+  Give the bolt its own `comes_from="above"`, the washer and nut `comes_from="below"` if the bolt tip is below.
+  Gusset waits for all three and flies them in together. Use one assembly note naming all three, and one Show me
+  for their shared job. Keep titles consistent for repeats so the balloon can count identical parts.
 - Every call that adds a part (`new_part`, `place`, `add_component`, `new_mock`, `import_part_step`,
   `vendor_fetch_cad`, `import_step`) takes `title`, its plain-English name ("Pivot washer", not `bearing_2` or
   `91201A033`), and `use`, one short sentence on what it does in this design ("spreads the locknut's clamp on the
@@ -163,10 +172,8 @@ slides into place slowly, and the view zooms out before the next. So:
   number: the part number is in its provenance already.
 - Replacing a mock with a bought part: `vendor_fetch_cad` (or `import_step`) with its `title` and `use`, then
   `lock_mock` with its `comes_from`. The user watches the real part fly into the mock's place.
-- Add one part, then join it (`add_joint`, `fasten`, `place(target=...)`, a constraint, or a position the user
-  allowed) before you add the next. Never leave several new parts loose at once.
 - Say which way each part goes in: every call that places or moves a part (`add_joint`, `edit_joint`, `fasten`,
-  `place`, `fix_position`, `add_constraint`, `lock_mock`, also a shortcut's call) needs `comes_from` (refused without it), a world direction [x, y, z] from its place toward
+  `place`, `fix_position`, `add_constraint`, `new_mock`, `lock_mock`, also a shortcut's call) needs `comes_from` (refused without it), a world direction [x, y, z] from its place toward
   where it comes from (or "+x", "-y", "above", "below"). Work it out from the part and how it is fitted, as a fitter
   would: a screw or bolt from its head's side so its tip leads, never head first; a nut or washer from the screw's
   tip; a part on a face from outside that face; a shaft from the end it slides in from. Check the part's frames

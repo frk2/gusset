@@ -427,11 +427,14 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             hide.add(n)
         parts.append({"name": e["name"], "status": e["status"], "label": label, "kind": e.get("kind", "part")})
         groups += [dict(g, part=e["name"]) for g in view["groups"]]
+    join_groups = r.get("join_groups") or []
+    joined = {n: group for group in join_groups for n in group["parts"]}
     assembly = r.get("assembly") or {}
     notes = [n for n in assembly.get("notes") or [] if n.get("n") and n.get("what")]
     note_text = {n["n"]: n["what"] for n in notes}
     assembly_pins: dict[str | int, dict[str, Any]] = {}
     targets: dict[str | int, set[str | None]] = {}
+    covered = set()
     for c in assembly.get("changes") or []:
         for b in c.get("bodies", []):
             path = _rel(task_dir, b.get("file"))
@@ -463,7 +466,13 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
         if point and (pin != "?" or not new_only):
             side = "before" if c["change"] == "removed" else "after"
             source = ((scene.get(side) or {}).get(instance) or {}).get("source")
-            key = c["id"] if pin == "?" else pin
+            # A shared note may describe multiple jobs. Keep each placement with its moving instance,
+            # even when the stationary side belongs to another group.
+            mover = instance or next((n for n in c.get("moves", []) if n in joined), None)
+            if not mover and c["kind"] in ("joint", "constraint"):
+                mover = next((n for n in reversed(c["instances"]) if n in joined), None)
+            group = joined.get(mover) if side == "after" else None
+            key = "join:" + group["parts"][0] if group else c["id"] if pin == "?" else pin
             targets.setdefault(key, set()).add(source)
             p = assembly_pins.setdefault(key, {"label": str(pin), "point": point, "points": [],
                                               "unexplained": pin == "?", "text": note_text.get(pin, c["text"]),
@@ -472,12 +481,15 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             if point not in p["points"]:
                 p["points"].append(point)
             _note_change(p, c)
+            if group:
+                covered.add(str(pin))
+                p["join_group"] = group
         groups.append({"id": c["id"], "pin": pin, "text": c["text"], "part": "assembly", "kind": c["change"]})
     for key, sources in targets.items():
         if len(sources) == 1 and None not in sources:
             assembly_pins[key]["part"] = next(iter(sources))
     # notes no change took (an instance added with its new part, say): listed too, framed on the instances they name
-    numbered = {str(p["label"]) for p in assembly_pins.values()}
+    numbered = covered | {str(p["label"]) for p in assembly_pins.values()}
     numbered |= {str(c.get("n")) for e in r.get("parts", []) for c in e.get("changes", []) if c.get("n")}
     numbered |= {str(n) for e in r.get("parts", []) for n in e.get("explained_by") or []}
     names = set(scene.get("after") or {}) | set(scene.get("before") or {})
@@ -493,7 +505,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
                       "instances": named})
     title = f"{task['id']} rev {r['rev']}"
     return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies,
-            "additions_only": new_only,
+            "additions_only": new_only, "join_groups": join_groups,
             "welds": weld_paths(task_dir, r.get("welds")),
             "pins": list(assembly_pins.values()), "notes": loose,
             "hide": sorted(hide), "hide_sources": sorted(hide_sources), "groups": groups, "parts": parts}
@@ -544,13 +556,21 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
     bodies = spec["bodies"] if "bodies" in spec else [spec]
     items: dict[str, dict[str, Any]] = {}
 
-    def item(label: str, text: str) -> dict[str, Any]:
+    joined = {n: g for g in spec.get("join_groups", []) for n in g["parts"]}
+
+    def item(label: str, text: str, group: dict | None = None) -> dict[str, Any]:
         key = label if label != "?" else f"?{sum(k.startswith('?') for k in items) + 1}"
         if label == "?" and text:  # equal unexplained changes on several instances of one part: one row
             same = next((k for k, it in items.items() if k.startswith("?") and it["text"] == text), None)
             key = same or key
+        if group:
+            key = "join:" + group["parts"][0]
         it = items.setdefault(key, {"key": key, "label": label, "text": "", "kinds": [], "targets": [],
                                     "subjects": [], "instances": [], "bodies": []})
+        if group:
+            it["subjects"] = list(group["parts"])
+            it["text"] = f"{group['intent']} · {group['contents']}"
+            return it
         text = " ".join((text or "").split())
         if len(text) > len(it["text"]):  # the fullest wording of the note (the assembly's, over "New <part>")
             it["text"] = text
@@ -558,7 +578,8 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
 
     for i, b in enumerate(bodies):
         for pin in b.get("pins") or []:
-            it = item(str(pin["label"]), pin.get("text", ""))
+            group = joined.get(b.get("instance")) if b.get("additions_only") else None
+            it = item(str(pin["label"]), pin.get("text", ""), group)
             it["kinds"].append("added" if b.get("additions_only") else change_kind(pin.get("kind") or pin.get("side")))
             it["targets"].append({"body": i, "points": pin.get("points") or [pin["point"]],
                                   "boxes": pin.get("boxes") or []})
@@ -567,16 +588,19 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
             if b.get("additions_only") and b.get("instance") and b["instance"] not in it["subjects"]:
                 it["subjects"].append(b["instance"])
     for pin in spec.get("pins") or [] if "bodies" in spec else []:
-        it = item(str(pin["label"]), pin.get("text", ""))
+        it = item(str(pin["label"]), pin.get("text", ""), pin.get("join_group"))
         it["kinds"] += pin.get("kinds") or [change_kind(pin.get("side"))]
         it["targets"].append({"body": None, "points": pin.get("points") or [pin["point"]], "boxes": []})
-        for key in ("subjects", "instances"):
-            it[key] += [n for n in pin.get(key) or [] if n not in it[key]]
+        if not pin.get("join_group"):
+            for key in ("subjects", "instances"):
+                it[key] += [n for n in pin.get(key) or [] if n not in it[key]]
     for note in spec.get("notes") or []:
-        it = item(str(note["label"]), note.get("text", ""))
+        group = next((joined[n] for n in note.get("subjects", []) if n in joined), None)
+        it = item(str(note["label"]), note.get("text", ""), group)
         it["kinds"].append(note.get("kind", "changed"))
-        for key in ("subjects", "instances"):
-            it[key] += [n for n in note.get(key) or [] if n not in it[key]]
+        if not group:
+            for key in ("subjects", "instances"):
+                it[key] += [n for n in note.get(key) or [] if n not in it[key]]
     # a moved or removed instance's own diff body carries its material: show it with the change
     for it in items.values():
         for i, b in enumerate(bodies):
@@ -587,6 +611,15 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
         kinds = set(it.pop("kinds"))
         it["kind"] = ("unexplained" if it["label"] == "?" else kinds.pop() if len(kinds) == 1 else "changed")
         out.append(it)
+    # Different jobs can use the same new catalog component (and hence its note number).
+    # Keep a unique bubble number for each such row.
+    used = set()
+    last = max((int(it["label"]) for it in out if it["label"].isdigit()), default=0)
+    for it in out:
+        if it["key"].startswith("join:") and it["label"] in used:
+            last += 1
+            it["label"] = str(last)
+        used.add(it["label"])
     return out
 
 

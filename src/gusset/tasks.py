@@ -827,6 +827,11 @@ class TaskManager:
             makers, skills = self._staged_user(tid)
             if not files and not makers and not skills:
                 raise TaskError(f"{task['id']} has no changes to propose")
+            for group in self.join_groups(tid):
+                missing = set(group["parts"]) - group.get("mates", {}).keys()
+                if len(group["parts"]) > 1 and missing and set(group["parts"]).intersection(scene_of(sb.assembly)):
+                    raise TaskError(f"Finish the group {group['intent']!r}: mate {', '.join(sorted(missing))} "
+                                    "with the same intent and together list, or correct the list with edit_joint.")
             if asked := asking_position(task):
                 raise TaskError(f"you asked the user whether to hold {', '.join(asked)} at a position: end your turn "
                                 "and wait for their answer before you propose")
@@ -954,6 +959,8 @@ class TaskManager:
                          "notes": [{k: c[k] for k in ("n", "what", "why", "mark", "changes") if c.get(k)}
                                    for c in numbered]},
             "scene": scene,
+            "join_groups": [g for g in self.join_groups(tid) if len(g["parts"]) > 1
+                            and set(g["parts"]) <= scene["after"].keys() & g.get("mates", {}).keys()],
             "welds": {side: capture_welds(asm, self.task_dir(tid), affected=weld_instances)
                       for side, asm in assemblies.items()},
             "other": touched["other"],
@@ -1333,6 +1340,25 @@ class TaskManager:
             else:  # a task from before titles: its use alone
                 out[str(k)] = {"title": "", "use": str(v)}
         return out
+
+    def join_groups(self, task_id: str | None) -> list[dict]:
+        """The agent's assembly steps, including groups still being collected."""
+        if not task_id:
+            return []
+        try:
+            return json.loads((self.task_dir(task_id) / "groups.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+
+    def note_group(self, task_id: str, group: dict) -> None:
+        with self._lock:
+            groups = [g for g in self.join_groups(task_id) if not set(g["parts"]).intersection(group["parts"])]
+            groups.append(group)
+            path = self.task_dir(task_id) / "groups.json"
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(groups, indent=1), encoding="utf-8")
+            os.replace(tmp, path)
+            self._scratch.pop(task_id, None)
 
     def note_way(self, task_id: str | None, keys: list[str], way: list[float] | tuple[float, ...]) -> None:
         """The way the agent said a part comes in as it joins (a joint tool's ``comes_from``: a world direction from

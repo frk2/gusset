@@ -1926,8 +1926,18 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
 
 - **Changes as they land: the guided assembly** (asked for by Faraz on 2026-12-09; decided the same day, Scratchpad
   mockup "Guided assembly — mockup", answers A, A, A; `app/incoming.py`; it replaces the Incoming row of #163). While
-  the viewport previews an open task, its agent's parts join the assembly one at a time, like an assembly guide. A part
-  the agent adds that nothing holds yet (no joint, fixed position, dimension or constraint), or a new part no instance
+  the viewport previews an open task, its agent's parts join by purpose (2026-12-12). The agent plans each step
+  before adding parts. Every placing call requires a short `intent`. For all parts with that purpose mated to a
+  shared host or each other, repeat the intent and `together` (all moving instance names) on every add and mate.
+  Four screws securing a plate go together, a bearing supporting a shaft on the same plate goes separately, and
+  a bolt with its washer and nut forms one group. The agent judges purpose. Gusset checks the list, intent and
+  mates and keeps them in the task's `groups.json`. A proposal waits for outstanding mates.
+  Each mate still solves in the sandbox. The live view collects the parts off screen, then frames all paths and
+  targets from the first member's side. Each member uses its own `comes_from` on the same clock. The group lands
+  and pulses together. One lower-left balloon shows the purpose and lists the parts by size, counting repeated
+  instances of each source. With reduced motion they appear together in place. The same group becomes one Diff
+  row and a task Show me naming a member frames the group, keeping its notes and measurements.
+  A lone part the agent adds that nothing holds yet (no joint, fixed position, dimension or constraint), or a new part no instance
   uses, drops in beside the assembly (to the screen's right, 1.2 s, the camera taking both in) and hovers there, bobbing
   gently for 15 s, in a **bubble**: a strip that stays still in the viewport's lower left, as tall as the busy gears
   in its lower right and level with them (asked for by Faraz on 2026-12-11, so it hides little of the view), whatever
@@ -1945,7 +1955,7 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   bubble says "→ onto <part>" (the joint's other side, by its title) while it joins. **The way in is the agent's to
   say** (asked for by Faraz on 2026-12-10: "a bolt should never be driven head first", then "ask the agent to
   understand the part and give you this direction instead of codifying it"): every tool that places or moves a part
-  (`add_joint`, `edit_joint`, `fasten`, `place`, `fix_position`, `add_constraint`, and `lock_mock`, whose bought part
+  (`add_joint`, `edit_joint`, `fasten`, `place`, `fix_position`, `add_constraint`, `new_mock` and `lock_mock`, whose bought part
   flies into the mock's place: decided by Faraz on 2026-12-11) takes `comes_from`, a world direction
   from its place toward where it comes from ([x, y, z], or "+x", "-y", "above", "below"), which the `gusset:gusset-task`
   skill has the agent work out from the part as a fitter would (a screw from its head's side so its tip leads, a nut
@@ -1972,8 +1982,7 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   see-through grey during the zoom (80 %; every shown body when that cannot be worked out) and get their finish back as
   the view zooms out; with reduced motion they are see-through for the 3 s its bubble shows. A part added while another's turn
   plays waits its turn, not shown. `new_part`, `place`, `add_component`, `new_mock` and `import_part_step` refuse a task
-  agent's call without `title` and `use` (the `gusset:gusset-task` skill asks for both, and for one part at a time:
-  add it, join it, then the next); they are kept with the task in `tasks/T-n/incoming.json`, never in the project's
+  agent's call without `title` and `use`. They are kept with the task in `tasks/T-n/incoming.json`, never in the project's
   files. A rebuild pulses the other bodies it changed for 0.7 s, and a line in the viewport's top-left corner says what
   the agent did ("T-3 rigid joint mount: stepper/frame/pilot → plate/face/4"; the last three, each for 6 s). All of it
   is drawn only: assembly.py keeps where a part floats, a Ctrl-drag does not grab a part in play, and a diff, the

@@ -359,7 +359,7 @@ class MainWindow(QMainWindow):
         self.loose: set[str] = set()  # parts and components not instanced in the assembly
         self.loose_shown: set[str] = set()  # the ones shown beside the assembly (the one being worked on)
         self.hidden: set[str] = set()  # what the user hid one at a time (``visibility``), from .gusset/view.json
-        # Isolate's part and the keys it hid, while any of them is hidden: right-click → Unisolate shows them again
+        # Isolate's part and the part keys to restore (possibly none when only annotations need filtering).
         self.isolated: dict[str, Any] | None = None
         # while a diff is shown it hides parts on its own: the model's hidden keys and Isolate, back when it ends
         self._model_view: tuple[set[str], dict[str, Any] | None] | None = None
@@ -551,6 +551,7 @@ class MainWindow(QMainWindow):
         self.tree.sceneMenuRequested.connect(self.scene_menu)
         self.viewer.sceneMenuRequested.connect(self.scene_menu)
         self.tree.visibilityToggled.connect(self.toggle_visibility)
+        self.tree.unisolateRequested.connect(self.unisolate)
         # H hides the selection, in the viewport and the tree only (never typed into the agent's message box)
         self.act_hide = QAction("Hide selection", self, shortcut=QKeySequence("H"), triggered=self.hide_selection)
         self.act_hide.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -1487,8 +1488,23 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ hide and show
     def _hidden_marks(self) -> set[str]:
-        """The hidden keys the viewer draws itself (datums, references, dimensions, constraints, joint glyphs)."""
-        return {k for k in self.hidden if not k.startswith(("part:", "section:"))}
+        """Layer part focus over the user's eyes, without saving it or changing Show all hidden's count."""
+        hidden = {k for k in self.hidden if not k.startswith(("part:", "section:"))}
+        names = (self.showing_me or {}).get("focus_parts")
+        if self.isolated is not None:
+            names = [self.isolated["name"]]
+        if names and self.diff is None:
+            related = related_keys((self.assembly or {}).get("annotations"), names)
+            keep = {self.tree.chain_rows.get(k, k) for k in related}
+            # Loose parts have datums on their scene items even without an assembly.
+            marks = set(self.tree.dim_labels)
+            for item in self.scene_items:
+                keys = {f"datum:{item.name}/{d}" for d in item.datums}
+                marks.update(keys)
+                if item.name in names:
+                    keep.update(keys)
+            hidden.update(marks - keep)
+        return hidden
 
     def _hidden_parts(self) -> bool:
         return any(k.startswith("part:") or k == visibility.PARTS for k in self.hidden)
@@ -1515,15 +1531,15 @@ class MainWindow(QMainWindow):
             return "Origin"
         return name.split("/", 1)[-1] if kind == "datum" else name
 
-    def set_hidden(self, keys: set[str]) -> None:
+    def set_hidden(self, keys: set[str], *, isolation_changed: bool = False) -> None:
         """Hide exactly ``keys`` (``visibility``'s): saved in the project's .gusset/view.json, the viewport and the
         tree's eyes updated. Never a project change: no undo step, nothing sent to the agent."""
         keys = set(keys)
-        if keys == self.hidden:
+        if keys == self.hidden and not isolation_changed:
             return
         parts = any(k.startswith("part:") or k == visibility.PARTS for k in keys ^ self.hidden)
         self.hidden = keys
-        if self.isolated is not None and not self.isolated["hid"] & keys:
+        if parts and not isolation_changed and self.isolated is not None and not self.isolated["hid"] & keys:
             self.isolated = None  # nothing Isolate hid is hidden any more
         if self.diff is None:  # a diff's own hidden parts last only while it shows
             visibility.save(self._view_root(), keys)
@@ -1548,7 +1564,9 @@ class MainWindow(QMainWindow):
 
     def show_all_hidden(self) -> None:
         """Everything hidden one at a time comes back (the view-bar pills stay as they are)."""
-        self.set_hidden(set())
+        isolated = self.isolated is not None
+        self.isolated = None
+        self.set_hidden(set(), isolation_changed=isolated)
 
     def hidden_count(self) -> int:
         """How many things in the model are hidden one at a time (the PARTS section's eye counts as one)."""
@@ -1572,8 +1590,8 @@ class MainWindow(QMainWindow):
         diff, the diff's parts)."""
         others = {k for k in self._part_keys() if k != f"part:{name}"}
         hid = (others - self.hidden) | (self.isolated["hid"] if self.isolated is not None else set())
-        self.set_hidden((self.hidden - {f"part:{name}", visibility.PARTS}) | others)
-        self.isolated = {"name": name, "hid": hid - {f"part:{name}"}} if hid - {f"part:{name}"} else None
+        self.isolated = {"name": name, "hid": hid - {f"part:{name}"}}
+        self.set_hidden((self.hidden - {f"part:{name}", visibility.PARTS}) | others, isolation_changed=True)
         self.statusBar().showMessage(f"{name} isolated: {len(others)} other part{'s' if len(others) != 1 else ''} "
                                      "hidden (right-click → Unisolate)", 8000)
 
@@ -1583,7 +1601,7 @@ class MainWindow(QMainWindow):
             return
         name, hid = self.isolated["name"], self.isolated["hid"]
         self.isolated = None
-        self.set_hidden(self.hidden - hid)
+        self.set_hidden(self.hidden - hid, isolation_changed=True)
         self.statusBar().showMessage(f"{name} no longer isolated", 4000)
 
     def toggle_visibility(self, key: str) -> None:
@@ -1624,12 +1642,15 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.setObjectName("sceneMenu")
         kind, _, name = key.partition(":")
-        if self.isolated is not None:
+        same = self.isolated is not None and key == f"part:{self.isolated['name']}"
+        if self.isolated is not None and not same:
             menu.addAction(action_icon("isolate"), f"Unisolate {self.isolated['name']}", self.unisolate)
             menu.addSeparator()
         if kind in ("part", "joint") and name:
             self._hide_action(menu, key)
-            if kind == "part":
+            if same:
+                menu.addAction(action_icon("isolate"), "Unisolate", self.unisolate)
+            elif kind == "part":
                 menu.addAction(action_icon("isolate"), f"Isolate {name}", lambda: self.isolate(name))
             menu.addSeparator()
         n = self.hidden_count()
@@ -1647,6 +1668,7 @@ class MainWindow(QMainWindow):
         PARTS eye) hides its whole kind."""
         if not hasattr(self, "references_button"):  # the view bar is not made yet
             return
+        self.tree.set_isolated(self.isolated["name"] if self.isolated else None)
         refs = {r["name"]: r for r in ((self.assembly or {}).get("annotations") or {}).get("references") or []}
         pills = {"joint": (self.glyph_button, "Joint axes"), "dimension": (self.annotations_button, "Dimensions"),
                  "constraint": (self.annotations_button, "Dimensions"),
@@ -2406,6 +2428,7 @@ class MainWindow(QMainWindow):
         self.open_project(root)
 
     def _on_project_opened(self, service) -> None:
+        self.end_row_focus()
         self.hide_scratchpad()
         if self.diff is not None:
             self.exit_diff()
@@ -2922,6 +2945,7 @@ class MainWindow(QMainWindow):
             return False
         label = name.split(":", 1)[1] if kind == "annotation" else name
         return self.show_me(label, names=names, key=ROW_FOCUS + name, keep_selection=True, fly=plan,
+                            focus_parts=names if kind in ("part", "instance") else (),
                             text=f"seen iso to its {plan.face}")
 
     def end_row_focus(self) -> bool:
@@ -3727,6 +3751,14 @@ class MainWindow(QMainWindow):
                  if not (i.placement is None and i.name in hidden) and not visibility.part_hidden(mine, i.name)]
         assembly = self.assembly if assembly is None else assembly
         asm = assembly if (assembly or {}).get("ok") else {}
+        core = self.viewer.core
+        if core is not None:
+            # A relation can span the isolated part and another body. Keep its other end in place
+            # without putting the body back in the scene or making it pickable.
+            hid = self.isolated["hid"] if self.isolated and self.diff is None else set()
+            core.annotations.isolated_placements = {i.name: i.placement for i in self.scene_items
+                                                    if i.placement is not None and f"part:{i.name}" in hid}
+            core.annotations.hidden = self._hidden_marks()
         self.viewer.set_scene(items, joints=asm.get("joints", []), cosmetics=asm.get("cosmetics", []),
                               annotations=asm.get("annotations"), fit=fit)
         self.last_highlight = None
@@ -4722,6 +4754,7 @@ class MainWindow(QMainWindow):
             self.hidden = {k for k in self.hidden if not (k.startswith("part:") or k == visibility.PARTS)}
             self.isolated = None
             self.refresh_eyes()
+            core.set_hidden(self._hidden_marks(), redraw=False)
         if first and model_parts:
             self._display()  # the parts the user hid are back for the diff
         from ..taskdiff import change_items
@@ -4826,7 +4859,7 @@ class MainWindow(QMainWindow):
             self._model_view = None
             self.hidden = ({k for k in model if k.startswith("part:") or k == visibility.PARTS}
                            | {k for k in self.hidden if not (k.startswith("part:") or k == visibility.PARTS)})
-            self.isolated = isolated if isolated is not None and isolated["hid"] & self.hidden else None
+            self.isolated = isolated
             visibility.save(self._view_root(), self.hidden)
             self.refresh_eyes()
         self.diff_bar.hide()
@@ -4834,6 +4867,7 @@ class MainWindow(QMainWindow):
         if self.scratch is None:
             self.agent.set_diff_shown(None)
         if core is not None:
+            core.set_hidden(self._hidden_marks(), redraw=False)
             core.set_diff(None, redraw=False)
             if self._hidden_parts():
                 self._display()  # hidden again, as before the diff
@@ -5061,7 +5095,7 @@ class MainWindow(QMainWindow):
     def show_me(self, label: str, names=(), refs=(), notes=(), dimensions=(), point=None, size=None,
                 direction=None, key: str | None = None, text: str = "", color: str | None = None,
                 glide: bool = True, keep_selection: bool = False, fade: float | None = None, frame=None,
-                fly=None, fly_in: bool = False) -> bool:
+                fly=None, fly_in: bool = False, focus_parts=()) -> bool:
         """Show me (``app/showme.py``), the same from every pill: glide the camera to what it names, the other parts
         see-through (``fade``: how much; Show me's own by default), its faces and edges on top (``color``: a finding's
         severity, else the Show me blue), its notes and measured dimensions on the geometry. ``frame``: a box to
@@ -5097,9 +5131,13 @@ class MainWindow(QMainWindow):
             core.clear_show_me()
             self.statusBar().showMessage(f"{label}: not in the model shown", 6000)
             return False
-        self.showing_me = {"key": key, "label": label, "fly": fly, "redo": lambda: self.show_me(
+        was_focused = (self.showing_me or {}).get("focus_parts")
+        self.showing_me = {"key": key, "label": label, "fly": fly, "focus_parts": focus_parts,
+                           "redo": lambda: self.show_me(
             label, names, refs, notes, dimensions, point, size, None, key, text, color, glide=False,
-            keep_selection=keep_selection, fade=fade, fly=fly)}
+            keep_selection=keep_selection, fade=fade, fly=fly, focus_parts=focus_parts)}
+        if focus_parts or was_focused:
+            core.set_hidden(self._hidden_marks(), redraw=False)
 
         def way(k: float) -> None:
             flyin.fade(core, fly.in_the_way, k)
@@ -5125,9 +5163,12 @@ class MainWindow(QMainWindow):
         if self.showing_me is None:
             return False
         key, fly = self.showing_me.get("key"), self.showing_me.get("fly")
+        focused = self.showing_me.get("focus_parts")
         self.showing_me = None
         core = self.viewer.core
         if core is not None:
+            if focused:
+                core.set_hidden(self._hidden_marks(), redraw=False)
             if fly is not None and not self.live.playing:
                 core.clear_see_through(redraw=False)  # a fly-in's way: their finish again
             core.clear_show_me(redraw=self.diff is None)

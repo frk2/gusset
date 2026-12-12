@@ -192,8 +192,53 @@ def test_double_click_a_dimension_row_flies_to_it(qtbot, tmp_path, evidence_dir)
     assert fly.face == "joint"
     assert _iso(core, fly) == pytest.approx(ISO, abs=1.0)
     _way(w, core, before)
+    drawn = core.annotations.drawn
+    assert drawn["constraints"] == ["axle_on_axis"]  # a relation across the two parts
+    assert drawn["datums"] == ["swingarm/axle"]  # its other end
+    assert not drawn["dimensions"] and not drawn["primary"]
+    assert not w.hidden
     capture_window(w, w.viewer, evidence_dir / "tree_focus_4_axle.png")
     qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=QPoint(12, w.viewer.height() - 12))
     assert w.showing_me is None
     assert _faded(core) == before
+    assert core.annotations.drawn["dimensions"] == ["pivot_to_axle"]
+    assert "top" in core.annotations.drawn["primary"]
+    w.close()
+
+
+@pytest.mark.pr_ui
+def test_part_focus_and_isolate_keep_only_direct_relations(qtbot, tmp_path):
+    root = tmp_path / "swingarm"
+    shutil.copytree(REPO / "examples" / "swingarm", root, ignore=shutil.ignore_patterns(".gusset", "exports"))
+    with (root / "assembly.py").open("a") as f:
+        f.write('ASSEMBLY.dimension("gap", datum("swingarm", "pivot"), frame("axle", "axis"))\n'
+                'ASSEMBLY.line("line_1", "top", near=((-150, -60), (-150, 60)))\n'
+                'ASSEMBLY.constrain("parallel_1", "parallel", reference("line_1"), frame("axle", "axis"))\n'
+                'ASSEMBLY.plane("plane_1", "front", near=60)\n')
+    app_settings().setValue("view/annotations", True)
+    app_settings().setValue("view/references", True)
+    w = open_window(qtbot, root, count=2)
+    ann = w.viewer.core.annotations
+    w.hide(["reference:front", "constraint:axle_on_axis"])
+
+    def check(filtered):
+        assert set(ann.drawn["references"]) == ({"line_1"} if filtered else {"line_1", "plane_1"})
+        assert set(ann.drawn["dimensions"]) == ({"gap"} if filtered else {"gap", "pivot_to_axle"})
+        assert set(ann.drawn["constraints"]) == ({"parallel_1"} if filtered else {"parallel_1", "axle_parallel"})
+        assert "front" not in ann.drawn["primary"]
+        assert ("top" in ann.drawn["primary"]) is not filtered
+
+    check(False)
+    _double_click(qtbot, w.tree, w.tree.instance_rows["axle"])
+    check(True)
+    w.viewer.setFocus()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
+    check(False)
+    w.isolate("axle")
+    check(True)
+    _double_click(qtbot, w.tree, w.tree.instance_rows["axle"])
+    qtbot.mouseClick(w.viewer, Qt.MouseButton.LeftButton, pos=QPoint(12, w.viewer.height() - 12))
+    check(True)  # the click clears the fly-in, isolation still applies
+    w.unisolate()
+    check(False)
     w.close()

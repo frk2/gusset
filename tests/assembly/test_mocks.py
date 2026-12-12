@@ -158,6 +158,7 @@ def test_lock_mock_to_a_bought_component(service, evidence_dir):
     out = service.lock_mock("pump", "gear_pump", frame_map={"mount": "feet", "shaft": "drive"})
     assert out["locked"] == "pump" and out["component"] == "gear_pump" and out["instances"] == ["pump"]
     assert out["frame_map"] == {"mount": "feet", "shaft": "drive"}
+    assert out["placed_by"] == {"pump": "pump_on_rail"}  # the joint the guided assembly flies it in by
     assert out["size"]["pump"]["difference"] == [0.0, 0.0, 0.0]
     assert out["assembly"]["floating"] == []
     # a real component now: its rigid joint must say how the pump is held (the mock's did not have to)

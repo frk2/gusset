@@ -66,7 +66,7 @@ result = Box(10, 10, 10)
 
 # a new part's plain-English name and what it does: Gusset refuses a task agent's new part without them
 WORDS = {"title": "Test part", "use": "shows the guided assembly"}
-WAY_TOOLS = {"add_joint", "edit_joint", "fasten", "place", "fix_position", "add_constraint"}
+WAY_TOOLS = {"add_joint", "edit_joint", "fasten", "place", "fix_position", "add_constraint", "lock_mock"}
 
 
 def with_way(name: str, args: dict) -> dict:

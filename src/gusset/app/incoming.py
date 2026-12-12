@@ -42,7 +42,8 @@ USE_TOOLS = frozenset({"new_part", "add_component", "place", "new_mock", "import
                        "import_step"})
 # the tools that place or move a part: they take ``comes_from``, the way it comes in as it joins (app/flyin.py
 # ``parse_way``; the agent's to say, from what the part is: asked for by Faraz on 2026-12-10)
-WAY_TOOLS = frozenset({"add_joint", "edit_joint", "fasten", "place", "fix_position", "add_constraint"})
+# (and a mock's lock-down: the bought part flies into the mock's place, asked for by Faraz on 2026-12-11)
+WAY_TOOLS = frozenset({"add_joint", "edit_joint", "fasten", "place", "fix_position", "add_constraint", "lock_mock"})
 WHY_AGENT = "the agent's way in"
 WHY_MOVED = "from where it was"
 WHY_AXIS = "along the joint's axis, from the side away from the assembly"
@@ -148,8 +149,9 @@ def change_words(tool: str, args: dict[str, Any], out: Any = None) -> str:
 
 def needs_way(tool: str, args: dict[str, Any]) -> bool:
     """A call that places or moves a part, so its ``comes_from`` is required in a task (decided with Faraz on
-    2026-12-10): every joint, fasten and position, a place onto a target, a constraint on a part; not a release, a
-    place that floats the part beside the assembly, or a constraint between two of the assembly's references."""
+    2026-12-10): every joint, fasten and position, a place onto a target, a constraint on a part, a mock's lock-down
+    (2026-12-11); not a release, a place that floats the part beside the assembly, or a constraint between two of the
+    assembly's references."""
     if tool not in WAY_TOOLS:
         return False
     if tool == "place":
@@ -166,6 +168,11 @@ def way_keys(tool: str, args: dict[str, Any], out: Any) -> list[str]:
     """What a ``comes_from`` is kept under (``tasks.note_way``): the joint a call makes or changes (the guided
     assembly looks a joined part's way up by the joint that places it), else the parts it holds or constrains."""
     joint = None
+    if tool == "lock_mock":  # the joints that place the mock's instances, now the bought part's; else the instances
+        placed = out.get("placed_by") if isinstance(out, dict) else None
+        insts = out.get("instances") if isinstance(out, dict) else None
+        keys = [*(placed or {}).values(), *(i for i in insts or [] if not (placed or {}).get(i))]
+        return [k for k in dict.fromkeys(keys) if isinstance(k, str) and k]
     if tool in ("add_joint", "edit_joint", "place"):
         found = out.get("joint") if isinstance(out, dict) else None
         joint = found.get("name") if isinstance(found, dict) else None

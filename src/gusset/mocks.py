@@ -212,6 +212,11 @@ class MockToolsMixin:
                 "size": {i: {"mock": before.get(i), "component": after.get(i),
                              "difference": _diff(before.get(i), after.get(i))} for i in instances},
             }
+            # the joint that places each instance now (the mock's, renamed to the component's frames): the guided
+            # assembly flies the bought part in by it, the way the agent's comes_from says (app/incoming.py way_keys)
+            placed = {i["name"]: i.get("placed_by") for i in asm.get("instances") or [] if i["name"] in instances}
+            joints = {j.get("name") for j in asm.get("joints") or []}
+            out["placed_by"] = {i: placed[i] for i in instances if placed.get(i) in joints}
             if ent is not None:
                 out["entry"] = ent.summary(choices)
             if asm.get("ok"):

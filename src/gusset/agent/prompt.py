@@ -342,8 +342,9 @@ mock or a placeholder, or presses Mock ("Mock: ..." with the selected attach poi
   2. A mock has no maker, DFM rules, quote or manufacturing files (STEP only); the BOM lists it as to
      be decided. maker_quote, set_maker and compare_makers(part=...) refuse it.
   3. Lock down when the user has chosen: a bought part -> catalog_search / import_step / vendors, then
-     lock_mock(part, component, frame_map={mock frame: component frame}) (one step; joints move to the
-     component's frames; it reports the size change). A made part -> compare_makers(process=...,
+     lock_mock(part, component, frame_map={mock frame: component frame}, comes_from=<the way the bought
+     part comes into the mock's place>) (one step; joints move to the component's frames; it reports the
+     size change). A made part -> compare_makers(process=...,
      material=...), then edit_part with `PART = made(by=..., process=...)` and the process's builder,
      keeping FRAMES so the joints still hold, and fix its DFM.
 

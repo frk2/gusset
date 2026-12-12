@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QMenu
 
 from gusset.app import visibility
 from gusset.app.capture import capture_window
-from gusset.app.panels import EYE_COLUMN
+from gusset.app.panels import EYE_COLUMN, ISOLATE_COLUMN
 from gusset.app.reference_tool import shown_references
 from gusset.app.settings import app_settings
 from tests.conftest import REPO
@@ -159,6 +159,12 @@ def test_hide_and_show_anything(qtbot, tmp_path, evidence_dir):
     menu = w.scene_menu("part:axle", None)
     next(a for a in menu.actions() if a.text() == "Isolate axle").trigger()
     assert set(core.items) == {"axle"} and tree.eyes["part:swingarm"] == "hidden"
+    assert not ann.drawn["primary"]  # isolation still filters, even with the other part already hidden
+    menu = w.scene_menu("part:axle", None)
+    assert [a.text() for a in menu.actions()][:3] == ["Hide axle", "Unisolate", ""]
+    menu.actions()[1].trigger()
+    assert set(core.items) == {"axle"} and "front" in ann.drawn["primary"]
+    assert "top" not in ann.drawn["primary"] and tree.isColumnHidden(ISOLATE_COLUMN)
 
     # a diff shows every part, hidden or not
     w.diff = {"mode": "overlay"}
@@ -191,4 +197,22 @@ def test_hide_and_show_anything(qtbot, tmp_path, evidence_dir):
     menu.close()
     assert not w.hidden and visibility.load(root) == set()
     assert "axle_spin" in core.glyphs and sorted(ann.drawn["constraints"]) == ["axle_on_axis", "axle_parallel"]
+
+    # The icon beside the eye unisolates without selecting the row or changing any saved annotation eyes.
+    w.hide(["reference:front"])
+    w.scene_menu("part:axle", None).actions()[1].trigger()
+    row = tree.instance_rows["axle"]
+    assert not tree.isColumnHidden(ISOLATE_COLUMN) and not row.icon(ISOLATE_COLUMN).isNull()
+    assert tree.instance_rows["swingarm"].icon(ISOLATE_COLUMN).isNull()
+    assert not ann.drawn["primary"] and not ann.drawn["dimensions"]
+    assert ann.drawn["constraints"] == ["axle_on_axis"]
+    assert visibility.load(root) == {"reference:front", "part:swingarm"}
+    tree.scrollToItem(row)
+    at = tree.visualRect(tree.indexFromItem(row, ISOLATE_COLUMN)).center()
+    qtbot.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=at)
+    assert tree.isColumnHidden(ISOLATE_COLUMN) and w.isolated is None
+    assert set(core.items) == {"swingarm", "axle"} and not w.viewer.selection()
+    assert ann.drawn["dimensions"] == ["pivot_to_axle"] and len(ann.drawn["constraints"]) == 2
+    assert "top" in ann.drawn["primary"] and "front" not in ann.drawn["primary"]
+    assert visibility.load(root) == {"reference:front"}
     w.close()

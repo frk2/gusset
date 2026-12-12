@@ -197,15 +197,16 @@ def test_the_model_shows_while_a_slow_part_builds(qtbot, demo_project, evidence_
     activate(qtbot, w)
     w.open_project(demo_project)
 
-    qtbot.waitUntil(lambda: w._partial_shown and w.viewer.core is not None and bool(w.viewer.core.ais),
-                    timeout=120000)
+    # The kernel can also send earlier progress snapshots if the quick sources take PROGRESS_SECONDS.
+    # Check the partial scene just before the slow knob, once all the other sources have built.
+    qtbot.waitUntil(lambda: w._partial_shown and w.viewer.core is not None and bool(w.viewer.core.ais)
+                    and "building knob" in w.statusBar().currentMessage(), timeout=120000)
     shown = {i.name for i in w.scene_items}
     assert {"base_plate", "shaft", "bearing", "bracket", "screw_1"} <= shown
     assert not shown & {"knob", "knob_set_screw"}
     assert w.loose == {"clevis", "handle"}  # in no instance: hidden from the assembly view, as after a whole build
     assert set(w.viewer.core.ais) == shown - w.loose
     assert w.items == {} and w.assembly is None  # the tree, checks and BOM: the whole build's
-    assert "building knob" in w.statusBar().currentMessage()
     capture_window(w, w.viewer, evidence_dir / "model-while-knob-builds.png")
 
     qtbot.waitUntil(lambda: "knob" in w.items and not w._partial_shown, timeout=120000)

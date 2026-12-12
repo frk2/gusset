@@ -1058,8 +1058,9 @@ solves them on every change.
   eye: crossed out in the accent colour when the row is hidden (its label dimmed), greyed when a view-bar pill or a
   Reference ▾ kind hides its whole kind (the tooltip says which); a click hides or shows it and never selects the row.
   Right-click in the viewport: on a part, **Hide** and **Isolate** (every other part hides) and **Show all hidden
-  (N)**; while a part is isolated, **Unisolate** first on any scene menu (a part or nothing): it shows again the parts
-  Isolate hid, and what was hidden before stays hidden; on a joint's glyph, **Hide**; on a datum, reference, dimension or constraint, **Hide** above its menu; on the
+  (N)**. On the isolated part, **Unisolate** replaces **Isolate**. Click it or the isolation icon beside the tree
+  row's eye to restore what Isolate hid. Other scene menus offer **Unisolate** with the part's name first.
+  On a joint's glyph, **Hide**; on a datum, reference, dimension or constraint, **Hide** above its menu; on the
   Origin, a primary plane or a line's end, **Hide** alone (a line's end hides its line); on nothing, **Show all hidden
   (N)** when something is. A part's or joint's tree row has the same menu. **H** (in the viewport or the tree) hides
   the selection. A view-bar pill is the big switch for its kind: off, everything of the kind hides; on, what was
@@ -1076,6 +1077,12 @@ solves them on every change.
   setting: kept in the project's local `.gusset/view.json` (git-ignored, never a project file or an undo step,
   nothing sent to the agent; a diff's own hidden parts are not kept), read when the project opens; **Show all
   hidden** clears it.
+- **Focusing a part.** Double-clicking a part or instance in the tree and isolating it both limit the viewport to
+  the annotations that a single click highlights. These include the part's datums, references placed on it,
+  dimensions and constraints touching it or those references, and their other endpoints. A relation across parts
+  keeps its measurement even when Isolate removes the other body and its datums. The filter respects the eyes and
+  view-bar switches and leaves their settings alone. It ends with the double-click fly-in's focus (next click or
+  Esc) or with isolation.
 
 `examples/swingarm` is a bent-tube swing arm with pivot, axle and centre-plane datums, a 420 ±0.5 mm
 pivot-to-axle dimension and the axle held parallel and coaxial; `examples/assembly_problems` fires

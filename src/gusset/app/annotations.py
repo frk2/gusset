@@ -314,6 +314,7 @@ class Annotations:
         # other primary planes hide, leaving their traces on it
         self.primary_only: Any = None
         self.items: dict[str, Any] = {}
+        self.isolated_placements: dict[str, gp_Trsf] = {}  # other ends of relations across isolated bodies
         self.data: dict[str, Any] = {}
         self.datum_ais: list[tuple[str, Any]] = []  # (instance, presentation): moved with their instance
         self.ais: list[Any] = []  # dimensions and constraints: rebuilt when a component moves
@@ -655,18 +656,22 @@ class Annotations:
             self._tag(text, at, fg, bg)
 
     # ---------------------------------------------------- dimensions, constraints
+    def _placement(self, inst: str) -> gp_Trsf | None:
+        item = self.items.get(inst)
+        return item.trsf() if item is not None else self.isolated_placements.get(inst)
+
     def _anchor(self, anchor) -> list[float] | None:
         inst, p = anchor
         if inst == "":  # the assembly's reference geometry: world coordinates
             return _vec(p)
-        item = self.items.get(inst)
-        return _world(item.trsf(), p) if item is not None else None
+        placement = self._placement(inst)
+        return _world(placement, p) if placement is not None else None
 
     def _local_dir(self, inst: str, d) -> list[float] | None:
         if inst == "":
             return _unit(_vec(d))
-        item = self.items.get(inst)
-        return _world_dir(item.trsf(), d) if item is not None else None
+        placement = self._placement(inst)
+        return _world_dir(placement, d) if placement is not None else None
 
     def _boxes(self, instances) -> Bnd_Box:
         box = Bnd_Box()

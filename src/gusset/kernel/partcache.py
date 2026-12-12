@@ -119,16 +119,16 @@ def key(project, part, *, unmodified_import: bool = False) -> str | None:
 
 
 def project_modules(project) -> list[Path]:
-    """The project's own Python modules loaded now (a part's helpers), but not its parts and assembly."""
-    roots = [project.root.resolve()] + ([project.overlay.resolve()] if project.overlay is not None else [])
+    """The project's own Python modules loaded now (a part's helpers), but not its parts and assembly. (A prefix test
+    on each module's file, as given and resolved: resolving the files of every loaded module took a quarter second.)"""
+    roots = {str(r) for d in [project.root] + ([project.overlay] if project.overlay is not None else [])
+             for r in (Path(os.path.abspath(d)), Path(d).resolve())}
+    prefixes = tuple(r.rstrip(os.sep) + os.sep for r in roots)
     out = set()
     for mod in list(sys.modules.values()):
         f = getattr(mod, "__file__", None)
-        if not f:
-            continue
-        path = Path(f).resolve()
-        if any(path.is_relative_to(r) for r in roots):
-            out.add(path)
+        if f and os.path.abspath(f).startswith(prefixes):
+            out.add(Path(f).resolve())
     return sorted(out)
 
 

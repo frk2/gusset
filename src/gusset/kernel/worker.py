@@ -7,6 +7,7 @@ OCCT) goes to stderr so it cannot corrupt the protocol.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -16,7 +17,10 @@ from pathlib import Path
 
 from . import events
 
-QUIET_OPS = {"ping", "drop_overlay", "catalog_thumbnail", "seed", "drag_move"}  # a debug row: frequent and quick
+QUIET_OPS = {"ping", "drop_overlay", "catalog_thumbnail", "part_thumbnail", "seed", "drag_move"}  # a debug row: frequent and quick
+# drawn in the background for the model tree, between the user's requests: not shown as what the kernel runs now (no
+# busy gear, no Status top line), since nothing waits for it
+BACKGROUND_OPS = {"part_thumbnail"}
 
 
 def _protocol_stream():
@@ -74,6 +78,10 @@ def handle(request: dict) -> dict:
         from ..catalog.thumbnail import render_entry
 
         return render_entry(request["entry"], request.get("choices"), request["out"])
+    if op == "part_thumbnail":
+        from ..part_thumbnails import render
+
+        return render(request["brep"], request["finish"], request["out"])
     if op == "drop_overlay":
         from .runner import drop_overlay
 
@@ -131,7 +139,7 @@ def _run(request: dict) -> dict:
     quiet = op in QUIET_OPS
     events.log("debug" if quiet else "info", f"{what}: started")
     t0 = time.perf_counter()
-    with events.step(what):
+    with contextlib.nullcontext() if op in BACKGROUND_OPS else events.step(what):
         try:
             result = handle(request)
         except Exception as exc:

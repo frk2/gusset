@@ -55,7 +55,7 @@ from ..assembly.holds import not_grounded_text
 from ..assembly.references import BUILTIN
 from ..assembly.suggest import suggest
 from ..history import HistoryError
-from ..project import PROJECT_FILE
+from ..project import PROJECT_FILE, shared_cache_dir
 from ..scratchpad import MAIN as SCRATCH_MAIN
 from ..tasks import OPEN, TASKS_DIR, TaskError
 from ..vendors.base import VendorError
@@ -463,6 +463,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.center)
 
         self.tree = ModelTree()
+        self.tree.thumbs.kernel = self.controller.kernel  # each part's thumbnail beside its name renders there
         self.tree_dock = self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea, 260)
         self.agent = AgentPanel()
         self.agent_dock = self._dock("Agent", self.agent, Qt.DockWidgetArea.RightDockWidgetArea, 380)
@@ -2136,6 +2137,7 @@ class MainWindow(QMainWindow):
         root = Path(root)
         self._first_load = True
         self._partial_shown = False
+        self.tree.thumbs.cache_dir = shared_cache_dir(root.resolve())  # the tree's part thumbnails are kept there
         self.controller.open_project(root)
         app_settings().setValue("last_project", str(root.resolve()))
 
@@ -5121,6 +5123,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.components.shutdown()
+        self.tree.thumbs.shutdown()
         self.animator.stop()
         self.session.shutdown()
         self._drop_spare()

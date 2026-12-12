@@ -70,7 +70,7 @@ def test_every_held_component_shows_its_dof(qtbot, tmp_path, evidence_dir, kerne
     holds = {i["name"]: i.get("hold") for i in w.assembly["instances"]}
     assert holds["seated"] == {"kind": "full", "free": 0}, holds
 
-    w.resizeDocks([w.tree_dock], [460], Qt.Orientation.Horizontal)
+    w.resizeDocks([w.tree_dock], [460 + w.tree.thumb_room], Qt.Orientation.Horizontal)
     first = {name: (lambda n=name: w.tree.instance_text(n).split("<br>")[0]) for name in MARKS}
     qtbot.waitUntil(lambda: all(all(word in first[n]() for word in words) for n, (words, _) in MARKS.items()),
                     timeout=10000)
@@ -82,7 +82,7 @@ def test_every_held_component_shows_its_dof(qtbot, tmp_path, evidence_dir, kerne
     _grab(w.tree_dock, out / "1-tree-wide.png")
 
     # narrow: the mark has the second line to itself, or its DOF the third too; the source and maker follow
-    w.resizeDocks([w.tree_dock], [200], Qt.Orientation.Horizontal)
+    w.resizeDocks([w.tree_dock], [200 + w.tree.thumb_room], Qt.Orientation.Horizontal)
     qtbot.waitUntil(lambda: "1 DOF" in w.tree.instance_text("arm").split("<br>")[1]
                     and "7 DOF" not in w.tree.instance_text("wheel").split("<br>")[0], timeout=10000)
     assert "constrained" in w.tree.instance_text("block").split("<br>")[1]
@@ -104,7 +104,7 @@ def test_every_held_component_shows_its_dof(qtbot, tmp_path, evidence_dir, kerne
         assert lines[-1].count("JLCCNC") or lines[-1].count("Homegrown"), lines  # the source line is last
     _grab(w.tree_dock, out / "3-tree-narrowest-dof-below.png")
     # in between: each mark on its own line, whole
-    w.resizeDocks([w.tree_dock], [300], Qt.Orientation.Horizontal)
+    w.resizeDocks([w.tree_dock], [300 + w.tree.thumb_room], Qt.Orientation.Horizontal)
     qtbot.waitUntil(lambda: "7 DOF" in w.tree.instance_text("wheel").split("<br>")[1], timeout=10000)
     _grab(w.tree_dock, out / "2-tree-narrow-mark-alone.png")
     w.close()

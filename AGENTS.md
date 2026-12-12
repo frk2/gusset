@@ -125,6 +125,8 @@ scripts/website.py packages website/ as an EmptyOS static Thing (what ./emptyos-
                     one --plugin-dir with Gusset's plugin and the user's (agent_plugin_dir); Settings → Skills is
                     app/skills_dialog.py
   project.py        project folder format (and staging overlays), static part-header checks
+  part_thumbnails.py the model tree's image of each part: its cache key and path (by BREP hash and finish), the kernel's
+                    render (catalog/thumbnail.py's rasterizer); app/tree_thumbs.py fetches them off the UI thread
   history.py        project history: undoable steps over several files, byte-for-byte
   versions.py       part versions: each part's BREP per change, linked to its history step (task or edit)
   partdiff.py       the part diff (kernel): added and removed regions, round features, change groups, notes matched

@@ -173,3 +173,18 @@ match_distance = 4.0     # mm: a note's `where` within this of a change is that 
 zoom_spread = 3.0
 zoom_pictures = 3
 zoom_fill = 0.65         # the change spans this share of its picture's width or height (at least half)
+
+# The model tree's image of each part and component beside its name (part_thumbnails.py, app/tree_thumbs.py): drawn
+# in the kernel from the part's BREP in its finish, with the catalog's look ([thumbnail] in catalog.toml: view,
+# light, edges), cached in the project's cache by the BREP's hash. `size` is the square in the row, in logical
+# pixels; `px` the rendered square (sharp up to px / size times: a 2x screen and a little more).
+[tree_thumbnail]
+size = 30
+px = 72
+supersample = 3
+# A body that shows small from the catalog's view: a view from another corner (x, y = ±1) at one of these heights
+# is used when it covers `better_view` times as much of the square (a flat or bent part seen nearer face-on).
+elevations = [0.8, 2.0]
+better_view = 1.3
+slender = 4        # a body this many times longer than wide on screen (a rod, a rail) lies along the diagonal
+min_width = 5      # px of the rendered square: a thinner body (a rod, a thin tube) is drawn this wide

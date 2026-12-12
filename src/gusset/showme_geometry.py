@@ -91,13 +91,23 @@ def _seam(shape: TopoDS_Shape, edge: TopoDS_Shape) -> bool:
     return False
 
 
+def face_middle(face: TopoDS_Shape) -> list[float]:
+    """A face's middle in its parameters: on its surface, but off the face itself when that middle is in a hole (an
+    axle's end with a centre hole, a washer)."""
+    s = BRepAdaptor_Surface(TopoDS.Face(face))
+    p = s.Value((s.FirstUParameter() + s.LastUParameter()) / 2, (s.FirstVParameter() + s.LastVParameter()) / 2)
+    return [p.X(), p.Y(), p.Z()]
+
+
 def anchor(shape: TopoDS_Shape) -> list[float]:
-    """A point on ``shape`` for a note's leader: a face's middle (in its parameters, so on the face), an edge's
-    middle, else the middle of its box."""
+    """A point on ``shape`` for a note's leader: a face's middle (``face_middle``), or, when that falls in a hole, the
+    point of the face nearest to it; an edge's middle; else the middle of its box."""
     if shape.ShapeType() == TopAbs_FACE:
-        s = BRepAdaptor_Surface(TopoDS.Face(shape))
-        p = s.Value((s.FirstUParameter() + s.LastUParameter()) / 2, (s.FirstVParameter() + s.LastVParameter()) / 2)
-        return [p.X(), p.Y(), p.Z()]
+        mid = face_middle(shape)
+        dist = BRepExtrema_DistShapeShape(shape, BRepBuilderAPI_MakeVertex(gp_Pnt(*mid)).Vertex())
+        if dist.IsDone() and dist.NbSolution() and dist.Value() > 1e-6:
+            return _xyz(dist.PointOnShape1(1))
+        return mid
     if shape.ShapeType() == TopAbs_EDGE:
         c = BRepAdaptor_Curve(TopoDS.Edge(shape))
         p = c.Value((c.FirstParameter() + c.LastParameter()) / 2)

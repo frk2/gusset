@@ -24,9 +24,10 @@ the main agent's go when it writes others or the user starts a new chat.
 ## Show me's
 
 A Show me is a point of interest that explains one thing. Each one is a blue **Show me** pill in your conversation
-and in the list beside the viewport. A click glides the camera there, turns every part it does not name see-through (a
-staged change keeps its green, red or orange), draws the faces and edges it names on top of everything, and puts
-its notes and dimensions on the geometry until Esc. Never ask the user to look for something: give a Show me.
+and in the list beside the viewport. A click flies the camera in to it as to one change of a diff (close, iso to a
+face of what it names; Gusset picks the view), turns the parts in its way see-through (a staged change keeps its
+green, red or orange), draws the faces and edges it names on top of everything, and puts its notes and dimensions
+on the geometry until Esc. Never ask the user to look for something: give a Show me.
 
 ```json
 {"id": "rib", "label": "Why a rib", "text": "The 3 mm rib cuts the plate's deflection 4x for +38 g.",
@@ -35,8 +36,7 @@ its notes and dimensions on the geometry until Esc. Never ask the user to look f
  "notes": [{"text": "Welded along this face (6 mm fillet)", "at": {"component": "bracket", "topology": "face", "index": 14}}],
  "dimensions": [{"between": [{"component": "bracket", "topology": "face", "index": 3},
                              {"component": "bracket", "topology": "face", "index": 9}], "label": "rib height"},
-                {"of": {"component": "bracket", "topology": "edge", "index": 22}}],
- "direction": "iso"}
+                {"of": {"component": "bracket", "topology": "edge", "index": 22}}]}
 ```
 
 - What it is about: `parts` (parts, components or assembly instances), `refs` (`{component, topology:
@@ -48,7 +48,6 @@ its notes and dimensions on the geometry until Esc. Never ask the user to look f
   shortest distance between two refs or points; `{"of": ref}` is a circular edge's or a cylinder's diameter, or a
   straight edge's length. Add a `label` ("clearance", "rib height") when it helps. The result gives each
   measured value: use those numbers in your reply.
-- `direction`: `iso`, `front`, `back`, `top`, `bottom`, `left`, `right` or `[dx, dy, dz]` toward the eye.
 - Up to 24 Show me's. A ref that is not in the model, or a dimension Gusset cannot measure, fails the call with
   the reason: fix it and call again.
 

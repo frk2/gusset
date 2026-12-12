@@ -182,6 +182,42 @@ def test_older_links_find_their_show_me_again_or_no_longer_apply(setup):
     assert set(pads.gone_links(tid)) == {"hole"}
 
 
+def test_a_face_with_a_hole_is_pointed_at_on_the_face():
+    """A face whose middle (in its parameters) is in a hole, as an axle's end with a centre hole: its Show me points at
+    the face itself, and a Show me written when it remembered that middle (off the face) still finds the face, never
+    the face nearest to the hole's middle."""
+    import math
+
+    from build123d import Box, Cylinder, Pos
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.gp import gp_Pnt
+
+    from gusset.scratchpad import _sub
+    from gusset.showme_geometry import anchor, face_middle, index_near
+
+    plate = (Box(40, 40, 4) - Pos(0, 0, 1.5) * Cylinder(5, 1) - Cylinder(2, 4)).wrapped  # a counterbore, a hole
+    top = index_near(plate, "face", [15, 15, 2])
+    face = _sub(plate, "face", top)
+
+    def off(p):
+        return BRepExtrema_DistShapeShape(face, BRepBuilderAPI_MakeVertex(gp_Pnt(*p)).Vertex()).Value()
+
+    middle = face_middle(face)
+    assert math.dist(middle, [0, 0, 2]) < 1e-6 and off(middle) > 4.9  # in the hole
+    assert off(anchor(face)) < 1e-6 and abs(anchor(face)[2] - 2) < 1e-6  # on the face
+    assert index_near(plate, "face", middle) != top  # the nearest face to the hole's middle is another one
+
+    ref = {"component": "plate", "topology": "face", "index": top, "id": f"plate/face/{top}",
+           "was": {"at": middle, "kind": "GeomAbs_Plane"}}  # as a Show me remembered it before
+    view = {"id": "end", "label": "Axle end", "parts": ["plate"], "refs": [ref], "notes": [{"text": "end", "at": ref}]}
+    fresh, why = refresh_view(view, lambda _name: (plate, None))
+    assert why is None and fresh["refs"][0]["index"] == top
+    ref2 = dict(ref, index=1 if top != 1 else 2)  # renumbered by a rebuild: found again by its point and kind
+    fresh, why = refresh_view(dict(view, refs=[ref2]), lambda _name: (plate, None))
+    assert why is None and fresh["refs"][0]["index"] == top
+
+
 def test_every_agent_has_the_tool_and_the_skill_says_how():
     import asyncio
 

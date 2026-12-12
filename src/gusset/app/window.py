@@ -231,6 +231,7 @@ SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld be
 SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (dimensions, constraints)
 # the selection row with nothing selected (the row keeps its height: the viewport under it never resizes with a pick)
 SELECTION_HINT = "Click a part to select it  ·  Ctrl+click adds or removes  ·  drag turns the view, Shift+drag pans"
+SHOW_ME_LEAST = 0.15  # an agent's Show me frames at least this share of its parts' size (``show_me``)
 ROW_FOCUS = "row:"  # the Show me key of a model tree row's double-click focus (``focus_row``): "row:" + its name
 SETTING_REFERENCES = "view/references"  # the view bar's Reference toggle (datums, reference geometry, primary planes)
 # and its ▾ menu's items, each "view/references/<kind>" (annotations.REFERENCE_KINDS), with their icons
@@ -4581,6 +4582,7 @@ class MainWindow(QMainWindow):
         bar.markupRequested.connect(self._diff_markup)
         bar.exitRequested.connect(self._leave_bar)
         self.diff_list.picked.connect(self._list_picked)
+        self.diff_list.hideRequested.connect(self.hide_scratchpad)
         flip = QShortcut(QKeySequence(Qt.Key.Key_Space), viewport, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         flip.activated.connect(self.flip_diff)
         for key, by in ((Qt.Key.Key_Down, 1), (Qt.Key.Key_Up, -1)):
@@ -4724,6 +4726,7 @@ class MainWindow(QMainWindow):
             self._display()  # the parts the user hid are back for the diff
         from ..taskdiff import change_items
 
+        self.diff_list.set_head(None, False)  # the diff bar has the title and Hide
         self.diff_list.set_items(change_items(spec), views=views)
         self.diff_list.setVisible(bool(self.diff_list.rows))
         self.diff_bar.set_scratchpad(bool(state.get("scratch")), compare=True)
@@ -4931,10 +4934,16 @@ class MainWindow(QMainWindow):
             return
         if self.diff is not None:
             self.exit_diff(keep_camera=True)
-        self.diff_bar.set_scratchpad(True, compare=False, main=owner == SCRATCH_MAIN)
-        self.diff_bar.set_title(f"<b>{title}</b> · {who}" + ("" if owner == SCRATCH_MAIN else " · nothing staged yet"))
-        self.diff_bar.set_versions([], None, None)
-        self.diff_bar.show()
+        if owner == SCRATCH_MAIN:  # nothing to compare: no diff bar, the list beside the viewport has its title and Hide
+            self.diff_bar.set_scratchpad(False)
+            self.diff_bar.hide()
+            self.diff_list.set_head(f"<b>{title}</b>", True)
+        else:
+            self.diff_bar.set_scratchpad(True, compare=False)
+            self.diff_bar.set_title(f"<b>{title}</b> · {who} · nothing staged yet")
+            self.diff_bar.set_versions([], None, None)
+            self.diff_bar.show()
+            self.diff_list.set_head(None, False)
         self.diff_list.set_items([], views=views)
         self.diff_list.setVisible(bool(views))
         if then is not None:
@@ -4952,6 +4961,7 @@ class MainWindow(QMainWindow):
             self.exit_diff()
         self.diff_bar.set_scratchpad(False)
         self.diff_bar.hide()
+        self.diff_list.set_head(None, False)
         self.diff_list.hide()
         self.controller.show_source(None)
 
@@ -5042,7 +5052,7 @@ class MainWindow(QMainWindow):
         shown = self.show_me(view.get("label") or view["id"], names=view.get("parts") or [],
                              refs=view.get("refs") or [], notes=view.get("notes") or [],
                              dimensions=view.get("dimensions") or [], point=view.get("point"), size=view.get("size"),
-                             direction=view.get("direction"), key=key, text=view.get("text") or "")
+                             key=key, text=view.get("text") or "", fly_in=True)
         if shown:
             self.diff_list.set_focus(key)
         return shown
@@ -5051,12 +5061,14 @@ class MainWindow(QMainWindow):
     def show_me(self, label: str, names=(), refs=(), notes=(), dimensions=(), point=None, size=None,
                 direction=None, key: str | None = None, text: str = "", color: str | None = None,
                 glide: bool = True, keep_selection: bool = False, fade: float | None = None, frame=None,
-                fly=None) -> bool:
+                fly=None, fly_in: bool = False) -> bool:
         """Show me (``app/showme.py``), the same from every pill: glide the camera to what it names, the other parts
         see-through (``fade``: how much; Show me's own by default), its faces and edges on top (``color``: a finding's
         severity, else the Show me blue), its notes and measured dimensions on the geometry. ``frame``: a box to
         glide to instead of what it names. ``fly`` (app/flyin.py's ``FlyIn``): fly in there instead, only what is in
-        its way see-through. Esc, or the next Show me, puts the view back."""
+        its way see-through. ``fly_in``: the fly-in onto what it shows (``flyin.plan_on``, as a diff's change: iso to
+        the face of the joint that places it, else its largest flat face). Esc, or the next Show me, puts the view
+        back."""
         from . import flyin
         from .viewer import SHOW_ME_FADE
 
@@ -5065,10 +5077,22 @@ class MainWindow(QMainWindow):
             self.viewer.clear_selection()  # the selection colour would hide what it points at
         if (self.showing_me or {}).get("fly") is not None and not self.live.playing:
             core.clear_see_through(redraw=False)  # the last fly-in's way
-        fade = 0.0 if fly is not None else fade  # a fly-in: only what is in its way, below
+        fly_in = fly_in and fly is None
+        fade = 0.0 if fly is not None or fly_in else fade  # a fly-in: only what is in its way, below
         result = core.show_me(list(names), list(refs), list(notes), list(dimensions), point, size, redraw=False,
                               color=color, fade=SHOW_ME_FADE if fade is None else fade)
         box = frame if frame is not None else result["box"]
+        if fly_in and box is not None:
+            # as a diff's change: what it marks (its faces, notes, dimensions) framed, at least SHOW_ME_LEAST of its
+            # parts' size so a small face is seen with what is around it; its parts choose the face to look at and
+            # are never in its own way. Without marks, its parts.
+            on = dict.fromkeys([*names, *(r.get("component", "") for r in refs)])
+            on = [i.name for n in on if n for i in core.items_for(n)]
+            subject = flyin.as_box(result.get("marks")) or flyin.as_box(box)
+            least = max(20.0, SHOW_ME_LEAST * flyin.size_of(flyin.as_box(box)))
+            if flyin.size_of(subject) < least:
+                subject = flyin.grown(subject, (least - flyin.size_of(subject)) / (2 * 3 ** 0.5))
+            fly = flyin.plan_on(core, self.assembly, on, subject=subject)
         if box is None and fly is None:
             core.clear_show_me()
             self.statusBar().showMessage(f"{label}: not in the model shown", 6000)

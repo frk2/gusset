@@ -844,8 +844,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         label, text (one or two sentences), parts: [part, component or instance] | refs: [{component, topology:
         face|edge|body, index}] | point: [x, y, z] with size (mm), notes: [{text, at: ref or [x, y, z]}] (words on
         the geometry), dimensions: [{between: [a, b]} | {of: ref}, with an optional label] (Gusset measures each:
-        never write the number), direction: iso|front|back|top|bottom|left|right or [dx, dy, dz]}. A Show me click
-        glides the camera there, turns every part it does not name see-through and draws its notes and dimensions.
+        never write the number)}. A Show me click flies the camera in to it as to one change of a diff (iso to a
+        face of what it names), turns the parts in its way see-through and draws its notes and dimensions.
         Link them in your reply as [a label](gusset:view/<id>). Returns the dimensions as measured."""
         return call("show_me", title=title, views=views)
 

@@ -32,6 +32,7 @@ QWidget#diffBar { background: $accent_tint; border-bottom: 1px solid $accent_sof
 QWidget#diffBar QLabel { background: transparent; font-size: 12px; }
 QFrame#diffList { background: $surface_alt; border: none; border-left: 1px solid $border_soft; }
 QFrame#diffList QLabel#diffCount { color: $mute; font-size: 11px; background: transparent; }
+QFrame#diffList QLabel#diffListTitle { color: $text; font-size: 12px; background: transparent; }
 QFrame#diffList QLabel#diffHint { color: $mute; font-size: 11px; background: transparent; }
 QListWidget#diffItems { background: $surface_alt; border: none; color: $text; font-size: 12px; outline: none; }
 QListWidget#diffItems::item { padding: 0; border-bottom: 1px solid $border_soft; }
@@ -128,13 +129,13 @@ class DiffBar(QWidget):
         if self.tag.isHidden():  # not isVisible(): the bar itself may not be shown yet
             self.exit.setText("Exit review" if additions_only else "Exit changes")
 
-    def set_scratchpad(self, on: bool, *, compare: bool = True, main: bool = False) -> None:
-        """An agent's scratchpad (``on``): a task's is its Diff (the Diff tag and Hide diff), the main agent's
-        (``main``) its Show me's; ``compare`` False when nothing is staged (the main agent's, or a task's before it
-        stages): no Overlay, Before, After or Assembly slider."""
-        self.tag.setText("Show me's" if main else "Diff")
+    def set_scratchpad(self, on: bool, *, compare: bool = True) -> None:
+        """A task agent's scratchpad (``on``): its Diff (the Diff tag and Hide diff); ``compare`` False before it stages
+        anything: no Overlay, Before, After or Assembly slider. (The main agent's Show me's have no bar: their list
+        beside the viewport has the title and Hide, ``DiffList.set_head``.)"""
+        self.tag.setText("Diff")
         self.tag.setVisible(on)
-        self.exit.setText(("Hide ✕" if main else "Hide diff ✕") if on else "Exit changes")
+        self.exit.setText("Hide diff ✕" if on else "Exit changes")
         self.exit.setToolTip("Back to the view you had (Esc)" if on else "")
         for w in (*self.mode_buttons.values(), self.context_name, self.context, self.context_label):
             w.setVisible(compare)
@@ -252,6 +253,7 @@ class DiffList(QFrame):
     viewport, goes back to every change (``picked`` with None). The opened row shows its whole note."""
 
     picked = Signal(object)  # a change's key, "view:<id>", or None: every change
+    hideRequested = Signal()  # its Hide ✕ (the main agent's Show me's, which have no diff bar above the viewport)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -260,6 +262,11 @@ class DiffList(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        self.title = QLabel("", objectName="diffListTitle")
+        self.title.setContentsMargins(10, 7, 10, 0)
+        self.title.setWordWrap(True)
+        self.title.hide()
+        layout.addWidget(self.title)
         head = QHBoxLayout()
         head.setContentsMargins(10, 6, 6, 6)
         self.count = QLabel("", objectName="diffCount")
@@ -269,6 +276,11 @@ class DiffList(QFrame):
         self.all.setToolTip("Every change, numbered (Esc)")
         self.all.clicked.connect(lambda: self.picked.emit(None))
         head.addWidget(self.all)
+        self.hide_button = QToolButton(text="Hide ✕", objectName="diffListHide")
+        self.hide_button.setToolTip("Back to the view you had (Esc)")
+        self.hide_button.clicked.connect(self.hideRequested.emit)
+        self.hide_button.hide()
+        head.addWidget(self.hide_button)
         layout.addLayout(head)
         self.list = QListWidget(objectName="diffItems")
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -286,6 +298,13 @@ class DiffList(QFrame):
         self.rows: list[tuple[str, QListWidgetItem, _Row]] = []  # every row that can be shown, in order
         self.focus: str | None = None
         self._quiet = False
+
+    def set_head(self, title: str | None = None, hide: bool = False) -> None:
+        """The list's own head when no diff bar is above the viewport (the main agent's Show me's): ``title`` (rich
+        text) over the rows and its Hide ✕; None and False for a diff, whose bar has both."""
+        self.title.setText(title or "")
+        self.title.setVisible(bool(title))
+        self.hide_button.setVisible(hide)
 
     def set_items(self, items: list[dict[str, Any]], views: list[dict[str, Any]] | None = None) -> None:
         self.items = items

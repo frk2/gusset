@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import QApplication
 
 from gusset.app.capture import capture_window
-from gusset.app.viewer import SHOW_ME_FADE
+from gusset.app.flyin import SEE_THROUGH
 from tests.ui.helpers import open_window
 
 pytestmark = pytest.mark.gl
@@ -92,13 +92,14 @@ def test_a_task_scratchpad_is_its_staged_diff_with_show_mes(qtbot, scratch_task,
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "scratchpad-staged.png")
 
-    # a Show me pill in the reply: the camera glides, the others fade, the note and the measured Ø are drawn
+    # a Show me pill in the reply: the camera flies in as to a diff's change (app/flyin.py), what is in its way turns
+    # see-through, the note and the measured Ø are drawn
     before = camera_eye(w)
     click(w, "gusset:view/hole")
     qtbot.waitUntil(shown_me(w, "view:hole"), timeout=15000)
     state = w.viewer.core.show_me_state
     assert camera_eye(w) != before and state["keep"] == ["bracket"] and not state["missing"]
-    assert state["faded"] and all(ais.Transparency() >= SHOW_ME_FADE - 1e-6 for ais, _ in state["faded"])
+    assert w.showing_me["fly"] is not None  # the fly-in as a diff's change: only what is in its way see-through
     assert [m["text"] for m in state["measured"]] == ["Ø10.5 mm"]
     assert w.diff_list.focus == "view:hole"
     QApplication.processEvents()
@@ -107,12 +108,11 @@ def test_a_task_scratchpad_is_its_staged_diff_with_show_mes(qtbot, scratch_task,
     w.diff_list.picked.emit("view:screws")
     qtbot.waitUntil(shown_me(w, "view:screws"), timeout=15000)
     assert set(w.viewer.core.show_me_state["keep"]) == {"screw_1", "screw_2"}
-    faded = list(w.viewer.core.show_me_state["faded"])
     eye = camera_eye(w)
     w.viewer.setFocus()
     qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)  # the viewport's Esc shortcut (window._escape), not its key handler
     assert w.showing_me is None and w.viewer.core.show_me_state is None and camera_eye(w) == eye
-    assert all(abs(ais.Transparency() - was) < 1e-6 for ais, was in faded)
+    assert not w.viewer.core.guide_faded  # the fly-in's way has its finish again
 
     # Approve releases it: the list and bar close, the button goes, the file is gone
     qtbot.waitUntil(lambda: not tasks.in_turn("T-1"), timeout=10000)
@@ -199,13 +199,43 @@ def test_reject_releases_the_scratchpad_and_the_main_agent_has_its_own(qtbot, sc
     assert w.diff is None and w.controller.shown_source == "project"
     assert set(w.viewer.core.show_me_state["keep"]) == {"screw_1", "screw_2"}
     core = w.viewer.core
-    solid = {n: round(ais.Transparency(), 2) for n, ais in core.ais.items()
-             if core.context.IsDisplayed(ais) and ais.Transparency() < SHOW_ME_FADE - 1e-6}
-    assert set(solid) == {"screw_1", "screw_2"}, solid  # every other part see-through
-    assert "the main agent" in w.diff_bar.title.text()
-    assert w.diff_bar.tag.text() == "Show me's" and w.diff_bar.exit.text() == "Hide ✕"
+    assert w.showing_me["fly"] is not None  # the fly-in, as a diff's change
+    assert not {"screw_1", "screw_2"} & set(w.showing_me["fly"].in_the_way)  # never in its own way
+    assert all(core.ais[n].Transparency() < SEE_THROUGH - 1e-6 for n in ("screw_1", "screw_2"))
+    # no diff bar above the viewport: the list beside it has the title and Hide
+    assert not w.diff_bar.isVisible() and w.diff_list.isVisible()
+    assert "Where the bracket is held" in w.diff_list.title.text() and w.diff_list.hide_button.isVisible()
     QApplication.processEvents()
     capture_window(w, w.viewer, evidence_dir / "scratchpad-main.png")
     w.agent._on_new_chat()
     qtbot.waitUntil(lambda: w.scratch is None and pads.get("main") is None, timeout=10000)
     w.close()
+
+
+@pytest.mark.pr_ui
+def test_the_main_agents_show_me_flies_in_and_its_list_hides_it(qtbot, demo_project, evidence_dir):
+    """The main agent's Show me's: no bar above the viewport, the list beside it with the title and Hide ✕; a Show me
+    on a face flies in as a diff's change does (app/flyin.py), only what is in its way see-through."""
+    from gusset.scratchpad import MAIN
+
+    w = open_window(qtbot, demo_project)
+    w.resize(1600, 1000)
+    top = {"component": "bracket", "topology": "face", "near": [12, 0, 1.6]}  # the base's top face
+    w.controller.scratchpads.write(MAIN, "Base plate", views=[
+        {"id": "base", "label": "Base top", "parts": ["bracket"], "refs": [top],
+         "notes": [{"text": "Flat base", "at": top}]}])
+    qtbot.waitUntil(lambda: "" in w.agent.scratchpads, timeout=10000)
+    w.agent.show_conversation("")
+    click(w, "gusset:view/base")
+    qtbot.waitUntil(lambda: w.scratch is not None and shown_me(w, "view:base")(), timeout=30000)
+    assert (w.showing_me or {}).get("fly") is not None  # the fly-in every zoom uses
+    assert not w.diff_bar.isVisible() and w.diff_list.isVisible()
+    assert w.diff_list.title.text() == "<b>Base plate</b>" and w.diff_list.hide_button.isVisible()
+    assert w.viewer.core.show_me_state["missing"] == []
+    QApplication.processEvents()
+    capture_window(w, w.viewer, evidence_dir / "scratchpad-main-flyin.png")
+    qtbot.mouseClick(w.diff_list.hide_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w.scratch is None and not w.diff_list.isVisible(), timeout=10000)
+    assert w.showing_me is None and not w.diff_list.hide_button.isVisible()
+    w.close()
+

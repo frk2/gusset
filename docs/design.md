@@ -332,6 +332,25 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   where no solid of one is inside a solid of the other (OCCT's solid classifier on one vertex), shares no volume:
   it is not intersected (`interference.apart`). That skips only Commons that would find nothing, so the results
   are the same; on a swing arm it skipped 8 of a 1800-face motor's 14 Commons (about 1 s each).
+  A pair that is not apart gives Common only the solids of each that are not apart from the other
+  (`interference.near`): a screw against a 19-solid motor intersects the motor's housing, not all its faces (about
+  1 s to 0.3 s a pair), and finds the same volume and faces (numbered in the whole shape). A pair whose near faces
+  make Common expensive (`MESH_MIN_COST`, faces of one times faces of the other) is also tried on coarse meshes
+  (`interference.meshes_apart`): no triangle of one within twice both meshes' deflection of the other
+  (`BRepExtrema_ShapeProximity`) and neither inside the other (one point of each solid, OCCT's classifier built once
+  per solid) is apart too (a motor's hub in a tire's ring: 3.3 s to 1 s). Like `apart`, it only skips a Common that
+  would find nothing.
+  **Pair workers** (decided with Faraz on 2026-12-11, option D of "how far to speed up the checks"). OCP holds
+  Python's lock while OCCT works, so the kernel cannot run two Commons at once; a solve with `pairpool.MIN_PAIRS` or
+  more pairs not known yet (a first open, a changed part) collects them first (`PairResults.prefetch`) and hands them
+  to a few worker processes (`kernel/pairpool.py`, `python -m gusset.kernel.pairpool`; `GUSSET_PAIR_WORKERS`,
+  default 3, fewer on a machine with fewer cores, 0 for none), the slowest first. Each gets both shapes as OCCT
+  binary BREPs (every bit kept) and the pair's key, runs the same check, and sends back the result with its common
+  shape, so the solve then reads every pair as before and finds the same results. The first look at a build starts
+  the workers when pairs wait, so they are ready for the full solve; they stop after two idle minutes or with the
+  kernel, and a worker that fails leaves its pairs to the kernel. On the swing arm (98 pairs, none known): the full
+  solve's interference 20.5 s before, 13.5 s with the near solids and meshes alone, about 7 s with three workers
+  (measured on a loaded machine).
   More than 0.01 mm³ is an error with the faces of both; flush faces and exact fits
   (a shaft in a bore) have no volume. The limits live in `data/interference.toml`.
   Gusset ships OCCT 8.0.1 with two Boolean fixes (frk2/OCCT 62897471d2, the wheels
@@ -367,6 +386,20 @@ ASSEMBLY.fasten("screw_1", hole=face("bracket", 10, type="cylinder", radius=2.75
   the checks panel says "checking interference of N pairs…"; the full solve follows in the same call
   (`ProjectService.regen(early=True)`), and only it reaches the agent's tools. With every pair known, the first
   solve is the full one.
+  **A part's last build, reused** (`kernel/partcache.py`). Opening a project ran every part script again: a mock
+  tire with a 60-cut tread was 18 s of the swing arm's 26 s first look, the same tire every time. Each successful
+  build of a part is kept in the project's shared cache folder (`parts/`: its record, its BREP as the viewer reads
+  it, and a BREP its build wrote such as a sheet part's flat pattern), and a later build reads it back instead of
+  running the script when its key is the same: the part's name and source, Gusset's own code and data (each
+  package file's size and time), the OCCT build, the maker data on this machine (downloaded stock, added makers,
+  the Homegrown machines), `gusset.toml` and `materials.toml`, and the project's other files a part can read
+  without importing them (beside `assembly.py` and under `parts/`, not Python). What a build loaded is recorded and
+  checked on reuse: the project's own Python modules (a helper it imports) and a modified bought part's component.
+  Only a whole project's build reuses (opening it, a rebuild of everything): a part named to build (an edit, a
+  rebuild of that part) always runs its script, and so does every part while the Status tab's Verbose is on.
+  The kernel then measures and solves against the BREP read back without the viewer's triangles; its content hash
+  is the build's, so the pair and metrics caches still find it. The Status tab says "cached". On the swing arm the
+  first look went from 22 s to 1.8 s.
   **The model while a slow part builds.** The app's builds (`regen_async`: opening a project, a whole rebuild)
   ask the kernel for `progress`: the sources that were quick last time build first (each source's last build time
   is kept in the project's cache folder, `build_seconds.json`, only a hint), and before one that took a second or

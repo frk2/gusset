@@ -32,7 +32,17 @@ from . import joins as joins_data
 from . import layout, pose
 from .frames import TOPABS, FrameError, find, make_frame, ref_frame, seat_frame, signature
 from .holds import hold_text
-from .interference import INTERFERENCE_MIN, PENDING, VOLUME_PRECISION, PairResults, PairStore, apart
+from .interference import (
+    INTERFERENCE_MIN,
+    MESH_MIN_COST,
+    PENDING,
+    VOLUME_PRECISION,
+    PairResults,
+    PairStore,
+    apart,
+    meshes_apart,
+    near,
+)
 from .layout import joint_name, pose_name
 from .model import JOINT_TYPES, Assembly, Joint, Ref
 
@@ -218,17 +228,25 @@ def overlap(a, b, pairs: PairResults | None = None, *, known_only: bool = False)
 def _overlap(a, b) -> dict[str, Any] | None:
     if apart(a, b):
         return None  # no face of one comes near a face of the other, and neither is inside the other
-    op = _exact_common(a, b)
+    near_a, near_b = near(a, b), near(b, a)  # only the solids of each that come near the other
+    cost = indexed_map(near_a, TopAbs_FACE).Extent() * indexed_map(near_b, TopAbs_FACE).Extent()
+    if cost >= MESH_MIN_COST and meshes_apart(a, b):
+        return None  # big, and their meshes never come near: a motor's hub in a tire's ring
+    op = _exact_common(near_a, near_b)
     common = op.Shape() if op.IsDone() else None
     vol = _volume(common, precision=VOLUME_PRECISION) if common is not None and not common.IsNull() else 0.0
     if vol <= INTERFERENCE_MIN:
         return None
 
-    def involved(shape) -> list[int]:
+    def involved(shape, given) -> list[int]:
+        """The faces of ``shape`` (its own numbering) that Common kept, of the ``given`` part of it."""
         m = indexed_map(shape, TopAbs_FACE)
-        return [i for i in range(1, m.Extent() + 1) if not op.IsDeleted(m.FindKey(i))]
+        if given is shape:
+            return [i for i in range(1, m.Extent() + 1) if not op.IsDeleted(m.FindKey(i))]
+        g = indexed_map(given, TopAbs_FACE)
+        return sorted(m.FindIndex(g.FindKey(i)) for i in range(1, g.Extent() + 1) if not op.IsDeleted(g.FindKey(i)))
 
-    return {"volume": vol, "faces_a": involved(a), "faces_b": involved(b), "shape": common}
+    return {"volume": vol, "faces_a": involved(a, near_a), "faces_b": involved(b, near_b), "shape": common}
 
 
 def _major_radius(provenance: dict[str, Any]) -> float | None:
@@ -829,45 +847,45 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
         a, b = j.a.instance, j.b.instance
         if a in located and b in located:
             presses[tuple(sorted((a, b)))] = (j, fitcheck.find_seat(located[a], located[b]))
-    for i, na in enumerate(names):
-        for nb in names[i + 1:]:
-            if boxes[na].IsOut(boxes[nb]):
-                continue
-            hit = overlap(located[na], located[nb], pairs, known_only=known_only)
-            if hit is PENDING:
-                pending.add((na, nb))
-                continue
-            screw = na if na in screws else nb if nb in screws else None
-            if hit and screw and thread_engagement(hit["shape"], *screws[screw]):
-                other = nb if screw == na else na
-                engaged.setdefault(screw, set()).add(other)
-                interfering.add((na, nb))  # not an interference, and not checked over motion either
-                findings.append(_finding(
-                    "assembly.interference", "info",
-                    f"{screw} engages a tapped hole in {other} ({hit['volume']:.2f} mm³ of thread)",
-                    measured=round(hit["volume"], 3), unit="mm³", components=[na, nb]))
-                continue
-            press = presses.get((na, nb))
-            if hit and press is not None and fitcheck.is_press_overlap(press[1], hit["volume"]):
-                interfering.add((na, nb))  # a press fit, not an interference (and they move together)
-                findings.append(_finding(
-                    "assembly.interference", "info",
-                    f"{na} and {nb} overlap by {hit['volume']:.2f} mm³: the press fit of {press[0].name!r} "
-                    f"(Ø{press[1]['d_shaft']:g} in Ø{press[1]['d_hole']:g} over {press[1]['length']:.1f} mm)",
-                    measured=round(hit["volume"], 3), unit="mm³", components=[na, nb], joint=press[0].name))
-                continue
-            if hit:
-                interfering.add((na, nb))
-                more = ""
-                if press is not None:
-                    more = ("; more than the press fit of " + repr(press[0].name) + " makes (a ring of "
-                            f"{fitcheck.ring_volume(press[1]):.2f} mm³)" if press[1] is not None else
-                            f"; {press[0].name!r} is pressed, but they share no seat")
-                findings.append(_finding(
-                    "assembly.interference", "error",
-                    f"{na} and {nb} overlap by {hit['volume']:.2f} mm³ at the current pose{more}",
-                    measured=round(hit["volume"], 3), limit=0, unit="mm³", components=[na, nb],
-                    refs=_face_refs(na, shapes[na], hit["faces_a"]) + _face_refs(nb, shapes[nb], hit["faces_b"])))
+    near_pairs = [(na, nb) for i, na in enumerate(names) for nb in names[i + 1:] if not boxes[na].IsOut(boxes[nb])]
+    # many pairs not known yet (a first open): the pair workers check them at once, then each is read as before
+    pairs.prefetch([(located[na], located[nb]) for na, nb in near_pairs], known_only=known_only)
+    for na, nb in near_pairs:
+        hit = overlap(located[na], located[nb], pairs, known_only=known_only)
+        if hit is PENDING:
+            pending.add((na, nb))
+            continue
+        screw = na if na in screws else nb if nb in screws else None
+        if hit and screw and thread_engagement(hit["shape"], *screws[screw]):
+            other = nb if screw == na else na
+            engaged.setdefault(screw, set()).add(other)
+            interfering.add((na, nb))  # not an interference, and not checked over motion either
+            findings.append(_finding(
+                "assembly.interference", "info",
+                f"{screw} engages a tapped hole in {other} ({hit['volume']:.2f} mm³ of thread)",
+                measured=round(hit["volume"], 3), unit="mm³", components=[na, nb]))
+            continue
+        press = presses.get((na, nb))
+        if hit and press is not None and fitcheck.is_press_overlap(press[1], hit["volume"]):
+            interfering.add((na, nb))  # a press fit, not an interference (and they move together)
+            findings.append(_finding(
+                "assembly.interference", "info",
+                f"{na} and {nb} overlap by {hit['volume']:.2f} mm³: the press fit of {press[0].name!r} "
+                f"(Ø{press[1]['d_shaft']:g} in Ø{press[1]['d_hole']:g} over {press[1]['length']:.1f} mm)",
+                measured=round(hit["volume"], 3), unit="mm³", components=[na, nb], joint=press[0].name))
+            continue
+        if hit:
+            interfering.add((na, nb))
+            more = ""
+            if press is not None:
+                more = ("; more than the press fit of " + repr(press[0].name) + " makes (a ring of "
+                        f"{fitcheck.ring_volume(press[1]):.2f} mm³)" if press[1] is not None else
+                        f"; {press[0].name!r} is pressed, but they share no seat")
+            findings.append(_finding(
+                "assembly.interference", "error",
+                f"{na} and {nb} overlap by {hit['volume']:.2f} mm³ at the current pose{more}",
+                measured=round(hit["volume"], 3), limit=0, unit="mm³", components=[na, nb],
+                refs=_face_refs(na, shapes[na], hit["faces_a"]) + _face_refs(nb, shapes[nb], hit["faces_b"])))
     interference_seconds = time.perf_counter() - t1
     fit_records = _fit_findings(asm, presses, sources, placements, shapes, findings)
     # a screw whose shank runs along a hole narrower than its thread (a tap drill) in another component
@@ -912,6 +930,8 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
             static = [n for n in names if n not in movers]
             tried = samples(jd)
             hits: dict[tuple[str, str], dict[str, Any]] = {}
+            # (values, the moving component, its shape there, the static one, the pair)
+            near_moves: list[tuple[Any, str, Any, str, tuple[str, str]]] = []
             for vals in tried:
                 poses = pose.repose(solved, {jd["name"]: vals})
                 moved = {m: _located(shapes[m], poses[m]) for m in movers if m in poses and m in shapes}
@@ -921,16 +941,19 @@ def solve(asm: Assembly, sources: dict[str, _Src], *, motion: bool = True,
                         pair = tuple(sorted((m, st)))
                         if st not in boxes or pair in interfering or mboxes[m].IsOut(boxes[st]):
                             continue
-                        hit = overlap(sh, located[st], pairs, known_only=known_only)
-                        if hit is PENDING:
-                            pending.add(pair)
-                            continue
-                        if hit:
-                            rec = hits.setdefault(pair, {"values": [], "volume": 0.0, "moving": m, "static": st})
-                            rec["values"].append(vals)
-                            if hit["volume"] > rec["volume"]:
-                                rec.update(volume=hit["volume"], refs=_face_refs(m, shapes[m], hit["faces_a"])
-                                           + _face_refs(st, shapes[st], hit["faces_b"]), at=vals)
+                        near_moves.append((vals, m, sh, st, pair))
+            pairs.prefetch([(sh, located[st]) for _v, _m, sh, st, _p in near_moves], known_only=known_only)
+            for vals, m, sh, st, pair in near_moves:
+                hit = overlap(sh, located[st], pairs, known_only=known_only)
+                if hit is PENDING:
+                    pending.add(pair)
+                    continue
+                if hit:
+                    rec = hits.setdefault(pair, {"values": [], "volume": 0.0, "moving": m, "static": st})
+                    rec["values"].append(vals)
+                    if hit["volume"] > rec["volume"]:
+                        rec.update(volume=hit["volume"], refs=_face_refs(m, shapes[m], hit["faces_a"])
+                                   + _face_refs(st, shapes[st], hit["faces_b"]), at=vals)
             motion_report.append({"joint": jd["name"], "type": jd["type"], "samples": len(tried),
                                   "moving": sorted(movers), "collisions": len(hits)})
             for rec in hits.values():

@@ -47,7 +47,9 @@ The rest of this file describes the full checks; where it says what a PR runs, d
   (Apple silicon keeps PyPI's build: no arm64 wheel yet). Keep the exact
   `+frk2` version: a plain `==8.0.1.1.0` resolves to PyPI's unpatched wheel. The diff against OCCT `V8_0_1` is
   `packaging/source/`, shipped in the installers (OCCT is LGPL-2.1). Interference is OCCT's Common alone
-  (`interference.apart` only skips a pair whose faces' boxes never meet and neither is inside the other).
+  (`interference.apart` only skips a pair whose faces' boxes never meet and neither is inside the other,
+  `meshes_apart` one whose coarse meshes never come near, and `near` gives Common only the solids that come near;
+  many pairs not known yet run in worker processes, `kernel/pairpool.py`, with the same results).
 
 ## Run
 
@@ -163,7 +165,9 @@ scripts/website.py packages website/ as an EmptyOS static Thing (what ./emptyos-
   topology.py       selection references (component, topology, index, geometry)
   threads.py        cosmetic threads: each tapped hole's, turned thread's, screw's and nut's thread found in the
                     B-rep for the viewer to draw (kernel only)
-  kernel/           worker process (runner.py, worker.py) and its client; events.py: the worker's activity events
+  kernel/           worker process (runner.py, worker.py) and its client; events.py: the worker's activity events;
+                    a part's last build reused while nothing it read changed (partcache.py); interference pairs
+                    checked in a few worker processes (pairpool.py)
   activity.py       the activity log the Status tab shows (any thread appends; the tab drains it on a timer)
   service.py        project operations shared by the app and the MCP tools
   part_import.py    made STEP inspection and atomic multi-solid import (parts/<name>.py + .step)

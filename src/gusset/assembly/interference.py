@@ -10,8 +10,12 @@ longer comes back empty for a tube cope against a cylinder, and no mesh cross-ch
 Before it, ``apart`` settles the pairs that cannot overlap without it: when no face's box of one shape meets a face's
 box of the other, and neither shape is inside the other, they share no volume, and Common would say so too. It
 only ever skips a Common whose answer is "no overlap", so the results are the same; a motor with 1800 faces
-then costs a Common only against the parts that come near it (about 1 s each on a swing arm), not against all
-of them."""
+then costs a Common only against the parts that come near it, not against all of them. For a pair that does come
+near, ``near`` gives Common only the solids of each that are not apart from the other (a motor's housing, not its
+19 solids), so a screw or a nut against the motor costs about 0.3 s instead of 1 s.
+
+A solve with many pairs to check computes them in a few worker processes (``PairResults.prefetch``,
+``kernel/pairpool.py``) before it reads them one by one: the same check on the same inputs, so the same results."""
 
 from __future__ import annotations
 
@@ -122,7 +126,7 @@ class PairResults:
         if key in results:
             results.move_to_end(key)
             return _placed(results[key], where)
-        stored = self._store is not None and sa.content is not None and sb.content is not None
+        stored = self._stored(sa, sb)
         if stored and (found := self._store.get(sa.content, sb.content, key)) is not PairStore.MISSING:
             value = found
         elif known_only:
@@ -131,10 +135,54 @@ class PairResults:
             value = check(sa.shape, sb.shape.Located(TopLoc_Location(rel)))
             if stored:
                 self._store.put(sa.content, sb.content, key, value)
+        self._keep(results, key, value)
+        return _placed(value, where)
+
+    def _stored(self, sa: _Source, sb: _Source) -> bool:
+        return self._store is not None and sa.content is not None and sb.content is not None
+
+    @staticmethod
+    def _keep(results: OrderedDict[_PoseKey, object], key: _PoseKey, value: object) -> None:
         results[key] = value
         if len(results) > _CACHE_SIZE:
             results.popitem(last=False)
-        return _placed(value, where)
+
+    def prefetch(self, pairs: Iterable[tuple[TopoDS_Shape, TopoDS_Shape]], *, known_only: bool = False) -> int:
+        """Check, in the pair workers (``kernel/pairpool.py``), the pairs ``reuse`` would have to check one by one:
+        those not known in memory or on disk, when there are at least ``pairpool.MIN_PAIRS``. Each is the same
+        check on the same inputs as ``reuse``'s (both shapes in binary BREP, which keeps every bit), so ``reuse``
+        then reads the same result it would have computed; a pair a worker did not check is left to ``reuse``.
+        With ``known_only`` nothing is checked: the workers start, so they are ready for the full solve that
+        follows. How many pairs were not known."""
+        from ..kernel import pairpool
+
+        todo: dict[tuple[int, int, _PoseKey], tuple[_Source, _Source, _PoseKey]] = {}
+        for a, b in pairs:
+            sa, sb = self._source(a), self._source(b)
+            key, _rel = _relative(a, b)
+            results = sa.results.get(sb)
+            if (results is not None and key in results) or (id(sa), id(sb), key) in todo:
+                continue
+            if self._stored(sa, sb) and (found := self._store.get(sa.content, sb.content, key)) \
+                    is not PairStore.MISSING:
+                self._keep(sa.results.setdefault(sb, OrderedDict()), key, found)
+                continue
+            todo[(id(sa), id(sb), key)] = (sa, sb, key)
+        workers = pairpool.pool() if len(todo) >= pairpool.MIN_PAIRS else None
+        if workers is None:
+            return len(todo)
+        if known_only:
+            workers.start()
+            return len(todo)
+        tasks = list(todo.values())
+        for (sa, sb, key), value in zip(tasks, workers.run([(sa.shape, sb.shape, key) for sa, sb, key in tasks]),
+                                        strict=True):
+            if value is pairpool.FAILED:
+                continue
+            if self._stored(sa, sb):
+                self._store.put(sa.content, sb.content, key, value)
+            self._keep(sa.results.setdefault(sb, OrderedDict()), key, value)
+        return len(todo)
 
     def save(self) -> None:
         """Write the results this solve computed to the store (once, after the solve)."""
@@ -143,7 +191,8 @@ class PairResults:
 
 
 _FACE_BOXES: OrderedDict[int, list[tuple[TopoDS_Shape, np.ndarray, np.ndarray]]] = OrderedDict()
-_FACE_BOX_SHAPES = 64  # shapes whose face boxes are kept (a motion sweep asks for the same ones at every sample)
+_FACE_BOX_SHAPES = 256  # shapes whose face boxes are kept (a motion sweep asks for the same ones at every sample;
+# ``near`` asks for each solid of a many-solid component, such as a motor's 19 or a wheel's 37)
 
 
 def _local_face_boxes(shape: TopoDS_Shape) -> tuple[np.ndarray, np.ndarray] | None:
@@ -217,14 +266,45 @@ def _a_point(shape: TopoDS_Shape):
     return BRep_Tool.Pnt_s(TopoDS.Vertex(ex.Current())) if ex.More() else None
 
 
-def _inside(point, solid: TopoDS_Shape) -> bool:
-    """Is ``point`` inside ``solid`` (or on it)? OCCT's solid classifier."""
+def _classifier(solid: TopoDS_Shape):
+    """OCCT's solid classifier for ``solid``: built once (its face structures are most of a point's cost on a solid
+    of a thousand faces) and asked about each point."""
     from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+
+    return BRepClass3d_SolidClassifier(solid)
+
+
+def _inside(point, classifier) -> bool:
+    """Is ``point`` inside the classifier's solid (or on it)?"""
     from OCP.TopAbs import TopAbs_OUT
 
-    classifier = BRepClass3d_SolidClassifier(solid)
     classifier.Perform(point, 1e-7)
     return classifier.State() != TopAbs_OUT
+
+
+def _one_inside(a: TopoDS_Shape, b: TopoDS_Shape, whole_a, whole_b) -> bool:
+    """For two shapes whose boundaries do not touch: may a solid of one be inside a solid of the other? Each solid is
+    then wholly inside or wholly outside each solid of the other shape, and one point of it says which. A single
+    solid can only be inside a shape whose box (``whole_*``: (low, high) corners) holds its box. True also when it
+    cannot tell (a shape with no solid, a solid with no vertex)."""
+    solids_a, solids_b = _solids(a), _solids(b)
+    if not solids_a or not solids_b:
+        return True
+    for inner, outer, inner_box, outer_box in ((solids_a, solids_b, whole_a, whole_b),
+                                                (solids_b, solids_a, whole_b, whole_a)):
+        if len(inner) == 1 and ((inner_box[0] < outer_box[0]).any() or (inner_box[1] > outer_box[1]).any()):
+            continue  # it reaches outside the other shape's box: it is not inside it
+        classifiers: dict[int, Any] = {}
+        for solid in inner:
+            point = _a_point(solid)
+            if point is None:
+                return True
+            for i, other in enumerate(outer):
+                if i not in classifiers:
+                    classifiers[i] = _classifier(other)
+                if _inside(point, classifiers[i]):
+                    return True
+    return False
 
 
 def apart(a: TopoDS_Shape, b: TopoDS_Shape) -> bool:
@@ -239,24 +319,96 @@ def apart(a: TopoDS_Shape, b: TopoDS_Shape) -> bool:
         la, ha = lo_a[start:start + 512, None, :], hi_a[start:start + 512, None, :]
         if ((la <= hi_b[None]) & (lo_b[None] <= ha)).all(axis=2).any():
             return False  # two faces' boxes meet: Common decides
-    solids_a, solids_b = _solids(a), _solids(b)
-    if not solids_a or not solids_b:
+    return not _one_inside(a, b, (lo_a.min(axis=0), hi_a.max(axis=0)), (lo_b.min(axis=0), hi_b.max(axis=0)))
+
+
+# ---------------------------------------------------------------- apart by their meshes
+MESH_DEFLECTION = 0.5  # mm: a coarse mesh is quick, and only widens the margin (fewer pairs found apart, none wrongly)
+MESH_SAFETY = 2.0  # the margin is this many times both meshes' deflection: BRepMesh measures it at sample points
+MESH_MIN_COST = 50_000  # faces of one times faces of the other below which Common is quicker than the meshes
+_MESHES: OrderedDict[int, list[tuple[TopoDS_Shape, TopoDS_Shape, float | None]]] = OrderedDict()
+_MESH_SHAPES = 32
+
+
+def _meshed(shape: TopoDS_Shape) -> tuple[TopoDS_Shape, float | None]:
+    """A meshed copy of ``shape`` (its topology, sharing its geometry: the shape itself stays without triangles)
+    where ``shape`` is, and how far its triangles may be from its faces (the largest deflection BRepMesh reports,
+    plus the faces' tolerance); None when a face has no triangles. Kept for the last few shapes."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopoDS import TopoDS
+
+    from ..geometry import indexed_map
+
+    local = shape.Located(TopLoc_Location())
+    for kept, copy, deflection in _MESHES.get(hash(local), []):
+        if kept.IsSame(local):
+            _MESHES.move_to_end(hash(local))
+            return copy.Located(shape.Location()), deflection
+    copy = BRepBuilderAPI_Copy(local, False, False).Shape()
+    BRepMesh_IncrementalMesh(copy, MESH_DEFLECTION, False, 0.5, True)
+    faces = indexed_map(copy, TopAbs_FACE)
+    deflection: float | None = 0.0
+    for i in range(1, faces.Extent() + 1):
+        face = TopoDS.Face(faces.FindKey(i))
+        tri = BRep_Tool.Triangulation_s(face, TopLoc_Location())
+        if tri is None:
+            deflection = None
+            break
+        deflection = max(deflection, tri.Deflection() + BRep_Tool.Tolerance_s(face))
+    _MESHES.setdefault(hash(local), []).append((local, copy, deflection))
+    _MESHES.move_to_end(hash(local))
+    while len(_MESHES) > _MESH_SHAPES:
+        _MESHES.popitem(last=False)
+    return copy.Located(shape.Location()), deflection
+
+
+def meshes_apart(a: TopoDS_Shape, b: TopoDS_Shape) -> bool:
+    """True when the two located shapes certainly share no volume although their faces' boxes meet (a motor's hub
+    inside a tire's ring): no triangle of one comes within ``MESH_SAFETY`` times both meshes' deflection of a
+    triangle of the other (OCCT's ``BRepExtrema_ShapeProximity``), so their faces do not touch, and neither is inside
+    the other. Like ``apart``, it only skips a Common that would find nothing."""
+    from OCP.BRepExtrema import BRepExtrema_ShapeProximity
+
+    (mesh_a, da), (mesh_b, db) = _meshed(a), _meshed(b)
+    if da is None or db is None:
         return False
-    # the boundaries do not touch, so each solid is wholly inside or wholly outside each solid of the other shape:
-    # one point of it says which. A single solid can only be inside a shape whose box holds its box.
-    whole_a = (lo_a.min(axis=0), hi_a.max(axis=0))
-    whole_b = (lo_b.min(axis=0), hi_b.max(axis=0))
-    for inner, outer, inner_box, outer_box in ((solids_a, solids_b, whole_a, whole_b),
-                                                (solids_b, solids_a, whole_b, whole_a)):
-        if len(inner) == 1 and ((inner_box[0] < outer_box[0]).any() or (inner_box[1] > outer_box[1]).any()):
-            continue  # it reaches outside the other shape's box: it is not inside it
-        for solid in inner:
-            point = _a_point(solid)
-            if point is None:
-                return False
-            if any(_inside(point, other) for other in outer):
-                return False
-    return True
+    proximity = BRepExtrema_ShapeProximity(MESH_SAFETY * (da + db) + 1e-3)
+    if not (proximity.LoadShape1(mesh_a) and proximity.LoadShape2(mesh_b)):
+        return False
+    proximity.Perform()  # (its IsDone() is true only when it found faces that come near)
+    if proximity.OverlapSubShapes1().Size() or proximity.OverlapSubShapes2().Size():
+        return False
+    boxes_a, boxes_b = _face_boxes(a), _face_boxes(b)
+    if boxes_a is None or boxes_b is None:
+        return False
+    return not _one_inside(a, b, (boxes_a[0].min(axis=0), boxes_a[1].max(axis=0)),
+                           (boxes_b[0].min(axis=0), boxes_b[1].max(axis=0)))
+
+
+def near(a: TopoDS_Shape, b: TopoDS_Shape) -> TopoDS_Shape:
+    """What of ``a`` can share volume with ``b``: ``a`` itself when it is one solid or every solid of it may, else a
+    compound of only the solids of ``a`` that are not ``apart`` from ``b``. Common of the near solids finds the same
+    overlap as Common of the whole shapes (a solid apart from ``b`` adds no volume and no face to it), and OCCT then
+    intersects only them: a motor's one housing solid of 19 near a brake rotor, not every face of the motor (about
+    1 s to 0.3 s a pair on a swing arm)."""
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Compound
+
+    solids = _solids(a)
+    if len(solids) < 2:
+        return a
+    kept = [s for s in solids if not apart(s, b)]
+    if len(kept) == len(solids) or not kept:  # (none: ``a`` was asked about only because it may share volume)
+        return a
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    for solid in kept:
+        builder.Add(compound, solid)
+    return compound
 
 
 STORE_DIR = "interference"

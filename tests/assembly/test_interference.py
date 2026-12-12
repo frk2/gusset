@@ -425,3 +425,93 @@ def test_known_only_leaves_unknown_pairs_pending_until_a_full_solve(monkeypatch,
     known = solver.solve(asm, _hashed_sources(*shapes()), cache_dir=tmp_path, known_only=True)
     assert len(calls) == computed and "pending" not in known
     assert known["findings"] == full["findings"]
+
+
+def _compound(*shapes):
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Compound
+
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    for s in shapes:
+        builder.Add(compound, s)
+    return compound
+
+
+def test_common_gets_only_the_solids_that_come_near(monkeypatch):
+    """A many-solid component (a motor) against a small part: Common is given only its solids that are not apart from
+    the part, and finds the same volume and the same faces, in the component's own numbering, as Common of the whole
+    shapes."""
+    from gusset.assembly.interference import near
+
+    motor = _compound(_box(20, 0, 0, 2, 2, 2), _box(0, 0, 0, 4, 4, 4), _box(0, 20, 0, 2, 2, 2),
+                      _box(3, 3, 3, 3, 3, 3))  # the 2nd and the 4th reach the part
+    part = _box(2, 2, 2, 3, 3, 3)
+    near_motor = near(motor, part)
+    assert indexed_map(near_motor, TopAbs_FACE).Extent() == 12  # two of the four boxes
+    assert near(part, motor) is part  # one solid: given as it is
+
+    whole = solver._exact_common(motor, part)
+    faces = [indexed_map(s, TopAbs_FACE) for s in (motor, part)]
+    expected = [[i for i in range(1, m.Extent() + 1) if not whole.IsDeleted(m.FindKey(i))] for m in faces]
+    given = []
+    exact = solver._exact_common
+
+    def record(a, b):
+        given.append(indexed_map(a, TopAbs_FACE).Extent())
+        return exact(a, b)
+
+    monkeypatch.setattr(solver, "_exact_common", record)
+    hit = solver.overlap(motor, part)
+    assert given == [12]
+    assert hit["volume"] == pytest.approx(solver._volume(whole.Shape(), precision=solver.VOLUME_PRECISION))
+    assert [hit["faces_a"], hit["faces_b"]] == expected
+
+
+def _ring(r_in=50.0, r_out=60.0, h=20.0):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+
+    return BRepAlgoAPI_Cut(BRepPrimAPI_MakeCylinder(r_out, h).Shape(), BRepPrimAPI_MakeCylinder(r_in, h).Shape()).Shape()
+
+
+def _hub(r, h=40.0):
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir
+
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -10), gp_Dir(0, 0, 1)), r, h).Shape()
+
+
+def test_a_hub_in_a_ring_is_apart_by_their_meshes(monkeypatch):
+    """A hub 10 mm inside a ring: their faces' boxes meet (the ring's bore holds the hub), so ``apart`` cannot tell,
+    but their meshes never come near and neither is inside the other: no Common."""
+    from gusset.assembly.interference import apart, meshes_apart
+
+    ring, hub = _ring(), _hub(40)
+    assert not apart(ring, hub)
+    assert meshes_apart(ring, hub) and meshes_apart(hub, ring)
+    monkeypatch.setattr(solver, "MESH_MIN_COST", 0)
+    _no_common(monkeypatch)
+    assert solver.overlap(ring, hub) is None
+
+
+def test_touching_or_overlapping_meshes_are_left_to_common(monkeypatch):
+    from gusset.assembly.interference import meshes_apart
+
+    monkeypatch.setattr(solver, "MESH_MIN_COST", 0)
+    ring = _ring()
+    assert not meshes_apart(ring, _hub(50))  # flush in the bore: Common says no volume
+    assert solver.overlap(ring, _hub(50)) is None
+    assert not meshes_apart(ring, _hub(50.05))  # a 0.05 mm interference all round
+    hit = solver.overlap(ring, _hub(50.05))
+    assert hit["volume"] == pytest.approx(math.pi * (50.05**2 - 50**2) * 20, rel=0.01)
+
+
+def test_a_body_inside_the_wall_of_a_ring_is_not_apart_by_meshes():
+    """Its faces are all far from the ring's, but it is inside the ring's material: Common decides."""
+    from gusset.assembly.interference import meshes_apart
+
+    ring, block = _ring(), _box(54, -1, 9, 2, 2, 2)
+    assert not meshes_apart(ring, block) and not meshes_apart(block, ring)
+    assert solver.overlap(ring, block)["volume"] == pytest.approx(8)

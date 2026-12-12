@@ -50,6 +50,10 @@ def test_a_way_is_kept_by_the_joint_a_call_makes_else_its_parts():
     assert way_keys("place", {"name": "bearing_2"}, {"placed": "bearing_2"}) == []  # floating: nothing to join yet
     assert way_keys("fix_position", {"component": "pump"}, {}) == ["pump"]
     assert way_keys("add_constraint", {"a": "axle/frame/axis", "b": "ref:line_1"}, {}) == ["axle"]
+    # a mock's lock-down: by the joints that place its instances (now the bought part's), else by the instances
+    locked = {"instances": ["pump", "pump_2"], "placed_by": {"pump": "pump_on_rail"}}
+    assert way_keys("lock_mock", {"part": "pump"}, locked) == ["pump_on_rail", "pump_2"]
+    assert way_keys("lock_mock", {"part": "pump"}, {"instances": ["pump"]}) == ["pump"]
 
 
 def test_the_task_keeps_the_agents_ways(tmp_path):
@@ -129,7 +133,7 @@ def test_a_rearranged_parts_bubble_says_it_moves():
 def test_a_call_that_places_or_moves_a_part_needs_its_way_in():
     from gusset.app.incoming import needs_way
 
-    for tool in ("add_joint", "edit_joint", "fasten"):
+    for tool in ("add_joint", "edit_joint", "fasten", "lock_mock"):  # lock_mock: decided by Faraz on 2026-12-11
         assert needs_way(tool, {})
     assert needs_way("place", {"component": "bearing_6000", "target": "base_plate/face/12"})
     assert not needs_way("place", {"component": "bearing_6000"})  # floats beside the assembly

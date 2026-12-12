@@ -1814,7 +1814,8 @@ gear pump not chosen yet, on the 2020 rail and driven by the NEMA 17 through the
   - *Bought*: Lock down lists the project's bought components with their size against the mock's (largest side
     to largest side) and maps each attach point to a frame of the chosen one (same names preselected); "Find a
     part…" opens Components searched for the description (drop it in or import its STEP, then Lock down again).
-    The dialog's choice is a shortcut: the agent calls `lock_mock(part, component, frame_map)` in a task, which
+    The dialog's choice is a shortcut: the agent calls `lock_mock(part, component, frame_map, comes_from)` in a
+    task (`comes_from`: the way the bought part flies into the mock's place, the agent's to work out), which
     makes every instance of the mock an instance of the component, renames the frames in its joints, removes
     the mock's file and reports each instance's size change; approved, it is one history step (undo brings the
     mock back). Joints on a mock's faces or edges, not its named frames, are
@@ -1944,15 +1945,17 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   bubble says "→ onto <part>" (the joint's other side, by its title) while it joins. **The way in is the agent's to
   say** (asked for by Faraz on 2026-12-10: "a bolt should never be driven head first", then "ask the agent to
   understand the part and give you this direction instead of codifying it"): every tool that places or moves a part
-  (`add_joint`, `edit_joint`, `fasten`, `place`, `fix_position`, `add_constraint`) takes `comes_from`, a world direction
+  (`add_joint`, `edit_joint`, `fasten`, `place`, `fix_position`, `add_constraint`, and `lock_mock`, whose bought part
+  flies into the mock's place: decided by Faraz on 2026-12-11) takes `comes_from`, a world direction
   from its place toward where it comes from ([x, y, z], or "+x", "-y", "above", "below"), which the `gusset:gusset-task`
   skill has the agent work out from the part as a fitter would (a screw from its head's side so its tip leads, a nut
   from the screw's tip, a part on a face from outside it). It is required in a task (decided by Faraz the same day):
   such a call without it is refused and the agent calls again with it, a UI shortcut's call too (the agent adds it);
   not a release, a `place` that floats the part beside the assembly, or a constraint between two references. It is
-  kept with the task by the joint it makes (else the part) in `tasks/T-n/ways.json`, never in a file. A turn with none
-  (a part a mock's lock-down moves) comes along the joint's axis from the side away from the assembly, or, without a
-  joint, from where it was. **Re-arranging plays too** (asked for the same day: "any time the agent calls joint or
+  kept with the task by the joint it makes (a lock-down's: the joints that place the mock's instances, now the bought
+  part's; else the part) in `tasks/T-n/ways.json`, never in a file. A turn with none (a part a joint of an earlier
+  task places) comes along the joint's axis from the side away from the assembly, or, without a joint, from where it
+  was. **Re-arranging plays too** (asked for the same day: "any time the agent calls joint or
   constrain, not just for new parts"): a part already in the assembly that a new or changed joint, a constraint or a
   position puts somewhere new (more than 0.1 mm or 0.1°) takes the same turn, flying from where it was ("→ moves onto
   <part>", "✓ Moved onto <part>"), and the parts that hang
@@ -2127,7 +2130,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
 | Mate (the Mate card, from the selection bar's Mate chip) | "Mate: rigid joint shaft · face 2 ↔ knob · face 28" + the two picks | `add_joint(type, a, b)`, or `fasten(screw, hole)` |
 | Use on a bridge variant card | "Use bridge variant B: …" | `apply_bridge(variant, bridge)` |
 | Keep pose (Joints tab) | "Keep pose: shaft_spin at angle 90°" | `set_joint_value(name, …)` |
-| Lock down… → bought component | "Lock down the mock pump to gear_pump" | `lock_mock(part, component, frame_map)` |
+| Lock down… → bought component | "Lock down the mock pump to gear_pump" | `lock_mock(part, component, frame_map)` + the agent's `comes_from` |
 | Use <maker> (Manufacturers tab) | "Make bracket with RMFG" | `set_maker(part, maker)` |
 | Use on a part card's option | "Use option A for frame: Round the sharp corners" | `use_part_option(part, option)` |
 | A material chip on the ready card | "Make cut_plate from 6061-T6" | `set_material(part, material)` |

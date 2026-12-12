@@ -1030,7 +1030,7 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
 
     @server.tool(structured_output=True)
     def lock_mock(part: str, component: str, frame_map: dict[str, str] | None = None, size: str | None = None,
-                  choices: dict[str, Any] | None = None) -> dict[str, Any]:
+                  choices: dict[str, Any] | None = None, comes_from: Any = None) -> dict[str, Any]:
         """Lock a mock down to a bought component once the user has chosen it, as one undoable step: component
         is a catalog id, "lib:<name>" or a component the project has (an imported STEP; give it frames with
         component_frames first). Every instance of the mock becomes the component and each joint on a mock
@@ -1038,8 +1038,13 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         map themselves). The mock's file is removed. Returns the size change per instance and the assembly
         checks. To lock a mock down to a made part instead, rewrite it with edit_part as made(by=...,
         process=...) through its process's builder, keeping FRAMES (compare_makers(process=..., material=...)
-        first)."""
-        return call("lock_mock", part=part, component=component, frame_map=frame_map, size=size, choices=choices)
+        first). `comes_from` (required in a task): the way the bought part comes into the mock's place as the user
+        watches it, a world direction [x, y, z] from its place toward where it comes from, or "+x", "-y", "above",
+        "below". Work it out from what the part is and how it is fitted: a pump onto its feet from above, a motor
+        onto its face from outside that face, a shaft from the end it slides in from. Shown only, never written to a
+        file."""
+        return call("lock_mock", part=part, component=component, frame_map=frame_map, size=size, choices=choices,
+                    comes_from=comes_from)
 
     @server.tool(structured_output=True)
     def import_step(path: str, name: str | None = None, vendor: str = "mcmaster", part_number: str | None = None,

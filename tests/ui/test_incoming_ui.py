@@ -221,7 +221,10 @@ def test_a_bought_part_flies_into_the_mocks_place_it_replaces(qtbot, tmp_path, s
     """The user's case (2026-12-10): "replace the McMaster part" on a mock. The agent fetches the bought part's STEP
     and locks the mock down to it. The STEP's part hovers in its bubble with the agent's words (never its part
     number), and the lock-down is its join: the camera flies in to the joint's target, marked, and the part slides
-    from where it hovered into the mock's place."""
+    from where it hovered into the mock's place. It comes in the way the agent says (``lock_mock``'s ``comes_from``,
+    decided by Faraz on 2026-12-11), kept by the joint that places it, as every other join's."""
+    from gusset.app.incoming import WHY_AGENT
+
     monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
     project = tmp_path / "mock_demo"
     shutil.copytree(MOCK_DEMO, project, ignore=shutil.ignore_patterns(".gusset", "exports"))
@@ -253,7 +256,22 @@ def test_a_bought_part_flies_into_the_mocks_place_it_replaces(qtbot, tmp_path, s
     with _Film(w, evidence_dir, "replace") as film:
         marks: list[int] = []
         film.timer.timeout.connect(lambda: marks.append(len(core.target_marks)))
-        _call(qtbot, w, "lock_mock", part="pump", component="pump_body", frame_map={"mount": "bottom", "shaft": "bore"})
+        held: list = []  # the pump's place while the agent's way in holds it (just off its place, sliding in)
+
+        def sample() -> None:
+            s = w.live.step
+            if s is not None and s["name"] == "pump" and s.get("why") and "pump" in core.drawn_at:
+                at = core.drawn_at["pump"].TranslationPart()
+                held.append((s["why"], s.get("phase"), (at.X(), at.Y(), at.Z())))
+
+        film.timer.timeout.connect(sample)
+        lock = {"part": "pump", "component": "pump_body", "frame_map": {"mount": "bottom", "shaft": "bore"}}
+        with pytest.raises(ServiceError, match="`comes_from`"):  # a lock-down without its way in is refused
+            _call(qtbot, w, "lock_mock", **lock)
+        assert (tasks.sandbox_root("T-1") / "parts" / "pump.py").exists()  # nothing changed
+        # the agent works it out from the part: a pump onto its mount from above
+        _call(qtbot, w, "lock_mock", **lock, comes_from="above")
+        assert tasks.ways("T-1") == {"pump_on_rail": [0.0, 0.0, 1.0]}  # by the joint that places it
         qtbot.waitUntil(lambda: w.live.step is not None and w.live.step["name"] == "pump", timeout=60000)
         first = core.guide_overlay.bubble
         start = core.drawn_at["pump"].TranslationPart()
@@ -265,6 +283,13 @@ def test_a_bought_part_flies_into_the_mocks_place_it_replaces(qtbot, tmp_path, s
     assert max(marks) >= 1 and not core.target_marks  # the target was marked while it joined, then cleared
     assert min(film.scales) < 0.7 * fit_scale, (min(film.scales), fit_scale)  # the camera flew in to it
     assert _key(core.ais["pump"].LocalTransformation()) == _key(core.items["pump"].trsf())  # landed in place
+    # it came the agent's way: just off its place it is above it, and it slides straight down into it
+    final = core.items["pump"].trsf().TranslationPart()
+    final = (final.X(), final.Y(), final.Z())
+    assert held and {h[0] for h in held} == {WHY_AGENT}, held[:3]
+    off = [tuple(p[i] - final[i] for i in range(3)) for _why, phase, p in held if phase in ("hold", "join")]
+    assert off and max(o[2] for o in off) > 20, off[::5]
+    assert all(o[2] > -0.5 and math.hypot(o[0], o[1]) < 0.5 for o in off), off[::5]
     w.close()
 
 

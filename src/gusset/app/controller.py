@@ -9,6 +9,8 @@ import time
 import traceback
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +119,7 @@ class AppController(QObject):
         self.agent_alias: dict[str, str] = {}
         self.auto_apply = False
         self._last_event: dict[str, dict[str, Any]] = {}  # "project" / "task" -> the last results event
+        self._pending_results: ContextVar[list[dict[str, Any]] | None] = ContextVar("pending_results", default=None)
         self.report_renderer = None  # task_report.ReportRenderer, made on first use
         self.selection: list[dict[str, Any]] = []
         self.viewer = None  # OCCViewerWidget, set by the window
@@ -431,9 +434,30 @@ class AppController(QObject):
             self.errorRaised.emit(f"could not load shapes: {exc}")
             return
         prepare_scene(event["scene"], event.get("assembly"))
+        pending = self._pending_results.get()
+        if pending is not None:
+            pending.append(event)
+        else:
+            self._publish_results(event)
+
+    def _publish_results(self, event: dict[str, Any]) -> None:
+        source = event["source"]
         self._last_event[source] = event
         if source == self.shown_source:
             self.resultsReady.emit(event)
+
+    @contextmanager
+    def _defer_results(self):
+        """A placing tool's solves run before it returns the joint names for comes_from. Keep this call's
+        scenes off the preview until the direction is saved. Other workers keep publishing independently."""
+        pending = []
+        token = self._pending_results.set(pending)
+        try:
+            yield
+        finally:
+            self._pending_results.reset(token)
+            for event in pending:  # include the restored scene when a tool rolls back
+                self._publish_results(event)
 
     def _on_bridge(self, kind: str, payload: dict[str, Any]) -> None:
         {"proposed": self.bridgeProposed, "applied": self.bridgeApplied, "state": self.bridgeState}[kind].emit(payload)
@@ -583,11 +607,12 @@ class AppController(QObject):
                 except ValueError as exc:
                     raise ServiceError(str(exc)) from exc
                 try:
-                    out = self._call_service(tool, args, service, agent=mine)
+                    with self._defer_results() if way is not None else nullcontext():
+                        out = self._call_service(tool, args, service, agent=mine)
+                        if tid and way is not None:
+                            tasks.note_way(tid, way_keys(tool, args, out), way)
                 finally:
                     tasks.note_drawn(tid)
-                if tid and way is not None:
-                    tasks.note_way(tid, way_keys(tool, args, out), way)
                 if tid:
                     if use or title:
                         tasks.note_use(tid, named_in(args, out), str(use or ""), str(title or ""))

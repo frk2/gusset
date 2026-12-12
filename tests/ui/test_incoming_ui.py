@@ -269,6 +269,15 @@ def test_a_bought_part_flies_into_the_mocks_place_it_replaces(qtbot, tmp_path, s
         with pytest.raises(ServiceError, match="`comes_from`"):  # a lock-down without its way in is refused
             _call(qtbot, w, "lock_mock", **lock)
         assert (tasks.sandbox_root("T-1") / "parts" / "pump.py").exists()  # nothing changed
+        # Let the UI process every result already sent by the worker before it writes ways.json.
+        # Even on a slow disk the join must not start with the fallback direction.
+        save_way = tasks.note_way
+
+        def slow_save(*args):
+            w.controller.run_on_main(lambda: None)
+            save_way(*args)
+
+        monkeypatch.setattr(tasks, "note_way", slow_save)
         # the agent works it out from the part: a pump onto its mount from above
         _call(qtbot, w, "lock_mock", **lock, comes_from="above")
         assert tasks.ways("T-1") == {"pump_on_rail": [0.0, 0.0, 1.0]}  # by the joint that places it

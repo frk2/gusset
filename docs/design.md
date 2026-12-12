@@ -1953,7 +1953,8 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   such a call without it is refused and the agent calls again with it, a UI shortcut's call too (the agent adds it);
   not a release, a `place` that floats the part beside the assembly, or a constraint between two references. It is
   kept with the task by the joint it makes (a lock-down's: the joints that place the mock's instances, now the bought
-  part's; else the part) in `tasks/T-n/ways.json`, never in a file. A turn with none (a part a joint of an earlier
+  part's; else the part) in `tasks/T-n/ways.json`. The controller saves the direction before it shows the tool's
+  solved scenes, so the first frame uses it even when the save is slow. A turn with none (a part a joint of an earlier
   task places) comes along the joint's axis from the side away from the assembly, or, without a joint, from where it
   was. **Re-arranging plays too** (asked for the same day: "any time the agent calls joint or
   constrain, not just for new parts"): a part already in the assembly that a new or changed joint, a constraint or a

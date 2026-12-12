@@ -582,11 +582,11 @@ def test_one_flight_per_intent_and_one_row_in_review(qtbot, tmp_path, evidence_d
     qtbot.waitUntil(_idle(w), timeout=15000)
     assert not core.drawn_at and not w.live.collecting
     _call(qtbot, w, "show_me", title="Mounting hardware",
-          views=[{"id": "clamp", "parts": ["nut"]}, {"id": "corners", "parts": ["mount_2"]}])
+          views=[{"id": "corners", "parts": ["mount_2"]}, {"id": "clamp", "parts": ["nut"]}])
     w.show_scratchpad("T-1")
     qtbot.waitUntil(lambda: w.diff is not None and w.diff_list.isVisible(), timeout=30000)
     rows = w.diff_list.items
-    assert len(rows) == len({r["label"] for r in rows}) == 2, [(it["text"], it["subjects"]) for it in rows]
+    assert [(r["label"], r["subjects"]) for r in rows] == [("1", bolts), ("2", stack["together"])]
     for group, key in [(mount, "corners"), (stack, "clamp")]:
         row = next(it for it in rows if group["intent"] in it["text"])
         assert set(row["subjects"]) == set(group["together"])
@@ -629,4 +629,11 @@ def test_loose_group_waits_and_unrelated_bearing_is_separate(qtbot, demo_project
     assert core.guide_overlay.bubble["done"] and "2 × Foot screw" in core.guide_overlay.bubble["use"]
     assert all(core.context.IsDisplayed(core.ais[n]) for n in pair)
     assert not w.live.anim and not core.drawn_at
+
+    # An unrelated purpose on a group member has its own joint row, even with the same endpoint.
+    _call(qtbot, w, "place", component="washer/M5", name="spacer", title="Spacer", use="sets the gap",
+          target="foot_1/frame/axis", frame="top", offset=-8, intent="Space the cover", comes_from="below")
+    w.show_scratchpad("T-1")
+    qtbot.waitUntil(lambda: w.diff is not None and w.diff_list.isVisible(), timeout=30000)
+    assert any("spacer_on_foot_1" in it["text"] or "foot_1↔spacer" in it["text"] for it in w.diff_list.items)
     w.close()

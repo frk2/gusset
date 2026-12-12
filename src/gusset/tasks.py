@@ -922,6 +922,10 @@ class TaskManager:
         after_asm = sb.assembly
         asm_changes = self._assembly_changes(task["id"], rev, main, sb, {**touched["parts"],
                                                                             **touched["components"]})
+        placed = {i["placed_by"]: i["name"] for i in (after_asm or {}).get("instances", []) if i.get("placed_by")}
+        for change in asm_changes:
+            if change["kind"] == "joint" and change["name"] in placed:
+                change["placed"] = placed[change["name"]]
         asm_names = {n for c in asm_changes for n in (c["name"], *c["instances"])}
         asm_notes = [c for c in notes if c.get("what") and (
             c.get("part") in ("assembly", "project") or (c.get("part") not in names_known

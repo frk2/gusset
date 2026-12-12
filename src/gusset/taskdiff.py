@@ -468,9 +468,12 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             source = ((scene.get(side) or {}).get(instance) or {}).get("source")
             # A shared note may describe multiple jobs. Keep each placement with its moving instance,
             # even when the stationary side belongs to another group.
-            mover = instance or next((n for n in c.get("moves", []) if n in joined), None)
-            if not mover and c["kind"] in ("joint", "constraint"):
-                mover = next((n for n in reversed(c["instances"]) if n in joined), None)
+            mover = instance
+            if c["kind"] == "joint":
+                mover = c.get("placed")
+            elif c["kind"] == "constraint":
+                mover = next((n for n in c["instances"] if n in joined and
+                              joined[n]["mates"].get(n) in c["instances"]), None)
             group = joined.get(mover) if side == "after" else None
             key = "join:" + group["parts"][0] if group else c["id"] if pin == "?" else pin
             targets.setdefault(key, set()).add(source)
@@ -556,7 +559,8 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
     bodies = spec["bodies"] if "bodies" in spec else [spec]
     items: dict[str, dict[str, Any]] = {}
 
-    joined = {n: g for g in spec.get("join_groups", []) for n in g["parts"]}
+    steps = spec.get("join_groups", [])
+    joined = {n: g for g in steps for n in g["parts"]}
 
     def item(label: str, text: str, group: dict | None = None) -> dict[str, Any]:
         key = label if label != "?" else f"?{sum(k.startswith('?') for k in items) + 1}"
@@ -611,15 +615,22 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
         kinds = set(it.pop("kinds"))
         it["kind"] = ("unexplained" if it["label"] == "?" else kinds.pop() if len(kinds) == 1 else "changed")
         out.append(it)
-    # Different jobs can use the same new catalog component (and hence its note number).
-    # Keep a unique bubble number for each such row.
-    used = set()
-    last = max((int(it["label"]) for it in out if it["label"].isdigit()), default=0)
-    for it in out:
-        if it["key"].startswith("join:") and it["label"] in used:
-            last += 1
-            it["label"] = str(last)
-        used.add(it["label"])
+    # Live numbers are automatic. Order those rows by assembly step, even when a new source's
+    # name sorts earlier or two steps use copies of the same component. Preserve authored note numbers.
+    if steps and spec.get("rev") == 0:
+        order = {"join:" + g["parts"][0]: i for i, g in enumerate(steps)}
+        ordered = iter(sorted((it for it in out if it["key"] in order), key=lambda it: order[it["key"]]))
+        out = [next(ordered) if it["key"] in order else it for it in out]
+        for index, it in enumerate(out, 1):
+            it["label"] = str(index)
+    elif steps:
+        used = {it["label"] for it in out if not it["key"].startswith("join:")}
+        last = max((int(it["label"]) for it in out if it["label"].isdigit()), default=0)
+        for it in out:
+            if it["key"].startswith("join:") and it["label"] in used:
+                last += 1
+                it["label"] = str(last)
+            used.add(it["label"])
     return out
 
 

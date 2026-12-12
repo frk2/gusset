@@ -42,8 +42,6 @@ def test_an_unchanged_project_reads_every_part_back(demo_project, monkeypatch):
         same = [json.dumps({k: item[n].get(k) for k in KEYS}, sort_keys=True) for item in (again, first)]
         assert same[0] == same[1], n  # (as the app gets them: tuples are lists)
     # the shape the kernel measures and solves against is the same build, without the viewer's triangles
-    from gusset.kernel.runner import _BUILT
-
     from OCP.BRepTools import BRepTools
 
     item, shape, _frames = runner._BUILT[str(demo_project)]["bracket"]

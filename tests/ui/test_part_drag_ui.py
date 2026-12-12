@@ -101,14 +101,14 @@ def test_ctrl_drag_moves_a_component_through_its_freedom(qtbot, tmp_path, eviden
     assert block0["free"] == 3 and block0["pose"]["position"][2] == pytest.approx(-10, abs=1e-6)
 
     # Q1: the mark (constrained · 3 DOF) after the name in a wide panel, at the start of the second line in a narrow one
-    w.resizeDocks([w.tree_dock], [420], Qt.Orientation.Horizontal)
+    w.resizeDocks([w.tree_dock], [420 + w.tree.thumb_room], Qt.Orientation.Horizontal)
     qtbot.waitUntil(lambda: "3 DOF" in w.tree.instance_text("block").split("<br>")[0], timeout=10000)
     _grab(w.tree_dock, out / "1-tree-wide.png")
-    w.resizeDocks([w.tree_dock], [190], Qt.Orientation.Horizontal)
+    w.resizeDocks([w.tree_dock], [190 + w.tree.thumb_room], Qt.Orientation.Horizontal)
     qtbot.waitUntil(lambda: "3 DOF" in w.tree.instance_text("block").split("<br>")[1], timeout=10000)
     assert "constrained" in w.tree.instance_text("block").split("<br>")[1]
     _grab(w.tree_dock, out / "2-tree-narrow-dof-wrapped.png")
-    w.resizeDocks([w.tree_dock], [300], Qt.Orientation.Horizontal)
+    w.resizeDocks([w.tree_dock], [300 + w.tree.thumb_room], Qt.Orientation.Horizontal)
     qtbot.wait(200)
 
     # Q2 and Q3: Ctrl-drag the block to the right; it slides but stays on Top (its constraint holds)

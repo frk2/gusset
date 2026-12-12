@@ -464,7 +464,8 @@ class MainWindow(QMainWindow):
 
         self.tree = ModelTree()
         self.tree.thumbs.kernel = self.controller.kernel  # each part's thumbnail beside its name renders there
-        self.tree_dock = self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea, 260)
+        # its narrowest leaves the names the room they had before the part thumbnails took theirs
+        self.tree_dock = self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea, 260 + self.tree.thumb_room)
         self.agent = AgentPanel()
         self.agent_dock = self._dock("Agent", self.agent, Qt.DockWidgetArea.RightDockWidgetArea, 380)
         self.tasks_panel = TasksPanel()

@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
 
 from ..assembly.holds import hold_words
 from ..assembly.references import on_label
-from . import look
 from .scene import TAG_COLORS, tag_group
 from .showme import PILL_ROW, SHOW_ME_COLUMN, add_show_me
 from .theme import (
@@ -549,6 +548,8 @@ class ModelTree(QTreeWidget):
         if not brep:
             self.row_thumbs[name] = None
             return
+        from . import look  # OCP: never at import, the window shows before OCCT loads (``test_startup_ui``)
+
         key, img = self.thumbs.request(item.get("brep_hash"), brep, look.finish(prov or item.get("provenance")))
         self.row_thumbs[name] = key
         if img is not None and key not in self.thumb_pixmaps:
@@ -558,6 +559,11 @@ class ModelTree(QTreeWidget):
         self.thumb_pixmaps[key] = QPixmap.fromImage(img)
         if key in self.row_thumbs.values():
             self.viewport().update()
+
+    @property
+    def thumb_room(self) -> int:
+        """The width a part's thumbnail and its gap take from the name's column (logical pixels)."""
+        return self.thumbs.size + THUMB_GAP
 
     def thumbnail_of(self, name: str) -> QPixmap | None:
         """The image a part's or instance's row shows, once it is in."""

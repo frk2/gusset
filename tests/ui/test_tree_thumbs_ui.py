@@ -1,12 +1,14 @@
 """The model tree's thumbnails (design.md, "Part thumbnails"): each part's and component's row shows a tiny image of
 it beside its name, drawn by the kernel from the BREP the viewer shows and kept in the project's cache by the BREP's
-hash, so the next open reads them instead of drawing them again."""
+hash, so the next open reads them instead of drawing them again. Drawing them is background work: the busy gear does
+not turn for it."""
 
 import shutil
 
 import pytest
 from PySide6.QtGui import QColor
 
+from gusset.activity import KERNEL, LOG
 from tests.conftest import REPO
 
 pytestmark = pytest.mark.gl
@@ -38,7 +40,16 @@ def test_every_part_row_shows_its_thumbnail_and_reopening_reads_the_cache(qtbot,
     w = _open(qtbot, root)
     tree = w.tree
     assert tree.instance_rows, "the assembly has instances"
-    qtbot.waitUntil(lambda: _all_in(w), timeout=60000)
+    busy: list[str] = []  # what the kernel runs now, as the busy gear and the Status tab read it, while they draw
+
+    def drawn() -> bool:
+        now = LOG.running(KERNEL) or ""
+        if "thumbnail" in now:
+            busy.append(now)
+        return _all_in(w)
+
+    qtbot.waitUntil(drawn, timeout=60000)
+    assert not busy, f"drawing thumbnails showed as kernel work: {busy[:3]}"
 
     folder = shared_cache_dir(root.resolve()) / "thumbnails"
     pngs = sorted(folder.glob("*.png"))

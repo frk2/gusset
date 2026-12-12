@@ -115,8 +115,9 @@ bought parts, MOCK and "undecided" for mock parts.
   `shared_cache_dir` (`thumbnails/`, the 2000 most recently used): a vendor's CAD, and its picture, never leaves its
   project. A PNG is named by the BREP's content hash, the finish and the look, so a part drawn once is read again on
   every open, and a changed part or finish gets a new one. The tree asks for them after it is shown, on one
-  background thread, cached files first; a render waits for the kernel like any request, so opening a project is not
-  slower and a build waits for at most one render.
+  background thread, cached files first (decoded on the UI thread); a render waits for the kernel like any request,
+  so opening a project is not slower and a build waits for at most one render. It is background work: the busy gear
+  and the Status tab's top line do not show it (`worker.BACKGROUND_OPS`).
 
 ## Processes
 

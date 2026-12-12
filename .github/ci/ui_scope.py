@@ -5,8 +5,9 @@
 ALL_UI_PROBES = frozenset({"*"})
 WINDOW = "test_window.py"
 # test_startup_ui.py: the window on screen before OCCT loads; any module the window imports can break it
-VIEWPORT = ("test_gl_contexts.py", "test_hover.py", "test_render_view_screen.py", "test_startup_ui.py",
-            "test_view_glide.py", WINDOW)
+# test_ground_grid_ui.py: the GPU tier's ground and its grid (app/look.py, the theme's grid colours)
+VIEWPORT = ("test_gl_contexts.py", "test_ground_grid_ui.py", "test_hover.py", "test_render_view_screen.py",
+            "test_startup_ui.py", "test_view_glide.py", WINDOW)
 AGENT = ("test_agent_panel.py",)
 ASSEMBLY = ("test_assembly_ui.py",)
 BRIDGE = ("test_bridge_ui.py",)

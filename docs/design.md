@@ -1918,7 +1918,8 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
 - **The conversation.** A task's conversation opens with its brief task card, which scrolls with it (not pinned,
   so the conversation keeps the panel's height; only the review bar with Approve, Reject and Diff is pinned), then the agent's messages, part cards and ready card. The main
   agent's conversation opens with the list of open tasks. The message box is one line (it grows as you type, up
-  to six) with the model button and Send beside it; the model button shows the model and effort choices. Opening a task's conversation (its row, the banner's
+  to six) with the model button and Send beside it. The model button toggles the Agent, Model and Effort row.
+  Esc or a click outside the row closes it. The click still acts on what was clicked. Opening a task's conversation (its row, the banner's
   Review) previews it; previewing a task shows its conversation. ‹ Main agent goes back and shows the project.
 - **While the agent works.** The open conversation's header shows Working… with three animated dots and goes
   back to Claude Code status when the turn ends, including after Stop. Hidden conversations do not animate.

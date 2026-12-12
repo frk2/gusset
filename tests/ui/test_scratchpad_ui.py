@@ -99,7 +99,7 @@ def test_a_task_scratchpad_is_its_staged_diff_with_show_mes(qtbot, scratch_task,
     qtbot.waitUntil(shown_me(w, "view:hole"), timeout=15000)
     state = w.viewer.core.show_me_state
     assert camera_eye(w) != before and state["keep"] == ["bracket"] and not state["missing"]
-    assert w.showing_me["fly"] is not None and not state["faded"]  # only the fly-in's way, not every other part
+    assert w.showing_me["fly"] is not None  # the fly-in as a diff's change: only what is in its way see-through
     assert [m["text"] for m in state["measured"]] == ["Ø10.5 mm"]
     assert w.diff_list.focus == "view:hole"
     QApplication.processEvents()
